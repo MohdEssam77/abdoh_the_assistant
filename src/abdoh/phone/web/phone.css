@@ -684,3 +684,21 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .alarm-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .alarm-about b { font-size: 15px; overflow-wrap: anywhere; }
 .control-group .alarm-about small { margin: 0; font-size: 12.5px; }
+
+/* The lamps in the controls (story 161). */
+.lamp-list { display: flex; flex-direction: column; gap: 12px; }
+.lamp { display: flex; flex-direction: column; gap: 8px; }
+.lamp-row { display: flex; align-items: center; gap: 12px; }
+.lamp-row.off-line { opacity: 0.75; }
+.lamp-row.off-line small { color: var(--warn); }
+.lamp-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lamp-about b { font-size: 15px; }
+.control-group .lamp-about small { margin: 0; font-size: 12.5px; }
+.lamp-dot { --lamp: #ffd27a; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--border-strong); }
+.lamp-dot.on { background: var(--lamp); border-color: transparent; box-shadow: 0 0 12px var(--lamp); }
+.lamp-level { display: flex; align-items: center; gap: 10px; padding-left: 38px; }
+.lamp-level .prefs-range { flex: 1; }
+.lamp-more { align-self: flex-start; margin-left: 38px; height: 30px; font-size: 13px; }
+.lamp-choices { display: flex; flex-direction: column; gap: 10px; padding-left: 38px; }
+.lamp-colours { display: flex; flex-wrap: wrap; gap: 8px; }
+.lamp-colour { --lamp: #fff; width: 30px; height: 30px; border-radius: 50%; background: var(--lamp); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--border-strong); }

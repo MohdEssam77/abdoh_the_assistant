@@ -1613,7 +1613,8 @@ class Daemon:
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
-                               remote_allowed=lambda: self.cfg.phone_control)  # fmt: skip
+                               remote_allowed=lambda: self.cfg.phone_control,
+                               lamps=self._lamps)  # fmt: skip
         try:
             service.start()
         except OSError as e:
@@ -1623,6 +1624,11 @@ class Daemon:
             return
         self.phone, self.phone_error = service, ""
         self.bus.emit("phone", {"error": ""})
+
+    def _lamps(self):
+        """Your lamps (lights.Lamps), for the phone's controls; None without any."""
+        lamps = getattr(getattr(self.router, "computer", None), "lamps", None)
+        return lamps if lamps is not None and lamps.all() else None
 
     def _phone_off(self) -> None:
         service, self.phone = self.phone, None

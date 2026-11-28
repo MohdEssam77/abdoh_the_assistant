@@ -514,6 +514,131 @@ function alarmRow(item) {
   return row;
 }
 
+/* ---------- the lamps (story 161) ----------
+   Like the window's Lamps page: all lamps and each one, on or off, brightness, and its colours,
+   whites and scenes. A change shows at once; the slider sends while it moves, a few times a
+   second. Works away from home: the computer at home talks to the lamps. */
+
+const lamps = { list: [], options: {}, open: "", sending: {} };
+const LAMP_SEND_MS = 250;
+
+async function loadLamps() {
+  let data;
+  try {
+    data = await api("GET", "/api/lamps", undefined, { timeout: 15000 });
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    return;
+  }
+  lamps.list = data.lamps || [];
+  lamps.options = data.options || {};
+  renderLamps();
+}
+
+function renderLamps() {
+  const list = lamps.list;
+  $("#lamps-group").hidden = !list.length;
+  const answering = list.filter((l) => l.answers);
+  const rows = list.map(lampRow);
+  if (list.length > 1 && answering.length) rows.unshift(lampRow(allLamps(answering)));
+  $("#lamps").replaceChildren(...rows);
+}
+
+function allLamps(answering) {
+  const on = answering.filter((l) => l.on);
+  return { id: "all", name: "All lamps", kind: "", answers: true, on: on.length > 0,
+    level: on.length ? Math.round(on.reduce((n, l) => n + l.level, 0) / on.length) : 100,
+    about: `${answering.length} of ${lamps.list.length} answering` };
+}
+
+/* "warm white 60%" -> "Warm white", "#ff0000 40%" -> "Red", "scene ocean 50%" -> "Ocean". */
+function lampWords(how) {
+  if (!how || how === "off") return "Off";
+  let words = how.replace(/\s*\d+%$/, "").replace(/^scene /, "");
+  const named = (lamps.options.colours || []).find(([, hex]) => hex === words.toLowerCase());
+  if (named) words = named[0];
+  if (/^#[0-9a-f]{6}$/i.test(words)) words = "Colour";
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "On";
+}
+
+function lampDot(lamp) {
+  const hex = /#[0-9a-f]{6}/i.exec(lamp.how || "");
+  const white = /white|candle/.test(lamp.how || "") || !hex;
+  const colour = !lamp.on ? "" : hex ? hex[0] : white ? "#ffd27a" : "";
+  return el("i", { class: `lamp-dot${lamp.on ? " on" : ""}`, style: colour ? `--lamp: ${colour}` : null });
+}
+
+function lampRow(lamp) {
+  if (!lamp.answers) {
+    return el("div", { class: "lamp-row off-line" }, lampDot({ on: false }),
+      el("span", { class: "lamp-about" }, el("b", {}, lamp.name), el("small", {}, "Not answering. Is it switched on at the wall?")));
+  }
+  const power = el("input", { type: "checkbox", class: "switch", checked: lamp.on, "aria-label": `${lamp.name}: on or off` });
+  power.addEventListener("change", () => setLamp(lamp, { on: power.checked }));
+  const row = el("div", { class: `lamp-row${lamp.on ? "" : " is-off"}` }, lampDot(lamp),
+    el("span", { class: "lamp-about" }, el("b", {}, lamp.name), el("small", {}, lamp.about || (lamp.on ? lampWords(lamp.how) : "Off"))), power);
+  if (lamp.kind === "plug") return el("div", { class: "lamp" }, row);
+  const shown = el("span", { class: "prefs-value" }, `${lamp.level}%`);
+  const slider = el("input", { type: "range", class: "prefs-range", min: 1, max: 100, step: 1, value: lamp.level, "aria-label": `${lamp.name}: brightness` });
+  slider.addEventListener("input", () => { shown.textContent = `${slider.value}%`; lampLevel(lamp, Number(slider.value), false); });
+  slider.addEventListener("change", () => lampLevel(lamp, Number(slider.value), true));
+  const open = lamps.open === lamp.id;
+  const more = el("button", { class: `chip lamp-more${open ? " on" : ""}`, type: "button", "aria-expanded": open ? "true" : "false" }, "Colours and scenes");
+  more.addEventListener("click", () => { lamps.open = open ? "" : lamp.id; renderLamps(); });
+  return el("div", { class: "lamp" }, row, el("div", { class: "lamp-level" }, slider, shown), more, open ? lampChoices(lamp) : null);
+}
+
+/* What this lamp can show: whites, colours, and the scenes its kind has. */
+function lampChoices(lamp) {
+  const kind = lamp.kind || "";
+  const any = lamp.id === "all" || !kind;
+  const pick = (change) => () => setLamp(lamp, change);
+  const groups = [];
+  if (any || kind === "colour" || kind === "white") {
+    groups.push(el("div", { class: "chips" }, (lamps.options.whites || []).map(([name]) =>
+      el("button", { class: "chip", type: "button", onclick: pick({ color: name }) }, `${name.charAt(0).toUpperCase()}${name.slice(1)} white`))));
+  }
+  if (any || kind === "colour") {
+    groups.push(el("div", { class: "lamp-colours" }, (lamps.options.colours || []).map(([name, hex]) =>
+      el("button", { class: "lamp-colour", type: "button", style: `--lamp: ${hex}`, "aria-label": name, title: name, onclick: pick({ color: name }) }))));
+  }
+  const scenes = (lamps.options.scenes || []).filter((s) => any || s.kinds.includes(kind));
+  if (scenes.length) {
+    groups.push(el("div", { class: "chips" }, scenes.map((s) => el("button", { class: "chip", type: "button", onclick: pick({ scene: s.name }) }, s.name))));
+  }
+  return el("div", { class: "lamp-choices" }, groups);
+}
+
+/* The slider: while it moves, at most every LAMP_SEND_MS; where it stops, always. */
+function lampLevel(lamp, level, last) {
+  const sending = lamps.sending[lamp.id] || (lamps.sending[lamp.id] = { at: 0, timer: null });
+  clearTimeout(sending.timer);
+  const go = () => { sending.at = Date.now(); setLamp(lamp, { brightness: level }, false); };
+  const wait = LAMP_SEND_MS - (Date.now() - sending.at);
+  if (last || wait <= 0) go();
+  else sending.timer = setTimeout(go, wait);
+}
+
+async function setLamp(lamp, change, redraw = true) {
+  const affected = lamp.id === "all" ? lamps.list.filter((l) => l.answers) : [lamp];
+  for (const l of [lamp, ...affected]) { // shown at once
+    if ("on" in change) l.on = change.on;
+    if ("brightness" in change) { l.level = change.brightness; l.on = true; }
+    if (change.scene) l.how = `scene ${change.scene.toLowerCase()}`;
+    if (change.color) l.how = (lamps.options.whites || []).some(([w]) => w === change.color) ? `${change.color} white` : change.color;
+    if (change.scene || change.color) l.on = true;
+  }
+  if (redraw) renderLamps();
+  try {
+    await api("POST", "/api/lamp", { id: lamp.id, ...change });
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    toast(error.shown ? error.message : "Can't reach your computer right now.");
+    return loadLamps(); // as they really are
+  }
+  if ("on" in change && change.on) setTimeout(loadLamps, 900); // "on" brings back what it was
+}
+
 /* ---------- the computer's screen, live (story 155) ----------
    Frames come when something changes on that screen (about 5 a second at most), asked for one
    after the other like the conversation's events. "Follow" is the screen of the window you're
@@ -2561,6 +2686,7 @@ async function openControls() {
   $("#modes-group").hidden = !(data.modes || []).length;
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
+  loadLamps(); // they answer over the network: shown when they have
   const pick = (name) => async () => {
     if (await control("mode", name)) {
       sheet.hidden = true;
