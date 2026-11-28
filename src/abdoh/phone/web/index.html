@@ -238,6 +238,15 @@
   <div class="codoh-body" id="settings-body"></div>
 </section>
 
+<!-- "Hey Siri, ask Abdoh" and the share sheet (story 163): how to make the Shortcuts. -->
+<section class="codoh-view settings-view" id="siri-view" hidden aria-label="Siri and the share sheet">
+  <header class="board-top">
+    <span class="codoh-title"><b id="siri-title">Add to Siri</b><small>Shortcuts on this iPhone</small></span>
+    <button class="viewer-button" id="siri-close" type="button">Close</button>
+  </header>
+  <div class="codoh-body" id="siri-body"></div>
+</section>
+
 <!-- The computer's clipboard, both ways (story 149). -->
 <div class="sheet-back" id="clip" hidden>
   <div class="sheet" role="dialog" aria-label="Clipboard">
@@ -322,6 +331,8 @@
     <div class="grip"></div>
     <button class="sheet-button codoh-open" id="open-codoh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>Codoh, the coding page</button>
     <button class="sheet-button" id="open-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>Abdoh's settings</button>
+    <button class="sheet-button" id="open-siri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg>Add to Siri</button>
+    <button class="sheet-button" id="open-share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>Add to the share sheet</button>
     <div class="sheet-row" id="speak-row">
       <span><b>Speak replies</b><small>Hear Abdoh's answers on this phone.</small></span>
       <input type="checkbox" class="switch" id="speak" aria-label="Speak replies">

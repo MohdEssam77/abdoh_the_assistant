@@ -717,3 +717,13 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .control-group .command-about small { margin: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-open { display: flex; flex-direction: column; gap: 8px; }
 .command-open .sheet-button { margin-top: 0; height: 44px; }
+
+/* Siri and the share sheet (story 163): the steps, with what to paste. */
+.siri-intro { margin: 4px 2px 14px; color: var(--muted); font-size: 15px; line-height: 1.4; }
+.siri-step { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; font-size: 15px; line-height: 1.4; }
+.siri-open { margin: 0; text-decoration: none; display: grid; place-items: center; }
+.siri-note { color: var(--muted); font-size: 13px; line-height: 1.4; margin: 14px 2px 6px; }
+.copy-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--panel-2); }
+.copy-row span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.copy-row small { color: var(--muted); font-size: 12px; }
+.copy-row code { font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }

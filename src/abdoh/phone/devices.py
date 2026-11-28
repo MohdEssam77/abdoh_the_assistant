@@ -7,6 +7,10 @@ only kept in memory: a restart makes it invalid.
 The code is short enough to type ("K7MX-2Q9P": 8 of 31 letters and digits that can't be mixed
 up, about 40 bits), for a phone whose home-screen app opened without it: after 10 wrong tries
 it stops working, so guessing it is hopeless.
+
+A paired phone can make a key for its Siri Shortcuts (story 163): a device of kind
+"shortcuts", owned by that phone ("owner"), listed with the phones and removed with it. It may
+only ask (SHORTCUT_ROUTES in server.py).
 """
 
 import hashlib
@@ -29,6 +33,7 @@ WRONG_CODES = 10  # this many wrong codes and the current one stops working
 SEEN_EVERY = 60.0  # "last used" is written at most this often (seconds)
 MAX_PHONES = 20
 NAME_LENGTH = 40
+SHORTCUTS = "shortcuts"  # a phone's Siri Shortcuts (story 163)
 
 
 def _digest(key: str) -> str:
@@ -88,6 +93,8 @@ class Phones:
                 phone = {k: p.get(k) for k in keep}
                 if isinstance(p.get("push"), dict):  # its notifications (phone/push.py)
                     phone["push"] = p["push"]
+                if p.get("kind") == SHORTCUTS and isinstance(p.get("owner"), str):
+                    phone["kind"], phone["owner"] = SHORTCUTS, p["owner"]
                 read.append(phone)
         return read
 
@@ -153,7 +160,8 @@ class Phones:
                             self._write()
                         except OSError:
                             log.debug("Couldn't note when the phone was used", exc_info=True)
-                    return {k: phone[k] for k in ("id", "name", "added", "seen")}
+                    keys = ("id", "name", "added", "seen", "kind", "owner")
+                    return {k: phone[k] for k in keys if k in phone}
         return None
 
     def list(self) -> list[dict]:
@@ -191,9 +199,36 @@ class Phones:
                     return dict(phone["push"])
         return None
 
+    # ----- a phone's Siri Shortcuts (story 163) -----
+
+    def pair_shortcuts(self, owner: str) -> str:
+        """A new key for this phone's Shortcuts ("Ask Abdoh", "Send to Abdoh"): the one before
+        stops working. Returns the key (only its hash is kept)."""
+        with self._lock:
+            phone = next((p for p in self._phones if p["id"] == owner), None)
+            if phone is None or phone.get("kind") == SHORTCUTS:
+                raise ValueError("only a paired phone makes a Shortcuts key")
+            key = self._token(32)
+            now = self._clock()
+            name = f"Shortcuts on {phone['name']}"[:NAME_LENGTH]
+            kept = [p for p in self._phones if not (p.get("kind") == SHORTCUTS
+                                                     and p.get("owner") == owner)]  # fmt: skip
+            kept.append({"id": self._token(6), "name": name, "key_hash": _digest(key),
+                         "added": now, "seen": now, "kind": SHORTCUTS, "owner": owner})  # fmt: skip
+            self._phones = kept[-MAX_PHONES:]
+            self._write()
+            log.info("Made a key for a phone's Shortcuts")
+            return key
+
+    def has_shortcuts(self, owner: str) -> bool:
+        with self._lock:
+            return any(p.get("kind") == SHORTCUTS and p.get("owner") == owner
+                       for p in self._phones)  # fmt: skip
+
     def remove(self, phone_id: str) -> bool:
         with self._lock:
-            kept = [p for p in self._phones if p["id"] != phone_id]
+            # its Shortcuts go with it
+            kept = [p for p in self._phones if p["id"] != phone_id and p.get("owner") != phone_id]
             if len(kept) == len(self._phones):
                 return False
             self._phones = kept

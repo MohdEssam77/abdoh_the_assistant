@@ -993,6 +993,41 @@ as the computer's Lamps page: on or off, the brightness (it changes while you sl
 It works away from home too: the computer at home talks to the lamps. A lamp that doesn't
 answer says so (is it switched on at the wall?).
 
+**"Hey Siri, ask Abdoh" and the share sheet (iPhone).** Two Shortcuts reach Abdoh without
+opening the app: **Ask Abdoh** (say "Hey Siri, Ask Abdoh", then what you want: Abdoh answers out
+loud, like Siri) and **Send to Abdoh** (in the share sheet of any app: a photo, a file, a link
+or some text, then what to do with it, like "what plant is this?" or "open this on my laptop";
+with nothing to do, a file is only saved on the computer). Set them up from the app: Menu →
+**Add to Siri** or **Add to the share sheet**. That makes the Shortcuts' own key (listed as
+"Shortcuts on iPhone" in Settings → Phone, removable; it may only ask, and goes when the phone is
+unpaired). When there's a ready-made Shortcut, the button opens it: tap **Add Shortcut** and
+paste the one text the dialog copies. Otherwise the dialog shows these steps, each value with a
+**Copy** button:
+
+- *Ask Abdoh*: in the Shortcuts app, a new Shortcut with **Dictate Text**; **Get Contents of
+  URL** with the URL `https://<your computer>.ts.net/api/ask`, Method **POST**, a header
+  **Authorization** = `Bearer <the key>`, Request Body **JSON** with a Text field `text` =
+  Dictated Text; **Get Dictionary Value** for key `text` in Contents of URL; **Speak Text** the
+  Dictionary Value. Name it **Ask Abdoh**.
+- *Send to Abdoh*: a new Shortcut with **Show in Share Sheet** on (ⓘ) and Any input; **Ask for
+  Input** (Text, "What should Abdoh do with it?"); **Get Contents of URL** with
+  `https://<your computer>.ts.net/api/share`, POST, the same Authorization header, Request
+  Body **Form** with a File field `item` = Shortcut Input, a Text field `link` = Shortcut Input
+  and a Text field `question` = Provided Input; **Get Dictionary Value** `text`; **Show
+  Notification** with it. Name it **Send to Abdoh**.
+
+Siri waits for the whole answer (up to about 50 seconds; longer, and it says the answer comes to
+the phone: in the app and as a notification). A timer set through Siri rings on the phone. The
+Shortcuts only reach the computer while the phone's Tailscale is on. On Android, Abdoh is in the
+share menu by itself once it's installed: what you share lands in the message box, with its file.
+
+*Making the shareable Shortcuts (for whoever builds them once).* Build them as above, but begin
+each with a **Text** action whose text is an **Import Question** (Shortcut details → Setup:
+"Paste the text from Add to Siri in Abdoh"), **Split Text** by Spaces, and take the address
+(**Get Item from List**: First) and the key (Last) for the URL and the header. Then Share → Copy
+iCloud Link, and put the links in `SIRI_LINKS` in `phone/web/phone.js` (and here). Everyone
+else then adds a Shortcut with one tap and one paste.
+
 **Good to know.**
 - The computer must be on and awake. When it's plugged in, let it never sleep (**Power
   settings** in the card). A sleeping computer can't answer; the phone says so and tries again

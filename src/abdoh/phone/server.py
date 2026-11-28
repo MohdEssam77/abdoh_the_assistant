@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from abdoh.phone.devices import FILE, Phones, phone_name
+from abdoh.phone.devices import FILE, SHORTCUTS, Phones, phone_name
 from abdoh.phone.files import MAX_UPLOAD
 from abdoh.phone.hub import MAX_CLIPBOARD, PhoneError, PhoneGone, PhoneHub
 from abdoh.phone.media import SHOWN
@@ -66,6 +66,12 @@ _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 CHUNK = 256 * 1024
 NOT_PAIRED = "This phone isn't paired with Abdoh. Scan the code in Settings → Phone again."
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone."
+# Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
+# its key is gone.
+SHORTCUT_ROUTES = frozenset({"/api/ask", "/api/share"})
+SHORTCUT_GONE = ("Abdoh doesn't know this Shortcut any more. Set it up again: Add to Siri, in "
+                 "Abdoh on your phone.")  # fmt: skip
+ONLY_ASKS = "A Shortcut may only ask Abdoh things."
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
 
@@ -92,6 +98,16 @@ def error(status: int, message: str) -> Response:
 def _bearer(headers: dict) -> str | None:
     value = headers.get("authorization") or ""
     return value[7:].strip() if value[:7].lower() == "bearer " else None
+
+
+def _spoken(response: Response, text: str = "") -> Response:
+    """An error for a Shortcut: with "text" too, which it says (Siri) or shows."""
+    try:
+        data = json.loads(response.body)
+    except ValueError:
+        data = {}
+    message = text or str(data.get("error") or "Something went wrong on your computer.")
+    return answer({"ok": False, "error": message, "text": message}, response.status)
 
 
 def _json(body: bytes) -> dict:
@@ -131,8 +147,16 @@ class PhoneApp:
         media = _MEDIA.fullmatch(route)
         if media:
             return self._media(method, media.group(1), query, headers)
+        if method == "POST" and route == "/share":  # Android's share sheet, without the app's
+            return Response(303, b"", "text/plain", {"Location": "/?shared=0"})  # service worker
         if not route.startswith("/api/"):
             return self._static(method, route)
+        response = self._checked(method, route, query, headers, body)
+        if route in SHORTCUT_ROUTES and response.status >= 400:  # Siri says why
+            return _spoken(response, SHORTCUT_GONE if response.status == 401 else "")
+        return response
+
+    def _checked(self, method: str, route: str, query: dict, headers: dict, body: bytes):
         try:
             if route == "/api/pair":
                 if method != "POST":
@@ -141,6 +165,8 @@ class PhoneApp:
             phone = self.phones.check(_bearer(headers))
             if phone is None:
                 return error(401, NOT_PAIRED)
+            if phone.get("kind") == SHORTCUTS and route not in SHORTCUT_ROUTES:
+                return error(403, ONLY_ASKS)
             return self._api(method, route, query, body, phone)
         except PhoneGone as e:
             return error(410, str(e))
@@ -212,6 +238,8 @@ class PhoneApp:
                                           hidden=query.get("hidden") == "1"))  # fmt: skip
         if method == "GET" and route == "/api/controls":
             return answer(self.hub.controls())
+        if method == "GET" and route == "/api/shortcut":  # has this phone's Shortcuts a key?
+            return answer({"ok": True, "made": self.phones.has_shortcuts(phone["id"])})
         if method == "GET" and route == "/api/commands":  # your commands (story 162)
             return answer(self.hub.commands())
         if method == "GET" and route == "/api/lamps":  # the lamps, as they are now (story 161)
@@ -282,6 +310,20 @@ class PhoneApp:
         if route == "/api/stop":
             self.hub.stop()
             return answer({"ok": True})
+        if route == "/api/ask":  # "Hey Siri, ask Abdoh": the whole answer (story 163)
+            data = _json(body[:MAX_JSON])
+            owner = phone.get("owner") or phone["id"]
+            return answer(self.hub.ask_wait(str(data.get("text") or ""), phone["id"], owner))
+        if route == "/api/share":  # the share sheet, a link or text (files: share())
+            data = _json(body[:MAX_JSON])
+            owner = phone.get("owner") or phone["id"]
+            return answer(self.hub.share(data, [], phone["id"], owner))
+        if route == "/api/shortcut":  # this phone's Shortcuts' key: made anew
+            try:
+                key = self.phones.pair_shortcuts(phone["id"])
+            except ValueError as e:
+                raise PhoneError("Only the phone itself can set up its Shortcuts.") from e
+            return answer({"ok": True, "key": key})
         if route == "/api/lamp":  # {id, on | brightness | scene | color}
             self.hub.set_lamp(_json(body[:MAX_JSON]))
             return answer({"ok": True})
@@ -344,6 +386,25 @@ class PhoneApp:
         except PhoneError as e:
             return error(400, str(e))
 
+    def share(self, headers: dict, reader, length: int) -> Response:
+        """POST /api/share as a form (the share sheet's Shortcut): files, a link or text, and
+        what to do with it. The body is read a piece at a time, like an upload."""
+        phone = self.phones.check(_bearer(headers))
+        if phone is None:
+            return _spoken(error(401, NOT_PAIRED), SHORTCUT_GONE)
+        owner = phone.get("owner") or phone["id"]
+        kind = str(headers.get("content-type") or "")
+        try:
+            if kind.lower().startswith("multipart/"):
+                fields, files = self.hub.save_form(reader, length, kind)
+            else:
+                if length > MAX_JSON:
+                    raise PhoneError("That's too much text to share.")
+                fields, files = _json(reader.read(length) if length > 0 else b""), []
+            return answer(self.hub.share(fields, files, phone["id"], owner))
+        except PhoneError as e:
+            return _spoken(error(400, str(e)))
+
     def _media(self, method: str, key: str, query: dict, headers: dict) -> Response:
         """A picture or a file behind its secret link (media.py). ?download=1: saved, not
         shown; and anything a phone shouldn't open as a page of this site is only saved."""
@@ -399,7 +460,8 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/controls", "/api/control", "/api/screen", "/api/clipboard",
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/presence", "/api/input",
-           "/api/lamps", "/api/lamp", "/api/commands"}  # fmt: skip
+           "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
+           "/api/shortcut"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -419,6 +481,9 @@ def _handler(app: PhoneApp):
             if method == "POST" and urlsplit(self.path).path == "/api/upload" and length >= 0:
                 self._upload(length)
                 return
+            if method == "POST" and urlsplit(self.path).path == "/api/share" and length >= 0:
+                self._upload(length, share=True)  # a file from the share sheet, a piece at a time
+                return
             if length < 0 or length > MAX_VOICE + MAX_JSON:
                 self.close_connection = True
                 self._send(error(413, "That's too big."), method)
@@ -432,11 +497,14 @@ def _handler(app: PhoneApp):
                 response = error(500, "Something went wrong on your computer.")
             self._send(response, method)
 
-        def _upload(self, length: int) -> None:
+        def _upload(self, length: int, share: bool = False) -> None:
             headers = {k.lower(): v for k, v in self.headers.items()}
             reader = _Counted(self.rfile)
             try:
-                response = app.upload(headers, self.path, reader, length)
+                if share:
+                    response = app.share(headers, reader, length)
+                else:
+                    response = app.upload(headers, self.path, reader, length)
             except Exception:
                 log.exception("A file from the phone couldn't be saved")
                 response = error(500, "Something went wrong on your computer.")
