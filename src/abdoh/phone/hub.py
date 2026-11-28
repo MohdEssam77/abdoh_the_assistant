@@ -43,6 +43,7 @@ goes to its notifications: the answer to its request, a question, Codoh needing 
 
 import logging
 import queue
+import re
 import secrets
 import threading
 import time
@@ -95,6 +96,32 @@ FILE_GONE = "That file isn't on the computer any more (an hour at most): pick it
 AWAY_SECONDS = 12.0
 
 
+def lamp_setting(data: dict) -> str:
+    """What the phone asked a lamp to do, in the words lights.setting() reads: "on", "off",
+    "40%", "scene ocean", "red", "warm white". Raises PhoneError."""
+    from abdoh.lights import options
+
+    if isinstance(data.get("on"), bool):
+        return "on" if data["on"] else "off"
+    level = data.get("brightness")
+    if level is not None:
+        if isinstance(level, bool) or not isinstance(level, int | float) or not 1 <= level <= 100:
+            raise PhoneError("That brightness isn't one a lamp has.")
+        return f"{round(level)}%"
+    choices = options()
+    scene = str(data.get("scene") or "").strip().lower()
+    if scene:
+        if scene not in {s["name"].lower() for s in choices["scenes"]}:
+            raise PhoneError("The lamps don't have that scene.")
+        return f"scene {scene}"
+    colour = str(data.get("color") or "").strip().lower()
+    if colour in {name for name, _ in choices["colours"]}:
+        return colour
+    if colour in {name for name, _ in choices["whites"]}:
+        return f"{colour} white"
+    raise PhoneError("What should the lamp do?")
+
+
 class PhoneHub:
     def __init__(
         self,
@@ -110,6 +137,7 @@ class PhoneHub:
         push=None,
         alarms: Callable[[], list[dict]] | None = None,
         cancel_alarm: Callable[[str], bool] | None = None,
+        lamps: Callable[[], object] | None = None,
         today=date.today,
         clock=time.monotonic,
     ):
@@ -122,6 +150,7 @@ class PhoneHub:
         self.push = push  # each phone's notifications (phone/push.py), or None
         self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
+        self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
         self.media = MediaStore(clock)  # pictures and files behind secret links (media.py)
         self._uploads_to = uploads_to  # where files from the phone go (files.upload_folder)
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
@@ -713,6 +742,60 @@ class PhoneHub:
             raise PhoneError("That button doesn't do anything.")
         self._speak, self._asker = bool(speak), phone
         self.bus.request("phone_control", {"kind": kind, "value": value})
+
+    # ----- the lamps (story 161) -----
+
+    def _lamp_list(self):
+        try:
+            return self._lamps() if self._lamps is not None else None
+        except Exception:
+            log.exception("Couldn't get the lamps for the phone")
+            return None
+
+    def lamps(self) -> dict:
+        """Each lamp as it is now (as the window's Lamps page reads them: lights.Lamps.states),
+        with what the phone's controls need: on, its brightness, and the colours, whites and
+        scenes there are. A lamp that doesn't answer says so ("answers": False)."""
+        from abdoh.lights import options
+
+        lamps = self._lamp_list()
+        if lamps is None:
+            return {"ok": True, "lamps": [], "options": {}}
+        found = []
+        for lamp in lamps.states():
+            how = str(lamp.get("how") or "")
+            level = re.search(r"(\d+)%", how)
+            found.append({"id": lamp["mac"], "name": lamp["name"], "kind": lamp.get("kind") or "",
+                          "answers": bool(lamp.get("answers")), "how": how,
+                          "on": bool(how) and how != "off",
+                          "level": int(level.group(1)) if level else 100})  # fmt: skip
+        choices = options()
+        scenes = [{"name": s["name"], "kinds": s["kinds"]} for s in choices["scenes"]]
+        shown = {"colours": choices["colours"], "whites": choices["whites"], "scenes": scenes}
+        return {"ok": True, "lamps": found, "options": shown}
+
+    def set_lamp(self, data: dict) -> None:
+        """{id (a lamp's MAC, or "all"), and one of on, brightness (1-100), scene, color}: the
+        lamp changes as from the window's Lamps page (lights.Lamps.set)."""
+        from abdoh.commands.actions import ActionError
+
+        lamps = self._lamp_list()
+        if lamps is None:
+            raise PhoneError("Abdoh doesn't know any lamps yet. Find them on the computer: Lamps.")
+        target = str(data.get("id") or "")
+        if target == "all":
+            which = "all"
+        else:
+            lamp = next((lamp for lamp in lamps.all() if lamp.mac == target), None)
+            if lamp is None:
+                raise PhoneError("That lamp isn't there any more. Open the controls again.")
+            which = lamp.name
+        how = lamp_setting(data)
+        try:
+            lamps.set(which, how)
+        except ActionError as e:
+            raise PhoneError(str(e)) from e
+        log.info("The phone set %s: %s", which, how)
 
     # ----- the replies' audio -----
 

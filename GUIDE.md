@@ -980,6 +980,12 @@ While the phone has control, the computer shows a banner ("iPhone is using this 
 turns Control on again. It also ends when the live view closes, the app goes to the background,
 or nothing is tapped for a minute. Only one phone at a time.
 
+**Lamps.** Controls → **Lamps** (when Abdoh knows your lamps): all lamps and each one, the same
+as the computer's Lamps page: on or off, the brightness (it changes while you slide), and
+**Colours and scenes** with the whites, colours and scenes that lamp has. A change shows at once.
+It works away from home too: the computer at home talks to the lamps. A lamp that doesn't
+answer says so (is it switched on at the wall?).
+
 **Good to know.**
 - The computer must be on and awake. When it's plugged in, let it never sleep (**Power
   settings** in the card). A sleeping computer can't answer; the phone says so and tries again
