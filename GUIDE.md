@@ -993,6 +993,17 @@ as the computer's Lamps page: on or off, the brightness (it changes while you sl
 It works away from home too: the computer at home talks to the lamps. A lamp that doesn't
 answer says so (is it switched on at the wall?).
 
+**The camera, live.** Menu → **Camera** (or **Camera** on a call): the phone's camera shows
+above the conversation (the back camera first; **Flip** turns it around). While it's open, each
+thing you ask (typed, said, or on a call) takes the camera's picture at that moment along, and
+Abdoh answers about it: "what am I looking at?", "read this label", "which cable goes where?".
+One picture per request, not a video stream, so it stays quick. Its pictures are kept in
+Abdoh's own folder on the computer (`phone_camera` in Abdoh's data folder, not Downloads) and
+deleted after an hour; **Keep this one** saves the current picture like a photo you send
+(Downloads › From your phone). The camera is only used while Camera is open: it stops when you
+close it or leave the app. If the phone says Abdoh may not use the camera, allow it (Settings →
+Safari → Camera); a Home Screen app on an iPhone may ask again after a while.
+
 **"Hey Siri, ask Abdoh" and the share sheet (iPhone).** Two Shortcuts reach Abdoh without
 opening the app: **Ask Abdoh** (say "Hey Siri, Ask Abdoh", then what you want: Abdoh answers out
 loud, like Siri) and **Send to Abdoh** (in the share sheet of any app: a photo, a file, a link
