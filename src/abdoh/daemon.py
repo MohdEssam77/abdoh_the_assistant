@@ -1614,7 +1614,7 @@ class Daemon:
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
                                remote_allowed=lambda: self.cfg.phone_control,
-                               lamps=self._lamps)  # fmt: skip
+                               lamps=self._lamps, commands=self._commands)  # fmt: skip
         try:
             service.start()
         except OSError as e:
@@ -1624,6 +1624,14 @@ class Daemon:
             return
         self.phone, self.phone_error = service, ""
         self.bus.emit("phone", {"error": ""})
+
+    def _commands(self) -> list:
+        """Your commands (commands.yaml, as read now), for the phone's controls."""
+        registry = getattr(self.router, "registry", None)
+        if registry is None:
+            return []
+        registry.refresh()  # changed in the file meanwhile: the new ones
+        return list(registry.commands)
 
     def _lamps(self):
         """Your lamps (lights.Lamps), for the phone's controls; None without any."""

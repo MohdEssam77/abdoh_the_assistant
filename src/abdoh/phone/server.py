@@ -212,6 +212,8 @@ class PhoneApp:
                                           hidden=query.get("hidden") == "1"))  # fmt: skip
         if method == "GET" and route == "/api/controls":
             return answer(self.hub.controls())
+        if method == "GET" and route == "/api/commands":  # your commands (story 162)
+            return answer(self.hub.commands())
         if method == "GET" and route == "/api/lamps":  # the lamps, as they are now (story 161)
             return answer(self.hub.lamps())
         if route == "/api/push":  # notifications on this phone (story 158)
@@ -397,7 +399,7 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/controls", "/api/control", "/api/screen", "/api/clipboard",
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/presence", "/api/input",
-           "/api/lamps", "/api/lamp"}  # fmt: skip
+           "/api/lamps", "/api/lamp", "/api/commands"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -539,7 +541,7 @@ class PhoneService:
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
                  clipboard=None, set_clipboard=None, codoh=None, live=None, settings=None,
                  alarms=None, cancel_alarm=None, remote_allowed=None, lamps=None,
-                 server_class=None):  # fmt: skip
+                 commands=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh.phone.push import KEYS_FILE, Notifications
 
@@ -550,7 +552,7 @@ class PhoneService:
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
                             set_clipboard=set_clipboard, live=live, push=self.push,
                             alarms=alarms, cancel_alarm=cancel_alarm,
-                            lamps=lamps)  # fmt: skip
+                            lamps=lamps, commands=commands)  # fmt: skip
         # The phone may use the mouse and keyboard: as the settings say now (they change)
         allowed = remote_allowed or (lambda: False)
         self.remote = Remote(live, bus, allowed) if live is not None else None

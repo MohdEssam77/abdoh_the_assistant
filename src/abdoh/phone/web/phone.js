@@ -514,6 +514,86 @@ function alarmRow(item) {
   return row;
 }
 
+/* ---------- your commands with one tap (story 162) ----------
+   As on the Commands page (its order; a search box when there are many). A tap asks its phrase
+   from this phone, exactly as if it was said: its steps show live, the answer in the chat, and
+   the screen after an app or a site opened. A command with {blanks} asks for them first.
+   Changing commands is done by asking Abdoh ("make a command called good evening that ..."). */
+
+const COMMAND_ICONS = {
+  say: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  open_url: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
+  open_app: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
+  play_youtube: '<rect x="2.5" y="5" width="19" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/>',
+  media: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>',
+  volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+  brightness: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  type: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  keys: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+  run: '<path d="m5 7 5 5-5 5M12 19h7"/>',
+  mode: '<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/>',
+  displays: '<rect x="2" y="5" width="11" height="8" rx="1.5"/><rect x="11" y="10" width="11" height="8" rx="1.5"/>',
+  lamp: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
+};
+const commands = { list: [], query: "", open: "" };
+
+async function loadCommands() {
+  let data;
+  try {
+    data = await api("GET", "/api/commands");
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    return;
+  }
+  commands.list = data.commands || [];
+  renderCommands();
+}
+
+function renderCommands() {
+  const list = commands.list;
+  $("#commands-group").hidden = !list.length;
+  $("#commands-search").hidden = list.length < 7;
+  const query = commands.query.trim().toLowerCase();
+  const shown = list.filter((c) => !query || c.name.toLowerCase().includes(query) || c.phrase.toLowerCase().includes(query));
+  $("#commands").replaceChildren(...(shown.length ? shown.map(commandRow) : [el("p", { class: "muted" }, "No command has that in its name.")]));
+}
+
+function commandRow(command) {
+  const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${COMMAND_ICONS[command.icon] || COMMAND_ICONS.bolt}</svg>`;
+  const button = el("button", { class: "command", type: "button" },
+    el("span", { class: "command-icon", html: icon, "aria-hidden": "true" }),
+    el("span", { class: "command-about" }, el("b", {}, command.name), el("small", {}, `“${command.phrase}”`)));
+  if (!command.slots.length) {
+    button.addEventListener("click", () => runCommand(command.phrase));
+    return button;
+  }
+  const open = commands.open === command.name;
+  button.setAttribute("aria-expanded", open ? "true" : "false");
+  button.addEventListener("click", () => { commands.open = open ? "" : command.name; renderCommands(); });
+  if (!open) return button;
+  const inputs = command.slots.map((slot) => el("input", { class: "code-input cx-own", placeholder: `What should {${slot}} be?`, "aria-label": slot, "data-slot": slot, maxlength: 200 }));
+  const go = () => {
+    let phrase = command.phrase;
+    for (const input of inputs) {
+      if (!input.value.trim()) return input.focus();
+      phrase = phrase.replace(`{${input.dataset.slot}}`, input.value.trim());
+    }
+    commands.open = "";
+    runCommand(phrase);
+  };
+  inputs.forEach((input) => input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }));
+  return el("div", { class: "command-open" }, button, ...inputs, el("button", { class: "sheet-button primary", type: "button", onclick: go }, "Run it"));
+}
+
+/* As if it was said from this phone: the chat shows it, its steps and its answer. */
+function runCommand(phrase) {
+  $("#controls").hidden = true;
+  unlockAudio(); // a tap: the answer may be heard
+  send(phrase, { withFile: false });
+}
+
 /* ---------- the lamps (story 161) ----------
    Like the window's Lamps page: all lamps and each one, on or off, brightness, and its colours,
    whites and scenes. A change shows at once; the slider sends while it moves, a few times a
@@ -2687,6 +2767,7 @@ async function openControls() {
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
   loadLamps(); // they answer over the network: shown when they have
+  loadCommands();
   const pick = (name) => async () => {
     if (await control("mode", name)) {
       sheet.hidden = true;
@@ -2726,6 +2807,7 @@ function setupControls() {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#codoh-form").requestSubmit(); }
   });
   $("#clipboard").addEventListener("click", openClipboard);
+  $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
   $("#clip-copy").addEventListener("click", copyHere);
   $("#clip-send").addEventListener("click", sendClipboard);
   $("#clip-close").addEventListener("click", () => { $("#clip").hidden = true; });

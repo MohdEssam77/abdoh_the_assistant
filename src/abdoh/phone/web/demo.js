@@ -162,6 +162,16 @@
   ];
   if (kind === "alarm") later(1200, { type: "alarm", text: "Your 10 minute timer is done.", for: "demo-phone", notified: false });
 
+  // Your commands (the controls), in the Commands page's order.
+  const COMMANDS = [
+    { name: "Good morning", phrase: "good morning", icon: "say", slots: [] },
+    { name: "Focus time", phrase: "focus time", icon: "mode", slots: [] },
+    { name: "Open my email", phrase: "open my email", icon: "open_url", slots: [] },
+    { name: "Movie night", phrase: "movie night", icon: "lamp", slots: [] },
+    { name: "Search YouTube", phrase: "search youtube for {query}", icon: "play_youtube", slots: ["query"] },
+    { name: "Tea timer", phrase: "tea timer", icon: "timer", slots: [] },
+  ];
+
   // The lamps (the controls), as the computer would send them.
   const LAMPS = [
     { id: "a8bb50000001", name: "Desk lamp", kind: "colour", answers: true, how: "warm white 60%", on: true, level: 60 },
@@ -214,6 +224,7 @@
         return { ok: true, text: heard };
       }
       if (path === "/api/screen") return { ok: true, id: "demo" };
+      if (path === "/api/commands") return { ok: true, commands: COMMANDS };
       if (path === "/api/lamps") return { ok: true, lamps: LAMPS, options: LAMP_OPTIONS };
       if (path === "/api/lamp") return { ok: true };
       if (path === "/api/push") return { ok: true, key: "demo", on: method === "POST" ? !body.off : kind === "notify" };

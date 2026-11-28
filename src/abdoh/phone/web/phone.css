@@ -229,6 +229,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .sheet {
   width: 100%; background: var(--panel); border-radius: 20px 20px 0 0; padding: 8px 16px calc(16px + var(--safe-bottom));
   box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.2); animation: up 0.18s ease-out;
+  /* taller than the screen (the controls, with commands, lamps and timers): it scrolls */
+  max-height: calc(100% - 12px - var(--safe-top)); overflow-y: auto; overscroll-behavior: contain;
 }
 @keyframes up { from { transform: translateY(30px); opacity: 0; } }
 .grip { width: 38px; height: 5px; border-radius: 999px; background: var(--border-strong); margin: 0 auto 10px; }
@@ -566,7 +568,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .cx-ask-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .cx-state { color: var(--muted); font-size: 13px; font-weight: 600; }
 .cx-q { display: flex; flex-direction: column; gap: 8px; }
-.cx-own { height: 42px; font-size: 15px; letter-spacing: 0; text-transform: none; text-align: left; padding: 0 12px; font-weight: 400; }
+.cx-own { height: 42px; font-size: 16px; letter-spacing: 0; text-transform: none; text-align: left; padding: 0 12px; font-weight: 400; }
 
 /* A long file name shortens (…) instead of pushing the card past the screen's edge. */
 .msg.media > * { min-width: 0; flex: 1 1 auto; }
@@ -702,3 +704,16 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .lamp-choices { display: flex; flex-direction: column; gap: 10px; padding-left: 38px; }
 .lamp-colours { display: flex; flex-wrap: wrap; gap: 8px; }
 .lamp-colour { --lamp: #fff; width: 30px; height: 30px; border-radius: 50%; background: var(--lamp); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--border-strong); }
+
+/* Your commands in the controls (story 162). */
+.command-list { display: flex; flex-direction: column; gap: 6px; }
+.commands-search { margin: 0 0 8px; }
+.command { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 9px 10px; border-radius: 12px; background: var(--panel-2); color: var(--text); }
+.command:active { background: var(--accent-soft); }
+.command-icon { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
+.command-icon svg { width: 19px; height: 19px; }
+.command-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.command-about b { font-size: 15px; overflow-wrap: anywhere; }
+.control-group .command-about small { margin: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-open { display: flex; flex-direction: column; gap: 8px; }
+.command-open .sheet-button { margin-top: 0; height: 44px; }

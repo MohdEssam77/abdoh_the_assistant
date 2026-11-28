@@ -980,6 +980,13 @@ While the phone has control, the computer shows a banner ("iPhone is using this 
 turns Control on again. It also ends when the live view closes, the app goes to the background,
 or nothing is tapped for a minute. Only one phone at a time.
 
+**Your commands.** Controls → **Your commands**: each of your commands, in the Commands page's
+order (with a search box when there are many). A tap runs it on the computer exactly as if you
+said its phrase from the phone: its steps show live, the answer comes in the chat, and after it
+opens an app or a site you see that screen. A command with a blank ("search youtube for
+{query}") asks for it first. Commands that run programs still need **Your commands may run
+programs**. To change a command, ask Abdoh ("make a command called good evening that ...").
+
 **Lamps.** Controls → **Lamps** (when Abdoh knows your lamps): all lamps and each one, the same
 as the computer's Lamps page: on or off, the brightness (it changes while you slide), and
 **Colours and scenes** with the whites, colours and scenes that lamp has. A change shows at once.
