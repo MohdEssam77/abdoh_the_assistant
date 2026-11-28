@@ -196,22 +196,25 @@ The live view (story 155) becomes a remote control for the laptop.
   for the whole answer: `POST /api/ask {text}` → `{"text": <the answer>}` (a phone request like
   `/api/text`, waited for up to about 50 s; past that it answers "Still working on it, I'll
   send it to the phone" and the answer arrives in the app and as a notification).
-- The Shortcut needs a key: Settings → Phone → **Add a Siri Shortcut** pairs a "Shortcuts"
-  device (its own key, listed with the phones, removable) and shows the address and the key with
-  Copy buttons. The Shortcut only reaches the laptop while the phone's Tailscale is on.
-- **Getting the Shortcut** (the owner's choice, 2026-11-28): an iPhone only adds a shortcut file
-  that Apple signed, and signing a file needs a Mac. Instead, an iCloud link (Apple signs it):
-  1. When the laptop's side is built and works, stop and give the owner short, exact steps to
-     build both Shortcuts on their iPhone (Dictate Text → Get Contents of URL with the address
-     and the `Authorization: Bearer <key>` header → Speak Text; and "Send to Abdoh" for the share
-     sheet), with the address and the key as **Import Questions** (Shortcut details → Setup), so
-     whoever adds it is asked for their own.
-  2. The owner builds them, tries them, and sends back each one's iCloud link (Share → Copy
-     iCloud Link).
-  3. Put those links in Settings → Phone (**Add to Siri**, **Add to the share sheet**), GUIDE.md
-     and docs/index.html: anyone after that adds them with one tap and pastes their address
-     and key. Keep the build-it-yourself steps in GUIDE.md as well, in case a link stops
-     working.
+- **Setting it up, for every user** (the owner's choice, 2026-11-28: each user does it
+  themselves from a dialog; building this story never waits for the owner). In the phone app,
+  Menu → **Add to Siri** (and **Add to the share sheet**) opens a dialog with short, exact steps
+  and what to paste:
+  1. Open the Shortcuts app (a button) and make a new Shortcut.
+  2. Add the actions, in order (Dictate Text → Get Contents of URL → Speak Text; for the share
+     sheet, "Send to Abdoh" as below).
+  3. In Get Contents of URL: the address, method POST, the header `Authorization: Bearer <key>`,
+     each shown with a **Copy** button.
+  4. Name it ("Ask Abdoh") and try it: "Hey Siri, Ask Abdoh".
+  Opening the dialog makes the key: it pairs a "Shortcuts" device (its own key, listed with the
+  phones in Settings → Phone, removable). The same steps are in GUIDE.md. The Shortcut only
+  reaches the laptop while the phone's Tailscale is on.
+- **Optional, later, not part of the build**: an iPhone only adds a ready-made shortcut file that
+  Apple signed (that needs a Mac), but a shortcut someone built can be shared as an iCloud link,
+  which Apple signs. If the owner ever builds both once with the address and the key as
+  **Import Questions** (Shortcut details → Setup) and sends the iCloud links, the dialog gets a
+  one-tap **Add** button that asks for the address and key on adding (the steps stay as the
+  other way). Leave a place for the links (empty: the dialog only shows the steps).
 - **The share sheet**: a second Shortcut, "Send to Abdoh", shown in the share sheet (accepts
   URLs, text, images, files): it asks "What should Abdoh do with it?" (may be left empty) and
   sends it (`/api/upload` for files, then `/api/text`, or the URL or text with the question).
@@ -258,8 +261,8 @@ new) and make sure everything works and nothing is broken.
   screenshots in light and dark.
 - A checklist for the owner to try on the real iPhone (what can't be tested here): allowing
   notifications, a notification with the app closed, a timer ringing on the locked phone,
-  tapping and typing on each screen, the lamps, a command, Siri and the share sheet (through
-  the iCloud links from story 163), the camera.
+  tapping and typing on each screen, the lamps, a command, setting up Siri and the share sheet
+  from the Add to Siri dialog, the camera.
 - GUIDE.md (Abdoh on your phone: each new thing, the iOS 16.4 requirement, the Siri steps),
   docs/index.html (the phone feature and its question), this file's Results, README.md only if
   something big changed.
