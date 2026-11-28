@@ -959,6 +959,14 @@ newer and the app added to the Home Screen; the first time, the iPhone asks you 
 for your phone: Apple's (or Google's) push service only sees that something was sent, never
 what. One switch per phone.
 
+**Timers and reminders.** A timer or reminder you set from the phone ("set a timer for 10
+minutes", "remind me at 6 to call mum") rings on the phone: with the app open, a card and a
+sound (tap **Stop**); with it closed, a notification. The computer only shows it in its
+conversation, quietly (you're away, and others at home shouldn't hear it). If the phone can't be
+reached at all (the app closed and notifications off), it rings on the computer as before, so
+it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
+reminders** lists what's running and when it rings, each with **Cancel**.
+
 **Good to know.**
 - The computer must be on and awake. When it's plugged in, let it never sleep (**Power
   settings** in the card). A sleeping computer can't answer; the phone says so and tries again

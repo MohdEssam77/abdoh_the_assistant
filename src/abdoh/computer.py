@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -113,38 +114,69 @@ def parse_duration(text: str) -> tuple[float, str] | None:
 
 
 class Timers:
-    """Countdown timers; when one finishes, announce() is called with what to say."""
+    """Countdown timers; when one finishes, announce() is called with what to say (and the
+    phone it was set from, which it rings on: ABDOH_EPIC_12.md story 159)."""
 
-    def __init__(self, announce: Callable[[str], None], start_timer=threading.Timer):
+    def __init__(
+        self,
+        announce: Callable[..., None],
+        start_timer=threading.Timer,
+        phone_now: Callable[[], str] = lambda: "",
+        clock: Callable[[], float] = time.time,
+    ):
         self._announce = announce
         self._start_timer = start_timer
-        self._running: list = []
+        self._phone_now = phone_now  # the phone whose request is being handled ("" for none)
+        self._clock = clock
+        self._running: list[dict] = []  # {id, label, at (time.time), phone, timer}
         self._lock = threading.Lock()
 
-    def start(self, duration_text: str) -> str:
+    def start(self, duration_text: str, phone: str | None = None) -> str:
+        """`phone`: the phone it rings on (None: the one asking now, if any)."""
         parsed = parse_duration(duration_text)
         if parsed is None:
             raise ActionError("I didn't catch how long the timer should be.")
         seconds, label = parsed
-        timer = self._start_timer(seconds, self._finished, args=(label,))
+        phone = self._phone_now() if phone is None else phone
+        key = secrets.token_hex(4)
+        timer = self._start_timer(seconds, self._finished, args=(key, label, phone))
         timer.daemon = True
+        item = {"id": key, "label": label, "at": self._clock() + seconds, "phone": phone or ""}
         with self._lock:
-            self._running.append(timer)
+            self._running.append({**item, "timer": timer})
         timer.start()
-        log.info("Timer set: %s (%.0f s)", label, seconds)
+        log.info("Timer set: %s (%.0f s)%s", label, seconds, " from the phone" * bool(phone))
         return f"Okay, {label} timer starting now."
 
-    def _finished(self, label: str) -> None:
+    def _finished(self, key: str, label: str, phone: str = "") -> None:
         with self._lock:
-            me = threading.current_thread()
-            self._running = [t for t in self._running if t is not me]
-        self._announce(f"Your {label} timer is done.")
+            self._running = [t for t in self._running if t["id"] != key]
+        text = f"Your {label} timer is done."
+        if phone:
+            self._announce(text, phone)
+        else:
+            self._announce(text)
+
+    def items(self) -> list[dict]:
+        """The running timers: {id, kind, text, at (epoch seconds), phone}, soonest first."""
+        with self._lock:
+            running = sorted(self._running, key=lambda t: t["at"])
+        return [{"id": t["id"], "kind": "timer", "text": f"{t['label']} timer", "at": t["at"],
+                 "phone": t["phone"]} for t in running]  # fmt: skip
+
+    def cancel(self, key: str) -> bool:
+        with self._lock:
+            found = [t for t in self._running if t["id"] == key]
+            self._running = [t for t in self._running if t["id"] != key]
+        for item in found:
+            item["timer"].cancel()
+        return bool(found)
 
     def cancel_all(self) -> str:
         with self._lock:
             running, self._running = self._running, []
-        for timer in running:
-            timer.cancel()
+        for item in running:
+            item["timer"].cancel()
         return "Timer cancelled." if running else "There's no timer running."
 
 

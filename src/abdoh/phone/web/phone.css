@@ -637,3 +637,31 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .prefs-number { display: flex; align-items: center; gap: 12px; }
 .prefs-range { flex: 1; accent-color: var(--accent); }
 .prefs-value { flex: none; min-width: 64px; text-align: right; font-size: 14px; font-weight: 600; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+
+/* A timer or reminder from this phone, ringing (story 159): above everything, the call too. */
+.alarm {
+  position: fixed; inset: 0; z-index: 12; display: flex; align-items: center; justify-content: center;
+  padding: calc(24px + var(--safe-top)) 16px calc(24px + var(--safe-bottom)); background: rgba(0, 0, 0, 0.5);
+}
+.alarm[hidden] { display: none; }
+.alarm-card {
+  width: min(360px, 100%); background: var(--panel); border-radius: 22px; padding: 26px 20px 18px;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; box-shadow: var(--shadow);
+}
+.alarm-card b { font-size: 22px; }
+.alarm-card p { margin: 0 0 10px; color: var(--muted); font-size: 17px; overflow-wrap: anywhere; }
+.alarm-card .sheet-button { width: 100%; margin: 0; }
+.alarm-icon {
+  width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text); animation: alarm-ring 1s ease-in-out infinite;
+}
+.alarm-icon svg { width: 34px; height: 34px; }
+.alarm-icon.small { width: 34px; height: 34px; animation: none; flex: none; }
+.alarm-icon.small svg { width: 19px; height: 19px; }
+@keyframes alarm-ring { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-12deg); } 40% { transform: rotate(12deg); } 60% { transform: rotate(-6deg); } }
+@media (prefers-reduced-motion: reduce) { .alarm-icon { animation: none; } }
+.alarm-list { display: flex; flex-direction: column; gap: 8px; }
+.alarm-row { display: flex; align-items: center; gap: 10px; }
+.alarm-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.alarm-about b { font-size: 15px; overflow-wrap: anywhere; }
+.control-group .alarm-about small { margin: 0; font-size: 12.5px; }

@@ -10,6 +10,7 @@ import json
 import logging
 import operator
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -247,76 +248,108 @@ class Notes:
 
 
 class Reminders:
-    """Reminders that are said aloud at their time, and survive a restart."""
+    """Reminders that are said aloud at their time, and survive a restart. One set from the
+    phone rings on that phone (its id is kept as "for": ABDOH_EPIC_12.md story 159)."""
 
     def __init__(
         self,
         path: Path,
-        announce: Callable[[str], None],
+        announce: Callable[..., None],
         start_timer=threading.Timer,
         now: Callable[[], datetime] = datetime.now,
+        phone_now: Callable[[], str] = lambda: "",
     ):
         self.path = Path(path)
         self._announce = announce
         self._start_timer = start_timer
         self._now = now
+        self._phone_now = phone_now  # the phone whose request is being handled ("" for none)
         self._lock = threading.Lock()
-        self._items: list[tuple[datetime, str, object]] = []  # (when, text, its timer)
-        for when, text in self._read():
-            self._schedule(when, text)
+        self._items: list[dict] = []  # {id, at, text, phone, timer}
+        for when, text, phone in self._read():
+            self._schedule(when, text, phone)
 
-    def _read(self) -> list[tuple[datetime, str]]:
+    def _read(self) -> list[tuple[datetime, str, str]]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return [(datetime.fromisoformat(d["at"]), str(d["text"])) for d in data]
+            return [(datetime.fromisoformat(d["at"]), str(d["text"]), str(d.get("for") or ""))
+                    for d in data]  # fmt: skip
         except FileNotFoundError:
             return []
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             log.warning("Couldn't read the reminders file %s", self.path, exc_info=True)
             return []
 
     def _write(self) -> None:
-        data = [{"at": when.isoformat(), "text": text} for when, text, _ in self._items]
+        data = [{"at": i["at"].isoformat(), "text": i["text"], **({"for": i["phone"]} if i["phone"]
+                 else {})} for i in self._items]  # fmt: skip
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
         except OSError:
             log.warning("Couldn't save the reminders", exc_info=True)
 
-    def _schedule(self, when: datetime, text: str) -> None:
+    def _schedule(self, when: datetime, text: str, phone: str = "") -> None:
         seconds = max(1.0, (when - self._now()).total_seconds())  # one you missed: right away
-        timer = self._start_timer(seconds, self._due, args=(when, text))
+        key = secrets.token_hex(4)
+        timer = self._start_timer(seconds, self._due, args=(key,))
         timer.daemon = True
         with self._lock:
-            self._items.append((when, text, timer))
-            self._items.sort(key=lambda item: item[0])
+            self._items.append({"id": key, "at": when, "text": text, "phone": phone,
+                                "timer": timer})  # fmt: skip
+            self._items.sort(key=lambda item: item["at"])
         timer.start()
 
-    def add(self, when: datetime, text: str) -> None:
+    def add(self, when: datetime, text: str, phone: str | None = None) -> None:
+        """`phone`: the phone it rings on (None: the one asking now, if any)."""
         text = " ".join(text.split())
         if not text:
             raise ActionError("What should I remind you of?")
-        self._schedule(when, text)
+        phone = self._phone_now() if phone is None else phone
+        self._schedule(when, text, phone or "")
         with self._lock:
             self._write()
-        log.info("Reminder set for %s: %s", when, text)
+        log.info("Reminder set for %s: %s%s", when, text, " (from the phone)" * bool(phone))
 
-    def _due(self, when: datetime, text: str) -> None:
+    def _due(self, key: str) -> None:
         with self._lock:
-            self._items = [i for i in self._items if (i[0], i[1]) != (when, text)]
+            found = [i for i in self._items if i["id"] == key]
+            self._items = [i for i in self._items if i["id"] != key]
             self._write()
-        self._announce(f"Reminder: {text}.")
+        for item in found:
+            text = f"Reminder: {item['text']}."
+            if item["phone"]:
+                self._announce(text, item["phone"])
+            else:
+                self._announce(text)
 
     def pending(self) -> list[tuple[datetime, str]]:
         with self._lock:
-            return [(when, text) for when, text, _ in self._items]
+            return [(i["at"], i["text"]) for i in self._items]
+
+    def items(self) -> list[dict]:
+        """{id, kind, text, at (epoch seconds), phone}, soonest first."""
+        with self._lock:
+            items = list(self._items)
+        return [{"id": i["id"], "kind": "reminder", "text": i["text"], "at": i["at"].timestamp(),
+                 "phone": i["phone"]} for i in items]  # fmt: skip
+
+    def cancel(self, key: str) -> bool:
+        with self._lock:
+            found = [i for i in self._items if i["id"] == key]
+            if not found:
+                return False
+            self._items = [i for i in self._items if i["id"] != key]
+            self._write()
+        found[0]["timer"].cancel()
+        return True
 
     def cancel_all(self) -> int:
         with self._lock:
             items, self._items = self._items, []
             self._write()
-        for _, _, timer in items:
-            timer.cancel()
+        for item in items:
+            item["timer"].cancel()
         return len(items)
 
 

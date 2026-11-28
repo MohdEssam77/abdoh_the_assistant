@@ -29,6 +29,8 @@ Events for the page (each with its number, "seq"):
   {"type": "codoh", "chat", "text", "open", "for"} a Codoh chat the phone started needs it or is
                                           done ("text"), or Abdoh started one for it ("open")
   {"type": "board_picture", "picture"}   a picture on it was found: {what, ok, src, credit}
+  {"type": "alarm", "text", "for", "notified"} a timer or reminder set from that phone rings
+                                          there ("notified": as a notification, its app closed)
 
 Every event goes through one worker thread, in order: the audio of a sentence is made there,
 so a reply's sentences and the line with the whole reply arrive in the order they were said.
@@ -74,7 +76,7 @@ OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
     {"history", "status", "activity", "claude", "mode", "phone_say", "phone_aside",
      "phone_question", "phone_done", "phone_step", "phone_image", "phone_note", "phone_file",
-     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed"}
+     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm"}
 )  # fmt: skip
 
 
@@ -104,6 +106,8 @@ class PhoneHub:
         set_clipboard: Callable[[str], None] | None = None,
         live=None,
         push=None,
+        alarms: Callable[[], list[dict]] | None = None,
+        cancel_alarm: Callable[[str], bool] | None = None,
         today=date.today,
         clock=time.monotonic,
     ):
@@ -114,6 +118,8 @@ class PhoneHub:
         self._screen = screen  # a picture of the screen (JPEG), for "See the screen"
         self.live = live  # the screens, live (phone/live.py)
         self.push = push  # each phone's notifications (phone/push.py), or None
+        self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
+        self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
         self.media = MediaStore(clock)  # pictures and files behind secret links (media.py)
         self._uploads_to = uploads_to  # where files from the phone go (files.upload_folder)
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
@@ -274,6 +280,15 @@ class PhoneHub:
             value = value if isinstance(value, dict) else {}
             self._add({"type": "setting", "key": str(value.get("key") or ""),
                        "text": str(value.get("text") or "")})  # fmt: skip
+        elif kind == "phone_alarm":  # {"text", "for"}: a timer or reminder of that phone's
+            value = value if isinstance(value, dict) else {}
+            text, phone = str(value.get("text") or ""), str(value.get("for") or "")
+            title = "Reminder" if text.startswith("Reminder") else "Timer"
+            sent = self.notify(phone, {"title": title, "body": text, "tag": "alarm",
+                                       "open": "alarm"}, "high")  # fmt: skip
+            # "notified": it rang as a notification, so a page that comes back later doesn't
+            # ring again
+            self._add({"type": "alarm", "text": text, "for": phone, "notified": sent})
         elif kind == "phone_live":  # {"screen"}: the phone shows that screen live
             value = value if isinstance(value, dict) else {}
             self._add({"type": "live", "screen": str(value.get("screen") or "follow"),
@@ -490,7 +505,7 @@ class PhoneHub:
             self._waiting = [*self._waiting, (text, phone, bool(speak))][-20:]
             if not self._in_turn:  # nothing being answered: its events are this phone's
                 self._speak, self._asker = bool(speak), phone
-        request = {"text": text}
+        request = {"text": text, "phone": phone}
         if spoken:
             request["spoken"] = True
         if sent:
@@ -656,17 +671,28 @@ class PhoneHub:
     # ----- the phone's quick controls -----
 
     def controls(self) -> dict:
-        """What the controls show: your modes and the one that's on."""
+        """What the controls show: your modes and the one that's on, and the timers and
+        reminders that are running."""
         try:
             modes = list(self._modes()) if self._modes else []
         except Exception:
             log.exception("Couldn't list the modes for the phone")
             modes = []
-        return {"modes": modes, "mode": self._mode}
+        try:
+            alarms = list(self._alarms()) if self._alarms else []
+        except Exception:
+            log.exception("Couldn't list the timers and reminders for the phone")
+            alarms = []
+        return {"modes": modes, "mode": self._mode, "alarms": alarms}
 
     def control(self, kind: str, value: str = "", speak: bool = False, phone: str = "") -> None:
-        """A mode ("" = normal), a media key (MEDIA), or locking the computer."""
+        """A mode ("" = normal), a media key (MEDIA), locking the computer, or cancelling a
+        timer or reminder (its id)."""
         value = str(value or "")
+        if kind == "cancel":
+            if self._cancel_alarm is None or not self._cancel_alarm(value):
+                raise PhoneError("That one already rang or was cancelled.")
+            return
         if kind == "media" and value not in MEDIA:
             raise PhoneError("That button doesn't do anything.")
         if kind == "mode" and value and value not in self.controls()["modes"]:
