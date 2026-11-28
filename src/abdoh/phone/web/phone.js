@@ -188,6 +188,7 @@ async function openApp() {
   }
   refreshPush();
   openFrom({ open: params.get("open"), chat: params.get("chat") }); // opened by a notification's tap
+  takeShared(); // Android's share sheet
 }
 
 /* A notification was tapped: what it's about (the chat, a Codoh chat, the alarm). */
@@ -512,6 +513,149 @@ function alarmRow(item) {
   });
   row.append(cancel);
   return row;
+}
+
+/* ---------- "Hey Siri, ask Abdoh" and the share sheet (story 163) ----------
+   Two iPhone Shortcuts: "Ask Abdoh" (Siri: what you say goes to Abdoh, its answer is said) and
+   "Send to Abdoh" (in the share sheet: a photo, a file, a link or text, and what to do with it).
+   Opening this makes their key: a "Shortcuts" device of this phone's, listed with the phones on
+   the computer and removed with it, which may only ask. With an iCloud link to a ready-made
+   Shortcut (SIRI_LINKS), Add to Siri opens it and the Shortcut asks once for one pasted text
+   (the address and the key); without one, the steps to make it. Android: Abdoh is in the share
+   menu by itself once installed (the manifest's share_target). */
+
+// The owner's iCloud links to the ready-made Shortcuts ("Share → Copy iCloud Link"): empty
+// until they're made; then Add to Siri is one tap. The steps stay in GUIDE.md either way.
+const SIRI_LINKS = { ask: "", share: "" };
+const SHORTCUT_KEY = "abdoh.shortcut";
+
+async function shortcutKey(fresh = false) {
+  if (DEMO) return "q8Zr1VtM0cX7yKpLw2Hn5BdE9sJf3UaG4iTo6RvYbNk";
+  let key = localStorage.getItem(SHORTCUT_KEY) || "";
+  const made = key && !fresh ? (await api("GET", "/api/shortcut")).made : false;
+  if (!made) {
+    key = (await api("POST", "/api/shortcut")).key;
+    localStorage.setItem(SHORTCUT_KEY, key);
+  }
+  return key;
+}
+
+function copyRow(label, value) {
+  const button = el("button", { class: "pill", type: "button" }, "Copy");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch (error) {
+      const box = el("textarea", {}, value);
+      document.body.append(box);
+      box.select();
+      document.execCommand("copy");
+      box.remove();
+    }
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = "Copy"; }, 1500);
+  });
+  return el("div", { class: "copy-row" }, el("span", {}, el("small", {}, label), el("code", {}, value)), button);
+}
+
+const step = (n, ...body) => el("li", {}, el("span", { class: "n" }, String(n)), el("div", { class: "siri-step" }, ...body));
+const b = (text) => el("b", {}, text);
+
+async function openSiri(kind) {
+  $("#menu").hidden = true;
+  $("#siri-view").hidden = false;
+  $("#siri-title").textContent = kind === "share" ? "Add to the share sheet" : "Add to Siri";
+  dockCall();
+  const body = $("#siri-body");
+  if (!iPhone() && !DEMO) {
+    return body.replaceChildren(el("p", { class: "board-empty" }, kind === "share"
+      ? "On Android, Abdoh is in the share menu by itself once it's installed (Menu → Install app in Chrome): share a photo, a file or a link to Abdoh, then say what to do with it."
+      : "Siri is on iPhones. Here, tap the microphone or start a call in Abdoh."));
+  }
+  body.replaceChildren(el("p", { class: "board-empty" }, "…"));
+  let key;
+  try {
+    key = await shortcutKey();
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    return body.replaceChildren(el("p", { class: "board-empty" }, error.shown ? error.message : "Can't reach your computer right now."));
+  }
+  const origin = DEMO ? "https://laptop.tail1234.ts.net" : location.origin;
+  body.replaceChildren(...siriSteps(kind, origin, key));
+}
+
+function closeSiri() {
+  $("#siri-view").hidden = true;
+  dockCall();
+}
+
+function siriSteps(kind, origin, key) {
+  const share = kind === "share";
+  const name = share ? "Send to Abdoh" : "Ask Abdoh";
+  const link = SIRI_LINKS[share ? "share" : "ask"];
+  const intro = el("p", { class: "siri-intro" }, share
+    ? "A Shortcut in your share sheet: share a photo, a file, a link or some text to Abdoh, and say what to do with it (“what plant is this?”, “open this on my laptop”). With nothing to do, it's only saved on the computer."
+    : "A Shortcut for Siri: say “Hey Siri, Ask Abdoh”, then what you want. Abdoh answers out loud, like Siri.");
+  const after = [
+    el("p", { class: "siri-note" }, "It reaches your computer only while Tailscale is on, on this phone and there. The key is this phone's Shortcuts' own: remove it on the computer in Settings → Phone."),
+    el("button", { class: "link", type: "button", onclick: async () => {
+      if (!confirm("Make a new key? Your Shortcuts stop working until you paste the new one into them.")) return;
+      try { siriView(kind, await shortcutKey(true)); } catch (error) { failed(error); }
+    } }, "Make a new key"),
+  ];
+  if (link) {
+    return [intro, el("ol", { class: "steps" },
+      step(1, el("a", { class: "sheet-button primary siri-open", href: link, target: "_blank", rel: "noopener" }, share ? "Get “Send to Abdoh”" : "Get “Ask Abdoh”"),
+        el("span", {}, "Then tap ", b("Add Shortcut"), ".")),
+      step(2, el("span", {}, "When it asks for the text from Abdoh, paste this:"), copyRow("Address and key", `${origin} ${key}`)),
+      step(3, el("span", {}, share ? "Share something, and pick " : "Try it: “Hey Siri, ", b(name), share ? " in the share sheet." : "”."))), ...after];
+  }
+  const url = el("span", {}, "In ", b("Get Contents of URL"), ": tap URL and paste:");
+  const steps = [
+    step(1, el("a", { class: "sheet-button primary siri-open", href: "shortcuts://create-shortcut" }, "Open Shortcuts"),
+      el("span", {}, "It opens a new Shortcut. Add the actions below in order: tap ", b("Search Actions"), " and type each one's name.")),
+  ];
+  if (share) {
+    steps.push(step(2, el("span", {}, "Tap ⓘ at the bottom, turn on ", b("Show in Share Sheet"), ", tap ", b("Done"), ". At the top, receive ", b("Any"), " input.")));
+    steps.push(step(3, el("span", {}, b("Ask for Input"), ": Text, with the prompt:"), copyRow("Prompt", "What should Abdoh do with it?")));
+  } else {
+    steps.push(step(2, b("Dictate Text")));
+  }
+  const at = steps.length + 1;
+  steps.push(step(at, url, copyRow("URL", `${origin}/api/${share ? "share" : "ask"}`),
+    el("span", {}, "Tap ", b("›"), " (Show More): ", b("Method"), " POST. ", b("Headers"), ": add one, Key ", b("Authorization"), ", Text:"),
+    copyRow("Header value", `Bearer ${key}`),
+    share
+      ? el("span", {}, b("Request Body"), " Form. Add a ", b("File"), " field, key ", b("item"), ", value ", b("Shortcut Input"), "; a ", b("Text"), " field, key ", b("link"), ", value ", b("Shortcut Input"), "; and a ", b("Text"), " field, key ", b("question"), ", value ", b("Provided Input"), ".")
+      : el("span", {}, b("Request Body"), " JSON. Add a ", b("Text"), " field, key ", b("text"), ", value ", b("Dictated Text"), ".")));
+  steps.push(step(at + 1, el("span", {}, b("Get Dictionary Value"), ": Value for key ", b("text"), " in ", b("Contents of URL"), ".")));
+  steps.push(step(at + 2, el("span", {}, b(share ? "Show Notification" : "Speak Text"), ": ", b("Dictionary Value"), ".")));
+  steps.push(step(at + 3, el("span", {}, "Tap the name at the top, call it ", b(name), ", and tap ", b("Done"), ". ",
+    share ? "Share something and pick Send to Abdoh." : "Try it: “Hey Siri, Ask Abdoh”.")));
+  return [intro, el("ol", { class: "steps" }, steps), ...after];
+}
+
+function siriView(kind, key) {
+  $("#siri-body").replaceChildren(...siriSteps(kind, DEMO ? "https://laptop.tail1234.ts.net" : location.origin, key));
+  toast("A new key: paste it into your Shortcuts");
+}
+
+/* Android's share sheet: the service worker kept what came (sw.js); it goes into the message
+   box and as the next message's file, for you to say what to do with it. */
+async function takeShared() {
+  const shared = params.get("shared");
+  if (!shared) return;
+  history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  if (shared !== "1" || !("caches" in window)) return note("That didn't come through. Open Abdoh once, then share again.");
+  const cache = await caches.open("abdoh-share");
+  const text = await cache.match("/shared/text");
+  const file = await cache.match("/shared/file");
+  if (text) $("#text").value = (await text.text()).trim();
+  if (file) attach(new File([await file.blob()], decodeURIComponent(file.headers.get("X-Name") || "shared")));
+  await cache.delete("/shared/text");
+  await cache.delete("/shared/file");
+  $("#text").dispatchEvent(new Event("input"));
+  $("#text").focus();
 }
 
 /* ---------- your commands with one tap (story 162) ----------
@@ -1160,7 +1304,7 @@ function setupRemote() {
 /* A call while the screen is live, the board is up or Codoh is open: the call is a bar on top
    (it goes on), and comes back when they close (or with a tap on the bar). */
 function dockCall() {
-  const docked = call.on && (live.open || board.open || codoh.open || prefs.open);
+  const docked = call.on && (live.open || board.open || codoh.open || prefs.open || !$("#siri-view").hidden);
   $("#call").classList.toggle("docked", docked);
   $("#call-bar").hidden = !docked;
   document.body.classList.toggle("call-docked", docked);
@@ -1172,6 +1316,7 @@ function backToCall() {
   if (board.open) closeBoard();
   if (codoh.open) closeCodoh();
   if (prefs.open) closeSettings();
+  if (!$("#siri-view").hidden) closeSiri();
 }
 
 /* ---------- pictures and files from the computer (stories 148, 149) ----------
@@ -2833,6 +2978,9 @@ function setupMenu() {
   $("#notify").addEventListener("change", switchPush);
   $("#open-codoh").addEventListener("click", () => openCodoh());
   $("#open-settings").addEventListener("click", openSettings);
+  $("#open-siri").addEventListener("click", () => openSiri("ask"));
+  $("#open-share").addEventListener("click", () => openSiri("share"));
+  $("#siri-close").addEventListener("click", closeSiri);
   $("#settings-close").addEventListener("click", closeSettings);
   $("#menu-close").addEventListener("click", () => { menu.hidden = true; });
   menu.addEventListener("click", (e) => { if (e.target === menu) menu.hidden = true; });

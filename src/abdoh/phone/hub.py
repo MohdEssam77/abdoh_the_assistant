@@ -94,6 +94,9 @@ class PhoneGone(PhoneError):
 FILE_GONE = "That file isn't on the computer any more (an hour at most): pick it again."
 # No poll from a phone for this long, and none waiting: its page is closed (or asleep).
 AWAY_SECONDS = 12.0
+# "Hey Siri, ask Abdoh" (story 163): the Shortcut waits this long for the whole answer.
+ASK_SECONDS = 50.0
+STILL_WORKING = "Still working on it. I'll send the answer to your phone."
 
 
 def lamp_setting(data: dict) -> str:
@@ -180,7 +183,9 @@ class PhoneHub:
         self._asker = ""  # ... and its id: the events of that answer are for it
         # Requests waiting for their turn: (their text, phone, speak). Each one's turn starts
         # with its "You (phone): ..." line, which may come in another order than the asks.
-        self._waiting: list[tuple[str, str, bool]] = []
+        # (its text, phone, speak, and its waiter: a Shortcut waiting for the answer, or None)
+        self._waiting: list[tuple[str, str, bool, dict | None]] = []
+        self._turn_waiter: dict | None = None  # ... the one whose turn it is
         self._in_turn = False
         self._answer = ""  # the answer of the turn being answered, for its notification
         self._questioned = False  # ... a question in it was notified instead
@@ -277,11 +282,15 @@ class PhoneHub:
                 self._in_turn = False
                 answer, self._answer = self._answer, ""
                 questioned, self._questioned = self._questioned, False
+                waiter, self._turn_waiter = self._turn_waiter, None
+            if waiter is not None and self._answered(waiter, answer):
+                return  # the Shortcut got it (and said it)
             if answer and not questioned:  # it was answered while the app was away
                 from abdoh.phone.push import first_sentence
 
-                self.notify(self._asker, {"title": "Abdoh", "body": first_sentence(answer),
-                                          "tag": "answer", "open": "chat"})  # fmt: skip
+                to = (waiter or {}).get("notify") or self._asker
+                self.notify(to, {"title": "Abdoh", "body": first_sentence(answer),
+                                 "tag": "answer", "open": "chat"})  # fmt: skip
         elif kind == "phone_step":
             self._add({"type": "step", "text": str(value or "")[:200], "for": self._asker})
         elif kind == "phone_note":  # a line, or {"text", "for"}
@@ -370,12 +379,13 @@ class PhoneHub:
 
     def _turn_starts(self, text: str) -> None:
         """The request with this text is being answered now (under self._cond)."""
-        for i, (asked, phone, speak) in enumerate(self._waiting):
+        for i, (asked, phone, speak, waiter) in enumerate(self._waiting):
             if asked == text:
                 del self._waiting[i]
                 self._asker, self._speak = phone, speak
                 self._in_turn = True
                 self._answer, self._questioned = "", False
+                self._turn_waiter = waiter
                 break
 
     def codoh_sent(self, chat: str, phone: str) -> None:
@@ -529,11 +539,14 @@ class PhoneHub:
         phone: str = "",
         spoken: bool = False,
         files: list[str] | None = None,
+        rings: str = "",
+        waiter: dict | None = None,
     ) -> str:
         """A request from the phone (`phone`: its id; its reply is spoken there). `spoken`: it
         was said, not typed (the week's conversations keep which). `files`: the ids of files
         it sent first (save); the request names them ("[sent photo.jpg]"), and Claude gets
-        where they are."""
+        where they are. `rings`: the phone a timer set now rings on (a Shortcut's: its
+        phone's); `waiter`: a Shortcut waiting for the answer (ask_wait)."""
         text = " ".join(str(text or "").split())[:MAX_TEXT]
         sent = self._sent_files(files or [])
         if sent and not text:  # only a file: it's for using later, nothing to answer
@@ -545,16 +558,73 @@ class PhoneHub:
             raise PhoneError("Type something to ask Abdoh.")
         sent = [*earlier, *sent]
         with self._cond:
-            self._waiting = [*self._waiting, (text, phone, bool(speak))][-20:]
+            self._waiting = [*self._waiting, (text, phone, bool(speak), waiter)][-20:]
             if not self._in_turn:  # nothing being answered: its events are this phone's
                 self._speak, self._asker = bool(speak), phone
-        request = {"text": text, "phone": phone}
+        request = {"text": text, "phone": rings or phone}
         if spoken:
             request["spoken"] = True
         if sent:
             request["files"] = [str(p) for p in sent]
         self.bus.request("phone", request)
         return text
+
+    # ----- Siri and the share sheet (story 163) -----
+
+    def ask_wait(
+        self, text: str, phone: str, owner: str = "", files=None, wait: float = ASK_SECONDS
+    ) -> dict:
+        """ "Hey Siri, ask Abdoh": a request from a Shortcut (`phone`: its device), and the whole
+        answer, waited for up to `wait` seconds; past that, it's said that it comes to the phone
+        (`owner`), in the app and as a notification. A timer set by it rings on that phone."""
+        waiter = {"done": threading.Event(), "answer": "", "late": False, "notify": owner}
+        self.ask(text, False, phone, files=files, rings=owner, waiter=waiter)
+        if not waiter["done"].wait(wait):
+            with self._cond:
+                waiter["late"] = not waiter["done"].is_set()
+            if waiter["late"]:
+                log.info("A Shortcut's answer takes long: it goes to the phone")
+                return {"ok": True, "text": STILL_WORKING, "later": True}
+        return {"ok": True, "text": waiter["answer"] or "Done."}
+
+    def _answered(self, waiter: dict, answer: str) -> bool:
+        """The turn a Shortcut waits for is over. True if it was still waiting (it says the
+        answer); False if it gave up (the answer is notified)."""
+        with self._cond:
+            waiter["answer"] = answer
+            waiter["done"].set()
+            return not waiter["late"]
+
+    def share(self, fields: dict, files: list[Path], phone: str, owner: str = "") -> dict:
+        """Something from the share sheet ("Send to Abdoh"): files (saved already), or a link or
+        some text, with what to do with it ("question"). Nothing to do: only kept, quietly, as
+        with the paperclip; else asked like a Shortcut (the answer comes back)."""
+        question = " ".join(str(fields.get("question") or "").split())
+        link = str(fields.get("link") or fields.get("text") or "").strip()
+        if files:
+            ids = []
+            with self._audio_lock:
+                for path in files:
+                    key = secrets.token_hex(8)
+                    self._uploads[key] = (path, self._clock())
+                    ids.append(key)
+            if not question:
+                self._keep_sent(files, owner or phone)
+                folder = files[0].parent
+                return {"ok": True, "text": f"Saved on your computer, in {folder.parent.name} › "
+                        f"{folder.name}."}  # fmt: skip
+            return self.ask_wait(question, phone, owner, files=ids)
+        if link.startswith(("file:", "/")):  # a file's path, not a link (its bytes didn't come)
+            link = ""
+        if not link:
+            raise PhoneError("Nothing came to share. Share a photo, a file, a link or some text.")
+        shown = link if len(link) <= 300 else link[:299] + "…"
+        if not question:
+            self.bus.emit("history", f"{PHONE_LINE}[shared {shown}]")
+            return {"ok": True, "text": "Kept in your conversation with Abdoh."}
+        is_link = re.fullmatch(r"https?://\S+", link) is not None
+        return self.ask_wait(f"{question} {link}" if is_link else f"{question}: “{link}”",
+                             phone, owner)  # fmt: skip
 
     def _keep_sent(self, sent: list[Path], phone: str) -> str:
         """Files the phone sent without a word: saved, said where, nothing answered."""
@@ -609,6 +679,20 @@ class PhoneHub:
             self._uploads[key] = (path, self._clock())
         size = path.stat().st_size
         return {"id": key, "name": path.name, "size": size, "kind": file_kind(file_type(path.name))}
+
+    def save_form(self, reader, length: int, content_type: str) -> tuple[dict, list[Path]]:
+        """The share sheet's form: its fields, and its files saved where the phone's go."""
+        from abdoh.phone.files import FileProblem, save_form
+
+        if self._uploads_to is None:
+            raise PhoneError("Abdoh can't take files from the phone here.")
+        try:
+            return save_form(self._uploads_to(), reader, length, content_type)
+        except FileProblem as e:
+            raise PhoneError(str(e)) from e
+        except OSError as e:
+            log.exception("Couldn't save what the phone shared")
+            raise PhoneError("Abdoh couldn't save that on the computer.") from e
 
     def clipboard(self) -> str:
         if self._clipboard is None:
