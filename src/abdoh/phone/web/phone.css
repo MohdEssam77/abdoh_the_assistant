@@ -727,3 +727,14 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .copy-row span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .copy-row small { color: var(--muted); font-size: 12px; }
 .copy-row code { font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+
+/* The phone's camera (story 164): above the conversation, which goes on below it. */
+.camera { position: relative; flex: none; height: 42vh; background: #000; overflow: hidden; }
+.camera[hidden] { display: none; }
+.camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.camera.selfie video { transform: scaleX(-1); }
+.camera-badge { position: absolute; top: 10px; left: 10px; padding: 5px 10px; border-radius: 999px; font-size: 12.5px; color: #fff; background: rgba(0, 0, 0, 0.5); }
+.camera-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; padding: 10px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.55)); }
+.camera-bar .viewer-button { height: 34px; padding: 0 14px; font-size: 14px; }
+.camera-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fcd34d; font-size: 14px; line-height: 1.4; }
+.call-docked.camera-on .app { padding-top: 58px; }

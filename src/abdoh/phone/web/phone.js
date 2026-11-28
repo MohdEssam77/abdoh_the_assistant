@@ -515,6 +515,106 @@ function alarmRow(item) {
   return row;
 }
 
+/* ---------- the phone's camera, live (story 164) ----------
+   Camera shows it above the conversation: while it's open, each request (typed, said, or on a
+   call) takes the camera's picture at that moment along, and Abdoh answers about it ("what am I
+   looking at?", "read this label"). One picture per request, not a stream. The camera is asked
+   for only when Camera opens, and stops when it closes or the app goes to the background. */
+
+const camera = { on: false, stream: null, facing: "environment" };
+
+async function openCamera() {
+  $("#menu").hidden = true;
+  camera.on = true;
+  $("#camera").hidden = false;
+  document.body.classList.add("camera-on");
+  cameraNote("");
+  dockCall();
+  await startCamera();
+}
+
+async function startCamera() {
+  stopCameraStream();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return cameraNote("The camera can't be used here. Open Abdoh from your Home Screen (it needs https).");
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: camera.facing }, width: { ideal: 1280 }, height: { ideal: 960 } } });
+  } catch (error) {
+    return cameraNote(error && error.name === "NotAllowedError"
+      ? "Abdoh may not use the camera. Allow it (on an iPhone: Settings → Safari → Camera; the Home Screen app may ask again after a while), then open Camera again."
+      : "The camera isn't available right now.");
+  }
+  if (!camera.on) return stream.getTracks().forEach((track) => track.stop()); // closed meanwhile
+  camera.stream = stream;
+  $("#camera-video").srcObject = stream;
+  $("#camera").classList.toggle("selfie", camera.facing === "user");
+}
+
+function cameraNote(text) {
+  $("#camera-note").textContent = text;
+  $("#camera-note").hidden = !text;
+}
+
+function stopCameraStream() {
+  if (camera.stream) camera.stream.getTracks().forEach((track) => track.stop()); // the camera is free
+  camera.stream = null;
+  $("#camera-video").srcObject = null;
+}
+
+function closeCamera() {
+  camera.on = false;
+  stopCameraStream();
+  $("#camera").hidden = true;
+  document.body.classList.remove("camera-on");
+  dockCall();
+}
+
+function flipCamera() {
+  camera.facing = camera.facing === "environment" ? "user" : "environment";
+  startCamera();
+}
+
+/* What the camera sees now, as a JPEG (1280 px at most), or null. */
+function cameraBlob() {
+  const video = $("#camera-video");
+  if (!camera.stream || !video.videoWidth) return Promise.resolve(null);
+  const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = el("canvas", { width: Math.round(video.videoWidth * scale), height: Math.round(video.videoHeight * scale) });
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+}
+
+/* The camera's picture for the request being sent: its id on the computer ("": no camera). */
+async function cameraShot() {
+  if (!camera.on) return "";
+  if (DEMO) return "demo-camera";
+  const blob = await cameraBlob();
+  if (!blob) return "";
+  return (await api("POST", "/api/camera", blob)).id || "";
+}
+
+/* Keep this one: saved on the computer like a photo sent with the paperclip, quietly. */
+async function keepPhoto() {
+  if (DEMO) return toast("Saved on your computer, in Downloads › From your phone");
+  const blob = await cameraBlob();
+  if (!blob) return toast("The camera isn't showing anything yet.");
+  const name = `Camera ${new Date().toLocaleString("sv").replace(/:/g, ".")}.jpg`;
+  try {
+    const response = await fetch(`/api/upload?name=${encodeURIComponent(name)}`, { method: "POST", body: blob,
+      headers: { Authorization: `Bearer ${S.key}` }, cache: "no-store" });
+    if (response.status === 401) throw new Unpaired();
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw { shown: true, message: data.error || "The picture didn't reach the computer." };
+    await api("POST", "/api/text", { text: "", files: [data.id] });
+    toast("Saved on your computer");
+  } catch (error) {
+    failed(error);
+  }
+}
+
 /* ---------- "Hey Siri, ask Abdoh" and the share sheet (story 163) ----------
    Two iPhone Shortcuts: "Ask Abdoh" (Siri: what you say goes to Abdoh, its answer is said) and
    "Send to Abdoh" (in the share sheet: a photo, a file, a link or text, and what to do with it).
@@ -1304,7 +1404,7 @@ function setupRemote() {
 /* A call while the screen is live, the board is up or Codoh is open: the call is a bar on top
    (it goes on), and comes back when they close (or with a tap on the bar). */
 function dockCall() {
-  const docked = call.on && (live.open || board.open || codoh.open || prefs.open || !$("#siri-view").hidden);
+  const docked = call.on && (live.open || board.open || codoh.open || prefs.open || !$("#siri-view").hidden || camera.on);
   $("#call").classList.toggle("docked", docked);
   $("#call-bar").hidden = !docked;
   document.body.classList.toggle("call-docked", docked);
@@ -1317,6 +1417,7 @@ function backToCall() {
   if (codoh.open) closeCodoh();
   if (prefs.open) closeSettings();
   if (!$("#siri-view").hidden) closeSiri();
+  if (camera.on) closeCamera();
 }
 
 /* ---------- pictures and files from the computer (stories 148, 149) ----------
@@ -2210,7 +2311,8 @@ async function send(text, { withFile = true } = {}) {
   render();
   scrollDown(true);
   try {
-    const data = await api("POST", "/api/text", { text, speak: S.speak, files: file ? [file.id] : [] });
+    const shot = await cameraShot(); // the camera is open: what it sees goes along
+    const data = await api("POST", "/api/text", { text, speak: S.speak, files: file ? [file.id] : [], camera: shot });
     if (data.quiet) S.final = true; // only a file: kept on the computer, nothing to answer
     else S.asked += 1;
     render();
@@ -2482,7 +2584,9 @@ async function sendVoice(pcm, { speak = S.speak, inCall = false } = {}) {
   };
   let data;
   try {
-    const query = [speak ? "speak=1" : "", file ? `files=${encodeURIComponent(file.id)}` : ""].filter(Boolean).join("&");
+    const shot = await cameraShot(); // the camera is open: what it sees goes along
+    const query = [speak ? "speak=1" : "", file ? `files=${encodeURIComponent(file.id)}` : "",
+      shot ? `camera=${encodeURIComponent(shot)}` : ""].filter(Boolean).join("&");
     data = await api("POST", `/api/voice${query ? `?${query}` : ""}`, pcm, { timeout: 60000 });
   } catch (error) {
     drop();
@@ -2978,6 +3082,11 @@ function setupMenu() {
   $("#notify").addEventListener("change", switchPush);
   $("#open-codoh").addEventListener("click", () => openCodoh());
   $("#open-settings").addEventListener("click", openSettings);
+  $("#open-camera").addEventListener("click", openCamera);
+  $("#call-camera").addEventListener("click", openCamera);
+  $("#camera-close").addEventListener("click", closeCamera);
+  $("#camera-flip").addEventListener("click", flipCamera);
+  $("#camera-keep").addEventListener("click", keepPhoto);
   $("#open-siri").addEventListener("click", () => openSiri("ask"));
   $("#open-share").addEventListener("click", () => openSiri("share"));
   $("#siri-close").addEventListener("click", closeSiri);
@@ -3010,6 +3119,7 @@ function fitToScreen() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && call.on) endCall("The call ended when Abdoh went to the background.");
   if (document.hidden && remote.on) controlOff(); // the computer's mouse isn't left to a phone in a pocket
+  if (document.hidden && camera.on) closeCamera(); // the camera stops in the background
   tellPresence();
   if (!document.hidden && S.wake) S.wake(); // back in the app: try again now
   if (!document.hidden && S.boot) refreshPush();

@@ -224,6 +224,7 @@
         return { ok: true, text: heard };
       }
       if (path === "/api/screen") return { ok: true, id: "demo" };
+      if (path === "/api/camera") return { ok: true, id: "demo-camera" };
       if (path === "/api/commands") return { ok: true, commands: COMMANDS };
       if (path === "/api/lamps") return { ok: true, lamps: LAMPS, options: LAMP_OPTIONS };
       if (path === "/api/lamp") return { ok: true };

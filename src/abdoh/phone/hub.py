@@ -94,6 +94,10 @@ class PhoneGone(PhoneError):
 FILE_GONE = "That file isn't on the computer any more (an hour at most): pick it again."
 # No poll from a phone for this long, and none waiting: its page is closed (or asleep).
 AWAY_SECONDS = 12.0
+# The phone's camera (story 164): its pictures, in Abdoh's own folder, for an hour.
+CAMERA_FOLDER = "phone_camera"
+MAX_CAMERA = 6_000_000
+CAMERA_GONE = "That camera picture is gone. Ask again."
 # "Hey Siri, ask Abdoh" (story 163): the Shortcut waits this long for the whole answer.
 ASK_SECONDS = 50.0
 STILL_WORKING = "Still working on it. I'll send the answer to your phone."
@@ -142,6 +146,7 @@ class PhoneHub:
         cancel_alarm: Callable[[str], bool] | None = None,
         lamps: Callable[[], object] | None = None,
         commands: Callable[[], list] | None = None,
+        camera_to: Callable[[], Path] | None = None,
         today=date.today,
         clock=time.monotonic,
     ):
@@ -156,6 +161,9 @@ class PhoneHub:
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
         self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
         self._commands = commands  # your commands (registry.Command), in the Commands page's order
+        self._camera_to = camera_to  # where the camera's pictures go (Abdoh's own folder)
+        self._cameras: dict[str, Path] = {}  # their ids
+        self._pruned = float("-inf")
         self.media = MediaStore(clock)  # pictures and files behind secret links (media.py)
         self._uploads_to = uploads_to  # where files from the phone go (files.upload_folder)
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
@@ -454,6 +462,7 @@ class PhoneHub:
     # ----- what the page reads -----
 
     def state(self) -> dict:
+        self.prune_camera()
         with self._cond:
             return {
                 "boot": self.boot,
@@ -541,13 +550,16 @@ class PhoneHub:
         files: list[str] | None = None,
         rings: str = "",
         waiter: dict | None = None,
+        camera: str = "",
     ) -> str:
         """A request from the phone (`phone`: its id; its reply is spoken there). `spoken`: it
         was said, not typed (the week's conversations keep which). `files`: the ids of files
         it sent first (save); the request names them ("[sent photo.jpg]"), and Claude gets
         where they are. `rings`: the phone a timer set now rings on (a Shortcut's: its
-        phone's); `waiter`: a Shortcut waiting for the answer (ask_wait)."""
+        phone's); `waiter`: a Shortcut waiting for the answer (ask_wait). `camera`: the id of
+        the camera's picture taken with it (story 164): Claude sees it."""
         text = " ".join(str(text or "").split())[:MAX_TEXT]
+        picture = self._camera_picture(camera) if camera else None
         sent = self._sent_files(files or [])
         if sent and not text:  # only a file: it's for using later, nothing to answer
             return self._keep_sent(sent, phone)
@@ -566,6 +578,8 @@ class PhoneHub:
             request["spoken"] = True
         if sent:
             request["files"] = [str(p) for p in sent]
+        if picture is not None:
+            request["camera"] = str(picture)
         self.bus.request("phone", request)
         return text
 
@@ -716,14 +730,70 @@ class PhoneHub:
             raise PhoneError("Abdoh couldn't set the computer's clipboard.") from e
 
     def hear(
-        self, audio: bytes, speak: bool = False, phone: str = "", files: list[str] | None = None
+        self,
+        audio: bytes,
+        speak: bool = False,
+        phone: str = "",
+        files: list[str] | None = None,
+        camera: str = "",
     ) -> str:
         """A spoken request from the phone: what was heard ("" if nothing), then asked (with
-        the files it sent first, like a typed one)."""
+        the files it sent first, and the camera's picture, like a typed one)."""
         text = self._transcribe(audio)
         if text:
-            return self.ask(text, speak, phone, spoken=True, files=files)
+            return self.ask(text, speak, phone, spoken=True, files=files, camera=camera)
         return text
+
+    # ----- the phone's camera (story 164) -----
+
+    def save_camera(self, jpeg: bytes) -> str:
+        """The camera's picture at the moment of a request: kept in Abdoh's own folder (not
+        Downloads) for an hour. Its id goes with the request."""
+        if self._camera_to is None:
+            raise PhoneError("Abdoh can't take the camera's pictures here.")
+        if not jpeg.startswith(b"\xff\xd8") or len(jpeg) > MAX_CAMERA:
+            raise PhoneError("That camera picture wasn't readable.")
+        folder = self._camera_to()
+        self.prune_camera(force=True)
+        key = secrets.token_hex(8)
+        path = folder / f"camera-{time.strftime('%Y%m%d-%H%M%S')}-{key[:4]}.jpg"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(jpeg)
+        except OSError as e:
+            log.exception("Couldn't keep the camera's picture")
+            raise PhoneError("Abdoh couldn't keep the camera's picture.") from e
+        with self._audio_lock:
+            self._cameras[key] = path
+        log.info("The phone's camera, with a request (%d KB)", len(jpeg) // 1024)
+        return key
+
+    def _camera_picture(self, key: str) -> Path:
+        with self._audio_lock:
+            path = self._cameras.get(str(key))
+        if path is None or not path.is_file():
+            raise PhoneGone(CAMERA_GONE)
+        return path
+
+    def prune_camera(self, force: bool = False) -> None:
+        """The camera's pictures older than an hour are deleted (looked at once a minute)."""
+        if self._camera_to is None:
+            return
+        now = time.time()
+        if not force and now - self._pruned < 60:
+            return
+        self._pruned = now
+        try:
+            old = [p for p in self._camera_to().glob("camera-*.jpg")
+                   if now - p.stat().st_mtime > KEEP_SECONDS]  # fmt: skip
+        except OSError:
+            return
+        for path in old:
+            path.unlink(missing_ok=True)
+        if old:
+            log.info("Deleted %d old picture(s) of the phone's camera", len(old))
+        with self._audio_lock:
+            self._cameras = {k: p for k, p in self._cameras.items() if p not in old}
 
     def hear_over(self, audio: bytes, speak: bool = False, phone: str = "") -> dict:
         """What you said over Abdoh's answer on a call (story 146): {"text", "kind", "heard"}.

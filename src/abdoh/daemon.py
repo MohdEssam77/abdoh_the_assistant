@@ -1064,6 +1064,7 @@ class Daemon:
         phone=False,
         spoken=False,
         files=None,
+        camera: str = "",
     ) -> str:
         """Route one request and speak the reply. Never raises.
 
@@ -1080,6 +1081,7 @@ class Daemon:
             self._phone_turn = self.router.phone = bool(phone)
             self._phone_asker = phone if isinstance(phone, str) else ""
             self.router.phone_files = list(files or []) if phone else []
+            self.router.phone_camera = str(camera or "") if phone else ""
             if phone:
                 self._phone_app = ""  # a new request: nothing opened for it yet
             try:
@@ -1088,6 +1090,7 @@ class Daemon:
                 self._phone_turn = self.router.phone = False
                 self._phone_asker = ""
                 self.router.phone_files = []
+                self.router.phone_camera = ""
 
     def phone_now(self) -> str:
         """The phone whose request is being handled ("" for the laptop's): a timer or reminder
@@ -1493,7 +1496,8 @@ class Daemon:
                 try:
                     self.handle_text(text, phone=str(value.get("phone") or "") or True,
                                      spoken=bool(value.get("spoken")),
-                                     files=value.get("files"))  # fmt: skip
+                                     files=value.get("files"),
+                                     camera=str(value.get("camera") or ""))  # fmt: skip
                 finally:
                     self.bus.emit("phone_done", None)  # a call on the phone listens again
         elif kind == "phone_control":  # the phone's quick controls: {"kind", "value"}
