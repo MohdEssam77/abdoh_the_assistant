@@ -82,11 +82,14 @@ class Phones:
         if not isinstance(phones, list):
             return []
         keep = ("id", "name", "key_hash", "added", "seen")
-        return [
-            {k: p.get(k) for k in keep}
-            for p in phones
-            if isinstance(p, dict) and isinstance(p.get("key_hash"), str) and p.get("id")
-        ]
+        read = []
+        for p in phones:
+            if isinstance(p, dict) and isinstance(p.get("key_hash"), str) and p.get("id"):
+                phone = {k: p.get(k) for k in keep}
+                if isinstance(p.get("push"), dict):  # its notifications (phone/push.py)
+                    phone["push"] = p["push"]
+                read.append(phone)
+        return read
 
     def _write(self) -> None:
         write_atomic(self.path, json.dumps({"phones": self._phones}, indent=2) + "\n")
@@ -158,6 +161,35 @@ class Phones:
         with self._lock:
             phones = [{k: p[k] for k in ("id", "name", "added", "seen")} for p in self._phones]
         return sorted(phones, key=lambda p: p.get("added") or 0, reverse=True)
+
+    # ----- notifications (phone/push.py) -----
+
+    def set_push(self, phone_id: str, subscription: dict | None, only: str = "") -> bool:
+        """The phone's notification subscription (None: off). `only`: turn off only if it's still
+        the one at that address (the phone may have made a new one meanwhile)."""
+        with self._lock:
+            for phone in self._phones:
+                if phone["id"] != phone_id:
+                    continue
+                old = phone.get("push")
+                if subscription is None:
+                    if old is None or (only and old.get("endpoint") != only):
+                        return False
+                    phone.pop("push", None)
+                elif old == subscription:
+                    return True
+                else:
+                    phone["push"] = dict(subscription)
+                self._write()
+                return True
+        return False
+
+    def push_for(self, phone_id: str) -> dict | None:
+        with self._lock:
+            for phone in self._phones:
+                if phone["id"] == phone_id and phone.get("push"):
+                    return dict(phone["push"])
+        return None
 
     def remove(self, phone_id: str) -> bool:
         with self._lock:
