@@ -138,6 +138,7 @@ class PhoneHub:
         alarms: Callable[[], list[dict]] | None = None,
         cancel_alarm: Callable[[str], bool] | None = None,
         lamps: Callable[[], object] | None = None,
+        commands: Callable[[], list] | None = None,
         today=date.today,
         clock=time.monotonic,
     ):
@@ -151,6 +152,7 @@ class PhoneHub:
         self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
         self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
+        self._commands = commands  # your commands (registry.Command), in the Commands page's order
         self.media = MediaStore(clock)  # pictures and files behind secret links (media.py)
         self._uploads_to = uploads_to  # where files from the phone go (files.upload_folder)
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
@@ -742,6 +744,25 @@ class PhoneHub:
             raise PhoneError("That button doesn't do anything.")
         self._speak, self._asker = bool(speak), phone
         self.bus.request("phone_control", {"kind": kind, "value": value})
+
+    # ----- your commands (story 162) -----
+
+    def commands(self) -> dict:
+        """Your commands as the Commands page lists them: each one's name, icon (its first
+        action's) and first phrase, with its {blanks}. The phone runs one by asking that phrase,
+        as if it was said (a phone request: its steps and answer come as usual)."""
+        try:
+            found = list(self._commands()) if self._commands is not None else []
+        except Exception:
+            log.exception("Couldn't list your commands for the phone")
+            found = []
+        listed = []
+        for command in found:
+            phrase = command.triggers[0]
+            listed.append({"name": command.name, "phrase": phrase,
+                           "icon": command.actions[0][0] if command.actions else "",
+                           "slots": re.findall(r"\{(\w+)\}", phrase)})  # fmt: skip
+        return {"ok": True, "commands": listed}
 
     # ----- the lamps (story 161) -----
 
