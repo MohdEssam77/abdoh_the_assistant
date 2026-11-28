@@ -754,6 +754,11 @@ class Daemon:
         if self.cfg.speech_model != old_model and self.model_switch is not None:
             self.model_switch.apply()  # downloads it if needed, then switches
         self._phone_switch()
+        remote = getattr(self.phone, "remote", None)
+        if remote is not None and not self.cfg.phone_control:  # the permission was turned off
+            from abdoh.phone.remote import OFF
+
+            remote.stop(OFF)
         if kept_clips and not self.cfg.keep_unclear_clips:
             from abdoh.audio.unclear import delete_all
 
@@ -1493,6 +1498,10 @@ class Daemon:
                     self.bus.emit("phone_done", None)  # a call on the phone listens again
         elif kind == "phone_control":  # the phone's quick controls: {"kind", "value"}
             self._phone_control(value)
+        elif kind == "stop_phone_remote":  # the window's banner: the phone lets go of the mouse
+            remote = getattr(self.phone, "remote", None)
+            if remote is not None:
+                remote.stop()
         elif kind == "pause":
             self.set_paused(True)
         elif kind == "resume":
@@ -1603,7 +1612,8 @@ class Daemon:
                                set_clipboard=self._set_clipboard, codoh=self._codoh,
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
-                               alarms=self.alarms, cancel_alarm=self.cancel_alarm)  # fmt: skip
+                               alarms=self.alarms, cancel_alarm=self.cancel_alarm,
+                               remote_allowed=lambda: self.cfg.phone_control)  # fmt: skip
         try:
             service.start()
         except OSError as e:

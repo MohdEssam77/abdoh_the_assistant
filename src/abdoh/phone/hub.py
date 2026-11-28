@@ -29,6 +29,7 @@ Events for the page (each with its number, "seq"):
   {"type": "codoh", "chat", "text", "open", "for"} a Codoh chat the phone started needs it or is
                                           done ("text"), or Abdoh started one for it ("open")
   {"type": "board_picture", "picture"}   a picture on it was found: {what, ok, src, credit}
+  {"type": "remote", "on", "text", "for"} its control of the computer ended there (Stop)
   {"type": "alarm", "text", "for", "notified"} a timer or reminder set from that phone rings
                                           there ("notified": as a notification, its app closed)
 
@@ -76,7 +77,8 @@ OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
     {"history", "status", "activity", "claude", "mode", "phone_say", "phone_aside",
      "phone_question", "phone_done", "phone_step", "phone_image", "phone_note", "phone_file",
-     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm"}
+     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm",
+     "phone_remote"}
 )  # fmt: skip
 
 
@@ -289,6 +291,16 @@ class PhoneHub:
             # "notified": it rang as a notification, so a page that comes back later doesn't
             # ring again
             self._add({"type": "alarm", "text": text, "for": phone, "notified": sent})
+        elif kind == "phone_remote":  # {"on", "for", "text"}: Stop at the computer
+            value = value if isinstance(value, dict) else {}
+            self._add(
+                {
+                    "type": "remote",
+                    "on": bool(value.get("on")),
+                    "text": str(value.get("text") or ""),
+                    "for": str(value.get("for") or ""),
+                }
+            )
         elif kind == "phone_live":  # {"screen"}: the phone shows that screen live
             value = value if isinstance(value, dict) else {}
             self._add({"type": "live", "screen": str(value.get("screen") or "follow"),

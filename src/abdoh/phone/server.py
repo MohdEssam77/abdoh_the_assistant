@@ -20,6 +20,8 @@ from abdoh.phone.devices import FILE, Phones, phone_name
 from abdoh.phone.files import MAX_UPLOAD
 from abdoh.phone.hub import MAX_CLIPBOARD, PhoneError, PhoneGone, PhoneHub
 from abdoh.phone.media import SHOWN
+from abdoh.phone.remote import MAX_TEXT as MAX_INPUT_TEXT
+from abdoh.phone.remote import PhoneRefused, Remote
 
 log = logging.getLogger(__name__)
 
@@ -111,9 +113,11 @@ class PhoneApp:
         shared: Path = SHARED_DIR,
         codoh=None,
         settings=None,
+        remote=None,
     ):
         self.hub = hub
         self.phones = phones
+        self.remote = remote  # the phone as a remote control (remote.py), or None
         self.settings = settings  # (view(), change(key, value)): Abdoh's own settings
         self.codoh = codoh  # the app's Codoh, when it's there (a function: made when needed)
         self.web = Path(web)
@@ -140,6 +144,8 @@ class PhoneApp:
             return self._api(method, route, query, body, phone)
         except PhoneGone as e:
             return error(410, str(e))
+        except PhoneRefused as e:
+            return error(403, str(e))
         except PhoneError as e:
             return error(400, str(e))
 
@@ -223,7 +229,9 @@ class PhoneApp:
                 raise PhoneError("Abdoh can't show the screen here.")
             screens = [{"id": s.id, "label": s.label, "primary": s.primary}
                        for s in self.hub.live.screens()]  # fmt: skip
-            return answer({"ok": True, "screens": screens})
+            # "control": the phone may use the mouse and keyboard (the permission is on)
+            control = self.remote is not None and self.remote.allowed()
+            return answer({"ok": True, "screens": screens, "control": control})
         if method == "GET" and route == "/api/live":  # the next frame (story 155)
             if self.hub.live is None:
                 raise PhoneError("Abdoh can't show the screen here.")
@@ -234,9 +242,10 @@ class PhoneApp:
             found = self.hub.live.frame(str(query.get("screen") or "follow"), after)
             if found is None:
                 return Response(204, b"", "text/plain", {"Cache-Control": "no-store"})
-            number, jpeg, label = found
+            number, jpeg, label, screen = found
             return Response(200, jpeg, "image/jpeg", {"Cache-Control": "no-store",
-                            "X-Frame": str(number), "X-Screen": quote(label)})  # fmt: skip
+                            "X-Frame": str(number), "X-Screen": quote(label),
+                            "X-Screen-Id": quote(screen)})  # fmt: skip
         if method == "GET" and route == "/api/clipboard":
             return answer({"ok": True, "text": self.hub.clipboard()})
         if method == "GET" and route.startswith("/api/audio/"):
@@ -269,6 +278,11 @@ class PhoneApp:
         if route == "/api/stop":
             self.hub.stop()
             return answer({"ok": True})
+        if route == "/api/input":  # a tap, a drag, a scroll, typing (story 160)
+            if self.remote is None:
+                raise PhoneError("The phone can't use this computer's mouse and keyboard.")
+            data = _json(body[: MAX_JSON + MAX_INPUT_TEXT * 4])
+            return answer(self.remote.handle(phone, data))
         if route == "/api/presence":  # the page came to the front, or went to the background
             data = _json(body[:MAX_JSON])
             self.hub.presence(phone["id"], bool(data.get("visible")))
@@ -377,7 +391,7 @@ class PhoneApp:
 _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", "/api/forget",
            "/api/controls", "/api/control", "/api/screen", "/api/clipboard",
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
-           "/api/settings", "/api/push", "/api/presence"}  # fmt: skip
+           "/api/settings", "/api/push", "/api/presence", "/api/input"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -518,7 +532,8 @@ class PhoneService:
 
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
                  clipboard=None, set_clipboard=None, codoh=None, live=None, settings=None,
-                 alarms=None, cancel_alarm=None, server_class=None):  # fmt: skip
+                 alarms=None, cancel_alarm=None, remote_allowed=None,
+                 server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh.phone.push import KEYS_FILE, Notifications
 
@@ -529,7 +544,11 @@ class PhoneService:
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
                             set_clipboard=set_clipboard, live=live, push=self.push,
                             alarms=alarms, cancel_alarm=cancel_alarm)  # fmt: skip
-        self.app = PhoneApp(self.hub, self.phones, codoh=codoh, settings=settings)
+        # The phone may use the mouse and keyboard: as the settings say now (they change)
+        allowed = remote_allowed or (lambda: False)
+        self.remote = Remote(live, bus, allowed) if live is not None else None
+        self.app = PhoneApp(self.hub, self.phones, codoh=codoh, settings=settings,
+                            remote=self.remote)  # fmt: skip
         self.server = (server_class or PhoneServer)(self.app, self.port)
 
     def start(self) -> None:
@@ -537,5 +556,7 @@ class PhoneService:
         self.hub.start()
 
     def stop(self) -> None:
+        if self.remote is not None:
+            self.remote.stop()
         self.hub.close()
         self.server.stop()

@@ -58,6 +58,7 @@ class UiState:
         self._voice = True
         self._gpu = ""  # how speech recognition on the graphics card is going (Settings)
         self._voice_download = None  # a natural voice downloading: {voice, language, percent}
+        self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
         self._history: deque[str] = deque(maxlen=self.HISTORY)
 
     def _new_day(self) -> None:
@@ -106,6 +107,8 @@ class UiState:
                 self._voice_download = value or None
             elif kind == "history":
                 self._history.append(value)
+            elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
+                self._remote = dict(value) if value and value.get("on") else None
             self._pending.append((kind, value))
 
     def drain(self) -> list[tuple[str, object]]:
@@ -138,6 +141,7 @@ class UiState:
                 "gpu": self._gpu,
                 "voice_download": self._voice_download,
                 "history": list(self._history),
+                "remote": dict(self._remote) if self._remote else None,
             }
 
 
@@ -251,6 +255,10 @@ class AppApi:
 
     def stop_speaking(self) -> None:
         self._bus.request("stop_speaking")
+
+    def stop_phone_remote(self) -> None:
+        """The banner's Stop: the phone no longer uses the mouse and keyboard."""
+        self._bus.request("stop_phone_remote")
 
     def set_paused(self, paused) -> None:
         """Stop or start listening for the wake word."""

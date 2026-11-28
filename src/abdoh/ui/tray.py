@@ -144,6 +144,13 @@ class Tray:
 
     # ----- events from the daemon (forwarded by the window) -----
 
+    def notify(self, text: str) -> None:
+        """A Windows notification from the tray icon (seen with the window closed too)."""
+        try:
+            self.icon.notify(text, "Abdoh")
+        except Exception:
+            log.debug("Couldn't show a notification from the tray", exc_info=True)
+
     def show_status(self, status: str) -> None:
         self.status = status
         if status in ("Listening", "Paused"):
