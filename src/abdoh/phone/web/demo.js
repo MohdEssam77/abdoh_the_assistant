@@ -203,7 +203,7 @@
       if (path === "/api/settings" && method === "GET") return { ok: true, sections: SETTINGS };
       if (path === "/api/settings") return { ok: true, text: `${body.key}: ${body.value}`, restart: false };
       if (path === "/api/live/screens") {
-        return { ok: true, screens: [{ id: "1", label: "Screen 1 · Laptop screen", primary: true },
+        return { ok: true, control: kind !== "nocontrol", screens: [{ id: "1", label: "Screen 1 · Laptop screen", primary: true },
           { id: "2", label: "Screen 2 · HP 32f", primary: false }, { id: "3", label: "Screen 3 · LG Ultrawide", primary: false }] };
       }
       if (path === "/api/board_pdf") {

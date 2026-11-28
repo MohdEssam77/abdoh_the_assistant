@@ -266,11 +266,35 @@
   <div class="live-stage" id="live-stage">
     <img id="live-img" alt="Your computer's screen, live">
     <p class="live-wait" id="live-wait">Connecting to your screen…</p>
+    <button class="viewer-button live-fit" id="live-fit" type="button" hidden>Fit</button>
   </div>
+  <p class="live-hint" id="live-hint" role="status" hidden></p>
   <footer class="live-bar">
     <span id="live-state"></span>
+    <button class="viewer-button" id="live-keyboard" type="button" hidden>Keyboard</button>
+    <button class="viewer-button" id="live-control" type="button" aria-pressed="false">Control</button>
     <button class="viewer-button" id="live-shot" type="button">Picture</button>
   </footer>
+  <!-- Control's keyboard (story 160): the keys a phone keyboard lacks, above it. -->
+  <div class="remote-keys" id="remote-keys" hidden>
+    <textarea class="remote-typing" id="remote-typing" rows="1" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="enter" aria-label="Type on the computer"></textarea>
+    <button class="remote-key done" type="button" id="remote-done">Done</button>
+    <button class="remote-key" type="button" data-key="enter">Enter</button>
+    <button class="remote-key" type="button" data-key="backspace" aria-label="Backspace">⌫</button>
+    <button class="remote-key" type="button" data-key="esc">Esc</button>
+    <button class="remote-key" type="button" data-key="tab">Tab</button>
+    <button class="remote-key" type="button" data-key="left" aria-label="Left">←</button>
+    <button class="remote-key" type="button" data-key="up" aria-label="Up">↑</button>
+    <button class="remote-key" type="button" data-key="down" aria-label="Down">↓</button>
+    <button class="remote-key" type="button" data-key="right" aria-label="Right">→</button>
+    <button class="remote-key" type="button" data-key="win" aria-label="Windows key">Win</button>
+    <button class="remote-key" type="button" data-key="ctrl+c">Ctrl+C</button>
+    <button class="remote-key" type="button" data-key="ctrl+v">Ctrl+V</button>
+    <button class="remote-key" type="button" data-key="ctrl+z">Ctrl+Z</button>
+    <button class="remote-key" type="button" data-key="ctrl+a">Ctrl+A</button>
+    <button class="remote-key" type="button" data-key="alt+tab">Alt+Tab</button>
+    <button class="remote-key" type="button" data-key="delete">Del</button>
+  </div>
 </section>
 
 <!-- A picture full screen: the computer's screen (story 148). -->
