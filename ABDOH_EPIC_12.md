@@ -198,9 +198,20 @@ The live view (story 155) becomes a remote control for the laptop.
   send it to the phone" and the answer arrives in the app and as a notification).
 - The Shortcut needs a key: Settings → Phone → **Add a Siri Shortcut** pairs a "Shortcuts"
   device (its own key, listed with the phones, removable) and shows the address and the key with
-  Copy buttons, and the steps to build the Shortcut (Apple only imports signed shortcut files,
-  which needs a Mac: so it's steps, short and exact, in the window and in GUIDE.md). The
-  Shortcut only reaches the laptop while the phone's Tailscale is on.
+  Copy buttons. The Shortcut only reaches the laptop while the phone's Tailscale is on.
+- **Getting the Shortcut** (the owner's choice, 2026-11-28): an iPhone only adds a shortcut file
+  that Apple signed, and signing a file needs a Mac. Instead, an iCloud link (Apple signs it):
+  1. When the laptop's side is built and works, stop and give the owner short, exact steps to
+     build both Shortcuts on their iPhone (Dictate Text → Get Contents of URL with the address
+     and the `Authorization: Bearer <key>` header → Speak Text; and "Send to Abdoh" for the share
+     sheet), with the address and the key as **Import Questions** (Shortcut details → Setup), so
+     whoever adds it is asked for their own.
+  2. The owner builds them, tries them, and sends back each one's iCloud link (Share → Copy
+     iCloud Link).
+  3. Put those links in Settings → Phone (**Add to Siri**, **Add to the share sheet**), GUIDE.md
+     and docs/index.html: anyone after that adds them with one tap and pastes their address
+     and key. Keep the build-it-yourself steps in GUIDE.md as well, in case a link stops
+     working.
 - **The share sheet**: a second Shortcut, "Send to Abdoh", shown in the share sheet (accepts
   URLs, text, images, files): it asks "What should Abdoh do with it?" (may be left empty) and
   sends it (`/api/upload` for files, then `/api/text`, or the URL or text with the question).
@@ -247,7 +258,8 @@ new) and make sure everything works and nothing is broken.
   screenshots in light and dark.
 - A checklist for the owner to try on the real iPhone (what can't be tested here): allowing
   notifications, a notification with the app closed, a timer ringing on the locked phone,
-  tapping and typing on each screen, the lamps, a command, Siri, the share sheet, the camera.
+  tapping and typing on each screen, the lamps, a command, Siri and the share sheet (through
+  the iCloud links from story 163), the camera.
 - GUIDE.md (Abdoh on your phone: each new thing, the iOS 16.4 requirement, the Siri steps),
   docs/index.html (the phone feature and its question), this file's Results, README.md only if
   something big changed.
