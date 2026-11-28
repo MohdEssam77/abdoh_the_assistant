@@ -202,9 +202,12 @@ class PhoneApp:
                 after = int(query.get("after", "0"))
             except ValueError:
                 after = 0
-            return answer(self.hub.events(after))
+            return answer(self.hub.events(after, phone=phone["id"],
+                                          hidden=query.get("hidden") == "1"))  # fmt: skip
         if method == "GET" and route == "/api/controls":
             return answer(self.hub.controls())
+        if route == "/api/push":  # notifications on this phone (story 158)
+            return self._push(method, body, phone)
         if route == "/api/settings":  # the phone's Settings (story 157)
             if self.settings is None:
                 raise PhoneError("Abdoh's settings can't be changed from here.")
@@ -266,6 +269,10 @@ class PhoneApp:
         if route == "/api/stop":
             self.hub.stop()
             return answer({"ok": True})
+        if route == "/api/presence":  # the page came to the front, or went to the background
+            data = _json(body[:MAX_JSON])
+            self.hub.presence(phone["id"], bool(data.get("visible")))
+            return answer({"ok": True})
         if route == "/api/board_pdf":  # the board's Save as PDF
             self.hub.board_pdf(phone["id"])
             return answer({"ok": True})
@@ -282,6 +289,28 @@ class PhoneApp:
             self.phones.remove(phone["id"])
             return answer({"ok": True})
         return error(404, "Not found.")
+
+    def _push(self, method: str, body: bytes, phone: dict) -> Response:
+        """GET: the key the page subscribes with, and whether this phone gets notifications.
+        POST {subscription}: on; {off: true}: off."""
+        from abdoh.phone.push import PushProblem
+
+        push = self.hub.push
+        if push is None:
+            raise PhoneError("Abdoh can't send notifications from here.")
+        if method == "GET":
+            return answer({"ok": True, "key": push.key(), "on": push.has(phone["id"])})
+        if method != "POST":
+            return error(405, "Not allowed.")
+        data = _json(body[:MAX_JSON])
+        if data.get("off"):
+            push.unsubscribe(phone["id"])
+            return answer({"ok": True, "on": False})
+        try:
+            push.subscribe(phone["id"], data.get("subscription"))
+        except PushProblem as e:
+            raise PhoneError(str(e)) from e
+        return answer({"ok": True, "on": True})
 
     def upload(self, headers: dict, path: str, reader, length: int) -> Response:
         """POST /api/upload?name=...: a file from the phone, its bytes read from `reader` a
@@ -348,7 +377,7 @@ class PhoneApp:
 _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", "/api/forget",
            "/api/controls", "/api/control", "/api/screen", "/api/clipboard",
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
-           "/api/settings"}  # fmt: skip
+           "/api/settings", "/api/push", "/api/presence"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -491,12 +520,14 @@ class PhoneService:
                  clipboard=None, set_clipboard=None, codoh=None, live=None, settings=None,
                  server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
+        from abdoh.phone.push import KEYS_FILE, Notifications
 
         self.port = cfg.phone_port
         self.phones = Phones(cfg.app_dir / FILE)
+        self.push = Notifications(self.phones, cfg.app_dir / KEYS_FILE)
         self.hub = PhoneHub(bus, hear=hear, voice=voice, modes=modes, screen=screen,
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
-                            set_clipboard=set_clipboard, live=live)  # fmt: skip
+                            set_clipboard=set_clipboard, live=live, push=self.push)  # fmt: skip
         self.app = PhoneApp(self.hub, self.phones, codoh=codoh, settings=settings)
         self.server = (server_class or PhoneServer)(self.app, self.port)
 

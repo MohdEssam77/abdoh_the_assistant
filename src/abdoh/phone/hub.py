@@ -32,6 +32,10 @@ Events for the page (each with its number, "seq"):
 
 Every event goes through one worker thread, in order: the audio of a sentence is made there,
 so a reply's sentences and the line with the whole reply arrive in the order they were said.
+
+Notifications (story 158, phone/push.py): when no page of a phone is open and in front (it
+says so when it goes to the background, and its long poll stops), what's for that phone also
+goes to its notifications: the answer to its request, a question, Codoh needing it, a file.
 """
 
 import logging
@@ -83,6 +87,8 @@ class PhoneGone(PhoneError):
 
 
 FILE_GONE = "That file isn't on the computer any more (an hour at most): pick it again."
+# No poll from a phone for this long, and none waiting: its page is closed (or asleep).
+AWAY_SECONDS = 12.0
 
 
 class PhoneHub:
@@ -97,6 +103,7 @@ class PhoneHub:
         clipboard: Callable[[], str] | None = None,
         set_clipboard: Callable[[str], None] | None = None,
         live=None,
+        push=None,
         today=date.today,
         clock=time.monotonic,
     ):
@@ -106,6 +113,7 @@ class PhoneHub:
         self._modes = modes  # your modes' names, for the phone's controls
         self._screen = screen  # a picture of the screen (JPEG), for "See the screen"
         self.live = live  # the screens, live (phone/live.py)
+        self.push = push  # each phone's notifications (phone/push.py), or None
         self.media = MediaStore(clock)  # pictures and files behind secret links (media.py)
         self._uploads_to = uploads_to  # where files from the phone go (files.upload_folder)
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
@@ -135,6 +143,13 @@ class PhoneHub:
         # with its "You (phone): ..." line, which may come in another order than the asks.
         self._waiting: list[tuple[str, str, bool]] = []
         self._in_turn = False
+        self._answer = ""  # the answer of the turn being answered, for its notification
+        self._questioned = False  # ... a question in it was notified instead
+        # Which phones have their page open: long polls waiting, when the last one ended, and
+        # the pages that said they went to the background.
+        self._polls: dict[str, int] = {}
+        self._polled: dict[str, float] = {}
+        self._hidden: set[str] = set()
         self._earlier: tuple[float, list[Path]] = (0.0, [])  # files sent alone, lately
         self.quiet = False  # the last ask was only files: nothing will be answered
         self._audio: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
@@ -184,6 +199,8 @@ class PhoneHub:
                 self._lines += 1
                 if line.startswith(PHONE_LINE):  # a phone's request: its turn starts
                     self._turn_starts(line[len(PHONE_LINE) :])
+                elif line.startswith("Abdoh: ") and self._in_turn:
+                    self._answer = line[7:]
             self._add({"type": "history", "line": line})
         elif kind == "status":
             self._status = str(value or "")
@@ -210,11 +227,22 @@ class PhoneHub:
         elif kind == "phone_aside":
             self._add({"type": "aside", "text": str(value or "")})
         elif kind == "phone_question":
-            self._add({"type": "question", "text": str(value or "")})
+            text = str(value or "")
+            self._add({"type": "question", "text": text})
+            if self.notify(self._asker, {"title": "Abdoh asks", "body": text, "tag": "answer",
+                                         "open": "chat"}, "high"):  # fmt: skip
+                self._questioned = True
         elif kind == "phone_done":
             self._add({"type": "done", "for": self._asker})
             with self._cond:
                 self._in_turn = False
+                answer, self._answer = self._answer, ""
+                questioned, self._questioned = self._questioned, False
+            if answer and not questioned:  # it was answered while the app was away
+                from abdoh.phone.push import first_sentence
+
+                self.notify(self._asker, {"title": "Abdoh", "body": first_sentence(answer),
+                                          "tag": "answer", "open": "chat"})  # fmt: skip
         elif kind == "phone_step":
             self._add({"type": "step", "text": str(value or "")[:200], "for": self._asker})
         elif kind == "phone_note":  # a line, or {"text", "for"}
@@ -236,8 +264,12 @@ class PhoneHub:
             if value.get("open"):  # Abdoh started it for the phone that's asking
                 self.codoh_sent(chat, self._asker)
             phone = self._codoh_phones.get(chat) or self._asker
-            self._add({"type": "codoh", "chat": chat, "text": str(value.get("text") or "")[:500],
+            text = str(value.get("text") or "")[:500]
+            self._add({"type": "codoh", "chat": chat, "text": text,
                        "open": bool(value.get("open")), "for": phone})  # fmt: skip
+            if text and not value.get("open"):  # it needs you, or it's done
+                self.notify(phone, {"title": "Codoh", "body": text, "tag": f"codoh-{chat}",
+                                    "open": "codoh", "chat": chat}, "high")  # fmt: skip
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
             self._add({"type": "setting", "key": str(value.get("key") or ""),
@@ -262,7 +294,11 @@ class PhoneHub:
             found = self.media.get(key)
             card = {"type": "file", "id": key, "name": found.name, "size": found.size,
                     "kind": file_kind(found.type)}  # fmt: skip
-            self._show(card, str((value or {}).get("for") or ""))
+            phone = str((value or {}).get("for") or "") or self._asker
+            self._show(card, phone)
+            if not (self._in_turn and phone == self._asker):  # else its answer says so
+                self.notify(phone, {"title": "Abdoh sent you a file", "body": found.name,
+                                    "tag": "file", "open": "chat"})  # fmt: skip
 
     def _new_day(self) -> None:
         today = self._today()
@@ -281,6 +317,7 @@ class PhoneHub:
                 del self._waiting[i]
                 self._asker, self._speak = phone, speak
                 self._in_turn = True
+                self._answer, self._questioned = "", False
                 break
 
     def codoh_sent(self, chat: str, phone: str) -> None:
@@ -367,20 +404,63 @@ class PhoneHub:
                 "mode": self._mode,
             }
 
-    def events(self, after: int, wait: float = WAIT_SECONDS) -> dict:
+    def events(
+        self, after: int, wait: float = WAIT_SECONDS, phone: str = "", hidden: bool = False
+    ) -> dict:
         """The events after number `after`, waiting up to `wait` seconds for one. "reset":
-        the page missed some (or Abdoh restarted): it reads the state again."""
+        the page missed some (or Abdoh restarted): it reads the state again. `phone`: whose
+        page asks (it's open: no notifications for it meanwhile), `hidden`: in the background."""
         deadline = self._clock() + wait
         with self._cond:
-            while True:
-                head = {"boot": self.boot, "seq": self._seq}
-                if after > self._seq or (self._events and self._events[0][0] > after + 1):
-                    return {**head, "reset": True, "events": []}
-                new = [{"seq": n, **e} for n, e in self._events if n > after]
-                left = deadline - self._clock()
-                if new or self._closed or left <= 0:
-                    return {**head, "events": new}
-                self._cond.wait(left)
+            if phone:
+                self._polls[phone] = self._polls.get(phone, 0) + 1
+                self._polled[phone] = self._clock()
+                (self._hidden.add if hidden else self._hidden.discard)(phone)
+            try:
+                while True:
+                    head = {"boot": self.boot, "seq": self._seq}
+                    if after > self._seq or (self._events and self._events[0][0] > after + 1):
+                        return {**head, "reset": True, "events": []}
+                    new = [{"seq": n, **e} for n, e in self._events if n > after]
+                    left = deadline - self._clock()
+                    if new or self._closed or left <= 0:
+                        return {**head, "events": new}
+                    self._cond.wait(left)
+            finally:
+                if phone:
+                    self._polls[phone] = max(0, self._polls.get(phone, 1) - 1)
+                    self._polled[phone] = self._clock()
+
+    # ----- notifications (story 158) -----
+
+    def presence(self, phone: str, visible: bool) -> None:
+        """The phone's page came to the front, or went to the background."""
+        with self._cond:
+            if visible:
+                self._hidden.discard(phone)
+                self._polled[phone] = self._clock()
+            else:
+                self._hidden.add(phone)
+
+    def here(self, phone: str) -> bool:
+        """A page of this phone is open and in front (its long poll is waiting, or was lately)."""
+        with self._cond:
+            if not phone or phone in self._hidden:
+                return False
+            if self._polls.get(phone, 0) > 0:
+                return True
+            return self._clock() - self._polled.get(phone, float("-inf")) < AWAY_SECONDS
+
+    def notify(self, phone: str, message: dict, urgency: str = "normal") -> bool:
+        """`message` ({title, body, tag, open, ...}) to the phone's notifications, when its app
+        is closed or in the background and it has them on. True when it was sent."""
+        if self.push is None or not phone or self.here(phone):
+            return False
+        try:
+            return self.push.send(phone, message, urgency)
+        except Exception:
+            log.exception("Couldn't send a notification to the phone")
+            return False
 
     # ----- what the phone asks -----
 

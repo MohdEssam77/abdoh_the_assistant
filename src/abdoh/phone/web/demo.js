@@ -191,6 +191,7 @@
         return { ok: true, text: heard };
       }
       if (path === "/api/screen") return { ok: true, id: "demo" };
+      if (path === "/api/push") return { ok: true, key: "demo", on: method === "POST" ? !body.off : kind === "notify" };
       if (path === "/api/settings" && method === "GET") return { ok: true, sections: SETTINGS };
       if (path === "/api/settings") return { ok: true, text: `${body.key}: ${body.value}`, restart: false };
       if (path === "/api/live/screens") {

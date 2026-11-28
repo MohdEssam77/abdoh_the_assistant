@@ -235,6 +235,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .sheet-row { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--border); }
 .sheet-row span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sheet-row small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.sheet-row.problem small { color: var(--warn); }
 .sheet-button { width: 100%; height: 50px; border-radius: 14px; margin-top: 10px; font-weight: 600; background: var(--panel-2); }
 .sheet-button.danger { color: var(--danger); }
 

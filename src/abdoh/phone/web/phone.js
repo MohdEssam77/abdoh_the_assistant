@@ -44,7 +44,7 @@ function el(tag, attrs = {}, ...children) {
 
 class Unpaired extends Error {}
 
-async function api(method, path, body, { timeout = 20000 } = {}) {
+async function api(method, path, body, { timeout = 20000, keepalive = false } = {}) {
   if (DEMO) return window.AbdohDemo.api(method, path, body);
   const headers = {};
   if (S.key) headers.Authorization = `Bearer ${S.key}`;
@@ -58,7 +58,7 @@ async function api(method, path, body, { timeout = 20000 } = {}) {
   const timer = setTimeout(() => abort.abort(), timeout);
   let response;
   try {
-    response = await fetch(path, { method, headers, body: payload, cache: "no-store", signal: abort.signal });
+    response = await fetch(path, { method, headers, body: payload, cache: "no-store", signal: abort.signal, keepalive });
   } finally {
     clearTimeout(timer);
   }
@@ -184,7 +184,23 @@ async function openApp() {
   poll();
   if ("serviceWorker" in navigator && !DEMO && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
   }
+  refreshPush();
+  openFrom({ open: params.get("open"), chat: params.get("chat") }); // opened by a notification's tap
+}
+
+/* A notification was tapped: what it's about (the chat, a Codoh chat, the alarm). */
+function openFrom(data) {
+  if (!data.open) return;
+  if (params.has("open")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  if (data.open === "codoh" && data.chat) return openCodoh(String(data.chat));
+  for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
+  if (live.open) closeLive();
+  if (board.open) closeBoard();
+  if (codoh.open) closeCodoh();
+  if (prefs.open) closeSettings();
+  scrollDown(true);
 }
 
 /* Everything as it is now: today's conversation, the status, the AI, the mode. */
@@ -229,7 +245,8 @@ async function poll() {
   while (S.key) {
     try {
       if (!S.boot) await load();
-      const data = await api("GET", `/api/events?after=${S.seq}`, undefined, { timeout: WAIT_MS });
+      const hidden = document.hidden ? "&hidden=1" : ""; // in the background: notifications go on
+      const data = await api("GET", `/api/events?after=${S.seq}${hidden}`, undefined, { timeout: WAIT_MS });
       online(true);
       S.retry = 0;
       if (data.reset || data.boot !== S.boot) {  // missed some, or Abdoh restarted
@@ -280,6 +297,132 @@ function take(event) {
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
   }
+}
+
+/* ---------- notifications while the app is closed (story 158) ----------
+   Web Push: an iPhone gets them from iOS 16.4, in the app added to the Home Screen, once a tap
+   allows them. Your computer sends one when this phone's app is closed or in the background
+   (it's told when it goes there): an answer, a question, Codoh, a file, a timer. Every time the
+   app opens, the subscription is sent again (an iPhone can drop it). */
+
+const notes = { on: false, key: "", busy: false };
+
+/* Why this phone can't get notifications ("" when it can), with where to change that. */
+function pushProblem() {
+  if (DEMO) return "";
+  if (!("serviceWorker" in navigator) || location.protocol !== "https:") return "Notifications need Abdoh opened at its https address (through Tailscale).";
+  if (iPhone() && !standalone()) return "Add Abdoh to your Home Screen first (Share → Add to Home Screen), then turn this on in the app.";
+  if (!("PushManager" in window) || !("Notification" in window)) {
+    return iPhone() ? "This iPhone can't get notifications from Abdoh: it needs iOS 16.4 or newer." : "This browser can't get notifications from Abdoh.";
+  }
+  if (Notification.permission === "denied") {
+    return iPhone() ? "Notifications are off for Abdoh. Allow them in the iPhone's Settings → Notifications → Abdoh, then turn this on again."
+      : "Notifications are blocked for Abdoh: allow them in the browser's settings for this site.";
+  }
+  return "";
+}
+
+/* The service worker, once it's running (or null after a few seconds: none here). */
+function pushWorker() {
+  return Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 4000))]);
+}
+
+function keyBytes(text) {
+  const raw = atob(text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+function sameKey(subscription, key) {
+  const had = subscription.options && subscription.options.applicationServerKey;
+  if (!had) return true; // older browsers don't say: assume it's this one
+  const a = new Uint8Array(had);
+  const b = keyBytes(key);
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+/* On every open: is it on, here and on the computer? The subscription goes again. */
+async function refreshPush() {
+  let data;
+  try { data = await api("GET", "/api/push"); } catch (error) { return showPush(); }
+  notes.key = data.key || "";
+  notes.on = !!data.on;
+  if (!DEMO && !pushProblem()) {
+    try {
+      const worker = await pushWorker();
+      let subscription = worker && await worker.pushManager.getSubscription();
+      if (subscription && !sameKey(subscription, notes.key)) { // the computer's keys are new
+        await subscription.unsubscribe();
+        subscription = Notification.permission === "granted"
+          ? await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(notes.key) }) : null;
+      }
+      if (subscription && Notification.permission === "granted") {
+        await api("POST", "/api/push", { subscription: subscription.toJSON() });
+        notes.on = true;
+      } else if (notes.on) { // the computer has one this phone dropped
+        await api("POST", "/api/push", { off: true });
+        notes.on = false;
+      }
+    } catch (error) { /* tried again next time */ }
+  } else if (!DEMO && notes.on) {
+    notes.on = false;
+    api("POST", "/api/push", { off: true }).catch(() => {});
+  }
+  showPush();
+}
+
+function showPush(problem = "") {
+  $("#notify").checked = notes.on;
+  $("#notify").disabled = notes.busy;
+  $("#notify-note").textContent = problem || (notes.on ? "On: answers, questions, Codoh, files and timers come here when the app is closed."
+    : "Get answers, questions, Codoh and timers when the app is closed.");
+  $("#notify-row").classList.toggle("problem", !!problem);
+}
+
+/* The switch (a tap: the phone asks you to allow them right here). */
+async function switchPush() {
+  const want = $("#notify").checked;
+  const problem = want ? pushProblem() : "";
+  if (problem) return showPush(problem);
+  notes.busy = true;
+  showPush();
+  try {
+    if (DEMO) {
+      notes.on = want;
+      toast(want ? "Notifications are on" : "Notifications are off");
+    } else if (want) {
+      const allowed = await Notification.requestPermission(); // first, while it's still the tap
+      if (allowed !== "granted") throw { shown: true, message: pushProblem() || "Notifications weren't allowed. Tap the switch again to allow them." };
+      if (!notes.key) notes.key = (await api("GET", "/api/push")).key;
+      const worker = await pushWorker();
+      if (!worker) throw { shown: true, message: "Notifications can't start here: close Abdoh and open it again from the Home Screen." };
+      const old = await worker.pushManager.getSubscription();
+      if (old && !sameKey(old, notes.key)) await old.unsubscribe();
+      const subscription = (old && sameKey(old, notes.key) ? old : null)
+        || await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(notes.key) });
+      await api("POST", "/api/push", { subscription: subscription.toJSON() });
+      notes.on = true;
+      toast("Notifications are on");
+    } else {
+      const worker = await pushWorker();
+      const subscription = worker && await worker.pushManager.getSubscription();
+      if (subscription) await subscription.unsubscribe();
+      await api("POST", "/api/push", { off: true });
+      notes.on = false;
+      toast("Notifications are off");
+    }
+  } catch (error) {
+    notes.busy = false;
+    if (error instanceof Unpaired) return unpaired();
+    return showPush(error.shown ? error.message : "Notifications couldn't be changed right now. Try again.");
+  }
+  notes.busy = false;
+  showPush();
+}
+
+/* The app went to the background (or came back): your computer sends notifications meanwhile. */
+function tellPresence() {
+  if (!S.key) return;
+  api("POST", "/api/presence", { visible: !document.hidden }, { keepalive: true }).catch(() => {});
 }
 
 /* ---------- the computer's screen, live (story 155) ----------
@@ -2068,7 +2211,8 @@ function setupMenu() {
     S.speak = speak.checked;
     localStorage.setItem(SPEAK, S.speak ? "1" : "0");
   });
-  $("#menu-button").addEventListener("click", () => { menu.hidden = false; });
+  $("#menu-button").addEventListener("click", () => { menu.hidden = false; showPush(); });
+  $("#notify").addEventListener("change", switchPush);
   $("#open-codoh").addEventListener("click", () => openCodoh());
   $("#open-settings").addEventListener("click", openSettings);
   $("#settings-close").addEventListener("click", closeSettings);
@@ -2099,7 +2243,9 @@ function fitToScreen() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && call.on) endCall("The call ended when Abdoh went to the background.");
+  tellPresence();
   if (!document.hidden && S.wake) S.wake(); // back in the app: try again now
+  if (!document.hidden && S.boot) refreshPush();
 });
 
 setupComposer();

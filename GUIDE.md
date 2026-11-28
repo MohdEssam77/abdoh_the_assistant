@@ -948,6 +948,17 @@ itself (see "Abdoh changes its own settings"), as switches, lists and sliders. A
 on the computer and used at once; the computer's Settings page shows it too. Or just ask Abdoh
 from the phone ("talk slower").
 
+**Notifications.** Menu → **Notifications**: when the app is closed or in the background, the
+phone gets a notification (on the lock screen, with its normal sound) for Abdoh's answer to
+something you asked from it, a question Abdoh asks you, Codoh needing you or being done (for
+chats the phone started), a file it sends you later (the board as a PDF), and timers and
+reminders you set from the phone. While the app is open and in front, nothing is sent: you see
+it there. Tap a notification to open the app on it. On an iPhone this needs **iOS 16.4** or
+newer and the app added to the Home Screen; the first time, the iPhone asks you to allow them
+(if you said no: the iPhone's **Settings → Notifications → Abdoh**). The message is encrypted
+for your phone: Apple's (or Google's) push service only sees that something was sent, never
+what. One switch per phone.
+
 **Good to know.**
 - The computer must be on and awake. When it's plugged in, let it never sleep (**Power
   settings** in the card). A sleeping computer can't answer; the phone says so and tries again
@@ -963,7 +974,10 @@ from the phone ("talk slower").
   hour (a picture on the board: as long as the board shows it), and only inside your Tailscale
   network. A web page or a drawing file is only downloaded, never opened as a page.
 - Settings: `phone` (off by default) and `phone_port` (47811, on 127.0.0.1 only). Paired phones
-  are in `phones.json` in Abdoh's data folder (only a fingerprint of each phone's key).
+  are in `phones.json` in Abdoh's data folder (only a fingerprint of each phone's key, and its
+  notification address). `push_keys.json` there holds the key Abdoh signs notifications with:
+  keep it private like the rest of that folder (deleting it means turning notifications on
+  again on each phone).
 
 ## 6. Install it like an app
 
