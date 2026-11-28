@@ -1,5 +1,6 @@
 /* The phone page with made-up data, for checking it in a browser: phone.js loads this file only
-   with ?demo. ?demo=pair, ?demo=install, ?demo=offline and ?demo=empty show those states. */
+   with ?demo. ?demo=pair, ?demo=install, ?demo=offline and ?demo=empty show those states;
+   ?demo=alarm rings a timer. */
 "use strict";
 
 (() => {
@@ -154,6 +155,13 @@
     { title: "Memory", settings: [b("memory", "Remember things about me", true, "Abdoh remembers what you tell it."), n("conversation_days", "How long conversations are kept", 7, 1, 30, 1, "days")] },
   ];
 
+  // The timers and reminders running (the controls), and one ringing with ?demo=alarm.
+  let alarms = [
+    { id: "t1", kind: "timer", text: "10 minute timer", at: now + 9 * 60 + 20, phone: "demo-phone" },
+    { id: "r1", kind: "reminder", text: "call the dentist", at: now + 2 * 3600 + 25 * 60, phone: "" },
+  ];
+  if (kind === "alarm") later(1200, { type: "alarm", text: "Your 10 minute timer is done.", for: "demo-phone", notified: false });
+
   // What "you" say into the demo's microphone, in turn (a call goes on with the next).
   const SAID = ["help me plan dinner tonight", "yes, the quick steps please", "turn off the desk lamp"];
   let said = 0;
@@ -219,7 +227,11 @@
       if (path === "/api/codoh/send") { codohChange({ id: `u${codoh.rev}`, kind: "user", text: body.text }); return { ok: true, queued: codoh.running }; }
       if (path === "/api/codoh/stop") { codoh.running = false; codohChange({ id: "stop", kind: "note", text: "Stopped." }); return { ok: true }; }
       if (path === "/api/stop") { push({ type: "status", text: "Listening" }); return { ok: true }; }
-      if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work" };
+      if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
+      if (path === "/api/control" && body.kind === "cancel") {
+        alarms = alarms.filter((a) => a.id !== body.value);
+        return { ok: true };
+      }
       if (path === "/api/control" && body.kind === "mode") {
         push({ type: "mode", name: body.value });
         push({ type: "history", line: `Abdoh: ${body.value ? `${body.value} mode is on.` : "Back to normal."}` });

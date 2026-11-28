@@ -195,6 +195,7 @@ function openFrom(data) {
   if (!data.open) return;
   if (params.has("open")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
   if (data.open === "codoh" && data.chat) return openCodoh(String(data.chat));
+  stopAlarm(); // a timer's notification: it rang there
   for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
@@ -294,6 +295,7 @@ function take(event) {
     case "codoh": takeCodoh(event); break;
     case "setting": if (prefs.open) showSettings(); break;
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
+    case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
   }
@@ -423,6 +425,92 @@ async function switchPush() {
 function tellPresence() {
   if (!S.key) return;
   api("POST", "/api/presence", { visible: !document.hidden }, { keepalive: true }).catch(() => {});
+}
+
+/* ---------- timers and reminders set from this phone ring here (story 159) ----------
+   A card and a sound (a few seconds, loud enough) while the app is open; a notification when
+   it's closed. The computer only shows it in its conversation. */
+
+const ALARM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M4.5 5.5l2-2M19.5 5.5l-2-2"/></svg>';
+const alarm = { tones: [], stop: null };
+
+function ringAlarm(text) {
+  const reminder = /^Reminder:/.test(text);
+  $("#alarm-title").textContent = reminder ? "Reminder" : "Timer";
+  $("#alarm-text").textContent = reminder ? text.replace(/^Reminder:\s*/, "").replace(/\.$/, "") : text;
+  $("#alarm").hidden = false;
+  if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([500, 250, 500, 250, 500]);
+  alarmSound();
+}
+
+/* Two rising beeps a second, for eight seconds (or until Stop). */
+function alarmSound() {
+  stopAlarmSound();
+  const ctx = audioContext();
+  if (!ctx || DEMO) return;
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  const start = ctx.currentTime + 0.05;
+  for (let i = 0; i < 8; i++) {
+    for (const [offset, freq] of [[0, 880], [0.25, 1320]]) {
+      const t = start + i + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.9, t + 0.02);
+      gain.gain.setValueAtTime(0.9, t + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.22);
+      alarm.tones.push(osc);
+    }
+  }
+}
+
+function stopAlarmSound() {
+  for (const osc of alarm.tones) {
+    try { osc.stop(); } catch (error) { /* already over */ }
+  }
+  alarm.tones = [];
+  if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(0);
+}
+
+function stopAlarm() {
+  stopAlarmSound();
+  $("#alarm").hidden = true;
+}
+
+/* The controls' list: what's running, when it rings, and Cancel. */
+function alarmRow(item) {
+  const ms = item.at * 1000 - Date.now();
+  const minutes = Math.max(0, Math.round(ms / 60000));
+  const left = ms < 60000 ? "in under a minute" : minutes < 60 ? `in ${minutes} min`
+    : `in ${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+  const at = new Date(item.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const title = item.text.charAt(0).toUpperCase() + item.text.slice(1);
+  const where = item.phone === S.me ? "rings on this phone" : item.phone ? "rings on another phone" : "rings on the computer";
+  const row = el("div", { class: "alarm-row" },
+    el("span", { class: "alarm-icon small", html: ALARM_ICON, "aria-hidden": "true" }),
+    el("span", { class: "alarm-about" }, el("b", {}, title),
+      el("small", {}, `${item.kind === "reminder" ? "Reminder" : "Timer"} · ${at}, ${left} · ${where}`)));
+  const cancel = el("button", { class: "pill", type: "button", "aria-label": `Cancel: ${title}` }, "Cancel");
+  cancel.addEventListener("click", async () => {
+    cancel.disabled = true;
+    try {
+      await api("POST", "/api/control", { kind: "cancel", value: item.id });
+      toast(item.kind === "reminder" ? "Reminder cancelled" : "Timer cancelled");
+    } catch (error) {
+      if (error instanceof Unpaired) return unpaired();
+      toast(error.shown ? error.message : "Can't reach your computer right now.");
+    }
+    row.remove();
+    $("#alarms-group").hidden = !$("#alarms").children.length;
+  });
+  row.append(cancel);
+  return row;
 }
 
 /* ---------- the computer's screen, live (story 155) ----------
@@ -2149,9 +2237,11 @@ async function openControls() {
   sheet.hidden = false;
   const box = $("#modes");
   box.replaceChildren(el("span", { class: "muted" }, "…"));
-  let data = { modes: [], mode: "" };
+  let data = { modes: [], mode: "", alarms: [] };
   try { data = await api("GET", "/api/controls"); } catch (error) { if (error instanceof Unpaired) return unpaired(); }
   $("#modes-group").hidden = !(data.modes || []).length;
+  $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
+  $("#alarms-group").hidden = !(data.alarms || []).length;
   const pick = (name) => async () => {
     if (await control("mode", name)) {
       sheet.hidden = true;
@@ -2196,6 +2286,7 @@ function setupControls() {
   $("#clip-close").addEventListener("click", () => { $("#clip").hidden = true; });
   $("#clip").addEventListener("click", (e) => { if (e.target.id === "clip") $("#clip").hidden = true; });
   $("#viewer-close").addEventListener("click", closeViewer);
+  $("#alarm-stop").addEventListener("click", stopAlarm);
   $("#viewer").addEventListener("click", (e) => { if (e.target.id === "viewer") closeViewer(); });
   $("#lock").addEventListener("click", async () => {
     if (!confirm("Lock your computer now?")) return;

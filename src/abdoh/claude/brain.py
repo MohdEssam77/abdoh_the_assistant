@@ -237,6 +237,8 @@ or move an app, a website or a video for them, Abdoh sends a picture of the scre
 shows that screen live by itself, so don't add it then. To put something on a screen they name \
 ("on my second screen"), open it and move it there with the window action. To understand the \
 screen yourself, look at it as usual.
+A timer or reminder set from the phone rings on their phone (also when its app is closed), not on \
+the computer, so you can say it will ring there.
 {send_file}"""
 # ... and files, when Claude may work with them.
 PHONE_FILES = """To give them a file from the computer (a document, a photo, a PDF they ask for), \

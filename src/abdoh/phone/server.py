@@ -518,7 +518,7 @@ class PhoneService:
 
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
                  clipboard=None, set_clipboard=None, codoh=None, live=None, settings=None,
-                 server_class=None):  # fmt: skip
+                 alarms=None, cancel_alarm=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh.phone.push import KEYS_FILE, Notifications
 
@@ -527,7 +527,8 @@ class PhoneService:
         self.push = Notifications(self.phones, cfg.app_dir / KEYS_FILE)
         self.hub = PhoneHub(bus, hear=hear, voice=voice, modes=modes, screen=screen,
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
-                            set_clipboard=set_clipboard, live=live, push=self.push)  # fmt: skip
+                            set_clipboard=set_clipboard, live=live, push=self.push,
+                            alarms=alarms, cancel_alarm=cancel_alarm)  # fmt: skip
         self.app = PhoneApp(self.hub, self.phones, codoh=codoh, settings=settings)
         self.server = (server_class or PhoneServer)(self.app, self.port)
 
