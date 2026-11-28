@@ -69,7 +69,7 @@ def test_a_frame_only_when_the_screen_changed():
     assert live.shoot("2") is False  # nothing moved: nothing sent
     grabber.colours[str(MID)] = (200, 30, 30)
     assert live.shoot("2") is True
-    number, jpeg, label = live.frame("2", after=0, wait=0)
+    number, jpeg, label, screen = live.frame("2", after=0, wait=0)
     assert number == 2 and jpeg[:2] == b"\xff\xd8" and label == "Screen 2 · mid screen"
     assert live.frame("2", after=number, wait=0) is None  # nothing newer
 

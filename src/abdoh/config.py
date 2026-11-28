@@ -172,6 +172,7 @@ class Config:
     # shares it with your phone (Settings → Phone).
     phone: bool = False
     phone_port: int = 47811
+    phone_control: bool = False  # the phone may use the mouse and keyboard (its live view)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
     log_file: str = LOG_FILE
     # Not read from config.yaml:

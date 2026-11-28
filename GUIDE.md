@@ -967,6 +967,19 @@ reached at all (the app closed and notifications off), it rings on the computer 
 it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
 reminders** lists what's running and when it rings, each with **Cancel**.
 
+**Tap and type on the screen.** In the live view, **Control** turns the phone into the
+computer's remote: a tap clicks there, a double tap double-clicks, a long press right-clicks,
+dragging with one finger drags (a window, a slider, a selection), and two fingers scroll.
+Pinching zooms the picture on the phone only (to hit small buttons; **Fit** goes back), never
+the computer. **Keyboard** opens the phone's keyboard: what you type is typed on the computer,
+in the window in front, with a row of keys a phone keyboard lacks (Enter, ⌫, Esc, Tab, the
+arrows, the Windows key, Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+A, Alt+Tab, Del). It's off until you allow
+it on the computer: **Settings → Permissions → The phone may use the mouse and keyboard**.
+While the phone has control, the computer shows a banner ("iPhone is using this computer", with
+**Stop**) and a notification from the tray, so someone there knows; Stop ends it until the phone
+turns Control on again. It also ends when the live view closes, the app goes to the background,
+or nothing is tapped for a minute. Only one phone at a time.
+
 **Good to know.**
 - The computer must be on and awake. When it's plugged in, let it never sleep (**Power
   settings** in the card). A sleeping computer can't answer; the phone says so and tries again
@@ -981,7 +994,8 @@ reminders** lists what's running and when it rings, each with **Cancel**.
 - Pictures and files reach the phone through links with a secret in them, each valid for an
   hour (a picture on the board: as long as the board shows it), and only inside your Tailscale
   network. A web page or a drawing file is only downloaded, never opened as a page.
-- Settings: `phone` (off by default) and `phone_port` (47811, on 127.0.0.1 only). Paired phones
+- Settings: `phone` (off by default), `phone_port` (47811, on 127.0.0.1 only) and
+  `phone_control` (off: the phone may use the mouse and keyboard). Paired phones
   are in `phones.json` in Abdoh's data folder (only a fingerprint of each phone's key, and its
   notification address). `push_keys.json` there holds the key Abdoh signs notifications with:
   keep it private like the rest of that folder (deleting it means turning notifications on
@@ -1185,6 +1199,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `tts_voice` | `""` | A Windows voice's name (it also speaks while a natural voice downloads); empty means the default voice |
 | `mic_device` | `""` | A microphone's name; empty means Windows' default microphone (also used while the chosen one isn't connected) |
 | `allow_run` | `false` | Allow `run:` actions |
+| `phone_control` | `false` | The phone may use the mouse and keyboard (Control in its live view) |
 | `check_updates` | `true` | Look for a new version once a day |
 | `setup_done` | `false` | The first-start setup was finished or skipped |
 | `claude.backend` | `auto` | `auto` (Claude Code if installed, else API key, else OpenRouter, else your ChatGPT plan), `code`, `api`, `openrouter`, `chatgpt`, or `off` |

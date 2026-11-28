@@ -11,6 +11,10 @@ ones you say: "my second screen"), or "follow": the screen of the window you're 
 A picture after opening something is of the screen where that app's window is (`app`), once
 it has settled there; the caption says which screen it is.
 
+**Control** (story 160, remote.py): the phone's taps land on the screen it watches
+(`watched`), and after each one the next frames come at once (`nudge`), not only when the
+picture changed enough.
+
 Windows' parts (mss, the windows) sit in `Grabber`; tests use a fake one.
 """
 
@@ -37,6 +41,7 @@ FOLLOW = "follow"
 SCREENS_SECONDS = 5.0
 STILL_AFTER = 5  # this many looks without a change...
 STILL_EVERY = 0.5  # ... and it looks only this often until something moves
+NUDGE_SECONDS = 0.7  # after the phone's input: every look sends a frame for this long
 
 
 @dataclass
@@ -120,12 +125,15 @@ class LiveScreen:
         self._clock = clock
         self._every = 1.0 / fps
         self._cond = threading.Condition()
-        self._frames: dict[str, tuple[int, bytes, str]] = {}  # which -> (number, JPEG, label)
+        # which -> (number, JPEG, label, the screen's id)
+        self._frames: dict[str, tuple[int, bytes, str, str]] = {}
         self._sketches: dict[str, tuple[str, bytes]] = {}  # which -> (its screen, last sketch)
         self._wanted: dict[str, float] = {}  # which -> when a phone last asked
         self._seq = 0
         self._thread: threading.Thread | None = None
         self._known: tuple[float, list[Screen]] | None = None  # the screens, looked up lately
+        self._wake = threading.Event()  # the phone's input: look now
+        self._nudged = float("-inf")  # ... and send what it did, changed enough or not
 
     # ----- the screens -----
 
@@ -196,9 +204,11 @@ class LiveScreen:
 
     # ----- live -----
 
-    def frame(self, which: str, after: int, wait: float = 2.0) -> tuple[int, bytes, str] | None:
+    def frame(
+        self, which: str, after: int, wait: float = 2.0
+    ) -> tuple[int, bytes, str, str] | None:
         """The newest frame of that screen after number `after`, waiting up to `wait` seconds
-        for one (None: nothing changed)."""
+        for one (None: nothing changed): (its number, the JPEG, the screen's label and id)."""
         which = str(which or FOLLOW)
         deadline = self._clock() + wait
         with self._cond:
@@ -233,9 +243,10 @@ class LiveScreen:
                         changed = self.shoot(which) or changed
                     except Exception:
                         log.debug("Couldn't take a live frame of %s", which, exc_info=True)
-                still = 0 if changed else still + 1
+                still = 0 if changed or self._nudging() else still + 1
                 # a still screen is looked at less often (a picture of a big screen takes time)
-                time.sleep(self._every if still < STILL_AFTER else STILL_EVERY)
+                self._wake.wait(self._every if still < STILL_AFTER else STILL_EVERY)
+                self._wake.clear()
         finally:
             log.info("The phone stopped watching the screen")
             close = getattr(self._grabber, "close", None)
@@ -251,15 +262,41 @@ class LiveScreen:
         image = self._grabber.grab(screen.monitor)
         sketch = image.reduce(8).convert("L").resize(SKETCH).tobytes()
         last = self._sketches.get(which)
-        if last is not None and last[0] == screen.id and _difference(last[1], sketch) < CHANGED:
+        same = last is not None and last[0] == screen.id and _difference(last[1], sketch) < CHANGED
+        if same and not self._nudging():
             return False
         frame = _jpeg(image, SIDE, QUALITY)
         with self._cond:
             self._sketches[which] = (screen.id, sketch)
             self._seq += 1
-            self._frames[which] = (self._seq, frame, screen.label)
+            self._frames[which] = (self._seq, frame, screen.label, screen.id)
             self._cond.notify_all()
         return True
+
+    # ----- the phone's control (story 160) -----
+
+    def nudge(self) -> None:
+        """The phone just clicked or typed: look now, and send the next frames even if little
+        changed (a caret, a checkbox)."""
+        self._nudged = self._clock()
+        self._wake.set()
+
+    def _nudging(self) -> bool:
+        return self._clock() - self._nudged < NUDGE_SECONDS
+
+    def watched(self, screen_id: str) -> Screen | None:
+        """The screen with that id, if a phone watches it live now (it asked for its frames
+        lately: by its number, or "follow" while that's the screen followed)."""
+        if not screen_id:
+            return None
+        now = self._clock()
+        with self._cond:
+            # the screen each one shows: its last frame's (for "follow", the one followed)
+            ids = {self._sketches.get(which, ("" if which == FOLLOW else which,))[0]
+                   for which, at in self._wanted.items() if now - at < IDLE}  # fmt: skip
+        if screen_id not in ids:
+            return None
+        return next((s for s in self.screens() if s.id == screen_id), None)
 
 
 def _difference(a: bytes, b: bytes) -> float:

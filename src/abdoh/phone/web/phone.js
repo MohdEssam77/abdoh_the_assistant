@@ -296,6 +296,7 @@ function take(event) {
     case "setting": if (prefs.open) showSettings(); break;
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
+    case "remote": if (event.for === S.me && remote.on) controlOff(false, event.text || ""); break;
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
   }
@@ -519,7 +520,7 @@ function alarmRow(item) {
    working in; a chip picks one screen. On a call, the call becomes a bar on top: it goes on
    (listening, answering), and the bar brings the call back, mutes or ends it. */
 
-const live = { open: false, which: "follow", id: 0, url: "", turn: 0, frames: [], quiet: 0, label: "" };
+const live = { open: false, which: "follow", id: 0, url: "", turn: 0, frames: [], quiet: 0, label: "", screenId: "" };
 
 async function openLive(which = "follow") {
   $("#controls").hidden = true;
@@ -538,6 +539,8 @@ async function openLive(which = "follow") {
 }
 
 function closeLive() {
+  if (remote.on) controlOff();
+  zoomReset();
   live.open = false;
   live.turn += 1;
   $("#live").hidden = true;
@@ -551,12 +554,15 @@ async function showScreens() {
   const box = $("#live-screens");
   let screens = [];
   try {
-    screens = (await api("GET", "/api/live/screens")).screens || [];
+    const data = await api("GET", "/api/live/screens");
+    screens = data.screens || [];
+    remote.allowed = !!data.control; // the phone may use the mouse and keyboard
   } catch (error) {
     if (error instanceof Unpaired) return unpaired();
   }
+  showControl();
   const chip = (id, label) => el("button", { class: `chip${live.which === id ? " on" : ""}`, type: "button",
-    onclick: () => { if (live.which !== id) { live.which = id; live.id = 0; showScreens(); liveLoop(++live.turn); } } }, label);
+    onclick: () => { if (live.which !== id) { live.which = id; live.id = 0; zoomReset(); showScreens(); liveLoop(++live.turn); } } }, label);
   box.replaceChildren(chip("follow", "Follow"), ...screens.map((s) => chip(s.id, s.label.replace(/^Screen (\d+) · /, "$1 · "))));
 }
 
@@ -598,6 +604,7 @@ async function liveLoop(turn) {
     live.url = url;
     live.id = Number(response.headers.get("X-Frame")) || live.id + 1;
     live.label = decodeURIComponent(response.headers.get("X-Screen") || "");
+    live.screenId = decodeURIComponent(response.headers.get("X-Screen-Id") || ""); // where taps go
     live.frames.push(Date.now());
     live.quiet = 0;
     $("#live-wait").hidden = true;
@@ -628,9 +635,321 @@ async function livePicture() {
 function demoLive(turn) {
   $("#live-img").src = window.AbdohDemo.picture();
   live.label = live.which === "follow" ? "Screen 1 · Laptop screen" : `Screen ${live.which} · HP 32f`;
+  live.screenId = live.which === "follow" ? "1" : live.which;
   $("#live-wait").hidden = true;
   live.frames = [Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now(), Date.now()];
   showLiveState();
+}
+
+/* ---------- tap and type on the live screen: the phone as a remote control (story 160) ----------
+   With Control on: a tap clicks there, a double tap double-clicks, a long press right-clicks, a
+   drag with one finger drags, two fingers scroll, and a pinch zooms the picture here only (to
+   hit small buttons), never the computer. Keyboard opens the phone's keyboard: what's typed is
+   typed on the computer, with a row of the keys a phone keyboard lacks. Needs the permission
+   on the computer (Permissions → The phone may use the mouse and keyboard). */
+
+const remote = { on: false, allowed: false, queue: [], sending: false, typed: "", typeTimer: null };
+const gesture = { pointers: new Map(), mode: "", start: null, last: null, long: null, tap: null, two: null, scrollAt: 0, scroll: [0, 0] };
+const zoom = { scale: 1, x: 0, y: 0 };
+const TAP = { move: 12, longMs: 550, doubleMs: 280, near: 40 };
+const TYPING = " "; // the box always holds this, so Backspace has something to delete
+
+function showControl() {
+  $("#live-control").textContent = remote.on ? "Control on" : "Control";
+  $("#live-control").classList.toggle("on", remote.on);
+  $("#live-control").setAttribute("aria-pressed", remote.on ? "true" : "false");
+  $("#live-keyboard").hidden = !remote.on;
+  $("#live").classList.toggle("control", remote.on);
+}
+
+function liveHint(text) {
+  $("#live-hint").textContent = text;
+  $("#live-hint").hidden = !text;
+}
+
+async function toggleControl() {
+  if (remote.on) return controlOff();
+  if (!remote.allowed) {
+    return liveHint("This phone may not use the computer's mouse and keyboard. To allow it, on the computer: Settings → Permissions → The phone may use the mouse and keyboard.");
+  }
+  try {
+    await api("POST", "/api/input", { kind: "start" });
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    return liveHint(error.shown ? error.message : "Can't reach your computer right now.");
+  }
+  remote.on = true;
+  liveHint("");
+  $("#live").classList.remove("bare");
+  showControl();
+  toast("Tap to click · hold to right-click · two fingers scroll");
+}
+
+function controlOff(tell = true, why = "") {
+  remote.on = false;
+  remote.queue = [];
+  clearTimeout(gesture.long);
+  if (gesture.tap) clearTimeout(gesture.tap.timer);
+  gesture.tap = null;
+  gesture.pointers.clear();
+  gesture.mode = "";
+  typingOff();
+  showControl();
+  if (why) liveHint(why);
+  if (tell) api("POST", "/api/input", { kind: "end" }).catch(() => {});
+}
+
+/* One input after the other, in order; a newer move replaces one that hasn't gone yet. */
+function sendInput(data) {
+  if (!remote.on) return;
+  const input = { screen: live.screenId, ...data };
+  const last = remote.queue[remote.queue.length - 1];
+  if (data.kind === "move" && last && last.kind === "move") remote.queue[remote.queue.length - 1] = input;
+  else remote.queue.push(input);
+  pumpInputs();
+}
+
+async function pumpInputs() {
+  if (remote.sending) return;
+  remote.sending = true;
+  while (remote.queue.length && remote.on) {
+    const input = remote.queue.shift();
+    try {
+      await api("POST", "/api/input", input, { timeout: 8000 });
+    } catch (error) {
+      if (error instanceof Unpaired) { remote.sending = false; return unpaired(); }
+      if (error.status === 403) { controlOff(false, error.message); break; }
+      toast(error.shown ? error.message : "Can't reach your computer right now.");
+      remote.queue = remote.queue.filter((i) => i.kind !== "move");
+    }
+  }
+  remote.sending = false;
+}
+
+/* Where on the screen's picture a finger is: fractions (0 to 1), or null outside it. */
+function framePoint(clientX, clientY, clamp = false) {
+  const img = $("#live-img");
+  if (!img.naturalWidth) return null;
+  const box = img.getBoundingClientRect();
+  const scale = Math.min(box.width / img.naturalWidth, box.height / img.naturalHeight);
+  const width = img.naturalWidth * scale;
+  const height = img.naturalHeight * scale;
+  let x = (clientX - box.left - (box.width - width) / 2) / width;
+  let y = (clientY - box.top - (box.height - height) / 2) / height;
+  if (clamp) { x = Math.min(1, Math.max(0, x)); y = Math.min(1, Math.max(0, y)); }
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
+}
+
+function twoFingers() {
+  const [a, b] = [...gesture.pointers.values()];
+  return { dist: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function onPointerDown(e) {
+  if (!remote.on) return;
+  e.preventDefault();
+  $("#live-stage").setPointerCapture(e.pointerId);
+  gesture.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture.pointers.size === 1) {
+    gesture.mode = "pending";
+    gesture.start = { x: e.clientX, y: e.clientY, t: Date.now() };
+    gesture.last = gesture.start;
+    clearTimeout(gesture.long);
+    gesture.long = setTimeout(longPress, TAP.longMs);
+  } else if (gesture.pointers.size === 2) {
+    clearTimeout(gesture.long);
+    if (gesture.mode === "drag") endDrag();
+    const two = twoFingers();
+    gesture.mode = "two";
+    gesture.two = { ...two, startDist: two.dist, startX: two.x, startY: two.y, kind: "", scale: zoom.scale, panX: zoom.x, panY: zoom.y };
+    gesture.scroll = [0, 0];
+  }
+}
+
+function onPointerMove(e) {
+  if (!remote.on || !gesture.pointers.has(e.pointerId)) return;
+  e.preventDefault();
+  gesture.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture.mode === "pending" && Math.hypot(e.clientX - gesture.start.x, e.clientY - gesture.start.y) > TAP.move) {
+    clearTimeout(gesture.long);
+    const from = framePoint(gesture.start.x, gesture.start.y);
+    if (!from) { gesture.mode = "outside"; return; }
+    gesture.mode = "drag";
+    sendInput({ kind: "down", ...from });
+  }
+  if (gesture.mode === "drag") {
+    gesture.last = { x: e.clientX, y: e.clientY };
+    sendInput({ kind: "move", ...framePoint(e.clientX, e.clientY, true) });
+  } else if (gesture.mode === "two" && gesture.pointers.size === 2) twoMove();
+}
+
+/* Two fingers: apart or together zooms the picture here; together the same way scrolls there. */
+function twoMove() {
+  const two = gesture.two;
+  const now = twoFingers();
+  if (!two.kind) {
+    if (Math.abs(now.dist - two.startDist) > 28) two.kind = "pinch";
+    else if (Math.hypot(now.x - two.startX, now.y - two.startY) > 14) two.kind = "scroll";
+  }
+  if (two.kind === "pinch") {
+    zoom.scale = Math.min(5, Math.max(1, two.scale * (now.dist / two.startDist)));
+    zoom.x = two.panX + (now.x - two.startX);
+    zoom.y = two.panY + (now.y - two.startY);
+    applyZoom();
+  } else if (two.kind === "scroll") {
+    gesture.scroll[0] += two.x - now.x; // fingers left: the page goes right
+    gesture.scroll[1] += two.y - now.y; // fingers up: the page goes down
+    Object.assign(two, { x: now.x, y: now.y });
+    if (Date.now() - gesture.scrollAt > 70) {
+      const at = framePoint(now.x, now.y, true);
+      const [right, down] = gesture.scroll.map((px) => Math.round((px / 45) * 100) / 100);
+      if (at && (right || down)) sendInput({ kind: "scroll", ...at, down, right });
+      gesture.scroll = [0, 0];
+      gesture.scrollAt = Date.now();
+    }
+  }
+}
+
+function onPointerUp(e) {
+  if (!gesture.pointers.has(e.pointerId)) return;
+  gesture.pointers.delete(e.pointerId);
+  if (!remote.on) return;
+  clearTimeout(gesture.long);
+  if (gesture.mode === "pending" && e.type === "pointerup") tapAt(gesture.start);
+  if (gesture.mode === "drag") endDrag();
+  if (!gesture.pointers.size) gesture.mode = "";
+  else if (gesture.mode === "two") gesture.mode = "done"; // one finger left: nothing more
+}
+
+function endDrag() {
+  const at = gesture.last || gesture.start;
+  sendInput({ kind: "up", ...framePoint(at.x, at.y, true) });
+  gesture.mode = "done";
+}
+
+/* A tap clicks a moment later, unless a second one comes: then it double-clicks. */
+function tapAt(point) {
+  const at = framePoint(point.x, point.y);
+  if (!at) return;
+  const first = gesture.tap;
+  if (first && Math.hypot(point.x - first.x, point.y - first.y) < TAP.near) {
+    clearTimeout(first.timer);
+    gesture.tap = null;
+    return sendInput({ kind: "double", ...first.at });
+  }
+  if (first) { clearTimeout(first.timer); sendInput({ kind: "tap", ...first.at }); }
+  const tap = { x: point.x, y: point.y, at };
+  tap.timer = setTimeout(() => { if (gesture.tap === tap) gesture.tap = null; sendInput({ kind: "tap", ...at }); }, TAP.doubleMs);
+  gesture.tap = tap;
+}
+
+function longPress() {
+  if (gesture.mode !== "pending") return;
+  const at = framePoint(gesture.start.x, gesture.start.y);
+  gesture.mode = "done";
+  if (!at) return;
+  if (navigator.vibrate) navigator.vibrate(12);
+  sendInput({ kind: "right", ...at });
+}
+
+function applyZoom() {
+  if (zoom.scale <= 1.01) Object.assign(zoom, { scale: 1, x: 0, y: 0 });
+  const stage = $("#live-stage").getBoundingClientRect();
+  const most = [(stage.width * (zoom.scale - 1)) / 2, (stage.height * (zoom.scale - 1)) / 2];
+  zoom.x = Math.min(most[0], Math.max(-most[0], zoom.x));
+  zoom.y = Math.min(most[1], Math.max(-most[1], zoom.y));
+  $("#live-img").style.transform = zoom.scale === 1 ? "" : `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`;
+  $("#live-fit").hidden = zoom.scale === 1;
+}
+
+function zoomReset() {
+  Object.assign(zoom, { scale: 1, x: 0, y: 0 });
+  applyZoom();
+}
+
+/* The phone's keyboard, typing on the computer. */
+function typingOn() {
+  const box = $("#remote-typing");
+  $("#remote-keys").hidden = false; // first: a hidden box can't take the focus
+  box.value = TYPING;
+  box.focus(); // in the tap: the phone's keyboard opens
+  box.setSelectionRange(TYPING.length, TYPING.length);
+  placeKeys();
+}
+
+function typingOff() {
+  flushTyped();
+  $("#remote-keys").hidden = true;
+  $("#remote-typing").blur();
+}
+
+function typed(e) {
+  const box = $("#remote-typing");
+  if (e.isComposing) return; // a word being put together (some keyboards): when it's done
+  const value = box.value;
+  if (e.inputType === "deleteContentBackward" || value.length < TYPING.length) pressKey("backspace");
+  else {
+    const added = value.startsWith(TYPING) ? value.slice(TYPING.length) : value;
+    const lines = added.split("\n");
+    lines.forEach((line, i) => {
+      if (line) typeText(line);
+      if (i < lines.length - 1) pressKey("enter");
+    });
+  }
+  box.value = TYPING;
+  box.setSelectionRange(TYPING.length, TYPING.length);
+}
+
+function typeText(text) {
+  remote.typed += text;
+  clearTimeout(remote.typeTimer);
+  remote.typeTimer = setTimeout(flushTyped, 150); // a few letters at a time, not one request each
+}
+
+function flushTyped() {
+  clearTimeout(remote.typeTimer);
+  if (!remote.typed) return;
+  const text = remote.typed;
+  remote.typed = "";
+  sendInput({ kind: "text", text });
+}
+
+function pressKey(key) {
+  flushTyped();
+  sendInput({ kind: "key", key });
+}
+
+/* The key row sits right above the phone's keyboard. */
+function placeKeys() {
+  const view = window.visualViewport;
+  if (!view || $("#remote-keys").hidden) return;
+  $("#remote-keys").style.bottom = `${Math.max(0, window.innerHeight - view.height - view.offsetTop)}px`;
+}
+
+function setupRemote() {
+  const stage = $("#live-stage");
+  stage.addEventListener("pointerdown", onPointerDown);
+  stage.addEventListener("pointermove", onPointerMove);
+  stage.addEventListener("pointerup", onPointerUp);
+  stage.addEventListener("pointercancel", onPointerUp);
+  $("#live-control").addEventListener("click", toggleControl);
+  $("#live-keyboard").addEventListener("click", () => ($("#remote-keys").hidden ? typingOn() : typingOff()));
+  $("#live-fit").addEventListener("click", zoomReset);
+  $("#remote-done").addEventListener("click", typingOff);
+  $("#live-hint").addEventListener("click", () => liveHint(""));
+  $("#remote-typing").addEventListener("input", typed);
+  $("#remote-typing").addEventListener("compositionend", typed);
+  $("#remote-typing").addEventListener("blur", () => { setTimeout(() => { if (document.activeElement !== $("#remote-typing")) { flushTyped(); $("#remote-keys").hidden = true; } }, 50); });
+  for (const key of document.querySelectorAll("[data-key]")) {
+    const press = (e) => { e.preventDefault(); pressKey(key.dataset.key); }; // the keyboard stays open
+    key.addEventListener("touchstart", press, { passive: false });
+    key.addEventListener("mousedown", press);
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", placeKeys);
+    window.visualViewport.addEventListener("scroll", placeKeys);
+  }
 }
 
 /* A call while the screen is live, the board is up or Codoh is open: the call is a bar on top
@@ -2267,7 +2586,7 @@ function setupControls() {
   $("#viewer-live").addEventListener("click", () => openLive("follow"));
   $("#live-close").addEventListener("click", closeLive);
   $("#live-shot").addEventListener("click", livePicture);
-  $("#live-stage").addEventListener("click", () => $("#live").classList.toggle("bare"));
+  $("#live-stage").addEventListener("click", () => { if (!remote.on) $("#live").classList.toggle("bare"); });
   $("#call-bar-back").addEventListener("click", backToCall);
   $("#call-bar-mute").addEventListener("click", () => toggleMute());
   $("#call-bar-end").addEventListener("click", () => endCall());
@@ -2334,6 +2653,7 @@ function fitToScreen() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && call.on) endCall("The call ended when Abdoh went to the background.");
+  if (document.hidden && remote.on) controlOff(); // the computer's mouse isn't left to a phone in a pocket
   tellPresence();
   if (!document.hidden && S.wake) S.wake(); // back in the app: try again now
   if (!document.hidden && S.boot) refreshPush();
@@ -2341,5 +2661,6 @@ document.addEventListener("visibilitychange", () => {
 
 setupComposer();
 setupControls();
+setupRemote();
 setupMenu();
 start();

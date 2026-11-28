@@ -1027,7 +1027,17 @@ const HANDLERS = {
   page: showPage,
   codoh_open: (chat) => { if (window.Codoh) window.Codoh.open(chat || ""); },  // by voice
   update: setUpdate,  // installing an update: how it's going
+  remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
 };
+
+/* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
+   the computer knows. */
+function setRemote(value) {
+  if (value && value.on) {
+    showBanner("info", `${value.phone || "Your phone"} is using this computer: its taps click and its typing types here.`, "remote",
+      { label: "Stop", run: () => { call("stop_phone_remote"); hideBanner("remote"); } });
+  } else hideBanner("remote");
+}
 
 function handleEvent([kind, value]) {
   const handler = HANDLERS[kind];
@@ -1159,6 +1169,7 @@ async function start() {
   setMode(state.mode);
   setRole(state.role);
   setWatch(state.watch);
+  if (state.remote) setRemote(state.remote);
   App.listening = state.listening || { on: false, now: false };
   App.board = state.board || [];
   App.boardPictures = state.pictures || {};

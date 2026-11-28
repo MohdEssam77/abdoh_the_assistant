@@ -593,8 +593,27 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .live-screens::-webkit-scrollbar { display: none; }
 .live-screens .chip { flex: none; height: 32px; font-size: 13.5px; color: #e5e7eb; background: rgba(255, 255, 255, 0.1); border-color: transparent; }
 .live-screens .chip.on { background: rgba(52, 211, 153, 0.2); color: #6ee7b7; border-color: #34d399; }
-.live-stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; }
-.live-stage img { width: 100%; height: 100%; object-fit: contain; }
+.live-stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; }
+.live-stage img { width: 100%; height: 100%; object-fit: contain; transform-origin: center; }
+/* Control (story 160): the stage takes every touch; a pinch zooms only the picture here. */
+.live.control .live-stage { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.live.control .live-stage img { outline: 2px solid rgba(52, 211, 153, 0.55); outline-offset: -2px; }
+.live-fit { position: absolute; top: 10px; right: 10px; }
+.live-hint { margin: 0 12px 6px; padding: 10px 12px; border-radius: 12px; background: rgba(251, 191, 36, 0.14); color: #fcd34d; font-size: 13.5px; line-height: 1.35; }
+.live-hint[hidden] { display: none; }
+#live-control.on { background: #34d399; color: #062a1d; border-color: #34d399; }
+.remote-keys {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: flex; gap: 6px; overflow-x: auto;
+  padding: 8px 10px calc(8px + var(--safe-bottom)); background: #111418; border-top: 1px solid #262a31; scrollbar-width: none;
+}
+.remote-keys[hidden] { display: none; }
+.remote-keys::-webkit-scrollbar { display: none; }
+.remote-key { flex: none; min-width: 46px; height: 40px; padding: 0 12px; border-radius: 10px; background: #262b33; color: #f3f4f6; font-size: 14px; font-weight: 600; }
+.remote-key:active { background: #34d399; color: #062a1d; }
+.remote-key.done { background: #34d399; color: #062a1d; }
+.live.control #live-state { visibility: hidden; } /* room for Keyboard, Control and Picture */
+.live-bar .viewer-button { padding: 0 14px; font-size: 14.5px; }
+.remote-typing { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none; }
 .live-wait { position: absolute; margin: 0; color: rgba(255, 255, 255, 0.7); font-size: 14px; }
 .live-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px 10px 14px; }
 .live-bar span { flex: 1; min-width: 0; font-size: 13px; color: rgba(255, 255, 255, 0.65); }
