@@ -209,12 +209,19 @@ The live view (story 155) becomes a remote control for the laptop.
   Opening the dialog makes the key: it pairs a "Shortcuts" device (its own key, listed with the
   phones in Settings → Phone, removable). The same steps are in GUIDE.md. The Shortcut only
   reaches the laptop while the phone's Tailscale is on.
-- **Optional, later, not part of the build**: an iPhone only adds a ready-made shortcut file that
-  Apple signed (that needs a Mac), but a shortcut someone built can be shared as an iCloud link,
-  which Apple signs. If the owner ever builds both once with the address and the key as
-  **Import Questions** (Shortcut details → Setup) and sends the iCloud links, the dialog gets a
-  one-tap **Add** button that asks for the address and key on adding (the steps stay as the
-  other way). Leave a place for the links (empty: the dialog only shows the steps).
+- **One tap for everyone else** (the owner's choice, 2026-11-28): an iPhone only adds a
+  ready-made shortcut file that Apple signed (that needs a Mac), but a shortcut someone built can
+  be shared as an iCloud link, which Apple signs. So:
+  1. Build the Shortcuts so one **Import Question** (Shortcut details → Setup) asks for a single
+     pasted text holding both the address and the key (e.g. `<address> <key>`), which the
+     Shortcut splits. The dialog's one **Copy** button copies exactly that text.
+  2. The dialog takes the iCloud links from a place in the code (`SIRI_LINKS`, empty at first).
+     With a link: **Add to Siri** opens it; the user taps Add Shortcut and pastes once. Without
+     one: the steps above. The steps stay in GUIDE.md either way (a link can stop working).
+  3. The build doesn't wait for the links. After the epic is built, the owner follows the
+     dialog's steps once on their iPhone, tries the Shortcuts, and sends their iCloud links
+     (Share → Copy iCloud Link); they go into `SIRI_LINKS`, GUIDE.md and docs/index.html in a
+     small follow-up commit. When the Shortcut must change later, the owner shares new links.
 - **The share sheet**: a second Shortcut, "Send to Abdoh", shown in the share sheet (accepts
   URLs, text, images, files): it asks "What should Abdoh do with it?" (may be left empty) and
   sends it (`/api/upload` for files, then `/api/text`, or the URL or text with the question).
@@ -262,7 +269,8 @@ new) and make sure everything works and nothing is broken.
 - A checklist for the owner to try on the real iPhone (what can't be tested here): allowing
   notifications, a notification with the app closed, a timer ringing on the locked phone,
   tapping and typing on each screen, the lamps, a command, setting up Siri and the share sheet
-  from the Add to Siri dialog, the camera.
+  from the Add to Siri dialog, the camera. Then the owner sends the two iCloud links (story
+  163) and they go into `SIRI_LINKS`.
 - GUIDE.md (Abdoh on your phone: each new thing, the iOS 16.4 requirement, the Siri steps),
   docs/index.html (the phone feature and its question), this file's Results, README.md only if
   something big changed.
