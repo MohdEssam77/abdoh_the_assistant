@@ -7,8 +7,9 @@ runs its own loop on a background thread (fine on Windows).
 import logging
 import threading
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
+from abdoh import logo
 from abdoh.events import Bus
 
 log = logging.getLogger(__name__)
@@ -28,15 +29,8 @@ def status_color(status: str) -> tuple[int, int, int]:
 
 
 def icon_image(color: tuple[int, int, int], size: int = 64) -> Image.Image:
-    """A colored dot with a white ring: readable at 16 px."""
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.ellipse((2, 2, size - 3, size - 3), fill=color + (255,))
-    ring = size // 4
-    draw.ellipse(
-        (ring, ring, size - ring - 1, size - ring - 1), outline=(255, 255, 255, 255), width=5
-    )
-    return img
+    """Abdoh's logo on a tile of the status color: the same shape as the app icon."""
+    return logo.tile(size, color)
 
 
 class Tray:

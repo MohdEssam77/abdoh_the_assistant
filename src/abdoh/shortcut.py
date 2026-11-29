@@ -29,10 +29,10 @@ def start_menu_shortcut() -> Path:
 
 
 def make_icon(path: Path = ICON) -> Path:
-    from abdoh.ui.tray import GREEN, icon_image
+    from abdoh.logo import tile
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    icon_image(GREEN, size=256).save(path, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+    tile(256).save(path, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
     return path
 
 
