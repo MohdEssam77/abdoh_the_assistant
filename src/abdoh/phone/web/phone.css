@@ -738,3 +738,4 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .camera-bar .viewer-button { height: 34px; padding: 0 14px; font-size: 14px; }
 .camera-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fcd34d; font-size: 14px; line-height: 1.4; }
 .call-docked.camera-on .app { padding-top: 58px; }
+.siri-tip { color: var(--warn); font-size: 13px; line-height: 1.4; }

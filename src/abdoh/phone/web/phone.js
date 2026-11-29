@@ -727,7 +727,8 @@ function siriSteps(kind, origin, key) {
     copyRow("Header value", `Bearer ${key}`),
     share
       ? el("span", {}, b("Request Body"), " Form. Add a ", b("File"), " field, key ", b("item"), ", value ", b("Shortcut Input"), "; a ", b("Text"), " field, key ", b("link"), ", value ", b("Shortcut Input"), "; and a ", b("Text"), " field, key ", b("question"), ", value ", b("Provided Input"), ".")
-      : el("span", {}, b("Request Body"), " JSON. Add a ", b("Text"), " field, key ", b("text"), ", value ", b("Dictated Text"), ".")));
+      : el("span", {}, b("Request Body"), " JSON. Add a ", b("Text"), " field, key ", b("text"), ", value ", b("Dictated Text"), "."),
+    el("small", { class: "siri-tip" }, "A value in bold is a variable: don't type its name. Tap the field, then tap it in the bar above the keyboard; it shows as a coloured bubble.")));
   steps.push(step(at + 1, el("span", {}, b("Get Dictionary Value"), ": Value for key ", b("text"), " in ", b("Contents of URL"), ".")));
   steps.push(step(at + 2, el("span", {}, b(share ? "Show Notification" : "Speak Text"), ": ", b("Dictionary Value"), ".")));
   steps.push(step(at + 3, el("span", {}, "Tap the name at the top, call it ", b(name), ", and tap ", b("Done"), ". ",
