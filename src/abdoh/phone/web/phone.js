@@ -869,11 +869,15 @@ function renderLamps() {
   $("#lamps").replaceChildren(...rows);
 }
 
+/* All lamps: on only when every lamp that answers is (its switch turns them all on or off). */
 function allLamps(answering) {
   const on = answering.filter((l) => l.on);
-  return { id: "all", name: "All lamps", kind: "", answers: true, on: on.length > 0,
-    level: on.length ? Math.round(on.reduce((n, l) => n + l.level, 0) / on.length) : 100,
-    about: `${answering.length} of ${lamps.list.length} answering` };
+  const quiet = lamps.list.length - answering.length;
+  const about = [on.length === answering.length ? "All on" : on.length ? `${on.length} of ${answering.length} on` : "All off",
+    quiet ? `${quiet} not answering` : ""].filter(Boolean).join(" · ");
+  return { id: "all", name: "All lamps", kind: "", answers: true, on: on.length === answering.length, lit: on.length > 0,
+    how: on.length ? on[0].how : "",
+    level: on.length ? Math.round(on.reduce((n, l) => n + l.level, 0) / on.length) : 100, about };
 }
 
 /* "warm white 60%" -> "Warm white", "#ff0000 40%" -> "Red", "scene ocean 50%" -> "Ocean". */
@@ -886,11 +890,23 @@ function lampWords(how) {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : "On";
 }
 
+const WHITE_DOTS = { candle: "#ffb45e", warm: "#ffd27a", neutral: "#fff0d2", cool: "#e6eeff" };
+
+/* The colour a lamp shows: its #rrggbb, a colour's name, or a white ("warm white 60%"). */
+function lampColour(how) {
+  const text = String(how || "").toLowerCase().replace(/\s*\d+%$/, "").trim();
+  const hex = /#[0-9a-f]{6}/.exec(text);
+  if (hex) return hex[0];
+  const named = (lamps.options.colours || []).find(([name]) => name === text);
+  if (named) return named[1];
+  const white = /^(candle|warm|neutral|cool)( white)?$/.exec(text);
+  return WHITE_DOTS[white ? white[1] : "warm"];
+}
+
 function lampDot(lamp) {
-  const hex = /#[0-9a-f]{6}/i.exec(lamp.how || "");
-  const white = /white|candle/.test(lamp.how || "") || !hex;
-  const colour = !lamp.on ? "" : hex ? hex[0] : white ? "#ffd27a" : "";
-  return el("i", { class: `lamp-dot${lamp.on ? " on" : ""}`, style: colour ? `--lamp: ${colour}` : null });
+  const lit = lamp.lit !== undefined ? lamp.lit : lamp.on; // all lamps: lit when any is
+  const colour = lit ? lampColour(lamp.how) : "";
+  return el("i", { class: `lamp-dot${lit ? " on" : ""}`, style: colour ? `--lamp: ${colour}` : null });
 }
 
 function lampRow(lamp) {
@@ -938,13 +954,13 @@ function lampChoices(lamp) {
 function lampLevel(lamp, level, last) {
   const sending = lamps.sending[lamp.id] || (lamps.sending[lamp.id] = { at: 0, timer: null });
   clearTimeout(sending.timer);
-  const go = () => { sending.at = Date.now(); setLamp(lamp, { brightness: level }, false); };
+  const go = () => { sending.at = Date.now(); setLamp(lamp, { brightness: level }, false, last); };
   const wait = LAMP_SEND_MS - (Date.now() - sending.at);
   if (last || wait <= 0) go();
   else sending.timer = setTimeout(go, wait);
 }
 
-async function setLamp(lamp, change, redraw = true) {
+async function setLamp(lamp, change, redraw = true, settled = redraw) {
   const affected = lamp.id === "all" ? lamps.list.filter((l) => l.answers) : [lamp];
   for (const l of [lamp, ...affected]) { // shown at once
     if ("on" in change) l.on = change.on;
@@ -953,6 +969,7 @@ async function setLamp(lamp, change, redraw = true) {
     if (change.color) l.how = (lamps.options.whites || []).some(([w]) => w === change.color) ? `${change.color} white` : change.color;
     if (change.scene || change.color) l.on = true;
   }
+  if (lamp.id === "all") Object.assign(lamp, allLamps(lamps.list.filter((l) => l.answers)));
   if (redraw) renderLamps();
   try {
     await api("POST", "/api/lamp", { id: lamp.id, ...change });
@@ -961,7 +978,12 @@ async function setLamp(lamp, change, redraw = true) {
     toast(error.shown ? error.message : "Can't reach your computer right now.");
     return loadLamps(); // as they really are
   }
-  if ("on" in change && change.on) setTimeout(loadLamps, 900); // "on" brings back what it was
+  // then as the lamps really are ("on" brings back what a lamp was; a colour its exact shade),
+  // but not while a slider is still moving
+  if (settled) {
+    clearTimeout(lamps.reread);
+    lamps.reread = setTimeout(loadLamps, 1200);
+  }
 }
 
 /* ---------- the computer's screen, live (story 155) ----------
@@ -1105,7 +1127,7 @@ const TAP = { move: 12, longMs: 550, doubleMs: 280, near: 40 };
 const TYPING = " "; // the box always holds this, so Backspace has something to delete
 
 function showControl() {
-  $("#live-control").textContent = remote.on ? "Control on" : "Control";
+  $("#live-control-label").textContent = remote.on ? "Control on" : "Control";
   $("#live-control").classList.toggle("on", remote.on);
   $("#live-control").setAttribute("aria-pressed", remote.on ? "true" : "false");
   $("#live-keyboard").hidden = !remote.on;
@@ -1197,7 +1219,7 @@ function twoFingers() {
 }
 
 function onPointerDown(e) {
-  if (!remote.on) return;
+  if (!remote.on || e.target.closest("button, .live-hint")) return; // a button is never the screen
   e.preventDefault();
   $("#live-stage").setPointerCapture(e.pointerId);
   gesture.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });

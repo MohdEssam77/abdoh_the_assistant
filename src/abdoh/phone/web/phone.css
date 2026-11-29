@@ -739,3 +739,65 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .camera-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fcd34d; font-size: 14px; line-height: 1.4; }
 .call-docked.camera-on .app { padding-top: 58px; }
 .siri-tip { color: var(--warn); font-size: 13px; line-height: 1.4; }
+
+/* The live view and the camera, tidied (after the owner's tries): the screen in a fixed frame,
+   upright or sideways, and round icon buttons. */
+.round-button {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.round-button svg { width: 20px; height: 20px; }
+.round-button:active { background: rgba(255, 255, 255, 0.28); }
+.tool-button {
+  flex: none; height: 40px; padding: 0 14px 0 11px; border-radius: 999px; display: inline-flex; align-items: center; gap: 7px;
+  color: #fff; font-size: 14px; font-weight: 600; background: rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); white-space: nowrap;
+}
+.tool-button svg { width: 18px; height: 18px; flex: none; }
+.tool-button:active { background: rgba(255, 255, 255, 0.28); }
+.tool-button[hidden], .round-button[hidden] { display: none; }
+#live-control.on { background: #34d399; color: #062a1d; }
+.live-top { padding: 8px 10px 6px 14px; }
+.live-frame { position: relative; flex: 1; min-height: 0; margin: 0 8px; border-radius: 14px; overflow: hidden; background: #000; }
+.live-stage { position: absolute; inset: 0; flex: none; }
+.live-fit { position: absolute; top: 10px; right: 10px; z-index: 1; }
+.live-hint { position: absolute; left: 10px; right: 10px; bottom: 10px; margin: 0; z-index: 1; background: rgba(40, 32, 8, 0.92); }
+.live-bar { gap: 8px; padding: 10px 10px 10px 14px; justify-content: flex-end; }
+.live-bar #live-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live.control #live-state { visibility: visible; display: none; }
+.live.control .live-frame { box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.6); }
+.live.control .live-stage img { outline: none; }
+.live.bare .live-frame { margin: 0; border-radius: 0; }
+@media (max-width: 360px) { .live-bar .tool-button span { display: none; } .live-bar .tool-button { padding: 0 11px; } }
+/* Sideways: the screen takes the height, the rest is a column beside it. */
+@media (orientation: landscape) and (max-height: 600px) {
+  .live {
+    display: grid; grid-template-columns: 1fr 178px; grid-template-rows: auto 1fr auto;
+    grid-template-areas: "frame top" "frame screens" "frame bar";
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  }
+  .live-top { grid-area: top; padding: 8px 6px 4px 8px; flex-wrap: wrap; }
+  .live-title { font-size: 13px; order: 3; flex-basis: 100%; }
+  .live-screens { grid-area: screens; flex-direction: column; flex-wrap: nowrap; overflow-x: hidden; overflow-y: auto; padding: 4px 8px; align-items: stretch; }
+  .live-screens .chip { justify-content: center; }
+  .live-frame { grid-area: frame; margin: 6px 0 6px 6px; }
+  .live-bar { grid-area: bar; flex-direction: column; align-items: stretch; padding: 6px 8px 8px; }
+  .live-bar .tool-button { justify-content: center; }
+  .live-bar #live-state { display: none; }
+  .live.bare { grid-template-columns: 1fr 0; }
+  .camera { height: 58vh; }
+}
+.camera-close { position: absolute; top: 8px; right: 8px; }
+.camera-bar { justify-content: space-between; align-items: center; padding: 10px 12px; }
+.camera-badge { top: 14px; }
+.live-bar .tool-button span { flex: none; font-size: inherit; color: inherit; }
+/* The camera sideways: it on the left, the conversation beside it. */
+@media (orientation: landscape) and (max-height: 600px) {
+  .camera-on .app { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+  .camera-on .app > .camera { grid-column: 1; grid-row: 1 / -1; height: auto; }
+  .camera-on .app > .top { grid-column: 2; grid-row: 1; }
+  .camera-on .app > .offline { grid-column: 2; grid-row: 2; }
+  .camera-on .app > .chat { grid-column: 2; grid-row: 3; }
+  .camera-on .app > .question { grid-column: 2; grid-row: 4; }
+  .camera-on .app > .composer { grid-column: 2; grid-row: 5; }
+}

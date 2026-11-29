@@ -117,3 +117,40 @@ def test_the_daemon_gives_the_phone_its_lamps(tmp_path):
     assert daemon._lamps() is lamps
     (tmp_path / "lamps.json").write_text("[]")
     assert daemon._lamps() is None  # none found yet: the controls don't show Lamps
+
+
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="Node.js isn't installed")
+def test_the_page_shows_all_lamps_and_colours_as_they_are():
+    """phone.js (after the owner's tries): "All lamps" is on only when every lamp is, and a lamp
+    set to a colour by name shows that colour at once (it showed the old one)."""
+    import re
+    import subprocess
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "src" / "abdoh" / "phone" / "web"
+    source = (web / "phone.js").read_text(encoding="utf-8")
+    parts = [re.search(r"const WHITE_DOTS = .*?;\n", source).group(0)] + [
+        re.search(rf"function {name}\(.*?\n}}\n", source, re.S).group(0)
+        for name in ("allLamps", "lampColour")
+    ]
+    script = (
+        "\n".join(parts)
+        + """
+const lamps = { list: [{ on: true, level: 60, answers: true },
+  { on: false, level: 100, answers: true }, { on: false, answers: false }],
+  options: { colours: [["red", "#ff0000"], ["sky blue", "#4fc3f7"]] } };
+const one = allLamps(lamps.list.slice(0, 2));
+lamps.list[1].on = true;
+const both = allLamps(lamps.list.slice(0, 2));
+console.log(JSON.stringify({ one: [one.on, one.lit, one.about], both: [both.on, both.about],
+  colours: ["red", "sky blue 40%", "#00ff00 20%", "warm white 60%", "cool white",
+    "scene ocean 50%"].map(lampColour) }));
+"""
+    )
+    done = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8",
+                          timeout=60)  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    assert got["one"] == [False, True, "1 of 2 on · 1 not answering"]  # not "on" for one lamp
+    assert got["both"] == [True, "All on · 1 not answering"]
+    assert got["colours"] == ["#ff0000", "#4fc3f7", "#00ff00", "#ffd27a", "#e6eeff", "#ffd27a"]
