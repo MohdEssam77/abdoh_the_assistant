@@ -626,7 +626,7 @@ async function keepPhoto() {
 
 // The owner's iCloud links to the ready-made Shortcuts ("Share → Copy iCloud Link"): empty
 // until they're made; then Add to Siri is one tap. The steps stay in GUIDE.md either way.
-const SIRI_LINKS = { ask: "", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436" };
+const SIRI_LINKS = { ask: "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436" };
 const SHORTCUT_KEY = "abdoh.shortcut";
 
 async function shortcutKey(fresh = false) {
