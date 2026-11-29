@@ -101,6 +101,13 @@ CAMERA_GONE = "That camera picture is gone. Ask again."
 # "Hey Siri, ask Abdoh" (story 163): the Shortcut waits this long for the whole answer.
 ASK_SECONDS = 50.0
 STILL_WORKING = "Still working on it. I'll send the answer to your phone."
+# A Shortcut whose field has a variable's name typed in, not the variable: it sends that name.
+PLACEHOLDERS = frozenset({"dictated text", "shortcut input", "provided input", "ask for input"})
+TYPED_VARIABLE = (
+    "Your Shortcut sent the words Dictated Text instead of what you said. In Get "
+    "Contents of URL, delete them from the text field, and tap Dictated Text above "
+    "the keyboard, so it shows as a coloured bubble."
+)
 
 
 def lamp_setting(data: dict) -> str:
@@ -591,6 +598,8 @@ class PhoneHub:
         """ "Hey Siri, ask Abdoh": a request from a Shortcut (`phone`: its device), and the whole
         answer, waited for up to `wait` seconds; past that, it's said that it comes to the phone
         (`owner`), in the app and as a notification. A timer set by it rings on that phone."""
+        if " ".join(str(text).split()).lower() in PLACEHOLDERS:  # a variable's name, typed
+            return {"ok": False, "text": TYPED_VARIABLE}
         waiter = {"done": threading.Event(), "answer": "", "late": False, "notify": owner}
         self.ask(text, False, phone, files=files, rings=owner, waiter=waiter)
         if not waiter["done"].wait(wait):

@@ -285,3 +285,11 @@ def test_a_shortcut_cant_use_the_upload_route(tmp_path):
     headers = {"authorization": f"Bearer {shortcut}"}
     response = app.upload(headers, "/api/upload?name=x.txt", io.BytesIO(b"hello"), 5)
     assert response.status == 403 and not folder.exists()
+
+
+def test_a_variables_name_typed_into_the_shortcut_is_explained():
+    """The owner's first try: "Dictated Text" typed into the field, not the variable."""
+    bus, hub = make_hub()
+    got = hub.ask_wait("Dictated Text", "s1", owner="p1", wait=0.05)
+    assert got["ok"] is False and "coloured bubble" in got["text"]
+    assert bus.next_request(0) is None  # not asked
