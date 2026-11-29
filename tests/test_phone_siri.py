@@ -278,3 +278,10 @@ def test_the_page_has_the_links_and_android_shares_to_it():
     assert 'const SIRI_LINKS = { ask: "", share: "" };' in (web / "phone.js").read_text("utf-8")
     worker = (web / "sw.js").read_text(encoding="utf-8")
     assert 'url.pathname === "/share"' in worker and "k !== SHARED" in worker
+
+
+def test_a_shortcut_cant_use_the_upload_route(tmp_path):
+    bus, hub, app, phones, shortcut, folder = share_app(tmp_path)
+    headers = {"authorization": f"Bearer {shortcut}"}
+    response = app.upload(headers, "/api/upload?name=x.txt", io.BytesIO(b"hello"), 5)
+    assert response.status == 403 and not folder.exists()

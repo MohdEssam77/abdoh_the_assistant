@@ -287,5 +287,50 @@ new) and make sure everything works and nothing is broken.
 - Remote control is off until the owner turns it on; the push keys stay in Abdoh's data folder.
 - Keep it simple: one file for the page (`phone.js`) as now, small modules on the laptop.
 
-## 4. Results
-(Filled in at the end of story 165.)
+## 4. Results (2026-11-29)
+
+All eight stories are on `epic/12-phone-more` (158 to 165), for the owner to merge with one
+PR; not released.
+
+- **Built:** 1. to 6. of the owner's list, as designed in section 2, with these choices made
+  while building:
+  - Notifications (158): the VAPID subject is the app's public GitHub page (Apple refuses
+    subjects that aren't a real https: or mailto: address). Subscriptions are only accepted at
+    the phones' push services (Apple, Google, Mozilla, Microsoft), so a phone's subscription
+    can't make the computer post anywhere else. The page also says on every long poll whether
+    it's in the background (`hidden=1`), next to `/api/presence`.
+  - Timers (159): an alarm that already went out as a notification doesn't ring again when the
+    app comes back (`notified`). The window has no list of timers, so only the phone got one.
+  - Remote control (160): a tap is held back 0.28 s to tell it from a double tap (one double
+    click, not three); one phone at a time; the computer also shows a tray notification, and
+    control ends when the app goes to the background, the phone is unpaired, the permission is
+    turned off, or after a minute without input.
+  - Commands (162): a tap asks the command's first phrase from the phone, as the window's
+    "Try it" does; a {blank} is asked for first.
+  - Siri and the share sheet (163): the share sheet's Shortcut sends one form to `/api/share`
+    (a file, a link or text, and the question) instead of `/api/upload` then `/api/text`, so
+    its manual steps stay one "Get Contents of URL". The Shortcuts key may only use `/api/ask`
+    and `/api/share`. The optional Clock timer isn't done: a timer set through Siri already
+    rings on the phone (159), with no more setup. `SIRI_LINKS` is empty until the owner shares
+    the two iCloud links.
+  - Camera (164): the picture reaches Claude the way a look at the screen does (as an image
+    with the prompt), with the note "(They're showing you their phone's camera: <path>)".
+- **Checked here, for real:** Web Push's encryption against RFC 8291's own example; the
+  cursor placed through `mouse.py` at fractions of each of the owner's three screens (100% and
+  125% scaling, negative left edges), every point exact; the built app in isolation (its own
+  USERPROFILE and ABDOH_HOME) answering `/api/push` with keys made by the bundled
+  `cryptography`; the new routes through the real server over a real connection (a 6 MB photo
+  shared as a form, streamed to disk; Siri's answer; the camera; refusals); the real page
+  through the real server and its Content-Security-Policy for every new view (demo data, a
+  fake camera), light and dark, and at 320 px wide.
+- **Review:** the epic's own code and the old phone feature it touches, twice. Found and fixed,
+  each with a test: the controls sheet grew taller than the screen with its top out of reach
+  (it scrolls now); the phone's text fields were 15 px, so an iPhone zoomed in on them; the
+  keyboard box was focused while still hidden (the phone's keyboard wouldn't open); a phone
+  taking over control from one that went quiet mid-drag left the mouse button held; unpairing
+  didn't end control until the idle minute; a Shortcuts key could upload files.
+- **Not tried:** a real iPhone, push service and Tailscale network (none here), so not: allowing
+  notifications and getting one with the app closed, an alarm on a locked phone, touch gestures
+  and the phone keyboard on real glass, Siri and the share sheet Shortcuts, the camera. The PR
+  has the checklist for the owner.
+- 2218 tests (from 2092).

@@ -667,7 +667,10 @@ FEATURES: list[dict] = [
         "what": "A home-screen app on your phone for the Abdoh on this computer: the conversation, "
         "a microphone button, a call (talk back and forth, hands-free, until you hang up), "
         "Abdoh's steps live, pictures of the screen, files both ways, the clipboard, the board "
-        "and Codoh, and controls for music, volume, your modes and locking the computer. "
+        "and Codoh, and controls for music, volume, your modes, your commands, the lamps, your "
+        "timers and locking the computer. Notifications while the app is closed, timers that "
+        "ring on the phone, tapping and typing on the live screen, the phone's camera, and Siri "
+        "and the share sheet. "
         "Tailscale (free) connects your phone and this computer privately; nothing is open to the "
         "internet, and only phones you pair can use it. Replies play on the phone; actions happen "
         "on the computer.",
@@ -677,6 +680,8 @@ FEATURES: list[dict] = [
             "Explain merge sort on the board",
             "Send me the board as a PDF",
             "Tell Codoh to run the tests too",
+            "Set a timer for 10 minutes",
+            "What am I looking at?",
         ],
         "steps": [
             "Settings → Phone: turn on “Use Abdoh from your phone”.",
@@ -694,6 +699,10 @@ FEATURES: list[dict] = [
             "On a call, just talk to cut in: “okay” lets Abdoh go on, “wait” stops it.",
             "The paperclip sends a photo or a file to the computer with your next message.",
             "Menu → Codoh: your coding chats, live; answer and instruct them from the phone.",
+            "Menu → Notifications: answers, questions and timers come when the app is closed.",
+            "Menu → Camera: each thing you ask takes the camera's picture along.",
+            "Menu → Add to Siri: “Hey Siri, Ask Abdoh”, and “Send to Abdoh” in the share sheet.",
+            "Tap and type on the screen: allow it in Permissions, then Control in the live view.",
         ],
     },
 ]
