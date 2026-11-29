@@ -626,7 +626,7 @@ async function keepPhoto() {
 
 // The owner's iCloud links to the ready-made Shortcuts ("Share → Copy iCloud Link"): empty
 // until they're made; then Add to Siri is one tap. The steps stay in GUIDE.md either way.
-const SIRI_LINKS = { ask: "", share: "" };
+const SIRI_LINKS = { ask: "", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436" };
 const SHORTCUT_KEY = "abdoh.shortcut";
 
 async function shortcutKey(fresh = false) {
@@ -783,6 +783,7 @@ const COMMAND_ICONS = {
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
 };
 const commands = { list: [], query: "", open: "" };
+const COMMANDS_SHOWN = "abdoh.commands.shown"; // folded or not, as last left (many commands: folded)
 
 async function loadCommands() {
   let data;
@@ -799,6 +800,12 @@ async function loadCommands() {
 function renderCommands() {
   const list = commands.list;
   $("#commands-group").hidden = !list.length;
+  let kept = null;
+  try { kept = localStorage.getItem(COMMANDS_SHOWN); } catch (error) { /* private mode */ }
+  const open = kept === null ? list.length <= 6 : kept === "1";
+  $("#commands-count").textContent = `· ${list.length}`;
+  $("#commands-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+  $("#commands-body").hidden = !open;
   $("#commands-search").hidden = list.length < 7;
   const query = commands.query.trim().toLowerCase();
   const shown = list.filter((c) => !query || c.name.toLowerCase().includes(query) || c.phrase.toLowerCase().includes(query));
@@ -3079,6 +3086,11 @@ function setupControls() {
   });
   $("#clipboard").addEventListener("click", openClipboard);
   $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
+  $("#commands-toggle").addEventListener("click", () => {
+    const show = $("#commands-body").hidden;
+    try { localStorage.setItem(COMMANDS_SHOWN, show ? "1" : "0"); } catch (error) { /* private mode */ }
+    renderCommands();
+  });
   $("#clip-copy").addEventListener("click", copyHere);
   $("#clip-send").addEventListener("click", sendClipboard);
   $("#clip-close").addEventListener("click", () => { $("#clip").hidden = true; });

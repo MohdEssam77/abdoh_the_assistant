@@ -810,3 +810,11 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2;
   box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.75);
 }
+
+/* Your commands fold away (after the owner's tries: many commands make the controls long). */
+.group-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 2px 0 8px; background: none; color: var(--muted); }
+.group-toggle small { margin: 0 !important; }
+.group-toggle svg { width: 18px; height: 18px; transition: transform 0.15s; }
+.group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.group-toggle[aria-expanded="false"] { padding-bottom: 0; }
+#commands-body[hidden] { display: none; }

@@ -1013,8 +1013,8 @@ with nothing to do, a file is only saved on the computer). Set them up from the 
 **Add to Siri** or **Add to the share sheet**. That makes the Shortcuts' own key (listed as
 "Shortcuts on iPhone" in Settings → Phone, removable; it may only ask, and goes when the phone is
 unpaired). When there's a ready-made Shortcut, the button opens it: tap **Add Shortcut** and
-paste the one text the dialog copies. Otherwise the dialog shows these steps, each value with a
-**Copy** button:
+paste the one text the dialog copies. **Send to Abdoh** is ready-made ([add it](https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436)); for
+**Ask Abdoh** the dialog shows these steps, each value with a **Copy** button:
 
 - *Ask Abdoh*: in the Shortcuts app, a new Shortcut with **Dictate Text**; **Get Contents of
   URL** with the URL `https://<your computer>.ts.net/api/ask`, Method **POST**, a header
