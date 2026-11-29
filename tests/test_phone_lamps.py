@@ -142,7 +142,7 @@ const lamps = { list: [{ on: true, level: 60, answers: true },
 const one = allLamps(lamps.list.slice(0, 2));
 lamps.list[1].on = true;
 const both = allLamps(lamps.list.slice(0, 2));
-console.log(JSON.stringify({ one: [one.on, one.lit, one.about], both: [both.on, both.about],
+console.log(JSON.stringify({ one: [one.on, one.about], both: [both.on, both.about],
   colours: ["red", "sky blue 40%", "#00ff00 20%", "warm white 60%", "cool white",
     "scene ocean 50%"].map(lampColour) }));
 """
@@ -151,6 +151,6 @@ console.log(JSON.stringify({ one: [one.on, one.lit, one.about], both: [both.on, 
                           timeout=60)  # fmt: skip
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout)
-    assert got["one"] == [False, True, "1 of 2 on · 1 not answering"]  # not "on" for one lamp
+    assert got["one"] == [False, "1 of 2 on · 1 not answering"]  # not "on" for one lamp
     assert got["both"] == [True, "All on · 1 not answering"]
     assert got["colours"] == ["#ff0000", "#4fc3f7", "#00ff00", "#ffd27a", "#e6eeff", "#ffd27a"]

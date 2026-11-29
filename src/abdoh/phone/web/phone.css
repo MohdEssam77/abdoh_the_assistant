@@ -801,3 +801,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   .camera-on .app > .question { grid-column: 2; grid-row: 4; }
   .camera-on .app > .composer { grid-column: 2; grid-row: 5; }
 }
+/* The screen never spills out of its frame: the frame clips (WebKit only clips a zoomed picture
+   to rounded corners in its own layer), and Control's line is drawn over the picture. */
+.live-frame { isolation: isolate; transform: translateZ(0); -webkit-mask-image: -webkit-radial-gradient(white, black); }
+.live-stage { border-radius: inherit; }
+.live.control .live-frame { box-shadow: none; }
+.live.control .live-frame::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2;
+  box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.75);
+}

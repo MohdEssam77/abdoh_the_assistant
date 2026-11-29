@@ -875,7 +875,7 @@ function allLamps(answering) {
   const quiet = lamps.list.length - answering.length;
   const about = [on.length === answering.length ? "All on" : on.length ? `${on.length} of ${answering.length} on` : "All off",
     quiet ? `${quiet} not answering` : ""].filter(Boolean).join(" · ");
-  return { id: "all", name: "All lamps", kind: "", answers: true, on: on.length === answering.length, lit: on.length > 0,
+  return { id: "all", name: "All lamps", kind: "", answers: true, on: on.length === answering.length,
     how: on.length ? on[0].how : "",
     level: on.length ? Math.round(on.reduce((n, l) => n + l.level, 0) / on.length) : 100, about };
 }
@@ -904,9 +904,8 @@ function lampColour(how) {
 }
 
 function lampDot(lamp) {
-  const lit = lamp.lit !== undefined ? lamp.lit : lamp.on; // all lamps: lit when any is
-  const colour = lit ? lampColour(lamp.how) : "";
-  return el("i", { class: `lamp-dot${lit ? " on" : ""}`, style: colour ? `--lamp: ${colour}` : null });
+  const colour = lamp.on ? lampColour(lamp.how) : ""; // as its switch shows
+  return el("i", { class: `lamp-dot${lamp.on ? " on" : ""}`, style: colour ? `--lamp: ${colour}` : null });
 }
 
 function lampRow(lamp) {
