@@ -95,8 +95,9 @@ def test_status_colors():
 def test_icon_image():
     img = icon_image(GREEN)
     assert img.size == (64, 64) and img.mode == "RGBA"
-    assert img.getpixel((32, 6))[:3] == GREEN  # the colored dot
-    assert img.getpixel((0, 0))[3] == 0  # transparent corner
+    assert img.getpixel((32, 6))[:3] == GREEN  # the colored tile
+    assert img.getpixel((32, 16))[:3] == (255, 255, 255)  # the top of the A
+    assert img.getpixel((0, 0))[3] == 0  # transparent rounded corner
 
 
 def test_menu_items_send_requests(tray):
