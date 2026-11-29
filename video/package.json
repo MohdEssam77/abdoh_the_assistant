@@ -1,0 +1,19 @@
+{
+  "name": "abdoh-launch-video",
+  "private": true,
+  "description": "Abdoh's launch video, made with Remotion. Not part of the app.",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts Launch out/abdoh-launch.mp4",
+    "still": "remotion still src/index.ts Launch out/still.png"
+  },
+  "dependencies": {
+    "@react-three/fiber": "9.8.2",
+    "@remotion/cli": "4.0.543",
+    "@remotion/three": "4.0.543",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "remotion": "4.0.543",
+    "three": "0.186.1"
+  }
+}
