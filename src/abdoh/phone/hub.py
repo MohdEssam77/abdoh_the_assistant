@@ -110,6 +110,27 @@ TYPED_VARIABLE = (
 )
 
 
+WEB_PAGES = (".html", ".htm", ".webarchive")
+
+
+def page_address(files: list[Path]) -> str:
+    """The address a saved web page gives itself (og:url, or its canonical link), when every
+    file shared is a web page (Safari shares a page as its HTML); "" when it doesn't say."""
+    if not files or any(path.suffix.lower() not in WEB_PAGES for path in files):
+        return ""
+    try:
+        head = files[0].read_bytes()[:300_000].decode("utf-8", "replace")
+    except OSError:
+        return ""
+    for tag in re.findall(r"<(?:meta|link)\b[^>]*>", head, re.I):
+        if re.search(r"""(?:property|name)\s*=\s*["']og:url["']|rel\s*=\s*["']canonical["']""",
+                     tag, re.I):  # fmt: skip
+            found = re.search(r"""(?:content|href)\s*=\s*["'](https?://[^"'\s]+)["']""", tag, re.I)
+            if found:
+                return found.group(1)
+    return ""
+
+
 def lamp_setting(data: dict) -> str:
     """What the phone asked a lamp to do, in the words lights.setting() reads: "on", "off",
     "40%", "scene ocean", "red", "warm white". Raises PhoneError."""
@@ -624,6 +645,17 @@ class PhoneHub:
         with the paperclip; else asked like a Shortcut (the answer comes back)."""
         question = " ".join(str(fields.get("question") or "").split())
         link = str(fields.get("link") or fields.get("text") or "").strip()
+        log.info("Shared from the phone: %d file(s) %s, link %r, a question: %s",
+                 len(files), [f.suffix for f in files], link[:80], bool(question))  # fmt: skip
+        web = re.fullmatch(r"https?://\S+", link) is not None
+        if files and not web:  # Safari's copy of a page: the address it says it has
+            found = page_address(files)
+            if found:
+                link, web = found, True
+        if files and web:  # a web page shared from Safari: the link, not Safari's copy of it
+            for path in files:
+                path.unlink(missing_ok=True)
+            files = []
         if files:
             ids = []
             with self._audio_lock:
