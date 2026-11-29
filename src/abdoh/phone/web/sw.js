@@ -4,7 +4,7 @@
    It also shows the notifications your computer sends while the app is closed (story 158). */
 "use strict";
 
-const CACHE = "abdoh-phone-4";
+const CACHE = "abdoh-phone-5";
 const SHARED = "abdoh-share"; // what Android's share sheet sent, until the page takes it
 const PAGE = ["./", "index.html", "phone.css", "phone.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
