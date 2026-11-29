@@ -1,0 +1,134 @@
+{
+  "fps": 30,
+  "seconds": 55,
+  "bpm": 120,
+  "scenes": {
+    "intro": [
+      0,
+      16.5
+    ],
+    "home": [
+      16.5,
+      21
+    ],
+    "watch": [
+      21,
+      26
+    ],
+    "board": [
+      26,
+      31.5
+    ],
+    "codoh": [
+      31.5,
+      39
+    ],
+    "memory": [
+      39,
+      41
+    ],
+    "lamps": [
+      41,
+      43
+    ],
+    "phone": [
+      43,
+      49.5
+    ],
+    "outro": [
+      49.5,
+      55
+    ]
+  },
+  "intro": {
+    "doorOpen": [
+      0.5,
+      2.0
+    ],
+    "walkIn": [
+      2.0,
+      4.0
+    ],
+    "lampsOn": 6.5,
+    "toDesk": [
+      8.5,
+      11.0
+    ],
+    "monitorsOn": [
+      12.0,
+      12.5,
+      13.0
+    ],
+    "intoScreen": [
+      14.5,
+      16.5
+    ]
+  },
+  "voices": [
+    {
+      "id": "p_hey",
+      "at": 4.0,
+      "who": "person",
+      "text": "Hey Abdoh."
+    },
+    {
+      "id": "p_back",
+      "at": 5.5,
+      "who": "person",
+      "text": "I'm back."
+    },
+    {
+      "id": "a_welcome",
+      "at": 7.0,
+      "who": "abdoh",
+      "text": "Welcome back! The lights are on."
+    },
+    {
+      "id": "p_work",
+      "at": 11.0,
+      "who": "person",
+      "text": "Work mode."
+    },
+    {
+      "id": "a_work",
+      "at": 12.5,
+      "who": "abdoh",
+      "text": "Work mode is on. VS Code is open, and here's some jazz."
+    },
+    {
+      "id": "p_remind",
+      "at": 16.9,
+      "who": "person",
+      "text": "Remind me to call mom at six."
+    },
+    {
+      "id": "a_remind",
+      "at": 19.3,
+      "who": "abdoh",
+      "text": "Okay. I'll remind you at six."
+    },
+    {
+      "id": "a_watch",
+      "at": 23.5,
+      "who": "abdoh",
+      "text": "That's your phone number. This field wants your tax ID."
+    },
+    {
+      "id": "a_call",
+      "at": 43.5,
+      "who": "abdoh",
+      "text": "Hi! I'm here. What do you need?"
+    }
+  ],
+  "durations": {
+    "p_hey": 0.86,
+    "p_back": 0.58,
+    "a_welcome": 1.5,
+    "p_work": 0.73,
+    "a_work": 3.31,
+    "a_remind": 1.68,
+    "a_watch": 2.4,
+    "a_call": 1.59,
+    "p_remind": 1.93
+  }
+}
