@@ -783,7 +783,30 @@ const COMMAND_ICONS = {
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
 };
 const commands = { list: [], query: "", open: "" };
-const COMMANDS_SHOWN = "abdoh.commands.shown"; // folded or not, as last left (many commands: folded)
+/* A section of the controls that folds (modes, your commands, lamps): its title says how many,
+   and it stays as you last left it on this phone; at first, folded when it holds more than `many`. */
+const foldKey = (name) => (name === "commands" ? "abdoh.commands.shown" : `abdoh.fold.${name}`);
+
+function fold(name, count, many) {
+  let kept = null;
+  try { kept = localStorage.getItem(foldKey(name)); } catch (error) { /* private mode */ }
+  const open = kept === null ? count <= many : kept === "1";
+  $(`#${name}-count`).textContent = `· ${count}`;
+  $(`#${name}-toggle`).setAttribute("aria-expanded", open ? "true" : "false");
+  $(`#${name}-body`).hidden = !open;
+}
+
+function setupFolds() {
+  for (const button of document.querySelectorAll(".group-toggle[data-fold]")) {
+    const name = button.dataset.fold;
+    button.addEventListener("click", () => {
+      const open = $(`#${name}-body`).hidden;
+      try { localStorage.setItem(foldKey(name), open ? "1" : "0"); } catch (error) { /* private mode */ }
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      $(`#${name}-body`).hidden = !open;
+    });
+  }
+}
 
 async function loadCommands() {
   let data;
@@ -800,12 +823,7 @@ async function loadCommands() {
 function renderCommands() {
   const list = commands.list;
   $("#commands-group").hidden = !list.length;
-  let kept = null;
-  try { kept = localStorage.getItem(COMMANDS_SHOWN); } catch (error) { /* private mode */ }
-  const open = kept === null ? list.length <= 6 : kept === "1";
-  $("#commands-count").textContent = `· ${list.length}`;
-  $("#commands-toggle").setAttribute("aria-expanded", open ? "true" : "false");
-  $("#commands-body").hidden = !open;
+  fold("commands", list.length, 6);
   $("#commands-search").hidden = list.length < 7;
   const query = commands.query.trim().toLowerCase();
   const shown = list.filter((c) => !query || c.name.toLowerCase().includes(query) || c.phrase.toLowerCase().includes(query));
@@ -870,6 +888,7 @@ async function loadLamps() {
 function renderLamps() {
   const list = lamps.list;
   $("#lamps-group").hidden = !list.length;
+  fold("lamps", list.length, 4);
   const answering = list.filter((l) => l.answers);
   const rows = list.map(lampRow);
   if (list.length > 1 && answering.length) rows.unshift(lampRow(allLamps(answering)));
@@ -3042,6 +3061,7 @@ async function openControls() {
   let data = { modes: [], mode: "", alarms: [] };
   try { data = await api("GET", "/api/controls"); } catch (error) { if (error instanceof Unpaired) return unpaired(); }
   $("#modes-group").hidden = !(data.modes || []).length;
+  fold("modes", (data.modes || []).length, 8);
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
   loadLamps(); // they answer over the network: shown when they have
@@ -3086,11 +3106,7 @@ function setupControls() {
   });
   $("#clipboard").addEventListener("click", openClipboard);
   $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
-  $("#commands-toggle").addEventListener("click", () => {
-    const show = $("#commands-body").hidden;
-    try { localStorage.setItem(COMMANDS_SHOWN, show ? "1" : "0"); } catch (error) { /* private mode */ }
-    renderCommands();
-  });
+  setupFolds();
   $("#clip-copy").addEventListener("click", copyHere);
   $("#clip-send").addEventListener("click", sendClipboard);
   $("#clip-close").addEventListener("click", () => { $("#clip").hidden = true; });
