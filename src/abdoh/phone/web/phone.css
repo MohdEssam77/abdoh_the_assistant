@@ -818,3 +818,4 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .group-toggle[aria-expanded="false"] { padding-bottom: 0; }
 #commands-body[hidden] { display: none; }
+#modes-body[hidden], #lamps-body[hidden] { display: none; }

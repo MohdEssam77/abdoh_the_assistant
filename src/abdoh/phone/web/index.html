@@ -175,11 +175,15 @@
       </div>
     </div>
     <div class="control-group" id="modes-group">
-      <small>Modes</small>
-      <div class="chips" id="modes"></div>
+      <button class="group-toggle" id="modes-toggle" data-fold="modes" type="button" aria-expanded="true" aria-controls="modes-body">
+        <small>Modes <span id="modes-count"></span></small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="modes-body">
+        <div class="chips" id="modes"></div>
+      </div>
     </div>
     <div class="control-group" id="commands-group" hidden>
-      <button class="group-toggle" id="commands-toggle" type="button" aria-expanded="true" aria-controls="commands-body">
+      <button class="group-toggle" id="commands-toggle" data-fold="commands" type="button" aria-expanded="true" aria-controls="commands-body">
         <small>Your commands <span id="commands-count"></span></small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <div id="commands-body">
@@ -188,8 +192,12 @@
       </div>
     </div>
     <div class="control-group" id="lamps-group" hidden>
-      <small>Lamps</small>
-      <div class="lamp-list" id="lamps"></div>
+      <button class="group-toggle" id="lamps-toggle" data-fold="lamps" type="button" aria-expanded="true" aria-controls="lamps-body">
+        <small>Lamps <span id="lamps-count"></span></small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="lamps-body">
+        <div class="lamp-list" id="lamps"></div>
+      </div>
     </div>
     <div class="control-group" id="alarms-group" hidden>
       <small>Timers and reminders</small>
