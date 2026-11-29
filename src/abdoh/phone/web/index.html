@@ -44,10 +44,10 @@
     <video id="camera-video" autoplay playsinline muted></video>
     <p class="camera-note" id="camera-note" hidden></p>
     <span class="camera-badge">Abdoh sees this with each message</span>
+    <button class="round-button camera-close" id="camera-close" type="button" aria-label="Close the camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="camera-bar">
-      <button class="viewer-button" id="camera-flip" type="button" aria-label="Flip the camera">Flip</button>
-      <button class="viewer-button" id="camera-keep" type="button">Keep this one</button>
-      <button class="viewer-button" id="camera-close" type="button">Close</button>
+      <button class="round-button" id="camera-flip" type="button" aria-label="Flip the camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></svg></button>
+      <button class="tool-button" id="camera-keep" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Keep this one</span></button>
     </div>
   </div>
 
@@ -294,20 +294,24 @@
   <header class="live-top">
     <span class="live-badge"><i></i>Live</span>
     <span class="live-title" id="live-title">Your screen</span>
-    <button class="viewer-button" id="live-close" type="button">Close</button>
+    <button class="round-button" id="live-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </header>
   <div class="chips live-screens" id="live-screens"></div>
-  <div class="live-stage" id="live-stage">
-    <img id="live-img" alt="Your computer's screen, live">
-    <p class="live-wait" id="live-wait">Connecting to your screen…</p>
-    <button class="viewer-button live-fit" id="live-fit" type="button" hidden>Fit</button>
+  <!-- The screen's frame: its size never depends on what's shown around it, so a tap lands
+       where the finger is. Fit and the hint sit over it, outside the screen itself. -->
+  <div class="live-frame">
+    <div class="live-stage" id="live-stage">
+      <img id="live-img" alt="Your computer's screen, live">
+      <p class="live-wait" id="live-wait">Connecting to your screen…</p>
+    </div>
+    <button class="round-button live-fit" id="live-fit" type="button" aria-label="Fit the screen" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
+    <p class="live-hint" id="live-hint" role="status" hidden></p>
   </div>
-  <p class="live-hint" id="live-hint" role="status" hidden></p>
   <footer class="live-bar">
     <span id="live-state"></span>
-    <button class="viewer-button" id="live-keyboard" type="button" hidden>Keyboard</button>
-    <button class="viewer-button" id="live-control" type="button" aria-pressed="false">Control</button>
-    <button class="viewer-button" id="live-shot" type="button">Picture</button>
+    <button class="tool-button" id="live-keyboard" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><span>Keyboard</span></button>
+    <button class="tool-button" id="live-control" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l6.5 16 2.4-6.6L20.5 10z"/></svg><span id="live-control-label">Control</span></button>
+    <button class="tool-button" id="live-shot" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Picture</span></button>
   </footer>
   <!-- Control's keyboard (story 160): the keys a phone keyboard lacks, above it. -->
   <div class="remote-keys" id="remote-keys" hidden>

@@ -481,3 +481,15 @@ def test_unpairing_ends_control_at_once(tmp_path):
     assert app.remote.phone is not None
     call(app, "POST", "/api/forget", key)
     assert app.remote.phone is None and mouse.did[-1] == ("release", "left")
+
+
+def test_a_button_on_the_live_view_is_never_a_tap_on_the_screen():
+    """After the owner's tries: Fit sat inside the screen's area, so tapping it clicked the
+    computer too. Fit and the hint are outside it now, and the page ignores buttons anyway."""
+    web = SRC / "phone" / "web"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    stage = re.search(r'<div class="live-stage" id="live-stage">(.*?)</div>', html, re.S).group(1)
+    assert "<button" not in stage and "live-hint" not in stage
+    source = (web / "phone.js").read_text(encoding="utf-8")
+    down = re.search(r"function onPointerDown\(.*?\n}\n", source, re.S).group(0)
+    assert 'e.target.closest("button, .live-hint")' in down

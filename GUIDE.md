@@ -977,7 +977,8 @@ arrows, the Windows key, Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+A, Alt+Tab, Del). It's off
 it on the computer: **Settings → Permissions → The phone may use the mouse and keyboard**.
 While the phone has control, the computer shows a banner ("iPhone is using this computer", with
 **Stop**) and a notification from the tray, so someone there knows; Stop ends it until the phone
-turns Control on again. It also ends when the live view closes, the app goes to the background,
+turns Control on again. Hold the phone upright or sideways: sideways, the screen takes the
+whole height and the buttons sit beside it. It also ends when the live view closes, the app goes to the background,
 or nothing is tapped for a minute. Only one phone at a time.
 
 **Your commands.** Controls → **Your commands**: each of your commands, in the Commands page's
