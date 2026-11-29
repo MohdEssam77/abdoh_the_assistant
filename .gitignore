@@ -34,3 +34,6 @@ reminders.json
 /conversations/
 /board/
 /chatgpt/
+
+# The launch video (a Remotion project, kept out of git)
+video/
