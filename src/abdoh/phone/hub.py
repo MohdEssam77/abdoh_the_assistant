@@ -29,13 +29,21 @@ Events for the page (each with its number, "seq"):
   {"type": "codoh", "chat", "text", "open", "for"} a Codoh chat the phone started needs it or is
                                           done ("text"), or Abdoh started one for it ("open")
   {"type": "board_picture", "picture"}   a picture on it was found: {what, ok, src, credit}
+  {"type": "remote", "on", "text", "for"} its control of the computer ended there (Stop)
+  {"type": "alarm", "text", "for", "notified"} a timer or reminder set from that phone rings
+                                          there ("notified": as a notification, its app closed)
 
 Every event goes through one worker thread, in order: the audio of a sentence is made there,
 so a reply's sentences and the line with the whole reply arrive in the order they were said.
+
+Notifications (story 158, phone/push.py): when no page of a phone is open and in front (it
+says so when it goes to the background, and its long poll stops), what's for that phone also
+goes to its notifications: the answer to its request, a question, Codoh needing it, a file.
 """
 
 import logging
 import queue
+import re
 import secrets
 import threading
 import time
@@ -70,7 +78,8 @@ OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
     {"history", "status", "activity", "claude", "mode", "phone_say", "phone_aside",
      "phone_question", "phone_done", "phone_step", "phone_image", "phone_note", "phone_file",
-     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed"}
+     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm",
+     "phone_remote"}
 )  # fmt: skip
 
 
@@ -83,6 +92,41 @@ class PhoneGone(PhoneError):
 
 
 FILE_GONE = "That file isn't on the computer any more (an hour at most): pick it again."
+# No poll from a phone for this long, and none waiting: its page is closed (or asleep).
+AWAY_SECONDS = 12.0
+# The phone's camera (story 164): its pictures, in Abdoh's own folder, for an hour.
+CAMERA_FOLDER = "phone_camera"
+MAX_CAMERA = 6_000_000
+CAMERA_GONE = "That camera picture is gone. Ask again."
+# "Hey Siri, ask Abdoh" (story 163): the Shortcut waits this long for the whole answer.
+ASK_SECONDS = 50.0
+STILL_WORKING = "Still working on it. I'll send the answer to your phone."
+
+
+def lamp_setting(data: dict) -> str:
+    """What the phone asked a lamp to do, in the words lights.setting() reads: "on", "off",
+    "40%", "scene ocean", "red", "warm white". Raises PhoneError."""
+    from abdoh.lights import options
+
+    if isinstance(data.get("on"), bool):
+        return "on" if data["on"] else "off"
+    level = data.get("brightness")
+    if level is not None:
+        if isinstance(level, bool) or not isinstance(level, int | float) or not 1 <= level <= 100:
+            raise PhoneError("That brightness isn't one a lamp has.")
+        return f"{round(level)}%"
+    choices = options()
+    scene = str(data.get("scene") or "").strip().lower()
+    if scene:
+        if scene not in {s["name"].lower() for s in choices["scenes"]}:
+            raise PhoneError("The lamps don't have that scene.")
+        return f"scene {scene}"
+    colour = str(data.get("color") or "").strip().lower()
+    if colour in {name for name, _ in choices["colours"]}:
+        return colour
+    if colour in {name for name, _ in choices["whites"]}:
+        return f"{colour} white"
+    raise PhoneError("What should the lamp do?")
 
 
 class PhoneHub:
@@ -97,6 +141,12 @@ class PhoneHub:
         clipboard: Callable[[], str] | None = None,
         set_clipboard: Callable[[str], None] | None = None,
         live=None,
+        push=None,
+        alarms: Callable[[], list[dict]] | None = None,
+        cancel_alarm: Callable[[str], bool] | None = None,
+        lamps: Callable[[], object] | None = None,
+        commands: Callable[[], list] | None = None,
+        camera_to: Callable[[], Path] | None = None,
         today=date.today,
         clock=time.monotonic,
     ):
@@ -106,6 +156,14 @@ class PhoneHub:
         self._modes = modes  # your modes' names, for the phone's controls
         self._screen = screen  # a picture of the screen (JPEG), for "See the screen"
         self.live = live  # the screens, live (phone/live.py)
+        self.push = push  # each phone's notifications (phone/push.py), or None
+        self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
+        self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
+        self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
+        self._commands = commands  # your commands (registry.Command), in the Commands page's order
+        self._camera_to = camera_to  # where the camera's pictures go (Abdoh's own folder)
+        self._cameras: dict[str, Path] = {}  # their ids
+        self._pruned = float("-inf")
         self.media = MediaStore(clock)  # pictures and files behind secret links (media.py)
         self._uploads_to = uploads_to  # where files from the phone go (files.upload_folder)
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
@@ -133,8 +191,17 @@ class PhoneHub:
         self._asker = ""  # ... and its id: the events of that answer are for it
         # Requests waiting for their turn: (their text, phone, speak). Each one's turn starts
         # with its "You (phone): ..." line, which may come in another order than the asks.
-        self._waiting: list[tuple[str, str, bool]] = []
+        # (its text, phone, speak, and its waiter: a Shortcut waiting for the answer, or None)
+        self._waiting: list[tuple[str, str, bool, dict | None]] = []
+        self._turn_waiter: dict | None = None  # ... the one whose turn it is
         self._in_turn = False
+        self._answer = ""  # the answer of the turn being answered, for its notification
+        self._questioned = False  # ... a question in it was notified instead
+        # Which phones have their page open: long polls waiting, when the last one ended, and
+        # the pages that said they went to the background.
+        self._polls: dict[str, int] = {}
+        self._polled: dict[str, float] = {}
+        self._hidden: set[str] = set()
         self._earlier: tuple[float, list[Path]] = (0.0, [])  # files sent alone, lately
         self.quiet = False  # the last ask was only files: nothing will be answered
         self._audio: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
@@ -184,6 +251,8 @@ class PhoneHub:
                 self._lines += 1
                 if line.startswith(PHONE_LINE):  # a phone's request: its turn starts
                     self._turn_starts(line[len(PHONE_LINE) :])
+                elif line.startswith("Abdoh: ") and self._in_turn:
+                    self._answer = line[7:]
             self._add({"type": "history", "line": line})
         elif kind == "status":
             self._status = str(value or "")
@@ -210,11 +279,26 @@ class PhoneHub:
         elif kind == "phone_aside":
             self._add({"type": "aside", "text": str(value or "")})
         elif kind == "phone_question":
-            self._add({"type": "question", "text": str(value or "")})
+            text = str(value or "")
+            self._add({"type": "question", "text": text})
+            if self.notify(self._asker, {"title": "Abdoh asks", "body": text, "tag": "answer",
+                                         "open": "chat"}, "high"):  # fmt: skip
+                self._questioned = True
         elif kind == "phone_done":
             self._add({"type": "done", "for": self._asker})
             with self._cond:
                 self._in_turn = False
+                answer, self._answer = self._answer, ""
+                questioned, self._questioned = self._questioned, False
+                waiter, self._turn_waiter = self._turn_waiter, None
+            if waiter is not None and self._answered(waiter, answer):
+                return  # the Shortcut got it (and said it)
+            if answer and not questioned:  # it was answered while the app was away
+                from abdoh.phone.push import first_sentence
+
+                to = (waiter or {}).get("notify") or self._asker
+                self.notify(to, {"title": "Abdoh", "body": first_sentence(answer),
+                                 "tag": "answer", "open": "chat"})  # fmt: skip
         elif kind == "phone_step":
             self._add({"type": "step", "text": str(value or "")[:200], "for": self._asker})
         elif kind == "phone_note":  # a line, or {"text", "for"}
@@ -236,12 +320,35 @@ class PhoneHub:
             if value.get("open"):  # Abdoh started it for the phone that's asking
                 self.codoh_sent(chat, self._asker)
             phone = self._codoh_phones.get(chat) or self._asker
-            self._add({"type": "codoh", "chat": chat, "text": str(value.get("text") or "")[:500],
+            text = str(value.get("text") or "")[:500]
+            self._add({"type": "codoh", "chat": chat, "text": text,
                        "open": bool(value.get("open")), "for": phone})  # fmt: skip
+            if text and not value.get("open"):  # it needs you, or it's done
+                self.notify(phone, {"title": "Codoh", "body": text, "tag": f"codoh-{chat}",
+                                    "open": "codoh", "chat": chat}, "high")  # fmt: skip
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
             self._add({"type": "setting", "key": str(value.get("key") or ""),
                        "text": str(value.get("text") or "")})  # fmt: skip
+        elif kind == "phone_alarm":  # {"text", "for"}: a timer or reminder of that phone's
+            value = value if isinstance(value, dict) else {}
+            text, phone = str(value.get("text") or ""), str(value.get("for") or "")
+            title = "Reminder" if text.startswith("Reminder") else "Timer"
+            sent = self.notify(phone, {"title": title, "body": text, "tag": "alarm",
+                                       "open": "alarm"}, "high")  # fmt: skip
+            # "notified": it rang as a notification, so a page that comes back later doesn't
+            # ring again
+            self._add({"type": "alarm", "text": text, "for": phone, "notified": sent})
+        elif kind == "phone_remote":  # {"on", "for", "text"}: Stop at the computer
+            value = value if isinstance(value, dict) else {}
+            self._add(
+                {
+                    "type": "remote",
+                    "on": bool(value.get("on")),
+                    "text": str(value.get("text") or ""),
+                    "for": str(value.get("for") or ""),
+                }
+            )
         elif kind == "phone_live":  # {"screen"}: the phone shows that screen live
             value = value if isinstance(value, dict) else {}
             self._add({"type": "live", "screen": str(value.get("screen") or "follow"),
@@ -262,7 +369,11 @@ class PhoneHub:
             found = self.media.get(key)
             card = {"type": "file", "id": key, "name": found.name, "size": found.size,
                     "kind": file_kind(found.type)}  # fmt: skip
-            self._show(card, str((value or {}).get("for") or ""))
+            phone = str((value or {}).get("for") or "") or self._asker
+            self._show(card, phone)
+            if not (self._in_turn and phone == self._asker):  # else its answer says so
+                self.notify(phone, {"title": "Abdoh sent you a file", "body": found.name,
+                                    "tag": "file", "open": "chat"})  # fmt: skip
 
     def _new_day(self) -> None:
         today = self._today()
@@ -276,11 +387,13 @@ class PhoneHub:
 
     def _turn_starts(self, text: str) -> None:
         """The request with this text is being answered now (under self._cond)."""
-        for i, (asked, phone, speak) in enumerate(self._waiting):
+        for i, (asked, phone, speak, waiter) in enumerate(self._waiting):
             if asked == text:
                 del self._waiting[i]
                 self._asker, self._speak = phone, speak
                 self._in_turn = True
+                self._answer, self._questioned = "", False
+                self._turn_waiter = waiter
                 break
 
     def codoh_sent(self, chat: str, phone: str) -> None:
@@ -349,6 +462,7 @@ class PhoneHub:
     # ----- what the page reads -----
 
     def state(self) -> dict:
+        self.prune_camera()
         with self._cond:
             return {
                 "boot": self.boot,
@@ -367,20 +481,63 @@ class PhoneHub:
                 "mode": self._mode,
             }
 
-    def events(self, after: int, wait: float = WAIT_SECONDS) -> dict:
+    def events(
+        self, after: int, wait: float = WAIT_SECONDS, phone: str = "", hidden: bool = False
+    ) -> dict:
         """The events after number `after`, waiting up to `wait` seconds for one. "reset":
-        the page missed some (or Abdoh restarted): it reads the state again."""
+        the page missed some (or Abdoh restarted): it reads the state again. `phone`: whose
+        page asks (it's open: no notifications for it meanwhile), `hidden`: in the background."""
         deadline = self._clock() + wait
         with self._cond:
-            while True:
-                head = {"boot": self.boot, "seq": self._seq}
-                if after > self._seq or (self._events and self._events[0][0] > after + 1):
-                    return {**head, "reset": True, "events": []}
-                new = [{"seq": n, **e} for n, e in self._events if n > after]
-                left = deadline - self._clock()
-                if new or self._closed or left <= 0:
-                    return {**head, "events": new}
-                self._cond.wait(left)
+            if phone:
+                self._polls[phone] = self._polls.get(phone, 0) + 1
+                self._polled[phone] = self._clock()
+                (self._hidden.add if hidden else self._hidden.discard)(phone)
+            try:
+                while True:
+                    head = {"boot": self.boot, "seq": self._seq}
+                    if after > self._seq or (self._events and self._events[0][0] > after + 1):
+                        return {**head, "reset": True, "events": []}
+                    new = [{"seq": n, **e} for n, e in self._events if n > after]
+                    left = deadline - self._clock()
+                    if new or self._closed or left <= 0:
+                        return {**head, "events": new}
+                    self._cond.wait(left)
+            finally:
+                if phone:
+                    self._polls[phone] = max(0, self._polls.get(phone, 1) - 1)
+                    self._polled[phone] = self._clock()
+
+    # ----- notifications (story 158) -----
+
+    def presence(self, phone: str, visible: bool) -> None:
+        """The phone's page came to the front, or went to the background."""
+        with self._cond:
+            if visible:
+                self._hidden.discard(phone)
+                self._polled[phone] = self._clock()
+            else:
+                self._hidden.add(phone)
+
+    def here(self, phone: str) -> bool:
+        """A page of this phone is open and in front (its long poll is waiting, or was lately)."""
+        with self._cond:
+            if not phone or phone in self._hidden:
+                return False
+            if self._polls.get(phone, 0) > 0:
+                return True
+            return self._clock() - self._polled.get(phone, float("-inf")) < AWAY_SECONDS
+
+    def notify(self, phone: str, message: dict, urgency: str = "normal") -> bool:
+        """`message` ({title, body, tag, open, ...}) to the phone's notifications, when its app
+        is closed or in the background and it has them on. True when it was sent."""
+        if self.push is None or not phone or self.here(phone):
+            return False
+        try:
+            return self.push.send(phone, message, urgency)
+        except Exception:
+            log.exception("Couldn't send a notification to the phone")
+            return False
 
     # ----- what the phone asks -----
 
@@ -391,12 +548,18 @@ class PhoneHub:
         phone: str = "",
         spoken: bool = False,
         files: list[str] | None = None,
+        rings: str = "",
+        waiter: dict | None = None,
+        camera: str = "",
     ) -> str:
         """A request from the phone (`phone`: its id; its reply is spoken there). `spoken`: it
         was said, not typed (the week's conversations keep which). `files`: the ids of files
         it sent first (save); the request names them ("[sent photo.jpg]"), and Claude gets
-        where they are."""
+        where they are. `rings`: the phone a timer set now rings on (a Shortcut's: its
+        phone's); `waiter`: a Shortcut waiting for the answer (ask_wait). `camera`: the id of
+        the camera's picture taken with it (story 164): Claude sees it."""
         text = " ".join(str(text or "").split())[:MAX_TEXT]
+        picture = self._camera_picture(camera) if camera else None
         sent = self._sent_files(files or [])
         if sent and not text:  # only a file: it's for using later, nothing to answer
             return self._keep_sent(sent, phone)
@@ -407,16 +570,75 @@ class PhoneHub:
             raise PhoneError("Type something to ask Abdoh.")
         sent = [*earlier, *sent]
         with self._cond:
-            self._waiting = [*self._waiting, (text, phone, bool(speak))][-20:]
+            self._waiting = [*self._waiting, (text, phone, bool(speak), waiter)][-20:]
             if not self._in_turn:  # nothing being answered: its events are this phone's
                 self._speak, self._asker = bool(speak), phone
-        request = {"text": text}
+        request = {"text": text, "phone": rings or phone}
         if spoken:
             request["spoken"] = True
         if sent:
             request["files"] = [str(p) for p in sent]
+        if picture is not None:
+            request["camera"] = str(picture)
         self.bus.request("phone", request)
         return text
+
+    # ----- Siri and the share sheet (story 163) -----
+
+    def ask_wait(
+        self, text: str, phone: str, owner: str = "", files=None, wait: float = ASK_SECONDS
+    ) -> dict:
+        """ "Hey Siri, ask Abdoh": a request from a Shortcut (`phone`: its device), and the whole
+        answer, waited for up to `wait` seconds; past that, it's said that it comes to the phone
+        (`owner`), in the app and as a notification. A timer set by it rings on that phone."""
+        waiter = {"done": threading.Event(), "answer": "", "late": False, "notify": owner}
+        self.ask(text, False, phone, files=files, rings=owner, waiter=waiter)
+        if not waiter["done"].wait(wait):
+            with self._cond:
+                waiter["late"] = not waiter["done"].is_set()
+            if waiter["late"]:
+                log.info("A Shortcut's answer takes long: it goes to the phone")
+                return {"ok": True, "text": STILL_WORKING, "later": True}
+        return {"ok": True, "text": waiter["answer"] or "Done."}
+
+    def _answered(self, waiter: dict, answer: str) -> bool:
+        """The turn a Shortcut waits for is over. True if it was still waiting (it says the
+        answer); False if it gave up (the answer is notified)."""
+        with self._cond:
+            waiter["answer"] = answer
+            waiter["done"].set()
+            return not waiter["late"]
+
+    def share(self, fields: dict, files: list[Path], phone: str, owner: str = "") -> dict:
+        """Something from the share sheet ("Send to Abdoh"): files (saved already), or a link or
+        some text, with what to do with it ("question"). Nothing to do: only kept, quietly, as
+        with the paperclip; else asked like a Shortcut (the answer comes back)."""
+        question = " ".join(str(fields.get("question") or "").split())
+        link = str(fields.get("link") or fields.get("text") or "").strip()
+        if files:
+            ids = []
+            with self._audio_lock:
+                for path in files:
+                    key = secrets.token_hex(8)
+                    self._uploads[key] = (path, self._clock())
+                    ids.append(key)
+            if not question:
+                self._keep_sent(files, owner or phone)
+                folder = files[0].parent
+                return {"ok": True, "text": f"Saved on your computer, in {folder.parent.name} › "
+                        f"{folder.name}."}  # fmt: skip
+            return self.ask_wait(question, phone, owner, files=ids)
+        if link.startswith(("file:", "/")):  # a file's path, not a link (its bytes didn't come)
+            link = ""
+        if not link:
+            raise PhoneError("Nothing came to share. Share a photo, a file, a link or some text.")
+        shown = link if len(link) <= 300 else link[:299] + "…"
+        if not question:
+            self.bus.emit("history", f"{PHONE_LINE}[shared {shown}]")
+            return {"ok": True, "text": "Kept in your conversation with Abdoh."}
+        is_link = re.fullmatch(r"https?://\S+", link) is not None
+        return self.ask_wait(f"{question} {link}" if is_link else f"{question}: “{link}”",
+                             phone, owner)  # fmt: skip
 
     def _keep_sent(self, sent: list[Path], phone: str) -> str:
         """Files the phone sent without a word: saved, said where, nothing answered."""
@@ -472,6 +694,20 @@ class PhoneHub:
         size = path.stat().st_size
         return {"id": key, "name": path.name, "size": size, "kind": file_kind(file_type(path.name))}
 
+    def save_form(self, reader, length: int, content_type: str) -> tuple[dict, list[Path]]:
+        """The share sheet's form: its fields, and its files saved where the phone's go."""
+        from abdoh.phone.files import FileProblem, save_form
+
+        if self._uploads_to is None:
+            raise PhoneError("Abdoh can't take files from the phone here.")
+        try:
+            return save_form(self._uploads_to(), reader, length, content_type)
+        except FileProblem as e:
+            raise PhoneError(str(e)) from e
+        except OSError as e:
+            log.exception("Couldn't save what the phone shared")
+            raise PhoneError("Abdoh couldn't save that on the computer.") from e
+
     def clipboard(self) -> str:
         if self._clipboard is None:
             raise PhoneError("Abdoh can't reach the clipboard here.")
@@ -494,14 +730,70 @@ class PhoneHub:
             raise PhoneError("Abdoh couldn't set the computer's clipboard.") from e
 
     def hear(
-        self, audio: bytes, speak: bool = False, phone: str = "", files: list[str] | None = None
+        self,
+        audio: bytes,
+        speak: bool = False,
+        phone: str = "",
+        files: list[str] | None = None,
+        camera: str = "",
     ) -> str:
         """A spoken request from the phone: what was heard ("" if nothing), then asked (with
-        the files it sent first, like a typed one)."""
+        the files it sent first, and the camera's picture, like a typed one)."""
         text = self._transcribe(audio)
         if text:
-            return self.ask(text, speak, phone, spoken=True, files=files)
+            return self.ask(text, speak, phone, spoken=True, files=files, camera=camera)
         return text
+
+    # ----- the phone's camera (story 164) -----
+
+    def save_camera(self, jpeg: bytes) -> str:
+        """The camera's picture at the moment of a request: kept in Abdoh's own folder (not
+        Downloads) for an hour. Its id goes with the request."""
+        if self._camera_to is None:
+            raise PhoneError("Abdoh can't take the camera's pictures here.")
+        if not jpeg.startswith(b"\xff\xd8") or len(jpeg) > MAX_CAMERA:
+            raise PhoneError("That camera picture wasn't readable.")
+        folder = self._camera_to()
+        self.prune_camera(force=True)
+        key = secrets.token_hex(8)
+        path = folder / f"camera-{time.strftime('%Y%m%d-%H%M%S')}-{key[:4]}.jpg"
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(jpeg)
+        except OSError as e:
+            log.exception("Couldn't keep the camera's picture")
+            raise PhoneError("Abdoh couldn't keep the camera's picture.") from e
+        with self._audio_lock:
+            self._cameras[key] = path
+        log.info("The phone's camera, with a request (%d KB)", len(jpeg) // 1024)
+        return key
+
+    def _camera_picture(self, key: str) -> Path:
+        with self._audio_lock:
+            path = self._cameras.get(str(key))
+        if path is None or not path.is_file():
+            raise PhoneGone(CAMERA_GONE)
+        return path
+
+    def prune_camera(self, force: bool = False) -> None:
+        """The camera's pictures older than an hour are deleted (looked at once a minute)."""
+        if self._camera_to is None:
+            return
+        now = time.time()
+        if not force and now - self._pruned < 60:
+            return
+        self._pruned = now
+        try:
+            old = [p for p in self._camera_to().glob("camera-*.jpg")
+                   if now - p.stat().st_mtime > KEEP_SECONDS]  # fmt: skip
+        except OSError:
+            return
+        for path in old:
+            path.unlink(missing_ok=True)
+        if old:
+            log.info("Deleted %d old picture(s) of the phone's camera", len(old))
+        with self._audio_lock:
+            self._cameras = {k: p for k, p in self._cameras.items() if p not in old}
 
     def hear_over(self, audio: bytes, speak: bool = False, phone: str = "") -> dict:
         """What you said over Abdoh's answer on a call (story 146): {"text", "kind", "heard"}.
@@ -576,17 +868,28 @@ class PhoneHub:
     # ----- the phone's quick controls -----
 
     def controls(self) -> dict:
-        """What the controls show: your modes and the one that's on."""
+        """What the controls show: your modes and the one that's on, and the timers and
+        reminders that are running."""
         try:
             modes = list(self._modes()) if self._modes else []
         except Exception:
             log.exception("Couldn't list the modes for the phone")
             modes = []
-        return {"modes": modes, "mode": self._mode}
+        try:
+            alarms = list(self._alarms()) if self._alarms else []
+        except Exception:
+            log.exception("Couldn't list the timers and reminders for the phone")
+            alarms = []
+        return {"modes": modes, "mode": self._mode, "alarms": alarms}
 
     def control(self, kind: str, value: str = "", speak: bool = False, phone: str = "") -> None:
-        """A mode ("" = normal), a media key (MEDIA), or locking the computer."""
+        """A mode ("" = normal), a media key (MEDIA), locking the computer, or cancelling a
+        timer or reminder (its id)."""
         value = str(value or "")
+        if kind == "cancel":
+            if self._cancel_alarm is None or not self._cancel_alarm(value):
+                raise PhoneError("That one already rang or was cancelled.")
+            return
         if kind == "media" and value not in MEDIA:
             raise PhoneError("That button doesn't do anything.")
         if kind == "mode" and value and value not in self.controls()["modes"]:
@@ -595,6 +898,79 @@ class PhoneHub:
             raise PhoneError("That button doesn't do anything.")
         self._speak, self._asker = bool(speak), phone
         self.bus.request("phone_control", {"kind": kind, "value": value})
+
+    # ----- your commands (story 162) -----
+
+    def commands(self) -> dict:
+        """Your commands as the Commands page lists them: each one's name, icon (its first
+        action's) and first phrase, with its {blanks}. The phone runs one by asking that phrase,
+        as if it was said (a phone request: its steps and answer come as usual)."""
+        try:
+            found = list(self._commands()) if self._commands is not None else []
+        except Exception:
+            log.exception("Couldn't list your commands for the phone")
+            found = []
+        listed = []
+        for command in found:
+            phrase = command.triggers[0]
+            listed.append({"name": command.name, "phrase": phrase,
+                           "icon": command.actions[0][0] if command.actions else "",
+                           "slots": re.findall(r"\{(\w+)\}", phrase)})  # fmt: skip
+        return {"ok": True, "commands": listed}
+
+    # ----- the lamps (story 161) -----
+
+    def _lamp_list(self):
+        try:
+            return self._lamps() if self._lamps is not None else None
+        except Exception:
+            log.exception("Couldn't get the lamps for the phone")
+            return None
+
+    def lamps(self) -> dict:
+        """Each lamp as it is now (as the window's Lamps page reads them: lights.Lamps.states),
+        with what the phone's controls need: on, its brightness, and the colours, whites and
+        scenes there are. A lamp that doesn't answer says so ("answers": False)."""
+        from abdoh.lights import options
+
+        lamps = self._lamp_list()
+        if lamps is None:
+            return {"ok": True, "lamps": [], "options": {}}
+        found = []
+        for lamp in lamps.states():
+            how = str(lamp.get("how") or "")
+            level = re.search(r"(\d+)%", how)
+            found.append({"id": lamp["mac"], "name": lamp["name"], "kind": lamp.get("kind") or "",
+                          "answers": bool(lamp.get("answers")), "how": how,
+                          "on": bool(how) and how != "off",
+                          "level": int(level.group(1)) if level else 100})  # fmt: skip
+        choices = options()
+        scenes = [{"name": s["name"], "kinds": s["kinds"]} for s in choices["scenes"]]
+        shown = {"colours": choices["colours"], "whites": choices["whites"], "scenes": scenes}
+        return {"ok": True, "lamps": found, "options": shown}
+
+    def set_lamp(self, data: dict) -> None:
+        """{id (a lamp's MAC, or "all"), and one of on, brightness (1-100), scene, color}: the
+        lamp changes as from the window's Lamps page (lights.Lamps.set)."""
+        from abdoh.commands.actions import ActionError
+
+        lamps = self._lamp_list()
+        if lamps is None:
+            raise PhoneError("Abdoh doesn't know any lamps yet. Find them on the computer: Lamps.")
+        target = str(data.get("id") or "")
+        if target == "all":
+            which = "all"
+        else:
+            lamp = next((lamp for lamp in lamps.all() if lamp.mac == target), None)
+            if lamp is None:
+                raise PhoneError("That lamp isn't there any more. Open the controls again.")
+            which = lamp.name
+        how = lamp_setting(data)
+        try:
+            lamps.set(which, how)
+        except ActionError as e:
+            raise PhoneError(str(e)) from e
+        log.info("The phone set %s: %s", which, how)
 
     # ----- the replies' audio -----
 

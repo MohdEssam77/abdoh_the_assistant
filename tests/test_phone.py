@@ -170,7 +170,7 @@ def test_the_ai_and_the_mode():
 def test_asking_from_the_phone():
     bus, hub = make_hub()
     assert hub.ask("  what's   the time ") == "what's the time"
-    assert bus.next_request(0) == ("phone", {"text": "what's the time"})
+    assert bus.next_request(0) == ("phone", {"text": "what's the time", "phone": ""})
     with pytest.raises(PhoneError):
         hub.ask("   ")
     hub.stop()
@@ -181,7 +181,8 @@ def test_talking_from_the_phone():
     heard = FakeTranscriber(["turn on the lamp", ""])
     bus, hub = make_hub(hear=heard.transcribe)
     assert hub.hear(b"\x00\x01" * 100) == "turn on the lamp"
-    assert bus.next_request(0) == ("phone", {"text": "turn on the lamp", "spoken": True})
+    assert bus.next_request(0) == ("phone", {"text": "turn on the lamp", "spoken": True,
+                                             "phone": ""})  # fmt: skip
     assert hub.hear(b"\x00\x01" * 100) == ""  # nothing understood: nothing asked
     assert bus.next_request(0) is None
     with pytest.raises(PhoneError):
@@ -332,7 +333,7 @@ def test_asking_through_the_page(tmp_path):
     key = paired(app, phones)
     response, data = call(app, "POST", "/api/text", key=key, body={"text": "hi", "speak": True})
     assert data == {"ok": True, "text": "hi", "quiet": False}
-    assert bus.next_request(0) == ("phone", {"text": "hi"})
+    assert bus.next_request(0) == ("phone", {"text": "hi", "phone": phones.list()[0]["id"]})
     assert hub._asker == phones.list()[0]["id"] and hub._speak is True
     response, data = call(app, "POST", "/api/text", key=key, body={"text": " "})
     assert response.status == 400 and data["error"]
@@ -370,7 +371,7 @@ def test_talking_over_the_answer_on_a_call(tmp_path, heard, kind, how, requests)
         asked.append(request)
     assert [name for name, _ in asked] == requests
     if kind == "request":
-        assert asked[1][1] == {"text": heard, "spoken": True}
+        assert asked[1][1] == {"text": heard, "spoken": True, "phone": phones.list()[0]["id"]}
         assert hub._speak is True and hub._asker == phones.list()[0]["id"]
 
 
@@ -604,7 +605,7 @@ def test_a_phone_that_hangs_up_is_only_logged(caplog):
 def test_the_controls_list_the_modes():
     bus, hub = make_hub(modes=lambda: ["Work", "Movie night"])
     hub.take("mode", "Work")
-    assert hub.controls() == {"modes": ["Work", "Movie night"], "mode": "Work"}
+    assert hub.controls() == {"modes": ["Work", "Movie night"], "mode": "Work", "alarms": []}
 
     def broken():
         raise RuntimeError("modes.yaml is broken")
@@ -631,7 +632,7 @@ def test_the_controls_through_the_page(tmp_path):
     bus, hub, phones, app = make_app(tmp_path, modes=lambda: ["Work"])
     key = paired(app, phones)
     _, data = call(app, "GET", "/api/controls", key=key)
-    assert data == {"modes": ["Work"], "mode": ""}
+    assert data == {"modes": ["Work"], "mode": "", "alarms": []}
     response, data = call(app, "POST", "/api/control", key=key, body={"kind": "lock"})
     assert data == {"ok": True}
     assert bus.next_request(0) == ("phone_control", {"kind": "lock", "value": ""})

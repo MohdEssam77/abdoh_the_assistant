@@ -1,5 +1,6 @@
 /* The phone page with made-up data, for checking it in a browser: phone.js loads this file only
-   with ?demo. ?demo=pair, ?demo=install, ?demo=offline and ?demo=empty show those states. */
+   with ?demo. ?demo=pair, ?demo=install, ?demo=offline and ?demo=empty show those states;
+   ?demo=alarm rings a timer. */
 "use strict";
 
 (() => {
@@ -154,6 +155,38 @@
     { title: "Memory", settings: [b("memory", "Remember things about me", true, "Abdoh remembers what you tell it."), n("conversation_days", "How long conversations are kept", 7, 1, 30, 1, "days")] },
   ];
 
+  // The timers and reminders running (the controls), and one ringing with ?demo=alarm.
+  let alarms = [
+    { id: "t1", kind: "timer", text: "10 minute timer", at: now + 9 * 60 + 20, phone: "demo-phone" },
+    { id: "r1", kind: "reminder", text: "call the dentist", at: now + 2 * 3600 + 25 * 60, phone: "" },
+  ];
+  if (kind === "alarm") later(1200, { type: "alarm", text: "Your 10 minute timer is done.", for: "demo-phone", notified: false });
+
+  // Your commands (the controls), in the Commands page's order.
+  const COMMANDS = [
+    { name: "Good morning", phrase: "good morning", icon: "say", slots: [] },
+    { name: "Focus time", phrase: "focus time", icon: "mode", slots: [] },
+    { name: "Open my email", phrase: "open my email", icon: "open_url", slots: [] },
+    { name: "Movie night", phrase: "movie night", icon: "lamp", slots: [] },
+    { name: "Search YouTube", phrase: "search youtube for {query}", icon: "play_youtube", slots: ["query"] },
+    { name: "Tea timer", phrase: "tea timer", icon: "timer", slots: [] },
+  ];
+
+  // The lamps (the controls), as the computer would send them.
+  const LAMPS = [
+    { id: "a8bb50000001", name: "Desk lamp", kind: "colour", answers: true, how: "warm white 60%", on: true, level: 60 },
+    { id: "a8bb50000002", name: "Ceiling light", kind: "white", answers: true, how: "off", on: false, level: 100 },
+    { id: "a8bb50000003", name: "Floor lamp", kind: "colour", answers: true, how: "scene ocean 45%", on: true, level: 45 },
+    { id: "a8bb50000004", name: "Hall lamp", kind: "dimmable", answers: false, how: "", on: false, level: 100 },
+  ];
+  const LAMP_OPTIONS = {
+    colours: [["red", "#ff0000"], ["orange", "#ff8c00"], ["gold", "#ffd700"], ["green", "#00c853"], ["teal", "#008080"],
+      ["sky blue", "#4fc3f7"], ["blue", "#0000ff"], ["purple", "#800080"], ["pink", "#ff69b4"]],
+    whites: [["candle", 2200], ["warm", 2700], ["neutral", 4000], ["cool", 6500]],
+    scenes: ["Ocean", "Sunset", "Party", "Fireplace", "Cozy", "Forest", "Relax", "Focus", "TV time", "Night light"]
+      .map((name, i) => ({ name, kinds: i > 7 ? ["colour", "white", "dimmable"] : ["colour"] })),
+  };
+
   // What "you" say into the demo's microphone, in turn (a call goes on with the next).
   const SAID = ["help me plan dinner tonight", "yes, the quick steps please", "turn off the desk lamp"];
   let said = 0;
@@ -191,10 +224,15 @@
         return { ok: true, text: heard };
       }
       if (path === "/api/screen") return { ok: true, id: "demo" };
+      if (path === "/api/camera") return { ok: true, id: "demo-camera" };
+      if (path === "/api/commands") return { ok: true, commands: COMMANDS };
+      if (path === "/api/lamps") return { ok: true, lamps: LAMPS, options: LAMP_OPTIONS };
+      if (path === "/api/lamp") return { ok: true };
+      if (path === "/api/push") return { ok: true, key: "demo", on: method === "POST" ? !body.off : kind === "notify" };
       if (path === "/api/settings" && method === "GET") return { ok: true, sections: SETTINGS };
       if (path === "/api/settings") return { ok: true, text: `${body.key}: ${body.value}`, restart: false };
       if (path === "/api/live/screens") {
-        return { ok: true, screens: [{ id: "1", label: "Screen 1 · Laptop screen", primary: true },
+        return { ok: true, control: kind !== "nocontrol", screens: [{ id: "1", label: "Screen 1 · Laptop screen", primary: true },
           { id: "2", label: "Screen 2 · HP 32f", primary: false }, { id: "3", label: "Screen 3 · LG Ultrawide", primary: false }] };
       }
       if (path === "/api/board_pdf") {
@@ -218,7 +256,11 @@
       if (path === "/api/codoh/send") { codohChange({ id: `u${codoh.rev}`, kind: "user", text: body.text }); return { ok: true, queued: codoh.running }; }
       if (path === "/api/codoh/stop") { codoh.running = false; codohChange({ id: "stop", kind: "note", text: "Stopped." }); return { ok: true }; }
       if (path === "/api/stop") { push({ type: "status", text: "Listening" }); return { ok: true }; }
-      if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work" };
+      if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
+      if (path === "/api/control" && body.kind === "cancel") {
+        alarms = alarms.filter((a) => a.id !== body.value);
+        return { ok: true };
+      }
       if (path === "/api/control" && body.kind === "mode") {
         push({ type: "mode", name: body.value });
         push({ type: "history", line: `Abdoh: ${body.value ? `${body.value} mode is on.` : "Back to normal."}` });

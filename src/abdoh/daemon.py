@@ -230,6 +230,7 @@ class Daemon:
         self._phone_shot = None  # the picture of the screen the phone gets after opening
         self._phone_app = ""  # ... of where this app is (the latest opened or moved)
         self._phone_turn = False
+        self._phone_asker = ""  # ... and which phone it is (its id): timers set now ring there
         if hasattr(speaker, "on_missing_voice"):
             speaker.on_missing_voice = self._missing_voice
         if hasattr(speaker, "on_download"):
@@ -753,6 +754,11 @@ class Daemon:
         if self.cfg.speech_model != old_model and self.model_switch is not None:
             self.model_switch.apply()  # downloads it if needed, then switches
         self._phone_switch()
+        remote = getattr(self.phone, "remote", None)
+        if remote is not None and not self.cfg.phone_control:  # the permission was turned off
+            from abdoh.phone.remote import OFF
+
+            remote.stop(OFF)
         if kept_clips and not self.cfg.keep_unclear_clips:
             from abdoh.audio.unclear import delete_all
 
@@ -915,8 +921,12 @@ class Daemon:
             log.info("Timing: Claude began after %.1fs, reply spoken after %.1fs", first, total)
         return text
 
-    def announce(self, text: str) -> None:
-        """Something finished on its own (a timer): get attention, then say it."""
+    def announce(self, text: str, phone: str = "") -> None:
+        """Something finished on its own (a timer): get attention, then say it. Set from a
+        phone (`phone`: its id), it rings there, and is only shown here; on the laptop when
+        that phone can't be reached (no page open, no notifications)."""
+        if phone and self._ring_on_phone(text, phone):
+            return
         with self._handle_lock:
             self._interrupted.clear()
             self.earcons.play("alarm")  # even when voice replies are off
@@ -924,6 +934,43 @@ class Daemon:
             self.say(text)
             self._unduck_unless_listening()
             self._status_idle()
+
+    def _ring_on_phone(self, text: str, phone: str) -> bool:
+        service = self.phone
+        if service is None:
+            return False
+        try:
+            reachable = service.hub.here(phone) or service.push.has(phone)
+        except Exception:
+            log.exception("Couldn't tell whether the phone can be reached")
+            reachable = False
+        if not reachable:
+            log.info("The phone can't be reached: it rings here instead")
+            return False
+        log.info("Ringing on the phone: %s", text)
+        self.bus.emit("history", f"Abdoh: {text}")  # shown here, quietly: the owner is away
+        self.bus.emit("phone_alarm", {"text": text, "for": phone})
+        return True
+
+    def alarms(self) -> list[dict]:
+        """The running timers and reminders, soonest first (the phone's controls)."""
+        computer = getattr(self.router, "computer", None)
+        found = []
+        for source in ("timers", "_reminders"):
+            items = getattr(getattr(computer, source, None), "items", None)
+            if items is not None:
+                found.extend(items())
+        return sorted(found, key=lambda item: item["at"])
+
+    def cancel_alarm(self, key: str) -> bool:
+        """Cancel the timer or reminder with that id: False when it's gone."""
+        computer = getattr(self.router, "computer", None)
+        for source in ("timers", "_reminders"):
+            cancel = getattr(getattr(computer, source, None), "cancel", None)
+            if cancel is not None and cancel(key):
+                log.info("Cancelled a timer or reminder from the phone")
+                return True
+        return False
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""
@@ -1017,6 +1064,7 @@ class Daemon:
         phone=False,
         spoken=False,
         files=None,
+        camera: str = "",
     ) -> str:
         """Route one request and speak the reply. Never raises.
 
@@ -1025,20 +1073,29 @@ class Daemon:
         reply, without the wake word, so it may be meant for someone else in the room. `woken`: it
         came after the wake word, which a video or people talking can set off by mistake (True,
         or how clearly the name was heard: (score, voice check or None)). `phone`: it came from
-        the phone (abdoh/phone): the reply goes there, and nothing is said here. `spoken`: it
-        was said into the phone, not typed (the laptop doesn't listen afterwards). `files`:
-        what the phone sent with it (full paths on this computer), for Claude.
+        the phone (abdoh/phone): the reply goes there, and nothing is said here (True, or the
+        phone's id). `spoken`: it was said into the phone, not typed (the laptop doesn't listen
+        afterwards). `files`: what the phone sent with it (full paths on this computer).
         """
         with self._handle_lock:
-            self._phone_turn = self.router.phone = phone
+            self._phone_turn = self.router.phone = bool(phone)
+            self._phone_asker = phone if isinstance(phone, str) else ""
             self.router.phone_files = list(files or []) if phone else []
+            self.router.phone_camera = str(camera or "") if phone else ""
             if phone:
                 self._phone_app = ""  # a new request: nothing opened for it yet
             try:
                 return self._handle_text(text, voice, aside, woken, phone, spoken)
             finally:
                 self._phone_turn = self.router.phone = False
+                self._phone_asker = ""
                 self.router.phone_files = []
+                self.router.phone_camera = ""
+
+    def phone_now(self) -> str:
+        """The phone whose request is being handled ("" for the laptop's): a timer or reminder
+        set now rings on it."""
+        return self._phone_asker if self._phone_turn else ""
 
     def _handle_text(
         self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False
@@ -1437,12 +1494,18 @@ class Daemon:
             text = str((value or {}).get("text") or "").strip()
             if text:
                 try:
-                    self.handle_text(text, phone=True, spoken=bool(value.get("spoken")),
-                                     files=value.get("files"))  # fmt: skip
+                    self.handle_text(text, phone=str(value.get("phone") or "") or True,
+                                     spoken=bool(value.get("spoken")),
+                                     files=value.get("files"),
+                                     camera=str(value.get("camera") or ""))  # fmt: skip
                 finally:
                     self.bus.emit("phone_done", None)  # a call on the phone listens again
         elif kind == "phone_control":  # the phone's quick controls: {"kind", "value"}
             self._phone_control(value)
+        elif kind == "stop_phone_remote":  # the window's banner: the phone lets go of the mouse
+            remote = getattr(self.phone, "remote", None)
+            if remote is not None:
+                remote.stop()
         elif kind == "pause":
             self.set_paused(True)
         elif kind == "resume":
@@ -1552,7 +1615,10 @@ class Daemon:
                                screen=screen_picture, clipboard=self._clipboard_text,
                                set_clipboard=self._set_clipboard, codoh=self._codoh,
                                live=LiveScreen(names=self._screen_names),
-                               settings=(self._settings_view, self.change_setting))  # fmt: skip
+                               settings=(self._settings_view, self.change_setting),
+                               alarms=self.alarms, cancel_alarm=self.cancel_alarm,
+                               remote_allowed=lambda: self.cfg.phone_control,
+                               lamps=self._lamps, commands=self._commands)  # fmt: skip
         try:
             service.start()
         except OSError as e:
@@ -1562,6 +1628,19 @@ class Daemon:
             return
         self.phone, self.phone_error = service, ""
         self.bus.emit("phone", {"error": ""})
+
+    def _commands(self) -> list:
+        """Your commands (commands.yaml, as read now), for the phone's controls."""
+        registry = getattr(self.router, "registry", None)
+        if registry is None:
+            return []
+        registry.refresh()  # changed in the file meanwhile: the new ones
+        return list(registry.commands)
+
+    def _lamps(self):
+        """Your lamps (lights.Lamps), for the phone's controls; None without any."""
+        lamps = getattr(getattr(self.router, "computer", None), "lamps", None)
+        return lamps if lamps is not None and lamps.all() else None
 
     def _phone_off(self) -> None:
         service, self.phone = self.phone, None
@@ -2450,10 +2529,12 @@ class Daemon:
             ducker=Ducker(),
         )
         router.computer = Computer(
-            timers=Timers(announce=daemon.announce),
+            timers=Timers(announce=daemon.announce, phone_now=daemon.phone_now),
             apps=AppIndex(),
             notes=Notes(cfg.app_dir / "notes.txt"),
-            reminders=Reminders(cfg.app_dir / "reminders.json", announce=daemon.announce),
+            reminders=Reminders(
+                cfg.app_dir / "reminders.json", announce=daemon.announce, phone_now=daemon.phone_now
+            ),
             pictures=user_folders()["Pictures"] / "Screenshots",
             displays=Displays(cfg.app_dir / "displays.json"),
         )

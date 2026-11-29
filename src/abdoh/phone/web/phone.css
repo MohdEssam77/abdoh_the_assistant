@@ -229,12 +229,15 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .sheet {
   width: 100%; background: var(--panel); border-radius: 20px 20px 0 0; padding: 8px 16px calc(16px + var(--safe-bottom));
   box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.2); animation: up 0.18s ease-out;
+  /* taller than the screen (the controls, with commands, lamps and timers): it scrolls */
+  max-height: calc(100% - 12px - var(--safe-top)); overflow-y: auto; overscroll-behavior: contain;
 }
 @keyframes up { from { transform: translateY(30px); opacity: 0; } }
 .grip { width: 38px; height: 5px; border-radius: 999px; background: var(--border-strong); margin: 0 auto 10px; }
 .sheet-row { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--border); }
 .sheet-row span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sheet-row small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.sheet-row.problem small { color: var(--warn); }
 .sheet-button { width: 100%; height: 50px; border-radius: 14px; margin-top: 10px; font-weight: 600; background: var(--panel-2); }
 .sheet-button.danger { color: var(--danger); }
 
@@ -565,7 +568,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .cx-ask-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .cx-state { color: var(--muted); font-size: 13px; font-weight: 600; }
 .cx-q { display: flex; flex-direction: column; gap: 8px; }
-.cx-own { height: 42px; font-size: 15px; letter-spacing: 0; text-transform: none; text-align: left; padding: 0 12px; font-weight: 400; }
+.cx-own { height: 42px; font-size: 16px; letter-spacing: 0; text-transform: none; text-align: left; padding: 0 12px; font-weight: 400; }
 
 /* A long file name shortens (…) instead of pushing the card past the screen's edge. */
 .msg.media > * { min-width: 0; flex: 1 1 auto; }
@@ -592,8 +595,27 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .live-screens::-webkit-scrollbar { display: none; }
 .live-screens .chip { flex: none; height: 32px; font-size: 13.5px; color: #e5e7eb; background: rgba(255, 255, 255, 0.1); border-color: transparent; }
 .live-screens .chip.on { background: rgba(52, 211, 153, 0.2); color: #6ee7b7; border-color: #34d399; }
-.live-stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; }
-.live-stage img { width: 100%; height: 100%; object-fit: contain; }
+.live-stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; }
+.live-stage img { width: 100%; height: 100%; object-fit: contain; transform-origin: center; }
+/* Control (story 160): the stage takes every touch; a pinch zooms only the picture here. */
+.live.control .live-stage { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.live.control .live-stage img { outline: 2px solid rgba(52, 211, 153, 0.55); outline-offset: -2px; }
+.live-fit { position: absolute; top: 10px; right: 10px; }
+.live-hint { margin: 0 12px 6px; padding: 10px 12px; border-radius: 12px; background: rgba(251, 191, 36, 0.14); color: #fcd34d; font-size: 13.5px; line-height: 1.35; }
+.live-hint[hidden] { display: none; }
+#live-control.on { background: #34d399; color: #062a1d; border-color: #34d399; }
+.remote-keys {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: flex; gap: 6px; overflow-x: auto;
+  padding: 8px 10px calc(8px + var(--safe-bottom)); background: #111418; border-top: 1px solid #262a31; scrollbar-width: none;
+}
+.remote-keys[hidden] { display: none; }
+.remote-keys::-webkit-scrollbar { display: none; }
+.remote-key { flex: none; min-width: 46px; height: 40px; padding: 0 12px; border-radius: 10px; background: #262b33; color: #f3f4f6; font-size: 14px; font-weight: 600; }
+.remote-key:active { background: #34d399; color: #062a1d; }
+.remote-key.done { background: #34d399; color: #062a1d; }
+.live.control #live-state { visibility: hidden; } /* room for Keyboard, Control and Picture */
+.live-bar .viewer-button { padding: 0 14px; font-size: 14.5px; }
+.remote-typing { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none; }
 .live-wait { position: absolute; margin: 0; color: rgba(255, 255, 255, 0.7); font-size: 14px; }
 .live-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px 10px 14px; }
 .live-bar span { flex: 1; min-width: 0; font-size: 13px; color: rgba(255, 255, 255, 0.65); }
@@ -636,3 +658,83 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .prefs-number { display: flex; align-items: center; gap: 12px; }
 .prefs-range { flex: 1; accent-color: var(--accent); }
 .prefs-value { flex: none; min-width: 64px; text-align: right; font-size: 14px; font-weight: 600; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+
+/* A timer or reminder from this phone, ringing (story 159): above everything, the call too. */
+.alarm {
+  position: fixed; inset: 0; z-index: 12; display: flex; align-items: center; justify-content: center;
+  padding: calc(24px + var(--safe-top)) 16px calc(24px + var(--safe-bottom)); background: rgba(0, 0, 0, 0.5);
+}
+.alarm[hidden] { display: none; }
+.alarm-card {
+  width: min(360px, 100%); background: var(--panel); border-radius: 22px; padding: 26px 20px 18px;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; box-shadow: var(--shadow);
+}
+.alarm-card b { font-size: 22px; }
+.alarm-card p { margin: 0 0 10px; color: var(--muted); font-size: 17px; overflow-wrap: anywhere; }
+.alarm-card .sheet-button { width: 100%; margin: 0; }
+.alarm-icon {
+  width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text); animation: alarm-ring 1s ease-in-out infinite;
+}
+.alarm-icon svg { width: 34px; height: 34px; }
+.alarm-icon.small { width: 34px; height: 34px; animation: none; flex: none; }
+.alarm-icon.small svg { width: 19px; height: 19px; }
+@keyframes alarm-ring { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-12deg); } 40% { transform: rotate(12deg); } 60% { transform: rotate(-6deg); } }
+@media (prefers-reduced-motion: reduce) { .alarm-icon { animation: none; } }
+.alarm-list { display: flex; flex-direction: column; gap: 8px; }
+.alarm-row { display: flex; align-items: center; gap: 10px; }
+.alarm-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.alarm-about b { font-size: 15px; overflow-wrap: anywhere; }
+.control-group .alarm-about small { margin: 0; font-size: 12.5px; }
+
+/* The lamps in the controls (story 161). */
+.lamp-list { display: flex; flex-direction: column; gap: 12px; }
+.lamp { display: flex; flex-direction: column; gap: 8px; }
+.lamp-row { display: flex; align-items: center; gap: 12px; }
+.lamp-row.off-line { opacity: 0.75; }
+.lamp-row.off-line small { color: var(--warn); }
+.lamp-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lamp-about b { font-size: 15px; }
+.control-group .lamp-about small { margin: 0; font-size: 12.5px; }
+.lamp-dot { --lamp: #ffd27a; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--border-strong); }
+.lamp-dot.on { background: var(--lamp); border-color: transparent; box-shadow: 0 0 12px var(--lamp); }
+.lamp-level { display: flex; align-items: center; gap: 10px; padding-left: 38px; }
+.lamp-level .prefs-range { flex: 1; }
+.lamp-more { align-self: flex-start; margin-left: 38px; height: 30px; font-size: 13px; }
+.lamp-choices { display: flex; flex-direction: column; gap: 10px; padding-left: 38px; }
+.lamp-colours { display: flex; flex-wrap: wrap; gap: 8px; }
+.lamp-colour { --lamp: #fff; width: 30px; height: 30px; border-radius: 50%; background: var(--lamp); border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--border-strong); }
+
+/* Your commands in the controls (story 162). */
+.command-list { display: flex; flex-direction: column; gap: 6px; }
+.commands-search { margin: 0 0 8px; }
+.command { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 9px 10px; border-radius: 12px; background: var(--panel-2); color: var(--text); }
+.command:active { background: var(--accent-soft); }
+.command-icon { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
+.command-icon svg { width: 19px; height: 19px; }
+.command-about { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.command-about b { font-size: 15px; overflow-wrap: anywhere; }
+.control-group .command-about small { margin: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-open { display: flex; flex-direction: column; gap: 8px; }
+.command-open .sheet-button { margin-top: 0; height: 44px; }
+
+/* Siri and the share sheet (story 163): the steps, with what to paste. */
+.siri-intro { margin: 4px 2px 14px; color: var(--muted); font-size: 15px; line-height: 1.4; }
+.siri-step { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; font-size: 15px; line-height: 1.4; }
+.siri-open { margin: 0; text-decoration: none; display: grid; place-items: center; }
+.siri-note { color: var(--muted); font-size: 13px; line-height: 1.4; margin: 14px 2px 6px; }
+.copy-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--panel-2); }
+.copy-row span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.copy-row small { color: var(--muted); font-size: 12px; }
+.copy-row code { font-size: 13px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+
+/* The phone's camera (story 164): above the conversation, which goes on below it. */
+.camera { position: relative; flex: none; height: 42vh; background: #000; overflow: hidden; }
+.camera[hidden] { display: none; }
+.camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.camera.selfie video { transform: scaleX(-1); }
+.camera-badge { position: absolute; top: 10px; left: 10px; padding: 5px 10px; border-radius: 999px; font-size: 12.5px; color: #fff; background: rgba(0, 0, 0, 0.5); }
+.camera-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; justify-content: flex-end; padding: 10px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.55)); }
+.camera-bar .viewer-button { height: 34px; padding: 0 14px; font-size: 14px; }
+.camera-note { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fcd34d; font-size: 14px; line-height: 1.4; }
+.call-docked.camera-on .app { padding-top: 58px; }

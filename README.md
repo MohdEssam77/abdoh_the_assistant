@@ -23,7 +23,9 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **Memory**: it remembers what you tell it, and the week's conversations.
 - **Talk naturally**: interrupt it, keep talking without the wake word, "stop listening".
 - **On your phone**: talk, type or call it from anywhere, privately through Tailscale; see its
-  steps, the screen, the board and Codoh there, and send files both ways.
+  steps, the screen, the board and Codoh there, and send files both ways. Notifications and
+  timers on the phone, tap and type on the screen, lamps, your commands, the camera, and
+  "Hey Siri, ask Abdoh".
 
 The app's **Catalog** page lists every feature with what to say. [GUIDE.md](GUIDE.md) explains
 everything in detail: each feature, configuration, troubleshooting and known issues.

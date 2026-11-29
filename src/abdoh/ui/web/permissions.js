@@ -149,6 +149,9 @@
           toggle(settings.allow_run, (on, input) => saveOrUndo({ allow_run: on }, input), "allow_run")),
         row("Sleep, shut down and restart", "When you ask (“shut down in 30 minutes”, “restart the computer”). Abdoh asks before shutting down now.",
           toggle(settings.allow_power, (on, input) => saveOrUndo({ allow_power: on }, input), "allow_power")),
+        row("The phone may use the mouse and keyboard",
+          "In the phone's live view of a screen, with Control on: taps click, drags drag, and what you type on the phone is typed here. This computer shows a banner while it happens, with Stop.",
+          toggle(!!settings.phone_control, (on, input) => saveOrUndo({ phone_control: on }, input), "phone_control")),
       ]),
       connectorsCard(),
       instructionsCard());

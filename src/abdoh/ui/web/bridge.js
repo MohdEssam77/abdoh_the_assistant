@@ -14,7 +14,7 @@ const Bridge = (() => {
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
       whisper_model: "small", languages: ["en"], speech_engine: "auto", match_threshold: 85,
       silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, use_gpu: true, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", tts_rate: 175, tts_voice: "", mic_device: "",
-      allow_run: false, allow_power: true, check_updates: true, setup_done: true, log_file: "~/.abdoh/abdoh.log",
+      allow_run: false, allow_power: true, phone_control: false, check_updates: true, setup_done: true, log_file: "~/.abdoh/abdoh.log",
       has_api_key: false,
       claude: {
         backend: "auto", code_path: "", code_model: "", model: "claude-opus-5-5", max_tokens: 4000,
@@ -292,6 +292,7 @@ const Bridge = (() => {
         setTimeout(() => push("status", paused ? "Paused" : "Listening"), 2500);
       },
       stop_speaking: async () => push("status", paused ? "Paused" : "Listening"),
+      stop_phone_remote: async () => push("remote_control", { on: false }),
       set_paused: async (value) => { paused = value; push("status", value ? "Paused" : "Listening"); },
       set_voice: async (on) => push("voice", on),
       hide: async () => {},

@@ -101,6 +101,11 @@ WATCH_WHEN = {
 }
 # A request from the phone (claude/brain.py PHONE says what that means for Claude).
 FROM_PHONE = "(From the phone) "
+# A phone request with the phone's camera open (story 164): its picture goes with the prompt.
+CAMERA_NOTE = (
+    "(They're showing you their phone's camera: {path}. The picture with this message is what it "
+    "sees right now; answer about it.) "
+)
 PHONE_FILES = (
     "(They sent this from the phone; it's on the computer now: {files}. Read, open or use it "
     "as they ask: you can read pictures too.) "
@@ -284,6 +289,7 @@ class Router:
         # ACTION send_file: "" when it went to the phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
         self.phone_files: list[str] = []  # files the phone sent with the request (full paths)
+        self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
         # Claude changed a command, mode or role ("command", "mode", "role"): the pages refresh.
         self.on_self_edit: Callable[[str], None] = lambda kind: None
@@ -399,7 +405,8 @@ class Router:
         self._done.clear()
         offered = self._answering = self._open_offer()
         exact = match_command(request, self.registry.commands, 100)  # one of yours, as it is
-        steps = [] if exact or offered or self.phone_files else split_steps(original)
+        whole = exact or offered or self.phone_files or self.phone_camera
+        steps = [] if whole else split_steps(original)
         if offered is not None and self.brain is not None:
             reply = self._answer_offer(offered, original)
         elif steps:
@@ -443,7 +450,7 @@ class Router:
     ) -> Reply:
         # "Remember that" is Claude's to understand: what it just did becomes a command
         # (ACTION save_steps), something you told it goes to memory, or it asks which.
-        if self.phone and self.phone_files and self.brain is not None:
+        if self.phone and (self.phone_files or self.phone_camera) and self.brain is not None:
             # it came with a file from the phone: "translate this" is about the file, not the
             # screen, and no shortcut knows the file
             prompt = self._unclear_note() + self._with_context(original)
@@ -661,7 +668,7 @@ class Router:
         if self.brain is None:
             return NOT_CONNECTED
         if self.phone:  # every prompt for a phone request (brain.PHONE says what that means)
-            prompt = FROM_PHONE + self._phone_files_note() + prompt
+            prompt = FROM_PHONE + self._phone_files_note() + self._camera_note() + prompt
         question = self.modes.open_question() if self.modes is not None else None
         if question:
             prompt = ANSWER_NOTE.format(question=question) + prompt
@@ -829,7 +836,7 @@ class Router:
                 allowed.append(BOARD_PDF)
         chunks = None
         try:
-            image = self._capture() if screen else None
+            image = self._capture() if screen else self._camera_image()
             chunks = brain.stream(prompt, image)
             for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                 if turn.ignored:
@@ -1122,6 +1129,28 @@ class Router:
                 continue
             described.append(f"{path} ({file_kind(file_type(path))}, {_size(size)})")
         return PHONE_FILES.format(files="; ".join(described)) if described else ""
+
+    def _camera_note(self) -> str:
+        return CAMERA_NOTE.format(path=self.phone_camera) if self.phone_camera else ""
+
+    def _camera_image(self) -> bytes | None:
+        """The phone camera's picture for Claude, as a PNG (as the screen's is), or None."""
+        if not (self.phone and self.phone_camera):
+            return None
+        import io
+
+        from PIL import Image
+
+        try:
+            with Image.open(self.phone_camera) as picture:
+                picture = picture.convert("RGB")
+                picture.thumbnail((1600, 1600))
+                out = io.BytesIO()
+                picture.save(out, "PNG")
+                return out.getvalue()
+        except (OSError, ValueError):
+            log.warning("The phone camera's picture couldn't be read", exc_info=True)
+            return None
 
     def _with_context(self, text: str) -> str:
         if getattr(self.brain, "remembers", False):

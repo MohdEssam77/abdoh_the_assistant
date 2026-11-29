@@ -948,6 +948,97 @@ itself (see "Abdoh changes its own settings"), as switches, lists and sliders. A
 on the computer and used at once; the computer's Settings page shows it too. Or just ask Abdoh
 from the phone ("talk slower").
 
+**Notifications.** Menu → **Notifications**: when the app is closed or in the background, the
+phone gets a notification (on the lock screen, with its normal sound) for Abdoh's answer to
+something you asked from it, a question Abdoh asks you, Codoh needing you or being done (for
+chats the phone started), a file it sends you later (the board as a PDF), and timers and
+reminders you set from the phone. While the app is open and in front, nothing is sent: you see
+it there. Tap a notification to open the app on it. On an iPhone this needs **iOS 16.4** or
+newer and the app added to the Home Screen; the first time, the iPhone asks you to allow them
+(if you said no: the iPhone's **Settings → Notifications → Abdoh**). The message is encrypted
+for your phone: Apple's (or Google's) push service only sees that something was sent, never
+what. One switch per phone.
+
+**Timers and reminders.** A timer or reminder you set from the phone ("set a timer for 10
+minutes", "remind me at 6 to call mum") rings on the phone: with the app open, a card and a
+sound (tap **Stop**); with it closed, a notification. The computer only shows it in its
+conversation, quietly (you're away, and others at home shouldn't hear it). If the phone can't be
+reached at all (the app closed and notifications off), it rings on the computer as before, so
+it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
+reminders** lists what's running and when it rings, each with **Cancel**.
+
+**Tap and type on the screen.** In the live view, **Control** turns the phone into the
+computer's remote: a tap clicks there, a double tap double-clicks, a long press right-clicks,
+dragging with one finger drags (a window, a slider, a selection), and two fingers scroll.
+Pinching zooms the picture on the phone only (to hit small buttons; **Fit** goes back), never
+the computer. **Keyboard** opens the phone's keyboard: what you type is typed on the computer,
+in the window in front, with a row of keys a phone keyboard lacks (Enter, ⌫, Esc, Tab, the
+arrows, the Windows key, Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+A, Alt+Tab, Del). It's off until you allow
+it on the computer: **Settings → Permissions → The phone may use the mouse and keyboard**.
+While the phone has control, the computer shows a banner ("iPhone is using this computer", with
+**Stop**) and a notification from the tray, so someone there knows; Stop ends it until the phone
+turns Control on again. It also ends when the live view closes, the app goes to the background,
+or nothing is tapped for a minute. Only one phone at a time.
+
+**Your commands.** Controls → **Your commands**: each of your commands, in the Commands page's
+order (with a search box when there are many). A tap runs it on the computer exactly as if you
+said its phrase from the phone: its steps show live, the answer comes in the chat, and after it
+opens an app or a site you see that screen. A command with a blank ("search youtube for
+{query}") asks for it first. Commands that run programs still need **Your commands may run
+programs**. To change a command, ask Abdoh ("make a command called good evening that ...").
+
+**Lamps.** Controls → **Lamps** (when Abdoh knows your lamps): all lamps and each one, the same
+as the computer's Lamps page: on or off, the brightness (it changes while you slide), and
+**Colours and scenes** with the whites, colours and scenes that lamp has. A change shows at once.
+It works away from home too: the computer at home talks to the lamps. A lamp that doesn't
+answer says so (is it switched on at the wall?).
+
+**The camera, live.** Menu → **Camera** (or **Camera** on a call): the phone's camera shows
+above the conversation (the back camera first; **Flip** turns it around). While it's open, each
+thing you ask (typed, said, or on a call) takes the camera's picture at that moment along, and
+Abdoh answers about it: "what am I looking at?", "read this label", "which cable goes where?".
+One picture per request, not a video stream, so it stays quick. Its pictures are kept in
+Abdoh's own folder on the computer (`phone_camera` in Abdoh's data folder, not Downloads) and
+deleted after an hour; **Keep this one** saves the current picture like a photo you send
+(Downloads › From your phone). The camera is only used while Camera is open: it stops when you
+close it or leave the app. If the phone says Abdoh may not use the camera, allow it (Settings →
+Safari → Camera); a Home Screen app on an iPhone may ask again after a while.
+
+**"Hey Siri, ask Abdoh" and the share sheet (iPhone).** Two Shortcuts reach Abdoh without
+opening the app: **Ask Abdoh** (say "Hey Siri, Ask Abdoh", then what you want: Abdoh answers out
+loud, like Siri) and **Send to Abdoh** (in the share sheet of any app: a photo, a file, a link
+or some text, then what to do with it, like "what plant is this?" or "open this on my laptop";
+with nothing to do, a file is only saved on the computer). Set them up from the app: Menu →
+**Add to Siri** or **Add to the share sheet**. That makes the Shortcuts' own key (listed as
+"Shortcuts on iPhone" in Settings → Phone, removable; it may only ask, and goes when the phone is
+unpaired). When there's a ready-made Shortcut, the button opens it: tap **Add Shortcut** and
+paste the one text the dialog copies. Otherwise the dialog shows these steps, each value with a
+**Copy** button:
+
+- *Ask Abdoh*: in the Shortcuts app, a new Shortcut with **Dictate Text**; **Get Contents of
+  URL** with the URL `https://<your computer>.ts.net/api/ask`, Method **POST**, a header
+  **Authorization** = `Bearer <the key>`, Request Body **JSON** with a Text field `text` =
+  Dictated Text; **Get Dictionary Value** for key `text` in Contents of URL; **Speak Text** the
+  Dictionary Value. Name it **Ask Abdoh**.
+- *Send to Abdoh*: a new Shortcut with **Show in Share Sheet** on (ⓘ) and Any input; **Ask for
+  Input** (Text, "What should Abdoh do with it?"); **Get Contents of URL** with
+  `https://<your computer>.ts.net/api/share`, POST, the same Authorization header, Request
+  Body **Form** with a File field `item` = Shortcut Input, a Text field `link` = Shortcut Input
+  and a Text field `question` = Provided Input; **Get Dictionary Value** `text`; **Show
+  Notification** with it. Name it **Send to Abdoh**.
+
+Siri waits for the whole answer (up to about 50 seconds; longer, and it says the answer comes to
+the phone: in the app and as a notification). A timer set through Siri rings on the phone. The
+Shortcuts only reach the computer while the phone's Tailscale is on. On Android, Abdoh is in the
+share menu by itself once it's installed: what you share lands in the message box, with its file.
+
+*Making the shareable Shortcuts (for whoever builds them once).* Build them as above, but begin
+each with a **Text** action whose text is an **Import Question** (Shortcut details → Setup:
+"Paste the text from Add to Siri in Abdoh"), **Split Text** by Spaces, and take the address
+(**Get Item from List**: First) and the key (Last) for the URL and the header. Then Share → Copy
+iCloud Link, and put the links in `SIRI_LINKS` in `phone/web/phone.js` (and here). Everyone
+else then adds a Shortcut with one tap and one paste.
+
 **Good to know.**
 - The computer must be on and awake. When it's plugged in, let it never sleep (**Power
   settings** in the card). A sleeping computer can't answer; the phone says so and tries again
@@ -962,8 +1053,12 @@ from the phone ("talk slower").
 - Pictures and files reach the phone through links with a secret in them, each valid for an
   hour (a picture on the board: as long as the board shows it), and only inside your Tailscale
   network. A web page or a drawing file is only downloaded, never opened as a page.
-- Settings: `phone` (off by default) and `phone_port` (47811, on 127.0.0.1 only). Paired phones
-  are in `phones.json` in Abdoh's data folder (only a fingerprint of each phone's key).
+- Settings: `phone` (off by default), `phone_port` (47811, on 127.0.0.1 only) and
+  `phone_control` (off: the phone may use the mouse and keyboard). Paired phones
+  are in `phones.json` in Abdoh's data folder (only a fingerprint of each phone's key, and its
+  notification address). `push_keys.json` there holds the key Abdoh signs notifications with:
+  keep it private like the rest of that folder (deleting it means turning notifications on
+  again on each phone).
 
 ## 6. Install it like an app
 
@@ -1163,6 +1258,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `tts_voice` | `""` | A Windows voice's name (it also speaks while a natural voice downloads); empty means the default voice |
 | `mic_device` | `""` | A microphone's name; empty means Windows' default microphone (also used while the chosen one isn't connected) |
 | `allow_run` | `false` | Allow `run:` actions |
+| `phone_control` | `false` | The phone may use the mouse and keyboard (Control in its live view) |
 | `check_updates` | `true` | Look for a new version once a day |
 | `setup_done` | `false` | The first-start setup was finished or skipped |
 | `claude.backend` | `auto` | `auto` (Claude Code if installed, else API key, else OpenRouter, else your ChatGPT plan), `code`, `api`, `openrouter`, `chatgpt`, or `off` |

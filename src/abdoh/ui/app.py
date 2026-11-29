@@ -48,6 +48,8 @@ def forget_old_page(storage: Path, version: str) -> None:
 
 
 POLL_SECONDS = 0.1
+# The tray's notice when the phone starts using the mouse and keyboard (story 160).
+REMOTE_NOTICE = "{phone} is using this computer's mouse and keyboard. Stop it in Abdoh's window."
 WEBVIEW2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 
@@ -208,6 +210,8 @@ class WebWindow:
                 self.tray.show_voice(bool(value))
             elif kind == "mode" and self.tray:
                 self.tray.show_mode(str(value or ""))
+            elif kind == "remote_control" and self.tray and value and value.get("on"):
+                self.tray.notify(REMOTE_NOTICE.format(phone=value.get("phone") or "Your phone"))
         except Exception:  # the page must still get the event
             log.exception("Couldn't update the tray icon")
         if kind == "show":

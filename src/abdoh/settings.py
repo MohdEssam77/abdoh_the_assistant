@@ -103,6 +103,7 @@ LABELS = {
     "claude.backend": "How Abdoh connects to Claude",
     "phone": "Use Abdoh from your phone",
     "phone_port": "The phone page's port",
+    "phone_control": "The phone may use the mouse and keyboard",
 }
 
 

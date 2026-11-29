@@ -122,6 +122,106 @@ def free_path(folder: Path, name: str) -> Path:
     return path
 
 
+MAX_FIELD = 64 * 1024  # a form's text field (the question, a shared link or text)
+MAX_FORM_FILES = 10
+
+
+def _part(headers: str) -> tuple[str, str | None]:
+    """A form part's name and its file's name (None: a text field)."""
+    from email.message import Message
+    from email.utils import collapse_rfc2231_value
+
+    message = Message()
+    for line in headers.split("\r\n"):
+        key, _, value = line.partition(":")
+        if key.strip():
+            message[key.strip()] = value.strip()
+    name = message.get_param("name", header="content-disposition")
+    filename = message.get_param("filename", header="content-disposition")
+    name = collapse_rfc2231_value(name) if name is not None else ""
+    return str(name), (collapse_rfc2231_value(filename) if filename is not None else None)
+
+
+def save_form(
+    folder: Path, reader, length: int, content_type: str, limit: int = MAX_UPLOAD
+) -> tuple[dict[str, str], list[Path]]:
+    """A multipart/form-data body (the share sheet's): its text fields, and its files saved in
+    `folder`. The body goes to a file first, a piece at a time (never all in memory), and its
+    parts are cut out of that. Raises FileProblem."""
+    import mmap
+    import secrets
+    from email.message import Message
+
+    header = Message()
+    header["content-type"] = content_type or ""
+    boundary = header.get_param("boundary")
+    if header.get_content_type() != "multipart/form-data" or not boundary:
+        raise FileProblem("That wasn't sent as a form.")
+    if length > limit + MAX_FIELD * 4:
+        raise FileProblem("That's too big to send to the computer (100 MB at most).")
+    if length <= 0:
+        raise FileProblem("Nothing was sent.")
+    folder.mkdir(parents=True, exist_ok=True)
+    body_path = folder / f".{secrets.token_hex(8)}.form"
+    fields: dict[str, str] = {}
+    files: list[Path] = []
+    delimiter = b"--" + str(boundary).encode("latin-1")
+    try:
+        left = length
+        with open(body_path, "wb") as out:
+            while left > 0:
+                piece = reader.read(min(PIECE, left))
+                if not piece:
+                    raise FileProblem("It didn't arrive whole. Try again.")
+                out.write(piece)
+                left -= len(piece)
+        with open(body_path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as body:
+            at = body.find(delimiter)
+            while at != -1:
+                start = at + len(delimiter)
+                if body[start : start + 2] == b"--":
+                    break  # the last one
+                start = body.find(b"\r\n", start) + 2
+                head_end = body.find(b"\r\n\r\n", start)
+                if start < 2 or head_end == -1:
+                    break
+                name, filename = _part(body[start:head_end].decode("utf-8", "replace"))
+                content = head_end + 4
+                end = body.find(b"\r\n" + delimiter, content)
+                if end == -1:
+                    raise FileProblem("It didn't arrive whole. Try again.")
+                if filename is not None:
+                    if end > content and len(files) < MAX_FORM_FILES:
+                        files.append(_save_piece(folder, filename or "shared", body, content, end))
+                elif name and end - content <= MAX_FIELD:
+                    fields[name] = body[content:end].decode("utf-8", "replace")
+                at = end + 2
+    except BaseException:
+        for path in files:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        body_path.unlink(missing_ok=True)
+    return fields, files
+
+
+def _save_piece(folder: Path, name: str, body, start: int, end: int) -> Path:
+    import secrets
+
+    part = folder / f".{secrets.token_hex(8)}.part"
+    try:
+        with open(part, "wb") as out:
+            for at in range(start, end, PIECE):
+                out.write(body[at : min(end, at + PIECE)])
+        path = free_path(folder, clean_name(name))
+        part.replace(path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    log.info("Saved a file shared from the phone: %s (%d KB)", path.name, (end - start) // 1024)
+    return path
+
+
 def save_upload(folder: Path, name: str, reader, length: int, limit: int = MAX_UPLOAD) -> Path:
     """Write `length` bytes from `reader` to a new file in `folder`, a piece at a time. Raises
     FileProblem (too big, or cut short)."""
