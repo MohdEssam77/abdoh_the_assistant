@@ -1,4 +1,32 @@
-# Abdoh's launch video
+# Abdoh's launch videos
+
+Two videos made with [Remotion](https://www.remotion.dev), neither part of the app:
+
+- **Trailer** (80 s, `out/abdoh-trailer.mp4`): the loud one. "Your PC has never heard a word you
+  said. Until now." A waveform hears "Hey Abdoh" and curls into a ring of 16,000 particles, the
+  particles become the logo, then a chapter per feature on a 120 BPM score: just say it, movie
+  mode, everyday things, watching your screen, Codoh, Act as, talking over it (the music
+  tape-stops on "Wait."), memory, the phone, the numbers, a tunnel of everything else, and the
+  logo again.
+- **Launch** (60 s, `out/abdoh-launch.mp4`): the calm tour, described below.
+
+## The trailer
+
+Needs the footage from `tools/rec.py` (below) first.
+
+```
+..\.venv\Scripts\python tools\trailer_voices.py   # its lines -> public/audio/trailer, src/trailer_voices.json
+..\.venv\Scripts\python tools\trailer_music.py    # score + voices, mixed -> public/audio/trailer/mix.wav
+npm run render:trailer                              # -> out/abdoh-trailer.mp4
+node tools/stills.mjs --id Trailer 8.4 38.9         # single frames; sh tools/sheets.sh makes contact sheets
+```
+
+`src/trailer.json` holds every scene, mark and spoken line; the picture (`src/trailer/`), the
+score and the mix all read it. The particles (`src/trailer/Particles.tsx`) move entirely in a
+vertex shader, so each frame depends only on its time. The audio is mixed in Python (the music
+ducks under voices, Abdoh's voice gets a little room), so the video plays one finished track.
+
+## The launch tour
 
 A 60-second video made with [Remotion](https://www.remotion.dev): a 3D office (someone comes
 home, "Hey Abdoh, I'm back", the lamps come on, "work mode", the monitors start), then a tour of
