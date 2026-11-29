@@ -293,3 +293,35 @@ def test_a_variables_name_typed_into_the_shortcut_is_explained():
     got = hub.ask_wait("Dictated Text", "s1", owner="p1", wait=0.05)
     assert got["ok"] is False and "coloured bubble" in got["text"]
     assert bus.next_request(0) is None  # not asked
+
+
+def test_a_page_from_safari_is_its_link_not_a_file(tmp_path):
+    """The owner's try: Safari shared the page as an .html file, and "open this on my laptop"
+    was asked about the file ("I can only open web links"). The link field wins, and Safari's
+    copy of the page is dropped."""
+    bus, hub = make_hub()
+    asked = []
+    hub.ask_wait = lambda text, phone, owner, **kw: asked.append((text, kw)) or {"ok": True}
+    page = tmp_path / "Main Page.html"
+    page.write_text("<html><title>Main Page</title></html>")
+    shared = {"link": "https://ti.forum.mi.uni-saarland.de/", "question": "open this on my laptop"}
+    hub.share(shared, [page], "s1", "p1")
+    assert asked == [("open this on my laptop https://ti.forum.mi.uni-saarland.de/", {})]
+    assert not page.exists()
+
+
+def test_a_saved_page_that_says_its_address(tmp_path):
+    bus, hub = make_hub()
+    asked = []
+    hub.ask_wait = lambda text, phone, owner, **kw: asked.append(text) or {"ok": True}
+    page = tmp_path / "HIZ Webmail Login UdS.html"
+    page.write_text('<html><head><meta property="og:url" content="https://webmail.hiz-saarland.de">'
+                    "</head></html>")  # fmt: skip
+    hub.share({"link": "HIZ Webmail Login UdS", "question": "open this on my laptop"}, [page],
+              "s1", "p1")  # fmt: skip
+    assert asked == ["open this on my laptop https://webmail.hiz-saarland.de"]
+    photo = tmp_path / "IMG_1.jpg"  # a photo is still a photo
+    photo.write_bytes(b"\xff\xd8")
+    asked.clear()
+    hub.share({"link": "IMG_1.jpg", "question": "what is this?"}, [photo], "s1", "p1")
+    assert asked == ["what is this?"] and photo.exists()
