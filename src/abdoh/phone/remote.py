@@ -115,8 +115,10 @@ class Remote:
             raise PhoneRefused(OFF)
         with self._lock:
             other = self._phone
-        if other is not None and other["id"] != phone["id"] and not self._idle():
-            raise PhoneRefused(BUSY)
+        if other is not None and other["id"] != phone["id"]:
+            if not self._idle():
+                raise PhoneRefused(BUSY)
+            self._end()  # the other went quiet (mid-drag, maybe): its control ends first
         if kind == "start":
             with self._lock:
                 self._stopped.discard(phone["id"])
@@ -194,6 +196,8 @@ class Remote:
         return self._clock() - self._last >= IDLE_SECONDS
 
     def _arm(self) -> None:
+        if self._watch is not None:
+            self._watch.cancel()  # one watch at a time
         timer = self._start_timer(IDLE_SECONDS / 4, self.check_idle)
         timer.daemon = True
         self._watch = timer
@@ -227,6 +231,10 @@ class Remote:
                 log.debug("Couldn't let go of the mouse button", exc_info=True)
         self.bus.emit("remote_control", {"on": False, "phone": current["name"]})
         log.info("The phone no longer uses the mouse and keyboard")
+
+    def forget(self, phone_id: str) -> None:
+        """That phone was unpaired: its control ends now."""
+        self._end(phone_id)
 
     def stop(self, why: str = STOPPED) -> None:
         """Stop at the computer: control ends, and the phone must turn it on again (`why`:

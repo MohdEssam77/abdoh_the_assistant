@@ -456,3 +456,28 @@ console.log(JSON.stringify(out));
     assert [s["kind"] for s in got["double"]] == ["double"]  # one double click, not three
     assert [s["kind"] for s in got["apart"]] == ["tap", "tap"]  # far apart: two clicks
     assert got["outside"] == []
+
+
+# ----- found in the review (story 165) -----
+
+
+def test_a_phone_taking_over_lets_go_of_a_drag_the_other_left():
+    remote = make_remote()
+    remote.handle(PHONE, {"kind": "down", "screen": "2", "x": 0.1, "y": 0.1})
+    remote.test["clock"].now += IDLE_SECONDS + 1  # its network dropped mid-drag
+    other = {"id": "p2", "name": "iPad"}
+    remote.handle(other, {"kind": "tap", "screen": "2", "x": 0.5, "y": 0.5})
+    did = remote.test["mouse"].did
+    assert ("release", "left") in did and did.index(("release", "left")) < len(did) - 1
+    assert sum(not t.cancelled for t in Timer.made) == 1  # one idle watch, not two
+
+
+def test_unpairing_ends_control_at_once(tmp_path):
+    live, app, phones, mouse = page(tmp_path)
+    key = paired(app, phones)
+    live.shoot("2")
+    live._wanted["2"] = live._clock()
+    call(app, "POST", "/api/input", key, {"kind": "down", "screen": "2", "x": 0.5, "y": 0.5})
+    assert app.remote.phone is not None
+    call(app, "POST", "/api/forget", key)
+    assert app.remote.phone is None and mouse.did[-1] == ("release", "left")

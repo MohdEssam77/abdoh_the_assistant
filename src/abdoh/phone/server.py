@@ -362,6 +362,8 @@ class PhoneApp:
             return answer({"ok": True})
         if route == "/api/forget":
             self.phones.remove(phone["id"])
+            if self.remote is not None:
+                self.remote.forget(phone["id"])  # unpaired mid-use: the mouse is let go
             return answer({"ok": True})
         return error(404, "Not found.")
 
@@ -390,8 +392,11 @@ class PhoneApp:
     def upload(self, headers: dict, path: str, reader, length: int) -> Response:
         """POST /api/upload?name=...: a file from the phone, its bytes read from `reader` a
         piece at a time (never all in memory). Checked before any of it is read."""
-        if self.phones.check(_bearer(headers)) is None:
+        phone = self.phones.check(_bearer(headers))
+        if phone is None:
             return error(401, NOT_PAIRED)
+        if phone.get("kind") == SHORTCUTS:  # its files come with /api/share
+            return error(403, ONLY_ASKS)
         query = {k: v[-1] for k, v in parse_qs(urlsplit(path).query).items()}
         try:
             return answer({"ok": True, **self.hub.save(query.get("name", ""), reader, length)})
