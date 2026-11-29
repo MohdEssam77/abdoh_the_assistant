@@ -705,9 +705,9 @@ function siriSteps(kind, origin, key) {
   ];
   if (link) {
     return [intro, el("ol", { class: "steps" },
-      step(1, el("a", { class: "sheet-button primary siri-open", href: link, target: "_blank", rel: "noopener" }, share ? "Get “Send to Abdoh”" : "Get “Ask Abdoh”"),
-        el("span", {}, "Then tap ", b("Add Shortcut"), ".")),
-      step(2, el("span", {}, "When it asks for the text from Abdoh, paste this:"), copyRow("Address and key", `${origin} ${key}`)),
+      step(1, el("span", {}, "Copy your text first (your computer's address and this phone's key):"), copyRow("Address and key", `${origin} ${key}`)),
+      step(2, el("a", { class: "sheet-button primary siri-open", href: link, target: "_blank", rel: "noopener" }, share ? "Get “Send to Abdoh”" : "Get “Ask Abdoh”"),
+        el("span", {}, "Tap ", b("Add Shortcut"), ". When it asks for the text from Abdoh, paste it.")),
       step(3, el("span", {}, share ? "Share something, and pick " : "Try it: “Hey Siri, ", b(name), share ? " in the share sheet." : "”."))), ...after];
   }
   const url = el("span", {}, "In ", b("Get Contents of URL"), ": tap URL and paste:");
