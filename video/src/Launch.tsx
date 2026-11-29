@@ -131,19 +131,24 @@ const PageScene: React.FC<{
 const PhoneScene: React.FC<{ t: number }> = ({ t }) => {
   const a = inOut(t, S.phone, 0.4);
   const second = prog(t, 45.55, 0.15);
+  const third = prog(t, 49.45, 0.15); // Codoh on the phone
   return (
     <AbsoluteFill style={{ opacity: a }}>
       <Backdrop />
       <div style={{ position: "absolute", left: 1180, top: 300, width: 560, height: 560, borderRadius: "50%", background: "radial-gradient(circle, rgba(52,211,153,0.22), transparent 65%)" }} />
       <Phone x={1230} y={106 + (1 - a) * 80}>
         <div style={{ position: "absolute", inset: 0, opacity: 1 - second }}><Shot name="phone_call" t={t} start={43.0} /></div>
-        {second > 0 ? <div style={{ position: "absolute", inset: 0, opacity: second }}><Shot name="phone_screen" t={t} start={45.6} /></div> : null}
+        {second > 0 ? <div style={{ position: "absolute", inset: 0, opacity: second * (1 - third) }}><Shot name="phone_screen" t={t} start={45.6} /></div> : null}
+        {third > 0 ? <div style={{ position: "absolute", inset: 0, opacity: third }}><Shot name="phone_codoh" t={t} start={49.5} /></div> : null}
         <Tap t={t} at={46.6} x={118} y={410} />
         <Tap t={t} at={47.4} x={250} y={455} />
         <Tap t={t} at={48.3} x={185} y={392} />
+        <Tap t={t} at={50.3} x={195} y={158} />
+        <Tap t={t} at={51.7} x={65} y={485} />
       </Phone>
       <Caption t={t} at={43.1} end={45.6} title="Call it from anywhere." hi={[3]} sub="Your phone talks to your PC, privately." x={160} y={400} />
-      <Caption t={t} at={45.65} end={S.phone[1]} title="See and control your PC." hi={[4]} sub="Or just say “Hey Siri, ask Abdoh”." x={160} y={400} />
+      <Caption t={t} at={45.65} end={49.5} title="See and control your PC." hi={[4]} sub="Or just say “Hey Siri, ask Abdoh”." x={160} y={400} />
+      <Caption t={t} at={49.55} end={S.phone[1]} title="Codoh, in your pocket." hi={[0]} sub="Follow its work and say yes from anywhere." x={160} y={400} />
     </AbsoluteFill>
   );
 };
@@ -152,9 +157,10 @@ const PhoneScene: React.FC<{ t: number }> = ({ t }) => {
 const Outro: React.FC<{ t: number }> = ({ t }) => {
   const o = t - S.outro[0];
   const parts = [0.25, 0.4, 0.55, 0.7].map((d) => easeOut(prog(o, d, 0.45)));
-  const beats = Math.max(0, (t - 50.5) / 0.5);
+  const flipFrom = S.outro[0] + 1; // the logo's wave flips on every beat, a second in
+  const beats = Math.max(0, (t - flipFrom) / 0.5);
   const from = Math.floor(beats) % 2 === 0 ? 1 : -1;
-  const wave = t < 50.5 ? 1 : from - 2 * from * easeInOut(((beats % 1) - 0.75) / 0.25);
+  const wave = t < flipFrom ? 1 : from - 2 * from * easeInOut(((beats % 1) - 0.75) / 0.25);
   return (
     <AbsoluteFill>
       <Office3D t={t} outro outroT={o} width={W} height={H} />

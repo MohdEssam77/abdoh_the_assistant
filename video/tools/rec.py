@@ -45,6 +45,7 @@ SHOTS = {
     "lamps": (APP + "&demo&page=lamps", 1600, 900, 1.5, 2.0),
     "phone_call": (PHONE, 390, 844, 3, 2.6),
     "phone_screen": (PHONE, 390, 844, 3, 3.9),
+    "phone_codoh": (PHONE, 390, 844, 3, 4.5),
 }
 
 

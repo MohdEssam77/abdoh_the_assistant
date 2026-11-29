@@ -14,6 +14,8 @@ window.setup = async () => {
   diff = edited.parentElement.querySelector(".cx-tool-body");
   scroll = document.querySelector(".cx-scroll");
   box = document.querySelector(".cx-composer textarea");
+  // the app names the chat's model ("Ask Claude to ..."); people may use another one
+  if (box) box.placeholder = "Ask Codoh to build, fix or explain something…";
   const thread = document.querySelector(".cx-thread");
   for (const msg of thread.children) {
     if (msg.classList.contains("user") || !msg.querySelector(".cx-ai-body")) { beats.push(msg); continue; }

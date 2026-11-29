@@ -1,6 +1,6 @@
 # Abdoh's launch video
 
-A 55-second video made with [Remotion](https://www.remotion.dev): a 3D office (someone comes
+A 60-second video made with [Remotion](https://www.remotion.dev): a 3D office (someone comes
 home, "Hey Abdoh, I'm back", the lamps come on, "work mode", the monitors start), then a tour of
 the app recorded from its real pages, then the logo. Not part of the app.
 
@@ -11,7 +11,7 @@ Needs Node 22, ffmpeg, Microsoft Edge and the repo's Python environment (`..\.ve
 ```
 npm install
 ..\.venv\Scripts\python tools\voices.py        # the spoken lines (downloads Kokoro once, 325 MB)
-..\.venv\Scripts\python tools\rec.py screen_editor screen_music home watch board codoh memory lamps phone_call phone_screen
+..\.venv\Scripts\python tools\rec.py screen_editor screen_music home watch board codoh memory lamps phone_call phone_screen phone_codoh
 ..\.venv\Scripts\python tools\music.py         # the soundtrack, ducked under the voices
 npm run render                                  # -> out/abdoh-launch.mp4
 ```

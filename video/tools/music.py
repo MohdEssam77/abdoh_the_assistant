@@ -211,9 +211,10 @@ for name in ("watch", "board", "codoh", "memory", "lamps", "phone", "outro"):
     add(whoosh(0.35, 0.8), scenes[name][0] - 0.3, 0.025, fx=True)
 for at, m in ((17.2, 78), (19.3, 81), (23.5, 76), (35.5, 81)):  # messages arrive (35.5: tests pass)
     add(chime([m + 12], 0.0), at, 0.045, 0.25, fx=True)
-for at in (46.6, 47.4, 48.3):  # taps on the phone
+for at in (46.6, 47.4, 48.3, 50.3, 51.7):  # taps on the phone
     add(click(1500), at, 0.15, 0.3, fx=True)
 add(chime([69, 73, 76], 0.09), 43.0, 0.06, fx=True)  # the call connects
+add(chime([81, 88], 0.08), 52.85, 0.05, 0.2, fx=True)  # the tests pass, on the phone
 
 # ---------- 3. outro: the band resolves to Dmaj9 and rings out ----------
 for j, m in enumerate([50, 54, 57, 61, 64]):

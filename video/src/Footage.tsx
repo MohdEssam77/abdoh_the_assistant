@@ -5,7 +5,7 @@ import { Img, staticFile, useCurrentFrame } from "remotion";
    the enclosing Sequence, holding the last one once they run out. */
 export const FOOTAGE_FRAMES: Record<string, number> = {
   home: 135, watch: 150, board: 165, codoh: 225, memory: 60, lamps: 60,
-  phone_call: 78, phone_screen: 117, screen_editor: 1, screen_music: 1,
+  phone_call: 78, phone_screen: 117, phone_codoh: 135, screen_editor: 1, screen_music: 1,
 };
 
 export const footageSrc = (name: string, n: number) =>
