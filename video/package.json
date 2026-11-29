@@ -5,7 +5,8 @@
   "scripts": {
     "studio": "remotion studio src/index.ts",
     "render": "remotion render src/index.ts Launch out/abdoh-launch.mp4",
-    "still": "remotion still src/index.ts Launch out/still.png"
+    "still": "remotion still src/index.ts Launch out/still.png",
+    "render:trailer": "remotion render src/index.ts Trailer out/abdoh-trailer.mp4 --concurrency=6"
   },
   "dependencies": {
     "@react-three/fiber": "9.8.2",
