@@ -18,7 +18,8 @@ def test_no_external_scripts_or_styles():
 
 
 def test_every_local_file_it_uses_exists():
-    refs = re.findall(r'(?:src|srcset|href)="([^"#:?]+)"', PAGE)
+    # "favicon.svg?v=2": the file is favicon.svg (the query only makes browsers fetch it again)
+    refs = [r.split("?")[0] for r in re.findall(r'(?:src|srcset|href)="([^"#:]+)"', PAGE)]
     local = [r for r in refs if not r.startswith(("http", "./", "/"))]
     assert {"favicon.svg", "app-light.png", "app-dark.png"} <= set(local)
     for ref in local:
