@@ -35,3 +35,9 @@ reminders.json
 /board/
 /chatgpt/
 video/
+
+# Planning notes, kept on this computer only
+ABDOH_EPIC*.md
+
+# Launch video work and its output, kept out of the repo
+brag-output*/
