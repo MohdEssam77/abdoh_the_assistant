@@ -1,6 +1,7 @@
 /* The phone page with made-up data, for checking it in a browser: phone.js loads this file only
    with ?demo. ?demo=pair, ?demo=install, ?demo=offline and ?demo=empty show those states;
-   ?demo=alarm rings a timer. */
+   ?demo=alarm rings a timer. &show=call starts a call, &show=screen opens the computer's screen
+   with control on (both for screenshots, scripts/take_screenshots.py). */
 "use strict";
 
 (() => {
@@ -268,4 +269,15 @@
       return { ok: true };
     },
   };
+
+  // &show=call or &show=screen: press the buttons a person would, once the page is up
+  const show = new URLSearchParams(location.search).get("show");
+  if (show || new URLSearchParams(location.search).has("open")) { // a screenshot: no half-finished fades
+    const still = document.createElement("style");
+    still.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
+    document.head.appendChild(still);
+  }
+  const press = (id, ms) => new Promise((done) => setTimeout(() => { const b = document.getElementById(id); if (b) b.click(); done(); }, ms));
+  if (show === "call") press("call-button", 900);
+  if (show === "screen") press("controls-button", 900).then(() => press("see-screen", 500)).then(() => press("live-control", 2600));
 })();

@@ -4,6 +4,10 @@
 
 const Bridge = (() => {
   const params = new URLSearchParams(location.search);
+  // ?demo&chat=demo-1: Codoh opens that chat (for screenshots, scripts/take_screenshots.py)
+  if (params.has("demo") && params.get("chat")) {
+    try { localStorage.setItem("abdoh.codoh.chat", params.get("chat")); } catch (e) { /* no storage: the list shows */ }
+  }
 
   function demoApi() {
     const queue = [];
