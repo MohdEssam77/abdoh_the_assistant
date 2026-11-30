@@ -1352,8 +1352,8 @@ for each stage (recording, transcription, reply), run `python -m abdoh -v run`.
 ruff check . --fix && ruff format . && pytest -q
 ```
 
-Unit tests never need a microphone, speakers, network, API key or Claude Code. `ABDOH_EPIC_2.md`
-is the current plan (`ABDOH_EPIC.md`, v1, is done) and `CLAUDE.md` has the working rules.
+Unit tests never need a microphone, speakers, network, API key or Claude Code. `CLAUDE.md` has
+the working rules.
 
 Developer scripts:
 
@@ -1364,17 +1364,16 @@ Developer scripts:
 - `scripts/display_check.py`: turns all monitors but one off for 8 seconds, then back on.
 - `scripts/echo_check.py`: measures how well Abdoh hears you over its own voice in your room
   (it speaks; `--talk` to try talking over it).
+- `scripts/build_installer.py`: builds the app, then packs it into `Abdoh-Setup.exe` (needs Inno Setup 6).
+- `scripts/take_screenshots.py`: retakes the download page's screenshots from the demo pages.
+- `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
 
-- **Abdoh on your phone is not tried with a real iPhone and Tailscale yet.** The page, pairing,
-  talking, the call, the controls, steps, pictures of the screen, files both ways, the board and
-  Codoh are checked in a browser and against Abdoh's real server over a real connection (an
-  upload, byte ranges, the board's drawings under the page's security rules), with speech
-  recognition and voice on this computer; Tailscale's `serve` is tested with a stand-in. On an
-  iPhone, the Home Screen app may ask for the microphone each time it starts (Apple's rule for
-  web apps). How loud you must be for a call (and to talk over Abdoh) is a first guess. No
-  notifications on the phone yet (timers and reminders are said on the computer).
+- **Abdoh on your phone: some of it is still a first guess.** It's used on an iPhone through
+  Tailscale; Android is checked in a browser only. On an iPhone, the Home Screen app may ask for
+  the microphone each time it starts (Apple's rule for web apps). How loud you must be for a call
+  (and to talk over Abdoh) is a first guess, not tuned on a real phone's microphone.
 
 - **Codoh and the switch to ChatGPT are not tried with a real ChatGPT account yet.** Codoh's
   ChatGPT chats (OpenAI's Responses API with Codoh's own tools) and ChatGPT taking over when
