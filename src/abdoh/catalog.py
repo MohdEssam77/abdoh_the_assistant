@@ -166,13 +166,19 @@ FEATURES: list[dict] = [
     {
         "id": "quiet",
         "section": "talk",
-        "title": "Shut up, stop listening",
+        "title": "Shut up, stop or pause listening",
         "icon": "pause",
-        "line": "“Shut up” ends the conversation; “stop listening” pauses Abdoh.",
-        "what": "“Shut up”, “not you”, “you can stop now” (any words) end the conversation "
-        "silently. “Stop listening” (“I'll call you when I need you”) pauses Abdoh: it hears "
-        "nothing and makes no sound until “Abdoh, start listening”.",
-        "say": ["Shut up", "You can stop listening now", "Abdoh, start listening"],
+        "line": "“Stop listening” ends the conversation; “pause listening” pauses Abdoh.",
+        "what": "“Shut up”, “not you”, “stop listening” (any words) end the conversation "
+        "silently: no listening for more, the wake word again. “Pause listening” (“turn off "
+        "your mic”) asks first, then Abdoh hears nothing and makes no sound until “Abdoh, start "
+        "listening”.",
+        "say": [
+            "Shut up",
+            "You can stop listening now",
+            "Pause listening",
+            "Abdoh, start listening",
+        ],
         "steps": [
             "Say it in any words.",
             "To come back: “Abdoh, start listening”, or the switch on Home.",

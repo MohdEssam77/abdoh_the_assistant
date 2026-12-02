@@ -174,11 +174,14 @@ back to its old, simple window.
   talking to my friend", "you can stop now", "stop, stop". Abdoh stops talking and stops
   listening at once, without a word or a sound, and waits for its wake word again. Works while
   it talks too, and then it's enough that you say it somewhere ("yeah, just shut up, shut up").
-- **"Stop listening" pauses it, without a word**: in any words ("you can stop listening now",
-  "I'll call you when I need you"). Abdoh goes quiet at once and hears nothing more: a wake word
-  set off by people talking makes no sound, and only "Abdoh, start listening" (or "you can listen
-  again", or the switch in the window) brings it back. In a lesson (Act as) it just goes back to
-  the wake word, and the role stays.
+- **"Stop listening" ends the conversation, without a word**: in any words ("you can stop
+  listening now", "I'll call you when I need you"). Abdoh goes quiet at once and doesn't listen
+  for more: the wake word again. A watch of the screen ends too, and in a lesson (Act as) it goes
+  back to the wake word while the role stays.
+- **"Pause listening" asks first**: "pause listening", "turn off your mic" or "mute yourself".
+  Abdoh asks "Pause listening?"; after a yes it hears nothing more: a wake word set off by people
+  talking makes no sound, and only "Abdoh, start listening" (or "I'm back", "you can listen
+  again", or the switch in the window) brings it back.
 - **People talking nearby don't keep cutting it off**: a stray word or two heard over a reply
   ("well", "sorry") lets Abdoh carry on. When you stop it with the window's Stop button or the
   hotkey, whatever it was hearing at that moment is dropped too. After "you've reached your
@@ -242,8 +245,9 @@ Each of these can be turned off under **Settings → Conversation**.
 
 ### Voice controls
 
-- "Abdoh, stop listening": Abdoh goes quiet without a word and ignores everything until "Abdoh,
-  start listening" (or the hotkey)
+- "Abdoh, stop listening": Abdoh goes quiet without a word and waits for its wake word
+- "Abdoh, pause listening": after a yes, Abdoh ignores everything until "Abdoh, start listening"
+  (or the hotkey)
 - "Abdoh, reload commands": re-reads `commands.yaml` (it also reloads automatically on change)
 - "Abdoh, show window": brings the window back
 
@@ -306,8 +310,7 @@ Then you can say:
   picture, so you can ask about what's on screen ("is this one better than the last one?").
   "Okay, you can stop looking at the screen", "stop watching" or
   "end the session" (in any words) ends it all: no more looking and the wake word again. The ✕
-  on the red **Watching your screen** chip does the same, "stop listening" ends it and pauses
-  Abdoh, Claude ends it when you're done, and it ends by itself after 20 minutes without a word
+  on the red **Watching your screen** chip does the same, "stop listening" ends it too, Claude ends it when you're done, and it ends by itself after 20 minutes without a word
   from you (`watch_minutes`). Each look uses a little of your plan; a still screen costs nothing.
   Tried with real Claude Code on a drawn form: it caught "31/02/1990" and an email without
   ".com", and said nothing once they were fixed. On a drawn shop page it pointed out, unasked,

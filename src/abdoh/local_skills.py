@@ -144,16 +144,22 @@ _TAIL = (
     r"(?: (?:now|for now|for a (?:bit|while|second|moment|minute)|please|thanks|thank you"
     rf"|anymore|any more|then|ok|okay|already|right now|man|bro|dude|{_NAME}))*"
 )
-# "Stop listening", in any words: Abdoh goes quiet at once, says nothing, and hears nothing
-# but "Abdoh, start listening" until then.
+# "Stop listening", in any words: the conversation ends at once, without a word, and Abdoh
+# doesn't listen for more (the wake word again). A watch of the screen ends too.
 _STOP_LISTENING = re.compile(
-    rf"{_LEAD}{_ASK}(?:(?:stop|quit|pause) listening(?: to (?:me|us|everything|anything|this|that|them))?"  # noqa: E501
+    rf"{_LEAD}{_ASK}(?:(?:stop|quit) listening(?: to (?:me|us|everything|anything|this|that|them))?"  # noqa: E501
     r"|(?:dont|do not) listen(?: to (?:me|us|this|that|anything))?"
-    r"|(?:turn|switch) (?:off )?your (?:mic|microphone|listening)(?: off)?"
     r"|(?:ill|i will|well|we will) (?:call|wake) you (?:when|if) (?:i|we) need you)"
     rf"{_TAIL}"
 )
 _STOP_LISTENING_IN = re.compile(r"\b(?:stop|quit) listening\b|\bdont listen to (?:me|us)\b")
+# "Pause listening": Abdoh asks first, then hears nothing but "Abdoh, start listening".
+_PAUSE_LISTENING = re.compile(
+    rf"{_LEAD}{_ASK}(?:pause (?:your )?listening|(?:turn|switch) (?:off )?your (?:mic|microphone"
+    r"|listening)(?: off)?|mute (?:your (?:mic|microphone)|yourself))"
+    rf"{_TAIL}"
+)
+_PAUSE_LISTENING_IN = re.compile(r"\bpause (?:your )?listening\b")
 # ... and back: "Abdoh, start listening", "you can listen again", "wake up".
 _START_LISTENING = re.compile(
     rf"{_LEAD}{_ASK}(?:start listening|listen again|resume listening|listen to me(?: again)?"
@@ -207,8 +213,9 @@ HELP = (
 
 
 def stop_request(text: str, loose: bool = False) -> str:
-    """Being told to stop: "stop_listening" ("you can stop listening now"), "stop" ("shut up",
-    "you can stop now": the conversation is over) or "" for anything else.
+    """Being told to stop: "pause_listening" ("pause listening": asked first), "stop_listening"
+    ("you can stop listening now": the conversation is over, and a watch too), "stop" ("shut
+    up", "you can stop now": the conversation is over) or "" for anything else.
 
     All of what was said must be that, give or take an "uh okay", "please" or the name. With
     `loose` (said over a reply, or right after one without the wake word, where people in the
@@ -218,6 +225,8 @@ def stop_request(text: str, loose: bool = False) -> str:
     words = normalize(text)
     if not words:
         return ""
+    if _PAUSE_LISTENING.fullmatch(words) or (loose and _PAUSE_LISTENING_IN.search(words)):
+        return "pause_listening"
     if _STOP_LISTENING.fullmatch(words) or (loose and _STOP_LISTENING_IN.search(words)):
         return "stop_listening"
     if _ends_with_stop_listening(text):
@@ -293,7 +302,8 @@ def _says_nothing_more(words: str) -> bool:
 def interruption_kind(text: str) -> str:
     """What you said while Abdoh was talking: "nothing" (no words, "um", a laugh),
     "backchannel" ("okay", "right": Abdoh goes on), "stop" ("wait", "thanks", "shut up": it
-    goes quiet), "stop_listening" (it goes quiet and stops listening), "fragment" (a word or
+    goes quiet), "stop_listening" (it goes quiet and doesn't listen for more; "pause listening"
+    is a "request": Abdoh asks whether to pause), "fragment" (a word or
     two that ask nothing: "well", "do you", most likely someone else in the room or Abdoh's
     own echo) or "request" (anything else: it stops and does that instead)."""
     words = normalize(text)
@@ -302,6 +312,8 @@ def interruption_kind(text: str) -> str:
     told = stop_request(text, loose=True)
     if told == "stop_listening":
         return told
+    if told == "pause_listening":
+        return "request"  # it stops, and asks whether to pause
     if _BACKCHANNEL.fullmatch(words):
         return "backchannel"
     if told or _DONE.fullmatch(words) or _HUSH.fullmatch(words):

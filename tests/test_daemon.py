@@ -200,8 +200,10 @@ def test_stop_and_start_listening_by_voice(tmp_path):
     cfg, router = real_router(tmp_path)
     bus = Bus()
     daemon = make_daemon(router, cfg=cfg, bus=bus)
-    assert daemon.handle_text("Abdoh, stop listening") == ""  # not a word
-    assert daemon.paused and daemon.speaker.said == []
+    assert daemon.handle_text("Abdoh, stop listening") == ""  # not a word, and not paused
+    assert not daemon.paused and daemon.speaker.said == []
+    daemon.handle_text("Abdoh, pause listening")  # asked first
+    assert daemon.handle_text("yes") == "" and daemon.paused
     assert ("history", "Abdoh: " + STOPPED_LISTENING) in bus.pending_events()  # only shown
     assert router.builtin_name("Hey Abdoh, start listening") == "start_listening"
     assert router.builtin_name("Abdoh, good morning") is None

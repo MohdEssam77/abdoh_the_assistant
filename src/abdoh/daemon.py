@@ -67,7 +67,7 @@ INTERRUPTION_WAIT_SECONDS = 1.0
 # saying what you wanted ("... in Berlin"), not someone else in the room.
 CONTINUE_SECONDS = 3.0
 # Shown (never said) after "stop listening".
-STOPPED_LISTENING = "Stopped listening. Say “Abdoh, start listening” when you need me."
+STOPPED_LISTENING = "Paused listening. Say “Abdoh, start listening” when you need me."
 # Why Abdoh can't hear you over its own voice (shown in the settings).
 NO_ECHO_CANCELLER = "the echo canceller couldn't be loaded"
 NO_SPEAKER_TAP = "Abdoh can't hear what your speakers play"
@@ -286,6 +286,7 @@ class Daemon:
             self._open_codoh,
         )
         router.add_builtin("stop_listening", ["stop listening"], self._stop_listening)
+        router.add_builtin("pause_listening", [], self._pause_listening)  # after a yes
         router.add_builtin("start_listening", ["start listening"], self._start_listening)
         router.add_builtin(
             "reload_commands", ["reload commands", "reload my commands"], self._reload_commands
@@ -831,10 +832,23 @@ class Daemon:
         return Done("Opening Codoh.")
 
     def _stop_listening(self) -> str:
-        """ "Stop listening": quiet at once, not a word (the window says how to get it back)."""
+        """ "Stop listening": the conversation ends at once, not a word, and Abdoh doesn't
+        listen for more (the wake word again). Not a pause: that's "pause listening"."""
         end_watch = getattr(self.router, "end_watch", None)
         if end_watch is not None:
-            end_watch()  # a watch of the screen ends too
+            end_watch()  # a watch of the screen listens without the wake word: it ends too
+        acting = getattr(self.router, "acting", None)
+        if acting is not None and acting.keeps_listening:
+            acting.set_listening(False)  # in a lesson: the wake word again; the role stays
+        self._awaiting_answer = False
+        return ""
+
+    def _pause_listening(self) -> str:
+        """ "Pause listening", and yes to "Pause listening?": nothing but "Abdoh, start
+        listening" counts until then (the window says so too)."""
+        end_watch = getattr(self.router, "end_watch", None)
+        if end_watch is not None:
+            end_watch()
         self.set_paused(True)
         self.bus.emit("history", f"Abdoh: {STOPPED_LISTENING}")
         return ""
@@ -1458,7 +1472,7 @@ class Daemon:
         self.stop_speaking()
         self._floor.set()
         if kind == "stop_listening":
-            self._stop_listening()  # not a word, and only "start listening" from now on
+            self._stop_listening()  # not a word, and no listening for more
             return ""
         if kind == "stop":
             return ""

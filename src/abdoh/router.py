@@ -53,7 +53,7 @@ from abdoh.commands.steps import StepRecorder
 from abdoh.config import Config
 from abdoh.local_skills import LocalSkills
 from abdoh.steps import split_steps
-from abdoh.system_skills import Done, Question
+from abdoh.system_skills import CONFIRM_SECONDS, Done, Question
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,11 @@ REMEMBERING = "Remembering"
 READING_LOG = "Reading my log"
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
+# "Pause listening" is asked first: once paused, only "Abdoh, start listening" gets through.
+PAUSE_QUESTION = (
+    'Pause listening? Until you say "Abdoh, start listening", I won\'t answer anything.'
+)
+KEEP_LISTENING = "Okay, I'll keep listening."
 WATCH_OFF = ("off", "stop", "end", "done", "no", "none", "finished")
 # What the user says while Abdoh watches: it comes with a picture of their screen.
 WATCHING = (
@@ -318,7 +323,8 @@ class Router:
         self.acting = None  # abdoh.roles.acting.Acting, or None
         self._builtins: dict[str, Callable[[], str]] = {}
         self._builtin_commands: list[Command] = []
-        self.is_paused: Callable[[], bool] = lambda: False  # "stop listening" is on (daemon)
+        self.is_paused: Callable[[], bool] = lambda: False  # "pause listening" is on (daemon)
+        self._pause_asked: float | None = None  # when Abdoh asked "Pause listening?"
         self._unclear_at: float | None = None  # when Abdoh last heard you but got no words
         self.watch = None  # abdoh.watch.Watch, made when Claude first watches the screen
         # A watch began (True) or ended (False): the daemon looks and listens, the window shows
@@ -426,12 +432,25 @@ class Router:
         return _prepend(prefix, reply) if prefix else reply
 
     def _told_to_stop(self, text: str, request: str, loose: bool) -> str | None:
-        """ "Stop listening", "shut up", "start listening", in any words: done at once, without
-        Claude (None for anything else). Stopping says nothing. `loose`: said right after a
-        reply without the wake word, so a "shut up" anywhere in it counts."""
+        """ "Stop listening", "shut up", "pause listening" (asked first), "start listening", in
+        any words: done at once, without Claude (None for anything else). Stopping says
+        nothing. `loose`: said right after a reply without the wake word, so a "shut up"
+        anywhere in it counts."""
         from abdoh.local_skills import start_request, stop_request
+        from abdoh.system_skills import is_no, is_yes
 
+        asked, self._pause_asked = self._pause_asked, None
+        if asked is not None and time.monotonic() - asked <= CONFIRM_SECONDS:
+            if is_yes(request):
+                log.info("Pausing listening")
+                return self._builtins["pause_listening"]()
+            if is_no(request):
+                return KEEP_LISTENING
         told = stop_request(remove_wake_words(text, self.wake_words) or request, loose=loose)
+        if told == "pause_listening" and "pause_listening" in self._builtins:
+            log.info("Asked to pause listening: asking first")
+            self._pause_asked = time.monotonic()
+            return Question(PAUSE_QUESTION)
         acting = self.acting
         if told == "stop_listening" and acting is not None and acting.keeps_listening:
             acting.set_listening(False)  # in a lesson: the wake word again; the role stays
