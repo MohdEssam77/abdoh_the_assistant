@@ -105,18 +105,56 @@ def test_start_listening_in_any_words(said):
 # ----- over a reply -----
 
 
-def test_stop_listening_over_a_reply_pauses_without_a_word():
+def test_stop_listening_over_a_reply_ends_the_conversation_without_a_pause():
     router = Router()
     watch = FakeWatch()
     daemon = make_daemon(router, ["Um, you can stop listening."], watch)
     router.replies = [long_reply(daemon)]
     watch.fire = said_at_least(daemon, 3)
     daemon._handle_spoken("Tell me a story")
-    assert daemon.paused and daemon.speaker.stops >= 1
+    assert daemon.speaker.stops >= 1 and not daemon.paused  # the wake word works as usual
     assert router.requests == ["Tell me a story"]  # nothing went to Claude
     assert not any("listening" in s for s in daemon.speaker.said)  # not a word about it
-    assert daemon._awaiting_answer is False
+    assert daemon._awaiting_answer is False  # no listening for more
+    assert ("history", "Abdoh: " + STOPPED_LISTENING) not in daemon.bus.pending_events()
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["pause listening", "Okay, pause listening for now.", "turn off your mic", "mute yourself"],
+)
+def test_pause_listening_in_any_words(said):
+    assert stop_request(said) == "pause_listening"
+    assert interruption_kind(said) == "request"  # over a reply: it stops and asks
+
+
+@pytest.mark.parametrize("said", ["stop listening", "I'll call you when I need you"])
+def test_stop_listening_is_not_a_pause(said):
+    assert stop_request(said) == "stop_listening"
+
+
+def test_pause_listening_is_asked_first(tmp_path):
+    from abdoh.router import KEEP_LISTENING, PAUSE_QUESTION
+
+    cfg, router = real_router(tmp_path)
+    daemon = Daemon(cfg, router, FakeSpeaker(), None, None, None, Bus())
+    assert daemon.handle_text("Abdoh, pause listening") == PAUSE_QUESTION
+    assert not daemon.paused and "start listening" in PAUSE_QUESTION  # how to get it back
+    assert daemon.handle_text("no") == KEEP_LISTENING and not daemon.paused
+    daemon.handle_text("pause listening")
+    assert daemon.handle_text("yes") == "" and daemon.paused  # not a word: the window says
     assert ("history", "Abdoh: " + STOPPED_LISTENING) in daemon.bus.pending_events()
+    assert daemon.handle_text("Abdoh, start listening") == "I'm listening again."
+    assert not daemon.paused
+
+
+def test_yes_later_is_not_a_pause(tmp_path):
+    cfg, router = real_router(tmp_path)
+    daemon = Daemon(cfg, router, FakeSpeaker(), None, None, None, Bus())
+    daemon.handle_text("pause listening")
+    daemon.handle_text("good morning")  # something else: the question is forgotten
+    daemon.handle_text("yes")
+    assert not daemon.paused
 
 
 def test_shut_up_in_many_words_over_a_reply_ends_it():

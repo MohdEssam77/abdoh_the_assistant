@@ -419,7 +419,7 @@ def test_stop_listening_ends_the_watch(tmp_path):
     daemon, router, _, _ = make_daemon(tmp_path, "ACTION watch: the form\nOk.")
     daemon.handle_text("watch me do this")
     daemon.handle_text("stop listening")
-    assert daemon.paused and not router.watching
+    assert not daemon.paused and not router.watching  # the watch ends, no pause
 
 
 def test_the_window_button_ends_it(tmp_path):

@@ -221,7 +221,7 @@ const Bridge = (() => {
         features: [
           F("wake-word", "talk", "Wake word and hotkey", "mic", "Say “Hey Abdoh”, or press Ctrl+Alt+Space, and talk.", ["Hey Abdoh, what time is it?"], "on", { try: "What time is it?" }),
           F("interrupt", "talk", "Talk over a reply", "wave", "Just start talking: Abdoh goes quiet and listens.", ["Wait", "Go on"]),
-          F("quiet", "talk", "Shut up, stop listening", "pause", "“Shut up” ends the conversation; “stop listening” pauses Abdoh.", ["Shut up", "You can stop listening now"]),
+          F("quiet", "talk", "Shut up, stop or pause listening", "pause", "“Stop listening” ends the conversation; “pause listening” pauses Abdoh.", ["Shut up", "Pause listening"]),
           F("skills", "do", "Everyday things, instantly", "bolt", "Timers, reminders, volume, apps, music, notes: done at once, without Claude.", ["Set a timer for 10 minutes", "Volume 30"], "on", { try: "What's 15 percent of 80?" }),
           F("power", "do", "Sleep, shut down, restart", "power", "“Shut down in 30 minutes”: Abdoh asks first when it's now.", ["Shut down in 30 minutes"], "off"),
           F("claude", "claude", "Ask anything", "sparkles", "Everything your commands don't cover goes to Claude, with your own plan.", ["What's the weather in Cairo tomorrow?"]),

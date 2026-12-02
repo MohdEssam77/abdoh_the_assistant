@@ -21,6 +21,16 @@ _YES = re.compile(
 )
 _NO = re.compile(r"(?:no|nope|dont|do not|cancel|never mind|stop)(?: .*)?")
 
+
+def is_yes(request: str) -> bool:
+    """'yes', 'sure', 'go ahead' (normalized words), to a question Abdoh asked."""
+    return bool(_YES.fullmatch(request))
+
+
+def is_no(request: str) -> bool:
+    return bool(_NO.fullmatch(request))
+
+
 _SCREEN = r"(?:monitors?|screens?|displays?)"
 _THE = r"(?:the |my )?"
 _SCREENS_ONOFF = [
