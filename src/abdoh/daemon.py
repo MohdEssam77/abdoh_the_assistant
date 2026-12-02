@@ -265,6 +265,7 @@ class Daemon:
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
         router.on_watch = self._watch_changed  # watching the screen began or ended
+        router.is_paused = lambda: self.paused  # "I'm back" resumes only then
         router.codoh_note = self._codoh_note  # what Codoh does, while its page shows
         router.codoh = self._codoh  # ACTION codoh: chats in Codoh by voice
         router.on_codoh = self._show_codoh
