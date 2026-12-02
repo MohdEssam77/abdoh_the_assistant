@@ -190,6 +190,23 @@ def test_while_watching_what_you_say_comes_with_the_screen(tmp_path):
     assert "You're watching the user's screen: the form" in prompt
 
 
+def test_while_watching_claude_can_still_recall(tmp_path):
+    from abdoh.conversations import FOLDER, Conversations
+
+    Conversations(tmp_path / FOLDER).add("which chair should I buy", "The FlexiSpot at 119 euros.")
+    router, brain, _, _ = make_router(
+        tmp_path,
+        "ACTION watch: the chair\nOk.",
+        "ACTION recall: chair | \n",
+        "The FlexiSpot, at 119 euros.",
+    )
+    " ".join(router.handle("watch me unbox this"))
+    reply = " ".join(router.handle("do you remember what we said about chairs?", aside=True))
+    assert reply == "The FlexiSpot, at 119 euros."
+    message, image = brain.asked[-1]
+    assert image is None and "The FlexiSpot at 119 euros." in message
+
+
 def test_stop_looking_ends_the_watch(tmp_path):
     router, brain, _, changes = make_router(tmp_path, "ACTION watch: the form\nOk.")
     " ".join(router.handle("watch me do this"))
