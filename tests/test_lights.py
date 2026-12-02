@@ -360,6 +360,21 @@ def test_the_lamps_page_sees_each_lamp_now(tmp_path):
     assert api.set_lamp("Kitchen", "on")["ok"] is False
 
 
+def test_no_network_is_a_lamp_that_doesnt_answer(tmp_path):
+    network = Network({"aa": "10.0.0.1"})
+    lamps = lamps_on(tmp_path, network)
+    lamps.find_new()
+
+    class Unreachable(Socket):
+        def sendto(self, data, address):  # just woke up, the Wi-Fi isn't back yet
+            raise OSError(10051, "A socket operation was attempted to an unreachable network")
+
+    lamps.wiz._make_socket = lambda **kw: Unreachable(network)
+    assert [s["answers"] for s in lamps.states()] == [False]
+    with pytest.raises(ActionError):
+        lamps.wiz.send("10.0.0.1", "getPilot")
+
+
 def test_a_lamp_goes_back_to_its_scene_white_or_colour():
     from abdoh.lights import _as_it_was
 

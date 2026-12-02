@@ -298,8 +298,8 @@ class Wiz:
         sock = self._make_socket()
         try:
             for _ in range(TRIES):
-                sock.sendto(message, (ip, PORT))
                 try:
+                    sock.sendto(message, (ip, PORT))  # no network (just woke up): no answer
                     data, _ = sock.recvfrom(4096)
                 except (TimeoutError, OSError):
                     continue
