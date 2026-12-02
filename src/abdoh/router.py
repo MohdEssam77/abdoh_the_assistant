@@ -318,6 +318,7 @@ class Router:
         self.acting = None  # abdoh.roles.acting.Acting, or None
         self._builtins: dict[str, Callable[[], str]] = {}
         self._builtin_commands: list[Command] = []
+        self.is_paused: Callable[[], bool] = lambda: False  # "stop listening" is on (daemon)
         self._unclear_at: float | None = None  # when Abdoh last heard you but got no words
         self.watch = None  # abdoh.watch.Watch, made when Claude first watches the screen
         # A watch began (True) or ended (False): the daemon looks and listens, the window shows
@@ -441,7 +442,9 @@ class Router:
         if told:
             log.info("Told to be quiet: back to waiting for the wake word")
             return ""
-        if start_request(request) and "start_listening" in self._builtins:
+        # "I'm back", "wake up": only while paused. Otherwise they're everyday words, and a
+        # command of yours ("I'm back" turns the lamps on) or Claude takes them.
+        if self.is_paused() and start_request(request) and "start_listening" in self._builtins:
             return self._builtins["start_listening"]()
         return None
 

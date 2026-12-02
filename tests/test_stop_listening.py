@@ -229,6 +229,22 @@ def test_start_listening_in_other_words_while_paused(tmp_path):
     assert not daemon.paused and daemon.speaker.said == ["I'm listening again."]
 
 
+def test_im_back_resumes_only_while_paused(tmp_path):
+    # From the log: not paused, "I'm back." said "I'm listening again." instead of running
+    # the user's own "I'm back" command.
+    daemon, _ = paused_daemon(["Abdoh, I'm back."], tmp_path)
+    run_until(daemon, lambda: not daemon.paused)
+    assert daemon.speaker.said == ["I'm listening again."]
+
+    (tmp_path / "commands.yaml").write_text(
+        '- name: back home\n  triggers: ["I\'m back."]\n  actions:\n    - say: "welcome back"\n'
+    )
+    daemon.router.registry.refresh(force=True)
+    daemon.speaker.said.clear()
+    daemon.handle_request("text", "I'm back.")
+    assert not daemon.paused and daemon.speaker.said == ["welcome back"]
+
+
 def test_the_wake_word_chimes_again_once_listening(tmp_path):
     daemon, earcons = paused_daemon(["What time is it"], tmp_path)
     daemon.set_paused(False)
