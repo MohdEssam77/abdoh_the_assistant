@@ -47,7 +47,8 @@ ACTION_HELP: dict[str, str] = {
     "off, a brightness (40%), a white (warm white, cool white, 3000k), a colour (red, amber, "
     "sky blue, lavender, hot pink... or #rrggbb), or a WiZ scene: " + _SCENES + "; slow or "
     "fast for the moving ones. Combine them: party fast 80%. One line per lamp gives each its "
-    "own, like a two-tone look; a white-only lamp turns a colour into the nearest white)",
+    "own, like a two-tone look; a white-only lamp turns a colour into the nearest white. When "
+    "the user asks about the lamps, their message says how each one is right now)",
     "window": "ACTION window: <app> to <screen> [maximized, left, right or keep]   (moves an "
     "open app's window to one of the user's screens, by number or name, e.g. WhatsApp to 1 "
     "maximized or Chrome to the laptop left; this to <screen> moves the window in front; "

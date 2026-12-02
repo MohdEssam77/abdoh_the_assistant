@@ -478,6 +478,39 @@ def test_questions_about_lamps_are_left_for_claude(home):
     assert network.told == []
 
 
+class AskedBrain:
+    def __init__(self):
+        self.asked = []
+
+    def stream(self, prompt, image_png=None):
+        self.asked.append(prompt)
+        yield "Okay."
+
+
+def test_claude_is_told_how_the_lamps_are_when_asked_about_them(tmp_path):
+    # From the log: "Are the lamps on?" on the phone, and Claude said it can't see them.
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.config import Config
+    from abdoh.router import NOT_ANSWERING, Router
+
+    network = Network({"aa": "10.0.0.1", "bb": "10.0.0.2"})
+    computer = FakeComputer()
+    computer.lamps = lamps_on(tmp_path, network)
+    computer.lamps.find_new()
+    computer.lamps.rename("aa", "Desk lamp")
+    network.state["aa"] = {"state": True, "temp": 2700, "dimming": 60}
+    network.silent.add("10.0.0.2")
+    brain = AskedBrain()
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(tmp_path / "none.yaml"),
+                    brain=brain, computer=computer)  # fmt: skip
+    "".join(router.handle("are the lamps on?"))
+    assert f"Desk lamp: warm white 60%; Lamp 2: {NOT_ANSWERING}" in brain.asked[-1]
+    "".join(router.handle("is the desk lamp still warm?"))  # by its name
+    assert "Desk lamp: warm white 60%" in brain.asked[-1]
+    "".join(router.handle("what's the weather tomorrow?"))
+    assert "lamps right now" not in brain.asked[-1]  # only when they're talked about
+
+
 def test_without_lamps_lights_are_left_for_claude():
     skills = LocalSkills(FakeComputer())
     assert skills.handle("turn off the lights") is None
