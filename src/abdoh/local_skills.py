@@ -220,6 +220,8 @@ def stop_request(text: str, loose: bool = False) -> str:
         return ""
     if _STOP_LISTENING.fullmatch(words) or (loose and _STOP_LISTENING_IN.search(words)):
         return "stop_listening"
+    if _ends_with_stop_listening(text):
+        return "stop_listening"
     if _told_to_stop(words):
         return "stop"
     if loose:
@@ -260,6 +262,17 @@ def stop_watching(text: str) -> bool:
 def start_request(text: str) -> bool:
     """ "Start listening" (after "stop listening"), in any words."""
     return bool(_START_LISTENING.fullmatch(normalize(text)))
+
+
+def _ends_with_stop_listening(text: str) -> bool:
+    """ "Oh, okay, uh it's good, stop listening.": the last sentence is all "stop listening",
+    and the ones before only close the conversation (a few words, asking nothing)."""
+    if "?" in text:
+        return False
+    parts = [p for p in (normalize(part) for part in re.split(r"[.,!;:]+", text)) if p]
+    if len(parts) < 2 or not _STOP_LISTENING.fullmatch(parts[-1]):
+        return False
+    return all(len(p.split()) <= 4 and not _REQUEST_START.match(p) for p in parts[:-1])
 
 
 def _told_to_stop(words: str) -> bool:
