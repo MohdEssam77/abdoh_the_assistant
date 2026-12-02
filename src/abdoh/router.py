@@ -809,9 +809,11 @@ class Router:
             allowed.append(SAVE_STEPS)
         if self.cfg.memory:
             allowed.extend(MEMORY_ACTIONS)
-            if self.cfg.keep_conversations and not screen:
-                allowed.append(RECALL)  # once: the follow-up can't ask again
-        if self.cfg.claude.allow_logs and not screen:
+            # Also with a picture of the screen (a watch): Claude is told it can, and the
+            # follow-up needs only text. Once: the follow-up can't ask again.
+            if self.cfg.keep_conversations:
+                allowed.append(RECALL)
+        if self.cfg.claude.allow_logs:
             allowed.append(LOGS)  # once, like recall
         if self.cfg.claude.allow_screen:
             allowed.append(WATCH)
@@ -823,8 +825,7 @@ class Router:
                 allowed.append(SEND_FILE)  # ... and files from where Claude may work
         if self.codoh is not None:
             allowed.append(CODOH)
-            if not screen:
-                allowed.append(CODOH_STATE)  # once, like the log
+            allowed.append(CODOH_STATE)  # once, like the log
         if self.cfg.claude.allow_self_edit:
             allowed.extend(SELF_EDIT_ACTIONS)
             allowed.append(SETTING)
