@@ -81,6 +81,21 @@ def test_after_the_wake_word_all_of_it_must_be_a_stop():
 
 
 @pytest.mark.parametrize(
+    "said, kind",
+    [
+        ("Oh, okay, uh it's good, stop listening.", "stop_listening"),  # from the log
+        ("Okay that is all, stop listening.", "stop_listening"),
+        ("Great, thanks, you can stop listening now", "stop_listening"),
+        ("Open notepad, then stop listening.", ""),  # a request first: Claude does both
+        ("Okay, why did it stop listening?", ""),
+        ("I was thinking about what you said earlier today, stop listening.", ""),
+    ],
+)
+def test_after_the_wake_word_a_last_sentence_can_be_the_stop(said, kind):
+    assert stop_request(said) == kind
+
+
+@pytest.mark.parametrize(
     "said", ["start listening", "you can listen again", "wake up", "Abdoh, I need you", "im back"]
 )
 def test_start_listening_in_any_words(said):
