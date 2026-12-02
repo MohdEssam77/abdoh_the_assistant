@@ -125,6 +125,11 @@ def _size(n: int) -> str:
 _CLIPBOARD = re.compile(r"\bclipboard\b|\b(?:what|the text|the thing|that) i (?:just )?copied\b")
 CLIPBOARD_LIMIT = 4000
 CLIPBOARD_NOTE = '\n\nThe user\'s clipboard contains:\n"""\n{text}\n"""'
+# How the lamps are right now, for Claude, when the request talks about them ("are the lamps
+# on?"): Abdoh asks each lamp then (a second or two at most for one that doesn't answer).
+_LAMPS_MENTIONED = re.compile(r"\b(?:lamps?|lights?)\b")
+LAMPS_NOTE = "\n\nThe user's lamps right now (Abdoh just asked them): {lamps}."
+NOT_ANSWERING = "not answering (switched off at the wall, or not on the network)"
 COMMANDS_FILE_ERROR = "Your commands file has an error."
 NOTHING_TO_SAVE = "I didn't just do anything I could save as a command."
 # Heard while Abdoh was talking (you talked over the reply): maybe someone else in the room, or
@@ -496,6 +501,7 @@ class Router:
         # 5. Ask Claude (with the previous exchange, if this may be a follow-up)
         if self.brain is not None:
             prompt = self._with_context(original) + self._clipboard(request)
+            prompt += self._lamps_note(request)
             prompt = self._codoh() + prompt
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
@@ -1137,6 +1143,24 @@ class Router:
         except (ActionError, AttributeError):
             return ""
         return CLIPBOARD_NOTE.format(text=text[:CLIPBOARD_LIMIT]) if text else ""
+
+    def _lamps_note(self, request: str) -> str:
+        """How each lamp is right now, for Claude, when you talk about lamps or name one ("are
+        the lamps on?", "is the desk lamp still red?"). Claude can't ask the lamps itself."""
+        lamps = getattr(self.computer, "lamps", None)
+        if lamps is None:
+            return ""
+        try:
+            known = lamps.all()
+            named = any(lamp.name.lower() in request for lamp in known)
+            if not known or not (named or _LAMPS_MENTIONED.search(request)):
+                return ""
+            states = lamps.states()
+        except Exception:
+            log.debug("Couldn't read the lamps", exc_info=True)
+            return ""
+        said = [f"{s['name']}: {s['how'] if s['answers'] else NOT_ANSWERING}" for s in states]
+        return LAMPS_NOTE.format(lamps="; ".join(said))
 
     def _phone_files_note(self) -> str:
         """Where the files the phone sent with this request are, for Claude."""
