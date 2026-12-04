@@ -23,6 +23,7 @@ from abdoh.audio.stt import (
     CanaryTranscriber,
     ParakeetTranscriber,
     WhisperTranscriber,
+    local_config,
     model_folder,
 )
 from abdoh.download import Download
@@ -220,7 +221,7 @@ def folder_of(cfg, model: SpeechModel) -> Path | None:
     """Where the model is (or would be downloaded) for these settings."""
     if model.bundled:
         return cfg.resolve(PARAKEET_DIR)
-    spec = model.download_for(cfg.languages)
+    spec = model.download_for(local_config(cfg).languages)
     if spec is None:
         return None
     return cfg.resolve(spec.folder)
@@ -231,12 +232,14 @@ def is_ready(cfg, model: SpeechModel) -> bool:
         from abdoh.audio.stt import PARAKEET_FILES, is_complete
 
         return is_complete(cfg.resolve(PARAKEET_DIR), PARAKEET_FILES)
-    spec = model.download_for(cfg.languages)
+    spec = model.download_for(local_config(cfg).languages)
     return spec is not None and download.ready(cfg.resolve(spec.folder), spec)
 
 
 def chosen(cfg) -> SpeechModel | None:
-    """The model chosen in Advanced, if it fits the languages (None: the recommended one)."""
+    """The model chosen in Advanced, if it fits the languages (None: the recommended one).
+    Arabic doesn't count when Munsit hears it."""
+    cfg = local_config(cfg)
     model = find(getattr(cfg, "speech_model", ""))
     return model if model is not None and model.fits(cfg.languages) else None
 
@@ -245,6 +248,7 @@ def recommended_id(cfg) -> str:
     """What Abdoh uses when nothing is chosen (stt.make_transcriber without a choice)."""
     from abdoh.audio.stt import ENGLISH_FALLBACK, choose_engine, parakeet_available
 
+    cfg = local_config(cfg)
     parakeet = parakeet_available(cfg)
     if choose_engine(cfg, parakeet) == "parakeet":
         return "parakeet-v2" if Path(parakeet).name.endswith("v2") else "parakeet-v3"
@@ -291,6 +295,7 @@ def downloaded_folders(cfg) -> list[Path]:
 
 def listing(cfg, transcriber, status: dict | None = None) -> dict:
     """For the Advanced card: the models that fit your languages, and what's going on."""
+    cfg = local_config(cfg)
     using = in_use(transcriber)
     recommended = recommended_id(cfg)
     choice = chosen(cfg)
@@ -382,7 +387,7 @@ class ModelSwitch:
             self._say(state="ready", id=target)
             return
         if model is not None and not is_ready(self.cfg, model):
-            spec = model.download_for(self.cfg.languages)
+            spec = model.download_for(local_config(self.cfg).languages)
             self._say(state="downloading", id=model.id, percent=0)
             if wait and stop.wait(self._wait):
                 return

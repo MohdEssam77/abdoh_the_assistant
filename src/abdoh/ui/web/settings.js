@@ -15,6 +15,7 @@
     hotkey: "hotkey", wake_words: "wake words", wake_word_aliases: "wake word spellings",
     wake_word_model: "wake word model",
     whisper_model: "speech model", languages: "languages", speech_engine: "speech quality", log_file: "log file",
+    arabic_speech: "Arabic speech recognition", munsit_api_key: "Munsit key",
   };
   const QUIET = 100; // a mic this quiet for a few seconds is probably muted (of 32768)
   const HEARD = 1500;
@@ -445,9 +446,13 @@
     const picked = models && models.speech_model && models.chosen_fits
       ? (models.speech || []).find((m) => m.id === models.speech_model) : null;
     const chosen = new Set(settings.languages || ["en"]);
+    /* Arabic can go to Munsit (in the cloud): then the model here only needs the others. */
+    const munsit = chosen.has("ar") && settings.arabic_speech === "munsit" && settings.has_munsit_key;
+    const local = new Set([...chosen].filter((c) => !(munsit && c === "ar")));
+    if (!local.size) local.add("en");
     /* Parakeet (fast, accurate) understands these; anything else is Whisper. */
     const FAST = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"];
-    const fast = [...chosen].every((c) => FAST.includes(c)) && (chosen.size === 1 || [...chosen].every((c) => c === "en" || c === "de"));
+    const fast = [...local].every((c) => FAST.includes(c)) && (local.size === 1 || [...local].every((c) => c === "en" || c === "de"));
     const picks = el("div", { class: "picks" }, LANGUAGES.map(([code, name]) => {
       const button = el("button", { class: chosen.has(code) ? "pick on" : "pick", "aria-pressed": chosen.has(code) ? "true" : "false" }, name);
       button.addEventListener("click", async () => {
@@ -458,11 +463,14 @@
       return button;
     }));
     const lighter = settings.speech_engine === "whisper";
-    const how = !fast ? "With these languages Abdoh uses the Whisper model below. It's slower, and it answers in the language you spoke."
+    const how = munsit ? "Arabic goes to Munsit; the other languages stay with the fastest model on this computer."
+      : !fast ? "With these languages Abdoh uses the Whisper model below. It's slower, and it answers in the language you spoke."
       : lighter ? "The lighter Whisper model: less memory, more mistakes."
         : "English and German work without choosing: Abdoh hears which one you spoke, with the fastest and most accurate model. Add any other language you speak here.";
-    return card("Speech recognition", "How Abdoh turns what you say into text. Everything runs on this computer.",
+    return card("Speech recognition", munsit ? "How Abdoh turns what you say into text. Arabic is sent to Munsit; everything else runs on this computer."
+      : "How Abdoh turns what you say into text. Everything runs on this computer.",
       el("div", { class: "row stack" }, el("div", { class: "label" }, el("b", {}, "Languages you speak to Abdoh"), el("small", {}, how)), picks),
+      ...(chosen.has("ar") ? arabicRows(settings) : []),
       picked ? row("Model", `${picked.name}, chosen in Advanced below.`,
         el("button", { class: "btn small", onclick: openAdvanced }, "Change")) : null,
       fast && !picked ? row("Quality", "Best accuracy uses about 700 MB more memory (less on a graphics card).",
@@ -472,6 +480,47 @@
       picked ? null : !fast || lighter ? row("Whisper model", (MODELS.find(([v]) => v === settings.whisper_model) || ["", "", ""])[2],
         select(MODELS.map(([v, label]) => [v, label]).concat(MODELS.some(([v]) => v === settings.whisper_model) ? [] : [[settings.whisper_model, settings.whisper_model]]),
           settings.whisper_model, (value) => saveSettings({ whisper_model: value }), "Whisper model")) : null);
+  }
+
+  /* Arabic: Whisper here, or Munsit (CNTXT AI's Arabic model) in the cloud, with its key. */
+  const MUNSIT_URL = "https://munsit.cntxt.tech";
+
+  function arabicRows(settings) {
+    const rows = [row("Arabic", settings.arabic_speech === "munsit"
+      ? "Munsit, made for Arabic and its dialects. What you say is sent to CNTXT AI's cloud; English and other languages stay on this computer."
+      : "Whisper, on this computer. Munsit (in the cloud) is usually faster and more accurate for Arabic.",
+      select([["whisper", "Whisper (this computer)"], ["munsit", "Munsit (cloud)"]], settings.arabic_speech || "whisper",
+        (value) => saveSettings({ arabic_speech: value }).then((ok) => ok && render()), "Arabic speech recognition"))];
+    if (settings.arabic_speech !== "munsit") return rows;
+    if (!settings.has_munsit_key) {
+      const input = el("input", { class: "input", type: "password", placeholder: "Munsit API key", autocomplete: "off", style: "width:220px", "aria-label": "Munsit key" });
+      const save = el("button", { class: "btn small", onclick: async (e) => {
+        if (!input.value.trim()) return;
+        if (await setMunsitKey(e.currentTarget, input.value)) toast("Munsit key saved.");
+      } }, "Save key");
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
+      rows.push(row("Munsit key", el("span", {}, "Make one on ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); call("open_link", MUNSIT_URL); } }, "Munsit's portal"),
+        ". Until it's saved, Whisper hears Arabic. Stays on this computer."), el("div", { class: "btn-row" }, input, save)));
+    } else {
+      rows.push(row("Munsit key", "Saved on this computer only.",
+        el("button", { class: "btn small danger", onclick: async (e) => {
+          if (await setMunsitKey(e.currentTarget, "")) toast("Munsit key removed.");
+        } }, "Remove key")));
+    }
+    return rows;
+  }
+
+  async function setMunsitKey(button, key) {
+    button.disabled = true;
+    const result = await call("set_munsit_key", key);
+    button.disabled = false;
+    if (!result) return false;
+    if (!result.ok) { toast(result.error, true); return false; }
+    App.settings = result.settings;
+    App.restart = result.restart || [];
+    for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged();
+    render();
+    return true;
   }
 
   /* ---------- advanced: choosing the models (abdoh/models.py) ---------- */
