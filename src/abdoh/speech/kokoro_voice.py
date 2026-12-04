@@ -102,7 +102,7 @@ def _espeak():
     global _espeak_made
     with _espeak_lock:
         if _espeak_made is None:
-            from piper.phonemize_espeak import EspeakPhonemizer
+            from piper_tts.phonemize_espeak import EspeakPhonemizer
 
             _espeak_made = EspeakPhonemizer()
         return _espeak_made

@@ -107,13 +107,13 @@ def _fetch(url: str, target: Path, progress=None) -> None:
 
 
 def _load_piper(path: Path):
-    from piper import PiperVoice
+    from piper_tts import PiperVoice
 
     return PiperVoice.load(str(path))
 
 
 def _synthesize(voice, text: str, length_scale: float) -> tuple[np.ndarray, int]:
-    from piper import SynthesisConfig
+    from piper_tts import SynthesisConfig
 
     chunks = list(voice.synthesize(text, syn_config=SynthesisConfig(length_scale=length_scale)))
     if not chunks:
@@ -513,7 +513,7 @@ def load_voice(path: Path):
 
 def piper_available() -> bool:
     try:
-        import piper  # noqa: F401
+        import piper_tts  # noqa: F401
     except Exception:
         return False
     return True
