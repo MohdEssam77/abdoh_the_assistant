@@ -1,18 +1,22 @@
-"""The settings Abdoh may change itself when you ask, and the phone's Settings (story 157).
+"""The settings Abdoh changes itself when you ask, and the phone's Settings (story 157).
 
-"Talk a bit faster", "stop playing a sound when you do something, say it", "remember less":
-Claude writes `ACTION setting: <key> | <value>` (or `+20` / `-1` for "a bit more" or "less"),
-from the laptop or the phone; the phone's Settings change the same ones directly. Both go
-through `save_settings` (its checks, config.yaml) and Abdoh uses the change at once.
+"Talk a bit faster", "I speak Arabic too", "use Munsit for Arabic", "change your hotkey":
+Claude writes `ACTION setting: <key> | <value>` (or `+20` / `-1` for "a bit more" or "less",
+`+ar` / `-ar` to add or remove one of a list), from the laptop or the phone. Every setting in
+config.yaml can be changed this way; the everyday ones (KNOBS) are also on the phone's Settings.
+All go through `save_settings` (its checks, config.yaml) and Abdoh uses the change at once, or
+after a restart, which it offers.
 
-Only everyday settings are here. Never: what Abdoh and Claude may do (the permissions, the
-folders, running commands, the power), keys, your own instructions for Claude, the phone switch,
-the speech models. Something Claude read (a web page) can't make Abdoh trust itself more.
+What Abdoh and Claude may do (TRUSTED: the permissions, the folders, running commands, your
+instructions for Claude...) only changes towards more after you say yes to Abdoh's own question,
+so something Claude read (a web page) can't make Abdoh trust itself more. Keys stay in .env and
+aren't settings.
 """
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, fields
 
-from abdoh.config import Config
+from abdoh.config import ClaudeConfig, Config
 
 
 class SettingError(ValueError):
@@ -108,16 +112,92 @@ KNOBS: tuple[Knob, ...] = (
     Knob("check_updates", "Updates", "General", "Look for a new version once a day.", "bool"),
 )  # fmt: skip
 _BY_KEY = {k.key: k for k in KNOBS}
+# Not for changing: bookkeeping.
+_FIXED = {"config_version", "setup_done"}
+# What Abdoh and Claude may do: more of it only after a yes to Abdoh (see needs_yes).
+TRUSTED = {
+    "allow_run", "allow_power", "phone", "phone_control", "phone_port", "log_file",
+    "wake_word_model", "claude.backend", "claude.code_path", "claude.allow_web",
+    "claude.allow_files", "claude.allow_screen", "claude.allow_self_edit", "claude.allow_logs",
+    "claude.actions", "claude.folders", "claude.instructions", "claude.connectors",
+}  # fmt: skip
+# Where the window shows the others: (its page, its card).
+_PLACES = {
+    "languages": ("settings", "Speech recognition"),
+    "arabic_speech": ("settings", "Speech recognition"),
+    "speech_engine": ("settings", "Speech recognition"),
+    "speech_model": ("settings", "Speech recognition"),
+    "whisper_model": ("settings", "Speech recognition"),
+    "use_gpu": ("settings", "Speech recognition"),
+}
 SECTIONS = ("Voice", "Conversation", "Wake word and hotkey", "Memory", "General")
 _ON = {"on", "true", "yes", "1", "enable", "enabled"}
 _OFF = {"off", "false", "no", "0", "disable", "disabled"}
 
 
 def find(key: str) -> Knob:
-    knob = _BY_KEY.get(str(key or "").strip())
+    """The setting called `key` ("tts_rate", "claude.instructions"). Raises SettingError."""
+    key = str(key or "").strip()
+    knob = _BY_KEY.get(key) or _OTHERS.get(key)
     if knob is None:
-        raise SettingError("That isn't a setting I can change (permissions and keys stay yours).")
+        raise SettingError(f"I have no setting called {key or 'that'} (keys stay in Settings).")
     return knob
+
+
+def _other(key: str, default) -> Knob:
+    """A setting that isn't one of the everyday KNOBS, described from its default and the
+    checks save_settings makes."""
+    from abdoh import settings
+
+    label = settings._label(key)
+    page, section = _PLACES.get(key, ("permissions" if key in TRUSTED else "settings", ""))
+    restart = key in settings.RESTART_KEYS
+    if isinstance(default, bool):
+        kind, choices, low, high = "bool", (), 0, 0
+    elif isinstance(default, int | float):
+        low, high = settings._RANGES.get(key, (0, 1_000_000))
+        kind, choices = "number", ()
+    elif isinstance(default, list):
+        options = settings._LIST_CHOICES.get(key, ())
+        kind, choices, low, high = "list", tuple((v, v) for v in options), 0, 0
+    else:
+        options = settings._CHOICES.get(key, ())
+        kind, low, high = ("choice" if options else "text"), 0, 0
+        choices = tuple((v, v or "recommended") for v in options)
+    step = 0 if kind == "number" and isinstance(default, float) else 1
+    return Knob(key, label, section, "", kind, choices, low, high, step, page=page,
+                restart=restart)  # fmt: skip
+
+
+def _all_others() -> dict[str, Knob]:
+    defaults, claude = Config(), ClaudeConfig()
+    from abdoh.settings import _NOT_SETTINGS
+
+    out = {}
+    for f in fields(Config):
+        if f.name not in _NOT_SETTINGS and f.name not in _FIXED and f.name not in _BY_KEY:
+            out[f.name] = _other(f.name, getattr(defaults, f.name))
+    for f in fields(ClaudeConfig):
+        key = f"claude.{f.name}"
+        if key not in _BY_KEY:
+            out[key] = _other(key, getattr(claude, f.name))
+    return out
+
+
+_OTHERS = _all_others()
+
+
+def needs_yes(knob: Knob, value, cfg: Config) -> bool:
+    """Would this let Abdoh or Claude do more? Then Abdoh asks you first (turning something
+    off, or taking something away, doesn't need it)."""
+    if knob.key not in TRUSTED:
+        return False
+    if knob.kind == "bool" and value is False:
+        return False
+    old = current(knob, cfg)
+    if knob.kind == "list" and isinstance(old, list) and set(value) <= set(old):
+        return False
+    return value != old
 
 
 def current(knob: Knob, cfg: Config):
@@ -153,12 +233,50 @@ def value_of(knob: Knob, raw, cfg: Config):
         default = current(knob, Config())
         whole = isinstance(default, int) and not isinstance(default, bool)
         return int(round(number)) if whole else round(number, 2)
+    if knob.kind == "text":
+        text = str(raw).strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+            text = text[1:-1]  # "ctrl+alt+a" in quotes
+        return "" if text.lower() in ("none", "nothing", "empty", "off") else text
+    if knob.kind == "list":
+        return _list_value(knob, raw, cfg)
     wanted = str(raw).strip().lower()
     for value, name in knob.choices:
         if wanted in (value.lower(), name.lower()):
             return value
     names = ", ".join(name for _, name in knob.choices)
     raise SettingError(f"{knob.label} can be: {names}.")
+
+
+def _list_value(knob: Knob, raw, cfg: Config) -> list[str]:
+    """["en", "ar"], or "en, ar", or "+ar" / "-de" to add to or take from what's there."""
+    if isinstance(raw, list):
+        items = [str(v) for v in raw]
+    else:
+        text = str(raw).strip()
+        if text.startswith("["):
+            try:
+                items = [str(v) for v in json.loads(text)]
+            except (ValueError, TypeError):
+                raise SettingError(f'{knob.label}: write a list like ["a", "b"].') from None
+        elif text[:1] in "+-":
+            items = list(current(knob, cfg))
+            for part in text.replace(",", " ").split():
+                sign, item = part[:1], part[1:].strip()
+                if sign == "+" and item and item not in items:
+                    items.append(item)
+                elif sign == "-" and item in items:
+                    items.remove(item)
+        else:
+            items = [v.strip() for v in text.split(",")]
+    items = [v.strip() for v in items if v.strip()]
+    if knob.key == "languages":
+        items = [v.lower() for v in items]
+    allowed = {value for value, _ in knob.choices}
+    bad = [v for v in items if allowed and v not in allowed]
+    if bad:
+        raise SettingError(f"{knob.label} can have: {', '.join(sorted(allowed))}.")
+    return list(dict.fromkeys(items))
 
 
 def parse(arg: str, cfg: Config) -> tuple[Knob, object]:
@@ -180,6 +298,10 @@ def shown(knob: Knob, value) -> str:
     """ "Speed: 200 words a minute", "Stop when I start talking: on"."""
     if knob.kind == "bool":
         text = "on" if value else "off"
+    elif knob.kind == "list":
+        text = ", ".join(value) if value else "none"
+    elif knob.kind == "text":
+        text = value if value else "none"
     elif knob.kind == "choice":
         text = dict(knob.choices).get(value, str(value))
     else:
@@ -190,7 +312,7 @@ def shown(knob: Knob, value) -> str:
 def describe_arg(arg: str) -> str:
     """A step's words for `ACTION setting: <key> | <value>` (without the settings at hand)."""
     key, _, raw = str(arg or "").partition("|")
-    knob = _BY_KEY.get(key.strip())
+    knob = _BY_KEY.get(key.strip()) or _OTHERS.get(key.strip())
     return f"Setting: {knob.label} → {raw.strip()}" if knob else f"Setting: {arg}"
 
 
@@ -211,8 +333,10 @@ def view(cfg: Config) -> list[dict]:
     return out
 
 
-def for_claude() -> str:
-    """The lines that tell Claude what it may change."""
+def for_claude(cfg: Config | None = None) -> str:
+    """The lines that tell Claude what it may change: the everyday ones explained, then every
+    other one with what it is now."""
+    cfg = cfg or Config()
     lines = []
     for k in KNOBS:
         if k.kind == "bool":
@@ -224,6 +348,23 @@ def for_claude() -> str:
             what = " | ".join(value for value, _ in k.choices[:12])
         about = f" ({k.help.rstrip('.')})" if k.help else ""
         lines.append(f"{k.key}: {k.label}{about}: {what}")
+    lines.append("Every other setting, with what it is now (* : you ask the user first):")
+    for k in _OTHERS.values():
+        now = current(k, cfg)
+        if k.kind == "number":
+            what = f"{_num(k.low)} to {_num(k.high)}"
+        elif k.kind == "choice":
+            what = " | ".join(value or '""' for value, _ in k.choices[:12])
+        elif k.kind == "list":
+            what = "list" + (f" of {' | '.join(v for v, _ in k.choices)}" if k.choices else "")
+        else:
+            what = k.kind if k.kind == "bool" else "text"
+        mark = "*" if k.key in TRUSTED else ""
+        after = ", after a restart" if k.restart else ""
+        shown_now = json.dumps(now, ensure_ascii=False) if not isinstance(now, bool) else now
+        if k.key == "claude.instructions" and len(str(now)) > 80:
+            shown_now = json.dumps(str(now)[:80] + "...", ensure_ascii=False)
+        lines.append(f"{k.key}{mark}: {what}{after}; now {shown_now}")
     return "\n".join(lines)
 
 

@@ -219,6 +219,10 @@ class WebWindow:
         elif kind == "quit":
             self._quitting.set()
             self.window.destroy()
+        elif kind == "restart":  # Abdoh restarts itself, when you said yes (a setting)
+            self.restart_requested = True
+            self._quitting.set()
+            self.window.destroy()
         else:
             self.state.feed(kind, value)
 

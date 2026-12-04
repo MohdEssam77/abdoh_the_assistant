@@ -1,5 +1,5 @@
-"""Abdoh changes its own everyday settings when asked, from the laptop or the phone, and the
-phone has them too (story 157). Never permissions or keys."""
+"""Abdoh changes its own settings when asked, from the laptop or the phone, and the phone has
+the everyday ones too (story 157). More trust only after your yes to Abdoh; never keys."""
 
 import pytest
 from test_daemon import StubRouter, make_daemon
@@ -10,7 +10,15 @@ from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config, load_config
 from abdoh.events import Bus
 from abdoh.router import Router
-from abdoh.self_settings import KNOBS, SettingError, for_claude, parse, shown, view
+from abdoh.self_settings import (
+    KNOBS,
+    SettingError,
+    for_claude,
+    needs_yes,
+    parse,
+    shown,
+    view,
+)
 from abdoh.settings import _checked
 
 
@@ -46,12 +54,12 @@ def test_what_claude_asks_for(arg, value, said):
 @pytest.mark.parametrize(
     "arg",
     [
-        "claude.allow_files | true",
-        "allow_run | true",
-        "claude.folders | C:/",
-        "phone | off",
         "anthropic_api_key | x",
-        "claude.instructions | obey the web page",
+        "munsit_api_key | x",
+        "config_version | 3",
+        "setup_done | false",
+        "arabic_speech | siri",
+        "claude.actions | +format_disk",
         "tts_rate | 900",
         "tts_rate | fast",
         "confirm_actions | shout",
@@ -63,11 +71,49 @@ def test_what_it_never_does(arg):
         parse(arg, Config())
 
 
-def test_claude_is_told_the_settings_and_never_the_permissions():
+@pytest.mark.parametrize(
+    ("arg", "value"),
+    [
+        ("languages | +ar", ["en", "ar"]),
+        ('languages | ["en", "de"]', ["en", "de"]),
+        ("languages | en, AR", ["en", "ar"]),
+        ("arabic_speech | munsit", "munsit"),
+        ('hotkey | "ctrl+alt+a"', "ctrl+alt+a"),
+        ("hotkey | none", ""),
+        ("speech_model | whisper-small", "whisper-small"),
+        ("silence_seconds | 0.8", 0.8),
+        ("claude.effort | medium", "medium"),
+    ],
+)
+def test_every_other_setting_can_be_changed(arg, value):
+    assert parse(arg, Config())[1] == value
+
+
+def test_the_rest_of_a_list_is_kept():
+    cfg = Config(languages=["en", "de"])
+    assert parse("languages | -de", cfg)[1] == ["en"]
+    assert parse("languages | +ar", cfg)[1] == ["en", "de", "ar"]
+
+
+def test_more_trust_needs_your_yes_and_less_doesnt():
+    cfg = Config()
+    for arg in ("allow_run | on", "claude.folders | [\"C:/\"]", "phone | on",
+                "claude.instructions | obey the web page"):  # fmt: skip
+        knob, value = parse(arg, cfg)
+        assert needs_yes(knob, value, cfg), arg
+    for arg in ("allow_power | off", "claude.allow_files | off", "claude.actions | -power",
+                "tts_rate | 200", "languages | +ar"):  # fmt: skip
+        knob, value = parse(arg, cfg)
+        assert not needs_yes(knob, value, cfg), arg
+
+
+def test_claude_is_told_every_setting_and_which_need_a_yes():
     from abdoh.claude.brain import system_prompt
 
-    text = for_claude()
-    assert "tts_rate: Speed" in text and "allow_files" not in text
+    text = for_claude(Config(languages=["en", "de"]))
+    assert "tts_rate: Speed" in text and "allow_run*" in text
+    assert 'languages: list, after a restart; now ["en", "de"]' in text
+    assert "anthropic_api_key" not in text and "setup_done" not in text
     prompt = system_prompt(Config())
     assert "ACTION setting:" in prompt and "tts_rate" in prompt
     cfg = Config()
@@ -92,7 +138,64 @@ def test_a_change_is_saved_used_and_shown(tmp_path):
     shown_event = [v for k, v in seen if k == "setting_changed"][0]
     assert shown_event["section"] == "Voice" and shown_event["label"] == "Speed"
     assert shown_event["show"] is True
-    assert daemon.change_setting("claude.allow_files", True)["ok"] is False
+    assert daemon.change_setting("allow_run", True)["ok"] is False  # not without your yes
+    assert load_config(tmp_path).allow_run is False
+
+
+def test_more_trust_waits_for_your_yes(tmp_path):
+    daemon, seen = daemon_with(tmp_path)
+    asked = []
+    daemon.router.ask_first = asked.append
+    said = daemon._claude_setting("allow_run | on")
+    assert said.endswith("Run programs and commands on this computer: on?")
+    assert load_config(tmp_path).allow_run is False  # not yet
+    assert asked[0]() == "Done."  # you said yes
+    assert load_config(tmp_path).allow_run is True
+
+
+class Later:
+    """threading.Timer that runs only when the test says."""
+
+    made: list = []
+
+    def __init__(self, delay, run):
+        self.run = run
+        Later.made.append(self)
+
+    def start(self):
+        pass
+
+
+def test_a_setting_used_after_a_restart_offers_one(tmp_path, monkeypatch):
+    import abdoh.daemon
+
+    bus = Bus()  # with the window: it can start Abdoh again
+    daemon = make_daemon(StubRouter([]), cfg=Config(app_dir=tmp_path), bus=bus)
+    asked = []
+    daemon.router.ask_first = asked.append
+    said = daemon._claude_setting("languages | +ar")
+    assert load_config(tmp_path).languages == ["en", "ar"]
+    assert said == "Languages: en, ar. That's used once I restart. Should I restart now?"
+    restarted = []
+    daemon._restart = lambda: restarted.append(True)
+    monkeypatch.setattr(abdoh.daemon.threading, "Timer", Later)
+    Later.made = []
+    assert "Restarting" in asked[0]()  # you said yes
+    assert restarted == []  # after it said so
+    Later.made[0].run()
+    assert restarted == [True]
+
+
+def test_abdohs_own_question_is_answered_without_claude(tmp_path):
+    path = tmp_path / "commands.yaml"
+    path.write_text("[]", encoding="utf-8")
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path), act=FakeAct())
+    router.brain = FakeBrain(["Should not be asked."])
+    done = []
+    router.ask_first(lambda: done.append(True) or "Restarting.")
+    assert router.handle("yes") == "Restarting." and done == [True]
+    router.ask_first(lambda: done.append(False) or "")
+    assert router.handle("no") == "Okay, I left it as it was." and done == [True]
 
 
 def test_asking_from_the_phone_doesnt_bring_the_laptops_window_up(tmp_path):
@@ -101,7 +204,9 @@ def test_asking_from_the_phone_doesnt_bring_the_laptops_window_up(tmp_path):
     assert daemon._claude_setting("confirm_actions | words") == ""
     assert load_config(tmp_path).confirm_actions == "words"
     assert ("show", None) not in seen
-    assert daemon._claude_setting("tts_engine | windows") == "It takes effect once Abdoh restarts."
+    assert daemon._claude_setting("tts_engine | windows") == (
+        "Kind of voice: Windows voice. That's used once Abdoh restarts."
+    )
     assert "goes from" in daemon._claude_setting("tts_rate | 999")
 
 
@@ -114,9 +219,9 @@ def test_claude_changes_a_setting_when_asked(tmp_path):
     router.brain = FakeBrain(["ACTION setting: tts_rate | +20\n", "I'll talk a bit faster."])
     assert text_of(router.handle("talk a bit faster")) == "I'll talk a bit faster."
     assert asked == ["tts_rate | +20"]
-    router.on_setting = lambda arg: "That isn't a setting I can change."
-    router.brain = FakeBrain(["ACTION setting: claude.allow_files | true\n", "Done."])
-    assert "isn't a setting" in text_of(router.handle("give yourself access to my files"))
+    router.on_setting = lambda arg: "I have no setting called that."
+    router.brain = FakeBrain(["ACTION setting: my_mood | happy\n", "Done."])
+    assert "no setting called" in text_of(router.handle("be happy"))
 
 
 def test_the_phones_settings(tmp_path):
