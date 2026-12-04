@@ -5,9 +5,9 @@ key as MUNSIT_API_KEY in .env). What you say goes to Munsit while the model on t
 hears it too; when Munsit wrote Arabic, that's what you said, otherwise the local model's text
 is used (English, German...). If Munsit doesn't answer in time, the local text is used.
 
-The API (munsit.cntxt.tech/munsit/api-docs): POST an .mp3 as multipart `file`, with
-`model=munsit-en-ar`, and the key as a Bearer token. Its docs don't show the answer, so `text_of`
-looks for the text in the likely places.
+The API (docs.munsit.com; keys at app.munsit.com/en/api-keys): POST an .mp3 as multipart
+`file`, with `model=munsit-en-ar`, and the key as a Bearer token. Its answer is
+{"data": {"transcription": ...}}; `text_of` also reads other likely shapes.
 """
 
 import logging

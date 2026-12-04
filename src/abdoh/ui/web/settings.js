@@ -519,7 +519,7 @@
   }
 
   /* Arabic: Whisper here, or Munsit (CNTXT AI's Arabic model) in the cloud, with its key. */
-  const MUNSIT_URL = "https://munsit.cntxt.tech";
+  const MUNSIT_URL = "https://app.munsit.com/en/api-keys";
 
   function arabicRows(settings) {
     const rows = [row("Arabic", settings.arabic_speech === "munsit"
@@ -535,8 +535,9 @@
         if (await setMunsitKey(e.currentTarget, input.value)) toast("Munsit key saved.");
       } }, "Save key");
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
-      rows.push(row("Munsit key", el("span", {}, "Make one on ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); call("open_link", MUNSIT_URL); } }, "Munsit's portal"),
-        ". Until it's saved, Whisper hears Arabic. Stays on this computer."), el("div", { class: "btn-row" }, input, save)));
+      rows.push(row("Munsit key", el("span", {}, "Make one on ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); call("open_link", MUNSIT_URL); } }, "Munsit"),
+        ". Until it's saved, Whisper hears Arabic. Stays on this computer. ", window.KeyHelp ? window.KeyHelp.howTo("munsit") : null),
+        el("div", { class: "btn-row" }, input, save)));
     } else {
       rows.push(row("Munsit key", "Saved on this computer only.",
         el("button", { class: "btn small danger", onclick: async (e) => {
