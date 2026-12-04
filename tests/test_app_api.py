@@ -654,18 +654,16 @@ def test_arabic_can_go_to_munsit(api):
 def test_test_voice_waits_for_the_sample_and_plays_one_at_a_time(app_dir, bus):
     import threading
 
-    from abdoh.ui.api import ARABIC_SAMPLE
-
     api = AppApi(bus, UiState(), load_config(app_dir))
     said, release = [], threading.Event()
 
     class Daemon:
         lock = threading.Lock()
 
-        def speak_sample(self, text=None):
+        def speak_sample(self, text=None, language=""):
             if not self.lock.acquire(blocking=False):
                 return False
-            said.append(text)
+            said.append(language)
             release.wait(2)
             self.lock.release()
             return True
@@ -678,4 +676,6 @@ def test_test_voice_waits_for_the_sample_and_plays_one_at_a_time(app_dir, bus):
     assert api.test_voice() is False  # the first is still playing
     release.set()
     first.join(2)
-    assert said == [ARABIC_SAMPLE]
+    assert said == ["ar"]
+    assert api.test_voice("de") and said == ["ar", "de"]
+    assert api.test_voice("xx") and said[-1] == ""  # no such sample: English

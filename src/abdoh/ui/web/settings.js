@@ -110,7 +110,9 @@
       const accent = { en_US: "American", en_GB: "British", de_DE: "German" }[code] || code;
       return `${who.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())} (${accent})`;
     };
-    const voicePick = (key, names, label) => select(names.map((n) => [n, pretty(n)]), settings[key], (value) => saveSettings({ [key]: value }), label);
+    const voicePick = (key, names, label, language) => el("div", { class: "btn-row" },
+      select(names.map((n) => [n, pretty(n)]), settings[key], (value) => saveSettings({ [key]: value }), label),
+      testButton("Test", language));
     const voiceBox = card("Voice", null,
       row("Voice replies", "Speak answers out loud. Turn off to only see them here.",
         toggle($("#voice-toggle").checked, (on) => call("set_voice", on), "Voice replies")),
@@ -120,8 +122,8 @@
         select([["piper", "Natural (recommended)"], ["windows", "Windows voice"]], natural ? "piper" : "windows",
           (value) => saveSettings({ tts_engine: value }).then(() => render()), "Kind of voice")),
       natural ? row("English voice", isKokoro(settings.piper_voice_en) ? "A Kokoro voice: more natural. The first time, about 330 MB download while the backup voice speaks." : null,
-        voicePick("piper_voice_en", ENGLISH_VOICES, "English voice")) : null,
-      natural ? row("German voice", null, voicePick("piper_voice_de", GERMAN_VOICES, "German voice")) : null,
+        voicePick("piper_voice_en", ENGLISH_VOICES, "English voice", "en")) : null,
+      natural ? row("German voice", null, voicePick("piper_voice_de", GERMAN_VOICES, "German voice", "de")) : null,
       natural && (settings.languages || []).includes("ar") ? arabicVoiceRow(settings, munsit) : null,
       natural ? downloadRow() : null,
       row(natural ? "Backup voice" : "Voice", natural
@@ -129,8 +131,7 @@
         : list.length ? "For English. Replies in other languages use a voice for that language, if Windows has one (add voices in Windows Settings → Time & language → Speech)." : "No voices found.",
         select(voiceOptions, settings.tts_voice || "", (value) => saveSettings({ tts_voice: value }), "Voice")),
       row("Speed", speedText, speed),
-      row("Hear it", "Play a short sample with this voice and speed.",
-        testButton("Test voice")));
+      natural ? null : row("Hear it", "Play a short sample with this voice and speed.", testButton("Test voice")));
     voiceBox.id = "voice-card";
     return voiceBox;
   }

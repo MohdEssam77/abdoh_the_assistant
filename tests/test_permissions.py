@@ -374,3 +374,20 @@ def test_claude_moves_windows_but_never_closes_one():
     with pytest.raises(ActionError):
         claude_action("window", "close", computer)
     assert computer.calls == [("move", "whatsapp", "1", "maximized"), ("window", "minimize")]
+
+
+def test_each_voice_sample_is_said_in_its_own_language(app_dir):
+    from abdoh.daemon import SAMPLES
+
+    heard = []
+
+    class Speaker(TunableSpeaker):
+        def say(self, text):
+            heard.append((text, self.language))
+
+    daemon = make_daemon(offline_config(app_dir), speaker=Speaker())
+    daemon.speaker.language = "de"  # you last spoke German
+    assert daemon.speak_sample(language="en")
+    assert daemon.speak_sample(language="ar")
+    assert heard == [(SAMPLES["en"], "en"), (SAMPLES["ar"], "ar")]
+    assert daemon.speaker.language == "de"  # as it was
