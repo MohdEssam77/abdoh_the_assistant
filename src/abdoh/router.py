@@ -330,6 +330,9 @@ class Router:
         self._builtin_commands: list[Command] = []
         self.is_paused: Callable[[], bool] = lambda: False  # "pause listening" is on (daemon)
         self._pause_asked: float | None = None  # when Abdoh asked "Pause listening?"
+        # A question Abdoh itself asked (a setting that lets it do more, a restart): when, and
+        # what a yes does (ask_first).
+        self._yes_asked: tuple[float, Callable[[], str]] | None = None
         self._unclear_at: float | None = None  # when Abdoh last heard you but got no words
         self.watch = None  # abdoh.watch.Watch, made when Claude first watches the screen
         # A watch began (True) or ended (False): the daemon looks and listens, the window shows
@@ -413,6 +416,9 @@ class Router:
         told = self._told_to_stop(text, request, loose=bool(aside))
         if told is not None:
             return told
+        answered = self._answer_to_asked(request)
+        if answered is not None:
+            return answered
         original = remove_wake_words(text, self.wake_words) or request
         self._done.clear()
         offered = self._answering = self._open_offer()
@@ -435,6 +441,24 @@ class Router:
             reply = f"{prefix} {reply}".strip()
             return Question(reply) if asks else reply
         return _prepend(prefix, reply) if prefix else reply
+
+    def ask_first(self, on_yes: Callable[[], str]) -> None:
+        """Abdoh's reply asks a yes-or-no question; your yes (said, not written by Claude)
+        runs `on_yes`, whose words are the reply."""
+        self._yes_asked = (time.monotonic(), on_yes)
+
+    def _answer_to_asked(self, request: str) -> str | None:
+        """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped)."""
+        from abdoh.system_skills import is_no, is_yes
+
+        asked, self._yes_asked = self._yes_asked, None
+        if asked is None or time.monotonic() - asked[0] > CONFIRM_SECONDS:
+            return None
+        if is_yes(request):
+            return asked[1]()
+        if is_no(request):
+            return "Okay, I left it as it was."
+        return None
 
     def _told_to_stop(self, text: str, request: str, loose: bool) -> str | None:
         """ "Stop listening", "shut up", "pause listening" (asked first), "start listening", in

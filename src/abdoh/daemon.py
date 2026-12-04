@@ -456,31 +456,65 @@ class Daemon:
         return view(load_config(self.cfg.app_dir))
 
     def _claude_setting(self, arg: str) -> str:
-        """Claude: ACTION setting (story 157): "" when it's changed, else what to say."""
-        from abdoh.self_settings import SettingError, parse
+        """Claude: ACTION setting (story 157): "" when it's changed, else what to say. One that
+        lets Abdoh or Claude do more waits for your yes; one that's used after a restart offers
+        it."""
+        from abdoh.config import load_config
+        from abdoh.self_settings import SettingError, needs_yes, parse, shown
 
         try:
-            knob, value = parse(arg, self.cfg)
+            knob, value = parse(arg, load_config(self.cfg.app_dir))
         except SettingError as e:
             return str(e)
-        result = self.change_setting(knob.key, value, show=not self._phone_turn)
+        if needs_yes(knob, value, load_config(self.cfg.app_dir)):
+            log.info("Asking before a change that lets Abdoh do more: %s", knob.key)
+            phone = self._phone_turn
+
+            def change() -> str:
+                return self._setting_said(knob.key, value, show=not phone, yes=True) or "Done."
+
+            self.router.ask_first(change)
+            return f"That changes what I'm allowed to do, so I ask first: {shown(knob, value)}?"
+        return self._setting_said(knob.key, value, show=not self._phone_turn)
+
+    def _setting_said(self, key: str, value, show: bool, yes: bool = False) -> str:
+        """Change it; "" when that's all, else what to say (why not, or the restart offer)."""
+        result = self.change_setting(key, value, show=show, yes=yes)
         if not result["ok"]:
             return result["error"]
         self._setting_text = result["text"]  # the phone's step says what it is now
-        return "It takes effect once Abdoh restarts." if result["restart"] else ""
+        if not result["restart"]:
+            return ""
+        if not getattr(self.bus, "ui_attached", False):  # --headless: nothing to start it again
+            return f"{result['text']}. That's used once Abdoh restarts."
+        self.router.ask_first(self._restart_now)
+        return f"{result['text']}. That's used once I restart. Should I restart now?"
 
-    def change_setting(self, key: str, value, show: bool = False) -> dict:
-        """Change one of the settings Abdoh may change itself (abdoh/self_settings.py), use it
-        at once, and show it: on the laptop's Settings page (`show`: the window comes up there,
-        on that setting), or just refreshed. {"ok", "text", "restart"} or {"ok": False,
-        "error"}."""
+    def _restart_now(self) -> str:
+        """A yes to "Should I restart now?": Abdoh starts again in a moment."""
+        log.info("Restarting, as asked")
+        threading.Timer(2.0, self._restart).start()  # after it said so
+        return "Restarting. I'll be back in a few seconds."
+
+    def _restart(self) -> None:
+        self.stop()
+        self.bus.emit("restart")
+
+    def change_setting(self, key: str, value, show: bool = False, yes: bool = False) -> dict:
+        """Change one of Abdoh's settings (abdoh/self_settings.py), use it at once, and show it:
+        on the laptop's Settings page (`show`: the window comes up there, on that setting), or
+        just refreshed. One that lets Abdoh do more needs `yes` (you said yes to Abdoh's
+        question). {"ok", "text", "restart"} or {"ok": False, "error"}."""
         from abdoh.config import load_config
-        from abdoh.self_settings import SettingError, changes, find, shown, value_of
+        from abdoh.self_settings import SettingError, changes, find, needs_yes, shown, value_of
         from abdoh.settings import SettingsError, save_settings
 
         try:
             knob = find(key)
-            value = value_of(knob, value, load_config(self.cfg.app_dir))
+            saved = load_config(self.cfg.app_dir)
+            value = value_of(knob, value, saved)
+            if not yes and needs_yes(knob, value, saved):
+                raise SettingError("That one needs your yes to Abdoh, or Abdoh's window.")
             new = save_settings(self.cfg.app_dir, changes(knob, value))
         except (SettingError, SettingsError) as e:
             return {"ok": False, "error": str(e)}
