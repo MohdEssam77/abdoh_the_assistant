@@ -54,6 +54,12 @@ def how_quiet(loudest: int) -> str:
 
 MIC_TOO_QUIET = "I didn't hear anything. Your microphone may be muted or turned down."
 SAMPLE = "Hi, I'm Abdoh. This is how I sound."
+# Settings' Test button next to each language's voice says that language's sample.
+SAMPLES = {
+    "en": SAMPLE,
+    "de": "Hallo, ich bin Abdoh. So klinge ich.",
+    "ar": "مرحبا، أنا عبده. هكذا يبدو صوتي.",
+}
 # When Claude hasn't said anything after this long, Abdoh says it's still on it.
 FILLER_SECONDS = 3.5
 FILLERS = ("One moment.", "Let me think.", "Working on it.", "Just a second.")
@@ -834,17 +840,24 @@ class Daemon:
     def _speak_sample(self, text: str) -> None:
         self.speak_sample(text)
 
-    def speak_sample(self, text: str | None = None) -> bool:
-        """The voice sample (Settings' Test buttons), once it's said. One at a time: False,
-        and nothing said, if one is still playing."""
+    def speak_sample(self, text: str | None = None, language: str = "") -> bool:
+        """The voice sample (Settings' Test buttons), once it's said: `language`'s own sample
+        in its voice ("" for English, or for `text`). One at a time: False, and nothing said,
+        if one is still playing."""
         lock = self._sample_lock
         if not lock.acquire(blocking=False):
             return False
+        speaker = self.speaker
+        before = getattr(speaker, "language", "")
         try:
-            self.speaker.say(text or SAMPLE)
+            if language:
+                speaker.language = language  # its voice, not the one you last spoke in
+            speaker.say(text or SAMPLES.get(language, SAMPLE))
         except Exception:
             log.exception("Could not speak the voice sample")
         finally:
+            if language:
+                speaker.language = before
             lock.release()
         return True
 

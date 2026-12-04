@@ -172,9 +172,6 @@ PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
 
 
-ARABIC_SAMPLE = "مرحبا، أنا عبده. هكذا يبدو صوتي."
-
-
 class AppApi:
     def __init__(
         self,
@@ -720,14 +717,17 @@ class AppApi:
         return {"voices": self._list_voices(), "current": self._config().tts_voice}
 
     def test_voice(self, language="") -> bool:
-        """Say a short sample, in English, or in Arabic ("ar": the Arabic voice). Returns once
-        it has been said (the page's Test buttons wait); False if one was already playing."""
-        text = ARABIC_SAMPLE if language == "ar" else None
+        """Say a short sample in a language's voice ("en", "de", "ar"; "" for English). Returns
+        once it has been said (the page's Test buttons wait); False if one was already
+        playing."""
+        from abdoh.daemon import SAMPLES
+
+        language = str(language or "")
         daemon = self._daemon
         if daemon is None:
-            self._bus.request("say_sample", text)
+            self._bus.request("say_sample", SAMPLES.get(language))
             return True
-        return daemon.speak_sample(text)
+        return daemon.speak_sample(language=language if language in SAMPLES else "")
 
     def munsit_voices(self) -> dict:
         """Munsit's Arabic voices, for Settings → Voice (asked once, then kept)."""
