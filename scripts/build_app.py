@@ -30,7 +30,7 @@ COLLECT = [
     "livekit",  # the echo canceller: livekit/rtc/resources/livekit_ffi.dll
     "piper",  # the natural voice: espeakbridge.pyd and espeak-ng-data
 ]
-HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream"]
+HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc"]  # lameenc: MP3 for Munsit
 
 
 def main() -> int:
