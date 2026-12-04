@@ -1,4 +1,4 @@
-"""Arabic speech recognition in the cloud: CNTXT AI's Munsit (munsit-1).
+"""Arabic speech recognition in the cloud: CNTXT AI's Munsit (munsit-en-ar).
 
 Chosen in Settings → Speech recognition when you speak Arabic (`arabic_speech: munsit`, the
 key as MUNSIT_API_KEY in .env). What you say goes to Munsit while the model on this computer
@@ -6,7 +6,7 @@ hears it too; when Munsit wrote Arabic, that's what you said, otherwise the loca
 is used (English, German...). If Munsit doesn't answer in time, the local text is used.
 
 The API (munsit.cntxt.tech/munsit/api-docs): POST an .mp3 as multipart `file`, with
-`model=munsit-1`, and the key as a Bearer token. Its docs don't show the answer, so `text_of`
+`model=munsit-en-ar`, and the key as a Bearer token. Its docs don't show the answer, so `text_of`
 looks for the text in the likely places.
 """
 
@@ -21,7 +21,9 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 URL = "https://api.cntxt.tools/audio/transcribe"
-MODEL = "munsit-1"
+# The docs say munsit-1, but the service takes "munsit" or "munsit-en-ar" (2026-12-04): the
+# second also hears the English in an Arabic sentence ("افتح Spotify").
+MODEL = "munsit-en-ar"
 SAMPLE_RATE = 16000
 TIMEOUT_SECONDS = 10.0  # longer than this, and the local model's text is used
 MIN_SECONDS = 0.3  # shorter audio (a warm-up, a click) isn't sent
@@ -47,20 +49,23 @@ def to_mp3(audio: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
 
 
 def text_of(payload) -> str:
-    """The text in Munsit's answer: {"text": ...}, {"transcription": ...}, {"data": {...}}."""
+    """The text in Munsit's answer, which is {"statusCode": 200, "data": {"transcription":
+    "...", ...}} (seen 2026-12-04; "" when it heard no words). Other likely shapes are read
+    too, in case it changes."""
     if isinstance(payload, str):
         return payload.strip()
     if isinstance(payload, dict):
-        for key in ("text", "transcription", "transcript", "result"):
+        for key in ("transcription", "text", "transcript", "result"):
             value = payload.get(key)
             if isinstance(value, str):
                 return value.strip()
         for key in ("data", "result"):
             inner = payload.get(key)
             if isinstance(inner, dict | str):
-                found = text_of(inner)
-                if found:
-                    return found
+                try:
+                    return text_of(inner)
+                except MunsitError:
+                    pass
     raise MunsitError(f"No text in Munsit's answer: {str(payload)[:200]!r}")
 
 

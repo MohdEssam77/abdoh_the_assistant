@@ -199,7 +199,8 @@ def _transcribe(transcriber, audio: bytes) -> str:
         "Timing: you spoke for %.1fs, understood in %.2fs", len(audio) / BYTES_PER_SECOND, spent
     )
     seconds = len(audio) / BYTES_PER_SECOND
-    if spent > SLOW_TRANSCRIPTION_SECONDS + SLOW_PER_SECOND * seconds:
+    cloud = getattr(transcriber, "arabic", None) is not None  # Munsit: the network takes time
+    if spent > SLOW_TRANSCRIPTION_SECONDS + SLOW_PER_SECOND * seconds and not cloud:
         log.warning(
             "Slow transcription (%.2fs for %.1fs of speech): the speech model may have been "
             "out of memory",

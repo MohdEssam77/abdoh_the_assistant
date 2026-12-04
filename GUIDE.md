@@ -72,9 +72,11 @@ With Arabic among your languages, Settings → Speech recognition has an **Arabi
   used. If Munsit doesn't answer within 10 seconds, or the key is wrong, Parakeet's text is used
   and the log says why. Without a key, Whisper hears Arabic.
 
-Munsit's documentation doesn't show its answer, so Abdoh looks for the text in the usual places
-(`text`, `transcription`, `data.text`...). If Arabic never comes through, the log at debug level
-shows "Munsit's answer: ..." with what it sent back.
+Abdoh uses Munsit's `munsit-en-ar` model, which also hears the English in an Arabic sentence
+("افتح Spotify"). (Munsit's docs say `munsit-1`, but the service only takes `munsit` or
+`munsit-en-ar`.) A request takes about 1.5 s and costs 100 credits a minute of speech, so a
+short request is about 2 credits. If Arabic never comes through, the log at debug level shows
+"Munsit's answer: ..." with what it sent back.
 
 ### The wake word
 
