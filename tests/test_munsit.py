@@ -58,7 +58,7 @@ def test_it_sends_an_mp3_with_the_key_and_the_model():
     assert call["url"] == "https://api.cntxt.tools/audio/transcribe"
     assert call["headers"] == {"Authorization": "Bearer key-1"}
     assert call["files"]["file"] == ("request.mp3", b"mp3", "audio/mpeg")
-    assert call["data"] == {"model": "munsit-1"}
+    assert call["data"] == {"model": "munsit-en-ar"}
 
 
 @pytest.mark.parametrize(
@@ -74,6 +74,17 @@ def test_it_sends_an_mp3_with_the_key_and_the_model():
 )
 def test_the_text_is_found_where_it_is(payload):
     assert text_of(payload) == "مرحبا"
+
+
+def test_munsits_real_answer_is_read():
+    answer = {
+        "statusCode": 200,
+        "data": {"transcriptionId": "a2d3", "transcription": " كيف حالك ", "summary": ""},
+        "message": "Success",
+    }
+    assert text_of(answer) == "كيف حالك"
+    answer["data"]["transcription"] = ""  # it heard no words: not an error
+    assert text_of(answer) == ""
 
 
 def test_an_answer_without_text_is_an_error():
