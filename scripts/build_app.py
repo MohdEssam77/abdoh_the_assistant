@@ -28,7 +28,10 @@ COLLECT = [
     "webview",
     "onnx_asr",
     "livekit",  # the echo canceller: livekit/rtc/resources/livekit_ffi.dll
-    "piper",  # the natural voice: espeakbridge.pyd and espeak-ng-data
+    # The natural voice: espeakbridge.pyd, espeak-ng-data and the Arabic tashkeel model. Piper
+    # 1.9 moved them from piper to piper_tts (0.16.0 and 0.16.1 shipped without them: espeak
+    # ended the app the first time it spoke).
+    "piper_tts",
 ]
 # lameenc: MP3 for Munsit (imported only when Arabic goes there)
 HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc"]

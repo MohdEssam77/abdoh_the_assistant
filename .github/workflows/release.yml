@@ -43,6 +43,23 @@ jobs:
       - name: Build Abdoh-Setup.exe
         run: python scripts/build_installer.py
 
+      # The built app, not the code: its natural voice must speak (0.16.0 and 0.16.1 left
+      # Piper's espeak data out, and espeak ended the app the first time it spoke).
+      - name: Check the built app speaks
+        shell: pwsh
+        run: |
+          $check = Join-Path $env:RUNNER_TEMP "abdoh-check"
+          New-Item -ItemType Directory -Force -Path "$check\home", "$check\app" | Out-Null
+          Set-Content -Path "$check\app\config.yaml" -Value "setup_done: true"
+          $env:USERPROFILE = "$check\home"
+          $env:ABDOH_HOME = "$check\app"
+          $p = Start-Process -FilePath "dist\Abdoh\Abdoh.exe" -ArgumentList 'say', '"Hello, this is a check."' -Wait -PassThru
+          Get-Content "$check\home\.abdoh\abdoh.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "The built app couldn't speak (exit $($p.ExitCode))" }
+          foreach ($file in "espeak-ng-data\phontab", "tashkeel\model.onnx") {
+            if (-not (Test-Path "dist\Abdoh\_internal\piper_tts\$file")) { throw "Missing from the build: piper_tts\$file" }
+          }
+
       # Krekos and Xanthos (names it had for a while) look for their own installer's name when they check
       # for updates: the same installer goes up under those names too.
       - name: Copy the installer for the old names

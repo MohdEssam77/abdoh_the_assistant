@@ -40,6 +40,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "startup"; Description: "Start Abdoh when I sign in to Windows"
 
 [InstallDelete]
+; The last version's program files: a library that moved (Piper 1.9) mustn't leave its old copy
+; next to the new one. Your settings and models are in %APPDATA%\Abdoh, not here.
+Type: filesandordirs; Name: "{app}\_internal"
 ; What Krekos and Xanthos (the names it had for a while) left behind.
 Type: filesandordirs; Name: "{localappdata}\Programs\Krekos"
 Type: files; Name: "{autoprograms}\Krekos.lnk"
