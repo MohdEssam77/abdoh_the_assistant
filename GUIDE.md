@@ -58,6 +58,24 @@ languages by itself). It also copies the trained "Hey Abdoh" wake word model fro
 `assets/` if you don't have your own. Whisper models (used for languages Parakeet doesn't have,
 like Arabic) download themselves the first time they're used.
 
+### Arabic: Whisper or Munsit
+
+With Arabic among your languages, Settings → Speech recognition has an **Arabic** choice:
+
+- **Whisper (this computer)**, as before. All speech recognition then moves to Whisper, also for
+  English, which is slower and makes more mistakes (see "Known issues").
+- **Munsit (cloud)**: CNTXT AI's model made for Arabic and its dialects. Make a key on
+  [Munsit's portal](https://munsit.cntxt.tech) and paste it into the **Munsit key** row (it's
+  saved as `MUNSIT_API_KEY` in `.env`), then restart Abdoh. English and German stay with
+  Parakeet on this computer. Each request is sent to Munsit (as a small MP3) while Parakeet
+  hears it too: when Munsit wrote Arabic, that's what you said; otherwise Parakeet's text is
+  used. If Munsit doesn't answer within 10 seconds, or the key is wrong, Parakeet's text is used
+  and the log says why. Without a key, Whisper hears Arabic.
+
+Munsit's documentation doesn't show its answer, so Abdoh looks for the text in the usual places
+(`text`, `transcription`, `data.text`...). If Arabic never comes through, the log at debug level
+shows "Munsit's answer: ..." with what it sent back.
+
 ### The wake word
 
 Abdoh comes with a trained wake word model (`assets/hey_abdoh.onnx`, an openWakeWord model) for
@@ -812,17 +830,27 @@ command Good evening.") and the page shows it at once.
 ### Abdoh changes its own settings
 
 Ask, on the computer or the phone: "talk a bit faster", "just play a sound when you do
-something", "give me longer answers", "keep listening a bit longer after you answer", "stop
-remembering things". Abdoh changes it at once and says what it changed ("Changed Speed: 195
+something", "give me longer answers", "I speak Arabic too", "use Munsit for Arabic", "change
+your hotkey to ctrl+alt+a", "stop remembering things". Abdoh changes it at once and says what it changed ("Changed Speed: 195
 words a minute"). Asked on the computer, its window comes up on the Settings page, on that
 setting, lit for a moment; asked on the phone, the window only shows the new value.
 
-- Only everyday settings: the voice (speed, voices), how it answers and listens, interrupting
-  it, lowering other sounds, the wake word's sensitivity, memory and conversations, updates.
-  Never the permissions, folders, keys, your instructions for Claude, the phone switch or the
-  speech models: for those it tells you where they are. "A bit more" or "less" changes a number
-  by a step; a value out of range is named back ("Speed goes from 120 to 260 words a minute").
-- The kind of voice (natural or Windows) is used once Abdoh restarts; it says so.
+- Every setting in `config.yaml`: the voice, how it answers and listens, languages, speech
+  recognition (Munsit or Whisper for Arabic, the model, the graphics card), wake words, the
+  hotkey, Claude's model and effort, memory, updates, and the permissions. "A bit more" or
+  "less" changes a number by a step; a value out of range is named back ("Speed goes from 120
+  to 260 words a minute"). Lists change one item at a time ("I speak Arabic too": Arabic is
+  added to your languages).
+- **More trust waits for your yes.** A change that lets Abdoh or Claude do more (running
+  programs, the power, folders, your instructions for Claude, connectors, the phone and its
+  control, which Claude it uses) is asked first: "That changes what I'm allowed to do, so I ask
+  first: Run programs and commands on this computer: on?" Only your own yes counts, answered
+  by Abdoh without Claude, so something Claude read (a web page, an email) can't switch it on.
+  Turning things off needs no yes. The phone's settings can't skip the yes either.
+- A setting that's used after a restart (languages, Arabic speech recognition, wake words, the
+  hotkey, the kind of voice) is saved, and Abdoh asks "Should I restart now?"; a yes restarts
+  it. (With `--headless` it only says so.)
+- API keys aren't settings: they're entered in Abdoh's window and stay in `.env`.
 - It goes through the same checks as the Settings page. **Change its own commands, modes and
   roles** (`claude.allow_self_edit`) off turns this off too.
 
@@ -1420,7 +1448,9 @@ Developer scripts:
   than on the processor. Switch it off in Settings if that matters to you.
 - **Languages Parakeet doesn't have use Whisper** (Arabic, Turkish, Hindi, Chinese, ...): `small`
   by default, which is about seven times slower and makes more mistakes; `medium` is better if
-  your computer is fast. Parakeet v3 knows English, German, French, Spanish, Italian,
+  your computer is fast. On the processor `medium` took about 3.5 s for 4 s of speech, and the
+  first request waited 52 s while it loaded. For Arabic, Munsit (see "Arabic: Whisper or
+  Munsit") keeps English on Parakeet. Untested against the live Munsit service so far. Parakeet v3 knows English, German, French, Spanish, Italian,
   Portuguese, Dutch, Polish, Russian, Ukrainian and 15 more European languages. On made-up
   test clips its English was about as good as the English-only v2 (1% and 2.5% mistakes, clean
   and noisy), German 5% and 18% (v2: not usable; Whisper small: 14% and 19%). Names and loan
