@@ -167,6 +167,8 @@ class Config:
     tts_engine: str = "piper"  # piper: natural voices; windows: the Windows voice
     piper_voice_en: str = "en_US-lessac-medium"  # Piper's voice for English ...
     piper_voice_de: str = "de_DE-thorsten-medium"  # ... and for German
+    # ... and for Arabic: Piper's, or one of Munsit's ("munsit:<voice id>", needs its key)
+    piper_voice_ar: str = "ar_JO-kareem-medium"
     tts_rate: int = 175
     tts_voice: str = ""  # a voice's name; "" = the system's default voice
     mic_device: str = ""  # a microphone's name; "" = the system's default microphone

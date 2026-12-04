@@ -58,7 +58,25 @@
   ENGLISH_VOICES.push(...Object.keys(KOKORO));
   const isKokoro = (name) => typeof name === "string" && name.startsWith("kokoro:");
 
-  function voiceCard(voices) {
+  /* Arabic: Piper's Kareem here, or one of Munsit's voices (in the cloud, with the Munsit key). */
+  const KAREEM = "ar_JO-kareem-medium";
+
+  function arabicVoiceRow(settings, munsit) {
+    const current = settings.piper_voice_ar || KAREEM;
+    const cloud = current.startsWith("munsit:");
+    const list = (munsit && munsit.voices) || [];
+    const options = [[KAREEM, "Kareem (this computer)"], ...list.map((v) => [v.name, v.label])];
+    if (!options.some(([name]) => name === current)) options.push([current, cloud ? `${current.slice(7)} (Munsit)` : current]);
+    const help = !settings.has_munsit_key
+      ? "More natural Arabic voices come with a Munsit key (Speech recognition, below)."
+      : cloud ? "A Munsit voice: each sentence is made in CNTXT AI's cloud. If it can't be reached, Kareem speaks."
+        : munsit && !munsit.ok ? "Couldn't load Munsit's voices just now." : "Or one of Munsit's voices, in the cloud: by dialect.";
+    return row("Arabic voice", help, el("div", { class: "btn-row" },
+      select(options, current, (value) => saveSettings({ piper_voice_ar: value }), "Arabic voice"),
+      el("button", { class: "btn small", onclick: () => call("test_voice", "ar") }, el("span", { html: svg("play") }), "Test")));
+  }
+
+  function voiceCard(voices, munsit) {
     const settings = App.settings;
     const list = (voices && voices.voices) || [];
     const speed = el("input", { type: "range", min: 120, max: 260, step: 5, value: settings.tts_rate, "aria-label": "Voice speed" });
@@ -90,6 +108,8 @@
       natural ? row("English voice", isKokoro(settings.piper_voice_en) ? "A Kokoro voice: more natural. The first time, about 330 MB download while the backup voice speaks." : null,
         voicePick("piper_voice_en", ENGLISH_VOICES, "English voice")) : null,
       natural ? row("German voice", null, voicePick("piper_voice_de", GERMAN_VOICES, "German voice")) : null,
+      natural && ((settings.languages || []).includes("ar") || (settings.piper_voice_ar || "").startsWith("munsit:"))
+        ? arabicVoiceRow(settings, munsit) : null,
       natural ? downloadRow() : null,
       row(natural ? "Backup voice" : "Voice", natural
         ? "Speaks only until a natural voice is ready."
@@ -828,7 +848,8 @@
   /* ---------- the page ---------- */
 
   async function render() {
-    const [voices, mics, login, models] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models")]);
+    const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
+      App.settings.has_munsit_key ? call("munsit_voices") : null]);
     const speech = speechCard(models);
     speech.id = "speech-card";
     const extra = (window.SettingsExtras || []).map((make) => make()).filter(Boolean);
@@ -838,7 +859,7 @@
       el("div", { class: "page-head" }, el("h1", {}, "Settings")),
       restartBanner(),
       ...extra,
-      voiceCard(voices), micCard(mics), wakeCard(), conversationCard(), speech, lampsCard(),
+      voiceCard(voices, munsit), micCard(mics), wakeCard(), conversationCard(), speech, lampsCard(),
       window.PhoneCard ? window.PhoneCard() : null, generalCard(login),
       advancedCard(models),
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),

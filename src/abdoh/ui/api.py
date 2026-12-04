@@ -172,6 +172,9 @@ PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
 
 
+ARABIC_SAMPLE = "مرحبا، أنا عبده. هكذا يبدو صوتي."
+
+
 class AppApi:
     def __init__(
         self,
@@ -716,8 +719,24 @@ class AppApi:
             self._list_voices = windows_voices
         return {"voices": self._list_voices(), "current": self._config().tts_voice}
 
-    def test_voice(self) -> None:
-        self._bus.request("say_sample")
+    def test_voice(self, language="") -> None:
+        """Say a short sample, in English, or in Arabic ("ar": the Arabic voice)."""
+        self._bus.request("say_sample", ARABIC_SAMPLE if language == "ar" else None)
+
+    def munsit_voices(self) -> dict:
+        """Munsit's Arabic voices, for Settings → Voice (asked once, then kept)."""
+        from abdoh.speech.munsit_voice import MunsitVoiceError, list_voices
+
+        key = self._config().munsit_api_key
+        if not key:
+            return {"ok": False, "error": "Save your Munsit key first.", "voices": []}
+        if getattr(self, "_munsit_voices", None) is None:
+            try:
+                self._munsit_voices = list_voices(key)
+            except MunsitVoiceError as e:
+                log.warning("Couldn't list Munsit's voices: %s", e)
+                return {"ok": False, "error": "Couldn't reach Munsit.", "voices": []}
+        return {"ok": True, "voices": self._munsit_voices}
 
     # ----- your voice check: the wake word only counts in your voice -----
 
