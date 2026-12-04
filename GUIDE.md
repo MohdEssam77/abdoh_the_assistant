@@ -65,7 +65,7 @@ With Arabic among your languages, Settings → Speech recognition has an **Arabi
 - **Whisper (this computer)**, as before. All speech recognition then moves to Whisper, also for
   English, which is slower and makes more mistakes (see "Known issues").
 - **Munsit (cloud)**: CNTXT AI's model made for Arabic and its dialects. Make a key on
-  [Munsit's portal](https://munsit.cntxt.tech) and paste it into the **Munsit key** row (it's
+  [Munsit](https://app.munsit.com/en/api-keys) (new accounts get free credits; "How do I get a key?" in the row walks you through it) and paste it into the **Munsit key** row (it's
   saved as `MUNSIT_API_KEY` in `.env`), then restart Abdoh. English and German stay with
   Parakeet on this computer. Each request is sent to Munsit (as a small MP3) while Parakeet
   hears it too: when Munsit wrote Arabic, that's what you said; otherwise Parakeet's text is

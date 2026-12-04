@@ -92,6 +92,17 @@
       ],
       outro: "Keep your key to yourself, like a password. You can delete it on OpenRouter any time, and Abdoh keeps it only on this computer.",
     },
+    munsit: {
+      title: "Get a Munsit key",
+      intro: "Munsit, by CNTXT AI, understands Arabic and its dialects and speaks it with natural voices. New accounts get free credits, no card needed.",
+      steps: [
+        ["Open Munsit and sign up, or sign in.", ["Open Munsit", "https://app.munsit.com"]],
+        ["Open API keys and create a key. Call it “Abdoh”. Choose a Global key, not a UAE one.", ["Open API keys", "https://app.munsit.com/en/api-keys"]],
+        ["Copy the key."],
+        ["Paste it into the box here and press Save key, then restart Abdoh. Done!"],
+      ],
+      outro: "Keep your key to yourself, like a password. When the free credits run out, top up under Subscription in Munsit. Abdoh keeps the key only on this computer.",
+    },
   };
 
   function keyHelp(kind) {
@@ -109,6 +120,7 @@
   function howTo(kind) {
     return el("a", { href: "#", class: "how-to", onclick: (e) => { e.preventDefault(); keyHelp(kind); } }, "How do I get a key?");
   }
+  window.KeyHelp = { howTo };  // Settings' Munsit key uses it too
 
   function keyPart(state, body) {
     if (state.has_api_key) {
