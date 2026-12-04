@@ -254,6 +254,7 @@ class Daemon:
         self._later_thread: threading.Thread | None = None
         self._answer_window = False  # listening for an answer or an aside after a reply
         self._quiet_since = 0.0  # when Abdoh's voice last stopped (time.monotonic)
+        self._sample_lock = threading.Lock()  # one voice sample at a time (Settings' Test)
         router.on_thinking = self._thinking
         router.on_activity = self._activity
         router.on_action = self._did
@@ -831,10 +832,21 @@ class Daemon:
             self.gpu_speech.start()
 
     def _speak_sample(self, text: str) -> None:
+        self.speak_sample(text)
+
+    def speak_sample(self, text: str | None = None) -> bool:
+        """The voice sample (Settings' Test buttons), once it's said. One at a time: False,
+        and nothing said, if one is still playing."""
+        lock = self._sample_lock
+        if not lock.acquire(blocking=False):
+            return False
         try:
-            self.speaker.say(text)
+            self.speaker.say(text or SAMPLE)
         except Exception:
             log.exception("Could not speak the voice sample")
+        finally:
+            lock.release()
+        return True
 
     def set_voice(self, on: bool) -> None:
         """Voice replies on or off (the window's switch, or a mode)."""

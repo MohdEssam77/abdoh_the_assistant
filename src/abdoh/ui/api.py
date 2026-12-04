@@ -719,9 +719,15 @@ class AppApi:
             self._list_voices = windows_voices
         return {"voices": self._list_voices(), "current": self._config().tts_voice}
 
-    def test_voice(self, language="") -> None:
-        """Say a short sample, in English, or in Arabic ("ar": the Arabic voice)."""
-        self._bus.request("say_sample", ARABIC_SAMPLE if language == "ar" else None)
+    def test_voice(self, language="") -> bool:
+        """Say a short sample, in English, or in Arabic ("ar": the Arabic voice). Returns once
+        it has been said (the page's Test buttons wait); False if one was already playing."""
+        text = ARABIC_SAMPLE if language == "ar" else None
+        daemon = self._daemon
+        if daemon is None:
+            self._bus.request("say_sample", text)
+            return True
+        return daemon.speak_sample(text)
 
     def munsit_voices(self) -> dict:
         """Munsit's Arabic voices, for Settings → Voice (asked once, then kept)."""

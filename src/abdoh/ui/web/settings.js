@@ -73,10 +73,24 @@
         : munsit && !munsit.ok ? "Couldn't load Munsit's voices just now." : "Or one of Munsit's voices, in the cloud: by dialect.";
     return row("Arabic voice", help, el("div", { class: "btn-row" },
       select(options, current, (value) => saveSettings({ piper_voice_ar: value }), "Arabic voice"),
-      el("button", { class: "btn small", onclick: () => call("test_voice", "ar") }, el("span", { html: svg("play") }), "Test")));
+      testButton("Test", "ar")));
   }
 
+  /* Plays a sample; every Test button waits (dimmed) until it has finished. */
+  function testButton(label, language = "") {
+    return el("button", { class: "btn small test-voice", onclick: async () => {
+      const buttons = [...document.querySelectorAll(".test-voice")];
+      buttons.forEach((b) => { b.disabled = true; });
+      try { await call("test_voice", language); } finally { buttons.forEach((b) => { b.disabled = false; }); }
+    } }, el("span", { html: svg("play") }), label);
+  }
+
+  let drawnVoices = null; // what the voice card was last drawn with (refreshModels draws it again)
+  let drawnMunsit = null;
+
   function voiceCard(voices, munsit) {
+    drawnVoices = voices;
+    drawnMunsit = munsit;
     const settings = App.settings;
     const list = (voices && voices.voices) || [];
     const speed = el("input", { type: "range", min: 120, max: 260, step: 5, value: settings.tts_rate, "aria-label": "Voice speed" });
@@ -97,7 +111,7 @@
       return `${who.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())} (${accent})`;
     };
     const voicePick = (key, names, label) => select(names.map((n) => [n, pretty(n)]), settings[key], (value) => saveSettings({ [key]: value }), label);
-    return card("Voice", null,
+    const voiceBox = card("Voice", null,
       row("Voice replies", "Speak answers out loud. Turn off to only see them here.",
         toggle($("#voice-toggle").checked, (on) => call("set_voice", on), "Voice replies")),
       row("Kind of voice", natural
@@ -108,8 +122,7 @@
       natural ? row("English voice", isKokoro(settings.piper_voice_en) ? "A Kokoro voice: more natural. The first time, about 330 MB download while the backup voice speaks." : null,
         voicePick("piper_voice_en", ENGLISH_VOICES, "English voice")) : null,
       natural ? row("German voice", null, voicePick("piper_voice_de", GERMAN_VOICES, "German voice")) : null,
-      natural && ((settings.languages || []).includes("ar") || (settings.piper_voice_ar || "").startsWith("munsit:"))
-        ? arabicVoiceRow(settings, munsit) : null,
+      natural && (settings.languages || []).includes("ar") ? arabicVoiceRow(settings, munsit) : null,
       natural ? downloadRow() : null,
       row(natural ? "Backup voice" : "Voice", natural
         ? "Speaks only until a natural voice is ready."
@@ -117,7 +130,9 @@
         select(voiceOptions, settings.tts_voice || "", (value) => saveSettings({ tts_voice: value }), "Voice")),
       row("Speed", speedText, speed),
       row("Hear it", "Play a short sample with this voice and speed.",
-        el("button", { class: "btn small", onclick: () => call("test_voice") }, el("span", { html: svg("play") }), "Test voice")));
+        testButton("Test voice")));
+    voiceBox.id = "voice-card";
+    return voiceBox;
   }
 
   /* A natural voice downloading: how far along it is (hidden when nothing downloads). */
@@ -478,7 +493,7 @@
       button.addEventListener("click", async () => {
         const next = LANGUAGES.map(([c]) => c).filter((c) => (c === code ? !chosen.has(c) : chosen.has(c)));
         if (!next.length) return toast("Keep at least one language.", true);
-        if (await saveSettings({ languages: next })) refreshModels();
+        if (await saveSettings({ languages: next })) { refreshModels(); redrawVoice(); }
       });
       return button;
     }));
@@ -540,6 +555,7 @@
     App.restart = result.restart || [];
     for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged();
     refreshModels();
+    redrawVoice();  // Munsit's voices come with its key
     return true;
   }
 
@@ -757,7 +773,14 @@
     });
   }
 
-  /* The Advanced card again (a switch moved on), keeping the page where it is. */
+  /* The voice card drawn again in place: its Arabic voice comes and goes with Arabic. */
+  async function redrawVoice() {
+    const old = $("#voice-card");
+    if (!old) return;
+    if (!(drawnMunsit && drawnMunsit.ok) && App.settings.has_munsit_key) drawnMunsit = await call("munsit_voices");
+    old.replaceWith(voiceCard(drawnVoices, drawnMunsit));
+  }
+
   /* The speech card and Advanced drawn again in place (not the whole page): after a model's
      news, or a change to the languages or speech recognition. */
   async function refreshModels() {
