@@ -88,6 +88,7 @@ LABELS = {
     "tts_engine": "Voice",
     "piper_voice_en": "English voice",
     "piper_voice_de": "German voice",
+    "piper_voice_ar": "Arabic voice",
     "hotkey": "Hotkey",
     "match_threshold": "Command matching",
     "silence_seconds": "Pause that ends a request",

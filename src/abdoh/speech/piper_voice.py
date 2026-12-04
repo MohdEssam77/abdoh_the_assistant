@@ -289,7 +289,18 @@ class PiperSpeaker(Speaker):
         if not text.strip():
             return
         self._stop.clear()
-        voice = self._voice_for(text_language(text, self.language))
+        language = text_language(text, self.language)
+        voice = self._voice_for(language)
+        streamed = getattr(voice, "stream_audio", None)  # a Munsit voice, in the cloud
+        if streamed is not None:
+            try:
+                source, rate = streamed(text, self._length_scale())
+            except Exception as e:
+                log.warning("%s; the voice on this computer says it", e)
+                voice = self._voice_named(DEFAULT_VOICES.get(language))
+            else:
+                self._play(source, rate)
+                return
         if voice is not None:
             try:
                 own = getattr(voice, "synthesize_audio", None)  # a Kokoro voice makes its own
@@ -311,9 +322,18 @@ class PiperSpeaker(Speaker):
         voice = self._voice_for(text_language(text, self.language))
         if voice is None:
             return None
-        own = getattr(voice, "synthesize_audio", None)  # a Kokoro voice makes its own
+        own = getattr(voice, "synthesize_audio", None)  # Kokoro and Munsit make their own
         scale = self._length_scale()
-        audio, rate = own(text, scale) if own else self._synthesize(voice, text, scale)
+        try:
+            audio, rate = own(text, scale) if own else self._synthesize(voice, text, scale)
+        except Exception as e:
+            if getattr(voice, "stream_audio", None) is None:
+                raise
+            log.warning("%s; the voice on this computer says it", e)  # Munsit
+            local = self._voice_named(DEFAULT_VOICES.get(text_language(text, self.language)))
+            if local is None:
+                return None
+            audio, rate = self._synthesize(local, text, scale)
         return wav_bytes(audio, rate) if len(audio) else None
 
     def stop(self) -> None:
@@ -350,7 +370,10 @@ class PiperSpeaker(Speaker):
     def _length_scale(self) -> float:
         return max(0.5, min(2.0, NORMAL_RATE / max(1, self.rate)))
 
-    def _play(self, audio: np.ndarray, rate: int) -> None:
+    def _play(self, audio, rate: int) -> None:
+        """Play `audio`: all of it (an array), or speech still arriving (munsit_voice.Growing:
+        it plays as it comes)."""
+        source = audio if hasattr(audio, "finished") else _Whole(audio)
         block = max(1, int(rate * BLOCK_SECONDS))
         self._speaking = True
         stream = None
@@ -358,10 +381,16 @@ class PiperSpeaker(Speaker):
             stream = self._output.open(rate)
             self._playing(True)
             position = 0
-            while position < len(audio):
+            while True:
                 if self._stop.is_set():
                     stream.abort()
                     return
+                done = source.finished.is_set()
+                if len(source) - position < block and not done:
+                    time.sleep(0.01)  # more is on its way
+                    continue
+                if position >= len(source):
+                    break
                 if self._pause.is_set():
                     stream.abort()  # quiet at once, without what was still queued
                     self._playing(False)
@@ -374,12 +403,15 @@ class PiperSpeaker(Speaker):
                     position = max(0, position - int(rate * RESUME_BACK_SECONDS))
                     stream.start()
                     self._playing(True)
-                stream.write(audio[position : position + block])
+                stream.write(source.part(position, position + block))
                 position += block
             stream.stop()  # lets the last blocks play out
         except Exception:
             log.exception("Couldn't play Piper's speech")
         finally:
+            stop = getattr(source, "stop", None)
+            if stop is not None:
+                stop()  # stopped halfway: no more of it is fetched
             self._playing(False)
             self._speaking = False
             self._pause.clear()
@@ -397,7 +429,9 @@ class PiperSpeaker(Speaker):
     def _voice_for(self, language: str):
         """The loaded voice for this language, or None (not available yet: it downloads in the
         background, or there is no Piper voice for it)."""
-        name = self.voice_name(language)
+        return self._voice_named(self.voice_name(language))
+
+    def _voice_named(self, name: str | None):
         if name is None:
             return None
         with self._lock:
@@ -453,6 +487,21 @@ class PiperSpeaker(Speaker):
         threading.Thread(target=run, name="abdoh-voice-download", daemon=True).start()
 
 
+class _Whole:
+    """Speech that's all here (what _play plays, like munsit_voice.Growing)."""
+
+    def __init__(self, audio: np.ndarray):
+        self._audio = audio
+        self.finished = threading.Event()
+        self.finished.set()
+
+    def __len__(self) -> int:
+        return len(self._audio)
+
+    def part(self, start: int, end: int) -> np.ndarray:
+        return self._audio[start:end]
+
+
 def load_voice(path: Path):
     """A Piper voice (.onnx), or a Kokoro one (its style file, .bin)."""
     if Path(path).suffix == ".bin":
@@ -480,8 +529,11 @@ def make_voice(cfg) -> Speaker:
         return windows
 
     from abdoh.speech import kokoro_voice as kokoro
+    from abdoh.speech import munsit_voice as munsit
 
-    def find(name: str) -> Path | None:
+    def find(name: str) -> Path | str | None:
+        if munsit.is_munsit(name):
+            return name  # in the cloud (your_voices only names it with the key there)
         if kokoro.is_kokoro(name):
             folder = cfg.resolve(kokoro.FOLDER)
             return kokoro.voice_file(folder, name) if kokoro.ready(folder) else None
@@ -504,7 +556,11 @@ def make_voice(cfg) -> Speaker:
         cfg.tts_rate,
         voices=your_voices(cfg),
         fallback=windows,
-        load=load_voice,
+        load=lambda path: (
+            munsit.MunsitVoice(cfg.munsit_api_key, munsit.voice_id(path))
+            if munsit.is_munsit(path)
+            else load_voice(path)
+        ),
         download=download,
     )
     speaker.warm_languages = tuple(dict.fromkeys(["en", "de", *cfg.languages]))
@@ -512,4 +568,10 @@ def make_voice(cfg) -> Speaker:
 
 
 def your_voices(cfg) -> dict[str, str]:
-    return {"en": cfg.piper_voice_en, "de": cfg.piper_voice_de}
+    voices = {"en": cfg.piper_voice_en, "de": cfg.piper_voice_de}
+    arabic = getattr(cfg, "piper_voice_ar", "")
+    from abdoh.speech.munsit_voice import is_munsit
+
+    if arabic and (not is_munsit(arabic) or getattr(cfg, "munsit_api_key", None)):
+        voices["ar"] = arabic  # a Munsit voice only with its key: else Piper's
+    return voices

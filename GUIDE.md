@@ -72,6 +72,12 @@ With Arabic among your languages, Settings → Speech recognition has an **Arabi
   used. If Munsit doesn't answer within 10 seconds, or the key is wrong, Parakeet's text is used
   and the log says why. Without a key, Whisper hears Arabic.
 
+**Arabic voice.** With the Munsit key saved, Settings → Voice → **Arabic voice** also lists
+Munsit's Arabic voices (Faseeh, about 170, by dialect: Najdi, Hijazi, Emirati, Kuwaiti, Fusha...);
+**Test** says a sample. Each sentence is made in Munsit's cloud and streamed: it starts about
+0.6 s after it's asked for. If Munsit can't be reached (or the credits ran out), Kareem, the
+voice on this computer, says it. Munsit charges per character, from the same credits.
+
 Abdoh uses Munsit's `munsit-en-ar` model, which also hears the English in an Arabic sentence
 ("افتح Spotify"). (Munsit's docs say `munsit-1`, but the service only takes `munsit` or
 `munsit-en-ar`.) A request takes about 1.5 s and costs 100 credits a minute of speech, so a

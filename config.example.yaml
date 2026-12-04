@@ -36,6 +36,7 @@ allow_power: true                # Abdoh may put the computer to sleep, shut it 
 tts_engine: "piper"              # piper: natural voices (downloaded per language); windows: the Windows voice
 piper_voice_en: "en_US-lessac-medium"   # Piper voice for English (Settings lists the choices)
 piper_voice_de: "de_DE-thorsten-medium" # Piper voice for German
+piper_voice_ar: "ar_JO-kareem-medium"  # Arabic: Piper's, or one of Munsit's ("munsit:<voice id>", with MUNSIT_API_KEY)
 tts_rate: 175                    # speaking speed in words per minute
 tts_voice: ""                    # Windows voice (also stands in for Piper while a voice downloads); "" = default
 mic_device: ""                   # a microphone's name (pick one in the app); "" = Windows' default
