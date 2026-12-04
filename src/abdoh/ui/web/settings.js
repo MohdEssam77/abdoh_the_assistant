@@ -458,7 +458,7 @@
       button.addEventListener("click", async () => {
         const next = LANGUAGES.map(([c]) => c).filter((c) => (c === code ? !chosen.has(c) : chosen.has(c)));
         if (!next.length) return toast("Keep at least one language.", true);
-        if (await saveSettings({ languages: next })) render();
+        if (await saveSettings({ languages: next })) refreshModels();
       });
       return button;
     }));
@@ -475,7 +475,7 @@
         el("button", { class: "btn small", onclick: openAdvanced }, "Change")) : null,
       fast && !picked ? row("Quality", "Best accuracy uses about 700 MB more memory (less on a graphics card).",
         select([["auto", "Best accuracy (recommended)"], ["whisper", "Lighter"]], lighter ? "whisper" : "auto",
-          (value) => saveSettings({ speech_engine: value }).then((ok) => ok && render()), "Speech quality")) : null,
+          (value) => saveSettings({ speech_engine: value }).then((ok) => ok && refreshModels()), "Speech quality")) : null,
       fast && !lighter && (!picked || picked.gpu) ? gpuRow(settings) : null,
       picked ? null : !fast || lighter ? row("Whisper model", (MODELS.find(([v]) => v === settings.whisper_model) || ["", "", ""])[2],
         select(MODELS.map(([v, label]) => [v, label]).concat(MODELS.some(([v]) => v === settings.whisper_model) ? [] : [[settings.whisper_model, settings.whisper_model]]),
@@ -490,7 +490,7 @@
       ? "Munsit, made for Arabic and its dialects. What you say is sent to CNTXT AI's cloud; English and other languages stay on this computer."
       : "Whisper, on this computer. Munsit (in the cloud) is usually faster and more accurate for Arabic.",
       select([["whisper", "Whisper (this computer)"], ["munsit", "Munsit (cloud)"]], settings.arabic_speech || "whisper",
-        (value) => saveSettings({ arabic_speech: value }).then((ok) => ok && render()), "Arabic speech recognition"))];
+        (value) => saveSettings({ arabic_speech: value }).then((ok) => ok && refreshModels()), "Arabic speech recognition"))];
     if (settings.arabic_speech !== "munsit") return rows;
     if (!settings.has_munsit_key) {
       const input = el("input", { class: "input", type: "password", placeholder: "Munsit API key", autocomplete: "off", style: "width:220px", "aria-label": "Munsit key" });
@@ -519,7 +519,7 @@
     App.settings = result.settings;
     App.restart = result.restart || [];
     for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged();
-    render();
+    refreshModels();
     return true;
   }
 
@@ -705,7 +705,7 @@
   async function backToRecommended() {
     const changes = { speech_model: "", tts_engine: "piper" };
     if (isKokoro(App.settings.piper_voice_en)) changes.piper_voice_en = "en_US-lessac-medium";
-    if (await saveSettings(changes, true)) { toast("Back to the recommended models."); render(); }
+    if (await saveSettings(changes, true)) { toast("Back to the recommended models."); refreshModels(); }
   }
 
   /* Piper (recommended), Kokoro for English (with Piper for German), or the Windows voice. */
@@ -733,17 +733,19 @@
           el("small", {}, line)),
         mine
           ? later ? el("button", { class: "btn small", onclick: () => call("restart") }, "Restart now") : null
-          : el("button", { class: "btn small", onclick: () => saveSettings(changes, true).then((ok) => ok && render()) }, "Use"));
+          : el("button", { class: "btn small", onclick: () => saveSettings(changes, true).then((ok) => ok && refreshModels()) }, "Use"));
     });
   }
 
   /* The Advanced card again (a switch moved on), keeping the page where it is. */
+  /* The speech card and Advanced drawn again in place (not the whole page): after a model's
+     news, or a change to the languages or speech recognition. */
   async function refreshModels() {
     const models = await call("models");
     const old = $("#advanced-card");
     if (models && old) old.replaceWith(advancedCard(models));
     const speech = $("#speech-card");
-    if (models && speech) { const card = speechCard(models); card.id = "speech-card"; speech.replaceWith(card); }
+    if (speech) { const card = speechCard(models); card.id = "speech-card"; speech.replaceWith(card); }
   }
 
   /* ---------- updates: found, downloaded and installed right here ---------- */
@@ -830,6 +832,8 @@
     const speech = speechCard(models);
     speech.id = "speech-card";
     const extra = (window.SettingsExtras || []).map((make) => make()).filter(Boolean);
+    const scroller = $("#settings-content").closest(".scroll");
+    const top = scroller ? scroller.scrollTop : 0;  // drawn again: stays where you were
     $("#settings-content").replaceChildren(...[
       el("div", { class: "page-head" }, el("h1", {}, "Settings")),
       restartBanner(),
@@ -840,6 +844,7 @@
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),
     ].filter(Boolean));
     jumpBar();
+    if (scroller) scroller.scrollTop = top;
     startMeter();
   }
 
@@ -911,10 +916,14 @@
     },
     settingsChanged() {
       if (App.current !== "settings") return;
+      /* The restart banner comes and goes at the top: what you're looking at stays put. */
+      const scroller = $("#settings-content").closest(".scroll");
+      const height = scroller ? scroller.scrollHeight : 0;
       const banner = restartBanner();
       const old = $("#settings-content > .banner");
       if (old) old.remove();
       if (banner) $("#settings-content .page-head").after(banner);
+      if (scroller && scroller.scrollTop > 0) scroller.scrollTop += scroller.scrollHeight - height;
     },
   });
 })();
