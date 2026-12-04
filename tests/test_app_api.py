@@ -631,3 +631,21 @@ def test_the_demo_shows_this_version():
 
     demo = (WEB_DIR / "bridge.js").read_text(encoding="utf-8")
     assert f'version: "{__version__}", platform' in demo  # the download page's screenshots
+
+
+def test_the_munsit_key_is_saved_in_env_and_needs_a_restart(api, app_dir, monkeypatch):
+    monkeypatch.delenv("MUNSIT_API_KEY", raising=False)
+    result = api.set_munsit_key("  munsit-key-123  ")
+    assert result["ok"] and result["settings"]["has_munsit_key"]
+    assert "MUNSIT_API_KEY=munsit-key-123" in (app_dir / ".env").read_text(encoding="utf-8")
+    assert "munsit_api_key" in result["restart"]
+    assert "munsit_api_key" not in result["settings"]  # the key itself never goes to the page
+    assert not api.set_munsit_key("a b")["ok"]
+    assert not api.set_munsit_key("")["settings"]["has_munsit_key"]
+
+
+def test_arabic_can_go_to_munsit(api):
+    result = api.save_settings({"arabic_speech": "munsit"})
+    assert result["ok"] and result["settings"]["arabic_speech"] == "munsit"
+    assert "arabic_speech" in result["restart"]
+    assert not api.save_settings({"arabic_speech": "siri"})["ok"]

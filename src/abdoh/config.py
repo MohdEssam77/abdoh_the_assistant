@@ -34,6 +34,8 @@ DEFAULT_APP_DIR = _default_app_dir()
 
 CLAUDE_BACKENDS = ("auto", "code", "api", "openrouter", "chatgpt", "off")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
+# Who turns Arabic into text: Whisper on this computer, or Munsit (CNTXT AI) in the cloud.
+ARABIC_SPEECH = ("whisper", "munsit")
 # 2: `languages` replaced `language`. 3: Claude got more actions. (Both Abdoh 0.4.)
 # 6: Abdoh became Xanthos (new wake words and wake word model). 7: Claude can switch lamps.
 # 8: Xanthos became Krekos (new wake words and wake word model again).
@@ -132,6 +134,9 @@ class Config:
     hotkey: str = "ctrl+alt+space"  # push-to-talk / stop speaking; "" turns it off
     languages: list[str] = field(default_factory=lambda: ["en"])  # what you speak to Abdoh
     speech_engine: str = "auto"  # auto | parakeet (English, most accurate) | whisper
+    # Arabic: whisper (on this computer) or munsit (CNTXT AI's cloud, needs MUNSIT_API_KEY;
+    # the other languages stay with the model on this computer).
+    arabic_speech: str = "whisper"
     use_gpu: bool = True  # speech recognition on a suitable graphics card (abdoh/gpu.py)
     whisper_model: str = "small"  # Whisper size, used for languages other than English
     speech_model: str = ""  # chosen in Settings → Advanced (abdoh/models.py); "": recommended
@@ -179,6 +184,7 @@ class Config:
     app_dir: Path = DEFAULT_APP_DIR
     anthropic_api_key: str | None = None
     openrouter_api_key: str | None = None  # OpenRouter: Claude, GPT, Gemini... with one key
+    munsit_api_key: str | None = None  # Munsit, for Arabic speech (arabic_speech: munsit)
 
     @property
     def has_api_key(self) -> bool:
@@ -187,6 +193,21 @@ class Config:
     @property
     def has_openrouter_key(self) -> bool:
         return bool(self.openrouter_api_key)
+
+    @property
+    def uses_munsit(self) -> bool:
+        """Arabic goes to Munsit: you speak it, chose Munsit, and its key is there."""
+        return (
+            "ar" in self.languages and self.arabic_speech == "munsit" and bool(self.munsit_api_key)
+        )
+
+    @property
+    def local_languages(self) -> list[str]:
+        """The languages the speech model on this computer must understand: Arabic is left to
+        Munsit when it handles it."""
+        if not self.uses_munsit:
+            return list(self.languages)
+        return [lang for lang in self.languages if lang != "ar"] or ["en"]
 
     @property
     def commands_path(self) -> Path:
@@ -232,6 +253,7 @@ def write_atomic(path: Path, text: str) -> None:
 
 ANTHROPIC_KEY = "ANTHROPIC_API_KEY"
 OPENROUTER_KEY = "OPENROUTER_API_KEY"
+MUNSIT_KEY = "MUNSIT_API_KEY"
 
 
 def read_api_key(app_dir: Path, name: str = ANTHROPIC_KEY) -> str | None:
@@ -315,7 +337,7 @@ def load_config(app_dir: Path | None = None) -> Config:
 
     raw = upgrade(raw)
     known = {f.name for f in fields(Config)} - {
-        "app_dir", "anthropic_api_key", "openrouter_api_key", "claude"
+        "app_dir", "anthropic_api_key", "openrouter_api_key", "munsit_api_key", "claude"
     }  # fmt: skip
     kwargs = {k: v for k, v in raw.items() if k in known}
     for k in raw.keys() - known - {"claude"} - REMOVED_KEYS:
@@ -334,10 +356,14 @@ def load_config(app_dir: Path | None = None) -> Config:
         app_dir=app_dir,
         anthropic_api_key=read_api_key(app_dir),
         openrouter_api_key=read_api_key(app_dir, OPENROUTER_KEY),
+        munsit_api_key=read_api_key(app_dir, MUNSIT_KEY),
     )
     if cfg.speech_engine not in SPEECH_ENGINES:
         log.warning("Unknown speech_engine %r; using 'auto'", cfg.speech_engine)
         cfg.speech_engine = "auto"
+    if cfg.arabic_speech not in ARABIC_SPEECH:
+        log.warning("Unknown arabic_speech %r; using 'whisper'", cfg.arabic_speech)
+        cfg.arabic_speech = "whisper"
     if not cfg.languages:
         cfg.languages = ["en"]
     return cfg

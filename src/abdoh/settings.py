@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from abdoh.config import (
+    ARABIC_SPEECH,
     BUNDLE_DIR,
     CLAUDE_ACTIONS,
     CLAUDE_BACKENDS,
@@ -32,7 +33,7 @@ SPEECH_MODEL_IDS = ("", "parakeet-v3", "parakeet-v2", "canary-180m-flash", "cana
 TEMPLATE = "config.example.yaml"
 # Config fields that aren't settings: where the files live, the API key (kept in .env), and the
 # claude group (handled as its own section).
-_NOT_SETTINGS = {"app_dir", "anthropic_api_key", "openrouter_api_key", "claude"}
+_NOT_SETTINGS = {"app_dir", "anthropic_api_key", "openrouter_api_key", "munsit_api_key", "claude"}
 # Settings that only take effect after Abdoh restarts.
 RESTART_KEYS = (
     "hotkey",
@@ -42,6 +43,8 @@ RESTART_KEYS = (
     "whisper_model",
     "languages",
     "speech_engine",
+    "arabic_speech",
+    "munsit_api_key",  # its key (in .env)
     "log_file",
     "tts_engine",
 )
@@ -68,6 +71,7 @@ _CHOICES = {
     "speech_model": SPEECH_MODEL_IDS,
     "claude.backend": CLAUDE_BACKENDS,
     "speech_engine": SPEECH_ENGINES,
+    "arabic_speech": ARABIC_SPEECH,
     "voice_interrupt_sensitivity": ("low", "medium", "high"),
     "confirm_actions": ("sound", "words"),
     "tts_engine": ("piper", "windows"),
@@ -94,6 +98,7 @@ LABELS = {
     "whisper_model": "Speech recognition model",
     "languages": "Languages",
     "speech_engine": "Speech recognition",
+    "arabic_speech": "Arabic speech recognition",
     "speech_model": "Speech recognition model",
     "voice_interrupt_sensitivity": "How easily your voice stops Abdoh",
     "duck_percent": "Other sounds while Abdoh listens",
@@ -118,6 +123,7 @@ def settings_view(cfg: Config) -> dict:
         view.pop(name)
     view["claude"] = {f.name: _plain(getattr(cfg.claude, f.name)) for f in fields(ClaudeConfig)}
     view["has_api_key"] = cfg.has_api_key
+    view["has_munsit_key"] = bool(cfg.munsit_api_key)
     return view
 
 
@@ -139,6 +145,7 @@ def save_settings(app_dir: Path, changes: dict) -> Config:
     app_dir = Path(app_dir)
     values = settings_view(load_config(app_dir))
     values.pop("has_api_key")
+    values.pop("has_munsit_key")
     defaults = Config()
     if not isinstance(changes, dict):
         raise SettingsError("Settings must be a group of names and values.")

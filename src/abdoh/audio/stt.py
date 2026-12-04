@@ -105,6 +105,7 @@ class Transcriber:
         self._model = None
         self._lock = threading.Lock()
         self.last_language = "en"  # the language of the last thing heard
+        self.arabic = None  # Munsit (audio/munsit.py), when it hears Arabic for this model
 
     def _load(self):
         raise NotImplementedError
@@ -138,11 +139,19 @@ class Transcriber:
         """Transcribe 16 kHz mono int16 audio to text."""
         if not audio:
             return ""
+        arabic = self.arabic
+        asked = arabic.start(audio) if arabic is not None else None  # meanwhile, in the cloud
         samples = level(to_float(audio))
         with self._lock:
             if self._model is None:
                 self._model = self._load()
             text = self._recognize(self._model, samples).strip()
+        if asked is not None:
+            heard = arabic.result(asked)
+            if heard:
+                log.debug("Transcript (Munsit): %r, here: %r", heard, text)
+                self.last_language = "ar"
+                return heard
         log.debug("Transcript: %r", text)
         return text
 
@@ -422,17 +431,42 @@ def make_transcriber(cfg) -> Transcriber:
     it's downloaded (abdoh/models.py), otherwise the recommended one."""
     from abdoh import models
 
-    model = models.chosen(cfg)
-    if model is not None and models.is_ready(cfg, model):
-        return models.transcriber_for(cfg, model)
-    parakeet = parakeet_available(cfg)
-    if choose_engine(cfg, parakeet) == "parakeet":
-        gpu = gpu_model_dir(cfg) if not Path(parakeet).name.endswith("v2") else None
-        return ParakeetTranscriber(parakeet, languages=cfg.languages, gpu_dir=gpu)
-    return _whisper(cfg, fallback=cfg.speech_engine != "whisper" and cfg.languages == ["en"])
+    local = local_config(cfg)
+    model = models.chosen(local)
+    if model is not None and models.is_ready(local, model):
+        return with_arabic(cfg, models.transcriber_for(local, model))
+    parakeet = parakeet_available(local)
+    if choose_engine(local, parakeet) == "parakeet":
+        gpu = gpu_model_dir(local) if not Path(parakeet).name.endswith("v2") else None
+        return with_arabic(
+            cfg, ParakeetTranscriber(parakeet, languages=local.languages, gpu_dir=gpu)
+        )
+    fallback = local.speech_engine != "whisper" and local.languages == ["en"]
+    return with_arabic(cfg, _whisper(local, fallback=fallback))
+
+
+def local_config(cfg):
+    """The settings as the speech model on this computer sees them: without Arabic when Munsit
+    hears it (so English stays with Parakeet, not Whisper)."""
+    if not getattr(cfg, "uses_munsit", False):
+        return cfg
+    from dataclasses import replace
+
+    return replace(cfg, languages=cfg.local_languages)
+
+
+def with_arabic(cfg, transcriber: Transcriber) -> Transcriber:
+    """The transcriber, with Munsit hearing Arabic alongside it when that's chosen."""
+    if getattr(cfg, "uses_munsit", False):
+        from abdoh.audio.munsit import Munsit
+
+        transcriber.arabic = Munsit(cfg.munsit_api_key)
+        log.info("Arabic goes to Munsit (CNTXT AI's cloud); the rest stays on this computer")
+    return transcriber
 
 
 def _whisper(cfg, fallback: bool = False) -> WhisperTranscriber:
+    cfg = local_config(cfg)
     size = ENGLISH_FALLBACK if fallback else cfg.whisper_model
     name = model_name(size, cfg.languages)
     return WhisperTranscriber(size, cfg.languages, model_dir=cfg.resolve(model_folder(name)))
@@ -448,6 +482,8 @@ def load_transcriber(cfg, make=make_transcriber, fallback=_whisper) -> Transcrib
         if not isinstance(transcriber, ParakeetTranscriber):
             raise
         log.exception("Couldn't load the Parakeet speech model; using Whisper instead")
+        arabic = transcriber.arabic
         transcriber = fallback(cfg, fallback=True)
+        transcriber.arabic = arabic
         transcriber.warm_up()
     return transcriber

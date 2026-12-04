@@ -630,6 +630,17 @@ class AppApi:
         self._bus.request("settings_changed")
         return {"ok": True, "settings": settings_view(cfg), "restart": self._restart_needed(cfg)}
 
+    def set_munsit_key(self, key) -> dict:
+        """Save the Munsit key (Arabic speech in CNTXT AI's cloud) in .env ("" removes it)."""
+        from abdoh.config import MUNSIT_KEY, save_api_key
+
+        key = str(key or "").strip()
+        if key and (len(key) < 8 or any(c.isspace() for c in key)):
+            return {"ok": False, "error": "That doesn't look like a Munsit key."}
+        save_api_key(self._cfg.env_path, key, MUNSIT_KEY)
+        cfg = self._config()
+        return {"ok": True, "settings": settings_view(cfg), "restart": self._restart_needed(cfg)}
+
     def models(self) -> dict:
         """Settings → Advanced: the speech models for your languages, the one in use, and how a
         switch is going."""
