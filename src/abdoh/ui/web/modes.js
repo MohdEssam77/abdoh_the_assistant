@@ -27,8 +27,13 @@
     return names.length === 1 ? `Only screen ${names[0]}` : `Screens ${names.join(" and ")}`;
   }
 
+  /* The settings a mode really changes: one left empty (null) in modes.yaml changes nothing. */
+  function given(settings) {
+    return Object.fromEntries(Object.entries(settings || {}).filter(([, v]) => v != null && v !== ""));
+  }
+
   function summary(mode) {
-    const s = mode.settings || {};
+    const s = given(mode.settings);
     const chips = [];
     if (s.displays) chips.push(screenText(s.displays));
     if (s.volume !== undefined) chips.push(`Volume ${s.volume}%`);
@@ -213,7 +218,7 @@
   function openEditor(mode, fromTemplate = false) {
     const editing = mode && !fromTemplate ? mode.name : null;
     const start = mode || { name: "", icon: "sparkles", phrases: [], settings: {}, actions: [], exit_actions: [] };
-    const s = start.settings || {};
+    const s = given(start.settings);
     let icon = start.icon || "sparkles";
     const name = el("input", { class: "input", value: start.name, placeholder: "e.g. Movie", "aria-label": "Name" });
     const icons = el("div", { class: "icon-pick" }, (state.icons.length ? state.icons : ["sparkles"]).map((i) => {

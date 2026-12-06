@@ -5,7 +5,16 @@ import logging
 from collections.abc import Iterator
 
 from abdoh.about import about
-from abdoh.claude.brain import Brain, BrainError, system_prompt
+from abdoh.claude.brain import (
+    BUSY,
+    CREDIT,
+    KEY,
+    MODEL,
+    UNREACHABLE,
+    Brain,
+    BrainError,
+    system_prompt,
+)
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
@@ -24,6 +33,7 @@ FALLBACK_MODELS = {
 
 class ApiBrain(Brain):
     name = "API key"
+    account_id = "api"
 
     def __init__(self, cfg: Config, client=None):
         self.cfg = cfg
@@ -72,14 +82,43 @@ class ApiBrain(Brain):
                 yield "\nSorry, I can't help with that one."
         except anthropic.AuthenticationError as e:
             log.error("Claude rejected the API key: %s", e)
-            raise BrainError("Claude rejected your API key. Please set a new key.") from e
+            raise BrainError(
+                "Claude rejected your API key. Replace it in Settings, AI.", kind=KEY
+            ) from e
         except anthropic.NotFoundError as e:
             log.error("Claude model not found: %s", e)
             model = self.cfg.claude.model
-            raise BrainError(f"The Claude model {model} wasn't found. Check config.") from e
+            raise BrainError(
+                f"The Claude model {model} wasn't found. Check config.", kind=MODEL
+            ) from e
         except anthropic.RateLimitError as e:
             log.warning("Claude rate limited: %s", e)
-            raise BrainError("Claude is busy right now. Try again in a moment.") from e
-        except (anthropic.APIConnectionError, anthropic.APIStatusError) as e:
+            raise BrainError("Claude is busy right now. Try again in a moment.", kind=BUSY) from e
+        except anthropic.APITimeoutError as e:
+            log.error("Claude took too long: %s", e)
+            raise BrainError(
+                "Claude took too long to answer. Try again in a moment.", kind=UNREACHABLE
+            ) from e
+        except anthropic.APIConnectionError as e:
+            log.error("Couldn't reach Claude: %s", e)
+            raise BrainError(
+                "I can't reach api.anthropic.com from this computer. Check the internet "
+                "connection, and a VPN, proxy, firewall or antivirus that may block it.",
+                kind=UNREACHABLE,
+            ) from e
+        except anthropic.APIStatusError as e:
             log.error("Claude request failed: %s", e)
-            raise BrainError("I couldn't reach Claude right now.") from e
+            if "credit balance" in str(e).lower():
+                raise BrainError(
+                    "Your Anthropic credit has run out. Add some in the Claude Console.",
+                    kind=CREDIT,
+                ) from e
+            if e.status_code in (403,):
+                raise BrainError(
+                    "Claude refused your API key. Check it in the Claude Console.", kind=KEY
+                ) from e
+            if e.status_code in (500, 502, 503, 529):
+                raise BrainError(
+                    "Claude is busy right now. Try again in a moment.", kind=BUSY
+                ) from e
+            raise BrainError("Claude couldn't answer right now.") from e

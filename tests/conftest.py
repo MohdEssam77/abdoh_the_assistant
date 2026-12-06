@@ -74,3 +74,23 @@ def no_real_folder_moves(monkeypatch):
     """Tests that start the app never move this computer's real Abdoh folders to Abdoh's
     (tests/test_rename.py tests the real function on temporary folders)."""
     monkeypatch.setattr("abdoh.rename.move_old_folders", lambda *a, **k: [])
+
+
+@pytest.fixture(autouse=True)
+def no_real_key_checks(request, monkeypatch):
+    """Tests never ask Anthropic or OpenRouter whether a key works: every key is accepted
+    (tests of the check itself are marked real_key_checks and give it a fake connection)."""
+    if request.node.get_closest_marker("real_key_checks"):
+        return
+    monkeypatch.setattr("abdoh.claude.setup.anthropic_key_works", lambda key, http=None: True)
+    monkeypatch.setattr("abdoh.claude.openrouter.key_works", lambda key, http=None: True)
+
+
+@pytest.fixture(autouse=True)
+def fresh_ai_health():
+    """Each test starts with no AI account marked as failing (abdoh.claude.health)."""
+    from abdoh.claude import health
+
+    health.clear_all()
+    yield
+    health.clear_all()

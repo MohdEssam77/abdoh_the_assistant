@@ -505,23 +505,69 @@ def ai_info(brain) -> dict:
 
 
 def ai_names(brain) -> dict:
-    """{name, label} of a brain (one that doesn't say is Claude)."""
+    """{name, label, account} of a brain (one that doesn't say is Claude): `account` is the
+    AI account answering now (abdoh.claude.health's names), for the AI card."""
     name = getattr(brain, "ai", lambda: "Claude")()
-    return {"name": name, "label": getattr(brain, "label", lambda: name)()}
+    return {"name": name, "label": getattr(brain, "label", lambda: name)(),
+            "account": getattr(brain, "account_id", "")}  # fmt: skip
+
+
+# What went wrong with an AI account (BrainError.kind): Automatic moves on to the next account
+# for these, and the AI card shows them.
+LIMIT, CREDIT, KEY, UNREACHABLE, SIGNED_OUT, BUSY, MODEL = (
+    "limit", "credit", "key", "unreachable", "signed_out", "busy", "model"
+)  # fmt: skip
 
 
 class BrainError(RuntimeError):
-    """A Claude request failed; the message is safe to speak. `limit`: the plan's usage limit
-    was reached, and `resets_at` is when it resets (epoch seconds), if known."""
+    """A request to the AI failed; the message is safe to speak. `limit`: the plan's usage
+    limit was reached, and `resets_at` is when it resets (epoch seconds), if known. `kind`:
+    what went wrong (LIMIT, CREDIT, KEY, UNREACHABLE, SIGNED_OUT, BUSY, MODEL, or "")."""
 
-    def __init__(self, message: str = "", limit: bool = False, resets_at: float | None = None):
+    def __init__(
+        self,
+        message: str = "",
+        limit: bool = False,
+        resets_at: float | None = None,
+        kind: str = "",
+    ):
         super().__init__(message)
-        self.limit = limit
+        self.limit = limit or kind == LIMIT
         self.resets_at = resets_at
+        self.kind = LIMIT if limit else kind
+
+
+def connection_error(e: Exception, service: str, host: str, model: str = "") -> BrainError:
+    """What to say when a request to `service` (at `host`) failed before it was answered, told
+    apart: no connection, too slow, a key with a character that can't be sent, or broken off."""
+    import httpx
+
+    log.error("%s request failed: %r", service, e)
+    if isinstance(e, (httpx.LocalProtocolError, UnicodeEncodeError)):
+        return BrainError(
+            f"The saved {service} key has a character that can't be sent. Replace it in "
+            "Settings, AI.",
+            kind=KEY,
+        )
+    if isinstance(e, (httpx.ReadTimeout, httpx.WriteTimeout)):
+        who = f"{service} ({model})" if model else service
+        return BrainError(
+            f"{who} took too long to answer. Try again, or pick a faster model in Settings.",
+            kind=UNREACHABLE,
+        )
+    if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+        return BrainError(
+            f"I can't reach {host} from this computer. Check the internet connection, and a VPN, "
+            "proxy, firewall or antivirus that may block it.",
+            kind=UNREACHABLE,
+        )
+    return BrainError(f"The connection to {service} broke off. Try again.", kind=UNREACHABLE)
 
 
 class Brain(ABC):
     name = "Claude"
+    # Which AI account answers (abdoh.claude.health's names: code, api, openrouter, ...).
+    account_id = ""
     # Keeps the conversation itself, so Abdoh needn't repeat the last exchange.
     remembers = False
     # Called with a few words when Claude starts something slow ("Searching the web").
@@ -565,38 +611,54 @@ class Brain(ABC):
         return self.name
 
 
+def brain_for(cfg: Config, account: str, find_code=None, chosen: bool = False) -> Brain | None:
+    """The brain of one AI account (abdoh.claude.health's names), or None when it isn't there
+    (not installed, no key, not connected). `chosen`: the user picked only this account, so
+    the ChatGPT plan is used even before it may be (it then says how to allow it)."""
+    if account == "code":
+        from abdoh.claude.code import ClaudeCodeBrain, find_claude_code
+
+        exe = (find_code or find_claude_code)(cfg.claude.code_path)
+        return ClaudeCodeBrain(cfg, exe) if exe else None
+    if account == "api":
+        if not cfg.anthropic_api_key:
+            return None
+        from abdoh.claude.api import ApiBrain
+
+        return ApiBrain(cfg)
+    if account == "openrouter":
+        if not cfg.openrouter_api_key:
+            return None
+        from abdoh.claude.openrouter import OpenRouterBrain
+
+        return OpenRouterBrain(cfg)
+    if account == "chatgpt":
+        from abdoh.claude.chatgpt import Account, ChatGPTBrain
+
+        state = Account.of(cfg)
+        return ChatGPTBrain(cfg) if state.plan_usage or (chosen and state.connected) else None
+    return None
+
+
 def make_brain(cfg: Config, find_code=None) -> Brain | None:
     """Claude Code if it's installed (paid by your subscription), else the API if a key is set,
     else OpenRouter, else your ChatGPT plan (or the one `claude.backend` names). Claude Code
     comes with your ChatGPT plan behind it for when its limit runs out (claude.fallback)."""
-    from abdoh.claude.code import ClaudeCodeBrain, find_claude_code
-
     backend = cfg.claude.backend
     if backend == "off":
         return None
     if backend in ("auto", "code"):
-        exe = (find_code or find_claude_code)(cfg.claude.code_path)
-        if exe:
+        brain = brain_for(cfg, "code", find_code)
+        if brain is not None:
             from abdoh.claude.fallback import with_fallback
 
-            return with_fallback(cfg, ClaudeCodeBrain(cfg, exe))
+            return with_fallback(cfg, brain)
         if backend == "code":
             log.warning("claude.backend is 'code' but Claude Code wasn't found")
             return None
-    if backend in ("auto", "api") and cfg.anthropic_api_key:
-        from abdoh.claude.api import ApiBrain
-
-        return ApiBrain(cfg)
-    if backend in ("auto", "openrouter") and cfg.openrouter_api_key:
-        from abdoh.claude.openrouter import OpenRouterBrain
-
-        return OpenRouterBrain(cfg)
-    if backend in ("auto", "chatgpt"):
-        from abdoh.claude.chatgpt import Account, ChatGPTBrain
-
-        account = Account.of(cfg)
-        # Chosen: even without the plan allowed (it then says how to allow it). Automatic:
-        # only once it is.
-        if account.plan_usage or (backend == "chatgpt" and account.connected):
-            return ChatGPTBrain(cfg)
+    for account in ("api", "openrouter", "chatgpt"):
+        if backend in ("auto", account):
+            brain = brain_for(cfg, account, chosen=backend == account)
+            if brain is not None:
+                return brain
     return None

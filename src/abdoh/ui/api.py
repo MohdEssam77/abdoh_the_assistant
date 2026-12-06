@@ -637,7 +637,11 @@ class AppApi:
         key = str(key or "").strip()
         if key and (len(key) < 8 or any(c.isspace() for c in key)):
             return {"ok": False, "error": "That doesn't look like a Munsit key."}
-        save_api_key(self._cfg.env_path, key, MUNSIT_KEY)
+        try:
+            save_api_key(self._cfg.env_path, key, MUNSIT_KEY)
+        except OSError as e:
+            log.warning("Couldn't save the Munsit key: %s", e)
+            return {"ok": False, "error": f"Couldn't save the key: {e.strerror or e}."}
         cfg = self._config()
         return {"ok": True, "settings": settings_view(cfg), "restart": self._restart_needed(cfg)}
 
@@ -1064,12 +1068,15 @@ class AppApi:
 
     def _claude_action(self, action, *args, refresh: bool = False) -> dict:
         try:
-            action(*args)
+            note = action(*args)
         except self._claude().SetupError as e:
             return {"ok": False, "error": str(e)}
+        except OSError as e:
+            log.warning("An AI setting couldn't be changed: %s", e)
+            return {"ok": False, "error": f"That didn't work: {e.strerror or e}."}
         if refresh:
             self.refresh_claude()
-        return {"ok": True}
+        return {"ok": True, "note": note} if isinstance(note, str) and note else {"ok": True}
 
     # ----- smart lamps -----
 
@@ -1191,9 +1198,10 @@ class AppApi:
     def picture_price(self, model) -> dict:
         return self._claude().picture_price(str(model or ""))
 
-    def claude_test(self) -> dict:
-        """Ask Claude for one word, to check the connection."""
-        return self._claude().check_connection(self._config())
+    def claude_test(self, which="") -> dict:
+        """Ask the AI for one word, to check the connection: `which` account (code, api,
+        openrouter, chatgpt, ...), or "" for the one that answers now."""
+        return self._claude().check_connection(self._config(), str(which or ""))
 
     # ----- your ChatGPT plan (Sign in with ChatGPT) -----
 

@@ -141,10 +141,10 @@ def status_error(cls, code):
         (status_error(anthropic.AuthenticationError, 401), "rejected your API key"),
         (status_error(anthropic.NotFoundError, 404), "wasn't found"),
         (status_error(anthropic.RateLimitError, 429), "busy"),
-        (status_error(anthropic.InternalServerError, 500), "couldn't reach Claude"),
+        (status_error(anthropic.InternalServerError, 500), "busy"),
         (
             anthropic.APITimeoutError(httpx.Request("POST", "https://api.anthropic.com")),
-            "couldn't reach Claude",
+            "took too long",
         ),
     ],
 )

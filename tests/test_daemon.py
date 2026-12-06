@@ -184,7 +184,7 @@ def test_set_key_saves_env_and_connects(tmp_path):
     daemon.handle_request("set_key", "sk-new")
     assert (tmp_path / ".env").read_text() == "OTHER=1\nANTHROPIC_API_KEY=sk-new\n"
     assert cfg.has_api_key and router.brain is not None
-    info = {"name": "Claude", "label": "Claude", "status": "API key"}
+    info = {"name": "Claude", "label": "Claude", "account": "api", "status": "API key"}
     assert ("claude", info) in bus.pending_events()
 
 
@@ -432,11 +432,14 @@ def test_claude_status_is_reported_then_refined():
         if ("claude", PRO_STATUS) in events:
             break
         threading.Event().wait(0.01)
-    assert events[0] == ("claude", {"name": "Claude", "label": "Claude", "status": "Claude Code"})
+    first = {"name": "Claude", "label": "Claude", "account": "", "status": "Claude Code"}
+    assert events[0] == ("claude", first)
     assert ("claude", PRO_STATUS) in events
 
 
-PRO_STATUS = {"name": "Claude", "label": "Claude", "status": "Pro subscription (Claude Code)"}
+PRO_STATUS = {
+    "name": "Claude", "label": "Claude", "account": "", "status": "Pro subscription (Claude Code)"
+}  # fmt: skip
 
 
 def test_no_claude_is_reported():

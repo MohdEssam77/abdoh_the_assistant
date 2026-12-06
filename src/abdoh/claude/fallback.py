@@ -110,6 +110,10 @@ class FallbackBrain(Brain):
         return self.current.name
 
     @property
+    def account_id(self) -> str:
+        return getattr(self.current, "account_id", "")
+
+    @property
     def remembers(self) -> bool:
         return getattr(self.current, "remembers", False)
 

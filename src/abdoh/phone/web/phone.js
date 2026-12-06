@@ -1924,8 +1924,10 @@ function settingRow(s) {
     control.addEventListener("change", () => save(control.value, () => { control.value = was; }));
   } else {
     const shown = el("span", { class: "prefs-value" });
-    const show = (v) => { shown.textContent = s.unit === "%" ? `${v}%` : `${v}${s.unit ? ` ${s.unit}` : ""}`; };
-    const slider = el("input", { type: "range", class: "prefs-range", min: s.low, max: s.high, step: s.step, value: s.value, "aria-label": s.label });
+    const show = (v) => {
+      shown.textContent = v == null || v === "" ? "not set" : s.unit === "%" ? `${v}%` : `${v}${s.unit ? ` ${s.unit}` : ""}`;
+    };
+    const slider = el("input", { type: "range", class: "prefs-range", min: s.low, max: s.high, step: s.step, value: s.value == null ? s.low : s.value, "aria-label": s.label });
     show(s.value);
     const was = s.value;
     slider.addEventListener("input", () => show(slider.value));

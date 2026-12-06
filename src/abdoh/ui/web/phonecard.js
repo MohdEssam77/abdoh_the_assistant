@@ -113,7 +113,7 @@
     if (!phones.length) return state.on ? row("Your phones", "None paired yet.", null) : null;
     return el("div", { class: "phone-list" },
       el("div", { class: "phone-list-head" }, el("b", {}, "Your phones")),
-      phones.map((p) => row(p.name, `Paired ${ago(p.added)} · used ${ago(p.seen)}`,
+      phones.map((p) => row(p.name, [p.added ? `Paired ${ago(p.added)}` : "", p.seen ? `used ${ago(p.seen)}` : "not used yet"].filter(Boolean).join(" · "),
         el("button", { class: "btn small", onclick: async (e) => {
           e.currentTarget.disabled = true;
           await call("phone_remove", p.id);
