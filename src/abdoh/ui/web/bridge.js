@@ -26,6 +26,7 @@ const Bridge = (() => {
         actions: ["open_url", "open_app", "play_youtube", "media", "timer", "volume", "brightness", "app_volume", "remind", "note", "mode", "displays", "audio_output", "dark_mode", "lamp", "window"], folders: [], connectors: ["Gmail", "Google Calendar"],
         instructions: "", timeout_seconds: 120, followup_seconds: 60, listen_after_question: true,
         translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", fallback: true,
+        order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
       },
     };
     const history = params.get("demo") === "empty" ? [] : [
@@ -225,7 +226,7 @@ const Bridge = (() => {
           F("skills", "do", "Everyday things, instantly", "bolt", "Timers, reminders, volume, apps, music, notes: done at once, without Claude.", ["Set a timer for 10 minutes", "Volume 30"], "on", { try: "What's 15 percent of 80?" }),
           F("power", "do", "Sleep, shut down, restart", "power", "“Shut down in 30 minutes”: Abdoh asks first when it's now.", ["Shut down in 30 minutes"], "off"),
           F("claude", "claude", "Ask anything", "sparkles", "Everything your commands don't cover goes to Claude, with your own plan.", ["What's the weather in Cairo tomorrow?"]),
-          F("fallback", "claude", "ChatGPT when Claude's limit runs out", "swap", "With both connected, your ChatGPT plan takes over until Claude's limit resets.", [], "needs"),
+          F("fallback", "claude", "The next AI when one runs out", "swap", "When one of your AI accounts can't answer (its limit, credit or key), the next one does.", [], "needs"),
           F("look", "screen", "Look at my screen", "eye", "“What does this error mean?”: Claude looks at the screen you're using.", ["What does this error mean?", "Read this to me"]),
           F("watch", "screen", "Watch me while I work", "eye", "Abdoh watches your screen as you work: it tells you about mistakes, and gives tips if you want.", ["Watch me fill in this form and tell me if I get anything wrong", "Watch while I shop and give me suggestions"]),
           F("codoh", "codoh", "Codoh, your coding assistant", "code", "Open a folder and let Claude or ChatGPT read, change and run your code.", ["Abdoh, open Codoh"], "on", { where: { page: "codoh", label: "Codoh" } }),
@@ -439,8 +440,9 @@ const Bridge = (() => {
         installed: true, signed_in: true, plan: "pro", method: "claude.ai", has_api_key: false, api_key_source: "",
         has_openrouter_key: demoOpenRouter, openrouter_key_source: demoOpenRouter ? (params.get("key") === "windows" ? "environment" : "file") : "",
         // ?problem=limit: Claude's limit reached until 8 PM (the card's status)
-        health: params.get("problem") ? { code: { kind: params.get("problem"), message: "Claude's usage limit is reached. It resets at 8 PM.", until: new Date().setHours(20, 0, 0, 0) / 1000 } } : {},
+        health: params.get("problem") ? { code: { kind: params.get("problem"), message: "Claude's usage limit is reached. It resets at 8 PM.", until: new Date().setHours(20, 0, 0, 0) / 1000, resets_at: new Date().setHours(20, 0, 0, 0) / 1000 } } : {},
         openrouter_model: settings.claude.openrouter_model || "openrouter/auto",
+        order: settings.claude.order, present: ["code", ...(demoChatGPT ? ["chatgpt"] : []), ...(demoOpenRouter ? ["openrouter"] : [])],
         backend: settings.claude.backend, using: settings.claude.backend === "chatgpt" && demoChatGPT ? "chatgpt" : "code", connected: true,
         chatgpt: { connected: demoChatGPT, email: demoChatGPT ? "you@example.com" : "", plan_usage: demoChatGPT, model: settings.claude.chatgpt_model || "" },
         summary: settings.claude.backend === "chatgpt" && demoChatGPT ? "Using your ChatGPT plan." : "Connected with your Pro plan.",
@@ -654,7 +656,7 @@ const Bridge = (() => {
       phone_state: async () => ({ on: false, running: false, port: 47811, error: "", download: "", phones: [], tailscale: { installed: false, running: false, signed_in: false, https: false, shared: false, address: "", error: "" } }),
       logs: async () => ({ ok: true, entries: [], total: 0, problems: 0, path: "" }),
       claude_status: async () => ({ installed: false, signed_in: false, plan: "", method: "", has_api_key: false, api_key_source: "", has_openrouter_key: false,
-        openrouter_key_source: "", health: {}, openrouter_model: null, backend: "auto", using: null, connected: false,
+        openrouter_key_source: "", health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
         chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
       connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
       stop_watching: none,
