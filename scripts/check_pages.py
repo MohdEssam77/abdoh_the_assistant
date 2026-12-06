@@ -14,8 +14,8 @@ import tempfile
 
 from take_screenshots import PAGE, PHONE, find_edge
 
-PAGES = ["home", "codoh", "modes", "lamps", "roles", "memory", "commands", "permissions",
-         "settings", "catalog"]  # fmt: skip
+PAGES = ["home", "codoh", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
+         "permissions", "settings", "catalog"]  # fmt: skip
 PHONE_VIEWS = ["", "open=codoh", "open=codoh&chat=c1", "show=screen", "open=settings",
                "open=controls"]  # fmt: skip
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")

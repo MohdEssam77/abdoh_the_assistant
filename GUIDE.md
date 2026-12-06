@@ -450,6 +450,15 @@ but Claude Code's own tools (your files, web search, Gmail and Calendar) don't, 
 exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
 `.env`: `OPENROUTER_API_KEY=...`; `claude.backend: openrouter` always uses it.
 
+**Pictures made by AI** (with an OpenRouter key, whichever AI answers): "make me a picture of
+a really cool coffee mug" opens the board with the picture; asked from the phone, the phone
+shows it too, as a card you can save to Photos. Every picture is kept in `Pictures\Abdoh`,
+named by its date and a few words ("2026-12-07 a really cool coffee mug.png"), since each one
+cost a little. The board's **Open** and **Show in folder** open it, and "put it on my desktop"
+(or in Downloads) copies the latest one there. Every request tells the AI whether pictures are
+on (and the credit left), so without a key it says they need an OpenRouter key and offers a
+drawing or a photo instead.
+
 The window names the AI that answers: the sidebar shows e.g. "ChatGPT: your plan (gpt-5.1)" or
 "Gemini: OpenRouter (google/gemini-2.5-flash)", and Permissions, Memory and the Catalog say
 "ChatGPT" or "Gemini" where they used to say Claude. Features only Claude has (files, Gmail and
@@ -823,7 +832,8 @@ teacher, Math teacher, Programming teacher). Each role has:
   Commons has nothing) or opens a picture Claude found on the web, keeps it for a week in
   `board/` in its data folder, and the page never loads anything from the internet. With an
   **OpenRouter key**, a role can also have a picture **made by AI** where no photo would do ("draw
-  me the kitchen of my dreams"): Settings → AI card → **Picture model** chooses the model and
+  me the kitchen of my dreams"; without a role too, see **Pictures made by AI** in section 4):
+  Settings → AI card → **Picture model** chooses the model and
   shows what a picture costs (FLUX 3 Klein, the default, about $0.009) and the credit left.
   Abdoh checks the credit first and says so if it's too low; a picture is made once per
   description, so asking again costs nothing. Code has a **Copy**

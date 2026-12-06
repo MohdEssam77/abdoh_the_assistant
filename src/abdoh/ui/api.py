@@ -168,6 +168,7 @@ def _open_path(target) -> None:
 # Installing an update: the window says so for this long, then Abdoh closes for the installer.
 UPDATE_CLOSE_SECONDS = 2.0
 PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
+AI_PICTURE_GONE = "That picture isn't in Pictures › Abdoh any more."
 # Edge made no PDF: the page opens the print dialog instead.
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
 
@@ -829,6 +830,39 @@ class AppApi:
             subprocess.Popen(["explorer", f"/select,{path}"])  # noqa: S603, S607
         else:
             self._open_path(str(path.parent))
+        return {"ok": True}
+
+    def _ai_picture(self, path) -> Path | None:
+        """A picture made by AI, only from where they're kept (Pictures, Abdoh)."""
+        from abdoh.claude.code import user_folders
+        from abdoh.pictures import AI_FOLDER
+
+        folder = (user_folders()["Pictures"] / AI_FOLDER).resolve()
+        try:
+            found = Path(str(path or "")).resolve()
+        except (OSError, ValueError):
+            return None
+        return found if found.parent == folder and found.is_file() else None
+
+    def open_ai_picture(self, path) -> dict:
+        """The board's Open: a picture made by AI, in the Photos app (or what opens pictures)."""
+        found = self._ai_picture(path)
+        if found is None:
+            return {"ok": False, "error": AI_PICTURE_GONE}
+        self._open_path(str(found))
+        return {"ok": True}
+
+    def show_ai_picture(self, path) -> dict:
+        """The board's Show in folder: Pictures, Abdoh, with the picture selected."""
+        found = self._ai_picture(path)
+        if found is None:
+            return {"ok": False, "error": AI_PICTURE_GONE}
+        if sys.platform == "win32":
+            import subprocess
+
+            subprocess.Popen(["explorer", f"/select,{found}"])  # noqa: S603, S607
+        else:
+            self._open_path(str(found.parent))
         return {"ok": True}
 
     def open_folder(self, which) -> bool:

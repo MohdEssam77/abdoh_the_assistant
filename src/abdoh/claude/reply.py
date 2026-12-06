@@ -100,6 +100,9 @@ SAVE_STEPS = "save_steps"
 SHOW_SCREEN = "show_screen"
 # ... and a file from the computer goes to it (abdoh/phone/files.py checks it).
 SEND_FILE = "send_file"
+# The latest picture made by AI, copied to the desktop, Downloads or Pictures (any AI: the ones
+# without file tools too).
+SAVE_PICTURE = "save_picture"
 
 _ACTION = re.compile(r"^ACTION\s+([A-Za-z_]+)\s*:\s*(.+)$")
 # What a role shows instead of saying (code, equations, steps): between these, never spoken.

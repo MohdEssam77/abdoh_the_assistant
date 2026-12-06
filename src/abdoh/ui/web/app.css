@@ -971,3 +971,5 @@ details.card.advanced[open] > summary .chev svg { transform: rotate(180deg); }
 .phone-list-head + .row { border-top: 0; }
 @media (max-width: 860px) { .phone-pair { flex-direction: column; } }
 
+.board-picture-actions { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
+@media print { .board-picture-actions { display: none; } }
