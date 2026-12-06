@@ -640,25 +640,47 @@ def brain_for(cfg: Config, account: str, find_code=None, chosen: bool = False) -
     return None
 
 
+def has_account(cfg: Config, account: str, find_code=None) -> bool:
+    """Is the account there for Automatic (installed, a key saved, the plan allowed)? Quick:
+    nothing is made or asked online."""
+    if account == "code":
+        from abdoh.claude.code import find_claude_code
+
+        return bool((find_code or find_claude_code)(cfg.claude.code_path))
+    if account == "api":
+        return bool(cfg.anthropic_api_key)
+    if account == "openrouter":
+        return bool(cfg.openrouter_api_key)
+    if account == "chatgpt":
+        from abdoh.claude.chatgpt import Account
+
+        return Account.of(cfg).plan_usage
+    return False
+
+
+def auto_accounts(cfg: Config, find_code=None) -> list[str]:
+    """The accounts Automatic uses, in `claude.order`."""
+    from abdoh.config import ai_order
+
+    return [a for a in ai_order(cfg.claude.order) if has_account(cfg, a, find_code)]
+
+
 def make_brain(cfg: Config, find_code=None) -> Brain | None:
-    """Claude Code if it's installed (paid by your subscription), else the API if a key is set,
-    else OpenRouter, else your ChatGPT plan (or the one `claude.backend` names). Claude Code
-    comes with your ChatGPT plan behind it for when its limit runs out (claude.fallback)."""
+    """The brain `claude.backend` says: Automatic is every account that's there, in
+    `claude.order`, the next answering when one can't (abdoh/claude/chain.py); or only one."""
     backend = cfg.claude.backend
     if backend == "off":
         return None
-    if backend in ("auto", "code"):
-        brain = brain_for(cfg, "code", find_code)
-        if brain is not None:
-            from abdoh.claude.fallback import with_fallback
+    if backend != "auto":
+        brain = brain_for(cfg, backend, find_code, chosen=True)
+        if brain is None:
+            log.warning("claude.backend is %r, but that account isn't there", backend)
+        return brain
+    accounts = auto_accounts(cfg, find_code)
+    if not accounts:
+        return None
+    if len(accounts) == 1 or not cfg.claude.fallback:
+        return brain_for(cfg, accounts[0], find_code)
+    from abdoh.claude.chain import ChainBrain
 
-            return with_fallback(cfg, brain)
-        if backend == "code":
-            log.warning("claude.backend is 'code' but Claude Code wasn't found")
-            return None
-    for account in ("api", "openrouter", "chatgpt"):
-        if backend in ("auto", account):
-            brain = brain_for(cfg, account, chosen=backend == account)
-            if brain is not None:
-                return brain
-    return None
+    return ChainBrain(accounts, lambda account: brain_for(cfg, account, find_code))

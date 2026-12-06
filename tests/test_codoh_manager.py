@@ -285,6 +285,34 @@ def test_a_claude_chat_moves_when_sent_during_the_limit(world):
     assert world.engines[-1].engine == "chatgpt" and world.engines[-1].sent == ["b"]
 
 
+def test_a_chatgpt_chat_moves_to_claude_when_its_limit_runs_out(world):
+    from abdoh.claude import health
+
+    world.cfg.claude.order = ["chatgpt", "code"]  # the user's order: ChatGPT first
+    codoh = world.codoh
+    chat_id = world.chat()
+    assert codoh.chat(chat_id)["chat"]["engine"] == "chatgpt"
+    codoh.send(chat_id, "Fix the tests")
+    world.engines[0].on_event({"type": "done", "ok": False, "error": "x", "limit": True})
+    claude = world.engines[1]
+    assert claude.engine == "claude" and claude.sent[0].endswith("Fix the tests")
+    note = items(codoh, chat_id, "note")[-1]["text"]
+    assert note == "Your ChatGPT plan's limit is used up for now, so Claude continues this chat."
+    assert health.resting("chatgpt", world.clock)  # Abdoh's Automatic skips it too
+
+
+def test_claudes_limit_in_codoh_rests_it_for_abdoh_and_a_success_clears_it(world):
+    from abdoh.claude import health
+
+    codoh = world.codoh
+    chat_id = world.chat()
+    codoh.send(chat_id, "a")
+    world.engines[0].on_event({"type": "done", "limit": True, "resets_at": world.clock.now + 60})
+    assert health.resting("code", world.clock)["until"] == world.clock.now + 60
+    world.engines[-1].on_event({"type": "done", "ok": True})
+    assert not health.resting("chatgpt", world.clock)
+
+
 def test_no_takeover_when_switched_off(world):
     world.cfg.claude.fallback = False
     chat_id = world.chat()

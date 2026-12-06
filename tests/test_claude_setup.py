@@ -411,3 +411,26 @@ def test_connectors_need_claude_code():
 
     state = connectors(Config(), find=lambda path: None, listing=lambda exe: [])
     assert state["available"] is False and "Claude Code" in state["reason"]
+
+
+def test_signing_in_again_ends_a_signed_out_rest(tmp_path):
+    from abdoh.claude import health
+    from abdoh.claude.setup import claude_state
+
+    health.failed("code", "signed_out", "Claude Code isn't signed in.", 0.0)
+    cfg = Config(app_dir=tmp_path)
+    state = claude_state(cfg, find=lambda _: tmp_path / "claude.exe", status=lambda _: {})
+    assert state["health"]["code"]["kind"] == "signed_out"
+    claude_state(cfg, find=lambda _: tmp_path / "claude.exe", status=lambda _: {"loggedIn": True})
+    assert health.of("code") is None
+
+
+def test_the_card_gets_the_order_and_the_accounts_there(tmp_path):
+    from abdoh.claude.setup import claude_state
+
+    cfg = Config(app_dir=tmp_path, openrouter_api_key="sk-or-x")
+    cfg.claude.order = ["openrouter", "code"]
+    state = claude_state(cfg, find=lambda _: tmp_path / "claude.exe", status=lambda _: {})
+    assert state["order"][:3] == ["openrouter", "code", "chatgpt"]
+    assert state["present"] == ["openrouter", "code"]
+    assert state["using"] == "openrouter"

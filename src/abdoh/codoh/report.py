@@ -167,7 +167,7 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
 
 def report(codoh, request: str, now: float | None = None) -> str:
     """Claude's follow-up: Codoh's recent chats, then what to answer."""
-    from abdoh.claude.fallback import clock
+    from abdoh.claude.chain import clock
 
     now = time.time() if now is None else now
     summaries = codoh.store.chats()

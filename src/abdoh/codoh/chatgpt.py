@@ -207,6 +207,7 @@ class ChatGPTChat:
     def _run(self) -> None:
         started = time.monotonic()
         error = None
+        limit = None  # the plan's limit was reached (resets then, or None when it didn't say)
         try:
             if not self.account.plan_usage:
                 raise BrainError(OFF)
@@ -234,6 +235,7 @@ class ChatGPTChat:
         except BrainError as e:
             if not self._stop.is_set():
                 error = str(e)
+                limit = (e.resets_at or 0.0) if e.limit else None
         except Exception as e:
             if not self._stop.is_set():
                 log.exception("Codoh: the ChatGPT chat failed")
@@ -248,8 +250,8 @@ class ChatGPTChat:
                 "type": "done",
                 "ok": error is None,
                 "error": error,
-                "limit": False,
-                "resets_at": None,
+                "limit": limit is not None,
+                "resets_at": limit or None,
                 "stopped": stopped,
                 "seconds": round(time.monotonic() - started, 1),
             }

@@ -442,6 +442,25 @@ PRO_STATUS = {
 }  # fmt: skip
 
 
+def test_automatic_going_back_is_shown_and_a_kept_chain_adopts_new_settings():
+    from abdoh.claude.chain import ChainBrain
+
+    bus = Bus()
+    router = StubRouter([])
+    daemon = make_daemon(router, bus=bus)
+    daemon._claude_switched("chatgpt", False)  # said in the reply already
+    daemon._claude_switched("code", True)
+    history = [e for e in bus.pending_events() if e[0] == "history"]
+    assert history == [("history", "Abdoh: Claude answers again.")]
+
+    old = ChainBrain(["code", "chatgpt"], lambda a: None)
+    new = ChainBrain(["code", "chatgpt"], lambda a: None)
+    router.brain = old
+    daemon._use_brain(new)
+    assert router.brain is old and old._make is new._make
+    assert old.on_switch is None  # not connected again: it was already
+
+
 def test_no_claude_is_reported():
     bus = Bus()
     daemon = make_daemon(StubRouter([]), bus=bus)

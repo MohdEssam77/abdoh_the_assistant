@@ -33,6 +33,9 @@ DEFAULT_APP_DIR = _default_app_dir()
 
 
 CLAUDE_BACKENDS = ("auto", "code", "api", "openrouter", "chatgpt", "off")
+# The AI accounts, in Automatic's default order: the plans first (already paid for), then the
+# pay-per-use keys (abdoh/claude/health.py names them)
+AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 # Who turns Arabic into text: Whisper on this computer, or Munsit (CNTXT AI) in the cloud.
 ARABIC_SPEECH = ("whisper", "munsit")
@@ -88,19 +91,28 @@ NEW_ACTIONS = {
 }
 
 
+def ai_order(order) -> list[str]:
+    """`claude.order` as Abdoh uses it: the known accounts in the order given, each once, with
+    any it doesn't name (a new kind of account) after them in the default order."""
+    given = [a for a in (order if isinstance(order, list | tuple) else []) if a in AI_ORDER]
+    given = list(dict.fromkeys(given))
+    return given + [a for a in AI_ORDER if a not in given]
+
+
 @dataclass
 class ClaudeConfig:
-    # auto: Claude Code if installed (subscription), else the API key, else OpenRouter, else
-    # your ChatGPT plan (once connected in Settings)
+    # auto: every account you connected, in `order` (the next answers when one can't); or one:
+    # code (your Claude account), chatgpt, api (Claude API key), openrouter; or off
     backend: str = "auto"
+    order: list[str] = field(default_factory=lambda: list(AI_ORDER))
     code_path: str = ""  # claude.exe; empty = find it
     code_model: str = ""  # empty = your Claude Code default
     model: str = "claude-opus-5-5"  # API key only
     max_tokens: int = 4000  # API key and OpenRouter only
     openrouter_model: str = "openrouter/auto"  # OpenRouter only: any model there
     chatgpt_model: str = ""  # your ChatGPT plan only: one of its models; empty = its first
-    # When Claude Code reaches your plan's usage limit, your ChatGPT plan answers until it resets
-    # (only once ChatGPT is connected and allowed; abdoh/claude/fallback.py)
+    # Automatic: when an account can't answer (its limit, credit, key...), the next one in
+    # `order` does until it's back (abdoh/claude/chain.py). Off: only the first one answers.
     fallback: bool = True
     # Pictures made by AI on the board (with an OpenRouter key): the model that makes them
     openrouter_image_model: str = "black-forest-labs/flux-3-image-klein"
@@ -372,6 +384,7 @@ def load_config(app_dir: Path | None = None) -> Config:
     if claude.backend not in CLAUDE_BACKENDS:
         log.warning("Unknown claude.backend %r; using 'auto'", claude.backend)
         claude.backend = "auto"
+    claude.order = ai_order(claude.order)
 
     cfg = Config(
         **kwargs,

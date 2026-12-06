@@ -44,21 +44,30 @@ class SetupError(RuntimeError):
 
 
 def using(cfg: Config, exe: Path | None) -> str | None:
-    """How Abdoh reaches Claude now: "code" (your account), "api" (your key), "openrouter"
-    (your OpenRouter key), "chatgpt" (your ChatGPT plan), or None."""
-    backend = cfg.claude.backend
-    if backend in ("auto", "code") and exe:
-        return "code"
-    if backend in ("auto", "api") and cfg.has_api_key:
-        return "api"
-    if backend in ("auto", "openrouter") and cfg.has_openrouter_key:
-        return "openrouter"
-    from abdoh.claude.chatgpt import Account
+    """Which account answers first: "code" (your Claude account), "api" (your key),
+    "openrouter" (your OpenRouter key), "chatgpt" (your ChatGPT plan), or None. In Automatic,
+    the first one there in `claude.order` that isn't resting."""
+    from abdoh.claude import health
+    from abdoh.claude.brain import auto_accounts
 
-    account = Account.of(cfg)
-    if (backend == "chatgpt" and account.connected) or (backend == "auto" and account.plan_usage):
-        return "chatgpt"
-    return None
+    backend = cfg.claude.backend
+    if backend == "code":
+        return "code" if exe else None
+    if backend == "api":
+        return "api" if cfg.has_api_key else None
+    if backend == "openrouter":
+        return "openrouter" if cfg.has_openrouter_key else None
+    if backend == "chatgpt":
+        from abdoh.claude.chatgpt import Account
+
+        return "chatgpt" if Account.of(cfg).connected else None
+    if backend != "auto":
+        return None
+    accounts = auto_accounts(cfg, lambda _path: exe)
+    if not cfg.claude.fallback:
+        accounts = accounts[:1]
+    free = [a for a in accounts if not health.resting(a)]
+    return (free or accounts or [None])[0]
 
 
 def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict:
@@ -95,7 +104,14 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
     else:
         summary = "Not connected."
     from abdoh.claude import chatgpt, health
+    from abdoh.claude.brain import auto_accounts
+    from abdoh.config import ai_order
 
+    signed = {health.CODE: signed_in, health.CHATGPT: chatgpt.Account.of(cfg).plan_usage}
+    for account, now_in in signed.items():  # signed in again: it doesn't rest anymore
+        problem = health.of(account)
+        if now_in and problem and problem["kind"] == "signed_out":
+            health.forget(account)
     return {
         "installed": bool(exe),
         "signed_in": signed_in,
@@ -108,6 +124,8 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
             api_key_source(cfg.app_dir, OPENROUTER_KEY) if cfg.has_openrouter_key else ""
         ),
         "health": health.snapshot(),
+        "order": ai_order(cfg.claude.order),  # Automatic's, and the ones it has now
+        "present": auto_accounts(cfg, lambda _path: exe),
         "openrouter_model": cfg.claude.openrouter_model,
         "backend": cfg.claude.backend,
         "using": via,
@@ -388,11 +406,13 @@ def check_connection(cfg: Config, which: str = "", make=make_brain, make_for=Non
         brain = make(cfg)
         if brain is None:
             return {"ok": False, "error": NOT_CONNECTED}
-    account = which or getattr(brain, "account_id", "")
+    # Automatic keeps its own accounts' health as it goes
+    account = which or ("" if hasattr(brain, "accounts") else getattr(brain, "account_id", ""))
     try:
         reply = "".join(brain.stream("Reply with just the word OK.")).strip()
     except BrainError as e:
-        health.failed(account, e.kind, str(e), e.resets_at or 0.0)
+        until = health.rest_until(e.kind, e.resets_at)
+        health.failed(account, e.kind, str(e), until, resets_at=e.resets_at)
         return {"ok": False, "error": str(e), **({"kind": e.kind} if e.kind else {})}
     except Exception as e:
         log.exception("The AI test failed")

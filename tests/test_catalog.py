@@ -58,7 +58,7 @@ def test_status_follows_the_settings(tmp_path):
     cfg.voice_interrupts = False
     found = {f["id"]: f["status"] for f in catalog.catalog(cfg)["features"]}
     assert found["memory"]["state"] == "off" and found["interrupt"]["state"] == "off"
-    assert found["fallback"]["state"] == "needs"  # no ChatGPT plan here
+    assert found["fallback"]["state"] == "needs"  # one AI at most here
     assert found["lamps"]["state"] == "needs"
 
 

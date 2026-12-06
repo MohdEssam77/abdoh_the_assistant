@@ -321,6 +321,9 @@ class Daemon:
         changed, the open conversation is kept."""
         old = self.router.brain
         if old is not None and brain is not None and old.same_setup(brain):
+            adopt = getattr(old, "adopt", None)  # Automatic: the other accounts' new settings
+            if adopt is not None:
+                adopt(brain)
             brain.close()
         else:
             self.router.brain = brain
@@ -337,7 +340,7 @@ class Daemon:
         brain.on_activity = self._activity
         brain.on_step = self._step  # the phone shows each step
         brain.state = self._state_line  # the mode that's on, with every message
-        if hasattr(brain, "on_switch"):  # ChatGPT answers while Claude's limit is used up
+        if hasattr(brain, "on_switch"):  # Automatic: another account answers now
             brain.on_switch = self._claude_switched
         warm_up = getattr(brain, "warm_up", None)
         if warm_up:
@@ -1648,11 +1651,14 @@ class Daemon:
             "history", "Abdoh: Claude key saved." if key else "Abdoh: Claude key removed."
         )
 
-    def _claude_switched(self, chatgpt: bool) -> None:
-        """Your ChatGPT plan took over from Claude (its limit ran out), or Claude is back. The
-        switch to ChatGPT is said in the reply; going back is only shown."""
-        if not chatgpt:
-            self.bus.emit("history", "Abdoh: Claude's limit has reset, so Claude answers again.")
+    def _claude_switched(self, account: str, back: bool) -> None:
+        """Automatic moved to another AI account: on to the next one (said in the reply), or
+        back to one before it once it rested (only shown)."""
+        if back:
+            from abdoh.claude.chain import WHO
+
+            who = WHO.get(account, account)
+            self.bus.emit("history", f"Abdoh: {who[:1].upper()}{who[1:]} answers again.")
         self._report_claude()
 
     def _report_claude(self) -> None:

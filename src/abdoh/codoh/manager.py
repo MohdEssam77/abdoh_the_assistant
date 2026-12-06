@@ -5,9 +5,11 @@ cards, approval cards, notes and errors. Every change bumps the chat's revision,
 asks for the items changed since the revision it has (`chat(id, since)`), several times a
 second while a reply runs.
 
-A chat moves to the other plan when the user picks a model of it, or by itself when Claude's
-usage limit runs out and the ChatGPT plan is connected (claude.fallback): the new engine gets
-a summary of the chat so far, made from the items (ABDOH_EPIC_9.md, 3.1.3).
+A chat moves to the other plan when the user picks a model of it, or by itself when its plan
+can't work now (a used-up limit, signed out) and another is connected (claude.fallback), in the
+user's order (claude.order), the way Abdoh's Automatic goes on to the next account: the new
+engine gets a summary of the chat so far, made from the items (ABDOH_EPIC_9.md, 3.1.3). Which
+plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same limit.
 """
 
 import logging
@@ -22,13 +24,15 @@ from abdoh.config import Config
 log = logging.getLogger(__name__)
 
 IDLE_SECONDS = 900.0  # a chat's Claude Code process is closed after this long unused
-RETRY_SECONDS = 1800.0  # Claude's limit without a reset time: try Claude again after this
 MODELS_SECONDS = 600.0  # the ChatGPT plan's models are asked again after this
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
 NEW_CHAT = "New chat"
 ENGINE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT"}
-SWITCHED = "Claude's limit is used up{until}, so your ChatGPT plan continues this chat."
+MOVED = "{why}, so {who} continues this chat."
+# Each engine's AI account (abdoh.claude.health), and the problems that move a chat on
+ENGINE_ACCOUNT = {"claude": "code", "chatgpt": "chatgpt"}
+MOVES_ON = ("limit", "signed_out", "credit", "key")
 HANDOFF = """(This chat started with another coding assistant, {before}. It's yours now: here is \
 what happened so far, oldest first. The files on disk are as it left them.)
 {lines}
@@ -75,9 +79,16 @@ VERBS = {"read": "read", "search": "searched", "list": "listed", "edit": "edited
 
 
 def clock(epoch: float) -> str:
-    from abdoh.claude.fallback import clock as fmt
+    from abdoh.claude.chain import clock as fmt
 
     return fmt(epoch)
+
+
+def _until_text(limit: dict | None) -> str:
+    """ "until 8 PM" when the plan said when its limit resets, "for now" when not, "" (no limit)."""
+    if not limit:
+        return ""
+    return f"until {clock(limit['resets_at'])}" if limit["resets_at"] else "for now"
 
 
 def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
@@ -205,7 +216,6 @@ class Codoh:
         self._chatgpt_list: list[dict] = []
         self._chatgpt_at = 0.0
         self._chatgpt_error = ""
-        self.limited_until = 0.0  # Claude's limit is used up until then (0: it isn't)
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
@@ -246,15 +256,48 @@ class Codoh:
         }
 
     def default_engine(self) -> str:
+        """A new chat's engine: the first ready one in the user's order that can work now."""
         ready = self.engines()
-        if ready["claude"]["ready"] and not (self.claude_limited() and ready["chatgpt"]["ready"]):
+        usable = [e for e in self._engine_order() if ready[e]["ready"]]
+        if not usable:
             return "claude"
-        return "chatgpt" if ready["chatgpt"]["ready"] else "claude"
+        if self.cfg.claude.fallback:
+            free = [e for e in usable if not self._resting(e)]
+            if free:
+                return free[0]
+        return usable[0]
+
+    def _engine_order(self) -> list[str]:
+        """Codoh's engines in the user's AI order (claude.order)."""
+        from abdoh.config import ai_order
+
+        engines = {account: engine for engine, account in ENGINE_ACCOUNT.items()}
+        return [engines[a] for a in ai_order(self.cfg.claude.order) if a in engines]
+
+    def _resting(self, engine: str) -> dict | None:
+        """The engine's plan's problem while it can't work (its limit, signed out), or None."""
+        from abdoh.claude import health
+
+        problem = health.resting(ENGINE_ACCOUNT.get(engine, engine), self._now)
+        return problem if problem and problem["kind"] in MOVES_ON else None
+
+    def _next_engine(self, engine: str) -> str | None:
+        """Where a chat of `engine` goes on: the next ready engine in the user's order that can
+        work now (None: there's none, or the takeover is off)."""
+        if not self.cfg.claude.fallback:
+            return None
+        ready = self.engines()
+        for other in self._engine_order():
+            if other != engine and ready[other]["ready"] and not self._resting(other):
+                return other
+        return None
 
     def claude_limited(self) -> bool:
-        if self.limited_until and self._now() >= self.limited_until:
-            self.limited_until = 0.0
-        return bool(self.limited_until)
+        return bool(self._claude_limit())
+
+    def _claude_limit(self) -> dict | None:
+        problem = self._resting("claude")
+        return problem if problem and problem["kind"] == "limit" else None
 
     def models(self, refresh: bool = False) -> dict:
         """Both plans' models: Claude's from Claude Code (asked once in the background), the
@@ -321,14 +364,14 @@ class Codoh:
                     for c in chats:
                         if c["id"] == chat.data["id"]:
                             c["running"] = True
-        limited = self.claude_limited()
+        limited = self._claude_limit()  # the page says until when, if Claude said
         return {
             "folders": folders,
             "chats": chats,
             "engines": self.engines(),
             "default_engine": self.default_engine(),
-            "limited_until": self.limited_until if limited else 0,
-            "limited_text": f"until {clock(self.limited_until)}" if limited else "",
+            "limited_until": limited["until"] if limited else 0,
+            "limited_text": _until_text(limited),
         }
 
     # ----- folders -----
@@ -500,8 +543,10 @@ class Codoh:
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": "The chat's folder doesn't exist anymore."}
-            if chat.data["engine"] == "claude" and self.claude_limited() and self._fallback():
-                self._move(chat, "chatgpt", "", note=self._switched_text())
+            engine = chat.data["engine"]
+            target = self._next_engine(engine) if self._resting(engine) else None
+            if target is not None:
+                self._move(chat, target, "", note=self._moved_text(engine, target))
             chat.add("user", text=text)
             if chat.data.get("title") in (None, "", NEW_CHAT):
                 chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
@@ -711,12 +756,25 @@ class Codoh:
 
     # ----- what the engines say -----
 
-    def _fallback(self) -> bool:
-        return bool(self.cfg.claude.fallback and self._chatgpt_ready())
+    def _moved_text(self, engine: str, target: str) -> str:
+        """ "Claude's limit is used up until 8 PM, so your ChatGPT plan continues this chat."."""
+        from abdoh.claude import health
+        from abdoh.claude.chain import WHO, why
 
-    def _switched_text(self) -> str:
-        until = f" until {clock(self.limited_until)}" if self.limited_until else ""
-        return SWITCHED.format(until=until)
+        account = ENGINE_ACCOUNT.get(engine, engine)
+        problem = health.of(account, self._now) or {"kind": "limit", "resets_at": 0.0}
+        text = why(account, problem["kind"], problem["resets_at"], self._now())
+        who = WHO.get(ENGINE_ACCOUNT.get(target, target), target)
+        return MOVED.format(why=text[:1].upper() + text[1:], who=who)
+
+    def _rest(self, engine: str, event: dict) -> None:
+        """The engine's plan reached its limit: it rests, for Abdoh's Automatic too."""
+        from abdoh.claude import health
+
+        resets = event.get("resets_at")
+        until = health.rest_until("limit", resets, self._now)
+        error = event.get("error") or "limit"
+        health.failed(ENGINE_ACCOUNT.get(engine, engine), "limit", error, until, self._now, resets)
 
     def _on_event(self, chat: Chat, event: dict) -> None:
         kind = event.get("type")
@@ -834,8 +892,8 @@ class Codoh:
                 self._run(chat, resend)
 
     def _done(self, chat: Chat, event: dict) -> str | None:
-        """The reply ended. Returns the message to send again when the chat moved to ChatGPT
-        because Claude's limit ran out."""
+        """The reply ended. Returns the message to send again when the chat moved to another
+        plan because its limit ran out."""
         chat.running = False
         chat.status = ""
         chat.writing = None
@@ -848,22 +906,28 @@ class Codoh:
                 chat.bump(item)
         if event.get("stopped"):
             chat.add("note", text="Stopped.")
-        elif event.get("limit") and chat.data["engine"] == "claude" and self._fallback():
-            resets = event.get("resets_at")
-            self.limited_until = (
-                float(resets) if resets and resets > self._now() else (self._now() + RETRY_SECONDS)
-            )
+        elif event.get("limit") and (target := self._limit_reached(chat, event)) is not None:
             last = next((i for i in reversed(chat.items) if i.get("kind") == "user"), None)
-            self._move(chat, "chatgpt", "", note=self._switched_text())
+            self._move(chat, target, "", note=self._moved_text(chat.data["engine"], target))
             self._save(chat)
             return last.get("text") if last else None
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
+            from abdoh.claude import health
+
+            health.worked(ENGINE_ACCOUNT.get(chat.data["engine"], ""))  # its plan works again
         chat.bump()
         self._save(chat)
         return None
+
+    def _limit_reached(self, chat: Chat, event: dict) -> str | None:
+        """The chat's plan reached its limit: it rests. Returns where the chat goes on (None:
+        it stays, and says so)."""
+        engine = chat.data["engine"]
+        self._rest(engine, event)
+        return self._next_engine(engine)
 
     def seen(self, chat_id: str) -> bool:
         """The user is looking at this chat: on the Codoh page, in Abdoh's open window."""

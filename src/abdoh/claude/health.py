@@ -18,18 +18,34 @@ NAMES = {
     API: "your Claude API key", OPENROUTER: "OpenRouter", GEMINI_KEY: "your Gemini API key",
 }  # fmt: skip
 
+# How long an account that failed rests in Automatic before it's asked first again (seconds; 0:
+# until it's fixed: a new key). A limit rests until the reset time it gave, when it gave one.
+# Problems of another kind don't rest it and don't switch.
+REST_SECONDS = {
+    "limit": 1800.0, "credit": 1800.0, "key": 0.0, "unreachable": 120.0, "signed_out": 600.0,
+    "busy": 60.0, "model": 600.0,
+}  # fmt: skip
+
 _lock = threading.Lock()
 _problems: dict[str, dict] = {}
 
 
-def failed(account: str, kind: str, message: str, until: float = 0.0, now=time.time) -> None:
+def failed(
+    account: str,
+    kind: str,
+    message: str,
+    until: float = 0.0,
+    now=time.time,
+    resets_at: float | None = None,
+) -> None:
     """`account` failed (`kind`: limit, credit, key, ...); `until`: when it may work again (0:
-    unknown)."""
+    not by itself); `resets_at`: when its limit resets, if it said (`until` may be a guess)."""
     if not account:
         return
+    problem = {"kind": kind or "", "message": str(message), "until": float(until), "at": now(),
+               "resets_at": float(resets_at or 0.0)}  # fmt: skip
     with _lock:
-        _problems[account] = {"kind": kind or "", "message": str(message), "until": float(until),
-                              "at": now()}  # fmt: skip
+        _problems[account] = problem
 
 
 def worked(account: str) -> None:
@@ -49,6 +65,22 @@ def of(account: str, now=time.time) -> dict | None:
             _problems.pop(account, None)
             return None
         return dict(problem) if problem else None
+
+
+def rest_until(kind: str, resets_at: float | None = None, now=time.time) -> float:
+    """When an account that failed this way may work again (0: not by itself; a new key or
+    sign-in, or a success, clears it)."""
+    t = now()
+    if kind == "limit" and resets_at and resets_at > t:
+        return float(resets_at)
+    seconds = REST_SECONDS.get(kind, 0.0)
+    return t + seconds if seconds else 0.0
+
+
+def resting(account: str, now=time.time) -> dict | None:
+    """The account's problem while it rests (Automatic asks the next one), else None."""
+    problem = of(account, now)
+    return problem if problem and problem["kind"] in REST_SECONDS else None
 
 
 def snapshot(now=time.time) -> dict[str, dict]:
