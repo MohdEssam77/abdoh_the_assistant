@@ -15,7 +15,16 @@ import time
 from collections.abc import Callable, Iterator
 
 from abdoh.about import about
-from abdoh.claude.brain import Brain, BrainError, system_prompt
+from abdoh.claude.brain import (
+    BUSY,
+    CREDIT,
+    KEY,
+    MODEL,
+    Brain,
+    BrainError,
+    connection_error,
+    system_prompt,
+)
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
@@ -34,6 +43,7 @@ MODELS_CACHE_SECONDS = 3600.0
 
 class OpenRouterBrain(Brain):
     name = "OpenRouter"
+    account_id = "openrouter"
 
     def __init__(self, cfg: Config, client=None):
         self.cfg = cfg
@@ -83,7 +93,7 @@ class OpenRouterBrain(Brain):
             ) as r:
                 if r.status_code != 200:
                     r.read()
-                    raise BrainError(self._problem(r.status_code, _message(r.text)))
+                    raise self._problem(r.status_code, _message(r.text))
                 for line in r.iter_lines():
                     if not line.startswith("data:"):
                         continue  # ": OPENROUTER PROCESSING" keeps the connection alive
@@ -95,29 +105,38 @@ class OpenRouterBrain(Brain):
                     except ValueError:
                         continue
                     if chunk.get("error"):  # failed after it started (the model's provider)
-                        raise BrainError(self._problem(0, _message(json.dumps(chunk))))
+                        raise self._problem(0, _message(json.dumps(chunk)))
                     for choice in chunk.get("choices") or []:
                         piece = (choice.get("delta") or {}).get("content")
                         if piece:
                             yield piece
-        except httpx.HTTPError as e:
-            log.error("OpenRouter request failed: %s", e)
-            raise BrainError("I couldn't reach OpenRouter right now.") from e
+        except (httpx.HTTPError, UnicodeEncodeError) as e:
+            raise connection_error(e, "OpenRouter", "openrouter.ai", self.model) from e
 
-    def _problem(self, status: int, message: str) -> str:
+    def _problem(self, status: int, message: str) -> BrainError:
         """What to say when OpenRouter says no (its own message goes to the log)."""
         log.error("OpenRouter said %s: %s", status or "error", message)
         if status == 401:
-            return "OpenRouter rejected your key. Please set a new one in Settings."
+            return BrainError("OpenRouter rejected your key. Replace it in Settings, AI.", kind=KEY)
         if status == 402:
-            return "Your OpenRouter credits have run out. Add some at openrouter.ai."
+            return BrainError(
+                "Your OpenRouter credit has run out. Add some at openrouter.ai.", kind=CREDIT
+            )
+        if status == 403 and "limit" in message.lower():
+            return BrainError("Your OpenRouter key's spending limit is used up.", kind=CREDIT)
         if status == 429:
-            return "OpenRouter is busy right now. Try again in a moment."
+            return BrainError("OpenRouter is busy right now. Try again in a moment.", kind=BUSY)
         if "image" in message.lower():
-            return f"The model {self.model} can't look at pictures. Pick another in Settings."
+            return BrainError(
+                f"The model {self.model} can't look at pictures. Pick another in Settings.",
+                kind=MODEL,
+            )
         if status in (400, 404):
-            return f"OpenRouter couldn't use the model {self.model}. Pick another in Settings."
-        return "OpenRouter couldn't answer right now."
+            return BrainError(
+                f"OpenRouter couldn't use the model {self.model}. Pick another in Settings.",
+                kind=MODEL,
+            )
+        return BrainError("OpenRouter couldn't answer right now.")
 
     def ai(self) -> str:
         from abdoh.claude.brain import maker_name
@@ -307,6 +326,20 @@ def credit_left(key: str, http=None, fresh: bool = False) -> float | None:
     left = min(known) if known else None
     _credit.update(at=time.monotonic(), left=left, key=key)
     return left
+
+
+def key_works(key: str, http=None) -> bool:
+    """Does OpenRouter accept the key? (Reading the key's own page costs nothing.) Raises when
+    OpenRouter can't be reached."""
+    close = http is None
+    http = http or _client()
+    try:
+        r = http.get(f"{API}/key", headers={"Authorization": f"Bearer {key}", **APP_HEADERS},
+                     timeout=10.0)  # fmt: skip
+    finally:
+        if close:
+            http.close()
+    return r.status_code not in (401, 403)
 
 
 def known_credit(key: str | None) -> float | None:

@@ -22,7 +22,13 @@ from abdoh.claude.code import (
     find_claude_code,
     list_connectors,
 )
-from abdoh.config import Config, save_api_key
+from abdoh.config import (
+    ANTHROPIC_KEY,
+    OPENROUTER_KEY,
+    Config,
+    api_key_source,
+    save_api_key,
+)
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +94,7 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
             summary = "ChatGPT is connected, but Abdoh may not use your plan yet."
     else:
         summary = "Not connected."
-    from abdoh.claude import chatgpt
+    from abdoh.claude import chatgpt, health
 
     return {
         "installed": bool(exe),
@@ -96,7 +102,12 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
         "plan": plan,
         "method": method,
         "has_api_key": cfg.has_api_key,
+        "api_key_source": api_key_source(cfg.app_dir, ANTHROPIC_KEY) if cfg.has_api_key else "",
         "has_openrouter_key": cfg.has_openrouter_key,
+        "openrouter_key_source": (
+            api_key_source(cfg.app_dir, OPENROUTER_KEY) if cfg.has_openrouter_key else ""
+        ),
+        "health": health.snapshot(),
         "openrouter_model": cfg.claude.openrouter_model,
         "backend": cfg.claude.backend,
         "using": via,
@@ -239,14 +250,29 @@ def sign_out(exe: Path, run=subprocess.run) -> None:
         raise SetupError(f"Couldn't sign out: {e}") from e
 
 
-def set_api_key(cfg: Config, key: str) -> None:
-    """Save your own Anthropic API key (or remove it with "") in Abdoh's .env file."""
+_KEY_CHARS = re.compile(r"[!-~]+")  # printable ASCII, no spaces: what a key is made of
+
+
+def _clean_key(key: str, prefix: str, kind: str) -> str:
     key = (key or "").strip()
-    if key and not key.startswith(KEY_PREFIX):
+    if not key:
+        return ""
+    if not _KEY_CHARS.fullmatch(key):
         raise SetupError(
-            f"That doesn't look like an Anthropic API key (they start with {KEY_PREFIX})."
+            f"That {kind} key has a space or a character a key can't have. Copy it again and "
+            "paste it."
         )
-    save_api_key(cfg.env_path, key)
+    if not key.startswith(prefix):
+        raise SetupError(f"That doesn't look like an {kind} key (they start with {prefix}).")
+    return key
+
+
+def _save_key(cfg: Config, key: str, name: str) -> None:
+    try:
+        save_api_key(cfg.env_path, key, name)
+    except OSError as e:
+        log.warning("Couldn't save %s: %s", name, e)
+        raise SetupError(f"Couldn't save the key: {e.strerror or e}.") from e
     if key:
         try:
             os.chmod(cfg.env_path, 0o600)  # only you (has little effect on Windows)
@@ -254,22 +280,58 @@ def set_api_key(cfg: Config, key: str) -> None:
             pass
 
 
-def set_openrouter_key(cfg: Config, key: str) -> None:
-    """Save your own OpenRouter key (or remove it with "") in Abdoh's .env file."""
-    from abdoh.claude.openrouter import KEY_PREFIX as OPENROUTER_PREFIX
-    from abdoh.config import OPENROUTER_KEY
+def _check_online(check, key: str, kind: str) -> str:
+    """Ask the service whether the key works. Raises SetupError when it's rejected; returns a
+    note ("" when it works)."""
+    try:
+        ok = check(key)
+    except Exception as e:
+        log.info("Couldn't check the %s key: %r", kind, e)
+        return f"The key is saved, but {kind} couldn't be reached to check it just now."
+    if not ok:
+        raise SetupError(f"{kind} rejected that key. Check it and paste it again.")
+    return ""
 
-    key = (key or "").strip()
-    if key and not key.startswith(OPENROUTER_PREFIX):
-        raise SetupError(
-            f"That doesn't look like an OpenRouter key (they start with {OPENROUTER_PREFIX})."
-        )
-    save_api_key(cfg.env_path, key, OPENROUTER_KEY)
-    if key:
-        try:
-            os.chmod(cfg.env_path, 0o600)
-        except OSError:
-            pass
+
+def anthropic_key_works(key: str, http=None) -> bool:
+    """Is the key accepted? (Listing the models costs nothing.) Raises on a connection problem."""
+    import httpx
+
+    get = (http or httpx).get
+    r = get(
+        "https://api.anthropic.com/v1/models",
+        headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+        timeout=10.0,
+    )
+    if r.status_code in (401, 403):
+        return False
+    return True
+
+
+def set_api_key(cfg: Config, key: str, check=None) -> str:
+    """Save your own Anthropic API key (or remove it with "") in Abdoh's .env file. Returns a
+    note for the page ("" when there's nothing to add)."""
+    from abdoh.claude import health
+
+    key = _clean_key(key, KEY_PREFIX, "Anthropic API")
+    check = anthropic_key_works if check is None else check
+    note = _check_online(check, key, "Anthropic") if key and check else ""
+    _save_key(cfg, key, ANTHROPIC_KEY)
+    health.forget(health.API)
+    return note
+
+
+def set_openrouter_key(cfg: Config, key: str, check=None) -> str:
+    """Save your own OpenRouter key (or remove it with "") in Abdoh's .env file. Returns a
+    note for the page ("" when there's nothing to add)."""
+    from abdoh.claude import health, openrouter
+
+    key = _clean_key(key, openrouter.KEY_PREFIX, "OpenRouter")
+    check = openrouter.key_works if check is None else check
+    note = _check_online(check, key, "OpenRouter") if key and check else ""
+    _save_key(cfg, key, OPENROUTER_KEY)
+    health.forget(health.OPENROUTER)
+    return note
 
 
 def openrouter_models() -> dict:
@@ -312,18 +374,38 @@ def picture_price(model: str) -> dict:
     return {"price": openrouter.picture_price(str(model))}
 
 
-def check_connection(cfg: Config, make=make_brain) -> dict:
-    """Ask Claude for one word. Uses a tiny bit of your plan or key."""
-    brain = make(cfg)
-    if brain is None:
-        return {"ok": False, "error": NOT_CONNECTED}
+def check_connection(cfg: Config, which: str = "", make=make_brain, make_for=None) -> dict:
+    """Ask the AI for one word. Uses a tiny bit of your plan or key. `which`: one account
+    (abdoh.claude.health's names), whatever "Use" says; "" is the one that answers now."""
+    from abdoh.claude import health
+    from abdoh.claude.brain import brain_for
+
+    if which:
+        brain = (make_for or brain_for)(cfg, which, chosen=True)
+        if brain is None:
+            return {"ok": False, "error": NOT_THERE.get(which, NOT_CONNECTED)}
+    else:
+        brain = make(cfg)
+        if brain is None:
+            return {"ok": False, "error": NOT_CONNECTED}
+    account = which or getattr(brain, "account_id", "")
     try:
         reply = "".join(brain.stream("Reply with just the word OK.")).strip()
     except BrainError as e:
-        return {"ok": False, "error": str(e)}
+        health.failed(account, e.kind, str(e), e.resets_at or 0.0)
+        return {"ok": False, "error": str(e), **({"kind": e.kind} if e.kind else {})}
     except Exception as e:
-        log.exception("Claude test failed")
-        return {"ok": False, "error": f"Claude couldn't answer: {e}"}
+        log.exception("The AI test failed")
+        return {"ok": False, "error": f"The AI couldn't answer: {e}"}
     finally:
         brain.close()
-    return {"ok": True, "reply": reply[:200], "via": brain.name}
+    health.worked(account)
+    return {"ok": True, "reply": reply[:200], "via": brain.ai() if which else brain.name}
+
+
+NOT_THERE = {
+    "code": "Claude Code isn't installed.",
+    "api": "There's no Claude API key.",
+    "openrouter": "There's no OpenRouter key.",
+    "chatgpt": "Your ChatGPT plan isn't connected.",
+}

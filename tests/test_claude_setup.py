@@ -11,6 +11,7 @@ from abdoh.claude.setup import (
     claude_state,
     install_claude_code,
     set_api_key,
+    set_openrouter_key,
     sign_in,
     sign_out,
 )
@@ -173,6 +174,91 @@ def test_api_key_is_checked_saved_and_removed(app_dir):
     assert load_config(app_dir).anthropic_api_key is None
 
 
+def test_a_key_in_the_file_wins_over_windows(app_dir, monkeypatch):
+    """The friend's case: a key that is also a Windows environment variable can be removed and
+    replaced in the app."""
+    from abdoh.config import api_key_source
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-from-windows")
+    cfg = load_config(app_dir)
+    assert cfg.openrouter_api_key == "sk-or-from-windows"
+    assert api_key_source(app_dir, "OPENROUTER_API_KEY") == "environment"
+    assert claude_state(cfg, find=lambda c: None)["openrouter_key_source"] == "environment"
+    set_openrouter_key(cfg, "")
+    assert load_config(app_dir).openrouter_api_key is None  # removed, though Windows has one
+    assert api_key_source(app_dir, "OPENROUTER_API_KEY") == ""
+    set_openrouter_key(cfg, "sk-or-new")
+    assert load_config(app_dir).openrouter_api_key == "sk-or-new"
+    assert api_key_source(app_dir, "OPENROUTER_API_KEY") == "file"
+
+
+def test_other_lines_of_the_env_file_stay(app_dir):
+    lines = "OPENROUTER_API_KEY_OLD=x\nMUNSIT_API_KEY=m\n"
+    (app_dir / ".env").write_text(lines, encoding="utf-8")
+    set_openrouter_key(load_config(app_dir), "sk-or-1")
+    text = (app_dir / ".env").read_text(encoding="utf-8")
+    assert "OPENROUTER_API_KEY_OLD=x" in text and "MUNSIT_API_KEY=m" in text
+    assert "OPENROUTER_API_KEY=sk-or-1" in text
+
+
+@pytest.mark.parametrize("bad", ["sk-or-abc def", "sk-or-abc\u200b", "sk-or-ab\tc"])
+def test_keys_with_characters_a_key_cant_have_are_refused(app_dir, bad):
+    with pytest.raises(SetupError, match="character a key can't have"):
+        set_openrouter_key(load_config(app_dir), bad)
+
+
+def test_a_rejected_key_isnt_saved(app_dir):
+    cfg = load_config(app_dir)
+    with pytest.raises(SetupError, match="OpenRouter rejected that key"):
+        set_openrouter_key(cfg, "sk-or-bad", check=lambda key: False)
+    assert load_config(app_dir).openrouter_api_key is None
+
+
+def test_a_key_that_cant_be_checked_is_saved_with_a_note(app_dir):
+    def offline(key):
+        raise OSError("no network")
+
+    note = set_openrouter_key(load_config(app_dir), "sk-or-1", check=offline)
+    assert "couldn't be reached to check it" in note
+    assert load_config(app_dir).openrouter_api_key == "sk-or-1"
+    note = set_api_key(load_config(app_dir), "sk-ant-1", check=offline)
+    assert "Anthropic couldn't be reached" in note
+
+
+def test_a_key_that_cant_be_written_says_why(app_dir, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr("abdoh.claude.setup.save_api_key", refuse)
+    with pytest.raises(SetupError, match="Couldn't save the key: Access is denied"):
+        set_openrouter_key(load_config(app_dir), "")
+
+
+def test_the_app_says_why_a_key_wasnt_removed(app_dir, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr("abdoh.claude.setup.save_api_key", refuse)
+    api = AppApi(Bus(), UiState(), load_config(app_dir))
+    result = api.set_openrouter_key("")
+    assert result == {"ok": False, "error": "Couldn't save the key: Access is denied."}
+
+
+@pytest.mark.real_key_checks
+def test_anthropic_key_check():
+    import httpx
+
+    from abdoh.claude.setup import anthropic_key_works
+
+    def handler(request):
+        bad = request.headers["x-api-key"] == "sk-ant-bad"
+        return httpx.Response(401 if bad else 200, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert anthropic_key_works("sk-ant-good", http) is True
+    assert anthropic_key_works("sk-ant-bad", http) is False
+
+
 class FakeBrain:
     name = "Claude Code"
 
@@ -199,6 +285,32 @@ def test_check_connection():
     assert brain.closed  # no Claude Code process left running after the test
     limit = check_connection(Config(), make=lambda cfg: FakeBrain(error=BrainError("Limit.")))
     assert limit == {"ok": False, "error": "Limit."}
+
+
+def test_check_one_account_whatever_use_says():
+    from abdoh.claude import health
+
+    made = []
+
+    def make_for(cfg, which, chosen=False):
+        made.append((which, chosen))
+        return FakeBrain(error=BrainError("Key rejected.", kind="key")) if which == "api" else None
+
+    result = check_connection(Config(), "api", make_for=make_for)
+    assert result == {"ok": False, "error": "Key rejected.", "kind": "key"}
+    assert made == [("api", True)]
+    assert health.of("api")["kind"] == "key"  # the card shows it
+    assert check_connection(Config(), "openrouter", make_for=make_for) == {
+        "ok": False, "error": "There's no OpenRouter key."
+    }  # fmt: skip
+
+    class Works(FakeBrain):
+        def ai(self):
+            return "Claude"
+
+    ok = check_connection(Config(), "api", make_for=lambda cfg, which, chosen=False: Works("OK"))
+    assert ok == {"ok": True, "reply": "OK", "via": "Claude"}
+    assert health.of("api") is None  # it works again
 
 
 # ----- through the app -----
@@ -236,7 +348,7 @@ class FakeSetup:
     def set_api_key(self, cfg, key):
         self._do("key", key)
 
-    def check_connection(self, cfg):
+    def check_connection(self, cfg, which=""):
         return {"ok": True, "reply": "OK", "via": "Claude Code"}
 
 
