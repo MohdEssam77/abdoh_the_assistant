@@ -319,21 +319,23 @@ FEATURES: list[dict] = [
     {
         "id": "fallback",
         "section": "claude",
-        "title": "ChatGPT when Claude's limit runs out",
+        "title": "The next AI when one runs out",
         "icon": "swap",
-        "line": "With both connected, your ChatGPT plan takes over until Claude's limit resets.",
-        "what": "When Claude's usage limit is reached, Abdoh says so once (“Claude's limit is used "
-        "up until 8:50 PM, so your ChatGPT plan answers for now”), ChatGPT answers until then, and "
-        "Claude comes back by itself. Codoh's chats switch too.",
+        "line": "When one of your AI accounts can't answer (its limit, credit or key), the next "
+        "one does.",
+        "what": "Automatic goes through your AI accounts in your order. When one can't answer, "
+        "Abdoh says so once (“Claude's limit is used up until 8:50 PM, so your ChatGPT plan "
+        "answers for now”), the next one answers, and the first comes back by itself once its "
+        "limit resets. Codoh's chats move too.",
         "say": [],
         "steps": [
-            "Connect your ChatGPT plan in Settings → AI.",
-            "Leave “When Claude's limit runs out” on.",
+            "Connect two or more AI accounts in Settings → AI.",
+            "Keep “Which one answers” on Automatic, and put them in the order you like.",
         ],
-        "where": {"page": "settings", "label": "Settings → AI → When Claude's limit runs out"},
-        "needs": "chatgpt",
+        "where": {"page": "settings", "label": "Settings → AI → Which one answers"},
+        "needs": "two_ais",
         "setting": "claude.fallback",
-        "tips": ["ChatGPT has no file tools or Gmail; those wait for Claude."],
+        "tips": ["Only your Claude account has file tools and Gmail; those wait for it."],
     },
     {
         "id": "files",
@@ -718,6 +720,7 @@ NEEDS_TEXT = {
     "claude": "Connect an AI",
     "claude_code": "Needs Claude Code",
     "chatgpt": "Connect ChatGPT",
+    "two_ais": "Connect a second AI",
     "openrouter": "Needs an OpenRouter key",
     "lamps": "Find your lamps",
 }
@@ -754,6 +757,7 @@ def _ready(cfg: Config) -> dict[str, bool]:
         "claude": cfg.claude.backend != "off"
         and bool(exe or cfg.has_api_key or cfg.has_openrouter_key or chatgpt),
         "lamps": lamps.exists() and lamps.stat().st_size > 4,
+        "two_ais": sum(map(bool, (exe, cfg.has_api_key, cfg.has_openrouter_key, chatgpt))) > 1,
     }
 
 

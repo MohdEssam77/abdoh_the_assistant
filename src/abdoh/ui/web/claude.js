@@ -48,12 +48,12 @@
     return el("span", { class: kind ? `tag ${kind}` : "tag" }, kind === "good" ? el("span", { html: svg("check"), style: "display:contents" }) : null, text);
   }
 
-  /* The account's status: its last problem if it had one (until when, if known), else `normal`. */
+  /* The account's status: its last problem if it had one (a limit: until when, if it said), else `normal`. */
   function statusOf(state, id, normal) {
     const problem = (state.health || {})[id];
     if (!problem) return { chip: normal, problem: null };
     const label = PROBLEM[problem.kind] || "Didn't work";
-    const until = problem.until ? ` until ${clock(problem.until)}` : "";
+    const until = problem.kind === "limit" && problem.resets_at ? ` until ${clock(problem.resets_at)}` : "";
     const soft = problem.kind === "limit" || problem.kind === "busy";
     return { chip: chip(label + until, soft ? "warn" : "bad"), problem };
   }
@@ -313,13 +313,43 @@
       status: chip("Connected", "good"), buttons: [testButton("chatgpt", body), reconnect, disconnect],
       options: [chatgptModelPart()] });
   }
-  /* Claude's limit used up: your ChatGPT plan answers until it resets (claude.fallback). */
-  function fallbackPart() {
-    return row("When Claude's limit runs out", "Your ChatGPT plan answers until Claude's limit resets, and Abdoh says so once. Codoh's chats switch too.",
+  /* Automatic: when one account can't answer, the next one does (claude.fallback). */
+  function fallbackPart(body) {
+    return row("Go on to the next one", "When one can't answer (its limit, credit or key), the next one in the list does, and Abdoh says so once. Codoh's chats move too.",
       toggle(App.settings.claude.fallback !== false, async (on, input) => {
-        if (!(await saveSettings({ claude: { fallback: on } }, true))) input.checked = !on;
-        else toast(on ? "ChatGPT takes over when Claude's limit runs out." : "Abdoh waits for Claude's limit to reset.");
-      }, "Use my ChatGPT plan when Claude's limit runs out"));
+        if (!(await saveSettings({ claude: { fallback: on } }, true))) { input.checked = !on; return; }
+        toast(on ? "The next one answers when one can't." : "Only the first one in the list answers.");
+        refresh(body);
+      }, "Go on to the next account when one can't answer"));
+  }
+
+  // The accounts the card lists, by abdoh/claude/health.py's names.
+  const ACCOUNT_NAMES = { code: "Claude account", chatgpt: "ChatGPT plan", api: "Claude API key", openrouter: "OpenRouter key" };
+
+  /* Automatic's order (claude.order): arrows move an account; one that isn't connected is
+     greyed, and skipped until it is. */
+  function orderPart(state, body) {
+    const full = (state.order || Object.keys(ACCOUNT_NAMES)).slice();
+    const shown = full.filter((id) => ACCOUNT_NAMES[id]);
+    const present = new Set(state.present || []);
+    const move = async (id, by) => {
+      const other = shown[shown.indexOf(id) + by];
+      const a = full.indexOf(id), b = full.indexOf(other);
+      [full[a], full[b]] = [full[b], full[a]];
+      if (await saveSettings({ claude: { order: full } }, true)) refresh(body);
+    };
+    let place = 0;
+    return el("ol", { class: "ai-order", "aria-label": "The order Automatic uses" }, shown.map((id, i) => {
+      const there = present.has(id);
+      const { chip: shownChip } = statusOf(state, id, there ? null : el("span", { class: "faint" }, "Not connected: skipped"));
+      return el("li", { class: there ? "" : "skipped" },
+        el("span", { class: "ai-order-n" }, there ? String(++place) : "·"),
+        el("span", { class: "ai-order-name" }, ACCOUNT_NAMES[id]),
+        shownChip,
+        el("span", { class: "moves" },
+          el("button", { class: "icon-btn", type: "button", title: "Move up", "aria-label": `Move ${ACCOUNT_NAMES[id]} up`, html: svg("up"), disabled: i === 0, onclick: () => move(id, -1) }),
+          el("button", { class: "icon-btn", type: "button", title: "Move down", "aria-label": `Move ${ACCOUNT_NAMES[id]} down`, html: svg("down"), disabled: i === shown.length - 1, onclick: () => move(id, 1) })));
+    }));
   }
 
   function chatgptModelPart() {
@@ -391,13 +421,13 @@
     select.addEventListener("change", async () => {
       if (await saveSettings({ claude: { backend: select.value } }, true)) { toast("Saved"); refresh(body); }
     });
+    const switching = App.settings.claude.fallback !== false;
     const help = state.backend === "auto"
-      ? "Automatic: your Claude account first, then your Claude API key, then OpenRouter, then your ChatGPT plan."
+      ? (switching ? "Automatic: the first one in this list that can answer." : "Automatic: the first connected one in this list.")
       : state.backend === "off" ? "Abdoh doesn't ask any AI: your commands, timers, apps and music still work."
         : "Only that one answers, even when it can't.";
-    const g = state.chatgpt || {};
-    const rows = [row("Which one answers", help, select)];  // the accounts above, in what order
-    if (g.plan_usage && state.installed && ["auto", "code"].includes(state.backend)) rows.push(fallbackPart());
+    const rows = [row("Which one answers", help, select)];
+    if (state.backend === "auto") rows.push(orderPart(state, body), fallbackPart(body));
     return el("div", { class: "ai-use" }, ...rows);
   }
 

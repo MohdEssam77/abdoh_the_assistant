@@ -525,7 +525,7 @@
       el("div", { class: "cx-plans" },
         plan("claude", engines.claude, `Claude Code · ${engines.claude && engines.claude.plan ? engines.claude.plan : "your Claude plan"}`),
         plan("chatgpt", engines.chatgpt, "Your ChatGPT plan")),
-      state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text}: new chats use your ChatGPT plan until then.`) : null);
+      state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: new chats use your ChatGPT plan meanwhile.`) : null);
   }
 
   function chatView() {

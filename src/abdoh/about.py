@@ -175,9 +175,11 @@ def _thinking(cfg: Config, via: str) -> str:
         )
     effort = c.effort or "default"
     backup = ""
-    if via == "code" and c.fallback and _safe(lambda: _chatgpt_ready(cfg), ""):
+    order = _safe(lambda: _order(cfg), "") if c.backend == "auto" and c.fallback else ""
+    if order:
         backup = (
-            " When Claude's usage limit runs out, the user's ChatGPT plan answers until it resets."
+            " When an account can't answer (a used-up limit, no credit, a rejected key, can't "
+            f"reach it), the next of the user's AI accounts does, in this order: {order}."
         )
     return (
         f"{how}, effort {effort}. Answers are at most {c.voice_reply_max_sentences} "
@@ -185,10 +187,13 @@ def _thinking(cfg: Config, via: str) -> str:
     )
 
 
-def _chatgpt_ready(cfg: Config) -> str:
-    from abdoh.claude.chatgpt import Account
+def _order(cfg: Config) -> str:
+    """The user's AI accounts Automatic goes through, when there's more than one."""
+    from abdoh.claude.brain import auto_accounts
+    from abdoh.claude.chain import WHO
 
-    return "yes" if Account.of(cfg).plan_usage else ""
+    accounts = auto_accounts(cfg)
+    return ", ".join(WHO.get(a, a) for a in accounts) if len(accounts) > 1 else ""
 
 
 def _conversation(cfg: Config) -> str:

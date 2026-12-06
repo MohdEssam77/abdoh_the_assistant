@@ -409,6 +409,30 @@ reached until 8 PM, Key rejected, Can't reach...), its own **Test**, and its set
 **Options**; the one answering wears an **Answering** badge. **Which one answers** picks
 Automatic, one account only, or Off.
 
+**Automatic uses every account you connected, in your order.** The list under **Which one
+answers** starts with the plans you already pay for (Claude account, ChatGPT plan), then the
+pay-per-use keys (Claude API key, OpenRouter); the arrows change it (`claude.order`), and an
+account that isn't connected is greyed and skipped. The first one that can answer does. When it
+can't, before it said anything, the next one answers the same request and Abdoh says so once:
+"Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers for now". The one that
+failed rests, then it's asked first again:
+
+| What went wrong | It rests |
+|---|---|
+| Its limit is used up | until the time it gave (half an hour when it gave none) |
+| No credit left | half an hour, or until you save a new key |
+| Its key was rejected | until you save a new key |
+| It can't be reached | 2 minutes |
+| Signed out | 10 minutes, or until you sign in |
+| Busy | 1 minute |
+| Its model can't answer | 10 minutes |
+
+Other problems (a reply cut off in the middle, say) don't switch: nothing switches in the middle
+of an answer. When every account rests, they're all tried anyway, in order. **Only <one>**
+never switches. **Go on to the next one** off (`claude.fallback: false`) makes Automatic use
+only the first connected account. The side line and the phone say who answers now, and when
+the first one is back the chat shows "Claude answers again".
+
 A pasted key is checked before it's saved: a key with a space or a character keys don't have is
 refused, and a key the service rejects isn't kept. When the service can't be reached to check it,
 the key is saved and the card says so. **Replace** and **Remove** sit next to a saved key.
@@ -436,15 +460,12 @@ OpenAI's page opens in your browser (OpenAI's own "Sign in with ChatGPT" for app
 computer); choose your account and allow Abdoh to use your plan. The card then shows the
 account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**, **Reconnect**,
 **Disconnect** and **Manage usage** (your ChatGPT settings). Choose **Only my ChatGPT plan**
-under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it only when
-there's no Claude account, API key or OpenRouter key. Like an API key, Abdoh's actions and looking
+under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it
+in its place in your order. Like an API key, Abdoh's actions and looking
 at the screen (with a model that sees images) work; Claude Code's own tools (your files, web
 search, Gmail and Calendar) don't, and only the last exchange is remembered.
-- **When Claude's limit runs out**, your ChatGPT plan takes over by itself (with Claude Code and
-  the ChatGPT plan both connected): Abdoh says once "Claude's limit is used up until 8:50 PM, so
-  your ChatGPT plan answers for now", every request goes to ChatGPT until then (the window's side
-  line says so), and then Claude answers again. Turn it off with **When Claude's limit runs out**
-  in the AI card (`claude.fallback: false`).
+- **When Claude's limit runs out**, your ChatGPT plan takes over by itself in Automatic (the
+  next one in your order, see above), and Claude answers again once its limit resets.
 - Your plan's limits apply: for ChatGPT Plus the five-hour limit is shared with ChatGPT itself
   and every other app using your plan. When it's reached Abdoh says so; see it under **Manage
   usage** (https://chatgpt.com/settings/usage).
@@ -522,9 +543,10 @@ each command with its output.
 - **The header** shows the folder (click: Explorer), its git branch, and **N changed**, which
   opens the **Changes** panel: every changed file with its diff. **Stop** (or Esc) stops a reply;
   the chat goes on.
-- **When Claude's limit runs out** (with `claude.fallback` on and the ChatGPT plan connected), the
-  chat continues on your ChatGPT plan by itself with the same request, and new chats start there
-  until Claude's limit resets.
+- **When a plan's limit runs out** (with `claude.fallback` on and the other plan connected), the
+  chat continues on the next plan in your order (Settings → AI) by itself with the same request,
+  and the chat says so; new chats start there until the limit resets. It works both ways
+  (ChatGPT's limit moves a chat to Claude), and Abdoh's own answers skip that plan meanwhile.
 - Chats are kept in `codoh/` in Abdoh's data folder (rename and delete them in the list); Claude
   Code also keeps its sessions as usual, so a chat continues after a restart. A chat's Claude
   Code closes after 15 quiet minutes and starts again with the next message.
@@ -1319,7 +1341,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.openrouter_model` | `openrouter/auto` | Model when using OpenRouter (any id from openrouter.ai/models) |
 | `claude.chatgpt_model` | (empty) | Model when using your ChatGPT plan (one it lists in Settings); empty = its first |
 | `claude.allow_logs` | `true` | Claude may read Abdoh's log when you ask what happened |
-| `claude.fallback` | `true` | When Claude Code reaches your plan's usage limit, your ChatGPT plan answers until it resets |
+| `claude.order` | `[code, chatgpt, gemini, api, openrouter, gemini_key]` | Automatic's order of your AI accounts |
+| `claude.fallback` | `true` | Automatic: when an account can't answer (limit, credit, key...), the next one does |
 | `claude.effort` | `low` | How hard Claude thinks; `low` answers fastest |
 | `claude.allow_web` | `true` | Let Claude search the web (Claude Code) |
 | `claude.allow_files` | `true` | Let Claude work with the files in your user folder and run PowerShell; it asks before deleting or overwriting (Claude Code) |
