@@ -134,7 +134,7 @@ const Bridge = (() => {
       { name: "Programming teacher", description: "Explains ideas simply, and shows the code on the board.", phrases: ["coding lesson"], instructions: "You are my programming teacher.", speed: "normal", answers: "long", board: true },
     ];
     let voiceActive = false;
-    let demoOpenRouter = false;
+    let demoOpenRouter = params.get("openrouter") === "1";  // ?openrouter=1: a key is saved
     let demoChatGPT = params.has("chatgpt"); // ?chatgpt: already connected
     // ----- Codoh (?demo): a weather app project with one finished chat and live replies -----
     const now = Date.now() / 1000;
@@ -153,7 +153,7 @@ const Bridge = (() => {
     const item = (kind, fields) => ({ id: `d${++codoh.rev}`, kind, rev: codoh.rev, at: now, ...fields });
     const tool = (kind_of, title, fields = {}) => item("tool", { kind_of, title, detail: "", diff: "", output: "", ok: true, status: "done", tool: kind_of, ...fields });
     const first = {
-      id: "demo-1", title: "Fix NaN in the daily forecast", folder: WEATHER, engine: "claude", model: "opus", mode: "ask", effort: "", created: now - 3600, updated: now - 300,
+      id: "demo-1", title: "Fix the empty days in the daily forecast", folder: WEATHER, engine: "claude", model: "opus", mode: "ask", effort: "", created: now - 3600, updated: now - 300,
       items: [
         item("user", { text: "The daily forecast shows NaN for the high and low temperature. Can you find out why and fix it?" }),
         item("assistant", { engine: "claude", model: "opus", text: "Let me look at how the daily summary is computed." }),
@@ -436,8 +436,11 @@ const Bridge = (() => {
       open_mic_privacy: async () => {},
       restart: async () => {},
       claude_status: async () => ({
-        installed: true, signed_in: true, plan: "pro", method: "claude.ai", has_api_key: false,
-        has_openrouter_key: demoOpenRouter, openrouter_model: settings.claude.openrouter_model || "openrouter/auto",
+        installed: true, signed_in: true, plan: "pro", method: "claude.ai", has_api_key: false, api_key_source: "",
+        has_openrouter_key: demoOpenRouter, openrouter_key_source: demoOpenRouter ? (params.get("key") === "windows" ? "environment" : "file") : "",
+        // ?problem=limit: Claude's limit reached until 8 PM (the card's status)
+        health: params.get("problem") ? { code: { kind: params.get("problem"), message: "Claude's usage limit is reached. It resets at 8 PM.", until: new Date().setHours(20, 0, 0, 0) / 1000 } } : {},
+        openrouter_model: settings.claude.openrouter_model || "openrouter/auto",
         backend: settings.claude.backend, using: settings.claude.backend === "chatgpt" && demoChatGPT ? "chatgpt" : "code", connected: true,
         chatgpt: { connected: demoChatGPT, email: demoChatGPT ? "you@example.com" : "", plan_usage: demoChatGPT, model: settings.claude.chatgpt_model || "" },
         summary: settings.claude.backend === "chatgpt" && demoChatGPT ? "Using your ChatGPT plan." : "Connected with your Pro plan.",
@@ -631,8 +634,35 @@ const Bridge = (() => {
     },
   };
 
+  /* ?demo=empty: a new install, with nothing made yet and the values Python sends as null
+     (scripts/check_pages.py looks for "null" or "undefined" on every page with it). */
+  function emptyDemo(api) {
+    const none = async () => ({ ok: true });
+    return {
+      ...api,
+      commands: async () => ({ ok: true, commands: [], templates: [] }),
+      modes: async () => ({ ok: true, modes: [], templates: [], current: null, displays: [], outputs: [], icons: {}, roles: [] }),
+      roles: async () => ({ ok: true, roles: [], suggestions: [], current: null }),
+      memory: async () => ({ ok: true, entries: [], max_entries: 60, max_chars: 4000, chars: 0 }),
+      conversations: async () => ({ days: [], keep_days: 7, since: "", since_date: "" }),
+      displays: async () => ({ displays: [] }),
+      lamps: async () => ({ lamps: [], options: { colours: [], whites: [], scenes: [] } }),
+      lamp_states: async () => ({ options: { colours: [], whites: [], scenes: [] }, lamps: [] }),
+      codoh_state: async () => ({ folders: [], chats: [], engines: { claude: { ready: false, plan: null, why: "Claude Code isn't installed." }, chatgpt: { ready: false, why: "Your ChatGPT plan isn't connected." } },
+        default_engine: "claude", limited_until: 0, limited_text: "" }),
+      mic_volume: async () => ({ ok: false }),
+      phone_state: async () => ({ on: false, running: false, port: 47811, error: "", download: "", phones: [], tailscale: { installed: false, running: false, signed_in: false, https: false, shared: false, address: "", error: "" } }),
+      logs: async () => ({ ok: true, entries: [], total: 0, problems: 0, path: "" }),
+      claude_status: async () => ({ installed: false, signed_in: false, plan: "", method: "", has_api_key: false, api_key_source: "", has_openrouter_key: false,
+        openrouter_key_source: "", health: {}, openrouter_model: null, backend: "auto", using: null, connected: false,
+        chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
+      connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
+      stop_watching: none,
+    };
+  }
+
   const ready = new Promise((resolve) => {
-    if (params.has("demo")) return resolve(demoApi());
+    if (params.has("demo")) return resolve(params.get("demo") === "empty" ? emptyDemo(demoApi()) : demoApi());
     const api = () => window.pywebview && window.pywebview.api;
     if (api() && api().boot) return resolve(api());
     window.addEventListener("pywebviewready", () => resolve(api()));
