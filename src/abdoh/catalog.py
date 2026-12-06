@@ -338,6 +338,24 @@ FEATURES: list[dict] = [
         "tips": ["Only your Claude account has file tools and Gmail; those wait for it."],
     },
     {
+        "id": "pictures",
+        "section": "claude",
+        "title": "Pictures made by AI",
+        "icon": "board",
+        "line": "Ask for a picture: it appears on the board and stays in Pictures › Abdoh.",
+        "what": "With an OpenRouter key, whichever AI answers can have a picture made: it opens "
+        "on the board (on your phone too when you asked from there, as a card you can save to "
+        "Photos). Every one is kept in Pictures › Abdoh; the board's Open and Show in folder "
+        "open it, and “put it on my desktop” copies the latest one there.",
+        "say": ["Make me a picture of a really cool coffee mug", "Put it on my desktop"],
+        "steps": ["Save an OpenRouter key in Settings → AI.", "Ask for a picture, in any words."],
+        "where": {"page": "settings", "label": "Settings → AI → OpenRouter key → Options"},
+        "needs": "openrouter",
+        "tips": [
+            "A picture costs a little (FLUX 3 Klein: about $0.009); the same one again is free."
+        ],
+    },
+    {
         "id": "files",
         "section": "claude",
         "title": "Your files, Gmail and Calendar",

@@ -25,7 +25,7 @@ the user speaks to you. The user's words reach you through speech recognition, s
 wrong, go by what they most likely meant; ask only when you really can't tell.
 
 {actions}
-{look}{logs}{codoh}{phone}{roles}{memory}{recall}{save_steps}{self_edit}{files}{web}{tools}\
+{look}{logs}{codoh}{phone}{pictures}{roles}{memory}{recall}{save_steps}{self_edit}{files}{web}{tools}\
 If you need more information, ask one short question. Don't end with a question otherwise.
 {clock}{about}{instructions}"""
 
@@ -245,6 +245,21 @@ screen yourself, look at it as usual.
 A timer or reminder set from the phone rings on their phone (also when its app is closed), not on \
 the computer, so you can say it will ring there.
 {send_file}"""
+# Pictures made by AI (OpenRouter's picture model, abdoh/pictures.py), whatever AI answers.
+PICTURES = """Pictures made by AI: the first line of each message says whether they're on. When \
+they're on and the user asks you to make, draw, create, generate or design a picture, an image, \
+a logo or an illustration (or one would really help where no real photo would do), write it on \
+the board: a line [board], a line [picture: draw: a detailed description in English], and a \
+line [/board], then say in a sentence what you made. Abdoh makes it, shows it on the board (on \
+their phone too when they asked from there) and keeps it in their Pictures folder, in Abdoh. It \
+costs them a little, so only when they ask or it clearly helps; Abdoh checks their credit and \
+says so if it's too low. When they're off and the user asks for one, say that pictures made by \
+AI need an OpenRouter key (Settings, AI), and offer to draw it yourself (```svg on the board) \
+or show a real photo ([picture: two to four English words]); never say you can't make \
+pictures. To put the latest one somewhere (on the desktop, in Downloads), write the line
+ACTION save_picture: desktop
+(or downloads, or pictures) and say you're putting it there.
+"""
 # ... and files, when Claude may work with them.
 PHONE_FILES = """To give them a file from the computer (a document, a photo, a PDF they ask for), \
 find it (look through their files if you need to), then write the line
@@ -462,6 +477,7 @@ def system_prompt(
         logs=LOGS if cfg.claude.allow_logs else "",
         codoh=CODOH,
         phone=PHONE.format(send_file=PHONE_FILES if cfg.claude.allow_files else ""),
+        pictures=PICTURES,
         roles=ROLES.format(names=_role_names(cfg), lamps=_role_lamps(cfg)),
         memory=_memory(cfg),
         recall=RECALL.format(days=cfg.conversation_days)

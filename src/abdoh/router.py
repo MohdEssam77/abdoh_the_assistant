@@ -29,6 +29,7 @@ from abdoh.claude.reply import (
     RECALL,
     ROLE,
     SAVE_ITEM,
+    SAVE_PICTURE,
     SAVE_STEPS,
     SELF_EDIT_ACTIONS,
     SEND_FILE,
@@ -298,6 +299,8 @@ class Router:
         self.on_setting: Callable[[str], str] = lambda arg: "I can't change my settings here."
         # ACTION send_file: "" when it went to the phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
+        # ACTION save_picture: "" when the latest AI picture was copied there, else why not
+        self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
         self.phone_files: list[str] = []  # files the phone sent with the request (full paths)
         self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
@@ -789,6 +792,13 @@ class Router:
                 else:
                     turn.actions.append((SEND_FILE, arg))
                 return
+            if kind == SAVE_PICTURE:
+                problem = self.on_save_picture(arg)
+                if problem:
+                    problems.append(problem)  # why it couldn't
+                else:
+                    turn.actions.append((SAVE_PICTURE, arg))
+                return
             if kind == SHOW_SCREEN:
                 self.on_show_screen(arg)
                 turn.actions.append((SHOW_SCREEN, arg))
@@ -869,6 +879,7 @@ class Router:
             allowed.append(LOGS)  # once, like recall
         if self.cfg.claude.allow_screen:
             allowed.append(WATCH)
+        allowed.append(SAVE_PICTURE)  # the latest AI picture, for any AI
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
             if BOARD_PDF not in allowed:

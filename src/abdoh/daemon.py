@@ -11,6 +11,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import fields
+from pathlib import Path
 
 from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech_detector
 from abdoh.audio.mic import BYTES_PER_SECOND, MicrophoneError
@@ -190,6 +191,7 @@ class Daemon:
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
         self._pictures = None  # abdoh.pictures.Pictures, made when first needed
+        self._last_ai_picture = None  # the latest picture made by AI (its copy), for save_picture
         self._watching = False  # the voice watch is following a reply
         self._watch_looks = None  # the watch (its generation) a look loop runs for
         self._floor = threading.Event()  # set: Abdoh may speak; clear: you have the floor
@@ -266,6 +268,7 @@ class Daemon:
         router.on_action = self._did
         router.on_show_screen = self._show_screen
         router.on_send_file = self._send_file
+        router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
         router.on_board = self._on_board
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
@@ -342,6 +345,8 @@ class Daemon:
         brain.state = self._state_line  # the mode that's on, with every message
         if hasattr(brain, "on_switch"):  # Automatic: another account answers now
             brain.on_switch = self._claude_switched
+        if self.cfg.openrouter_api_key:  # AI pictures: the state line says the credit left
+            threading.Thread(target=self._read_credit, name="abdoh-credit", daemon=True).start()
         warm_up = getattr(brain, "warm_up", None)
         if warm_up:
             warm_up()
@@ -356,10 +361,14 @@ class Daemon:
                 self.cfg.claude.voice_reply_max_sentences,
                 lessons=self.cfg.lesson_listen_seconds > 0,
             )
-        if role:
-            role = f"{self._ai_pictures_now()}; {role}"
         return state_line(
-            mode, self.voice_enabled, self.paused, self._screens_now(), role, self._lamps_now()
+            mode,
+            self.voice_enabled,
+            self.paused,
+            self._screens_now(),
+            role,
+            self._lamps_now(),
+            pictures=self._ai_pictures_now(),
         )
 
     def _lamps_now(self) -> str:
@@ -2310,14 +2319,18 @@ class Daemon:
         the page shows it when it's there."""
         from abdoh.pictures import picture_lines
 
+        phone = bool(getattr(self, "_phone_turn", False))  # it goes to the phone too
         for what in picture_lines(text):
             if what not in self._pictures_asked:
                 self._pictures_asked.add(what)
                 threading.Thread(
-                    target=self._get_picture, args=(what,), name="abdoh-picture", daemon=True
+                    target=self._get_picture,
+                    args=(what, phone),
+                    name="abdoh-picture",
+                    daemon=True,
                 ).start()
 
-    def _get_picture(self, what: str) -> None:
+    def _get_picture(self, what: str, phone: bool = False) -> None:
         from abdoh.pictures import FOLDER, PictureError, Pictures
 
         if self._pictures is None:
@@ -2329,8 +2342,12 @@ class Daemon:
         try:
             found = self._pictures.find(what)
             shown = {"what": what, "ok": True, "src": found.data_url(), "credit": found.credit,
-                     "title": found.title, "ai": found.ai}  # fmt: skip
+                     "title": found.title, "ai": found.ai, "saved": found.saved}  # fmt: skip
             log.info("Board picture of %r: %s", what, found.credit)
+            if found.ai and found.saved:
+                self._last_ai_picture = Path(found.saved)
+                if phone:  # a card the phone can save to Photos (share)
+                    self.bus.emit("phone_file", {"path": found.saved})
         except PictureError as e:
             shown = {"what": what, "ok": False, "error": str(e)}
             log.info("No board picture of %r: %s", what, e)
@@ -2344,7 +2361,7 @@ class Daemon:
     def _ai_picture(self, description: str) -> tuple[bytes, str, str]:
         """A picture made by the OpenRouter picture model (the board's [picture: draw: ...])."""
         from abdoh.claude.openrouter import PictureRefused, make_picture
-        from abdoh.pictures import PictureError
+        from abdoh.pictures import PictureError, keep_copy
 
         model = self.cfg.claude.openrouter_image_model
         try:
@@ -2353,10 +2370,47 @@ class Daemon:
             raise PictureError(str(e)) from e
         name = model.split("/")[-1].replace("-", " ")
         log.info("Made a picture with %s for $%.4f", model, cost)
-        return data, mime, f"Made by AI ({name}), ${cost:.3f}"
+        saved = ""
+        try:
+            saved = str(keep_copy(data, mime, description, self._ai_picture_folder()))
+            log.info("Kept the AI picture as %s", Path(saved).name)
+        except OSError as e:
+            log.warning("Couldn't keep the AI picture in Pictures: %s", e)
+        return data, mime, f"Made by AI ({name}), ${cost:.3f}", saved
+
+    def _ai_picture_folder(self) -> Path:
+        """Where every picture made by AI is kept: Pictures\\Abdoh."""
+        from abdoh.claude.code import user_folders
+        from abdoh.pictures import AI_FOLDER
+
+        return user_folders()["Pictures"] / AI_FOLDER
+
+    PICTURE_PLACES = {"desktop": "Desktop", "download": "Downloads", "picture": "Pictures"}
+
+    def _save_picture(self, where: str) -> str:
+        """Claude: ACTION save_picture: copy the latest AI picture to the desktop, Downloads or
+        Pictures. "" when it's there, else why not."""
+        from abdoh.claude.code import user_folders
+        from abdoh.pictures import copy_to, latest
+
+        place = next((n for k, n in self.PICTURE_PLACES.items() if k in where.lower()), None)
+        if place is None:
+            return "I can put it on the desktop, in Downloads or in Pictures."
+        picture = getattr(self, "_last_ai_picture", None)
+        if picture is None or not Path(picture).is_file():
+            picture = latest(self._ai_picture_folder())
+        if picture is None:
+            return "There's no picture made by AI yet."
+        try:
+            copied = copy_to(picture, user_folders()[place])
+        except OSError as e:
+            log.warning("Couldn't copy the AI picture to %s: %s", place, e)
+            return f"I couldn't put it in {place}: {e.strerror or e}."
+        log.info("Copied the AI picture to %s", copied)
+        return ""
 
     def _ai_pictures_now(self) -> str:
-        """For Claude, while a role is on: can it ask for pictures made by AI?"""
+        """For the AI, with every message: can it ask for pictures made by AI?"""
         from abdoh.claude.openrouter import known_credit
 
         key = self.cfg.openrouter_api_key

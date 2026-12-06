@@ -84,6 +84,8 @@ def no_real_key_checks(request, monkeypatch):
         return
     monkeypatch.setattr("abdoh.claude.setup.anthropic_key_works", lambda key, http=None: True)
     monkeypatch.setattr("abdoh.claude.openrouter.key_works", lambda key, http=None: True)
+    # ... nor for the credit left (the daemon reads it in the background with a key)
+    monkeypatch.setattr("abdoh.daemon.Daemon._read_credit", lambda self: None)
 
 
 @pytest.fixture(autouse=True)

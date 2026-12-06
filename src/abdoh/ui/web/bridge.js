@@ -74,6 +74,13 @@ const Bridge = (() => {
       { id: 1, text: "### Solving $x^2 - x - 13 = 0$\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\nHere $a = 1$, $b = -1$ and $c = -13$, so $x = \\frac{1 \\pm \\sqrt{53}}{2}$." },
       { id: 2, text: "Binary search keeps halving the list:\n\n```python\ndef binary_search(items, target):\n    low, high = 0, len(items) - 1\n    while low <= high:\n        mid = (low + high) // 2\n```" },
     ];
+    // ?picture: the board also has a picture made by AI (Open, Show in folder)
+    const MUG = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#1f2a44"/><path d="M95 60h110v95a30 30 0 0 1-30 30h-50a30 30 0 0 1-30-30z" fill="#f4a259"/><path d="M205 80h18a24 24 0 0 1 0 48h-18" fill="none" stroke="#f4a259" stroke-width="12"/><path d="M125 40c-8-12 8-18 0-30M150 40c-8-12 8-18 0-30M175 40c-8-12 8-18 0-30" fill="none" stroke="#e8eef7" stroke-width="5" stroke-linecap="round"/></svg>');
+    const demoPictures = params.has("picture") ? { "draw: a really cool coffee mug": {
+      what: "draw: a really cool coffee mug", ok: true, src: MUG, title: "a really cool coffee mug", ai: true,
+      credit: "Made by AI (flux 3 image klein), $0.009",
+      saved: "C:\\Users\\you\\Pictures\\Abdoh\\2026-12-07 a really cool coffee mug.png" } } : {};
+    if (params.has("picture")) demoBoard.push({ id: 3, text: "Here's your mug:\n[picture: draw: a really cool coffee mug]" });
     let memory = [
       { text: "Their name is Mo; they study at Saarland University.", kind: "fact", added: "2026-11-20" },
       { text: "Their sister is called Lina.", kind: "fact", added: "2026-11-21" },
@@ -226,6 +233,7 @@ const Bridge = (() => {
           F("skills", "do", "Everyday things, instantly", "bolt", "Timers, reminders, volume, apps, music, notes: done at once, without Claude.", ["Set a timer for 10 minutes", "Volume 30"], "on", { try: "What's 15 percent of 80?" }),
           F("power", "do", "Sleep, shut down, restart", "power", "“Shut down in 30 minutes”: Abdoh asks first when it's now.", ["Shut down in 30 minutes"], "off"),
           F("claude", "claude", "Ask anything", "sparkles", "Everything your commands don't cover goes to Claude, with your own plan.", ["What's the weather in Cairo tomorrow?"]),
+          F("pictures", "claude", "Pictures made by AI", "board", "Ask for a picture: it appears on the board and stays in Pictures › Abdoh.", ["Make me a picture of a really cool coffee mug"], demoOpenRouter ? "on" : "needs"),
           F("fallback", "claude", "The next AI when one runs out", "swap", "When one of your AI accounts can't answer (its limit, credit or key), the next one does.", [], "needs"),
           F("look", "screen", "Look at my screen", "eye", "“What does this error mean?”: Claude looks at the screen you're using.", ["What does this error mean?", "Read this to me"]),
           F("watch", "screen", "Watch me while I work", "eye", "Abdoh watches your screen as you work: it tells you about mistakes, and gives tips if you want.", ["Watch me fill in this form and tell me if I get anything wrong", "Watch while I shop and give me suggestions"]),
@@ -279,7 +287,7 @@ const Bridge = (() => {
       demo: true,
       boot: async () => ({
         version: "0.16.2", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, board: currentRole ? demoBoard : [], gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async () => queue.splice(0),
       send: async (text) => {
@@ -605,6 +613,8 @@ const Bridge = (() => {
       phone_state: async () => demoPhone.state(),
       open_phone_file: async () => ({ ok: true }),
       show_phone_file: async () => ({ ok: true }),
+      open_ai_picture: async () => ({ ok: true }),
+      show_ai_picture: async () => ({ ok: true }),
       phone_share: async () => demoPhone.share(),
       phone_unshare: async () => ({ ok: true }),
       phone_pair: async () => ({ ok: true, url: "https://laptop.tail1234.ts.net/#pair=K7MX-2Q9P", code: "K7MX-2Q9P", minutes: 30,

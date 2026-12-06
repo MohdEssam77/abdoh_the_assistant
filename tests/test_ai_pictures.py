@@ -170,7 +170,95 @@ def test_abdoh_says_why_it_cant(tmp_path):
     assert daemon._ai_pictures_now() == "AI pictures: on (flux-3-image-klein, credit left $4.37)"
 
 
-def test_claude_hears_when_it_may_ask_for_one():
-    from abdoh.roles.acting import BOARD
+def test_every_ai_hears_when_it_may_ask_for_one_with_or_without_a_role(tmp_path):
+    from abdoh.claude.brain import system_prompt
+    from abdoh.config import Config
 
-    assert "[picture: draw:" in BOARD and "AI pictures are off" in BOARD
+    prompt = system_prompt(Config(app_dir=tmp_path))
+    assert "[picture: draw:" in prompt and "When they're off" in prompt
+    assert "need an OpenRouter key" in prompt and "never say you can't make" in prompt
+    assert "ACTION save_picture: desktop" in prompt
+
+
+def _daemon(tmp_path, monkeypatch):
+    from abdoh.config import Config
+    from abdoh.daemon import Daemon
+    from abdoh.events import Bus
+
+    daemon = Daemon.__new__(Daemon)
+    daemon.bus, daemon.cfg = Bus(), Config(app_dir=tmp_path)
+    daemon._pictures, daemon._pictures_asked, daemon._last_ai_picture = None, set(), None
+    daemon._phone_turn = False
+    folders = {name: tmp_path / name for name in ("Desktop", "Downloads", "Pictures")}
+    monkeypatch.setattr("abdoh.claude.code.user_folders", lambda: folders)
+    return daemon
+
+
+def test_the_state_line_says_it_without_a_role(tmp_path):
+    from abdoh.about import state_line
+
+    line = state_line("Work", pictures="AI pictures: off (they need an OpenRouter key)")
+    assert line.endswith("AI pictures: off (they need an OpenRouter key)")
+
+
+def test_an_ai_picture_is_kept_in_pictures_abdoh_and_shown_with_it(tmp_path, monkeypatch):
+    import time
+
+    from abdoh.pictures import Pictures
+
+    daemon = _daemon(tmp_path, monkeypatch)
+    daemon.cfg.openrouter_api_key = "sk-or-test"
+    monkeypatch.setattr(
+        "abdoh.claude.openrouter.make_picture", lambda key, model, text: (PNG, "image/png", 0.009)
+    )
+    daemon._pictures = Pictures(tmp_path / "board", ai=daemon._ai_picture)
+    daemon._phone_turn = True  # asked from the phone: it gets a card it can save
+    events = []
+    daemon.bus.emit = lambda kind, value=None: events.append((kind, value))
+    daemon._find_pictures("[picture: draw: a really cool coffee mug!]")
+    for _ in range(100):
+        if any(k == "board_picture" for k, _ in events):
+            break
+        time.sleep(0.02)
+    shown = next(v for k, v in events if k == "board_picture")
+    kept = tmp_path / "Pictures" / "Abdoh"
+    [path] = list(kept.iterdir())
+    assert path.name.endswith(" a really cool coffee mug.png") and path.read_bytes() == PNG
+    assert shown["ok"] and shown["saved"] == str(path)
+    assert ("phone_file", {"path": str(path)}) in events
+    # asked again: the same picture, not paid or kept twice
+    again = daemon._pictures.find("draw: a really cool coffee mug!")
+    assert again.saved == str(path) and len(list(kept.iterdir())) == 1
+
+
+def test_save_picture_copies_the_latest_one(tmp_path, monkeypatch):
+    from abdoh.pictures import keep_copy
+
+    daemon = _daemon(tmp_path, monkeypatch)
+    assert daemon._save_picture("desktop") == "There's no picture made by AI yet."
+    kept = keep_copy(PNG, "image/png", "a mug", tmp_path / "Pictures" / "Abdoh")
+    assert daemon._save_picture("on the desktop") == ""
+    assert (tmp_path / "Desktop" / kept.name).read_bytes() == PNG
+    assert daemon._save_picture("desktop") == ""  # again: a second name, not overwritten
+    assert len(list((tmp_path / "Desktop").iterdir())) == 2
+    assert daemon._save_picture("my phone").startswith("I can put it on the desktop")
+
+
+def test_the_router_runs_save_picture_for_any_ai_and_says_why_not(tmp_path):
+    from test_router import FakeAct, FakeBrain, text_of
+
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.config import Config
+    from abdoh.router import Router
+
+    commands = tmp_path / "commands.yaml"
+    commands.write_text("[]", encoding="utf-8")
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(commands), act=FakeAct())
+    asked = []
+    router.on_save_picture = lambda where: asked.append(where) or ""
+    router.brain = FakeBrain(["ACTION save_picture: desktop\n", "It's on your desktop."])
+    assert text_of(router.handle("put it on my desktop")) == "It's on your desktop."
+    assert asked == ["desktop"]
+    router.on_save_picture = lambda where: "There's no picture made by AI yet."
+    router.brain = FakeBrain(["ACTION save_picture: desktop\n", "Done."])
+    assert "no picture made by AI yet" in text_of(router.handle("put it on my desktop"))

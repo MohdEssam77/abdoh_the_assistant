@@ -134,7 +134,8 @@ def test_the_daemon_tells_claude_the_mode():
     from test_daemon import StubRouter, make_daemon
 
     daemon = make_daemon(StubRouter([]))
-    assert daemon._state_line() == "no mode on; voice replies on"
+    pictures = "AI pictures: off (they need an OpenRouter key)"  # with or without a role
+    assert daemon._state_line() == f"no mode on; voice replies on; {pictures}"
     daemon.modes = type("Modes", (), {"current": "Work"})()
     daemon.voice_enabled = False
-    assert daemon._state_line() == "mode on: Work; voice replies off (the user reads)"
+    assert daemon._state_line() == f"mode on: Work; voice replies off (the user reads); {pictures}"
