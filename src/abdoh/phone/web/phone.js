@@ -3,6 +3,18 @@
    copes with a flaky mobile network and never misses one. ?demo shows it with made-up data. */
 "use strict";
 
+/* A part that isn't there (null, undefined, false) is left out, never shown as the word "null":
+   the page's append and replaceChildren would write it out as text. */
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ["append", "prepend", "replaceChildren", "before", "after", "replaceWith"]) {
+    const original = proto[name];
+    if (typeof original !== "function") continue;
+    proto[name] = function (...nodes) {
+      return original.apply(this, nodes.filter((n) => n != null && n !== false));
+    };
+  }
+}
+
 const KEY = "abdoh.key";
 const SPEAK = "abdoh.speak";
 const params = new URLSearchParams(location.search);
