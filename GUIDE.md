@@ -402,9 +402,20 @@ apps are opened by name from your installed apps. With `allow_files: false`, Cla
 your files or run commands.
 Your Claude plan's usage limits apply; if you hit one, Abdoh tells you when it resets.
 
+**The AI card** (Settings → AI) has three parts. **Answering now** names the account that
+answers and has a **Test** button. **Your AI accounts** lists each one (Claude account, ChatGPT
+plan, Claude API key, OpenRouter key) on its own row with its state (Connected, No key, Limit
+reached until 8 PM, Key rejected, Can't reach...), its own **Test**, and its settings under
+**Options**; the one answering wears an **Answering** badge. **Which one answers** picks
+Automatic, one account only, or Off.
+
+A pasted key is checked before it's saved: a key with a space or a character keys don't have is
+refused, and a key the service rejects isn't kept. When the service can't be reached to check it,
+the key is saved and the card says so. **Replace** and **Remove** sit next to a saved key.
+
 **No subscription?** Abdoh can use an Anthropic API key from https://console.anthropic.com
-instead: click **Set Claude key** in the window (or put `ANTHROPIC_API_KEY=...` in `.env`, see
-`.env.example`). Claude Code is used first when it's installed; set `claude.backend: api` to
+instead: paste it in **Claude API key** in the AI card (or put `ANTHROPIC_API_KEY=...` in `.env`,
+see `.env.example`). Claude Code is used first when it's installed; set `claude.backend: api` to
 always use the key.
 
 **Or OpenRouter**: one key from https://openrouter.ai/keys for Claude, GPT, Gemini, Llama and
@@ -425,7 +436,7 @@ OpenAI's page opens in your browser (OpenAI's own "Sign in with ChatGPT" for app
 computer); choose your account and allow Abdoh to use your plan. The card then shows the
 account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**, **Reconnect**,
 **Disconnect** and **Manage usage** (your ChatGPT settings). Choose **Only my ChatGPT plan**
-under **Use** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it only when
+under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it only when
 there's no Claude account, API key or OpenRouter key. Like an API key, Abdoh's actions and looking
 at the screen (with a model that sees images) work; Claude Code's own tools (your files, web
 search, Gmail and Calendar) don't, and only the last exchange is remembered.
@@ -1339,6 +1350,16 @@ time, with how Abdoh is meant to work, and explains it (Permissions → **Read i
 **Abdoh doesn't wake up.** The window's `Wake word:` line shows which engine is used. With your
 openWakeWord model, lower `wake_word_threshold`. If it says **Hotkey only**, the model couldn't
 start: the log says why. `python -m abdoh listen-once` should print your request.
+
+**A key that won't go away, or "can't reach".** A key in Windows' own environment variables
+(`ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`, set outside Abdoh) used to come back after
+**Remove**. Now the AI card shows **From Windows** on such a key; **Remove** writes an empty
+line in Abdoh's `.env`, which wins over Windows, and Abdoh stops using it. To clear it for good,
+delete it in Windows (Start → "Edit environment variables for your account"). **Test** now says
+what went wrong: "rejected your key" (replace it), "credit has run out", "took too long", or "I
+can't reach openrouter.ai from this computer" (the internet, a VPN, proxy, firewall or antivirus
+is in the way). A key with a character that can't be sent (often an invisible one from copying)
+says so instead of "can't reach".
 
 **Abdoh wakes up by itself.** Raise `wake_word_threshold` (for example to 0.5 or 0.6).
 
