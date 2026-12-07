@@ -25,7 +25,9 @@ KEEP = {
     "error": ("text",),
     "done": ("seconds", "steps"),
     "steps": ("run",),
-    "step": ("n", "of", "kind_of", "task", "state", "seconds", "summary", "error", "name", "by"),
+    "step": ("n", "of", "kind_of", "task", "state", "seconds", "summary", "error", "name", "by",
+             "round", "rounds", "speaker"),
+    "plan": ("text", "by", "agreed"),
 }  # fmt: skip
 
 
