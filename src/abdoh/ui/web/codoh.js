@@ -80,7 +80,7 @@
     state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
     rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, sideOpen: false, filter: "",
-    renderAt: new Map(), menu: null,
+    renderAt: new Map(), menu: null, openSteps: new Set(),
   };
 
   /* ---------- small things ---------- */
@@ -486,7 +486,11 @@
         return el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "That didn't work"), el("p", {}, item.text)),
           el("button", { class: "btn small", type: "button", onclick: retry }, "Try again"));
       case "done":
-        return el("div", { class: "cx-done" }, icon("check"), `Done in ${item.seconds >= 60 ? `${Math.floor(item.seconds / 60)}m ${Math.round(item.seconds % 60)}s` : `${Math.round(item.seconds || 0)}s`}`);
+        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`);
+      case "steps":
+        return planCard(item);
+      case "step":
+        return stepNode(item);
       default:
         return el("div");
     }
@@ -526,6 +530,158 @@
   function retry() {
     const users = [...C.items.values()].filter((i) => i.kind === "user");
     if (users.length) send(users[users.length - 1].text);
+  }
+
+  /* ---------- one task, several agents: the plan card and each step ---------- */
+
+  const KINDS = {
+    plan: ["Plan", "Reads only, then plans", "map"],
+    review: ["Review", "Reads only, then checks", "search"],
+    discuss: ["Discuss", "Reads only, then gives its view", "ask"],
+    change: ["Change", "Makes the changes, as the chat's mode allows", "pencil"],
+  };
+  const STEP_STATE = { done: "Done", running: "Working", failed: "Failed", stopped: "Stopped", skipped: "Skipped", moved: "Moved on", waiting: "" };
+  const RUN_STATE = { planned: "Ready to run", running: "Running", done: "All done", failed: "A step failed", stopped: "Stopped", cancelled: "Not run" };
+
+  function duration(seconds) {
+    const s = Math.round(seconds || 0);
+    return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+  }
+
+  /* The chat's latest steps (the newest plan card). */
+  function currentRun() {
+    let found = null;
+    for (const item of C.items.values()) if (item.kind === "steps") found = item.run;
+    return found;
+  }
+
+  function stepModelMenu(anchor, n, step) {
+    const sections = groups().map((g) => ({
+      title: g.name,
+      options: g.ready ? (g.models || []).map((m) => ({
+        label: m.name, id: m.id, dot: m.agent || g.agent, line: g.account === "openrouter" ? m.line || "" : "",
+        selected: step.model && step.model.account === g.account && step.model.model === m.id,
+        run: () => editStep(n, { model: `${g.account}:${m.id === "default" && g.account === "claude" ? "" : m.id}` }),
+      })) : [],
+      empty: g.ready ? ((g.models || []).length ? null : "Loading…") : (g.why || "Not connected."),
+      search: g.search ? "Search OpenRouter's models" : "",
+    }));
+    const choices = (step.choices || []).map((m) => ({ label: m.name, dot: m.agent, line: paidBy(m), run: () => editStep(n, { model: `${m.account}:${m.model}` }) }));
+    if (choices.length) sections.unshift({ title: `“${step.asked}” is one of these`, options: choices });
+    popover(anchor, sections, "down");
+  }
+
+  function kindMenu(anchor, n, step) {
+    popover(anchor, [{ title: "What this step does", options: Object.entries(KINDS).map(([value, [label, line, ic]]) => ({
+      label, line, icon: ic, selected: step.kind === value, run: () => editStep(n, { kind: value }),
+    })) }], "down");
+  }
+
+  async function editStep(n, changes) {
+    const result = await call("codoh_steps_edit", C.chatId, n, changes);
+    if (result && !result.ok) toast(result.error, true);
+    poll(true);
+  }
+
+  async function stepAction(action) {
+    const result = await call("codoh_steps_action", C.chatId, action);
+    if (result && !result.ok) toast(result.error, true);
+    if (result && result.ok && action !== "cancel") { C.running = action !== "stop"; updateSend(); }
+    poll(true);
+  }
+
+  /* Before anything runs: each step's model, what it does and its task, then Run. Once it
+     runs: where each step is. */
+  function planCard(item) {
+    const run = item.run || { steps: [] };
+    const planned = run.state === "planned";
+    const editable = (step) => planned || (["failed", "stopped"].includes(run.state) && ["waiting", "failed", "stopped"].includes(step.state));
+    const rows = run.steps.map((step, n) => {
+      const model = step.model;
+      const [kindLabel, kindLine, kindIcon] = KINDS[step.kind] || KINDS.change;
+      const picker = el("button", { class: `cx-pill${model ? "" : " warn"}`, type: "button", disabled: !editable(step),
+        title: model ? `${model.name} (${agentName(model.agent)})` : "Pick a model",
+        onclick: (e) => stepModelMenu(e.currentTarget, n, step) },
+      model ? el("span", { class: `cx-dot ${model.agent}` }) : icon("alert"), model ? model.name : step.asked ? `${step.asked}?` : "Pick a model",
+      editable(step) ? icon("down", "small") : null);
+      const kind = el("button", { class: "cx-pill quiet", type: "button", title: kindLine, disabled: !planned,
+        onclick: (e) => kindMenu(e.currentTarget, n, step) }, icon(kindIcon), kindLabel, planned ? icon("down", "small") : null);
+      const task = planned
+        ? el("textarea", { class: "cx-run-task", rows: 1, "aria-label": `Step ${n + 1}'s task`, value: step.task })
+        : el("p", { class: "cx-run-task" }, step.task);
+      if (planned) {
+        task.value = step.task;
+        const fit = () => { task.style.height = "auto"; task.style.height = `${task.scrollHeight}px`; };
+        task.addEventListener("input", fit);
+        task.addEventListener("change", () => { if (task.value.trim() && task.value.trim() !== step.task) editStep(n, { task: task.value }); });
+        requestAnimationFrame(fit);
+      }
+      const mark = step.state === "done" ? icon("check", "good") : step.state === "failed" ? icon("x", "bad")
+        : step.state === "running" ? el("span", { class: "cx-orb small" }) : el("span", { class: "cx-run-n" }, String(n + 1));
+      return el("li", { class: `cx-run-step ${step.state}` }, el("span", { class: "cx-run-mark" }, mark),
+        el("div", { class: "cx-run-main" },
+          el("div", { class: "cx-run-line" }, picker, kind,
+            STEP_STATE[step.state] && !planned ? el("small", {}, STEP_STATE[step.state]) : null,
+            el("span", { class: "spacer" }),
+            planned && run.steps.length > 2 ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove this step", onclick: () => editStep(n, { remove: true }) }, icon("x")) : null),
+          task));
+    });
+    const node = el("div", { class: `cx-run ${run.state}` },
+      el("div", { class: "cx-run-head" }, icon("list"), el("b", {}, `${run.steps.length} steps, one after another`),
+        el("span", { class: `cx-chip quiet state-${run.state}` }, RUN_STATE[run.state] || run.state)),
+      el("ol", { class: "cx-run-steps" }, rows));
+    if (planned) {
+      const atOnce = el("input", { type: "checkbox", checked: !!(C.state && C.state.steps_at_once) });
+      atOnce.addEventListener("change", async () => {
+        const result = await call("codoh_steps_at_once", atOnce.checked);
+        if (result && result.ok && C.state) C.state.steps_at_once = atOnce.checked;
+      });
+      node.append(el("div", { class: "cx-run-foot" },
+        el("label", { class: "cx-run-check" }, atOnce, "Next time, run steps without asking"),
+        el("span", { class: "spacer" }),
+        el("button", { class: "btn small", type: "button", onclick: () => stepAction("cancel") }, "Cancel"),
+        el("button", { class: "btn small primary", type: "button", onclick: () => stepAction("run") }, icon("send"), `Run ${run.steps.length} steps`)));
+    }
+    return node;
+  }
+
+  /* A step: who does it and how it went; its messages and cards inside. A finished step folds
+     to one line (open it to see them). */
+  function stepNode(item) {
+    const by = item.by || {};
+    const run = currentRun();
+    const now = run && run.steps[run.current] && run.steps[run.current].item === item.id;
+    const choosing = now && ["failed", "stopped"].includes(run.state);
+    const folded = item.state === "done" || item.state === "skipped" || item.state === "moved";
+    const open = C.openSteps.has(item.id);
+    const [kindLabel] = KINDS[item.kind_of] || KINDS.change;
+    const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : STEP_STATE[item.state] || "";
+    const section = el("section", { class: `cx-step ${item.state}${folded && !open ? " folded" : ""}`, "data-step": item.id });
+    const head = el("button", { class: "cx-step-head", type: "button", "aria-expanded": String(!folded || open),
+      onclick: () => {
+        if (!section.classList.contains("cx-step") || !folded) return;
+        if (C.openSteps.has(item.id)) C.openSteps.delete(item.id); else C.openSteps.add(item.id);
+        section.classList.toggle("folded", !C.openSteps.has(item.id));
+        head.setAttribute("aria-expanded", String(C.openSteps.has(item.id)));
+      } },
+    avatar(by.agent),
+    el("span", { class: "cx-step-who" }, el("small", {}, `Step ${item.n} of ${item.of} · ${kindLabel}`),
+      el("b", {}, folded && item.summary ? item.summary : item.name || modelName(by))),
+    el("span", { class: "spacer" }),
+    el("small", { class: "cx-step-state" }, item.state === "running" ? el("span", { class: "cx-orb small" }) : null, status),
+    folded ? icon("chev", "cx-step-chev") : null);
+    section.append(head);
+    section.append(el("p", { class: "cx-step-task" }, item.task), el("div", { class: "cx-step-body" }));
+    if (item.error) section.append(el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "This step didn't work"), el("p", {}, item.error))));
+    if (choosing) {
+      const step = run.steps[run.current];
+      section.append(el("div", { class: "cx-step-actions" },
+        el("button", { class: "btn small primary", type: "button", onclick: () => stepAction("retry") }, icon("refresh"), run.state === "stopped" ? "Continue" : "Retry"),
+        el("button", { class: "btn small", type: "button", onclick: (e) => stepModelMenu(e.currentTarget, run.current, step) }, "Another model"),
+        el("button", { class: "btn small", type: "button", onclick: () => stepAction("skip") }, "Skip"),
+        el("button", { class: "btn small", type: "button", onclick: () => stepAction("stop") }, "Stop")));
+    }
+    return section;
   }
 
   /* ---------- the page ---------- */
@@ -1075,8 +1231,14 @@
         if (old.classList.contains("open") && node.querySelector(".cx-tool-head")) {
           node.querySelector(".cx-tool-head").click();
         }
+        const inside = item.kind === "step" && old.querySelector(".cx-step-body");
+        if (inside) node.querySelector(".cx-step-body").replaceChildren(...inside.childNodes);
         old.replaceWith(node);
-      } else thread.append(node);
+      } else {
+        const step = item.section && C.nodes.get(item.section);
+        const body = step && step.querySelector(".cx-step-body");
+        (body || thread).append(node);
+      }
       C.nodes.set(item.id, node);
     }
     const start = $("#cx-start");
