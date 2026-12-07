@@ -990,7 +990,12 @@ class Codoh:
                 found = self._model_entry(str(changes["model"] or ""))
                 if found is None:
                     return {"ok": False, "error": NOT_READY}
-                step["model"], step["choices"] = found, []
+                member = changes.get("member")
+                if step.get("with") and isinstance(member, int) and 0 <= member < len(step["with"]):
+                    step["with"][member] = found  # one of a discussion's models
+                    step["model"] = step["with"][0]
+                else:
+                    step["model"], step["choices"] = found, []
             if "task" in changes:
                 task = " ".join(str(changes["task"] or "").split())[: runs.TASK_CHARS]
                 if not task:
@@ -1081,9 +1086,12 @@ class Codoh:
         before = chat.by_id.get(step.get("item", ""))  # this step's header of a try before
         run["current"], run["state"] = n, "running"
         chat.section = ""  # the header isn't under the step before
+        talkers = step.get("with") or []
+        name = " & ".join(t["name"] for t in talkers) if talkers else model["name"]
         header = chat.add("step", n=n + 1, of=len(run["steps"]), kind_of=step["kind"],
                           task=step["task"], state="running", started=now, seconds=0.0,
-                          summary="", error="", name=model["name"],
+                          summary="", error="", name=name, round=1 if talkers else 0,
+                          rounds=step.get("rounds", 0) if talkers else 0,
                           by={"agent": model["agent"], "account": model["account"],
                               "model": model["model"]})  # fmt: skip
         step.update(state="running", item=header["id"], started=now, answer="", error="")
@@ -1103,8 +1111,74 @@ class Codoh:
         changes = self._changes_text(Path(chat.data["folder"])) if n else ""
         self._bump_card(chat)
         self._save(chat)
-        log.info("Codoh: step %d of %d with %s", n + 1, len(run["steps"]), model["name"])
+        log.info("Codoh: step %d of %d with %s", n + 1, len(run["steps"]), name)
+        if talkers:  # a discussion: its first turn
+            step.update(talk=[], turn=0, phase="talk", in_row=0, changes=changes)
+            return self._turn(chat, run, n)
         return runs.handoff(run["goal"], run["steps"], n, changes)
+
+    def _turn(self, chat: Chat, run: dict, n: int) -> str | None:
+        """A discussion's next turn (or its final plan): that model's agent, what it's told."""
+        step = run["steps"][n]
+        talkers = step["with"]
+        speaker = 0 if step.get("phase") == "final" else step["turn"] % len(talkers)
+        model = talkers[speaker]
+        ready = self.accounts().get(model["account"]) or {}
+        if not ready.get("ready"):
+            self._step_failed(chat, run, ready.get("why") or NOT_READY)
+            return None
+        self._switch_to(chat, model)
+        if chat.data.get("mode") != "plan":
+            chat.data["mode"] = "plan"  # a discussion only reads
+            if chat.proc is not None:
+                chat.proc.set_mode("plan")
+        step["turn_from"] = len(chat.items)
+        header = chat.by_id.get(step.get("item", ""))
+        if header is not None:
+            header["round"] = min(step["turn"] // len(talkers) + 1, step["rounds"])
+            header["speaker"] = "final" if step.get("phase") == "final" else model["name"]
+            chat.bump(header)
+        self._bump_card(chat)
+        return runs.turn_text(run["goal"], run["steps"], n, speaker, step.get("changes", ""))
+
+    def _turn_done(self, chat: Chat, run: dict, n: int, header: dict) -> str | None:
+        """A discussion's turn ended: AGREED or not, what the user wrote in meanwhile, and the
+        next turn; after the final plan, the next step."""
+        step = run["steps"][n]
+        talkers = step["with"]
+        said = [i for i in chat.items[step.get("turn_from", 0):]
+                if i.get("kind") == "assistant" and i.get("section") == step.get("item")
+                and str(i.get("text", "")).strip()]  # fmt: skip
+        text = "\n\n".join(i["text"].strip() for i in said)
+        if step.get("phase") == "final":
+            names = " & ".join(t["name"] for t in talkers)
+            agreed = step.get("in_row", 0) >= len(talkers)
+            step.update(state="done", answer=text)
+            chat.section = ""  # the plan shows between the steps, also when the talk folds
+            chat.add("plan", text=text or "(No plan came.)", agreed=agreed)
+            turns = len([t for t in step["talk"] if not t.get("user")])
+            summary = f"{names} {'agreed on a plan' if agreed else 'discussed it'}: {turns} turns"
+            header.update(state="done", seconds=step["seconds"], summary=summary)
+            return self._after_step(chat, run, n, header)
+        speaker = talkers[step["turn"] % len(talkers)]
+        yes, rest = runs.agreed(text)
+        if yes and said:
+            last = said[-1]
+            last["text"] = runs.agreed(last["text"])[1] or last["text"]
+            chat.bump(last)
+            chat.add("note", text=f"{speaker['name']} agrees.")
+        step["talk"].append({"name": speaker["name"], "text": rest, "agreed": yes})
+        step["in_row"] = step.get("in_row", 0) + 1 if yes else 0
+        while chat.queue:  # the user wrote in: it goes into the next turn, as theirs
+            typed, *_ = chat.queue.pop(0)
+            chat.add("user", text=typed)
+            step["talk"].append({"name": "The user", "text": typed, "user": True})
+            step["in_row"] = 0
+        step["turn"] += 1
+        if step["in_row"] >= len(talkers) or step["turn"] >= step["rounds"] * len(talkers):
+            step["phase"] = "final"
+        self._save(chat)
+        return self._turn(chat, run, n)
 
     def _switch_to(self, chat: Chat, model: dict) -> None:
         """The chat goes on with a step's model, without a summary (the handoff has it)."""
@@ -1188,6 +1262,8 @@ class Codoh:
         if event.get("error") or event.get("limit"):
             self._step_failed(chat, run, event.get("error") or LIMIT_STAYS)
             return None
+        if step.get("with"):
+            return self._turn_done(chat, run, n, header)
         queued = self._next_queued(chat, stopped=False)
         if queued is not None:
             return queued  # typed while the step ran: it goes to the same step
@@ -1202,6 +1278,10 @@ class Codoh:
         )
         step.update(state="done", answer=answer)  # fmt: skip
         header.update(state="done", seconds=step["seconds"], summary=runs.folded(step, section))
+        return self._after_step(chat, run, n, header)
+
+    def _after_step(self, chat: Chat, run: dict, n: int, header: dict) -> str | None:
+        """A step is done: the next one begins (its handoff), or the run ends (None)."""
         from abdoh.claude import health
 
         health.worked(HEALTH.get(chat.data["account"], ""))

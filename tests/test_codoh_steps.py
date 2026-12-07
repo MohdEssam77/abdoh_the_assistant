@@ -282,3 +282,110 @@ def test_a_limit_moves_the_step_to_the_next_account(tmp_path):
     moved = world.engines[-1]
     assert moved.agent == "codex" and "step 1 of 3" in moved.sent[-1]
     assert card(codoh, chat_id)["steps"][0]["model"]["account"] == "chatgpt"
+
+
+# ----- discussions (story 174) -----
+
+TALK = "Have Opus and GPT-6.2 agree on how to fix the login bug, then implement it with Sonnet"
+
+
+def test_a_discussion_is_one_step_with_its_models():
+    found = steps.parse("Let Opus and GPT-6.2 discuss the plan for 5 rounds", GROUPS)
+    assert len(found) == 1 and found[0]["kind"] == "discuss" and found[0]["rounds"] == 5
+    assert [m["name"] for m in found[0]["with"]] == ["Opus 5.5", "GPT-6.2"]
+    two = steps.parse(TALK, GROUPS)
+    assert [s["kind"] for s in two] == ["discuss", "change"] and two[0]["rounds"] == steps.ROUNDS
+    assert steps.parse("Let Opus and GPT discuss it for 9 rounds", GROUPS) is None  # GPT: which?
+    many = steps.parse("Let Opus, Haiku and GPT-6.2 debate it for 9 rounds", GROUPS)
+    assert len(many[0]["with"]) == 3 and many[0]["rounds"] == steps.MAX_ROUNDS
+
+
+def test_agreed_ends_a_turn():
+    assert steps.agreed("Looks good to me.\n\nAGREED") == (True, "Looks good to me.")
+    assert steps.agreed("I'd change one thing.\n**AGREED.**")[0]
+    assert steps.agreed("We haven't AGREED yet.") == (False, "We haven't AGREED yet.")
+
+
+def talk_world(tmp_path):
+    world = steps_world(tmp_path)
+    codoh, chat_id = world.codoh, world.chat()
+    codoh.send(chat_id, TALK)
+    codoh.steps_action(chat_id, "run")
+    return world, codoh, chat_id
+
+
+def test_they_take_turns_until_both_agree_then_the_plan_goes_on(tmp_path):
+    world, codoh, chat_id = talk_world(tmp_path)
+    opus = world.engines[0]
+    assert opus.settings["mode"] == "plan" and "propose how to do it" in opus.sent[0]
+    finish(opus, "Plan A: check the token first.")
+    codex = world.engines[1]
+    assert (
+        codex.agent == "codex"
+        and "Plan A" in codex.sent[0]
+        and "what you would change" in codex.sent[0]
+    )
+    finish(codex, "Good, but also expire old sessions.")
+    revise = world.engines[2]
+    assert "revise your plan" in revise.sent[0] and "expire old sessions" in revise.sent[0]
+    finish(revise, "Plan B: check the token, expire old sessions.\nAGREED")
+    finish(world.engines[3], "Plan B is right.\nAGREED")
+    final = world.engines[4]
+    assert "you all agreed" in final.sent[0] and final.settings["model"] == "opus"
+    finish(final, "1. Check the token\n2. Expire old sessions")
+    plan = items(codoh, chat_id, "plan")[-1]
+    assert plan["agreed"] and "Expire old sessions" in plan["text"]
+    agrees = [n["text"] for n in items(codoh, chat_id, "note") if "agrees" in n["text"]]
+    assert agrees == ["Opus 5.5 agrees.", "GPT-6.2 agrees."]
+    talk = [i for i in items(codoh, chat_id, "assistant") if "AGREED" in i["text"]]
+    assert not talk  # the AGREED line isn't shown
+    sonnet = world.engines[-1]  # Claude Code again: only the model changes
+    assert ("model", "sonnet") in sonnet.changes and sonnet.changes[-1] == ("mode", "ask")
+    assert "step 2 of 2" in sonnet.sent[-1] and "2. Expire old sessions" in sonnet.sent[-1]
+    header = items(codoh, chat_id, "step")[0]
+    assert header["summary"] == "Opus 5.5 & GPT-6.2 agreed on a plan: 4 turns"
+
+
+def test_the_rounds_asked_for_end_it(tmp_path):
+    world = steps_world(tmp_path)
+    codoh, chat_id = world.codoh, world.chat()
+    codoh.send(chat_id, "Let Opus and GPT-6.2 discuss the cache for one round")
+    codoh.steps_action(chat_id, "run")
+    finish(world.engines[0], "Use Redis.")
+    finish(world.engines[1], "No, keep it in memory.")
+    final = world.engines[2]
+    assert "rounds the user asked for are done" in final.sent[0]
+    finish(final, "Keep it in memory; we disagree on Redis.")
+    assert card(codoh, chat_id)["state"] == "done"
+    assert not items(codoh, chat_id, "plan")[-1]["agreed"]
+
+
+def test_the_user_writes_in_and_the_next_turn_gets_it(tmp_path):
+    world, codoh, chat_id = talk_world(tmp_path)
+    assert codoh.send(chat_id, "Don't touch the database schema")["queued"]
+    finish(world.engines[0], "Plan A.\nAGREED")
+    nxt = world.engines[1]
+    assert "The user (the user): Don't touch the database schema" in nxt.sent[0]
+    users = items(codoh, chat_id, "user")
+    assert users[-1]["text"] == "Don't touch the database schema" and users[-1]["section"]
+    finish(nxt, "Fine.\nAGREED")  # Opus' AGREED came before the user's words: not in a row
+    assert "revise your plan" in world.engines[2].sent[0]
+
+
+def test_stop_ends_a_discussion(tmp_path):
+    world, codoh, chat_id = talk_world(tmp_path)
+    codoh.steps_action(chat_id, "stop")
+    world.engines[0].on_event({"type": "done", "ok": True, "stopped": True})
+    assert card(codoh, chat_id)["state"] == "stopped"
+
+
+def test_the_agreed_plan_shows_between_the_steps(tmp_path):
+    world = steps_world(tmp_path)
+    codoh, chat_id = world.codoh, world.chat()
+    codoh.send(chat_id, "Let Opus and GPT-6.2 discuss the cache for one round")
+    codoh.steps_action(chat_id, "run")
+    finish(world.engines[0], "Use Redis.\nAGREED")
+    finish(world.engines[1], "Yes.\nAGREED")
+    finish(world.engines[2], "1. Redis")
+    plan = items(codoh, chat_id, "plan")[-1]
+    assert plan["agreed"] and "section" not in plan

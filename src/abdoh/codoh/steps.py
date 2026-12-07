@@ -20,7 +20,7 @@ READ_ONLY = (PLAN, REVIEW, DISCUSS)  # these steps change nothing
 _KIND_WORDS = {
     REVIEW: r"review|verify|verif|check|critique|audit|double[- ]check|look over|inspect",
     PLAN: r"plan|design|outline|propose|architect|think through|investigate|analy[sz]e",
-    DISCUSS: r"discuss|debate|argue|compare",
+    DISCUSS: r"discuss|debate|argue|compare|agree|talk (?:it )?(?:over|through)",
     CHANGE: r"implement|build|write|fix|add|change|refactor|code|make|create|update|apply|"
     r"remove|delete|rename|migrate|do it|carry out",
 }
@@ -40,6 +40,14 @@ _LEAD = re.compile(rf"\b{_BEFORE}\s+(@?[\w.-]+(?:\s+[\w.-]+){{0,2}})", re.I)
 _UNKNOWN = re.compile(rf"\b{_BEFORE}\s+@?([A-Za-z][\w-]*\s+\d+(?:\.\d+)*)\b", re.I)
 _AT = re.compile(r"@([\w.-]+(?:\s+[\w.-]+){0,2})")
 MAX_STEPS = 6
+# Discussions (story 174): two or three models take turns until they all agree
+ROUNDS, MAX_ROUNDS, MAX_TALKERS = 3, 6, 3
+_ROUNDS = re.compile(r"\b(\d+|one|two|three|four|five|six)\s+rounds?\b", re.I)
+_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_NOT_NAMES = {"and", "the", "it", "plan", "let", "have", "with", "to", "a", "on", "how", "for"}
+AGREED = "AGREED"
+TALK_CHARS = 9000  # the discussion so far, its latest part
+TURN_CHARS = 3000  # each turn in it
 TASK_CHARS = 600
 
 # The handoff (shortened parts end with …).
@@ -115,6 +123,35 @@ def _tidy(task: str) -> str:
     return (task[:1].upper() + task[1:])[:TASK_CHARS]
 
 
+def _discussion(part: str, groups: list[dict]) -> dict | None:
+    """ "Let Opus and GPT discuss the plan (for 5 rounds)": a discussion step, with the models
+    in it (two or three), or None."""
+    if kind_of(part) != DISCUSS:
+        return None
+    words = part.replace(",", " , ").split()
+    found: list[dict] = []
+    i = 0
+    while i < len(words):
+        for n in range(min(3, len(words) - i), 0, -1):
+            query = " ".join(words[i : i + n]).strip(".,;:!?@")
+            match = _match(query, groups) if query.lower() not in _NOT_NAMES else []
+            if len(match) == 1 and match[0] not in found:
+                found.append(match[0])
+                i += n
+                break
+        else:
+            i += 1
+    if len(found) < 2:
+        return None
+    rounds = _ROUNDS.search(part)
+    count = ROUNDS
+    if rounds:
+        said = rounds.group(1).lower()
+        count = int(said) if said.isdigit() else _NUMBERS.get(said, ROUNDS)
+    return {"model": found[0], "with": found[:MAX_TALKERS], "asked": "", "choices": [],
+            "rounds": max(1, min(MAX_ROUNDS, count)), "task": part}  # fmt: skip
+
+
 def parse(text: str, groups: list[dict]) -> list[dict] | None:
     """The steps a message asks for, or None when it names fewer than two models. Each step:
     {model ({account, agent, model, name} or None when the card must ask), asked (the name as
@@ -123,6 +160,10 @@ def parse(text: str, groups: list[dict]) -> list[dict] | None:
     parts = [p for p in _SPLIT.split(str(text or "")) if p and p.strip()]
     steps: list[dict] = []
     for part in parts:
+        talk = _discussion(part, groups)
+        if talk is not None:
+            steps.append(talk)
+            continue
         named, rest = _mention(part, groups)
         if named is None:
             if steps:
@@ -138,7 +179,7 @@ def parse(text: str, groups: list[dict]) -> list[dict] | None:
             "task": rest,
         })  # fmt: skip
     named = [s for s in steps if not s.get("plain")]
-    if len(named) < 2:
+    if len(named) < 2 and not any(len(s.get("with") or []) > 1 for s in steps):
         return None
     if steps and steps[0].get("plain"):  # "Look at the parser. Then Opus plans, then ..."
         first = steps.pop(0)
@@ -146,7 +187,7 @@ def parse(text: str, groups: list[dict]) -> list[dict] | None:
     for step in steps[:MAX_STEPS]:
         step.pop("plain", None)
         step["task"] = _tidy(step["task"]) or "Do your part of the goal"
-        step["kind"] = kind_of(step["task"])
+        step["kind"] = DISCUSS if step.get("with") else kind_of(step["task"])
     return steps[:MAX_STEPS]
 
 
@@ -187,3 +228,69 @@ def folded(step: dict, items: list[dict]) -> str:
         parts.append(f"{len(files)} file{'s' * (len(files) != 1)}")
     verb = VERBS.get(step.get("kind", CHANGE), "worked")
     return f"{who} {verb}" + (f": {', '.join(parts)}" if parts else "")
+
+
+# ----- discussions (story 174) -----
+
+TURN = """(You are in a discussion with {others} about one task, in this folder: you take turns. \
+Read the code as much as you need, but change nothing.)
+
+The topic: {topic}
+The whole goal, as the user said it:
+{goal}
+{earlier}{so_far}
+Your turn: {what} If you have nothing left to change, end with a line that says only {agreed}."""
+FIRST_TURN = "propose how to do it, as a concrete plan."
+NEXT_TURN = "say what you agree with, what you would change, and why."
+REVISE = "revise your plan with what was said: keep what's right, change what isn't."
+FINAL = """(The discussion with {others} is over: {why}.) Read it, then write the plan you \
+agreed on, step by step, for the one who will carry it out, and then anything you still \
+disagree on, if anything. Don't write {agreed}.
+
+The topic: {topic}
+{so_far}"""
+SO_FAR = "\nThe discussion so far, oldest first:\n{lines}\n"
+ALL_AGREED = "you all agreed"
+NO_MORE_ROUNDS = "the rounds the user asked for are done"
+
+
+def agreed(text: str) -> tuple[bool, str]:
+    """(Did the turn end with AGREED?, the turn without that line)."""
+    lines = str(text or "").rstrip().splitlines()
+    if lines and lines[-1].strip().strip("*_.!").upper() == AGREED:
+        return True, "\n".join(lines[:-1]).rstrip()
+    return False, str(text or "").strip()
+
+
+def talk_lines(talk: list[dict]) -> str:
+    """The discussion so far, the latest kept when it's long."""
+    lines = [f"{t['name']}{' (the user)' if t.get('user') else ''}: "
+             f"{_short(t['text'], TURN_CHARS)}{' [agreed]' if t.get('agreed') else ''}"
+             for t in talk]  # fmt: skip
+    kept, total = [], 0
+    for line in reversed(lines):
+        total += len(line) + 2
+        if total > TALK_CHARS and kept:
+            break
+        kept.append(line)
+    return "\n\n".join(reversed(kept))
+
+
+def turn_text(goal: str, steps: list[dict], n: int, speaker: int, changes: str = "") -> str:
+    """What a discussion's speaker is told for its turn (or, after it, for the final plan)."""
+    step = steps[n]
+    talkers = step.get("with") or [step.get("model") or {}]
+    me = talkers[speaker].get("name", "")
+    others = " and ".join(t.get("name", "") for i, t in enumerate(talkers) if i != speaker)
+    talk = step.get("talk") or []
+    so_far = SO_FAR.format(lines=talk_lines(talk)) if talk else ""
+    if step.get("phase") == "final":
+        why = ALL_AGREED if step.get("in_row", 0) >= len(talkers) else NO_MORE_ROUNDS
+        return FINAL.format(others=others, why=why, agreed=AGREED, topic=step.get("task", ""),
+                            so_far=so_far)  # fmt: skip
+    said = [t for t in talk if not t.get("user")]
+    what = FIRST_TURN if not said else REVISE if speaker == 0 else NEXT_TURN
+    earlier = handoff(goal, steps, n, changes).split("\nYour step")[0].split(goal.strip(), 1)[-1]
+    return TURN.format(others=others, topic=step.get("task", ""), goal=goal.strip(),
+                       earlier=earlier.strip("\n") + "\n" if earlier.strip() else "",
+                       so_far=so_far, what=what, agreed=AGREED).replace("{me}", me)  # fmt: skip
