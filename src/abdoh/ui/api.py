@@ -921,6 +921,36 @@ class AppApi:
     def codex_sign_out(self) -> dict:
         return self._codex().sign_out()
 
+    # ----- your Gemini plan, through Antigravity (Codoh and Abdoh's chat share it) -----
+
+    def _agy(self):
+        from abdoh.codoh.agents import agy_setup
+
+        return agy_setup.shared(self._cfg.app_dir)
+
+    def gemini_status(self) -> dict:
+        """{state: checking, missing, installing, signed_out, signing_in, ready or failed,
+        error, version, note}. Signed in (or out) since the last time: Abdoh reconnects."""
+        status = self._agy().status()
+        ready = status["state"] == "ready"
+        before, self._gemini_ready = getattr(self, "_gemini_ready", None), ready
+        if before is not None and before != ready and status["state"] != "checking":
+            self.refresh_claude()
+        return status
+
+    def gemini_setup(self) -> dict:
+        """Install Antigravity if it isn't there, then sign in to Google if it isn't."""
+        return self._agy().setup()
+
+    def gemini_sign_in(self) -> dict:
+        return self._agy().sign_in()
+
+    def gemini_cancel(self) -> dict:
+        return self._agy().cancel()
+
+    def gemini_sign_out(self) -> dict:
+        return self._agy().sign_out()
+
     def codoh_open_folder(self, path=None) -> dict:
         """Open a project folder: the one given, or one picked in the folder dialog."""
         if not path:
@@ -1245,6 +1275,16 @@ class AppApi:
         return self._claude_action(
             self._claude().set_openrouter_key, self._config(), str(key or ""), refresh=True
         )
+
+    def set_gemini_key(self, key) -> dict:
+        """Save your own Gemini API key on this computer ("" removes it)."""
+        return self._claude_action(
+            self._claude().set_gemini_key, self._config(), str(key or ""), refresh=True
+        )
+
+    def gemini_models(self) -> dict:
+        """The Gemini models: your plan's (Antigravity's) and your key's."""
+        return self._claude().gemini_models(self._config())
 
     def openrouter_models(self) -> dict:
         """The models on OpenRouter (its public list), to pick one in Settings."""

@@ -47,7 +47,7 @@ phone: false                     # use Abdoh from your phone (Settings → Phone
 phone_port: 47811                # the phone page's port on this computer (127.0.0.1 only)
 phone_control: false             # the phone may use the mouse and keyboard (tap and type on the live screen)
 claude:
-  backend: "auto"                # auto: Claude Code if installed (your subscription), else API key, else OpenRouter, else ChatGPT; or code, api, openrouter, chatgpt, off
+  backend: "auto"                # auto: every AI account you connected, in `order`; or one: code, chatgpt, gemini, api, openrouter, gemini_key; or off
                                  # code | api | off
   code_path: ""                  # path to claude.exe; empty = find it automatically
   code_model: ""                 # Claude Code model, e.g. "sonnet"; empty = your default
@@ -55,6 +55,8 @@ claude:
   max_tokens: 4000               # API key and OpenRouter only
   openrouter_model: "openrouter/auto"   # OpenRouter only: any model there, e.g. "google/gemini-3-pro"
   chatgpt_model: ""                     # your ChatGPT plan only (Settings → Continue with ChatGPT); empty = its first model
+  gemini_model: ""                      # your Gemini plan only (Antigravity, Settings → Gemini plan); empty = its default
+  gemini_key_model: "gemini-flash-latest"  # a Gemini API key only (Google AI Studio)
   fallback: true                 # when Claude's usage limit runs out, your ChatGPT plan answers until it resets
   effort: "low"                  # low = quickest answers
   allow_web: true                # let Claude search the web (Claude Code)

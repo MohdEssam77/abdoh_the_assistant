@@ -653,6 +653,18 @@ def brain_for(cfg: Config, account: str, find_code=None, chosen: bool = False) -
 
         state = Account.of(cfg)
         return ChatGPTBrain(cfg) if state.plan_usage or (chosen and state.connected) else None
+    if account == "gemini":
+        from abdoh.claude.gemini import GeminiPlanBrain
+        from abdoh.codoh.agents import agy_setup
+
+        setup = agy_setup.shared(cfg.app_dir)
+        return GeminiPlanBrain(cfg, setup) if setup.ready() or (chosen and setup.exe()) else None
+    if account == "gemini_key":
+        if not cfg.gemini_api_key:
+            return None
+        from abdoh.claude.gemini import GeminiKeyBrain
+
+        return GeminiKeyBrain(cfg)
     return None
 
 
@@ -671,6 +683,12 @@ def has_account(cfg: Config, account: str, find_code=None) -> bool:
         from abdoh.claude.chatgpt import Account
 
         return Account.of(cfg).plan_usage
+    if account == "gemini":
+        from abdoh.codoh.agents import agy_setup
+
+        return agy_setup.shared(cfg.app_dir).ready()
+    if account == "gemini_key":
+        return bool(cfg.gemini_api_key)
     return False
 
 
