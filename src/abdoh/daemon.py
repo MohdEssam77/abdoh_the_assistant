@@ -1122,6 +1122,9 @@ class Daemon:
         self._interrupted.set()
         self.earcons.stop_ticking()
         self.speaker.stop()
+        stop_work = getattr(self.router, "stop_work", None)
+        if stop_work is not None:  # the agent's task too (ACTION work)
+            stop_work()
         stop = getattr(getattr(self.router, "brain", None), "stop_now", None)
         if stop is not None:  # Claude stops at once, also in the middle of a long search
             try:

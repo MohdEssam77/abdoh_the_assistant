@@ -37,6 +37,7 @@ RELEASES = "https://github.com/anomalyco/opencode/releases/download/{tag}"
 FOLDER = "agents/opencode"
 CODEX_FOLDER = "agents/codex-openrouter"  # Codex's home for OpenRouter (not the user's ~/.codex)
 KEY_NAME = "OPENROUTER_API_KEY"
+GEMINI_KEY_NAME = "GOOGLE_GENERATIVE_AI_API_KEY"  # OpenCode's Google provider reads it
 RUNNERS = ("claude", "codex", "opencode")
 NOT_WINDOWS = "Abdoh downloads OpenCode on Windows only: install it yourself (opencode.ai)."
 NO_RELEASE = "Couldn't find OpenCode's download (no internet?)."
@@ -76,8 +77,9 @@ def codex_env(app_dir: Path, key: str) -> dict:
     return {"CODEX_HOME": str(home), KEY_NAME: key}
 
 
-def opencode_env(app_dir: Path, key: str) -> dict:
-    """OpenCode's environment: a config of Abdoh's (no sharing, no updating itself) and the key."""
+def opencode_env(app_dir: Path, key: str, name: str = KEY_NAME) -> dict:
+    """OpenCode's environment: a config of Abdoh's (no sharing, no updating itself) and the key
+    (`name`: the variable OpenCode reads it from)."""
     folder = Path(app_dir) / FOLDER / "config"
     folder.mkdir(parents=True, exist_ok=True)
     config = folder / "opencode.json"
@@ -87,7 +89,7 @@ def opencode_env(app_dir: Path, key: str) -> dict:
     if not config.is_file() or config.read_text(encoding="utf-8") != text:
         config.write_text(text, encoding="utf-8")
     env = {k: v for k, v in child_env().items() if k not in ("OPENAI_API_KEY", "GEMINI_API_KEY")}
-    env.update({"OPENCODE_CONFIG": str(config), KEY_NAME: key})
+    env.update({"OPENCODE_CONFIG": str(config), name: key})
     return env
 
 
@@ -104,6 +106,7 @@ class OpenCodeChat(AntigravityChat):
     FRESH = "OpenCode couldn't find its earlier session for this chat, so it started a new one."
     REFUSED = "The model wouldn't go on with that."
     NO_MODEL = "OpenCode couldn't switch to {model}, so it goes on with the model it had."
+    key_name = KEY_NAME
 
     def __init__(self, exe, folder, on_event, key: str = "", app_dir: Path | None = None, **kw):
         super().__init__(exe, folder, on_event, **kw)
@@ -111,7 +114,7 @@ class OpenCodeChat(AntigravityChat):
         self._app_dir = Path(app_dir) if app_dir else Path(exe).parent.parent
 
     def env(self) -> dict:
-        return opencode_env(self._app_dir, self._key)
+        return opencode_env(self._app_dir, self._key, self.key_name)
 
     def model_id(self, model: str) -> str:
         return model if model.startswith("openrouter/") else f"openrouter/{model}"
@@ -122,6 +125,26 @@ class OpenCodeChat(AntigravityChat):
             return "Your OpenRouter credit has run out. Add some at openrouter.ai.", False
         if "401" in text or "unauthorized" in text or "invalid api key" in text:
             return "OpenRouter rejected your key. Replace it in Settings → AI.", False
+        if getattr(error, "gone", False):
+            return self.DIED, False
+        return str(error)[:600] or self.DIED, False
+
+
+class GeminiKeyChat(OpenCodeChat):
+    """OpenCode with the user's Gemini API key (Google AI Studio), for Abdoh's work with that
+    account (abdoh/claude/work.py): models are `google/<model>`."""
+
+    key_name = GEMINI_KEY_NAME
+
+    def model_id(self, model: str) -> str:
+        return model if "/" in model else f"google/{model}"
+
+    def problem(self, error: Exception) -> tuple[str, bool]:
+        text = str(error).lower()
+        if "429" in text or "quota" in text or "resource_exhausted" in text:
+            return "Your Gemini key's limit is used up for now.", True
+        if "401" in text or "403" in text or "api key not valid" in text:
+            return "Google rejected your Gemini key. Replace it in Settings → AI.", False
         if getattr(error, "gone", False):
             return self.DIED, False
         return str(error)[:600] or self.DIED, False

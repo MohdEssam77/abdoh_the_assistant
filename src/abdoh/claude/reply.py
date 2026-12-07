@@ -83,6 +83,9 @@ CODOH = "codoh"
 # Claude asks what Codoh is doing (its recent chats: state, to-do list, conversation), whatever
 # the window shows (abdoh/codoh/report.py).
 CODOH_STATE = "codoh_state"
+# An AI without tools has its account's agent do a task (abdoh/claude/work.py), and answers
+# with what it found.
+WORK = "work"
 # While a role is on: keep listening without the wake word (on), or only after it (off).
 LISTEN = "listen"
 # Memory (abdoh/memory.py), while it's on: a fact about the user, a lesson (what works on this

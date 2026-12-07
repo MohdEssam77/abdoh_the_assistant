@@ -131,3 +131,10 @@ def no_real_opencode(monkeypatch):
     monkeypatch.setattr(
         opencode, "shared", lambda app_dir: opencode.OpenCodeSetup(app_dir, latest_release=refuse)
     )
+
+
+@pytest.fixture(autouse=True)
+def no_real_work(monkeypatch):
+    """The AIs without tools offer ACTION work only when a test says there's an agent: their
+    prompts never check the real Codex, Antigravity or OpenCode (abdoh/claude/work.py)."""
+    monkeypatch.setattr("abdoh.claude.work.name_for", lambda cfg, account: "")

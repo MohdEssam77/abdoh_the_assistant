@@ -6,7 +6,7 @@ how a feature is meant to work. Tests check that every page, setting and permiss
 exists.
 
 A feature: id, section, title, icon, line (one sentence), what (a few sentences), say (phrases
-to try), steps, where ({page, label, anchor}), tips, needs ("claude", "claude_code", "chatgpt",
+to try), steps, where ({page, label, anchor}), tips, needs ("claude", "claude_code", "tools", "chatgpt",
 "openrouter", "lamps"), setting (a switch that turns it off: "memory", "claude.allow_screen",
 or "follow_up_seconds" for a number that is off at 0), try (a harmless phrase the page may send).
 """
@@ -363,7 +363,9 @@ FEATURES: list[dict] = [
         "line": "Claude sorts files and reads your mail and calendar, asking before changes.",
         "what": "With Claude Code, Claude works with the files in your folders (and runs "
         "PowerShell), and uses the services connected to your Claude account, like Gmail and "
-        "Google Calendar. It asks before deleting, overwriting or sending anything.",
+        "Google Calendar. Your other AI accounts work with your files through their own agent "
+        "(Codex for ChatGPT, Antigravity for Gemini, OpenCode for a key). It asks before "
+        "deleting, overwriting or sending anything.",
         "say": [
             "How many files are in my Downloads?",
             "What's on my calendar tomorrow?",
@@ -371,7 +373,7 @@ FEATURES: list[dict] = [
         ],
         "steps": ["Permissions → Work with your files.", "Permissions → Connected services."],
         "where": {"page": "permissions", "label": "Permissions"},
-        "needs": "claude_code",
+        "needs": "tools",
         "setting": "claude.allow_files",
         "tips": ["Limit it to some folders under “Folders Claude may use”."],
     },
@@ -737,6 +739,7 @@ FEATURES: list[dict] = [
 NEEDS_TEXT = {
     "claude": "Connect an AI",
     "claude_code": "Needs Claude Code",
+    "tools": "Needs Claude Code, or an AI's agent",
     "chatgpt": "Connect ChatGPT",
     "two_ais": "Connect a second AI",
     "openrouter": "Needs an OpenRouter key",
@@ -773,10 +776,18 @@ def _ready(cfg: Config) -> dict[str, bool]:
         gemini = agy_setup.shared(cfg.app_dir).usable()
     except Exception:
         gemini = False
+    try:
+        from abdoh.codoh.agents import codex_setup
+
+        codex = chatgpt and codex_setup.shared(cfg.app_dir).exe() is not None
+    except Exception:
+        codex = False
     lamps = Path(cfg.app_dir / "lamps.json")
     ais = (exe, cfg.has_api_key, cfg.has_openrouter_key, chatgpt, gemini, cfg.has_gemini_key)
     return {
         "claude_code": bool(exe),
+        # Files and the web: Claude Code's own tools, or an account's agent (claude/work.py).
+        "tools": bool(exe) or codex or gemini or cfg.has_gemini_key or cfg.has_openrouter_key,
         "chatgpt": chatgpt,
         "openrouter": cfg.has_openrouter_key,
         "claude": cfg.claude.backend != "off" and any(ais),

@@ -5,6 +5,7 @@ import logging
 from collections.abc import Iterator
 
 from abdoh.about import about
+from abdoh.claude import work
 from abdoh.claude.brain import (
     BUSY,
     CREDIT,
@@ -61,7 +62,9 @@ class ApiBrain(Brain):
         params: dict = {
             "model": model,
             "max_tokens": self.cfg.claude.max_tokens,
-            "system": system_prompt(self.cfg, about=about(self.cfg, "api")),
+            "system": system_prompt(
+                self.cfg, about=about(self.cfg, "api"), work=work.name_for(self.cfg, "api")
+            ),
             "messages": [{"role": "user", "content": content}],
         }
         if self.cfg.claude.effort:

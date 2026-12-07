@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from abdoh.claude import brain as _brain
+from abdoh.claude import work
 from abdoh.claude.brain import Brain, BrainError, connection_error, system_prompt
 from abdoh.config import Config
 
@@ -654,7 +655,9 @@ class ChatGPTBrain(Brain):
             content.append({"type": "input_image", "image_url": f"data:image/png;base64,{data}"})
         return {
             "model": self.model,
-            "instructions": system_prompt(self.cfg, about=about(self.cfg, "chatgpt")),
+            "instructions": system_prompt(
+                self.cfg, about=about(self.cfg, "chatgpt"), work=work.name_for(self.cfg, "chatgpt")
+            ),
             "input": [{"type": "message", "role": "user", "content": content}],
             "stream": True,
             "store": False,

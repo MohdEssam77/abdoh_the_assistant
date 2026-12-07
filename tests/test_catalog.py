@@ -94,3 +94,15 @@ def test_the_window_api(tmp_path):
 
     found = AppApi(Bus(), UiState(), Config(app_dir=tmp_path)).catalog()
     assert len(found["features"]) == len(catalog.FEATURES) and found["start"]
+
+
+def test_files_work_with_an_ais_agent_too(tmp_path, monkeypatch):
+    from abdoh.claude import code
+
+    monkeypatch.setattr(code, "find_claude_code", lambda *a, **k: None)
+    cfg = Config(app_dir=tmp_path)
+    found = {f["id"]: f["status"] for f in catalog.catalog(cfg)["features"]}
+    assert found["files"]["state"] == "needs"
+    cfg.openrouter_api_key = "sk-or-test"  # OpenRouter's models work through their agent
+    found = {f["id"]: f["status"] for f in catalog.catalog(cfg)["features"]}
+    assert found["files"]["state"] == "on"
