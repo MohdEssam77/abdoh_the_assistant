@@ -1067,6 +1067,32 @@ keys, card numbers or health details unless you explicitly ask.
   the same words) and Claude answers from them, in about 3 to 4 seconds. Only what was found goes
   to Claude.
 
+### Email and calendar
+
+Settings → **Email and calendar** → **Connect with Google**: Google's page opens in the
+browser; pick your account and tick every box (read and send mail, labels and drafts, but
+never deleting mail for good; your calendar's events, and the list of your calendars). Google
+says **"Google hasn't verified this app"** because Abdoh hasn't been through Google's paid
+review: click **Advanced**, then **Go to Abdoh**. The sign-in comes back to Abdoh on
+127.0.0.1; the tokens are kept encrypted for your Windows user in `google/tokens.bin`,
+refreshed when they're used, never logged or shown. **Disconnect** revokes them at Google and
+deletes them here. **Send email without asking** (`mail_send_without_asking`, off) lets Abdoh
+send without reading the email back first. Nothing of your mail or calendar is kept on the
+computer: Abdoh asks Google each time, and what it reads goes to the AI that answers you.
+
+**The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
+OAuth client; until it has one, the card says it isn't set up yet.
+1. In the Google Cloud console, make a project, and turn on the **Gmail API** and the
+   **Google Calendar API** (APIs & Services → Library).
+2. OAuth consent screen: **External**; the app's name (Abdoh), your email; add the scopes
+   `gmail.modify`, `calendar.events` and `calendar.calendarlist.readonly`. Then **Publish
+   app** to put it **In production**, without sending it for verification: in "Testing" every
+   sign-in ends after 7 days. Unverified, up to 100 people can use it.
+3. Credentials → Create credentials → OAuth client ID → **Desktop app**. Put its id and secret
+   in `GOOGLE_CLIENT` in `src/abdoh/google/auth.py` (a desktop app's secret isn't a secret, as
+   Google says), or for a try, in the environment variables `ABDOH_GOOGLE_CLIENT_ID` and
+   `ABDOH_GOOGLE_CLIENT_SECRET`.
+
 ### Abdoh on your phone
 
 Talk and type to the Abdoh on your computer from your phone, at home or anywhere. Abdoh
@@ -1615,6 +1641,11 @@ Developer scripts:
   point Windows users to WSL; its native Windows build is what Abdoh downloads. If it misbehaves,
   pick **Runs in → Codex** for those models. What a step cost is known only when OpenRouter tells
   a normal key its credit (a key with a spending limit).
+- **Connect with Google needs the owner's Google client.** TODO(blocked): the Google Cloud
+  project, the consent screen and the Desktop-app client (Email and calendar, "The one-time
+  Google setup") need the owner's Google account, so `GOOGLE_CLIENT` is still empty and the
+  card says it isn't set up yet. The sign-in, the tokens and Gmail and Calendar are tested
+  against a fake Google only.
 - **Tools for every account aren't tried live yet, nor timed.** TODO(blocked): no agent was run
   for `ACTION work` in the session that built it (tested with fakes). Whether OpenCode knows
   `google/gemini-flash-latest` by that name is unchecked; pick another Gemini key model if it
