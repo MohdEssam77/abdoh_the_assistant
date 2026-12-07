@@ -2,6 +2,18 @@
    Python (AppApi and the daemon); this file only draws and forwards. */
 "use strict";
 
+/* A part that isn't there (null, undefined, false) is left out, never shown as the word "null":
+   the page's append and replaceChildren would write it out as text. */
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ["append", "prepend", "replaceChildren", "before", "after", "replaceWith"]) {
+    const original = proto[name];
+    if (typeof original !== "function") continue;
+    proto[name] = function (...nodes) {
+      return original.apply(this, nodes.filter((n) => n != null && n !== false));
+    };
+  }
+}
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -68,6 +80,7 @@ const PATHS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
   // the newer actions
   displays: '<rect x="2" y="5" width="11" height="8" rx="1.5"/><rect x="11" y="10" width="11" height="8" rx="1.5"/>',
   app_volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9v6M20 7v10"/>',
@@ -935,9 +948,11 @@ function renderHowToTalk() {
    OpenRouter's model. An older daemon sent only the status. */
 function setClaude(value) {
   const info = typeof value === "string" ? { name: "Claude", label: "Claude", status: value } : (value || {});
+  App.aiInfo = info;  // the AI card's "Answering now"
   App.ai = info.name || "Claude";
   $("#side-claude").textContent = `${info.label || App.ai}: ${info.status || "checking…"}`;
   for (const name of document.querySelectorAll(".ai-name")) name.textContent = App.ai;
+  document.dispatchEvent(new CustomEvent("ai-changed"));
 }
 /* What to call the AI that answers, in a sentence ("Claude", "ChatGPT", "the AI"). */
 function ai() { return App.ai || "Claude"; }

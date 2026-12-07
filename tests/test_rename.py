@@ -1,6 +1,15 @@
 """Krekos's (and Xanthos's) folders move back to Abdoh's on the first start as Abdoh."""
 
+import pytest
+
 from abdoh.rename import MARK, move_folder, move_old_folders
+
+
+@pytest.fixture(autouse=True)
+def no_abdoh_home(monkeypatch):
+    """ABDOH_HOME (a copy run from source, or the tests run in isolation) skips the AppData
+    move on purpose: these tests are about the move."""
+    monkeypatch.delenv("ABDOH_HOME", raising=False)
 
 
 def make(folder, name="config.yaml", text="mine"):

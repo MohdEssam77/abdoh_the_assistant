@@ -434,8 +434,17 @@ const Board = (() => {
       if (!p) {
         figure.replaceChildren(el("div", { class: "board-note" }, link ? "Getting the picture…" : `Finding a picture of ${b.what}…`));
       } else if (p.ok) {
+        // an AI picture's credit says "Made by AI"; it's kept in Pictures › Abdoh, so it can open
+        const kept = p.ai && p.saved && typeof call === "function";
+        const open = async (name) => {
+          const result = await call(name, p.saved);
+          if (result && !result.ok) toast(result.error, true);
+        };
         figure.replaceChildren(el("img", { src: p.src, alt: p.title || b.what }),
-          el("figcaption", {}, p.credit)); // an AI picture's credit says "Made by AI"
+          el("figcaption", {}, p.credit,
+            kept ? el("span", { class: "board-picture-actions" },
+              el("button", { class: "btn small", type: "button", onclick: () => open("open_ai_picture") }, "Open"),
+              el("button", { class: "btn small", type: "button", onclick: () => open("show_ai_picture") }, "Show in folder")) : null));
       } else {
         figure.replaceChildren(el("div", { class: "board-note" }, p.error || "No picture."));
       }

@@ -98,13 +98,21 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
     return found
 
 
+def inside(folder: Path, path: str) -> Path | None:
+    """`path` (relative to the folder, or absolute) when it's inside the folder, else None."""
+    root = Path(folder).resolve()
+    raw = Path(str(path or ".").strip() or ".")
+    try:
+        target = (raw if raw.is_absolute() else root / raw).resolve()
+    except OSError:
+        return None
+    return target if target == root or target.is_relative_to(root) else None
+
+
 def diff(folder: Path, path: str, git=_git) -> str:
     """One file's changes as a unified diff (a new file: all of it)."""
-    from abdoh.codoh.tools import ToolError, Workspace
-
-    try:
-        target = Workspace(folder).resolve(path)
-    except ToolError:
+    target = inside(folder, path)
+    if target is None:
         return ""
     name = target.relative_to(Path(folder).resolve()).as_posix()
     text = (git(folder, "diff", "HEAD", "--", name) or "").strip()

@@ -29,7 +29,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from abdoh.claude.brain import Brain, BrainError, system_prompt
+from abdoh.claude import brain as _brain
+from abdoh.claude import work
+from abdoh.claude.brain import Brain, BrainError, connection_error, system_prompt
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
@@ -68,6 +70,17 @@ BUSY = "ChatGPT is busy right now. Try again in a moment."
 UNREACHABLE = "I couldn't reach ChatGPT right now."
 CUT_OFF = "ChatGPT's answer was cut off."
 INCOMPLETE = "ChatGPT stopped before it finished."
+_KINDS = {
+    LIMIT: _brain.LIMIT, SIGNED_OUT: _brain.SIGNED_OUT, NO_PLAN_USAGE: _brain.SIGNED_OUT,
+    NOT_ELIGIBLE: _brain.SIGNED_OUT, BUSY: _brain.BUSY, UNREACHABLE: _brain.UNREACHABLE,
+}  # fmt: skip
+
+
+def _error(text: str) -> BrainError:
+    """A BrainError with the kind its sentence means (Automatic moves on for some)."""
+    if text.startswith("ChatGPT couldn't use the model") or "can't look at pictures" in text:
+        return BrainError(text, kind=_brain.MODEL)
+    return BrainError(text, kind=_KINDS.get(text, ""))
 
 
 class SignInError(RuntimeError):
@@ -492,7 +505,7 @@ class Session:
         with _REFRESH:
             tokens = self.account.tokens()
             if not tokens:
-                raise BrainError(SIGNED_OUT)
+                raise _error(SIGNED_OUT)
             if force or tokens["expires_at"] - self._clock() < REFRESH_EARLY_SECONDS:
                 tokens = self._refresh(tokens)
             return tokens["access_token"]
@@ -508,20 +521,20 @@ class Session:
         try:
             r = self._client().post(TOKEN_URL, data=form)
         except Exception as e:
-            raise BrainError(UNREACHABLE) from e
+            raise _error(UNREACHABLE) from e
         if r.status_code == 200:
             try:
                 fresh = _token_record(r.json(), self._clock(), tokens)
             except (ValueError, KeyError, TypeError, AttributeError) as e:
-                raise BrainError(UNREACHABLE) from e
+                raise _error(UNREACHABLE) from e
             self.account.save_tokens(fresh)
             return fresh
         code = _error_code(r)
         log.warning("Refreshing the ChatGPT tokens failed: %s %s", r.status_code, code)
         if code in SIGNED_OUT_CODES or r.status_code in (400, 401):
             self.account.clear_tokens()
-            raise BrainError(SIGNED_OUT)
-        raise BrainError(UNREACHABLE)
+            raise _error(SIGNED_OUT)
+        raise _error(UNREACHABLE)
 
     def models(self) -> list[dict]:
         """The models this connection may use, in OpenAI's order: [{"id", "name"}]."""
@@ -532,18 +545,18 @@ class Session:
                     f"{API}/models", headers={"Authorization": f"Bearer {token}"}
                 )
             except Exception as e:
-                raise BrainError(UNREACHABLE) from e
+                raise _error(UNREACHABLE) from e
             if r.status_code == 401 and attempt == 1:
                 continue
             if r.status_code != 200:
-                raise BrainError(problem(r.status_code, _body(r)))
+                raise _error(problem(r.status_code, _body(r)))
             found = r.json().get("models") or []
             return [
                 {"id": m["slug"], "name": m.get("display_name") or m["slug"]}
                 for m in found
                 if m.get("slug") and m.get("visibility", "list") == "list"
             ]
-        raise BrainError(SIGNED_OUT)
+        raise _error(SIGNED_OUT)
 
     def sign_out(self) -> bool:
         """Revoke the session at OpenAI and forget the tokens here. False if OpenAI didn't
@@ -605,6 +618,7 @@ def problem(status: int, body: dict, model: str = "") -> str:
 
 class ChatGPTBrain(Brain):
     name = "ChatGPT"
+    account_id = "chatgpt"
 
     def __init__(self, cfg: Config, session: Session | None = None, http=None):
         self.cfg = cfg
@@ -621,7 +635,7 @@ class ChatGPTBrain(Brain):
         if not self._first_model:
             models = self.session.models()
             if not models:
-                raise BrainError("Your ChatGPT plan has no models Abdoh can use.")
+                raise _error("Your ChatGPT plan has no models Abdoh can use.")
             self._first_model = models[0]["id"]
         return self._first_model
 
@@ -641,7 +655,9 @@ class ChatGPTBrain(Brain):
             content.append({"type": "input_image", "image_url": f"data:image/png;base64,{data}"})
         return {
             "model": self.model,
-            "instructions": system_prompt(self.cfg, about=about(self.cfg, "chatgpt")),
+            "instructions": system_prompt(
+                self.cfg, about=about(self.cfg, "chatgpt"), work=work.name_for(self.cfg, "chatgpt")
+            ),
             "input": [{"type": "message", "role": "user", "content": content}],
             "stream": True,
             "store": False,
@@ -651,7 +667,7 @@ class ChatGPTBrain(Brain):
         import httpx
 
         if not self.account.plan_usage:
-            raise BrainError(NO_PLAN_USAGE if self.account.connected else SIGNED_OUT)
+            raise _error(NO_PLAN_USAGE if self.account.connected else SIGNED_OUT)
         body = self.request(prompt, image_png)
         for attempt in (1, 2):
             token = self.session.access_token(force=attempt == 2)  # a 401: a fresh one, once
@@ -665,12 +681,11 @@ class ChatGPTBrain(Brain):
                         continue
                     if r.status_code != 200:
                         r.read()
-                        raise BrainError(problem(r.status_code, _body(r), body["model"]))
+                        raise _error(problem(r.status_code, _body(r), body["model"]))
                     yield from self._events(r.iter_lines(), body["model"])
                     return
-            except httpx.HTTPError as e:
-                log.error("The ChatGPT request failed: %s", e)
-                raise BrainError(UNREACHABLE) from e
+            except (httpx.HTTPError, UnicodeEncodeError) as e:
+                raise connection_error(e, "ChatGPT", "chatgpt.com", body["model"]) from e
 
     @staticmethod
     def _events(lines, model: str) -> Iterator[str]:
@@ -691,14 +706,14 @@ class ChatGPTBrain(Brain):
                 return
             elif kind == "response.failed":
                 error = (event.get("response") or {}).get("error") or {}
-                raise BrainError(problem(0, {"error": error}, model))
+                raise _error(problem(0, {"error": error}, model))
             elif kind == "response.incomplete":
                 reason = (event.get("response") or {}).get("incomplete_details") or {}
                 log.warning("ChatGPT's answer was incomplete: %s", reason.get("reason", "?"))
-                raise BrainError(INCOMPLETE)
+                raise _error(INCOMPLETE)
             elif kind == "error":
-                raise BrainError(problem(0, {"error": event.get("error") or event}, model))
-        raise BrainError(CUT_OFF)
+                raise _error(problem(0, {"error": event.get("error") or event}, model))
+        raise _error(CUT_OFF)
 
     def ai(self) -> str:
         return "ChatGPT"

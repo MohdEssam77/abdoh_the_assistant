@@ -66,7 +66,7 @@ def test_the_automatic_model_by_default():
     "status, error, said",
     [
         (401, "No auth credentials found", "OpenRouter rejected your key"),
-        (402, "Insufficient credits", "credits have run out"),
+        (402, "Insufficient credits", "credit has run out"),
         (429, "Rate limited", "busy right now"),
         (404, "No endpoints found that support image input", "can't look at pictures"),
         (400, "x-ai/nope is not a valid model ID", "couldn't use the model"),
@@ -93,8 +93,65 @@ def test_no_internet():
         raise httpx.ConnectError("no route", request=request)
 
     brain, _ = brain_with(offline)
-    with pytest.raises(BrainError, match="couldn't reach OpenRouter"):
+    with pytest.raises(BrainError, match="can't reach openrouter.ai from this computer") as e:
         list(brain.stream("hi"))
+    assert e.value.kind == "unreachable"
+
+
+@pytest.mark.parametrize(
+    "error, said, kind",
+    [
+        (httpx.ReadTimeout("slow"), "took too long", "unreachable"),
+        (httpx.ConnectTimeout("no answer"), "can't reach openrouter.ai", "unreachable"),
+        (httpx.LocalProtocolError("Illegal header value"), "character that can't be sent", "key"),
+        (httpx.RemoteProtocolError("closed"), "broke off", "unreachable"),
+    ],
+)
+def test_connection_problems_are_told_apart(error, said, kind):
+    def fail(request):
+        raise error
+
+    brain, _ = brain_with(fail)
+    with pytest.raises(BrainError, match=said) as e:
+        list(brain.stream("hi"))
+    assert e.value.kind == kind
+
+
+def test_a_key_with_a_character_a_header_cant_carry():
+    """A key with a non-ASCII character used to fail as "couldn't reach OpenRouter"."""
+    brain, _ = brain_with(lambda r: httpx.Response(200, content=sse(delta("hi"))))
+    brain.cfg.openrouter_api_key = "sk-or-v1-abc\u200b"
+    with pytest.raises(BrainError, match="character that can't be sent") as e:
+        list(brain.stream("hi"))
+    assert e.value.kind == "key"
+
+
+@pytest.mark.parametrize(
+    "status, body, kind",
+    [(401, "No auth", "key"), (402, "Insufficient credits", "credit"), (429, "slow", "busy"),
+     (404, "No such model", "model")],
+)  # fmt: skip
+def test_refusals_have_kinds(status, body, kind):
+    brain, _ = brain_with(lambda r: httpx.Response(status, json={"error": {"message": body}}))
+    with pytest.raises(BrainError) as e:
+        list(brain.stream("hi"))
+    assert e.value.kind == kind
+
+
+@pytest.mark.real_key_checks
+def test_key_works_asks_openrouters_key_page():
+    from abdoh.claude.openrouter import key_works
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.path, request.headers["authorization"]))
+        return httpx.Response(401 if "bad" in request.headers["authorization"] else 200, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert key_works("sk-or-good", http) is True
+    assert key_works("sk-or-bad", http) is False
+    assert seen[0] == ("/api/v1/key", "Bearer sk-or-good")
 
 
 def test_which_connection_abdoh_uses():

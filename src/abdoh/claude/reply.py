@@ -83,6 +83,14 @@ CODOH = "codoh"
 # Claude asks what Codoh is doing (its recent chats: state, to-do list, conversation), whatever
 # the window shows (abdoh/codoh/report.py).
 CODOH_STATE = "codoh_state"
+# An AI without tools has its account's agent do a task (abdoh/claude/work.py), and answers
+# with what it found.
+WORK = "work"
+# Gmail and Google Calendar (abdoh/google): look things up (the AI is asked again with what
+# was found, up to 3 times), or change them (sending, trashing, invitations ask first).
+MAIL, CALENDAR = "mail", "calendar"
+# Find my phone (abdoh/phone/find.py): ring it, or where it was last.
+FIND_PHONE = "phone"
 # While a role is on: keep listening without the wake word (on), or only after it (off).
 LISTEN = "listen"
 # Memory (abdoh/memory.py), while it's on: a fact about the user, a lesson (what works on this
@@ -100,6 +108,9 @@ SAVE_STEPS = "save_steps"
 SHOW_SCREEN = "show_screen"
 # ... and a file from the computer goes to it (abdoh/phone/files.py checks it).
 SEND_FILE = "send_file"
+# The latest picture made by AI, copied to the desktop, Downloads or Pictures (any AI: the ones
+# without file tools too).
+SAVE_PICTURE = "save_picture"
 
 _ACTION = re.compile(r"^ACTION\s+([A-Za-z_]+)\s*:\s*(.+)$")
 # What a role shows instead of saying (code, equations, steps): between these, never spoken.

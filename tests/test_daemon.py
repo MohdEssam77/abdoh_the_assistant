@@ -184,7 +184,7 @@ def test_set_key_saves_env_and_connects(tmp_path):
     daemon.handle_request("set_key", "sk-new")
     assert (tmp_path / ".env").read_text() == "OTHER=1\nANTHROPIC_API_KEY=sk-new\n"
     assert cfg.has_api_key and router.brain is not None
-    info = {"name": "Claude", "label": "Claude", "status": "API key"}
+    info = {"name": "Claude", "label": "Claude", "account": "api", "status": "API key"}
     assert ("claude", info) in bus.pending_events()
 
 
@@ -432,11 +432,33 @@ def test_claude_status_is_reported_then_refined():
         if ("claude", PRO_STATUS) in events:
             break
         threading.Event().wait(0.01)
-    assert events[0] == ("claude", {"name": "Claude", "label": "Claude", "status": "Claude Code"})
+    first = {"name": "Claude", "label": "Claude", "account": "", "status": "Claude Code"}
+    assert events[0] == ("claude", first)
     assert ("claude", PRO_STATUS) in events
 
 
-PRO_STATUS = {"name": "Claude", "label": "Claude", "status": "Pro subscription (Claude Code)"}
+PRO_STATUS = {
+    "name": "Claude", "label": "Claude", "account": "", "status": "Pro subscription (Claude Code)"
+}  # fmt: skip
+
+
+def test_automatic_going_back_is_shown_and_a_kept_chain_adopts_new_settings():
+    from abdoh.claude.chain import ChainBrain
+
+    bus = Bus()
+    router = StubRouter([])
+    daemon = make_daemon(router, bus=bus)
+    daemon._claude_switched("chatgpt", False)  # said in the reply already
+    daemon._claude_switched("code", True)
+    history = [e for e in bus.pending_events() if e[0] == "history"]
+    assert history == [("history", "Abdoh: Claude answers again.")]
+
+    old = ChainBrain(["code", "chatgpt"], lambda a: None)
+    new = ChainBrain(["code", "chatgpt"], lambda a: None)
+    router.brain = old
+    daemon._use_brain(new)
+    assert router.brain is old and old._make is new._make
+    assert old.on_switch is None  # not connected again: it was already
 
 
 def test_no_claude_is_reported():

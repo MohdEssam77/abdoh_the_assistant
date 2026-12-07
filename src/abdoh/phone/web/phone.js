@@ -3,8 +3,21 @@
    copes with a flaky mobile network and never misses one. ?demo shows it with made-up data. */
 "use strict";
 
+/* A part that isn't there (null, undefined, false) is left out, never shown as the word "null":
+   the page's append and replaceChildren would write it out as text. */
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ["append", "prepend", "replaceChildren", "before", "after", "replaceWith"]) {
+    const original = proto[name];
+    if (typeof original !== "function") continue;
+    proto[name] = function (...nodes) {
+      return original.apply(this, nodes.filter((n) => n != null && n !== false));
+    };
+  }
+}
+
 const KEY = "abdoh.key";
 const SPEAK = "abdoh.speak";
+const LOCATE = "abdoh.locate";
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 const WAIT_MS = 35000; // the computer answers within 25 s, even with nothing new
@@ -187,8 +200,13 @@ async function openApp() {
     navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
   }
   refreshPush();
+  sendPlace(true); // where this phone is, if Location is on
+  setInterval(() => sendPlace(), 60 * 1000);
   openFrom({ open: params.get("open"), chat: params.get("chat") }); // opened by a notification's tap
   takeShared(); // Android's share sheet
+  if (DEMO && params.has("menu")) { $("#menu").hidden = false; showPush(); showPlace(); }
+  if (DEMO && params.has("siri")) setTimeout(() => { if (SIRI_TITLES[params.get("siri")]) openSiri(params.get("siri")); }); // screenshots
+  if (DEMO && params.has("ring")) ringPhone({ text: "Abdoh is looking for your phone.", seconds: 120 });
 }
 
 /* A notification was tapped: what it's about (the chat, a Codoh chat, the alarm). */
@@ -197,6 +215,7 @@ function openFrom(data) {
   if (params.has("open")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
   if (data.open === "codoh" && data.chat) return openCodoh(String(data.chat));
   stopAlarm(); // a timer's notification: it rang there
+  if (data.open === "find") toast("Found it");
   for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
@@ -297,6 +316,7 @@ function take(event) {
     case "setting": if (prefs.open) showSettings(); break;
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
+    case "ring": if (event.for === S.me) ringPhone(event); break;
     case "remote": if (event.for === S.me && remote.on) controlOff(false, event.text || ""); break;
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
@@ -423,6 +443,77 @@ async function switchPush() {
   showPush();
 }
 
+/* ---------- where this phone was last (story 176) ----------
+   Only with Location on (the menu): when the app opens or comes to the front, and every few
+   minutes while it's open, the computer gets where the phone is. It keeps only the latest. */
+
+const spot = { on: localStorage.getItem(LOCATE) === "1", sent: 0, busy: false };
+const PLACE_EVERY_MS = 4 * 60 * 1000;
+
+function here() {
+  return new Promise((resolve, reject) => {
+    if (!("geolocation" in navigator)) return reject({ code: 0 });
+    navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, maximumAge: 60000, timeout: 20000 });
+  });
+}
+
+async function sendPlace(force = false) {
+  if (DEMO || !spot.on || !S.key || document.hidden || spot.busy) return;
+  if (!force && Date.now() - spot.sent < PLACE_EVERY_MS) return;
+  spot.busy = true;
+  try {
+    const at = await here();
+    await api("POST", "/api/where", { lat: at.coords.latitude, lon: at.coords.longitude, accuracy: at.coords.accuracy });
+    spot.sent = Date.now();
+  } catch (error) {
+    if (error instanceof Unpaired) unpaired();
+    else if (error && error.code === 1) showPlace("Location isn't allowed for Abdoh: allow it in the phone's settings, then turn this on again.");
+  } finally {
+    spot.busy = false;
+  }
+}
+
+function showPlace(problem = "") {
+  $("#locate").checked = spot.on;
+  $("#locate").disabled = spot.busy;
+  $("#locate-note").textContent = problem || (spot.on ? "On: Abdoh keeps where this phone was last (only the latest), for “where's my phone?”."
+    : "Abdoh keeps where this phone was last, for “where's my phone?”.");
+  $("#locate-row").classList.toggle("problem", !!problem);
+}
+
+/* The switch: on asks for the phone's location right here (the tap allows it); off forgets. */
+async function switchPlace() {
+  const want = $("#locate").checked;
+  spot.busy = true;
+  showPlace();
+  try {
+    if (DEMO) {
+      spot.on = want;
+    } else if (want) {
+      const at = await here();
+      await api("POST", "/api/where", { lat: at.coords.latitude, lon: at.coords.longitude, accuracy: at.coords.accuracy });
+      spot.on = true;
+      spot.sent = Date.now();
+    } else {
+      spot.on = false;
+      await api("POST", "/api/where", { forget: true });
+    }
+    localStorage.setItem(LOCATE, spot.on ? "1" : "0");
+    toast(spot.on ? "Location is on" : "Location is off, and Abdoh forgot where this phone was");
+  } catch (error) {
+    spot.busy = false;
+    if (error instanceof Unpaired) return unpaired();
+    spot.on = false;
+    localStorage.setItem(LOCATE, "0");
+    const why = error && error.code === 1 ? "Location isn't allowed for Abdoh: allow it in the phone's settings (on an iPhone: Settings → Privacy → Location Services → Safari Websites), then try again."
+      : error && error.code !== undefined ? "The phone couldn't tell where it is right now. Try again outside or near a window."
+      : "Location couldn't be changed right now. Try again.";
+    return showPlace(why);
+  }
+  spot.busy = false;
+  showPlace();
+}
+
 /* The app went to the background (or came back): your computer sends notifications meanwhile. */
 function tellPresence() {
   if (!S.key) return;
@@ -434,10 +525,12 @@ function tellPresence() {
    it's closed. The computer only shows it in its conversation. */
 
 const ALARM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M4.5 5.5l2-2M19.5 5.5l-2-2"/></svg>';
-const alarm = { tones: [], stop: null };
+const alarm = { tones: [], stop: null, again: null };
+const PHONE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2M2.5 8.5a6 6 0 0 0 0 7M21.5 8.5a6 6 0 0 1 0 7"/></svg>';
 
 function ringAlarm(text) {
   const reminder = /^Reminder:/.test(text);
+  $("#alarm .alarm-icon").innerHTML = ALARM_ICON;
   $("#alarm-title").textContent = reminder ? "Reminder" : "Timer";
   $("#alarm-text").textContent = reminder ? text.replace(/^Reminder:\s*/, "").replace(/\.$/, "") : text;
   $("#alarm").hidden = false;
@@ -445,9 +538,29 @@ function ringAlarm(text) {
   alarmSound();
 }
 
-/* Two rising beeps a second, for eight seconds (or until Stop). */
-function alarmSound() {
+/* Find my phone (story 176): a loud alarm, again and again, until Stop or the time is up. */
+function ringPhone(event) {
+  $("#alarm .alarm-icon").innerHTML = PHONE_ICON;
+  $("#alarm-title").textContent = "Find my phone";
+  $("#alarm-text").textContent = event.text || "Abdoh is looking for your phone.";
+  $("#alarm").hidden = false;
   stopAlarmSound();
+  const until = Date.now() + Math.min(Number(event.seconds) || 120, 300) * 1000;
+  const again = () => {
+    if (Date.now() >= until || $("#alarm").hidden) return stopAlarm();
+    alarmSound(true);
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([700, 300, 700, 300, 700, 300, 700]);
+  };
+  again();
+  alarm.again = setInterval(again, 8000);
+}
+
+/* Two rising beeps a second, for eight seconds (or until Stop); `loud`: as loud as it goes. */
+function alarmSound(loud = false) {
+  for (const osc of alarm.tones) {
+    try { osc.stop(); } catch (error) { /* already over */ }
+  }
+  alarm.tones = [];
   const ctx = audioContext();
   if (!ctx || DEMO) return;
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -457,11 +570,11 @@ function alarmSound() {
       const t = start + i + offset;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = "triangle";
+      osc.type = loud ? "square" : "triangle";
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.9, t + 0.02);
-      gain.gain.setValueAtTime(0.9, t + 0.16);
+      gain.gain.exponentialRampToValueAtTime(loud ? 1 : 0.9, t + 0.02);
+      gain.gain.setValueAtTime(loud ? 1 : 0.9, t + 0.16);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -473,6 +586,7 @@ function alarmSound() {
 }
 
 function stopAlarmSound() {
+  if (alarm.again) { clearInterval(alarm.again); alarm.again = null; }
   for (const osc of alarm.tones) {
     try { osc.stop(); } catch (error) { /* already over */ }
   }
@@ -626,7 +740,8 @@ async function keepPhoto() {
 
 // The owner's iCloud links to the ready-made Shortcuts ("Share → Copy iCloud Link"): empty
 // until they're made; then Add to Siri is one tap. The steps stay in GUIDE.md either way.
-const SIRI_LINKS = { ask: "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436" };
+const SIRI_LINKS = { ask: "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436", look: "https://www.icloud.com/shortcuts/073fb24149dd49cbb0223e50f6f9f1fe" };
+const SIRI_TITLES = { ask: "Add to Siri", share: "Add to the share sheet", look: "Look at my screen" };
 const SHORTCUT_KEY = "abdoh.shortcut";
 
 async function shortcutKey(fresh = false) {
@@ -664,13 +779,14 @@ const b = (text) => el("b", {}, text);
 async function openSiri(kind) {
   $("#menu").hidden = true;
   $("#siri-view").hidden = false;
-  $("#siri-title").textContent = kind === "share" ? "Add to the share sheet" : "Add to Siri";
+  $("#siri-title").textContent = SIRI_TITLES[kind];
   dockCall();
   const body = $("#siri-body");
   if (!iPhone() && !DEMO) {
-    return body.replaceChildren(el("p", { class: "board-empty" }, kind === "share"
-      ? "On Android, Abdoh is in the share menu by itself once it's installed (Menu → Install app in Chrome): share a photo, a file or a link to Abdoh, then say what to do with it."
-      : "Siri is on iPhones. Here, tap the microphone or start a call in Abdoh."));
+    return body.replaceChildren(el("p", { class: "board-empty" }, {
+      share: "On Android, Abdoh is in the share menu by itself once it's installed (Menu → Install app in Chrome): share a photo, a file or a link to Abdoh, then say what to do with it.",
+      look: "This is for iPhones, with a Shortcut on the back of the phone. On Android, take a screenshot, share it to Abdoh and say what you want to know.",
+      ask: "Siri is on iPhones. Here, tap the microphone or start a call in Abdoh." }[kind]));
   }
   body.replaceChildren(el("p", { class: "board-empty" }, "…"));
   let key;
@@ -689,6 +805,35 @@ function closeSiri() {
   dockCall();
 }
 
+/* "Abdoh, look" (story 180): Take Screenshot, Dictate Text, send both, Speak Text; on Back Tap. */
+function lookSteps(origin, key, after) {
+  const intro = el("p", { class: "siri-intro" }, "Double-tap the back of your iPhone while you shop, read or fill in a form, say what you want to know (“which one is cheaper?”, “what do I put here?”), and hear Abdoh's answer. Abdoh only sees your screen when you double-tap.");
+  const backTap = step(0, el("span", {}, "Put it on the back of the phone: in the iPhone's ", b("Settings"), " → ", b("Accessibility"), " → ", b("Touch"), " → ", b("Back Tap"), " → ", b("Double Tap"), ", pick ", b("Abdoh, look"), "."),
+    el("small", { class: "siri-tip" }, "An iPhone with an Action button can use that instead: Settings → Action Button → Shortcut."));
+  const link = SIRI_LINKS.look;
+  const steps = link ? [
+    step(1, el("span", {}, "Copy your text first (your computer's address and this phone's key):"), copyRow("Address and key", `${origin} ${key}`)),
+    step(2, el("a", { class: "sheet-button primary siri-open", href: link, target: "_blank", rel: "noopener" }, "Get “Abdoh, look”"),
+      el("span", {}, "Tap ", b("Add Shortcut"), ". When it asks for the text from Abdoh, paste it.")),
+  ] : [
+    step(1, el("a", { class: "sheet-button primary siri-open", href: "shortcuts://create-shortcut" }, "Open Shortcuts"),
+      el("span", {}, "It opens a new Shortcut. Add the actions below in order: tap ", b("Search Actions"), " and type each one's name.")),
+    step(2, b("Take Screenshot")),
+    step(3, b("Dictate Text")),
+    step(4, el("span", {}, "In ", b("Get Contents of URL"), ": tap URL and paste:"), copyRow("URL", `${origin}/api/look`),
+      el("span", {}, "Tap ", b("›"), " (Show More): ", b("Method"), " POST. ", b("Headers"), ": add one, Key ", b("Authorization"), ", Text:"),
+      copyRow("Header value", `Bearer ${key}`),
+      el("span", {}, b("Request Body"), " Form. Add a ", b("File"), " field, key ", b("screen"), ", value ", b("Screenshot"), "; and a ", b("Text"), " field, key ", b("question"), ", value ", b("Dictated Text"), "."),
+      el("small", { class: "siri-tip" }, "A value in bold is a variable: don't type its name. Tap the field, then tap it in the bar above the keyboard; it shows as a coloured bubble.")),
+    step(5, el("span", {}, b("Get Dictionary Value"), ": Value for key ", b("text"), " in ", b("Contents of URL"), ".")),
+    step(6, el("span", {}, b("Speak Text"), ": ", b("Dictionary Value"), ".")),
+    step(7, el("span", {}, "Tap the name at the top, call it ", b("Abdoh, look"), ", and tap ", b("Done"), ".")),
+  ];
+  backTap.querySelector(".n").textContent = String(steps.length + 1);
+  steps.push(backTap);
+  return [intro, el("ol", { class: "steps" }, steps), ...after];
+}
+
 function siriSteps(kind, origin, key) {
   const share = kind === "share";
   const name = share ? "Send to Abdoh" : "Ask Abdoh";
@@ -703,6 +848,7 @@ function siriSteps(kind, origin, key) {
       try { siriView(kind, await shortcutKey(true)); } catch (error) { failed(error); }
     } }, "Make a new key"),
   ];
+  if (kind === "look") return lookSteps(origin, key, after);
   if (link) {
     return [intro, el("ol", { class: "steps" },
       step(1, el("span", {}, "Copy your text first (your computer's address and this phone's key):"), copyRow("Address and key", `${origin} ${key}`)),
@@ -1574,7 +1720,7 @@ function closeViewer() {
    (asked again every 0.8 s while it works), instructions for it (queued while it works),
    Stop, Allow / Always / Deny, answers to its questions, and a new chat in one of its folders. */
 
-const codoh = { open: false, chatId: "", rev: 0, nodes: new Map(), timer: null, running: false, folders: [], asking: 0 };
+const codoh = { open: false, chatId: "", rev: 0, nodes: new Map(), timer: null, running: false, folders: [], asking: 0, speaker: "" };
 const CODOH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>';
 const DID = { read: "Read", search: "Searched", list: "Looked in", edit: "Edited", write: "Wrote", command: "Ran",
   web: "Looked up", task: "Worked on", todo: "Planned", other: "Used" };
@@ -1628,12 +1774,16 @@ async function showChats() {
   if ((data.chats || []).some((c) => c.running)) codoh.timer = setTimeout(() => { if (codoh.open && !codoh.chatId) showChats(); }, 4000);
 }
 
+// Codoh's agents (the programs that work), as the chats and answers name them
+const CODOH_AGENTS = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", chatgpt: "ChatGPT" };  // chatgpt: older chats
+const agentOf = (agent) => CODOH_AGENTS[agent] || agent || "Codoh";
+
 function chatRow(chat) {
-  const engine = chat.engine === "chatgpt" ? "ChatGPT" : "Claude";
+  const agent = agentOf(chat.agent);
   return el("button", { class: "codoh-chat", type: "button", onclick: () => showChat(chat.id) },
     el("i", { class: `codoh-dot${chat.running ? " on" : ""}` }),
     el("span", {}, el("b", {}, chat.title || "New chat"),
-      el("small", {}, [chat.where, chat.model ? `${engine} ${chat.model}` : engine, ago(chat.updated)].filter(Boolean).join(" · "))));
+      el("small", {}, [chat.where, chat.model ? `${agent} ${chat.model}` : agent, ago(chat.updated)].filter(Boolean).join(" · "))));
 }
 
 function ago(seconds) {
@@ -1698,7 +1848,7 @@ async function pollChat() {
   if (!data.ok) return codohSay(data.error || "That chat is gone.");
   const body = $("#codoh-body");
   const near = body.scrollHeight - body.scrollTop - body.clientHeight < 200 || codoh.rev === 0;
-  if (codoh.rev === 0) body.replaceChildren();
+  if (codoh.rev === 0) { body.replaceChildren(); codoh.speaker = ""; }
   for (const item of data.items || []) putItem(item);
   codoh.rev = data.rev;
   codoh.running = !!data.running;
@@ -1712,9 +1862,16 @@ async function pollChat() {
   codoh.timer = setTimeout(pollChat, data.running ? 800 : 3000);
 }
 
+/* An answer by someone other than the one before (or the first) says who. */
 function putItem(item) {
-  const node = codohItem(item);
   const old = codoh.nodes.get(item.id);
+  let named = false;
+  if (item.kind === "assistant") {
+    const who = item.by ? `${item.by.agent}:${item.by.account}:${item.by.model}` : "";
+    if (old) named = old.classList.contains("named");
+    else { named = !!item.by && who !== codoh.speaker; codoh.speaker = who; }
+  }
+  const node = codohItem(item, named);
   if (old) {
     if (old.open) node.open = true; // a card you opened stays open
     old.replaceWith(node);
@@ -1722,16 +1879,43 @@ function putItem(item) {
   codoh.nodes.set(item.id, node);
 }
 
-function codohItem(item) {
+function codohItem(item, named = false) {
   switch (item.kind) {
     case "user": return el("div", { class: "msg you" }, el("div", { class: "bubble" }, el("span", { class: "text" }, item.text || "")));
-    case "assistant": return el("div", { class: "cx-answer" }, codeText(item.text || ""));
+    case "assistant": {
+      const by = item.by || {};
+      return el("div", { class: `cx-answer${named ? " named" : ""}` },
+        named ? el("small", { class: "cx-by" }, [by.model, agentOf(by.agent)].filter(Boolean).join(" · ")) : null,
+        codeText(item.text || ""));
+    }
     case "tool": return toolCard(item);
     case "approval": return askCard(item);
     case "error": return el("p", { class: "cx-error" }, item.text || "Something went wrong.");
-    case "done": return el("p", { class: "cx-note" }, `Done in ${Math.round(item.seconds || 0)} s`);
+    case "done": return el("p", { class: "cx-note" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${Math.round(item.seconds || 0)} s`);
+    case "steps": return stepsCard(item.run || {});
+    case "step": return stepHead(item);
+    case "plan": return el("div", { class: "cx-answer named" }, el("small", { class: "cx-by" }, item.agreed ? "The plan they agreed on" : "The plan, and what they still disagree on"), codeText(item.text || ""));
     default: return el("p", { class: "cx-note" }, item.text || "");
   }
+}
+
+/* One task, several agents: the steps (the computer's Codoh runs them), and each one's line. */
+const STEP_MARK = { done: "✓", running: "●", failed: "✕", skipped: "–", stopped: "■", moved: "→" };
+function stepsCard(run) {
+  const title = { planned: "Steps, waiting to run on the computer", running: "Steps", done: "Steps, all done",
+    failed: "Steps: one failed", stopped: "Steps, stopped", cancelled: "Steps, not run" }[run.state] || "Steps";
+  return el("div", { class: "cx-steps" }, el("b", {}, title),
+    el("ol", {}, (run.steps || []).map((step) => el("li", { class: step.state || "" },
+      el("span", { class: "mark" }, STEP_MARK[step.state] || ""),
+      el("span", {}, `${(step.with || []).map((m) => m.name).join(" & ") || (step.model || {}).name || step.asked || "Pick a model"}: ${step.task || ""}`)))));
+}
+function stepHead(item) {
+  const state = { running: "working…", failed: "failed", stopped: "stopped", skipped: "skipped", moved: "moved on" }[item.state] || "";
+  const line = item.state === "done" && item.summary ? item.summary : [item.name, item.task].filter(Boolean).join(": ");
+  const round = item.rounds && item.state !== "done" ? ` · round ${item.round} of ${item.rounds}` : "";
+  return el("div", { class: `cx-step ${item.state || ""}` },
+    el("small", {}, `Step ${item.n} of ${item.of}${round}${state ? ` · ${state}` : ""}`), el("span", {}, line),
+    item.error ? el("p", { class: "cx-error" }, item.error) : null);
 }
 
 /* An answer: its words, and its code blocks as code. */
@@ -1924,8 +2108,10 @@ function settingRow(s) {
     control.addEventListener("change", () => save(control.value, () => { control.value = was; }));
   } else {
     const shown = el("span", { class: "prefs-value" });
-    const show = (v) => { shown.textContent = s.unit === "%" ? `${v}%` : `${v}${s.unit ? ` ${s.unit}` : ""}`; };
-    const slider = el("input", { type: "range", class: "prefs-range", min: s.low, max: s.high, step: s.step, value: s.value, "aria-label": s.label });
+    const show = (v) => {
+      shown.textContent = v == null || v === "" ? "not set" : s.unit === "%" ? `${v}%` : `${v}${s.unit ? ` ${s.unit}` : ""}`;
+    };
+    const slider = el("input", { type: "range", class: "prefs-range", min: s.low, max: s.high, step: s.step, value: s.value == null ? s.low : s.value, "aria-label": s.label });
     show(s.value);
     const was = s.value;
     slider.addEventListener("input", () => show(slider.value));
@@ -3128,8 +3314,9 @@ function setupMenu() {
     S.speak = speak.checked;
     localStorage.setItem(SPEAK, S.speak ? "1" : "0");
   });
-  $("#menu-button").addEventListener("click", () => { menu.hidden = false; showPush(); });
+  $("#menu-button").addEventListener("click", () => { menu.hidden = false; showPush(); showPlace(); });
   $("#notify").addEventListener("change", switchPush);
+  $("#locate").addEventListener("change", switchPlace);
   $("#open-codoh").addEventListener("click", () => openCodoh());
   $("#open-settings").addEventListener("click", openSettings);
   $("#open-camera").addEventListener("click", openCamera);
@@ -3139,6 +3326,7 @@ function setupMenu() {
   $("#camera-keep").addEventListener("click", keepPhoto);
   $("#open-siri").addEventListener("click", () => openSiri("ask"));
   $("#open-share").addEventListener("click", () => openSiri("share"));
+  $("#open-look").addEventListener("click", () => openSiri("look"));
   $("#siri-close").addEventListener("click", closeSiri);
   $("#settings-close").addEventListener("click", closeSettings);
   $("#menu-close").addEventListener("click", () => { menu.hidden = true; });
@@ -3173,6 +3361,7 @@ document.addEventListener("visibilitychange", () => {
   tellPresence();
   if (!document.hidden && S.wake) S.wake(); // back in the app: try again now
   if (!document.hidden && S.boot) refreshPush();
+  if (!document.hidden) sendPlace(true);
 });
 
 setupComposer();

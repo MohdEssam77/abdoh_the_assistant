@@ -17,13 +17,17 @@ NO_CODOH = "Codoh isn't available on the computer right now."
 NO_FOLDER = "That folder isn't one of Codoh's (or isn't there any more)."
 KEEP = {
     "user": ("text",),
-    "assistant": ("text", "engine", "model"),
+    "assistant": ("text", "by"),
     "tool": ("kind_of", "title", "detail", "diff", "output", "ok", "status"),
     "approval": ("tool", "kind_of", "title", "detail", "diff", "description", "state",
                  "answers", "suggestions"),
     "note": ("text",),
     "error": ("text",),
-    "done": ("seconds",),
+    "done": ("seconds", "steps"),
+    "steps": ("run",),
+    "step": ("n", "of", "kind_of", "task", "state", "seconds", "summary", "error", "name", "by",
+             "round", "rounds", "speaker"),
+    "plan": ("text", "by", "agreed"),
 }  # fmt: skip
 
 
@@ -38,6 +42,8 @@ def slim(item: dict) -> dict:
     """One of a chat's items as the phone shows it."""
     kind = item.get("kind", "")
     out = {"id": item.get("id"), "kind": kind, "rev": item.get("rev", 0)}
+    if item.get("section"):
+        out["section"] = item["section"]  # under a step (codoh/steps.py)
     for name in KEEP.get(kind, ("text",)):
         if name in item:
             out[name] = item[name]
@@ -82,7 +88,8 @@ def chats(state: dict) -> dict:
                 "title": c.get("title") or "New chat",
                 "folder": c.get("folder", ""),
                 "where": Path(str(c.get("folder", ""))).name,
-                "engine": c.get("engine", ""),
+                "agent": c.get("agent", ""),
+                "account": c.get("account", ""),
                 "model": c.get("model", ""),
                 "updated": c.get("updated") or 0,
                 "running": bool(c.get("running")),

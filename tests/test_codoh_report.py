@@ -39,7 +39,7 @@ def test_the_report_has_what_each_chat_does(tmp_path):
     assert "Its to-do list (2 of 3 left): [done] Read the projects; [doing now] Add the card; "
     assert "[to do] Build the site" in first
     assert "User: add the project to the portfolio" in first
-    assert "Codoh: I'll add the card, then build the site." in first
+    assert "Claude Code: I'll add the card, then build the site." in first
     assert "ran pnpm build (not done yet: waiting for the user's OK)" in first
     assert '"explain the project"' in second and "Now: finished" in second
     assert "The user's request was: \"what is Codoh doing and what's left?\"" in text

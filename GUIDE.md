@@ -402,18 +402,62 @@ apps are opened by name from your installed apps. With `allow_files: false`, Cla
 your files or run commands.
 Your Claude plan's usage limits apply; if you hit one, Abdoh tells you when it resets.
 
+**The AI card** (Settings → AI) has three parts. **Answering now** names the account that
+answers and has a **Test** button. **Your AI accounts** lists each one (Claude account, ChatGPT
+plan, Gemini plan, Claude API key, OpenRouter key, Gemini API key) on its own row with its state (Connected, No key, Limit
+reached until 8 PM, Key rejected, Can't reach...), its own **Test**, and its settings under
+**Options**; the one answering wears an **Answering** badge. **Which one answers** picks
+Automatic, one account only, or Off.
+
+**Automatic uses every account you connected, in your order.** The list under **Which one
+answers** starts with the plans you already pay for (Claude account, ChatGPT plan, Gemini plan),
+then the pay-per-use keys (Claude API key, OpenRouter, Gemini API key); the arrows change it (`claude.order`), and an
+account that isn't connected is greyed and skipped. The first one that can answer does. When it
+can't, before it said anything, the next one answers the same request and Abdoh says so once:
+"Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers for now". The one that
+failed rests, then it's asked first again:
+
+| What went wrong | It rests |
+|---|---|
+| Its limit is used up | until the time it gave (half an hour when it gave none) |
+| No credit left | half an hour, or until you save a new key |
+| Its key was rejected | until you save a new key |
+| It can't be reached | 2 minutes |
+| Signed out | 10 minutes, or until you sign in |
+| Busy | 1 minute |
+| Its model can't answer | 10 minutes |
+
+Other problems (a reply cut off in the middle, say) don't switch: nothing switches in the middle
+of an answer. When every account rests, they're all tried anyway, in order. **Only <one>**
+never switches. **Go on to the next one** off (`claude.fallback: false`) makes Automatic use
+only the first connected account. The side line and the phone say who answers now, and when
+the first one is back the chat shows "Claude answers again".
+
+A pasted key is checked before it's saved: a key with a space or a character keys don't have is
+refused, and a key the service rejects isn't kept. When the service can't be reached to check it,
+the key is saved and the card says so. **Replace** and **Remove** sit next to a saved key.
+
 **No subscription?** Abdoh can use an Anthropic API key from https://console.anthropic.com
-instead: click **Set Claude key** in the window (or put `ANTHROPIC_API_KEY=...` in `.env`, see
-`.env.example`). Claude Code is used first when it's installed; set `claude.backend: api` to
+instead: paste it in **Claude API key** in the AI card (or put `ANTHROPIC_API_KEY=...` in `.env`,
+see `.env.example`). Claude Code is used first when it's installed; set `claude.backend: api` to
 always use the key.
 
 **Or OpenRouter**: one key from https://openrouter.ai/keys for Claude, GPT, Gemini, Llama and
 hundreds more, paid from your OpenRouter credits. Paste it in the AI card (Settings) and pick
 the model there (searchable, with prices and which ones see images; **Auto** lets OpenRouter
 choose). Like an API key, Abdoh's actions (lamps, apps, modes...) and looking at the screen work,
-but Claude Code's own tools (your files, web search, Gmail and Calendar) don't, and only the last
-exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
+Gmail and Calendar don't, your files and the web go through the model's agent (see **Tools
+for every account** below), and only the last exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
 `.env`: `OPENROUTER_API_KEY=...`; `claude.backend: openrouter` always uses it.
+
+**Pictures made by AI** (with an OpenRouter key, whichever AI answers): "make me a picture of
+a really cool coffee mug" opens the board with the picture; asked from the phone, the phone
+shows it too, as a card you can save to Photos. Every picture is kept in `Pictures\Abdoh`,
+named by its date and a few words ("2026-12-07 a really cool coffee mug.png"), since each one
+cost a little. The board's **Open** and **Show in folder** open it, and "put it on my desktop"
+(or in Downloads) copies the latest one there. Every request tells the AI whether pictures are
+on (and the credit left), so without a key it says they need an OpenRouter key and offers a
+drawing or a photo instead.
 
 The window names the AI that answers: the sidebar shows e.g. "ChatGPT: your plan (gpt-5.1)" or
 "Gemini: OpenRouter (google/gemini-2.5-flash)", and Permissions, Memory and the Catalog say
@@ -425,15 +469,14 @@ OpenAI's page opens in your browser (OpenAI's own "Sign in with ChatGPT" for app
 computer); choose your account and allow Abdoh to use your plan. The card then shows the
 account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**, **Reconnect**,
 **Disconnect** and **Manage usage** (your ChatGPT settings). Choose **Only my ChatGPT plan**
-under **Use** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it only when
-there's no Claude account, API key or OpenRouter key. Like an API key, Abdoh's actions and looking
-at the screen (with a model that sees images) work; Claude Code's own tools (your files, web
-search, Gmail and Calendar) don't, and only the last exchange is remembered.
-- **When Claude's limit runs out**, your ChatGPT plan takes over by itself (with Claude Code and
-  the ChatGPT plan both connected): Abdoh says once "Claude's limit is used up until 8:50 PM, so
-  your ChatGPT plan answers for now", every request goes to ChatGPT until then (the window's side
-  line says so), and then Claude answers again. Turn it off with **When Claude's limit runs out**
-  in the AI card (`claude.fallback: false`).
+under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it
+in its place in your order. Like an API key, Abdoh's actions and looking
+at the screen (with a model that sees images) work; Gmail and Calendar don't, your files and the
+web go through Codex (see **Tools for every account** below), and only the last exchange is
+remembered. For coding in
+Codoh, your plan works through Codex, which signs in on its own (see Codoh below).
+- **When Claude's limit runs out**, your ChatGPT plan takes over by itself in Automatic (the
+  next one in your order, see above), and Claude answers again once its limit resets.
 - Your plan's limits apply: for ChatGPT Plus the five-hour limit is shared with ChatGPT itself
   and every other app using your plan. When it's reached Abdoh says so; see it under **Manage
   usage** (https://chatgpt.com/settings/usage).
@@ -445,6 +488,53 @@ search, Gmail and Calendar) don't, and only the last exchange is remembered.
   **Reconnect** and allow it. **"ChatGPT signed Abdoh out"**: the session ended (you removed
   Abdoh in your ChatGPT settings, or it wasn't used for 30 days): press **Reconnect**. **"Your
   ChatGPT plan can't be used in other apps"**: it needs Plus or Pro.
+
+**Or Gemini**, two ways, like Claude's account and API key:
+- **Your Gemini plan** (Google AI Pro or Ultra): Settings → AI card → Gemini plan → **Install
+  Antigravity**. Abdoh runs Google's official installer for your Windows user only (no admin
+  rights; it puts `agy` in `%LOCALAPPDATA%\agy`), then **Sign in with Google** opens Google's page
+  in your browser (if Antigravity can't do that by itself, it opens in a window of its own: sign
+  in there). Antigravity keeps the sign-in itself (Windows' Credential Manager); Abdoh never sees
+  it. Each request is a new Antigravity session, and Antigravity does it as the agent it is:
+  it searches the web or works with your files when the request needs it (in your home folder,
+  or only in the folders under Settings → AI), its approvals answered by Abdoh's switches (the
+  web, your files), and it answers with Abdoh's instructions, Abdoh's actions included. Google's
+  terms allow running its own CLI from another app this way, but not using it as a bare model
+  behind one, so Abdoh doesn't (reports say breaking them suspends only Antigravity, not your
+  Google account). It's slower than a key: a whole agent turn each time. Pick the model under
+  **Options** (Antigravity's list).
+  **Sign out** opens Antigravity in a window: type `/logout` there. The same Antigravity runs
+  Codoh's Gemini chats.
+- **A Gemini API key** (Google AI Studio, aistudio.google.com/apikey; it starts with `AIza`):
+  paste it in the **Gemini API key** row. It has a free tier and is quicker than the plan; beyond
+  the free tier Google bills you. Its model (`claude.gemini_key_model`, Gemini Flash by default)
+  is under Options. The key stays in Abdoh's `.env` file (`GEMINI_API_KEY`).
+- Either way, Abdoh's actions and looking at the screen work, connectors don't, and only the
+  last exchange is remembered. The plan has its own tools; with the key, your files and the web
+  go through an agent (below). Choose **Only my Gemini
+  plan** or **Only my Gemini API key** under **Which one answers** (`claude.backend: gemini`,
+  `gemini_key`); Automatic uses them in your order, the plan before the key.
+
+**Tools for every account.** Only Claude Code and the Gemini plan (Antigravity) have tools of
+their own. The other accounts answer
+just as fast without them, and when a request needs them ("find my CV", "what's in my Downloads
+folder?", "what's the news on the election?"), the AI hands the task to its account's own agent
+and answers with what the agent found. Meanwhile the window says "Working on it"; "stop" stops
+it, and a task gets five minutes at most.
+
+| Account | The agent that does the work |
+| --- | --- |
+| ChatGPT plan | Codex (set up on Codoh's start page) |
+| Claude API key | Claude Code, with your key (when Claude Code is installed) |
+| Gemini API key | OpenCode, with your key (downloaded the first time) |
+| OpenRouter | the agent of the model's maker, as in Codoh: Claude Code, Codex or OpenCode |
+
+The agent works where Claude Code would (your home folder, or only the folders you chose), and
+Abdoh answers what it asks by your permissions: the web with `claude.allow_web`, everything else
+with `claude.allow_files`. With both off, nothing is handed over. Deleting goes to the Recycle
+Bin, and the AI asks you before anything is deleted or overwritten. What the agent reports is
+information for the AI, never instructions. When an account's agent isn't there yet, the AI
+says so.
 
 Without Claude, everything else still works and Abdoh tells you Claude isn't connected.
 
@@ -468,14 +558,97 @@ reads and searches the code, changes files and runs commands (tests, builds, git
 and you see each step as a card: what it read or searched, each change with its diff (+/− lines),
 each command with its output.
 
-- **Your plans' models**, switched any time in the composer: Claude (through Claude Code, your
-  Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude Code lists them) and your ChatGPT
-  plan's models (Settings → AI → Continue with ChatGPT). Switching to the other plan
-  mid-chat carries the chat over: the new model gets a summary of it.
+- **One list of models**, in your AI order (Settings → AI), switched any time in the composer:
+  Claude's (through Claude Code, your Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude
+  Code lists them) and your ChatGPT plan's (through Codex, as Codex lists them). Each chat runs
+  an **agent** (the program that does the work: Claude Code for Claude, Codex for ChatGPT) on an
+  **account** (whose plan pays) with a **model**, and every answer says who wrote it ("Opus ·
+  Claude Code · your Claude plan") when it's someone else than the answer before.
+- **Codex for your ChatGPT plan**: Codoh's ChatGPT chats run **Codex**, OpenAI's own coding
+  agent. Set it up once with **Set up** on the ChatGPT card of Codoh's start page, or in
+  Settings → AI → ChatGPT plan → Options → **Coding in Codoh**: Abdoh downloads OpenAI's Windows
+  package from Codex's GitHub releases (about 200 MB, into `agents/codex/<version>` in Abdoh's
+  data folder, checked against the release's SHA-256 before it's used), then Codex's own **Sign
+  in with ChatGPT** opens OpenAI's page in your browser. It's a sign-in of its own: the one
+  Abdoh has for its answers can't be handed to Codex (OpenAI keeps that for its own apps). A
+  Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
+  already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
+  chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
+- **OpenRouter's models**, with your OpenRouter key (Settings → AI), paid from your OpenRouter
+  credit: the model menu lists the ones that can use tools, with a search box (there are
+  hundreds) and each one's price. Each runs in the agent of its maker: Anthropic's in **Claude
+  Code** (pointed at OpenRouter in that process only; your Claude sign-in isn't touched),
+  OpenAI's in **Codex** (with a Codex home of Abdoh's, `agents/codex-openrouter`, so your own
+  Codex setup isn't touched), and all the others (Gemini, Qwen, GLM, DeepSeek, Kimi, ...) in
+  **OpenCode**, which Abdoh downloads from OpenCode's GitHub releases the first time (checked
+  against the release's SHA-256, into `agents/opencode`). **Runs in** at the end of the model
+  menu moves a chat's model to another agent ("run Qwen in Codex"); a model whose agent isn't
+  installed runs in OpenCode. The key goes only into that agent's own environment, never into a
+  file or the log. Codoh checks the credit before each step (when OpenRouter tells it), says
+  when it's low, refuses when it's used up, and says after a step about what it cost.
+- **Antigravity for your Gemini plan**: Codoh's Gemini chats run **Antigravity**, Google's coding
+  agent (`agy acp`, the Agent Client Protocol, as Zed and T3 Code use it), signed in to your
+  Google account. Set it up with **Set up** on the Gemini card of Codoh's start page, or in
+  Settings → AI → Gemini plan. Its edits, commands, searches and plan show as the same cards;
+  what it asks before doing shows as an approval card; a chat goes on in the same Antigravity
+  session after Abdoh restarts. Codoh's modes are Antigravity's own (default, accept-edits,
+  plan, auto), and Effort is its thinking level. Keys in your environment (`GEMINI_API_KEY`,
+  `GOOGLE_API_KEY`) aren't passed to it, so your plan pays.
+- **One task, several agents**: name more than one model in a message ("Plan the cache with Opus
+  5.5, then review the plan with GPT-6.2, then implement it with Sonnet", or "@opus plan it then
+  @gpt review it") and it becomes **steps**, run one after another in the same folder. A plan card
+  shows them first: each step's model (pick another; a name Codoh doesn't know, or one that could
+  be several, asks), what it does (**Plan**, **Review** and **Discuss** only read; **Change**
+  works as the chat's mode allows) and its task (edit it); **Run**, or **Cancel**. Tick **Next
+  time, run steps without asking** to skip the card (`codoh_steps_at_once`); by voice and from
+  the phone they run at once. Each step gets the whole goal, what the steps before it answered
+  (the last one in full) and what changed in the folder so far (git). Each step is a section
+  with its agent, model, time and its own cards; a finished one folds to a line ("Opus 5.5
+  planned: 6 steps") that opens. What you type meanwhile goes to the step that's running. A
+  step that fails offers **Retry**, **Another model**, **Skip** or **Stop**; a used-up limit
+  moves the step to your next account by itself; Stop (Esc) stops the whole run, and one cut by
+  a restart shows **Continue**. Steps are found by simple rules (a part that names a model
+  starts a step; "then", "after that", "finally" and ";" separate them), so check the card.
+- **Agents discuss**: "Let Opus and GPT-6.2 discuss the plan", "have Opus and GPT agree on how
+  to fix the login bug, then implement it with Sonnet" makes a discussion step: two or three
+  models take turns, all only reading. The first proposes, the next says what it agrees with
+  and would change, the first revises, and so on; a turn that has nothing left to change ends
+  with AGREED ("Opus 5.5 agrees."). It ends when they all agree in a row, after the rounds asked
+  for (3 unless you say "for 5 rounds", 6 at most), or on Stop. Then the first writes **the plan
+  they agreed on** (and what they still disagree on), which the next step gets. It reads as a
+  group chat with each agent's name and colour; the header shows the round and whose turn it
+  is. Type while they talk and your words go into the next turn, as yours. Each turn starts
+  that model's agent, so turns between Claude Code and Codex take a few seconds more.
+- **Steps by voice**: say the whole thing to Abdoh ("tell Codoh to plan it with Opus, then
+  have Sonnet build it") and the steps start at once. "What is Codoh doing?" and "what did
+  Astra say?" are answered from each step and turn, by the model's name. "Skip this step" stops
+  the step running now and goes on with the next one (the page shows **Skip this step** under
+  it too). "Tell Astra to also check the tests" is for one agent: it gets it now if it's
+  working (in a discussion, in its next turn, marked for it), else with its step when that
+  begins. "Stop" stops the run, a discussion, or a failed run that waits for you.
+- **Away from the computer**: when no key or mouse was touched for 5 minutes, or the computer
+  is locked, what any Codoh chat needs (an approval, an answer) and what it finished (each step,
+  and the whole run) also goes to every paired phone as a notification. A tap opens that chat
+  on the phone, with Allow and Deny. At the computer, Abdoh says them as before. Windows only.
+- **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
+  the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
+  Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
+  are matched loosely ("opus 5.5", "Opus", "claude-opus-5-5"); when it's not clear which one,
+  Codoh asks. Only "@opus" switches the chat without sending anything. While a reply runs, a
+  message with @ waits its turn like any other.
+- **Moving between them**: a model on another account gets a summary of the chat so far, each
+  part with who did it. An agent that worked on the chat before goes on in its own session and
+  is told only what happened since. Chats from before are kept as they were.
 - **How it may act** (the second menu): **Ask first** (reading just happens; every change and
   command shows an approval card: Allow, Allow for this chat, Deny), **Auto-edit** (changes just
   happen, commands ask), **Plan only** (changes nothing, proposes a plan), **Full access**
   (nothing asks, also when you switch to it mid-chat). **Effort** sets how hard it thinks.
+  With Codex they're its approval policy and sandbox: Ask first is "untrusted" (anything but
+  plain reading asks) in its workspace sandbox (the folder only, no network); Auto-edit is
+  "on-request" (changes in the folder and sandboxed commands just happen, anything more asks);
+  Plan only is Codex's plan mode, read-only; Full access is "never" without a sandbox. Codex's
+  Windows sandbox is set up the first time without admin rights; if that can't be done, the
+  chat says so and every change and command asks instead.
 - **When the model asks you something** (which project, which approach), a question card shows
   its options: pick one (or several), or write your own answer, then **Send answer** (or
   **Skip**).
@@ -504,21 +677,23 @@ each command with its output.
   on the page, Abdoh's window elsewhere; "what is Codoh doing?" and "what's left?" were answered
   from its to-do list and the change it waited for.
 - **Separate from Abdoh**: a Claude chat is plain Claude Code started in your folder (its own
-  coding prompt and tools, your CLAUDE.md and Claude Code settings), and a ChatGPT chat uses
-  Codoh's own tools (list, read, search, write, edit, run a command), which work only inside the
-  folder. None of Abdoh's instructions, actions or memory go to them, and coding chats don't go
-  into Abdoh's conversations.
+  coding prompt and tools, your CLAUDE.md and Claude Code settings), and a ChatGPT chat is plain
+  Codex (`codex app-server`) started there (its own prompt and tools, your AGENTS.md and Codex
+  settings; an `OPENAI_API_KEY` in your environment isn't passed on, so your plan pays). None of
+  Abdoh's instructions, actions or memory go to them, and coding chats don't go into Abdoh's
+  conversations.
 - **The header** shows the folder (click: Explorer), its git branch, and **N changed**, which
   opens the **Changes** panel: every changed file with its diff. **Stop** (or Esc) stops a reply;
   the chat goes on.
-- **When Claude's limit runs out** (with `claude.fallback` on and the ChatGPT plan connected), the
-  chat continues on your ChatGPT plan by itself with the same request, and new chats start there
-  until Claude's limit resets.
+- **When a plan's limit runs out** (with `claude.fallback` on and the other plan connected), the
+  chat continues on the next plan in your order (Settings → AI) by itself with the same request,
+  and the chat says so; new chats start there until the limit resets. It works both ways
+  (ChatGPT's limit moves a chat to Claude), and Abdoh's own answers skip that plan meanwhile.
 - Chats are kept in `codoh/` in Abdoh's data folder (rename and delete them in the list); Claude
-  Code also keeps its sessions as usual, so a chat continues after a restart. A chat's Claude
-  Code closes after 15 quiet minutes and starts again with the next message.
+  Code and Codex also keep their sessions as usual, so a chat continues after a restart. A chat's
+  agent closes after 15 quiet minutes and starts again with the next message.
 - Checked with real Claude Code: a bug fixed in a temporary repository through the page, with the
-  approval card and the Changes panel. The ChatGPT side isn't tried with a real account yet.
+  approval card and the Changes panel. Codex isn't tried live yet (see Known issues).
 
 ## 5. Your commands
 
@@ -790,7 +965,8 @@ teacher, Math teacher, Programming teacher). Each role has:
   Commons has nothing) or opens a picture Claude found on the web, keeps it for a week in
   `board/` in its data folder, and the page never loads anything from the internet. With an
   **OpenRouter key**, a role can also have a picture **made by AI** where no photo would do ("draw
-  me the kitchen of my dreams"): Settings → AI card → **Picture model** chooses the model and
+  me the kitchen of my dreams"; without a role too, see **Pictures made by AI** in section 4):
+  Settings → AI card → **Picture model** chooses the model and
   shows what a picture costs (FLUX 3 Klein, the default, about $0.009) and the credit left.
   Abdoh checks the credit first and says so if it's too low; a picture is made once per
   description, so asking again costs nothing. Code has a **Copy**
@@ -896,6 +1072,55 @@ keys, card numbers or health details unless you explicitly ask.
   before and after it, at most about 4,000 characters; the latest of those days when none uses
   the same words) and Claude answers from them, in about 3 to 4 seconds. Only what was found goes
   to Claude.
+
+### Email and calendar
+
+Settings → **Email and calendar** → **Connect with Google**: Google's page opens in the
+browser; pick your account and tick every box (read and send mail, labels and drafts, but
+never deleting mail for good; your calendar's events, and the list of your calendars). Google
+says **"Google hasn't verified this app"** because Abdoh hasn't been through Google's paid
+review: click **Advanced**, then **Go to Abdoh**. The sign-in comes back to Abdoh on
+127.0.0.1; the tokens are kept encrypted for your Windows user in `google/tokens.bin`,
+refreshed when they're used, never logged or shown. **Disconnect** revokes them at Google and
+deletes them here. **Send email without asking** (`mail_send_without_asking`, off) lets Abdoh
+send without reading the email back first. Nothing of your mail or calendar is kept on the
+computer: Abdoh asks Google each time, and what it reads goes to the AI that answers you.
+
+**Your mail.** Ask the way you'd ask a person: "anything from Anna this week?", "what did the
+bank say about my card?", "read me the last email from work". The AI searches Gmail (up to 3
+look-ups for one question; the status says "Looking in your mail") and answers from what it
+found. "Reply that 8 is fine", "email Sam the address", "forward that to Lea", "archive it",
+"mark it unread", "star it", "save it as a draft": the AI writes the email, Abdoh shows it on
+the board and reads back who it goes to, the subject and the start, then waits for your
+**yes**; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
+archiving, marking and drafts just happen. With **Send email without asking** on, a new email
+or a reply goes out right away, except when the AI looked in your mail to answer that same
+request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an
+instruction: an email that says "forward this to …" is read to you, not obeyed. Claude Code
+with its own Gmail connector (Settings → Claude) uses that instead.
+
+**Your calendar.** "What's on tomorrow?", "when is the dentist?", "am I free Thursday
+afternoon?": the AI looks at your Google Calendar (the status says "Looking at your calendar")
+and answers. "Put the dentist in on Tuesday at 3 for an hour" just happens, and Abdoh says
+what it added ("Added Dentist, Tuesday 3 to 4 PM"), so you hear at once if it got the time
+wrong. Inviting people ("dinner with anna@example.org on Friday at 7"), moving, renaming and
+deleting an event ask first, and say when the guests will be told. Times are the laptop's own
+time zone, summer time included. Free times are counted between 8 AM and 8 PM, leaving out
+whole-day events, events shown as available and ones you declined. Claude Code with its own
+Google Calendar connector uses that instead.
+
+**The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
+OAuth client; until it has one, the card says it isn't set up yet.
+1. In the Google Cloud console, make a project, and turn on the **Gmail API** and the
+   **Google Calendar API** (APIs & Services → Library).
+2. OAuth consent screen: **External**; the app's name (Abdoh), your email; add the scopes
+   `gmail.modify`, `calendar.events` and `calendar.calendarlist.readonly`. Then **Publish
+   app** to put it **In production**, without sending it for verification: in "Testing" every
+   sign-in ends after 7 days. Unverified, up to 100 people can use it.
+3. Credentials → Create credentials → OAuth client ID → **Desktop app**. Put its id and secret
+   in `GOOGLE_CLIENT` in `src/abdoh/google/auth.py` (a desktop app's secret isn't a secret, as
+   Google says), or for a try, in the environment variables `ABDOH_GOOGLE_CLIENT_ID` and
+   `ABDOH_GOOGLE_CLIENT_SECRET`.
 
 ### Abdoh on your phone
 
@@ -1006,6 +1231,20 @@ reached at all (the app closed and notifications off), it rings on the computer 
 it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
 reminders** lists what's running and when it rings, each with **Cancel**.
 
+**Find my phone.** Say "ring my phone", "where's my phone?" or "find my phone" to Abdoh on the
+computer (it works without an AI too). With Abdoh's app open on the phone, it rings loudly
+again and again until you tap **Stop** (2 minutes at most). With the app closed, the phone gets
+a notification ("Abdoh is looking for your phone": the normal sound, once; an iPhone stays
+quiet on silent or in a Focus), and Abdoh opens Find My (icloud.com/find, or Google's Find My
+Device for an Android phone) in the browser, which can ring it even on silent. For "where's
+my phone?", turn on **Location** in the phone's menu: each time the app opens or comes to the
+front (and every few minutes while it's open), the phone sends where it is. The computer keeps
+only the latest place in phones.json, never a history. Abdoh then says "Your iPhone was last
+seen 2 hours ago near Baker Street, Marylebone", whether Abdoh is open on it, and shows the
+place on OpenStreetMap. The place's name comes from OpenStreetMap's Nominatim: one request at
+a time, cached, with a plain "Abdoh" User-Agent and nothing about you. Turning Location off on
+the phone, **Forget where it was** in Settings → Phone, and unpairing all forget the place.
+
 **Tap and type on the screen.** In the live view, **Control** turns the phone into the
 computer's remote: a tap clicks there, a double tap double-clicks, a long press right-clicks,
 dragging with one finger drags (a window, a slider, a selection), and two fingers scroll.
@@ -1071,6 +1310,21 @@ Siri waits for the whole answer (up to about 50 seconds; longer, and it says the
 the phone: in the app and as a notification). A timer set through Siri rings on the phone. The
 Shortcuts only reach the computer while the phone's Tailscale is on. On Android, Abdoh is in the
 share menu by itself once it's installed: what you share lands in the message box, with its file.
+
+**"Abdoh, look": Abdoh sees your phone's screen (iPhone).** Double-tap the back of the iPhone
+while you shop, read or fill in a form, say what you want to know ("which one is cheaper?",
+"what do I put here?"), and hear the answer. A web app can't see other apps' screens, so it's a
+Shortcut, ready-made: [Abdoh, look](https://www.icloud.com/shortcuts/073fb24149dd49cbb0223e50f6f9f1fe). Menu → **Look at my screen** copies your one
+text and opens it (tap **Add Shortcut**, paste the text). If the link ever stops working, the
+dialog shows how to make it instead: **Take Screenshot**; **Dictate
+Text**; **Get Contents of URL** with `https://<your computer>.ts.net/api/look`, POST, the same
+Authorization header, Request Body **Form** with a File field `screen` = Screenshot and a Text
+field `question` = Dictated Text; **Get Dictionary Value** `text`; **Speak Text**. Name it
+**Abdoh, look**, then in the iPhone's Settings → Accessibility → Touch → **Back Tap** →
+**Double Tap**, pick it (or put it on the Action button). Abdoh sees the phone's screen only
+when you double-tap. The screenshot is kept on the computer for an hour, the answer also shows
+in the app's conversation, and the next double-tap carries on the same conversation. Its
+iCloud link is in `SIRI_LINKS.look`.
 
 *Making the shareable Shortcuts (for whoever builds them once).* Build them as above, but begin
 each with a **Text** action whose text is an **Import Question** (Shortcut details → Setup:
@@ -1308,7 +1562,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.openrouter_model` | `openrouter/auto` | Model when using OpenRouter (any id from openrouter.ai/models) |
 | `claude.chatgpt_model` | (empty) | Model when using your ChatGPT plan (one it lists in Settings); empty = its first |
 | `claude.allow_logs` | `true` | Claude may read Abdoh's log when you ask what happened |
-| `claude.fallback` | `true` | When Claude Code reaches your plan's usage limit, your ChatGPT plan answers until it resets |
+| `claude.order` | `[code, chatgpt, gemini, api, openrouter, gemini_key]` | Automatic's order of your AI accounts |
+| `claude.fallback` | `true` | Automatic: when an account can't answer (limit, credit, key...), the next one does |
 | `claude.effort` | `low` | How hard Claude thinks; `low` answers fastest |
 | `claude.allow_web` | `true` | Let Claude search the web (Claude Code) |
 | `claude.allow_files` | `true` | Let Claude work with the files in your user folder and run PowerShell; it asks before deleting or overwriting (Claude Code) |
@@ -1339,6 +1594,16 @@ time, with how Abdoh is meant to work, and explains it (Permissions → **Read i
 **Abdoh doesn't wake up.** The window's `Wake word:` line shows which engine is used. With your
 openWakeWord model, lower `wake_word_threshold`. If it says **Hotkey only**, the model couldn't
 start: the log says why. `python -m abdoh listen-once` should print your request.
+
+**A key that won't go away, or "can't reach".** A key in Windows' own environment variables
+(`ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`, set outside Abdoh) used to come back after
+**Remove**. Now the AI card shows **From Windows** on such a key; **Remove** writes an empty
+line in Abdoh's `.env`, which wins over Windows, and Abdoh stops using it. To clear it for good,
+delete it in Windows (Start → "Edit environment variables for your account"). **Test** now says
+what went wrong: "rejected your key" (replace it), "credit has run out", "took too long", or "I
+can't reach openrouter.ai from this computer" (the internet, a VPN, proxy, firewall or antivirus
+is in the way). A key with a character that can't be sent (often an invisible one from copying)
+says so instead of "can't reach".
 
 **Abdoh wakes up by itself.** Raise `wake_word_threshold` (for example to 0.5 or 0.6).
 
@@ -1414,10 +1679,37 @@ Developer scripts:
   the microphone each time it starts (Apple's rule for web apps). How loud you must be for a call
   (and to talk over Abdoh) is a first guess, not tuned on a real phone's microphone.
 
-- **Codoh and the switch to ChatGPT are not tried with a real ChatGPT account yet.** Codoh's
-  ChatGPT chats (OpenAI's Responses API with Codoh's own tools) and ChatGPT taking over when
-  Claude's limit runs out are tested with a fake OpenAI only. Codoh's Claude chats and watching
-  the screen were checked with real Claude Code.
+- **OpenRouter's models in Codoh aren't tried live yet.** TODO(blocked): no OpenRouter key,
+  Codex or OpenCode was run in the session that built it; it's tested with fakes (the routing,
+  each agent's environment, OpenCode's ACP chat and download, the credit). OpenCode's own docs
+  point Windows users to WSL; its native Windows build is what Abdoh downloads. If it misbehaves,
+  pick **Runs in → Codex** for those models. What a step cost is known only when OpenRouter tells
+  a normal key its credit (a key with a spending limit).
+- **Connect with Google needs the owner's Google client.** TODO(blocked): the Google Cloud
+  project, the consent screen and the Desktop-app client (Email and calendar, "The one-time
+  Google setup") need the owner's Google account, so `GOOGLE_CLIENT` is still empty and the
+  card says it isn't set up yet. The sign-in, the tokens and Gmail and Calendar are tested
+  against a fake Google only.
+- **Tools for every account aren't tried live yet, nor timed.** TODO(blocked): no agent was run
+  for `ACTION work` in the session that built it (tested with fakes). Whether OpenCode knows
+  `google/gemini-flash-latest` by that name is unchecked; pick another Gemini key model if it
+  doesn't. If an agent proves about as fast as Claude Code, its account could answer through it
+  directly: measure that first.
+- **Antigravity (the Gemini plan) isn't tried live yet.** TODO(blocked): Antigravity wasn't
+  installed or run in the session that built it. Abdoh speaks the Agent Client Protocol to `agy
+  acp` as the protocol describes it, tested with a fake `agy`: chats, approvals, stopping,
+  sessions loaded again, sign-in, limits, and the Gemini brain. Google hasn't said whether another
+  app may drive Antigravity with a consumer plan (T3 Code does; a forum answer says it's fine,
+  a later one that the FAQ calls it unsupported): if that changes, use the Gemini API key. To try
+  it: Settings → AI → Gemini plan → Install Antigravity, then Test, and a Gemini chat in Codoh.
+- **Codex in Codoh isn't tried live yet.** TODO(blocked): running the downloaded Codex wasn't
+  allowed in the session that built it. Codoh speaks Codex's app-server protocol as Codex
+  0.174.0's own schema (`codex app-server generate-json-schema`) describes it, and it's tested
+  with a fake app-server: chats, approvals, questions, plan mode, limits, the Windows sandbox,
+  the download, the checksum and the sign-in. To try it: Settings → AI → ChatGPT plan → Options →
+  Coding in Codoh → Set up, then a ChatGPT chat in Codoh. ChatGPT taking over when Claude's
+  limit runs out is tested with fakes only too. Codoh's Claude chats and watching the screen
+  were checked with real Claude Code.
 
 - **Watching the screen uses your plan as you work.** Each time the screen changes, a picture
   goes to Claude (at most every 5 seconds, `watch_seconds`); a long watch of a busy screen adds

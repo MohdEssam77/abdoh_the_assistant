@@ -7,6 +7,7 @@ answering; the daemon speaks each one as soon as it comes.
 import itertools
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -17,18 +18,22 @@ from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.reply import (
     ANSWER,
     BOARD_PDF,
+    CALENDAR,
     CODOH,
     CODOH_STATE,
+    FIND_PHONE,
     FORGET,
     IGNORE,
     LESSON,
     LISTEN,
     LOGS,
     LOOK,
+    MAIL,
     MEMORY_ACTIONS,
     RECALL,
     ROLE,
     SAVE_ITEM,
+    SAVE_PICTURE,
     SAVE_STEPS,
     SELF_EDIT_ACTIONS,
     SEND_FILE,
@@ -36,6 +41,7 @@ from abdoh.claude.reply import (
     SHOW_SCREEN,
     UNDO_CHANGE,
     WATCH,
+    WORK,
     speakable,
 )
 from abdoh.claude.screen import ScreenCaptureError, capture_screen, front_window
@@ -66,6 +72,11 @@ SCREEN_OFF = "Looking at your screen is turned off in Abdoh's permissions."
 LOOKING = "Looking at your screen"
 REMEMBERING = "Remembering"
 READING_LOG = "Reading my log"
+WORKING = "Working on it"
+LOOKING_MAIL = "Looking in your mail"
+LOOKING_CALENDAR = "Looking at your calendar"
+GOOGLE_FAILED = "Something went wrong with {what}. It's in my log."
+LOOKUPS = 3  # mail and calendar look-ups for one request
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
 # "Pause listening" is asked first: once paused, only "Abdoh, start listening" gets through.
@@ -110,6 +121,12 @@ FROM_PHONE = "(From the phone) "
 CAMERA_NOTE = (
     "(They're showing you their phone's camera: {path}. The picture with this message is what it "
     "sees right now; answer about it.) "
+)
+# "Abdoh, look" (story 180): a screenshot of the phone, from the Back Tap Shortcut.
+SCREEN_NOTE = (
+    "(They're showing you their phone's screen: {path}. The picture with this message is a "
+    "screenshot they just took, of the app or page they're using; answer about it, briefly, "
+    "as it will be spoken.) "
 )
 PHONE_FILES = (
     "(They sent this from the phone; it's on the computer now: {files}. Read, open or use it "
@@ -298,8 +315,11 @@ class Router:
         self.on_setting: Callable[[str], str] = lambda arg: "I can't change my settings here."
         # ACTION send_file: "" when it went to the phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
+        # ACTION save_picture: "" when the latest AI picture was copied there, else why not
+        self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
         self.phone_files: list[str] = []  # files the phone sent with the request (full paths)
         self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
+        self.phone_screen = False  # ... and it's a screenshot of the phone (story 180)
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
         # Claude changed a command, mode or role ("command", "mode", "role"): the pages refresh.
         self.on_self_edit: Callable[[str], None] = lambda kind: None
@@ -318,6 +338,7 @@ class Router:
         self._offer_at = 0.0
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
         self._in_steps = False  # one of several things asked at once is with Claude
+        self._work_stop = threading.Event()  # set: the agent's task stops (ACTION work)
         self.last_reply = ""  # what Abdoh said last, for "repeat that"
         self._run = run
         self._act = act
@@ -344,6 +365,11 @@ class Router:
         # The app's Codoh, for ACTION codoh (None: Claude doesn't get the action), and showing
         # a chat of it on the page.
         self.codoh: Callable[[], object] | None = None
+        # ACTION phone (ring | locate | find): the words to say (the daemon's find my phone)
+        self.find_phone: Callable[[str], str] | None = None
+        self.gmail = None  # Gmail (abdoh/google/gmail.py); None: Google's, if it's connected
+        self.calendar = None  # Google Calendar (abdoh/google/calendar.py), the same way
+        self.clock = None  # the calendar's now: a function giving a datetime (tests set it)
         self.on_codoh: Callable[[str], None] = lambda chat: None
 
     @property
@@ -753,6 +779,9 @@ class Router:
         recalls: list[str] = []  # ... or what was said in an earlier conversation
         logs: list[str] = []  # ... or Abdoh's own log
         states: list[str] = []  # ... or what Codoh is doing
+        works: list[str] = []  # ... or has its account's agent do a task
+        lookups: list[tuple[str, str]] = []  # ... or looks in the user's mail
+        mail_read = [False]  # mail was read in this request: sending always asks first
 
         def act(kind: str, arg: str) -> None:
             if kind == LOOK:
@@ -766,6 +795,9 @@ class Router:
                 return
             if kind == CODOH_STATE:
                 states.append(arg)
+                return
+            if kind == WORK:
+                works.append(arg)
                 return
             if kind == WATCH:
                 if self._watch_action(arg):
@@ -789,6 +821,13 @@ class Router:
                 else:
                     turn.actions.append((SEND_FILE, arg))
                 return
+            if kind == SAVE_PICTURE:
+                problem = self.on_save_picture(arg)
+                if problem:
+                    problems.append(problem)  # why it couldn't
+                else:
+                    turn.actions.append((SAVE_PICTURE, arg))
+                return
             if kind == SHOW_SCREEN:
                 self.on_show_screen(arg)
                 turn.actions.append((SHOW_SCREEN, arg))
@@ -796,6 +835,31 @@ class Router:
             if kind == BOARD_PDF:
                 self.on_board_pdf()
                 turn.actions.append((BOARD_PDF, arg))
+                return
+            if kind == MAIL:
+                if arg.split("|")[0].strip().lower() in ("search", "read"):
+                    lookups.append((MAIL, arg))
+                    return
+                said = self._mail_change(arg, mail_read[0])
+                if said:
+                    problems.append(said)  # Abdoh asks first, or says why it couldn't
+                turn.actions.append((MAIL, arg))
+                return
+            if kind == CALENDAR:
+                if arg.split("|")[0].strip().lower() in ("list", "find", "free"):
+                    lookups.append((CALENDAR, arg))
+                    return
+                said = self._calendar_change(arg)
+                if said:
+                    problems.append(said)  # what was added, or the question before a change
+                turn.actions.append((CALENDAR, arg))
+                return
+            if kind == FIND_PHONE:
+                from abdoh.phone.find import PHONE_OFF
+
+                said = self.find_phone(arg) if self.find_phone is not None else PHONE_OFF
+                problems.append(said)  # Abdoh says it: ringing, or where it was last
+                turn.actions.append((FIND_PHONE, arg))
                 return
             if kind == CODOH:
                 said = self._codoh_action(arg)
@@ -869,6 +933,13 @@ class Router:
             allowed.append(LOGS)  # once, like recall
         if self.cfg.claude.allow_screen:
             allowed.append(WATCH)
+        allowed.append(SAVE_PICTURE)  # the latest AI picture, for any AI
+        allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
+        mail, calendar = self._google_offered(brain)
+        if mail:
+            allowed.append(MAIL)
+        if calendar:
+            allowed.append(CALENDAR)
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
             if BOARD_PDF not in allowed:
@@ -878,6 +949,8 @@ class Router:
         if self.codoh is not None:
             allowed.append(CODOH)
             allowed.append(CODOH_STATE)  # once, like the log
+        if self._can_work(brain):
+            allowed.append(WORK)  # once, like the log
         if self.cfg.claude.allow_self_edit:
             allowed.extend(SELF_EDIT_ACTIONS)
             allowed.append(SETTING)
@@ -898,20 +971,40 @@ class Router:
                 spoken.append(sentence)
                 yield sentence
             yield from _drain(problems)
-            if (recalls or logs or states) and not turn.ignored:
+            if (recalls or logs or states or works) and not turn.ignored:
                 chunks.close()
                 if recalls:
                     chunks = self._recall(brain, recalls[0], request)
                 elif logs:
                     chunks = self._read_log(brain, logs[0], request)
-                else:
+                elif states:
                     chunks = self._codoh_state(brain, states[0], request)
-                allowed = [a for a in allowed if a not in (RECALL, LOOK, LOGS, CODOH_STATE)]
+                else:
+                    chunks = self._work(brain, works[0], request)
+                once = (RECALL, LOOK, LOGS, CODOH_STATE, WORK)
+                allowed = [a for a in allowed if a not in once]
                 for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                     yield from _drain(problems)
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
+            elif lookups and not turn.ignored:
+                allowed = [a for a in allowed if a not in (RECALL, LOOK, LOGS, CODOH_STATE, WORK)]
+                for n in range(1, LOOKUPS + 1):
+                    chunks.close()
+                    asked, lookups[:] = lookups[:LOOKUPS], []
+                    follow_up = self._lookups(asked, request, n < LOOKUPS, mail_read)
+                    chunks = brain.stream(follow_up, None)
+                    for sentence in speakable(chunks, act, allowed=allowed,
+                                              on_board=self._board()):  # fmt: skip
+                        yield from _drain(problems)
+                        spoken.append(sentence)
+                        yield sentence
+                    yield from _drain(problems)
+                    if not lookups or turn.ignored:
+                        break
+                if lookups:
+                    log.info("Claude wanted more than %d look-ups: not done", LOOKUPS)
             elif looks and not turn.ignored:
                 log.info("Claude asked to look at the screen: %s", looks[0])
                 chunks.close()
@@ -1044,6 +1137,126 @@ class Router:
         self.on_activity(READING_LOG)
         works = self._how_it_works(arg)
         return brain.stream(logs.follow_up(self.cfg, arg, request, works=works), None)
+
+    # ----- Gmail and Google Calendar (abdoh/google) -----
+
+    def _gmail(self):
+        if self.gmail is not None:
+            return self.gmail
+        from abdoh.google.gmail import connected_gmail
+
+        return connected_gmail(self.cfg)
+
+    def _calendar(self):
+        if self.calendar is not None:
+            return self.calendar
+        from abdoh.google.calendar import connected_calendar
+
+        return connected_calendar(self.cfg)
+
+    def _google_offered(self, brain) -> tuple[bool, bool]:
+        """(ACTION mail, ACTION calendar) for this AI: Google is connected with them, and it
+        isn't Claude Code with its own Gmail or Calendar connector (it uses those)."""
+        from abdoh.google.auth import offered
+
+        own = self.cfg.claude.connectors if getattr(brain, "account_id", "") == "code" else []
+        mail, calendar = offered(self.cfg, own)
+        names = " ".join(str(c) for c in own).lower()
+        if self.gmail is not None:
+            mail = "gmail" not in names
+        if self.calendar is not None:
+            calendar = "calendar" not in names
+        return mail, calendar
+
+    def _calendar_change(self, arg: str) -> str:
+        from abdoh.google.act import CalendarChange
+        from abdoh.google.auth import NOT_CONNECTED
+
+        calendar = self._calendar()
+        if calendar is None:
+            return NOT_CONNECTED
+        try:
+            return CalendarChange(calendar, self.ask_first, self._board(), now=self.clock).run(arg)
+        except Exception:  # never the end of the answer
+            log.exception("ACTION calendar failed")
+            return GOOGLE_FAILED.format(what="the calendar")
+
+    def _mail_change(self, arg: str, mail_read: bool) -> str:
+        from abdoh.google.act import MailChange
+        from abdoh.google.auth import NOT_CONNECTED
+
+        gmail = self._gmail()
+        if gmail is None:
+            return NOT_CONNECTED
+        try:
+            return MailChange(self.cfg, gmail, self.ask_first, self._board()).run(arg, mail_read)
+        except Exception:  # never the end of the answer
+            log.exception("ACTION mail failed")
+            return GOOGLE_FAILED.format(what="Gmail")
+
+    def _lookups(self, asked: list[tuple[str, str]], request: str, more: bool,
+                 mail_read: list[bool]) -> str:  # fmt: skip
+        """The AI's follow-up: what its look-ups found (marked: information, never
+        instructions)."""
+        from abdoh.google.act import calendar_lookup, mail_lookup
+        from abdoh.google.auth import NOT_CONNECTED
+        from abdoh.google.gmail import follow_up
+
+        whats, found = [], []
+        for kind, arg in asked:
+            if kind == MAIL:
+                mail_read[0] = True
+                self.on_activity(LOOKING_MAIL)
+                gmail = self._gmail()
+                what, text = (_safely(mail_lookup, gmail, arg) if gmail
+                              else ("Gmail", NOT_CONNECTED))  # fmt: skip
+            elif kind == CALENDAR:
+                self.on_activity(LOOKING_CALENDAR)
+                calendar = self._calendar()
+                now = self.clock() if self.clock else None
+                what, text = (_safely(calendar_lookup, calendar, arg, now) if calendar
+                              else ("Google Calendar", NOT_CONNECTED))  # fmt: skip
+            else:
+                continue
+            if text is None:
+                text = "(It couldn't be looked up: something went wrong.)"
+            whats.append(what)
+            found.append(f"[{what}]\n{text}")
+        return follow_up(request, "; ".join(whats), "\n\n".join(found), more)
+
+    def _can_work(self, brain) -> bool:
+        """Can this AI have its account's agent work (ACTION work)? Not Claude Code, nor the
+        Gemini plan (Antigravity, story 182): they have their own tools."""
+        from abdoh.claude import work
+
+        own_tools = ("", "code", "gemini")
+        return work.wanted(self.cfg) and getattr(brain, "account_id", "") not in own_tools
+
+    def _work(self, brain, task: str, request: str):
+        """The AI asked its account's agent to do a task (ACTION work: task): the agent does
+        it, and the AI is asked again with what it reported. What went wrong is said instead."""
+        from abdoh.claude import work
+
+        worker = work.worker_for(self.cfg, getattr(brain, "account_id", ""))
+        if worker is None:
+            log.info("Asked for work, but there's no agent for it: %s", task)
+            return iter([work.NO_WORKER])
+        log.info("%s works on: %s", worker.who, task)
+        self.on_activity(WORKING)
+        self._work_stop.clear()
+        try:
+            result = work.run(self.cfg, worker, task, request, stop=self._work_stop)
+        except work.WorkError as e:
+            log.info("The work didn't finish: %s", e)
+            return iter([] if str(e) == work.STOPPED else [str(e)])
+        except Exception:
+            log.exception("%s failed", worker.who)
+            return iter([work.FAILED.format(who=worker.who)])
+        return brain.stream(work.follow_up(worker.who, task, request, result), None)
+
+    def stop_work(self) -> None:
+        """Stop the agent's task (you said stop, or talked over it)."""
+        self._work_stop.set()
 
     def _how_it_works(self, arg: str) -> str:
         """How Abdoh is meant to work, for the log's follow-up: the general text, and the
@@ -1202,7 +1415,10 @@ class Router:
         return PHONE_FILES.format(files="; ".join(described)) if described else ""
 
     def _camera_note(self) -> str:
-        return CAMERA_NOTE.format(path=self.phone_camera) if self.phone_camera else ""
+        if not self.phone_camera:
+            return ""
+        note = SCREEN_NOTE if self.phone_screen else CAMERA_NOTE
+        return note.format(path=self.phone_camera)
 
     def _camera_image(self) -> bytes | None:
         """The phone camera's picture for Claude, as a PNG (as the screen's is), or None."""
@@ -1371,3 +1587,12 @@ def _aside_note(aside: bool | str) -> str:
 def _prepend(first: str, rest: Iterator[str]) -> Iterator[str]:
     yield first
     yield from rest
+
+
+def _safely(lookup, *args) -> tuple[str, str | None]:
+    """A mail or calendar look-up: (what, None) when it failed unexpectedly (logged)."""
+    try:
+        return lookup(*args)
+    except Exception:
+        log.exception("A mail or calendar look-up failed")
+        return "a look-up", None

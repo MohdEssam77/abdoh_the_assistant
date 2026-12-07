@@ -74,3 +74,67 @@ def no_real_folder_moves(monkeypatch):
     """Tests that start the app never move this computer's real Abdoh folders to Abdoh's
     (tests/test_rename.py tests the real function on temporary folders)."""
     monkeypatch.setattr("abdoh.rename.move_old_folders", lambda *a, **k: [])
+
+
+@pytest.fixture(autouse=True)
+def no_real_key_checks(request, monkeypatch):
+    """Tests never ask Anthropic, OpenRouter or Google whether a key works: every key is accepted
+    (tests of the check itself are marked real_key_checks and give it a fake connection)."""
+    if request.node.get_closest_marker("real_key_checks"):
+        return
+    monkeypatch.setattr("abdoh.claude.setup.anthropic_key_works", lambda key, http=None: True)
+    monkeypatch.setattr("abdoh.claude.openrouter.key_works", lambda key, http=None: True)
+    monkeypatch.setattr("abdoh.claude.gemini.key_works", lambda key, http=None: True)
+    # ... nor for the credit left (the daemon reads it in the background with a key)
+    monkeypatch.setattr("abdoh.daemon.Daemon._read_credit", lambda self: None)
+
+
+@pytest.fixture(autouse=True)
+def fresh_ai_health():
+    """Each test starts with no AI account marked as failing (abdoh.claude.health)."""
+    from abdoh.claude import health
+
+    health.clear_all()
+    yield
+    health.clear_all()
+
+
+@pytest.fixture(autouse=True)
+def no_real_antigravity(monkeypatch):
+    """Tests never find or run a real Antigravity (`agy`): its setup finds none (tests give
+    theirs a fake one)."""
+    from abdoh.codoh.agents import agy_setup
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test tried to run the real Antigravity")
+
+    setups: dict = {}
+
+    def shared(app_dir):
+        key = str(app_dir)
+        if key not in setups:
+            setups[key] = agy_setup.AgySetup(app_dir, find=lambda: None, ask=refuse, popen=refuse,
+                                             get_version=lambda exe: "")  # fmt: skip
+        return setups[key]
+
+    monkeypatch.setattr(agy_setup, "shared", shared)
+
+
+@pytest.fixture(autouse=True)
+def no_real_opencode(monkeypatch):
+    """Tests never download OpenCode (tests give theirs a fake download)."""
+    from abdoh.codoh.agents import opencode
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test tried to download OpenCode")
+
+    monkeypatch.setattr(
+        opencode, "shared", lambda app_dir: opencode.OpenCodeSetup(app_dir, latest_release=refuse)
+    )
+
+
+@pytest.fixture(autouse=True)
+def no_real_work(monkeypatch):
+    """The AIs without tools offer ACTION work only when a test says there's an agent: their
+    prompts never check the real Codex, Antigravity or OpenCode (abdoh/claude/work.py)."""
+    monkeypatch.setattr("abdoh.claude.work.name_for", lambda cfg, account: "")

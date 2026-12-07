@@ -11,6 +11,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import fields
+from pathlib import Path
 
 from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech_detector
 from abdoh.audio.mic import BYTES_PER_SECOND, MicrophoneError
@@ -190,6 +191,7 @@ class Daemon:
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
         self._pictures = None  # abdoh.pictures.Pictures, made when first needed
+        self._last_ai_picture = None  # the latest picture made by AI (its copy), for save_picture
         self._watching = False  # the voice watch is following a reply
         self._watch_looks = None  # the watch (its generation) a look loop runs for
         self._floor = threading.Event()  # set: Abdoh may speak; clear: you have the floor
@@ -266,6 +268,7 @@ class Daemon:
         router.on_action = self._did
         router.on_show_screen = self._show_screen
         router.on_send_file = self._send_file
+        router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
         router.on_board = self._on_board
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
@@ -292,6 +295,14 @@ class Daemon:
             ],  # fmt: skip
             self._open_codoh,
         )
+        router.find_phone = self.find_phone  # ACTION phone: ring | locate | find
+        router.add_builtin("find_phone", ["find my phone", "where did i leave my phone"],
+                           lambda: self.find_phone("find"))  # fmt: skip
+        router.add_builtin("ring_phone", ["ring my phone", "make my phone ring"],
+                           lambda: self.find_phone("ring"))  # fmt: skip
+        router.add_builtin("where_phone", ["where is my phone", "wheres my phone",
+                                           "locate my phone"],
+                           lambda: self.find_phone("locate"))  # fmt: skip
         router.add_builtin("stop_listening", ["stop listening"], self._stop_listening)
         router.add_builtin("pause_listening", [], self._pause_listening)  # after a yes
         router.add_builtin("start_listening", ["start listening"], self._start_listening)
@@ -321,6 +332,9 @@ class Daemon:
         changed, the open conversation is kept."""
         old = self.router.brain
         if old is not None and brain is not None and old.same_setup(brain):
+            adopt = getattr(old, "adopt", None)  # Automatic: the other accounts' new settings
+            if adopt is not None:
+                adopt(brain)
             brain.close()
         else:
             self.router.brain = brain
@@ -337,8 +351,10 @@ class Daemon:
         brain.on_activity = self._activity
         brain.on_step = self._step  # the phone shows each step
         brain.state = self._state_line  # the mode that's on, with every message
-        if hasattr(brain, "on_switch"):  # ChatGPT answers while Claude's limit is used up
+        if hasattr(brain, "on_switch"):  # Automatic: another account answers now
             brain.on_switch = self._claude_switched
+        if self.cfg.openrouter_api_key:  # AI pictures: the state line says the credit left
+            threading.Thread(target=self._read_credit, name="abdoh-credit", daemon=True).start()
         warm_up = getattr(brain, "warm_up", None)
         if warm_up:
             warm_up()
@@ -353,10 +369,14 @@ class Daemon:
                 self.cfg.claude.voice_reply_max_sentences,
                 lessons=self.cfg.lesson_listen_seconds > 0,
             )
-        if role:
-            role = f"{self._ai_pictures_now()}; {role}"
         return state_line(
-            mode, self.voice_enabled, self.paused, self._screens_now(), role, self._lamps_now()
+            mode,
+            self.voice_enabled,
+            self.paused,
+            self._screens_now(),
+            role,
+            self._lamps_now(),
+            pictures=self._ai_pictures_now(),
         )
 
     def _lamps_now(self) -> str:
@@ -884,6 +904,23 @@ class Daemon:
         self.bus.emit("show")
         return ""
 
+    def find_phone(self, what: str = "ring") -> str:
+        """Find my phone (abdoh/phone/find.py): ring it, where it was last, or both."""
+        import webbrowser
+
+        from abdoh.phone.find import Finder, Places
+
+        if getattr(self, "_places", None) is None:
+            self._places = Places()  # its names are cached for the session
+        service = self.phone
+        finder = Finder(service.phones if service else None, service.hub if service else None,
+                        webbrowser.open, self._places)  # fmt: skip
+        try:
+            return finder.act(what)
+        except Exception:
+            log.exception("Couldn't find the phone")
+            return "Something went wrong looking for your phone."
+
     def _open_codoh(self) -> str:
         """ "Abdoh, open Codoh": the window, on the coding assistant page."""
         self.bus.emit("show")
@@ -1110,6 +1147,9 @@ class Daemon:
         self._interrupted.set()
         self.earcons.stop_ticking()
         self.speaker.stop()
+        stop_work = getattr(self.router, "stop_work", None)
+        if stop_work is not None:  # the agent's task too (ACTION work)
+            stop_work()
         stop = getattr(getattr(self.router, "brain", None), "stop_now", None)
         if stop is not None:  # Claude stops at once, also in the middle of a long search
             try:
@@ -1139,6 +1179,7 @@ class Daemon:
         spoken=False,
         files=None,
         camera: str = "",
+        screen: bool = False,
     ) -> str:
         """Route one request and speak the reply. Never raises.
 
@@ -1150,12 +1191,14 @@ class Daemon:
         the phone (abdoh/phone): the reply goes there, and nothing is said here (True, or the
         phone's id). `spoken`: it was said into the phone, not typed (the laptop doesn't listen
         afterwards). `files`: what the phone sent with it (full paths on this computer).
+        `camera`: the phone camera's picture with it, or (`screen`) a screenshot of the phone.
         """
         with self._handle_lock:
             self._phone_turn = self.router.phone = bool(phone)
             self._phone_asker = phone if isinstance(phone, str) else ""
             self.router.phone_files = list(files or []) if phone else []
             self.router.phone_camera = str(camera or "") if phone else ""
+            self.router.phone_screen = bool(screen and phone)
             if phone:
                 self._phone_app = ""  # a new request: nothing opened for it yet
             try:
@@ -1165,6 +1208,7 @@ class Daemon:
                 self._phone_asker = ""
                 self.router.phone_files = []
                 self.router.phone_camera = ""
+                self.router.phone_screen = False
 
     def phone_now(self) -> str:
         """The phone whose request is being handled ("" for the laptop's): a timer or reminder
@@ -1571,7 +1615,8 @@ class Daemon:
                     self.handle_text(text, phone=str(value.get("phone") or "") or True,
                                      spoken=bool(value.get("spoken")),
                                      files=value.get("files"),
-                                     camera=str(value.get("camera") or ""))  # fmt: skip
+                                     camera=str(value.get("camera") or ""),
+                                     screen=bool(value.get("screen")))  # fmt: skip
                 finally:
                     self.bus.emit("phone_done", None)  # a call on the phone listens again
         elif kind == "phone_control":  # the phone's quick controls: {"kind", "value"}
@@ -1648,11 +1693,14 @@ class Daemon:
             "history", "Abdoh: Claude key saved." if key else "Abdoh: Claude key removed."
         )
 
-    def _claude_switched(self, chatgpt: bool) -> None:
-        """Your ChatGPT plan took over from Claude (its limit ran out), or Claude is back. The
-        switch to ChatGPT is said in the reply; going back is only shown."""
-        if not chatgpt:
-            self.bus.emit("history", "Abdoh: Claude's limit has reset, so Claude answers again.")
+    def _claude_switched(self, account: str, back: bool) -> None:
+        """Automatic moved to another AI account: on to the next one (said in the reply), or
+        back to one before it once it rested (only shown)."""
+        if back:
+            from abdoh.claude.chain import WHO
+
+            who = WHO.get(account, account)
+            self.bus.emit("history", f"Abdoh: {who[:1].upper()}{who[1:]} answers again.")
         self._report_claude()
 
     def _report_claude(self) -> None:
@@ -2021,10 +2069,15 @@ class Daemon:
 
         codoh = shared(self.cfg)
         codoh.on_notice = self.say_later
-        codoh.on_phone_notice = lambda chat, text: self.bus.emit(
-            "phone_codoh", {"chat": chat, "text": text}
+        codoh.on_phone_notice = lambda chat, text, away=False: self.bus.emit(
+            "phone_codoh", {"chat": chat, "text": text, "away": away}
         )
         codoh.window_open = lambda: bool(getattr(self, "_window_open", False))
+        if getattr(self, "_presence", None) is None:
+            from abdoh.away import Presence
+
+            self._presence = Presence()
+        codoh.away = self._presence.away
         return codoh
 
     def _show_codoh(self, chat: str = "") -> None:
@@ -2304,14 +2357,18 @@ class Daemon:
         the page shows it when it's there."""
         from abdoh.pictures import picture_lines
 
+        phone = bool(getattr(self, "_phone_turn", False))  # it goes to the phone too
         for what in picture_lines(text):
             if what not in self._pictures_asked:
                 self._pictures_asked.add(what)
                 threading.Thread(
-                    target=self._get_picture, args=(what,), name="abdoh-picture", daemon=True
+                    target=self._get_picture,
+                    args=(what, phone),
+                    name="abdoh-picture",
+                    daemon=True,
                 ).start()
 
-    def _get_picture(self, what: str) -> None:
+    def _get_picture(self, what: str, phone: bool = False) -> None:
         from abdoh.pictures import FOLDER, PictureError, Pictures
 
         if self._pictures is None:
@@ -2323,8 +2380,12 @@ class Daemon:
         try:
             found = self._pictures.find(what)
             shown = {"what": what, "ok": True, "src": found.data_url(), "credit": found.credit,
-                     "title": found.title, "ai": found.ai}  # fmt: skip
+                     "title": found.title, "ai": found.ai, "saved": found.saved}  # fmt: skip
             log.info("Board picture of %r: %s", what, found.credit)
+            if found.ai and found.saved:
+                self._last_ai_picture = Path(found.saved)
+                if phone:  # a card the phone can save to Photos (share)
+                    self.bus.emit("phone_file", {"path": found.saved})
         except PictureError as e:
             shown = {"what": what, "ok": False, "error": str(e)}
             log.info("No board picture of %r: %s", what, e)
@@ -2338,7 +2399,7 @@ class Daemon:
     def _ai_picture(self, description: str) -> tuple[bytes, str, str]:
         """A picture made by the OpenRouter picture model (the board's [picture: draw: ...])."""
         from abdoh.claude.openrouter import PictureRefused, make_picture
-        from abdoh.pictures import PictureError
+        from abdoh.pictures import PictureError, keep_copy
 
         model = self.cfg.claude.openrouter_image_model
         try:
@@ -2347,10 +2408,47 @@ class Daemon:
             raise PictureError(str(e)) from e
         name = model.split("/")[-1].replace("-", " ")
         log.info("Made a picture with %s for $%.4f", model, cost)
-        return data, mime, f"Made by AI ({name}), ${cost:.3f}"
+        saved = ""
+        try:
+            saved = str(keep_copy(data, mime, description, self._ai_picture_folder()))
+            log.info("Kept the AI picture as %s", Path(saved).name)
+        except OSError as e:
+            log.warning("Couldn't keep the AI picture in Pictures: %s", e)
+        return data, mime, f"Made by AI ({name}), ${cost:.3f}", saved
+
+    def _ai_picture_folder(self) -> Path:
+        """Where every picture made by AI is kept: Pictures\\Abdoh."""
+        from abdoh.claude.code import user_folders
+        from abdoh.pictures import AI_FOLDER
+
+        return user_folders()["Pictures"] / AI_FOLDER
+
+    PICTURE_PLACES = {"desktop": "Desktop", "download": "Downloads", "picture": "Pictures"}
+
+    def _save_picture(self, where: str) -> str:
+        """Claude: ACTION save_picture: copy the latest AI picture to the desktop, Downloads or
+        Pictures. "" when it's there, else why not."""
+        from abdoh.claude.code import user_folders
+        from abdoh.pictures import copy_to, latest
+
+        place = next((n for k, n in self.PICTURE_PLACES.items() if k in where.lower()), None)
+        if place is None:
+            return "I can put it on the desktop, in Downloads or in Pictures."
+        picture = getattr(self, "_last_ai_picture", None)
+        if picture is None or not Path(picture).is_file():
+            picture = latest(self._ai_picture_folder())
+        if picture is None:
+            return "There's no picture made by AI yet."
+        try:
+            copied = copy_to(picture, user_folders()[place])
+        except OSError as e:
+            log.warning("Couldn't copy the AI picture to %s: %s", place, e)
+            return f"I couldn't put it in {place}: {e.strerror or e}."
+        log.info("Copied the AI picture to %s", copied)
+        return ""
 
     def _ai_pictures_now(self) -> str:
-        """For Claude, while a role is on: can it ask for pictures made by AI?"""
+        """For the AI, with every message: can it ask for pictures made by AI?"""
         from abdoh.claude.openrouter import known_credit
 
         key = self.cfg.openrouter_api_key

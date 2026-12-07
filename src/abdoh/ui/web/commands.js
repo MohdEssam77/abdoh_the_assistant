@@ -18,14 +18,17 @@
 
   function describe(action) {
     const spec = ACTIONS[action.type] || {};
+    const value = action.value == null || action.value === "" ? "" : String(action.value);
     if (spec.options) {
-      const option = (spec.options.find(([v]) => v === action.value) || [null, action.value])[1];
-      return action.type === "media" ? `Press ${option.toLowerCase()}` : `${spec.label}: ${option.toLowerCase()}`;
+      const found = spec.options.find(([v]) => v === action.value);
+      const option = String((found ? found[1] : value) || "not chosen yet").toLowerCase();
+      return action.type === "media" ? `Press ${option}` : `${spec.label}: ${option}`;
     }
     const verbs = { say: "Say", open_url: "Open", open_app: "Open", play_youtube: "Play", timer: "Timer:", run: "Run", volume: "Volume to", brightness: "Brightness to", app_volume: "App volume:", type: "Type",
       displays: "Screens:", audio_output: "Sound to", keys: "Press", wait: "Wait", close_app: "Close",
       focus_app: "Switch to", window: "Window:", mode: "Mode:" };
-    return `${verbs[action.type] || action.type} ${action.value}`;
+    const verb = verbs[action.type] || spec.label || action.type;
+    return value ? `${verb} ${value}` : `${verb} (nothing filled in yet)`;
   }
 
   function card(command) {

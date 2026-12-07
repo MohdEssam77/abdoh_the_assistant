@@ -14,18 +14,23 @@ your own Claude account (or your ChatGPT plan, or an API key).
 
 - **Your commands**: "good morning", "focus time": links, apps, timers and more, done at once.
 - **Everyday things**: timers, reminders, volume and music, opening apps, screenshots, screens.
-- **Claude for everything else**: questions, files, the web, your mail and calendar.
+- **Claude for everything else**: questions, files, the web. Or your ChatGPT plan, Gemini, or
+  any model through OpenRouter; **Automatic** moves to the next account when one's limit is hit.
+- **Gmail and Google Calendar**: "anything from Anna this week?", "reply that 8 is fine", "put
+  the dentist in on Tuesday at 3". Sending and changing things wait for your yes.
 - **Your screen**: "what's this error?", or "watch me fill this in and tell me if I get it wrong".
-- **Codoh**: a coding assistant page. Open a folder and let Claude or ChatGPT work on your code,
-  by typing or by voice ("make a chat in my portfolio folder and tell it to add a dark mode").
+- **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
+  OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
+  implement with Sonnet"), or let two of them discuss the plan; by typing or by voice.
 - **Act as**: a German teacher, a math tutor, with a board for code, maths and drawings.
 - **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once.
 - **Memory**: it remembers what you tell it, and the week's conversations.
 - **Talk naturally**: interrupt it, keep talking without the wake word, "stop listening".
 - **On your phone**: talk, type or call it from anywhere, privately through Tailscale; see its
   steps, the screen, the board and Codoh there, and send files both ways. Notifications and
-  timers on the phone, tap and type on the screen, lamps, your commands, the camera, and
-  "Hey Siri, ask Abdoh".
+  timers on the phone, tap and type on the screen, lamps, your commands, the camera,
+  "Hey Siri, ask Abdoh", "where's my phone?", and a double-tap on the back of the iPhone for
+  "Abdoh, look" at what's on its screen.
 
 The app's **Catalog** page lists every feature with what to say. [GUIDE.md](GUIDE.md) explains
 everything in detail: each feature, configuration, troubleshooting and known issues.

@@ -1,43 +1,92 @@
-"""Codoh's chats while the app runs: what the page shows, the engines, approvals.
+"""Codoh's chats while the app runs: what the page shows, the agents, approvals.
 
 Each chat is a list of items the page draws: the user's messages, the model's answers, tool
 cards, approval cards, notes and errors. Every change bumps the chat's revision, and the page
 asks for the items changed since the revision it has (`chat(id, since)`), several times a
 second while a reply runs.
 
-A chat moves to the other plan when the user picks a model of it, or by itself when Claude's
-usage limit runs out and the ChatGPT plan is connected (claude.fallback): the new engine gets
-a summary of the chat so far, made from the items (ABDOH_EPIC_9.md, 3.1.3).
+A chat moves to the other plan when the user picks a model of it, or by itself when its plan
+can't work now (a used-up limit, signed out) and another is connected (claude.fallback), in the
+user's order (claude.order), the way Abdoh's Automatic goes on to the next account: the new
+agent gets a summary of the chat so far, made from the items (ABDOH_EPIC_9.md, 3.1.3). Which
+plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same limit.
 """
 
+import copy
 import logging
 import threading
 import time
 from pathlib import Path
 
-from abdoh.codoh import DEFAULT_MODE, EFFORTS, ENGINES, MODES, cards, git
+from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
+from abdoh.codoh import steps as runs
+from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
+from abdoh.codoh.agents import models as model_list
+from abdoh.codoh.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh.codoh.store import FOLDER, CodohStore, new_id
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
 
-IDLE_SECONDS = 900.0  # a chat's Claude Code process is closed after this long unused
-RETRY_SECONDS = 1800.0  # Claude's limit without a reset time: try Claude again after this
-MODELS_SECONDS = 600.0  # the ChatGPT plan's models are asked again after this
+IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
 NEW_CHAT = "New chat"
-ENGINE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT"}
-SWITCHED = "Claude's limit is used up{until}, so your ChatGPT plan continues this chat."
+MOVED = "{why}, so {who} continues this chat."
+MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
 HANDOFF = """(This chat started with another coding assistant, {before}. It's yours now: here is \
-what happened so far, oldest first. The files on disk are as it left them.)
+what happened so far, oldest first, each part with who did it. The files on disk are as it left \
+them.)
 {lines}
 (End of the summary.)
 
 """
+REJOIN = """(You worked on this chat before; meanwhile {before} went on with it. Here is what \
+happened since, oldest first. The files on disk are as it left them.)
+{lines}
+(End of the summary.)
+
+"""
+UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
+WHICH_MODEL = "Which one: {names}?"
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
-NO_CHATGPT = "Your ChatGPT plan isn't connected. Connect it in Settings → AI."
+# Codex for the ChatGPT plan (agents/codex_setup.py), by its state
+CODEX_WHY = {
+    "missing": "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in "
+    "Codoh.",
+    "checking": "Checking Codex…",
+    "downloading": "Downloading Codex… {percent}%",
+    "signed_out": "Sign Codex in to your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in "
+    "Codoh.",
+    "signing_in": "Finish signing in to ChatGPT in your browser…",
+}
+# Antigravity for the Gemini plan (agents/agy_setup.py), by its state
+GEMINI_WHY = {
+    "missing": "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.",
+    "checking": "Checking Antigravity…",
+    "installing": "Installing Antigravity…",
+    "signed_out": "Sign Antigravity in to your Google account: Settings → AI → Gemini plan.",
+    "signing_in": "Finish signing in to Google in your browser…",
+}
 BUSY = "Codoh is still answering. Stop it first, or wait."
+# One task, several agents (codoh/steps.py)
+STEPS_GONE = "Those steps aren't waiting anymore."
+STEP_NEEDS_MODEL = "Pick a model for step {n} first."
+NOT_READY = "That model isn't ready."
+FOLDER_GONE = "The chat's folder doesn't exist anymore."
+ONE_STEP = "Steps need two at least: send it as a message instead."
+EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
+LIMIT_STAYS = "Its limit is used up, and no other account is ready."
+# OpenRouter's models (agents/opencode.py): paid from the user's credit
+NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
+LOW_CREDIT = "Your OpenRouter credit is low: ${left:.2f} left."
+LOW_CREDIT_USD = 0.5
+COST = "That cost about ${cost:.2f} of your OpenRouter credit (${left:.2f} left)."
+OPENCODE_WHY = {
+    "missing": "OpenCode runs this model. Downloading it…",
+    "downloading": "Downloading OpenCode… {percent}%",
+}
+RUNNER_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 # Tools that ask the user something rather than for permission: never answered by the mode.
 QUESTION = "AskUserQuestion"
 DECISIONS = (QUESTION, "ExitPlanMode")
@@ -54,6 +103,7 @@ write ACTION codoh_state. What the user tells you for Codoh ("tell it to also ru
 """
 BRIEF_STEPS = 8
 BRIEF_TEXT = 600
+BRIEF_STEP_TEXT = 300  # what each step of a run said
 BRIEF_DIFF = 1200
 # What the header says while a tool runs.
 DOING = {
@@ -75,13 +125,36 @@ VERBS = {"read": "read", "search": "searched", "list": "listed", "edit": "edited
 
 
 def clock(epoch: float) -> str:
-    from abdoh.claude.fallback import clock as fmt
+    from abdoh.claude.chain import clock as fmt
 
     return fmt(epoch)
 
 
-def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
-    """The chat so far in lines, for the engine that takes it over (the latest kept)."""
+def _until_text(limit: dict | None) -> str:
+    """ "until 8 PM" when the plan said when its limit resets, "for now" when not, "" (no limit)."""
+    if not limit:
+        return ""
+    return f"until {clock(limit['resets_at'])}" if limit["resets_at"] else "for now"
+
+
+def who(by: dict | None, plan: bool = True) -> str:
+    """'Claude Code (opus, your Claude plan)' for an item's `by`; 'Claude Code (opus)' without
+    the plan."""
+    by = by or {}
+    agent = NAMES.get(by.get("agent", ""), "") or by.get("agent") or "Assistant"
+    account = ACCOUNTS.get(by.get("account", ""), by.get("account", ""))
+    parts = [by.get("model") or ""]
+    if plan and account:
+        parts.append(f"your {account} plan")
+    inside = ", ".join(p for p in parts if p)
+    return f"{agent} ({inside})" if inside else agent
+
+
+def summary(
+    items: list[dict], before: str, chars: int = SUMMARY_CHARS, rejoin: bool = False
+) -> str:
+    """The chat in lines, for the agent that takes it over (the latest kept), each part with
+    who did it. `rejoin`: for an agent that worked on it before (only what came since)."""
     lines = []
     for item in items:
         kind = item.get("kind")
@@ -89,7 +162,8 @@ def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
             lines.append(f"User: {item.get('text', '')}")
         elif kind == "assistant" and item.get("text"):
             text = item["text"].strip()
-            lines.append(f"Assistant: {text[:1500]}{'…' if len(text) > 1500 else ''}")
+            said = f"{text[:1500]}{'…' if len(text) > 1500 else ''}"
+            lines.append(f"{who(item.get('by'), plan=False)}: {said}")
         elif kind == "tool":
             verb = VERBS.get(item.get("kind_of", ""), "used")
             state = "" if item.get("ok", True) else " (it failed)"
@@ -100,36 +174,72 @@ def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
         if total > chars:
             break
         text.append(line)
-    return HANDOFF.format(before=ENGINE_NAMES.get(engine, engine), lines="\n".join(reversed(text)))
+    return (REJOIN if rejoin else HANDOFF).format(before=before, lines="\n".join(reversed(text)))
 
 
 class Chat:
-    """One chat while the app runs: its saved data, its engine, and what the page has."""
+    """One chat while the app runs: its saved data, its agent's process, and what the page
+    has."""
 
     def __init__(self, data: dict):
         self.data = data
+        data.setdefault("sessions", {})
         self.items: list[dict] = data.setdefault("items", [])
         self.by_id = {item["id"]: item for item in self.items}
         self.rev = max((item.get("rev", 0) for item in self.items), default=0)
-        self.engine = None
+        self.proc = None  # the agent at work (agents/claude.py, ...), started when needed
+        self.credit_before: float | None = None  # OpenRouter's credit when the step began
         self.running = False
         self.status = ""
         self.started = 0.0
         self.writing: str | None = None  # the answer being written (its item's id)
-        self.tools: dict[str, str] = {}  # the engine's tool id -> the card's item id
+        self.tools: dict[str, str] = {}  # the agent's tool id -> the card's item id
         self.lock = threading.RLock()
         self.voice = False  # the latest message came from Abdoh: it says what happens next
         self.phone = False  # ... from the phone: its notices go there (ABDOH_EPIC_11.md)
-        # Messages sent while a reply runs, sent when it ends: (text, by voice, by phone).
+        # Messages sent while a reply runs, sent when it ends: (text, by voice, by phone, the
+        # model it @mentions or None, what goes to the model).
         # Shown beside the conversation, and part of it once sent.
         self.queue: list[tuple[str, bool, bool]] = []
+        self.section = ""  # the step running now (its header item): its items go under it
+        run = self.run
+        if run is not None and run.get("state") == "running":  # cut by a restart
+            run["state"] = "stopped"
+            for step in run.get("steps") or []:
+                if step.get("state") == "running":
+                    step["state"] = "stopped"
+                    header = self.by_id.get(step.get("item", ""))
+                    if header is not None:
+                        header["state"] = "stopped"
+
+    @property
+    def run(self) -> dict | None:
+        """The chat's latest steps (codoh/steps.py), kept in their plan card's item."""
+        item = self.by_id.get(self.data.get("run", ""))
+        return item.get("run") if item is not None else None
 
     def bump(self, item: dict | None = None) -> None:
         self.rev += 1
         if item is not None:
             item["rev"] = self.rev
 
+    @property
+    def by(self) -> dict:
+        """Who works on the chat now: {agent, account, model}."""
+        d = self.data
+        return {"agent": d.get("agent", ""), "account": d.get("account", ""),
+                "model": d.get("model", "")}  # fmt: skip
+
+    @property
+    def key(self) -> str:
+        """Its agent's session in `sessions`: "claude:claude"."""
+        return f"{self.data.get('agent', '')}:{self.data.get('account', '')}"
+
     def add(self, kind: str, **fields) -> dict:
+        if kind not in ("user", "note") and "by" not in fields:
+            fields["by"] = self.by  # every answer and card says who made it
+        if self.section and kind not in ("steps", "step"):
+            fields.setdefault("section", self.section)  # under the step running now
         item = {"id": new_id(), "kind": kind, "at": time.time(), **fields}
         self.items.append(item)
         self.by_id[item["id"]] = item
@@ -137,8 +247,17 @@ class Chat:
         return item
 
     def summary(self) -> dict:
-        return {k: self.data.get(k) for k in ("id", "title", "folder", "engine", "model", "mode",
-                                               "effort", "created", "updated")}  # fmt: skip
+        return {k: self.data.get(k) for k in ("id", "title", "folder", "agent", "account",
+                                               "model", "mode", "effort", "created",
+                                               "updated")}  # fmt: skip
+
+
+def _copied(item: dict) -> dict:
+    """An item for the page: steps' plans copied whole (they change while it's sent)."""
+    out = dict(item)
+    if "run" in out:
+        out["run"] = copy.deepcopy(out["run"])
+    return out
 
 
 _ACTIVE = None  # the app's Codoh (the latest made)
@@ -175,25 +294,39 @@ class Codoh:
         cfg: Config,
         find_code=None,
         make_claude=None,
-        make_chatgpt=None,
-        chatgpt_ready=None,
-        chatgpt_models=None,
+        make_codex=None,
+        codex=None,
+        make_agy=None,
+        agy=None,
+        make_opencode=None,
+        opencode=None,
+        openrouter_models=None,
         probe=None,
         git_module=git,
         clock_fn=time.time,
     ):
+        from abdoh.claude import openrouter
         from abdoh.claude.code import find_claude_code
-        from abdoh.codoh.chatgpt import ChatGPTChat
-        from abdoh.codoh.claude import ClaudeChat
-        from abdoh.codoh.claude import probe as probe_claude
+        from abdoh.codoh.agents import agy_setup, codex_setup
+        from abdoh.codoh.agents import opencode as opencode_module
+        from abdoh.codoh.agents.antigravity import AntigravityChat
+        from abdoh.codoh.agents.claude import ClaudeChat
+        from abdoh.codoh.agents.claude import probe as probe_claude
+        from abdoh.codoh.agents.codex import CodexChat
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
         self._find_code = find_code or find_claude_code
         self._make_claude = make_claude or ClaudeChat
-        self._make_chatgpt = make_chatgpt or ChatGPTChat
-        self._chatgpt_ready = chatgpt_ready or self._plan_allowed
-        self._chatgpt_models = chatgpt_models or self._ask_chatgpt_models
+        self._make_codex = make_codex or CodexChat
+        self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
+        self._make_agy = make_agy or AntigravityChat
+        self.agy = agy or agy_setup.shared(cfg.app_dir)  # Antigravity for the Gemini plan
+        self._make_opencode = make_opencode or opencode_module.OpenCodeChat
+        self.opencode = opencode or opencode_module.shared(cfg.app_dir)  # OpenRouter's others
+        self._list_openrouter = openrouter_models or openrouter.models
+        self.openrouter_models: list[dict] = []
+        self._listing = False
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
@@ -202,10 +335,6 @@ class Codoh:
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
-        self._chatgpt_list: list[dict] = []
-        self._chatgpt_at = 0.0
-        self._chatgpt_error = ""
-        self.limited_until = 0.0  # Claude's limit is used up until then (0: it isn't)
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
@@ -215,74 +344,156 @@ class Codoh:
         self.on_phone_notice = None
         # Abdoh's window is open (not minimized or hidden): set by the daemon.
         self.window_open = lambda: False
+        # The owner isn't at the computer (abdoh/away.py): what Codoh needs goes to the phones
+        # too, for every chat. Set by the daemon.
+        self.away = lambda: False
         global _ACTIVE
         _ACTIVE = self
 
     # ----- what's there -----
 
-    def _plan_allowed(self) -> bool:
-        from abdoh.claude.chatgpt import Account
-
-        return Account.of(self.cfg).plan_usage
-
-    def _ask_chatgpt_models(self) -> dict:
-        from abdoh.claude import chatgpt
-
-        return chatgpt.models(self.cfg)
-
     def claude_exe(self):
         return self._find_code(self.cfg.claude.code_path)
 
-    def engines(self) -> dict:
+    def accounts(self) -> dict:
+        """Whose plans Codoh can use now: {account: {ready, why, plan, setup?}}. `setup`: the
+        state of Codex (the ChatGPT plan) or Antigravity (the Gemini plan), so the page can offer
+        to set it up."""
         exe = self.claude_exe()
-        chatgpt = self._chatgpt_ready()
+        codex = self.codex.status()
+        state = codex["state"]
+        why = CODEX_WHY.get(state, codex.get("error") or "")
+        agy = self.agy.status()
+        agy_why = GEMINI_WHY.get(agy["state"], agy.get("error") or "")
         return {
             "claude": {
                 "ready": bool(exe),
                 "plan": self.claude_plan,
                 "why": "" if exe else NO_CLAUDE,
             },
-            "chatgpt": {"ready": chatgpt, "why": "" if chatgpt else NO_CHATGPT},
+            "chatgpt": {
+                "ready": state == "ready",
+                "plan": str(codex.get("plan") or "").capitalize(),
+                "why": why.format(percent=round(100 * codex.get("progress", 0))),
+                "setup": state,
+            },
+            "gemini": {
+                "ready": agy["state"] == "ready",
+                "plan": "",
+                "why": agy_why,
+                "setup": agy["state"],
+            },
+            "openrouter": {
+                "ready": bool(self.cfg.openrouter_api_key),
+                "plan": "your key" if self.cfg.openrouter_api_key else "",
+                "why": "" if self.cfg.openrouter_api_key else NO_OPENROUTER_KEY,
+                "setup": self.opencode.status()["state"],
+            },
         }
 
-    def default_engine(self) -> str:
-        ready = self.engines()
-        if ready["claude"]["ready"] and not (self.claude_limited() and ready["chatgpt"]["ready"]):
+    def default_account(self) -> str:
+        """A new chat's account: the first ready one in the user's order that can work now."""
+        ready = self.accounts()
+        usable = [a for a in self._account_order() if ready[a]["ready"]]
+        if not usable:
             return "claude"
-        return "chatgpt" if ready["chatgpt"]["ready"] else "claude"
+        if self.cfg.claude.fallback:
+            free = [a for a in usable if not self._resting(a)]
+            if free:
+                return free[0]
+        return usable[0]
+
+    def _account_order(self) -> list[str]:
+        """Codoh's accounts in the user's AI order (claude.order)."""
+        from abdoh.config import ai_order
+
+        ours = {health: account for account, health in HEALTH.items()}
+        return [ours[a] for a in ai_order(self.cfg.claude.order) if a in ours]
+
+    def _resting(self, account: str) -> dict | None:
+        """The account's problem while it can't work (its limit, signed out), or None."""
+        from abdoh.claude import health
+
+        problem = health.resting(HEALTH.get(account, account), self._now)
+        return problem if problem and problem["kind"] in MOVES_ON else None
+
+    def _next_account(self, account: str) -> str | None:
+        """Where a chat on `account` goes on: the next ready account in the user's order that
+        can work now (None: there's none, or the takeover is off)."""
+        if not self.cfg.claude.fallback:
+            return None
+        ready = self.accounts()
+        for other in self._account_order():
+            if other != account and ready[other]["ready"] and not self._resting(other):
+                return other
+        return None
 
     def claude_limited(self) -> bool:
-        if self.limited_until and self._now() >= self.limited_until:
-            self.limited_until = 0.0
-        return bool(self.limited_until)
+        return bool(self._claude_limit())
+
+    def _claude_limit(self) -> dict | None:
+        problem = self._resting("claude")
+        return problem if problem and problem["kind"] == "limit" else None
 
     def models(self, refresh: bool = False) -> dict:
-        """Both plans' models: Claude's from Claude Code (asked once in the background), the
-        ChatGPT plan's from OpenAI (kept for a while)."""
-        from abdoh.codoh.claude import MODELS
+        """Every account's models: Claude's from Claude Code (asked once in the background),
+        the ChatGPT plan's from Codex (asked now and then in the background)."""
+        from abdoh.codoh.agents.claude import MODELS
 
         self._probe_claude()
-        chatgpt: list[dict] = []
-        error = ""
-        if self._chatgpt_ready():
-            if refresh or self._now() - self._chatgpt_at > MODELS_SECONDS or not self._chatgpt_list:
-                found = self._chatgpt_models()
-                if found.get("ok"):
-                    self._chatgpt_list = [
-                        {"id": m["id"], "name": m.get("name") or m["id"], "line": ""}
-                        for m in found.get("models") or []
-                    ]
-                    self._chatgpt_error = ""
-                else:
-                    self._chatgpt_error = found.get("error") or "Couldn't get the models."
-                self._chatgpt_at = self._now()
-            chatgpt, error = self._chatgpt_list, self._chatgpt_error
-        return {
-            "claude": self.claude_models or MODELS,
-            "claude_plan": self.claude_plan,
-            "chatgpt": chatgpt,
-            "chatgpt_error": error,
-        }
+        if refresh:
+            self.codex.refresh()
+            self.agy.refresh()
+        ready = self.accounts()
+        chatgpt, gemini, paid = ready["chatgpt"], ready["gemini"], ready["openrouter"]
+        if paid["ready"]:
+            self._list_openrouter_models()
+        groups = [
+            {"account": "claude", "agent": "claude", "name": "Claude",
+             "plan": self.claude_plan, "ready": ready["claude"]["ready"],
+             "why": ready["claude"]["why"], "error": "", "models": self.claude_models or MODELS},
+            {"account": "chatgpt", "agent": "codex", "name": "ChatGPT", "plan": chatgpt["plan"],
+             "ready": chatgpt["ready"], "why": chatgpt["why"], "error": "",
+             "models": self.codex.models() if chatgpt["ready"] else [],
+             "setup": chatgpt["setup"]},
+            {"account": "gemini", "agent": "antigravity", "name": "Gemini", "plan": "",
+             "ready": gemini["ready"], "why": gemini["why"], "error": "",
+             "models": self.agy.models() if gemini["ready"] else [], "setup": gemini["setup"]},
+            {"account": "openrouter", "agent": "opencode", "name": "OpenRouter", "plan": "",
+             "ready": paid["ready"], "why": paid["why"], "error": "", "search": True,
+             "models": self.openrouter_models if paid["ready"] else []},
+        ]  # fmt: skip
+        order = self._account_order()
+        groups.sort(key=lambda g: order.index(g["account"]) if g["account"] in order else 99)
+        return {"accounts": groups}
+
+    def _list_openrouter_models(self) -> None:
+        """OpenRouter's models that can use tools (its list says), asked in the background:
+        each runs in the agent of its maker."""
+        from abdoh.codoh.agents.opencode import runner_for
+
+        with self._lock:
+            if self.openrouter_models or self._listing:
+                return
+            self._listing = True
+
+        def run() -> None:
+            try:
+                found = [{"id": m["id"], "name": m["name"], "line": m.get("price") or "",
+                          "agent": runner_for(m["id"])}
+                         for m in self._list_openrouter() if m.get("tools")]  # fmt: skip
+                self.openrouter_models = found
+            except Exception as e:
+                log.info("Codoh: couldn't list OpenRouter's models: %s", e)
+            finally:
+                self._listing = False
+
+        threading.Thread(target=run, name="abdoh-codoh-openrouter", daemon=True).start()
+
+    def find_model(self, name: str) -> list[dict]:
+        """The models (of the accounts that are ready) `name` means, loosely: "opus 5.5"."""
+        groups = [g for g in self.models()["accounts"] if g["ready"]]
+        return model_list.find(name, groups)
 
     def _probe_claude(self) -> None:
         if self.claude_models or self._probing:
@@ -321,14 +532,15 @@ class Codoh:
                     for c in chats:
                         if c["id"] == chat.data["id"]:
                             c["running"] = True
-        limited = self.claude_limited()
+        limited = self._claude_limit()  # the page says until when, if Claude said
         return {
             "folders": folders,
             "chats": chats,
-            "engines": self.engines(),
-            "default_engine": self.default_engine(),
-            "limited_until": self.limited_until if limited else 0,
-            "limited_text": f"until {clock(self.limited_until)}" if limited else "",
+            "accounts": self.accounts(),
+            "default_account": self.default_account(),
+            "limited_until": limited["until"] if limited else 0,
+            "limited_text": _until_text(limited),
+            "steps_at_once": bool(self.cfg.codoh_steps_at_once),
         }
 
     # ----- folders -----
@@ -362,23 +574,23 @@ class Codoh:
 
     # ----- chats -----
 
-    def new_chat(self, folder: str, engine: str = "", model: str = "", mode: str = "") -> dict:
+    def new_chat(self, folder: str, account: str = "", model: str = "", mode: str = "") -> dict:
         if not Path(folder).is_dir():
             return {"ok": False, "error": "That folder doesn't exist anymore."}
-        engine = engine if engine in ENGINES else self.default_engine()
+        account = account if account in ACCOUNTS else self.default_account()
         now = self._now()
         data = {
             "id": new_id(),
             "title": NEW_CHAT,
             "folder": str(folder),
-            "engine": engine,
+            "agent": agent_for(account, model),
+            "account": account,
             "model": model,
             "mode": mode if mode in MODES else DEFAULT_MODE,
             "effort": "",
             "created": now,
             "updated": now,
-            "claude_session": "",
-            "openai_items": [],
+            "sessions": {},
             "items": [],
         }
         self.store.save(data)
@@ -411,7 +623,7 @@ class Codoh:
                 "ok": True,
                 "chat": chat.summary(),
                 "rev": chat.rev,
-                "items": [dict(i) for i in items],
+                "items": [_copied(i) for i in items],
                 "running": chat.running,
                 "status": chat.status,
                 "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
@@ -431,8 +643,8 @@ class Codoh:
     def delete(self, chat_id: str) -> dict:
         with self._lock:
             chat = self._chats.pop(chat_id, None)
-        if chat is not None and chat.engine is not None:
-            chat.engine.close()
+        if chat is not None and chat.proc is not None:
+            chat.proc.close()
         self.store.delete(chat_id)
         return {"ok": True}
 
@@ -445,43 +657,119 @@ class Codoh:
 
     # ----- sending -----
 
-    def _engine(self, chat: Chat):
-        """The chat's engine, started for its plan (RuntimeError when that plan isn't
-        there)."""
+    def _agent(self, chat: Chat):
+        """The chat's agent, started for its account (RuntimeError when that isn't there),
+        with its own session in the chat."""
         data = chat.data
-        kind = data["engine"]
-        if chat.engine is not None and chat.engine.engine == kind:
-            return chat.engine
-        if chat.engine is not None:
-            chat.engine.close()
+        kind = data["agent"]
+        if chat.proc is not None and getattr(chat.proc, "agent", "") == kind:
+            return chat.proc
+        if chat.proc is not None:
+            chat.proc.close()
         on_event = lambda event: self._on_event(chat, event)  # noqa: E731
         folder = Path(data["folder"])
-        if kind == "claude":
+        if data["account"] == "openrouter":
+            chat.proc = self._openrouter_agent(chat, kind, folder, on_event)
+        elif kind == "claude":
             exe = self.claude_exe()
             if not exe:
                 raise RuntimeError(NO_CLAUDE)
-            chat.engine = self._make_claude(
+            chat.proc = self._make_claude(
                 exe,
                 folder,
                 on_event,
                 model=data.get("model", ""),
                 mode=data.get("mode", DEFAULT_MODE),
                 effort=data.get("effort", ""),
-                session_id=data.get("claude_session", ""),
+                session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
         else:
-            if not self._chatgpt_ready():
-                raise RuntimeError(NO_CHATGPT)
-            chat.engine = self._make_chatgpt(
-                self.cfg,
+            account = AGENTS.get(kind, {}).get("account", "chatgpt")
+            setup, why, make = {
+                "gemini": (self.agy, GEMINI_WHY, self._make_agy),
+            }.get(account, (self.codex, CODEX_WHY, self._make_codex))
+            ready = self.accounts()[account]
+            exe = setup.exe()
+            if not ready["ready"] or exe is None:
+                raise RuntimeError(ready["why"] or why["missing"])
+            chat.proc = make(
+                exe,
                 folder,
                 on_event,
                 model=data.get("model", ""),
                 mode=data.get("mode", DEFAULT_MODE),
                 effort=data.get("effort", ""),
-                items=data.get("openai_items") or [],
+                session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
-        return chat.engine
+        return chat.proc
+
+    def _openrouter_agent(self, chat: Chat, kind: str, folder: Path, on_event):
+        """An OpenRouter model's agent, with the key in its own environment only."""
+        from abdoh.codoh.agents import opencode
+
+        data, key = chat.data, self.cfg.openrouter_api_key
+        if not key:
+            raise RuntimeError(opencode.NO_KEY)
+        session = data["sessions"].get(chat.key, {}).get("session", "")
+        settings = {"model": data.get("model", ""), "mode": data.get("mode", DEFAULT_MODE),
+                    "effort": data.get("effort", ""), "session_id": session}  # fmt: skip
+        if kind == "claude" and self.claude_exe():
+            return self._make_claude(self.claude_exe(), folder, on_event,
+                                     extra_env=opencode.claude_env(key), **settings)  # fmt: skip
+        if kind == "codex" and self.codex.exe() is not None:
+            return self._make_codex(self.codex.exe(), folder, on_event,
+                                    extra_env=opencode.codex_env(self.cfg.app_dir, key),
+                                    **settings)  # fmt: skip
+        if kind != "opencode":  # its agent isn't there: OpenCode runs it
+            data["agent"] = "opencode"
+            settings["session_id"] = data["sessions"].get(chat.key, {}).get("session", "")
+        exe = self.opencode.exe()
+        if exe is None:
+            status = self.opencode.setup()
+            why = OPENCODE_WHY.get(status["state"], status.get("error") or OPENCODE_WHY["missing"])
+            raise RuntimeError(why.format(percent=round(100 * status.get("progress", 0))))
+        return self._make_opencode(exe, folder, on_event, key=key, app_dir=self.cfg.app_dir,
+                                   **settings)  # fmt: skip
+
+    def _credit_first(self, chat: Chat) -> str:
+        """OpenRouter costs money: "" when the credit is fine (or not known), else why not.
+        The credit last read is used (no waiting); a fresh one is read in the background."""
+        from abdoh.claude import openrouter
+
+        key = self.cfg.openrouter_api_key
+        if chat.data["account"] != "openrouter" or not key:
+            return ""
+        left = openrouter.known_credit(key)
+        chat.credit_before = left
+        if left is None:
+            threading.Thread(target=lambda: openrouter.credit_left(key), daemon=True).start()
+            return ""
+        if left <= 0:
+            return NO_CREDIT
+        if left < LOW_CREDIT_USD:
+            chat.add("note", text=LOW_CREDIT.format(left=left))
+        return ""
+
+    def _cost_after(self, chat: Chat) -> None:
+        """What the step cost, from the credit before and after (when OpenRouter tells it)."""
+        from abdoh.claude import openrouter
+
+        before, key = getattr(chat, "credit_before", None), self.cfg.openrouter_api_key
+        if chat.data["account"] != "openrouter" or not key:
+            return
+
+        def run() -> None:
+            try:
+                left = openrouter.credit_left(key, fresh=True)
+            except Exception:
+                return
+            if before is None or left is None or before - left < 0.005:
+                return
+            with chat.lock:
+                chat.add("note", text=COST.format(cost=before - left, left=left))
+                self._save(chat)
+
+        threading.Thread(target=run, name="abdoh-codoh-cost", daemon=True).start()
 
     def send(self, chat_id: str, text: str, by_voice: bool = False, by_phone: bool = False) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
@@ -492,52 +780,159 @@ class Codoh:
         if chat is None or not text:
             return {"ok": False, "error": "Nothing to send."}
         with chat.lock:
+            if not chat.running:
+                self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
+                planned = self._plan(chat, text, by_voice, by_phone)
+                if planned is not None:
+                    return planned
+            match, rest, refused = self._mention(chat, text)
+            if refused is not None:
+                return refused
             if chat.running:  # it goes next, when this reply ends (and then it's its own)
-                chat.queue.append((text, by_voice, by_phone))
+                if match is not None and not rest:
+                    return {"ok": False, "error": BUSY}
+                chat.queue.append((text, by_voice, by_phone, match, rest))
                 chat.bump()
                 log.info("Codoh: a message queued in %s", Path(chat.data["folder"]).name)
                 return {"ok": True, "queued": True}
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
-                return {"ok": False, "error": "The chat's folder doesn't exist anymore."}
-            if chat.data["engine"] == "claude" and self.claude_limited() and self._fallback():
-                self._move(chat, "chatgpt", "", note=self._switched_text())
-            chat.add("user", text=text)
+                return {"ok": False, "error": FOLDER_GONE}
+            said = text
+            if match is not None:  # "@sonnet add the tests": that model does it
+                self._use(chat, match)
+                if not rest:  # only "@opus": the chat goes on with it
+                    self._save(chat)
+                    return {"ok": True, "chat": chat.summary()}
+            text = rest
+            account = chat.data["account"]
+            target = self._next_account(account) if self._resting(account) else None
+            if target is not None:
+                self._move(chat, target, "", note=self._moved_text(account, target))
+            chat.add("user", text=said)
             if chat.data.get("title") in (None, "", NEW_CHAT):
                 chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
             self._save(chat)
             log.info(
                 "Codoh: a request in %s with %s",
                 Path(chat.data["folder"]).name,
-                chat.data.get("model") or chat.data["engine"],
+                chat.data.get("model") or chat.data["agent"],
             )
             return self._run(chat, text)
 
-    def _run(self, chat: Chat, text: str) -> dict:
-        """Hand the message to the engine (with the summary first after a move)."""
-        handoff = chat.data.pop("handoff", "")
+    def _mention(self, chat: Chat, text: str) -> tuple[dict | None, str, dict | None]:
+        """ "@sonnet add the tests": (that model, "add the tests", None). Without a mention:
+        (None, the text, None). A name that isn't one model: (None, "", the answer saying so,
+        with the `choices` when it's one of a few)."""
+        if not text.lstrip().startswith("@"):
+            return None, text, None
+        groups = self._ready_groups()  # the chat's own account first, then the user's order
+        groups.sort(key=lambda g: g["account"] != chat.data["account"])
+        found, rest, name = model_list.mention(text, groups)
+        if found is None:
+            return None, text, None
+        if not found:
+            return None, "", {"ok": False, "error": UNKNOWN_MODEL.format(name=name), "typed": name}
+        if len(found) > 1:
+            names = " or ".join(f"{m['name']} ({ACCOUNTS[m['account']]})" for m in found)
+            refused = {"ok": False, "error": WHICH_MODEL.format(names=names), "choices": found,
+                       "typed": name}  # fmt: skip
+            return None, "", refused
+        return found[0], rest, None
+
+    def _joins(self, chat: Chat) -> None:
+        """An agent without its own session in a chat that has a past (an older chat whose
+        agent Codoh no longer has, a session that was lost): it gets the summary too."""
+        data = chat.data
+        if "handoff" in data or data["sessions"].get(chat.key, {}).get("session"):
+            return
+        agent = chat.proc
+        if agent is not None and getattr(agent, "agent", "") == data["agent"] and agent.alive():
+            return  # it's been in this chat all along (its session id isn't known yet)
+        users = [n for n, i in enumerate(chat.items) if i.get("kind") == "user"]
+        before = chat.items[: users[-1]] if users else []
+        if not any(i.get("kind") == "assistant" for i in before):
+            return  # nothing was answered yet (the first message, one that failed)
+        made = next((i.get("by") for i in reversed(before)
+                     if i.get("kind") == "assistant" and i.get("by")), None)  # fmt: skip
+        data["handoff"] = summary(before, who(made) if made else "an earlier one")
+
+    def _run(self, chat: Chat, text: str, join: bool = True) -> dict:
+        """Hand the message to the agent (with the summary first after a move; not for a
+        step: its handoff has what it needs)."""
+        if join:
+            self._joins(chat)
+        handoff = chat.data.pop("handoff", "") if join else ""
         try:
-            engine = self._engine(chat)
+            refused = self._credit_first(chat)
+            if refused:
+                raise RuntimeError(refused)
+            agent = self._agent(chat)
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
-            engine.send(handoff + text if handoff else text)
+            agent.send(handoff + text if handoff else text)
         except RuntimeError as e:
             chat.running = False
             chat.status = ""
             if handoff:
                 chat.data["handoff"] = handoff
+            if chat.section and chat.run is not None:
+                self._step_failed(chat, chat.run, str(e))
+                return {"ok": False, "error": str(e)}
             chat.add("error", text=str(e))
             self._save(chat)
             return {"ok": False, "error": str(e)}
         return {"ok": True, "rev": chat.rev}
 
+    def to_agent(
+        self, chat_id: str, name: str, text: str, by_voice: bool = False, by_phone: bool = False
+    ) -> dict:
+        """A message for one agent of the chat ("tell Astra to also check the tests"): the step
+        it's doing now gets it (a discussion: in its next turn, for it), a step of its still to
+        come gets it with its task, and without steps, the chat's own agent."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        text = " ".join(str(text or "").split())
+        if not text:
+            return {"ok": False, "error": "Say what to tell it."}
+        with chat.lock:
+            run = chat.run
+            live = run is not None and run["state"] in ("planned", "running", "failed", "stopped")
+            found = runs.find(run, name) if live else None
+            if found is not None:
+                n, member = found
+                step = run["steps"][n]
+                if not (step["state"] == "running" and chat.running):
+                    step["task"] = runs.added_to(step["task"], text)
+                    self._bump_card(chat)
+                    self._save(chat)
+                    log.info("Codoh: a message for step %d's %s", n + 1, member["name"])
+                    return {"ok": True, "rev": chat.rev, "step": n + 1}
+                if step.get("with"):
+                    text = f"(For {member['name']}) {text}"
+            elif live or not runs.names_match(name, self._own_names(chat)):
+                return {"ok": False, "error": f"{name.strip() or 'That agent'} isn't working in "
+                                              "this chat."}  # fmt: skip
+        return self.send(chat_id, text, by_voice=by_voice, by_phone=by_phone)
+
+    def _own_names(self, chat: Chat) -> list[str]:
+        data = chat.data
+        return [
+            data.get("agent", ""),
+            data.get("account", ""),
+            data.get("model", "") or "",
+            NAMES.get(data.get("agent", ""), ""),
+            ACCOUNTS.get(data.get("account", ""), ""),
+        ]
+
     def stop(self, chat_id: str) -> dict:
         chat = self._chat(chat_id)
-        if chat is not None and chat.running and chat.engine is not None:
+        if chat is not None and chat.running and chat.proc is not None:
             chat.status = "Stopping"
             chat.bump()
-            chat.engine.interrupt()
+            chat.proc.interrupt()
         return {"ok": True}
 
     def answer(self, chat_id: str, item_id: str, decision: str, answers=None) -> dict:
@@ -563,9 +958,9 @@ class Codoh:
                 item["state"] = "always"
             chat.status = "Working" if allow else "Thinking"
             chat.bump(item)
-            engine = chat.engine
-        if engine is not None:
-            engine.answer(
+            agent = chat.proc
+        if agent is not None:
+            agent.answer(
                 item["request_id"],
                 allow,
                 data=data,
@@ -584,6 +979,430 @@ class Codoh:
             return True
         return mode == "auto_edit" and cards.kind_of(tool) in ("edit", "write")
 
+    # ----- one task, several agents (codoh/steps.py) -----
+
+    def _plan(self, chat: Chat, text: str, by_voice: bool, by_phone: bool) -> dict | None:
+        """A message for several models becomes steps: their plan card, or (by voice, from the
+        phone, or with codoh_steps_at_once) the first step right away. None: it isn't one."""
+        groups = self._ready_groups()  # the chat's own account first, then the user's order
+        groups.sort(key=lambda g: g["account"] != chat.data["account"])
+        found = runs.parse(text, groups)
+        if not found:
+            return None
+        if not Path(chat.data["folder"]).is_dir():
+            return {"ok": False, "error": FOLDER_GONE}
+        chat.voice, chat.phone = by_voice, by_phone
+        chat.add("user", text=text)
+        if chat.data.get("title") in (None, "", NEW_CHAT):
+            chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
+        run = {"goal": text, "state": "planned", "current": 0,
+               "mode": chat.data.get("mode", DEFAULT_MODE), "started": 0.0,
+               "steps": [{**step, "state": "waiting", "answer": "", "error": "", "item": "",
+                          "seconds": 0.0, "started": 0.0} for step in found]}  # fmt: skip
+        card = chat.add("steps", run=run)
+        chat.data["run"] = card["id"]
+        self._save(chat)
+        log.info("Codoh: %d steps planned in %s", len(found), Path(chat.data["folder"]).name)
+        at_once = self.cfg.codoh_steps_at_once or by_voice or by_phone
+        if at_once and all(step["model"] for step in run["steps"]):
+            return self._start_run(chat, run)
+        return {"ok": True, "rev": chat.rev, "steps": True}
+
+    def _set_aside(self, chat: Chat) -> None:
+        """A new message while steps wait for the user (to be run, or after a step failed):
+        they're let go, and the message is the user's next request."""
+        run = chat.run
+        if run is None or run["state"] not in ("planned", "failed"):
+            return
+        run["state"] = "cancelled" if run["state"] == "planned" else "stopped"
+        self._restore_mode(chat, run)
+        self._bump_card(chat)
+
+    def steps_edit(self, chat_id: str, n: int, changes: dict) -> dict:
+        """A step of the plan card changed before it runs (or after it failed): its model
+        ("claude:opus"), task, kind, or `remove`."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        changes = changes or {}
+        with chat.lock:
+            run = chat.run
+            if run is None or run["state"] not in ("planned", "failed", "stopped"):
+                return {"ok": False, "error": STEPS_GONE}
+            steps = run["steps"]
+            if not 0 <= n < len(steps) or steps[n]["state"] in ("done", "running"):
+                return {"ok": False, "error": STEPS_GONE}
+            step = steps[n]
+            if "model" in changes:
+                found = self._model_entry(str(changes["model"] or ""))
+                if found is None:
+                    return {"ok": False, "error": NOT_READY}
+                member = changes.get("member")
+                if step.get("with") and isinstance(member, int) and 0 <= member < len(step["with"]):
+                    step["with"][member] = found  # one of a discussion's models
+                    step["model"] = step["with"][0]
+                else:
+                    step["model"], step["choices"] = found, []
+            if "task" in changes:
+                task = " ".join(str(changes["task"] or "").split())[: runs.TASK_CHARS]
+                if not task:
+                    return {"ok": False, "error": "Say what this step should do."}
+                step["task"] = task
+            if changes.get("kind") in runs.KINDS:
+                step["kind"] = changes["kind"]
+            if changes.get("remove"):
+                if run["state"] != "planned" or len(steps) <= 2:
+                    return {"ok": False, "error": ONE_STEP}
+                steps.pop(n)
+            self._bump_card(chat)
+            self._save(chat)
+            return {"ok": True, "rev": chat.rev}
+
+    def steps_action(self, chat_id: str, action: str) -> dict:
+        """The plan card's and a step's buttons: run, cancel, retry (also continue a stopped
+        run), skip, stop."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            run = chat.run
+            if run is None:
+                return {"ok": False, "error": STEPS_GONE}
+            state = run["state"]
+            if action in ("stop", "skip") and chat.running and chat.section:
+                if action == "skip":
+                    run["skip"] = True  # the step stops, and the next one begins
+                return self.stop(chat_id)
+            if chat.running:
+                return {"ok": False, "error": BUSY}
+            if action == "run" and state == "planned":
+                missing = next((i for i, s in enumerate(run["steps"]) if not s["model"]), None)
+                if missing is not None:
+                    return {"ok": False, "error": STEP_NEEDS_MODEL.format(n=missing + 1)}
+                return self._start_run(chat, run)
+            if action == "cancel" and state == "planned":
+                run["state"] = "cancelled"
+                self._bump_card(chat)
+                self._save(chat)
+                return {"ok": True, "rev": chat.rev}
+            if state not in ("failed", "stopped"):
+                return {"ok": False, "error": STEPS_GONE}
+            n = run["current"]
+            if action == "retry":
+                return self._go(chat, run, n)
+            if action == "skip":
+                run["steps"][n]["state"] = "skipped"
+                header = chat.by_id.get(run["steps"][n].get("item", ""))
+                if header is not None:
+                    header["state"] = "skipped"
+                    chat.bump(header)
+                after = self._next_step(run, n)
+                if after is None:
+                    self._finish_run(chat, run)
+                    return {"ok": True, "rev": chat.rev}
+                return self._go(chat, run, after)
+            if action == "stop":
+                run["state"] = "stopped"
+                self._restore_mode(chat, run)
+                self._bump_card(chat)
+                self._save(chat)
+                return {"ok": True, "rev": chat.rev}
+            return {"ok": False, "error": STEPS_GONE}
+
+    def _start_run(self, chat: Chat, run: dict) -> dict:
+        run["started"] = self._now()
+        return self._go(chat, run, 0)
+
+    def _go(self, chat: Chat, run: dict, n: int) -> dict:
+        """Step `n` starts (again)."""
+        text = self._step_begin(chat, run, n)
+        if text is None:
+            step = run["steps"][n]
+            return {"ok": False, "error": step.get("error") or NOT_READY}
+        return self._run(chat, text, join=False)
+
+    @staticmethod
+    def _next_step(run: dict, n: int) -> int | None:
+        return next((i for i in range(n + 1, len(run["steps"]))
+                     if run["steps"][i]["state"] == "waiting"), None)  # fmt: skip
+
+    def _step_begin(self, chat: Chat, run: dict, n: int) -> str | None:
+        """Step `n` begins: its header, its model, its access. Returns what it's told (None:
+        its account isn't ready, and the step failed)."""
+        step = run["steps"][n]
+        model = step["model"]
+        now = self._now()
+        before = chat.by_id.get(step.get("item", ""))  # this step's header of a try before
+        run["current"], run["state"] = n, "running"
+        chat.section = ""  # the header isn't under the step before
+        talkers = step.get("with") or []
+        name = " & ".join(t["name"] for t in talkers) if talkers else model["name"]
+        header = chat.add("step", n=n + 1, of=len(run["steps"]), kind_of=step["kind"],
+                          task=step["task"], state="running", started=now, seconds=0.0,
+                          summary="", error="", name=name, round=1 if talkers else 0,
+                          rounds=step.get("rounds", 0) if talkers else 0,
+                          by={"agent": model["agent"], "account": model["account"],
+                              "model": model["model"]})  # fmt: skip
+        step.update(state="running", item=header["id"], started=now, answer="", error="")
+        chat.section = header["id"]
+        if before is not None:
+            chat.bump(before)  # its buttons go: they're the new header's now
+        if not Path(chat.data["folder"]).is_dir():  # moved or deleted during the run
+            self._step_failed(chat, run, FOLDER_GONE)
+            return None
+        ready = self.accounts().get(model["account"]) or {}
+        if not ready.get("ready"):
+            self._step_failed(chat, run, ready.get("why") or NOT_READY)
+            return None
+        self._switch_to(chat, model)
+        mode = "plan" if step["kind"] in runs.READ_ONLY else run["mode"]
+        if chat.data.get("mode") != mode:
+            chat.data["mode"] = mode
+            if chat.proc is not None:
+                chat.proc.set_mode(mode)
+        changes = self._changes_text(Path(chat.data["folder"])) if n else ""
+        self._bump_card(chat)
+        self._save(chat)
+        log.info("Codoh: step %d of %d with %s", n + 1, len(run["steps"]), name)
+        if talkers:  # a discussion: its first turn
+            step.update(talk=[], turn=0, phase="talk", in_row=0, changes=changes)
+            return self._turn(chat, run, n)
+        return runs.handoff(run["goal"], run["steps"], n, changes)
+
+    def _turn(self, chat: Chat, run: dict, n: int) -> str | None:
+        """A discussion's next turn (or its final plan): that model's agent, what it's told."""
+        step = run["steps"][n]
+        talkers = step["with"]
+        speaker = 0 if step.get("phase") == "final" else step["turn"] % len(talkers)
+        model = talkers[speaker]
+        if not Path(chat.data["folder"]).is_dir():  # moved or deleted during the run
+            self._step_failed(chat, run, FOLDER_GONE)
+            return None
+        ready = self.accounts().get(model["account"]) or {}
+        if not ready.get("ready"):
+            self._step_failed(chat, run, ready.get("why") or NOT_READY)
+            return None
+        self._switch_to(chat, model)
+        if chat.data.get("mode") != "plan":
+            chat.data["mode"] = "plan"  # a discussion only reads
+            if chat.proc is not None:
+                chat.proc.set_mode("plan")
+        step["turn_from"] = len(chat.items)
+        header = chat.by_id.get(step.get("item", ""))
+        if header is not None:
+            header["round"] = min(step["turn"] // len(talkers) + 1, step["rounds"])
+            header["speaker"] = "final" if step.get("phase") == "final" else model["name"]
+            chat.bump(header)
+        self._bump_card(chat)
+        return runs.turn_text(run["goal"], run["steps"], n, speaker, step.get("changes", ""))
+
+    def _turn_done(self, chat: Chat, run: dict, n: int, header: dict) -> str | None:
+        """A discussion's turn ended: AGREED or not, what the user wrote in meanwhile, and the
+        next turn; after the final plan, the next step."""
+        step = run["steps"][n]
+        talkers = step["with"]
+        said = [i for i in chat.items[step.get("turn_from", 0):]
+                if i.get("kind") == "assistant" and i.get("section") == step.get("item")
+                and str(i.get("text", "")).strip()]  # fmt: skip
+        text = "\n\n".join(i["text"].strip() for i in said)
+        if step.get("phase") == "final":
+            names = " & ".join(t["name"] for t in talkers)
+            agreed = step.get("in_row", 0) >= len(talkers)
+            step.update(state="done", answer=text)
+            chat.section = ""  # the plan shows between the steps, also when the talk folds
+            chat.add("plan", text=text or "(No plan came.)", agreed=agreed)
+            turns = len([t for t in step["talk"] if not t.get("user")])
+            summary = f"{names} {'agreed on a plan' if agreed else 'discussed it'}: {turns} turns"
+            header.update(state="done", seconds=step["seconds"], summary=summary)
+            return self._after_step(chat, run, n, header)
+        speaker = talkers[step["turn"] % len(talkers)]
+        yes, rest = runs.agreed(text)
+        if yes and said:
+            last = said[-1]
+            last["text"] = runs.agreed(last["text"])[1] or last["text"]
+            chat.bump(last)
+            chat.add("note", text=f"{speaker['name']} agrees.")
+        step["talk"].append({"name": speaker["name"], "text": rest, "agreed": yes})
+        step["in_row"] = step.get("in_row", 0) + 1 if yes else 0
+        while chat.queue:  # the user wrote in: it goes into the next turn, as theirs
+            typed, *_ = chat.queue.pop(0)
+            chat.add("user", text=typed)
+            step["talk"].append({"name": "The user", "text": typed, "user": True})
+            step["in_row"] = 0
+        step["turn"] += 1
+        if step["in_row"] >= len(talkers) or step["turn"] >= step["rounds"] * len(talkers):
+            step["phase"] = "final"
+        self._save(chat)
+        return self._turn(chat, run, n)
+
+    def _switch_to(self, chat: Chat, model: dict) -> None:
+        """The chat goes on with a step's model, without a summary (the handoff has it)."""
+        data = chat.data
+        if model["account"] != data["account"] or model["agent"] != data["agent"]:
+            if chat.proc is not None:
+                chat.proc.close()
+                chat.proc = None
+            data["sessions"].setdefault(chat.key, {})["upto"] = len(chat.items)
+            data["agent"], data["account"] = model["agent"], model["account"]
+        if model["model"] != data.get("model", ""):
+            data["model"] = model["model"]
+            if chat.proc is not None:
+                chat.proc.set_model(model["model"])
+        data.pop("handoff", None)
+
+    def _model_entry(self, value: str) -> dict | None:
+        """ "claude:opus" as a step's model: {account, agent, model, name}, if it's ready."""
+        account, _, model = value.partition(":")
+        for group in self._ready_groups():
+            if group["account"] != account:
+                continue
+            if not model:
+                return {"account": account, "agent": agent_for(account), "model": "",
+                        "name": ACCOUNTS.get(account, account)}  # fmt: skip
+            for found in group.get("models") or []:
+                if found.get("id") == model:
+                    return {"account": account, "agent": found.get("agent") or group["agent"],
+                            "model": model, "name": found.get("name") or model}  # fmt: skip
+        return None
+
+    def _changes_text(self, folder: Path) -> str:
+        """What changed in the folder (git's list, then the diffs), for the next step."""
+        try:
+            changed = self._git.changes(folder)
+        except Exception:
+            changed = None
+        if not changed:
+            return ""
+        lines = [f"{c['path']} (+{c.get('added', 0)} -{c.get('removed', 0)})" for c in changed]
+        text, total = ["\n".join(lines[:40])], 0
+        for change in changed[:12]:
+            try:
+                diff = self._git.diff(folder, change["path"])
+            except Exception:
+                continue
+            total += len(diff)
+            text.append(diff)
+            if total > runs.DIFF_CHARS:
+                break
+        return "\n\n".join(t for t in text if t)
+
+    def _step_done(self, chat: Chat, event: dict) -> str | None:
+        """A step's reply ended. Returns what to send next: what was typed meanwhile (to the
+        same step), or the next step's handoff. None: the run ended, failed or stopped."""
+        run = chat.run
+        n = run["current"]
+        step = run["steps"][n]
+        header = chat.by_id.get(step.get("item", "")) or {}
+        self._settle(chat, event)
+        step["seconds"] = round(self._now() - (step.get("started") or self._now()), 1)
+        skip = run.pop("skip", False)
+        if event.get("stopped") and skip:
+            self._next_queued(chat, stopped=True)
+            step["state"] = header["state"] = "skipped"
+            chat.section = ""
+            chat.add("note", text=f"Skipped step {n + 1}.")
+            self._bump_card(chat, header)
+            after = self._next_step(run, n)
+            if after is None:
+                self._finish_run(chat, run)
+                return None
+            return self._step_begin(chat, run, after)
+        if event.get("stopped"):
+            self._next_queued(chat, stopped=True)
+            step["state"] = header["state"] = "stopped"
+            run["state"] = "stopped"
+            chat.section = ""
+            self._restore_mode(chat, run)
+            chat.add("note", text="Stopped.")
+            self._bump_card(chat, header)
+            self._save(chat)
+            return None
+        if event.get("limit"):
+            account = chat.data["account"]
+            target = self._limit_reached(chat, event)
+            if target is not None:  # the step starts again on the next account (167)
+                step["state"] = header["state"] = "moved"
+                chat.add("note", text=self._moved_text(account, target))
+                step["model"] = {"account": target, "agent": agent_for(target), "model": "",
+                                 "name": ACCOUNTS.get(target, target)}  # fmt: skip
+                return self._step_begin(chat, run, n)
+        if event.get("error") or event.get("limit"):
+            self._step_failed(chat, run, event.get("error") or LIMIT_STAYS)
+            return None
+        if step.get("with"):
+            return self._turn_done(chat, run, n, header)
+        queued = self._next_queued(chat, stopped=False)
+        if queued is not None:
+            return queued  # typed while the step ran: it goes to the same step
+        section = [i for i in chat.items if i.get("section") == step.get("item")]
+        answer = next(
+            (
+                i["text"]
+                for i in reversed(section)
+                if i.get("kind") == "assistant" and str(i.get("text", "")).strip()
+            ),
+            "",
+        )
+        step.update(state="done", answer=answer)  # fmt: skip
+        header.update(state="done", seconds=step["seconds"], summary=runs.folded(step, section))
+        return self._after_step(chat, run, n, header)
+
+    def _after_step(self, chat: Chat, run: dict, n: int, header: dict) -> str | None:
+        """A step is done: the next one begins (its handoff), or the run ends (None)."""
+        from abdoh.claude import health
+
+        health.worked(HEALTH.get(chat.data["account"], ""))
+        self._bump_card(chat, header)
+        after = self._next_step(run, n)
+        if after is None:
+            self._finish_run(chat, run)
+            return None
+        return self._step_begin(chat, run, after)
+
+    def _step_failed(self, chat: Chat, run: dict, error: str) -> None:
+        """The step couldn't go on: its header offers Retry, another model, Skip or Stop."""
+        step = run["steps"][run["current"]]
+        step["state"], step["error"] = "failed", str(error)
+        run["state"] = "failed"
+        header = chat.by_id.get(step.get("item", ""))
+        if header is not None:
+            header.update(state="failed", error=str(error))
+        chat.running, chat.status, chat.section = False, "", ""
+        self._restore_mode(chat, run)
+        self._bump_card(chat, header)
+        self._save(chat)
+        log.info("Codoh: step %d failed: %s", run["current"] + 1, str(error)[:200])
+
+    def _finish_run(self, chat: Chat, run: dict) -> None:
+        run["state"] = "done"
+        chat.section = ""
+        self._restore_mode(chat, run)
+        seconds = round(self._now() - (run.get("started") or self._now()), 1)
+        chat.add("done", seconds=seconds, steps=sum(s["state"] == "done" for s in run["steps"]))
+        self._bump_card(chat)
+        self._save(chat)
+
+    def _restore_mode(self, chat: Chat, run: dict) -> None:
+        """The chat's own mode again (read-only steps ran in plan mode)."""
+        mode = run.get("mode") or DEFAULT_MODE
+        if chat.data.get("mode") != mode:
+            chat.data["mode"] = mode
+            if chat.proc is not None:
+                chat.proc.set_mode(mode)
+
+    def _bump_card(self, chat: Chat, *items) -> None:
+        """The plan card and the step now (its buttons follow the run) are drawn again."""
+        card = chat.by_id.get(chat.data.get("run", ""))
+        run = chat.run
+        header = None
+        if run is not None and run["steps"]:
+            step = run["steps"][min(run["current"], len(run["steps"]) - 1)]
+            header = chat.by_id.get(step.get("item", ""))
+        for item in (card, header, *items):
+            if item:
+                chat.bump(item)
+        chat.bump()
+
     # ----- what Abdoh is told about Codoh -----
 
     def brief(self, chat_id: str = "") -> str:
@@ -593,10 +1412,9 @@ class Codoh:
             return ""
         with chat.lock:
             data = chat.data
-            model = data.get("model") or "its default model"
             lines = [
                 f'Chat: "{data.get("title", "")}" in the folder {data.get("folder", "")}, with '
-                f"{ENGINE_NAMES.get(data.get('engine'), data.get('engine'))} ({model}), "
+                f"{who(chat.by)}, "
                 f"mode {MODE_NAMES.get(data.get('mode'), data.get('mode'))}."
             ]
             waiting = [i for i in chat.items if i.get("kind") == "approval"
@@ -622,11 +1440,17 @@ class Codoh:
             users = [i for i in chat.items if i.get("kind") == "user"]
             if users:
                 lines.append(f'The user\'s latest message to it: "{users[-1].get("text", "")}"')
+            run = chat.run
+            if run is not None and run.get("state") != "cancelled":
+                lines.append(runs.describe(run, chat.items, BRIEF_STEP_TEXT))
             answers = [i for i in chat.items if i.get("kind") == "assistant" and i.get("text")]
             if answers:
+                from abdoh.codoh.report import speaker
+
                 text = " ".join(answers[-1]["text"].split())
                 cut = "…" if len(text) > BRIEF_TEXT else ""
-                lines.append(f'Its latest words: "{text[:BRIEF_TEXT]}{cut}"')
+                lines.append(f'The latest words, by {speaker(answers[-1], run)}: '
+                             f'"{text[:BRIEF_TEXT]}{cut}"')  # fmt: skip
             steps = [i for i in chat.items if i.get("kind") == "tool"][-BRIEF_STEPS:]
             if steps:
                 done = []
@@ -656,7 +1480,8 @@ class Codoh:
     # ----- settings of a chat -----
 
     def configure(self, chat_id: str, changes: dict) -> dict:
-        """Change a chat's model ("claude:opus", "chatgpt:gpt-6.2"), mode or effort."""
+        """Change a chat's model ("claude:opus", "chatgpt:gpt-6.2": account and model), mode
+        or effort."""
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False, "error": "That chat is gone."}
@@ -664,77 +1489,135 @@ class Codoh:
         with chat.lock:
             data = chat.data
             if "model" in changes:
-                engine, _, model = str(changes["model"] or "").partition(":")
-                if engine not in ENGINES:
-                    engine, model = data["engine"], str(changes["model"] or "")
-                if engine != data["engine"]:
+                account, _, model = str(changes["model"] or "").partition(":")
+                if account not in ACCOUNTS:
+                    account, model = data["account"], str(changes["model"] or "")
+                runner = agent_for(account, model)
+                if account != data["account"] or runner != data["agent"]:
                     if chat.running:
                         return {"ok": False, "error": BUSY}
-                    ready = self.engines()[engine]
+                    ready = self.accounts()[account]
                     if not ready["ready"]:
                         return {"ok": False, "error": ready["why"]}
-                    self._move(chat, engine, model)
+                    self._move(chat, account, model)
                 elif model != data.get("model", ""):
                     data["model"] = model
-                    if chat.engine is not None:
-                        chat.engine.set_model(model)
+                    if chat.proc is not None:
+                        chat.proc.set_model(model)
+            if changes.get("agent") and changes["agent"] != data["agent"]:
+                refused = self._runner(chat, str(changes["agent"]))
+                if refused:
+                    return {"ok": False, "error": refused}
             if changes.get("mode") in MODES:
                 data["mode"] = changes["mode"]
-                if chat.engine is not None:
-                    chat.engine.set_mode(data["mode"])
+                if chat.proc is not None:
+                    chat.proc.set_mode(data["mode"])
             if "effort" in changes and (changes["effort"] in EFFORTS or changes["effort"] == ""):
                 data["effort"] = changes["effort"]
-                if chat.engine is not None:
-                    chat.engine.set_effort(data["effort"])
+                if chat.proc is not None:
+                    chat.proc.set_effort(data["effort"])
             chat.bump()
             self._save(chat)
             return {"ok": True, "chat": chat.summary()}
 
-    def _move(self, chat: Chat, engine: str, model: str, note: str = "") -> None:
-        """The chat goes on with the other plan, which gets a summary of it first."""
+    def _runner(self, chat: Chat, agent: str) -> str:
+        """Another agent runs the chat's OpenRouter model ("run Qwen in Codex"). Returns why
+        not, or ""."""
         data = chat.data
-        before = data["engine"]
-        if chat.engine is not None:
-            chat.engine.close()
-            chat.engine = None
-        if any(i.get("kind") == "user" for i in chat.items):
-            data["handoff"] = summary(chat.items, before)
-        data["engine"], data["model"] = engine, model
-        if engine == "claude":
-            data["claude_session"] = ""  # a new Claude Code session, told what happened
-        else:
-            data["openai_items"] = []
-        chat.add(
-            "note", text=note or f"Now with {ENGINE_NAMES[engine]}. It got a summary of this chat."
-        )
-        log.info("Codoh: a chat moved from %s to %s", before, engine)
+        if data["account"] != "openrouter":
+            return "Only OpenRouter's models can run in another agent."
+        if agent not in RUNNER_NAMES or (
+            agent == "claude" and agent_for("openrouter", data["model"]) != agent
+        ):
+            return "Claude Code runs only Anthropic's models from OpenRouter."
+        if chat.running:
+            return BUSY
+        self._move(chat, "openrouter", data.get("model", ""), agent=agent)
+        return ""
 
-    # ----- what the engines say -----
+    def _use(self, chat: Chat, match: dict) -> None:
+        """The chat goes on with a model from the one list ({account, agent, model})."""
+        if match["account"] != chat.data["account"] or match["agent"] != chat.data["agent"]:
+            self._move(chat, match["account"], match["model"], agent=match["agent"])
+        elif match["model"] != chat.data.get("model", ""):
+            chat.data["model"] = match["model"]
+            if chat.proc is not None:
+                chat.proc.set_model(match["model"])
+            chat.add("note", text=f"Now with {match['name']}.")
 
-    def _fallback(self) -> bool:
-        return bool(self.cfg.claude.fallback and self._chatgpt_ready())
+    def _ready_groups(self) -> list[dict]:
+        """The one model list, of the accounts that are ready (for @ in a message)."""
+        try:
+            return [g for g in self.models()["accounts"] if g["ready"]]
+        except Exception:
+            log.debug("Codoh: couldn't list the models", exc_info=True)
+            return []
 
-    def _switched_text(self) -> str:
-        until = f" until {clock(self.limited_until)}" if self.limited_until else ""
-        return SWITCHED.format(until=until)
+    def _move(self, chat: Chat, account: str, model: str, note: str = "", agent: str = "") -> None:
+        """The chat goes on with another account's agent. One that worked on it before goes
+        on in its own session, told what happened since; a new one gets a summary of it all."""
+        data = chat.data
+        before, before_who = data["account"], who(chat.by)
+        if chat.proc is not None:
+            chat.proc.close()
+            chat.proc = None
+        data["sessions"].setdefault(chat.key, {})["upto"] = len(chat.items)  # where it left
+        data["agent"] = agent or agent_for(account, model)
+        data["account"], data["model"] = account, model
+        session = data["sessions"].get(chat.key) or {}
+        upto = int(session.get("upto", 0) or 0)
+        if session.get("session"):  # it was here: what came since
+            if any(i.get("kind") == "user" for i in chat.items[upto:]):
+                data["handoff"] = summary(chat.items[upto:], before_who, rejoin=True)
+        elif any(i.get("kind") == "user" for i in chat.items):
+            data["handoff"] = summary(chat.items, before_who)
+        name = ACCOUNTS.get(account, account)
+        if account == "openrouter":
+            name = f"{model or name} in {RUNNER_NAMES.get(data['agent'], data['agent'])}"
+        joined = "It got a summary of this chat." if data.get("handoff") else ""
+        chat.add("note", text=note or " ".join(f"Now with {name}. {joined}".split()))
+        log.info("Codoh: a chat moved from %s to %s", before, account)
+
+    # ----- what the agents say -----
+
+    def _moved_text(self, account: str, target: str) -> str:
+        """ "Claude's limit is used up until 8 PM, so your ChatGPT plan continues this chat."."""
+        from abdoh.claude import health
+        from abdoh.claude.chain import WHO, why
+
+        name = HEALTH.get(account, account)
+        problem = health.of(name, self._now) or {"kind": "limit", "resets_at": 0.0}
+        text = why(name, problem["kind"], problem["resets_at"], self._now())
+        next_one = WHO.get(HEALTH.get(target, target), target)
+        return MOVED.format(why=text[:1].upper() + text[1:], who=next_one)
+
+    def _rest(self, account: str, event: dict) -> None:
+        """The account's plan reached its limit: it rests, for Abdoh's Automatic too."""
+        from abdoh.claude import health
+
+        resets = event.get("resets_at")
+        until = health.rest_until("limit", resets, self._now)
+        error = event.get("error") or "limit"
+        health.failed(HEALTH.get(account, account), "limit", error, until, self._now, resets)
 
     def _on_event(self, chat: Chat, event: dict) -> None:
         kind = event.get("type")
         resend = None
         allowed = None  # an approval the chat's mode answers: (request id, input)
+        refused = None  # ... or a step's plan, asked to stop there: (request id, note)
         said = ""  # what Abdoh says about a chat the voice started
         with chat.lock:
-            if kind == "ready":
+            if kind == "ready":  # Claude Code's models and plan (only it says this)
                 if event.get("models"):
                     self.claude_models = event["models"]
                 self.claude_plan = event.get("plan") or self.claude_plan
                 return
-            if kind == "session":
-                chat.data["claude_session"] = event.get("id", "")
+            if kind == "session":  # the agent's own session, kept per agent
+                chat.data["sessions"].setdefault(chat.key, {})["session"] = event.get("id", "")
                 self._save(chat)
                 return
-            if kind == "items":
-                chat.data["openai_items"] = event.get("items") or []
+            if kind == "note":  # the agent tells the chat something (a new session, ...)
+                chat.add("note", text=str(event.get("text") or ""))
                 return
             if kind == "status":
                 chat.status = event.get("text") or chat.status
@@ -743,12 +1626,7 @@ class Codoh:
             if kind == "text":
                 item = chat.by_id.get(chat.writing or "")
                 if item is None:
-                    item = chat.add(
-                        "assistant",
-                        text="",
-                        engine=chat.data["engine"],
-                        model=chat.data.get("model", ""),
-                    )
+                    item = chat.add("assistant", text="")  # with `by`: who writes it
                     chat.writing = item["id"]
                 item["text"] += event.get("delta", "")
                 chat.status = "Writing"
@@ -779,7 +1657,13 @@ class Codoh:
                     chat.bump(item)
                 chat.status = "Thinking"
                 return
-            if kind == "approval" and self._mode_allows(
+            if kind == "approval" and chat.section and event.get("tool") == "ExitPlanMode":
+                plan = str((event.get("input") or {}).get("plan") or "").strip()
+                if plan:  # the plan is the step's answer
+                    chat.add("assistant", text=plan)
+                chat.writing = None
+                refused = (event.get("id", ""), EXIT_PLAN)
+            elif kind == "approval" and self._mode_allows(
                 chat.data.get("mode", ""), event.get("tool", "")
             ):
                 allowed = (event.get("id", ""), event.get("input") or {})
@@ -817,7 +1701,19 @@ class Codoh:
                     said = notice("question" if question else "approval", "", item)
                     self._tell(said, still=lambda: item.get("state") == "waiting", chat=chat)
                 return
-            if kind == "done":
+            if kind == "done" and chat.section and chat.run is not None:
+                self._cost_after(chat)
+                before = chat.run["current"]
+                resend = self._step_done(chat, event)
+                run = chat.run
+                if resend is None and self._speaks_up(chat) and run["state"] in ("done", "failed"):
+                    step = run["steps"][run["current"]]
+                    failed = {"error": step.get("error")} if run["state"] == "failed" else {}
+                    said = self._done_notice(chat, failed)
+                elif resend is not None and run["current"] != before and self._away():
+                    said = runs.step_notice(run, before)  # away: each step, on the phone
+            elif kind == "done":
+                self._cost_after(chat)
                 resend = self._done(chat, event)
                 if resend is None:
                     resend = self._next_queued(chat, stopped=bool(event.get("stopped")))
@@ -825,45 +1721,57 @@ class Codoh:
                         said = ""  # not done: the next message goes now
                     elif self._speaks_up(chat) and not event.get("stopped"):
                         said = self._done_notice(chat, event)
-        if allowed is not None and chat.engine is not None:
-            chat.engine.answer(allowed[0], True, data=allowed[1])
+        if allowed is not None and chat.proc is not None:
+            chat.proc.answer(allowed[0], True, data=allowed[1])
+        if refused is not None and chat.proc is not None:
+            chat.proc.answer(refused[0], False, note=refused[1])
         if said and kind == "done":
             self._tell(said, chat=chat)
         if resend is not None:
             with chat.lock:
-                self._run(chat, resend)
+                self._run(chat, resend, join=not chat.section)
 
     def _done(self, chat: Chat, event: dict) -> str | None:
-        """The reply ended. Returns the message to send again when the chat moved to ChatGPT
-        because Claude's limit ran out."""
-        chat.running = False
-        chat.status = ""
-        chat.writing = None
-        for item in chat.items:  # nothing waits anymore
-            if item.get("kind") == "approval" and item.get("state") == "waiting":
-                item["state"] = "expired"
-                chat.bump(item)
-            if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
-                item["status"] = "stopped" if event.get("stopped") else "done"
-                chat.bump(item)
+        """The reply ended. Returns the message to send again when the chat moved to another
+        plan because its limit ran out."""
+        self._settle(chat, event)
         if event.get("stopped"):
             chat.add("note", text="Stopped.")
-        elif event.get("limit") and chat.data["engine"] == "claude" and self._fallback():
-            resets = event.get("resets_at")
-            self.limited_until = (
-                float(resets) if resets and resets > self._now() else (self._now() + RETRY_SECONDS)
-            )
+        elif event.get("limit") and (target := self._limit_reached(chat, event)) is not None:
             last = next((i for i in reversed(chat.items) if i.get("kind") == "user"), None)
-            self._move(chat, "chatgpt", "", note=self._switched_text())
+            self._move(chat, target, "", note=self._moved_text(chat.data["account"], target))
             self._save(chat)
             return last.get("text") if last else None
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
+            from abdoh.claude import health
+
+            health.worked(HEALTH.get(chat.data["account"], ""))  # its plan works again
         chat.bump()
         self._save(chat)
         return None
+
+    def _settle(self, chat: Chat, event: dict) -> None:
+        """A reply ended: nothing of it runs or waits anymore."""
+        chat.running = False
+        chat.status = ""
+        chat.writing = None
+        for item in chat.items:
+            if item.get("kind") == "approval" and item.get("state") == "waiting":
+                item["state"] = "expired"
+                chat.bump(item)
+            if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
+                item["status"] = "stopped" if event.get("stopped") else "done"
+                chat.bump(item)
+
+    def _limit_reached(self, chat: Chat, event: dict) -> str | None:
+        """The chat's plan reached its limit: it rests. Returns where the chat goes on (None:
+        it stays, and says so)."""
+        account = chat.data["account"]
+        self._rest(account, event)
+        return self._next_account(account)
 
     def seen(self, chat_id: str) -> bool:
         """The user is looking at this chat: on the Codoh page, in Abdoh's open window."""
@@ -875,8 +1783,16 @@ class Codoh:
 
     def _speaks_up(self, chat: Chat) -> bool:
         """Abdoh says when this chat needs the user or is done: always when the voice sent its
-        latest message, else when the user isn't looking at it (the card shows it then)."""
-        return chat.voice or chat.phone or not self.seen(chat.data.get("id", ""))
+        latest message or the user is away, else when they aren't looking at it (the card
+        shows it then)."""
+        return chat.voice or chat.phone or not self.seen(chat.data.get("id", "")) or self._away()
+
+    def _away(self) -> bool:
+        try:
+            return bool(self.away())
+        except Exception:
+            log.debug("Couldn't tell if the user is away", exc_info=True)
+            return False
 
     def _next_queued(self, chat: Chat, stopped: bool) -> str | None:
         """A reply ended: the next queued message, to send now (None if there's none). Stopped:
@@ -889,8 +1805,10 @@ class Codoh:
             chat.queue.clear()
             self._save(chat)
             return None
-        text, by_voice, by_phone = chat.queue.pop(0)
-        chat.add("user", text=text)
+        said, by_voice, by_phone, match, text = chat.queue.pop(0)
+        if match is not None:  # "@opus and the docs": it goes on with Opus
+            self._use(chat, match)
+        chat.add("user", text=said)
         self._save(chat)
         chat.voice, chat.phone = by_voice, by_phone
         return text
@@ -915,6 +1833,12 @@ class Codoh:
             except Exception:
                 log.exception("Couldn't tell the phone about Codoh")
             return
+        if chat is not None and phone is not None and text and self._away():
+            log.info("Codoh: the user is away, telling their phones: %s", text)
+            try:
+                phone(chat.data.get("id", ""), text, True)
+            except Exception:
+                log.exception("Couldn't tell the phones about Codoh")
         hook = self.on_notice
         if hook is None or not text:
             return
@@ -931,16 +1855,16 @@ class Codoh:
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:
-            engine = chat.engine
-            if engine is None or chat.running:
+            agent = chat.proc
+            if agent is None or chat.running:
                 continue
-            if now - getattr(engine, "last_used", now) > IDLE_SECONDS and engine.alive():
-                log.info("Codoh: closing a chat's Claude Code after a quiet while")
-                engine.close()
+            if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
+                log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
+                agent.close()
 
     def close_all(self) -> None:
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:
-            if chat.engine is not None:
-                chat.engine.close()
+            if chat.proc is not None:
+                chat.proc.close()

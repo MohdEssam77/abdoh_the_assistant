@@ -25,7 +25,8 @@ const Bridge = (() => {
         effort: "low", allow_web: true, allow_files: true, allow_screen: true, allow_self_edit: true, allow_logs: true,
         actions: ["open_url", "open_app", "play_youtube", "media", "timer", "volume", "brightness", "app_volume", "remind", "note", "mode", "displays", "audio_output", "dark_mode", "lamp", "window"], folders: [], connectors: ["Gmail", "Google Calendar"],
         instructions: "", timeout_seconds: 120, followup_seconds: 60, listen_after_question: true,
-        translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", fallback: true,
+        translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", gemini_model: "", gemini_key_model: "gemini-flash-latest", fallback: true,
+        order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
       },
     };
     const history = params.get("demo") === "empty" ? [] : [
@@ -73,6 +74,13 @@ const Bridge = (() => {
       { id: 1, text: "### Solving $x^2 - x - 13 = 0$\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\nHere $a = 1$, $b = -1$ and $c = -13$, so $x = \\frac{1 \\pm \\sqrt{53}}{2}$." },
       { id: 2, text: "Binary search keeps halving the list:\n\n```python\ndef binary_search(items, target):\n    low, high = 0, len(items) - 1\n    while low <= high:\n        mid = (low + high) // 2\n```" },
     ];
+    // ?picture: the board also has a picture made by AI (Open, Show in folder)
+    const MUG = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220"><rect width="320" height="220" fill="#1f2a44"/><path d="M95 60h110v95a30 30 0 0 1-30 30h-50a30 30 0 0 1-30-30z" fill="#f4a259"/><path d="M205 80h18a24 24 0 0 1 0 48h-18" fill="none" stroke="#f4a259" stroke-width="12"/><path d="M125 40c-8-12 8-18 0-30M150 40c-8-12 8-18 0-30M175 40c-8-12 8-18 0-30" fill="none" stroke="#e8eef7" stroke-width="5" stroke-linecap="round"/></svg>');
+    const demoPictures = params.has("picture") ? { "draw: a really cool coffee mug": {
+      what: "draw: a really cool coffee mug", ok: true, src: MUG, title: "a really cool coffee mug", ai: true,
+      credit: "Made by AI (flux 3 image klein), $0.009",
+      saved: "C:\\Users\\you\\Pictures\\Abdoh\\2026-12-07 a really cool coffee mug.png" } } : {};
+    if (params.has("picture")) demoBoard.push({ id: 3, text: "Here's your mug:\n[picture: draw: a really cool coffee mug]" });
     let memory = [
       { text: "Their name is Mo; they study at Saarland University.", kind: "fact", added: "2026-11-20" },
       { text: "Their sister is called Lina.", kind: "fact", added: "2026-11-21" },
@@ -134,8 +142,82 @@ const Bridge = (() => {
       { name: "Programming teacher", description: "Explains ideas simply, and shows the code on the board.", phrases: ["coding lesson"], instructions: "You are my programming teacher.", speed: "normal", answers: "long", board: true },
     ];
     let voiceActive = false;
-    let demoOpenRouter = false;
+    let demoOpenRouter = params.get("openrouter") === "1";  // ?openrouter=1: a key is saved
     let demoChatGPT = params.has("chatgpt"); // ?chatgpt: already connected
+    // Codex, for Codoh's chats on the ChatGPT plan (?codex=missing, signed_out or failed;
+    // set up already otherwise, and not yet in ?demo=empty)
+    const demoCodex = { state: params.get("codex") || (params.get("demo") === "empty" ? "missing" : "ready"), progress: 0, timer: 0 };
+    const codexWhy = () => ({
+      missing: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", checking: "Checking Codex…",
+      downloading: `Downloading Codex… ${Math.round(demoCodex.progress * 100)}%`,
+      signed_out: "Sign Codex in to your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.",
+      signing_in: "Finish signing in to ChatGPT in your browser…", failed: "Couldn't find Codex's download (no internet?).",
+    }[demoCodex.state] || "");
+    const codexStatus = () => {
+      const s = demoCodex.state;
+      return { state: s, progress: demoCodex.progress, error: s === "failed" ? codexWhy() : "", url: s === "signing_in" ? "https://auth.openai.com/oauth/authorize" : "",
+        plan: s === "ready" ? "plus" : "", email: s === "ready" ? "you@example.com" : "", version: s === "missing" || s === "failed" ? "" : "0.174.0" };
+    };
+    const codexAccount = () => ({ ready: demoCodex.state === "ready", plan: demoCodex.state === "ready" ? "Plus" : "", why: codexWhy(), setup: demoCodex.state });
+    const codexSignIn = () => {
+      demoCodex.state = "signing_in";
+      clearTimeout(demoCodex.timer);
+      demoCodex.timer = setTimeout(() => { demoCodex.state = "ready"; }, 2500);
+    };
+    const codexSetup = () => {
+      if (["downloading", "signing_in", "ready"].includes(demoCodex.state)) return;
+      if (demoCodex.state === "signed_out") { codexSignIn(); return; }
+      demoCodex.state = "downloading";
+      demoCodex.progress = 0;
+      const step = () => {
+        demoCodex.progress = Math.min(1, demoCodex.progress + 0.08);
+        if (demoCodex.progress < 1) demoCodex.timer = setTimeout(step, 250);
+        else codexSignIn();
+      };
+      demoCodex.timer = setTimeout(step, 250);
+    };
+    const codexApi = {
+      codex_status: async () => codexStatus(),
+      codex_setup: async () => { codexSetup(); return codexStatus(); },
+      codex_sign_in: async () => { codexSignIn(); return codexStatus(); },
+      codex_cancel: async () => { clearTimeout(demoCodex.timer); demoCodex.state = "signed_out"; return codexStatus(); },
+      codex_sign_out: async () => { demoCodex.state = "signed_out"; return codexStatus(); },
+    };
+    // Antigravity, for the Gemini plan (?gemini=ready, signed_out or failed; not installed otherwise)
+    // and a Gemini API key (?geminikey=1)
+    const demoGemini = { state: params.get("gemini") || "missing", timer: 0, note: "" };
+    let demoGeminiKey = params.get("geminikey") === "1";
+    const geminiWhy = () => ({
+      missing: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", checking: "Checking Antigravity…",
+      installing: "Installing Antigravity…", signed_out: "Sign Antigravity in to your Google account: Settings → AI → Gemini plan.",
+      signing_in: "Finish signing in to Google in your browser…", failed: "Antigravity's installer didn't finish. Try again, or install it yourself.",
+    }[demoGemini.state] || "");
+    const geminiStatus = () => ({ state: demoGemini.state, error: demoGemini.state === "failed" ? geminiWhy() : "",
+      version: ["missing", "installing", "failed"].includes(demoGemini.state) ? "" : "1.5.2", note: demoGemini.note });
+    const geminiAccount = () => ({ ready: demoGemini.state === "ready", plan: "", why: demoGemini.state === "ready" ? "" : geminiWhy(), setup: demoGemini.state });
+    const geminiSignIn = () => {
+      demoGemini.state = "signing_in";
+      clearTimeout(demoGemini.timer);
+      demoGemini.timer = setTimeout(() => { demoGemini.state = "ready"; }, 2500);
+    };
+    const geminiApi = {
+      gemini_status: async () => geminiStatus(),
+      gemini_setup: async () => {
+        if (demoGemini.state === "signed_out") geminiSignIn();
+        else if (!["installing", "signing_in", "ready"].includes(demoGemini.state)) {
+          demoGemini.state = "installing";
+          demoGemini.timer = setTimeout(geminiSignIn, 2000);
+        }
+        return geminiStatus();
+      },
+      gemini_sign_in: async () => { geminiSignIn(); return geminiStatus(); },
+      gemini_cancel: async () => { clearTimeout(demoGemini.timer); demoGemini.state = "signed_out"; return geminiStatus(); },
+      gemini_sign_out: async () => ({ ...geminiStatus(), note: "Antigravity opened in a window of its own: type /logout there and press Enter." }),
+      gemini_models: async () => ({ ok: true,
+        plan: demoGemini.state === "ready" ? [{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "" }] : [],
+        key: demoGeminiKey ? [{ id: "gemini-flash-latest", name: "Gemini Flash (the newest)" }, { id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }, { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash" }] : [] }),
+      set_gemini_key: async (key) => { demoGeminiKey = !!key; return { ok: true }; },
+    };
     // ----- Codoh (?demo): a weather app project with one finished chat and live replies -----
     const now = Date.now() / 1000;
     const WEATHER = "C:\\Users\\you\\code\\weather-app";
@@ -152,30 +234,102 @@ const Bridge = (() => {
     const TEST_OUT = " PASS  src/forecast.test.ts\n  dailySummary\n    \u2713 finds the highest and lowest temperature (3 ms)\n    \u2713 counts the rainy hours (1 ms)\n    \u2713 copes with a day without data (1 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       3 passed, 3 total\nTime:        1.84 s";
     const item = (kind, fields) => ({ id: `d${++codoh.rev}`, kind, rev: codoh.rev, at: now, ...fields });
     const tool = (kind_of, title, fields = {}) => item("tool", { kind_of, title, detail: "", diff: "", output: "", ok: true, status: "done", tool: kind_of, ...fields });
+    // Who made an answer (agent: the program, account: whose plan, model)
+    const BY = {
+      opus: { agent: "claude", account: "claude", model: "opus" },
+      gpt: { agent: "codex", account: "chatgpt", model: "gpt-6.2" },
+    };
     const first = {
-      id: "demo-1", title: "Fix NaN in the daily forecast", folder: WEATHER, engine: "claude", model: "opus", mode: "ask", effort: "", created: now - 3600, updated: now - 300,
+      id: "demo-1", title: "Fix the empty days in the daily forecast", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", created: now - 3600, updated: now - 300,
       items: [
         item("user", { text: "The daily forecast shows NaN for the high and low temperature. Can you find out why and fix it?" }),
-        item("assistant", { engine: "claude", model: "opus", text: "Let me look at how the daily summary is computed." }),
+        item("assistant", { by: BY.opus, text: "Let me look at how the daily summary is computed." }),
         tool("search", "dailySummary", { detail: "in src" }),
         tool("read", "src/forecast.ts"),
         tool("read", "src/forecast.test.ts"),
-        item("assistant", { engine: "claude", model: "opus", text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
+        item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
         tool("edit", "src/forecast.ts", { diff: PATCH }),
         tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
-        item("assistant", { engine: "claude", model: "opus", text: "Fixed. The three forecast tests pass now.\n\n### What changed\n- `dailySummary` spreads the temperatures into `Math.max` and `Math.min`\n- An empty day returns `{ high: null, low: null }`, which the card shows as **\u2013**\n\n```ts\nconst high = Math.max(...temps);\n```" }),
+        item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n- `dailySummary` spreads the temperatures into `Math.max` and `Math.min`\n- An empty day returns `{ high: null, low: null }`, which the card shows as **\u2013**\n\n```ts\nconst high = Math.max(...temps);\n```" }),
         item("done", { seconds: 48 }),
+        item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
+        item("user", { text: "@GPT-6.2 Sol double-check the fix, please" }),
+        item("assistant", { by: BY.gpt, text: "The fix is right: `Math.max(...temps)` is what was meant. One more thing I'd cover: a day where **every** hour is missing its temperature. I can add a test for it if you like." }),
+        item("done", { seconds: 14 }),
+        item("note", { text: "Now with Claude Code. It got what happened since." }),
       ],
     };
-    const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, engine: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
-    const third = { id: "demo-3", title: "Explain the project layout", folder: "C:\\Users\\you\\code\\portfolio", engine: "claude", model: "", mode: "plan", effort: "", created: now - 86400 * 2, updated: now - 86400 * 2, items: [] };
+    const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, agent: "codex", account: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
+    const third = { id: "demo-3", title: "Explain the project layout", folder: "C:\\Users\\you\\code\\portfolio", agent: "claude", account: "claude", model: "", mode: "plan", effort: "", created: now - 86400 * 2, updated: now - 86400 * 2, items: [] };
     for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
-    const summaryOf = (c) => ({ id: c.id, title: c.title, folder: c.folder, engine: c.engine, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
+    // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
+    const stepsState = params.get("steps") || "";
+    const M = {
+      opus: { account: "claude", agent: "claude", model: "opus", name: "Opus 5.5" },
+      gpt: { account: "chatgpt", agent: "codex", model: "gpt-6.2", name: "GPT-6.2 Sol" },
+      sonnet: { account: "claude", agent: "claude", model: "sonnet", name: "Sonnet 5.5" },
+    };
+    const GOAL = "Plan how to make the hourly chart faster with Opus 5.5, then review the plan with GPT-6.2 Sol, then implement it with Sonnet 5.5";
+    const runOf = (state) => {
+      const st = { planned: ["waiting", "waiting", "waiting"], running: ["done", "done", "running"], done: ["done", "done", "done"], failed: ["done", "done", "failed"] }[state] || ["done", "done", "done"];
+      return { goal: GOAL, state, current: state === "planned" ? 0 : 2, mode: "ask", steps: [
+        { model: M.opus, asked: "Opus 5.5", kind: "plan", task: "Plan how to make the hourly chart faster", state: st[0], item: "s1" },
+        { model: M.gpt, asked: "GPT-6.2 Sol", kind: "review", task: "Review the plan", state: st[1], item: "s2" },
+        { model: M.sonnet, asked: "Sonnet 5.5", kind: "change", task: "Implement it", state: st[2], item: "s3", error: state === "failed" ? "Claude's limit is used up until 8:50 PM, and no other account is ready." : "" },
+      ] };
+    };
+    if (stepsState) {
+      const run = runOf(stepsState);
+      const head = (id, n, m, kind, task, state, extra = {}) => ({ ...item("step", { n, of: 3, kind_of: kind, task, state, seconds: 0, summary: "", error: "", name: m.name, by: { agent: m.agent, account: m.account, model: m.model }, ...extra }), id });
+      const under = (section, it) => ({ ...it, section });
+      const items = [item("user", { text: GOAL }), { ...item("steps", { run }), id: "card" }];
+      if (stepsState !== "planned") {
+        items.push(
+          head("s1", 1, M.opus, "plan", run.steps[0].task, "done", { seconds: 74, summary: "Opus 5.5 planned: 4 steps" }),
+          under("s1", tool("read", "src/chart/HourlyChart.tsx")), under("s1", tool("search", "useMemo", { detail: "in src/chart" })),
+          under("s1", tool("read", "src/chart/scale.ts")), under("s1", tool("command", "npm run bench -- chart", { detail: "Time the chart", output: "hourly chart: 182 ms per render" })),
+          under("s1", item("assistant", { by: BY.opus, text: "The chart re-computes every point's scale on each render.\n\n1. Memoize `buildScale` on the hours and the width\n2. Draw the 168 points as one `<path>`, not 168 `<circle>`s\n3. Throttle the hover handler to one frame" })),
+          head("s2", 2, M.gpt, "review", run.steps[1].task, "done", { seconds: 31, summary: "GPT-6.2 Sol reviewed: 2 steps" }),
+          under("s2", tool("read", "src/chart/HourlyChart.tsx")), under("s2", tool("read", "src/chart/scale.ts")),
+          under("s2", item("assistant", { by: BY.gpt, text: "The plan is sound. One catch: `buildScale` also depends on the unit (°C or °F), so memoize on that too." })),
+          head("s3", 3, M.sonnet, "change", run.steps[2].task, stepsState === "done" ? "done" : stepsState, stepsState === "done" ? { seconds: 96, summary: "Sonnet 5.5 made the changes: 3 steps, 2 files" } : stepsState === "failed" ? { error: run.steps[2].error } : {}),
+          under("s3", tool("edit", "src/chart/scale.ts", { diff: "--- a/src/chart/scale.ts\n+++ b/src/chart/scale.ts\n@@ -1,4 +1,6 @@\n-export function buildScale(hours, width) {\n+import { memo } from \"../util/memo\";\n+\n+export const buildScale = memo((hours, width, unit) => {" })),
+          under("s3", tool("edit", "src/chart/HourlyChart.tsx")),
+        );
+        if (stepsState === "done") items.push(under("s3", tool("command", "npm run bench -- chart", { detail: "Time the chart", output: "hourly chart: 21 ms per render" })),
+          under("s3", item("assistant", { by: { agent: "claude", account: "claude", model: "sonnet" }, text: "Done: the hourly chart renders in **21 ms** instead of 182 ms." })), item("done", { seconds: 201, steps: 3 }));
+      }
+      if (stepsState === "discuss" || stepsState === "talked") {  // story 174: two agents discuss, then one implements
+        const talked = stepsState === "talked";
+        const TOPIC = "Have Opus 5.5 and GPT-6.2 Sol agree on how to cache the forecast, then implement it with Sonnet 5.5";
+        const talk = { model: M.opus, with: [M.opus, M.gpt], rounds: 3, asked: "", kind: "discuss", task: "Have Opus 5.5 and GPT-6.2 Sol agree on how to cache the forecast", state: talked ? "done" : "running", item: "t1" };
+        const impl = { model: M.sonnet, asked: "Sonnet 5.5", kind: "change", task: "Implement it", state: talked ? "running" : "waiting", item: "t2" };
+        const drun = { goal: TOPIC, state: "running", current: talked ? 1 : 0, mode: "ask", steps: [talk, impl] };
+        const gptBy = BY.gpt;
+        items.splice(0, items.length, item("user", { text: TOPIC }), { ...item("steps", { run: drun }), id: "card" },
+          { ...item("step", { n: 1, of: 2, kind_of: "discuss", task: talk.task, state: talked ? "done" : "running", seconds: 142, summary: "Opus 5.5 & GPT-6.2 Sol agreed on a plan: 4 turns", error: "", name: "Opus 5.5 & GPT-6.2 Sol", round: 2, rounds: 3, speaker: "GPT-6.2 Sol", by: { agent: "claude", account: "claude", model: "opus" } }), id: "t1" },
+          under("t1", tool("read", "src/api/forecast.ts")),
+          under("t1", item("assistant", { by: BY.opus, text: "Cache each city's forecast in memory for **10 minutes**, keyed by the rounded coordinates, and refresh it in the background when it's older than 8." })),
+          under("t1", item("assistant", { by: gptBy, text: "Agreed on the key and the 10 minutes. I'd change one thing: keep the cache in `localStorage` too, so a reload doesn't fetch again. And never serve an entry older than an hour, even offline." })),
+          under("t1", item("user", { text: "Keep it simple: no service worker." })),
+          under("t1", item("assistant", { by: BY.opus, text: "Revised: memory **and** `localStorage`, 10 minutes fresh, background refresh after 8, never older than an hour. No service worker." })),
+          under("t1", item("note", { text: "Opus 5.5 agrees." })));
+        if (talked) {
+          items.push(under("t1", item("assistant", { by: gptBy, text: "That's it." })), under("t1", item("note", { text: "GPT-6.2 Sol agrees." })),
+            (item("plan", { by: BY.opus, agreed: true, text: "1. Add `forecastCache` (memory + `localStorage`), keyed by coordinates rounded to 2 places\n2. Serve entries under 10 minutes old; refresh in the background after 8\n3. Drop entries older than an hour\n4. Tests for fresh, stale and expired entries" })),
+            { ...item("step", { n: 2, of: 2, kind_of: "change", task: "Implement it", state: "running", seconds: 0, summary: "", error: "", name: "Sonnet 5.5", by: { agent: "claude", account: "claude", model: "sonnet" } }), id: "t2" },
+            under("t2", tool("write", "src/api/forecastCache.ts", { status: "running" })));
+        }
+      }
+      codoh.chats["demo-4"] = { id: "demo-4", title: "Make the hourly chart faster", folder: WEATHER, agent: "claude", account: "claude", model: "sonnet", mode: stepsState === "running" ? "ask" : "ask", effort: "", created: now - 600, updated: now, items, running: ["running", "discuss", "talked"].includes(stepsState), status: { running: "Editing src/chart/HourlyChart.tsx", discuss: "Writing", talked: "Writing src/api/forecastCache.ts" }[stepsState] || "", started: now - 40 };
+    }
+    const summaryOf = (c) => ({ id: c.id, title: c.title, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
     const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
+    const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
     // A reply that streams in, with an approval for a change.
     function demoReply(chat, text) {
       chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
-      const ai = item("assistant", { engine: chat.engine, model: chat.model, text: "" });
+      const ai = item("assistant", { by: byOf(chat), text: "" });
       const words = `Sure. I'll start by looking at where the settings live, then make the change.`.split(" ");
       let i = 0;
       const step = () => {
@@ -225,7 +379,8 @@ const Bridge = (() => {
           F("skills", "do", "Everyday things, instantly", "bolt", "Timers, reminders, volume, apps, music, notes: done at once, without Claude.", ["Set a timer for 10 minutes", "Volume 30"], "on", { try: "What's 15 percent of 80?" }),
           F("power", "do", "Sleep, shut down, restart", "power", "“Shut down in 30 minutes”: Abdoh asks first when it's now.", ["Shut down in 30 minutes"], "off"),
           F("claude", "claude", "Ask anything", "sparkles", "Everything your commands don't cover goes to Claude, with your own plan.", ["What's the weather in Cairo tomorrow?"]),
-          F("fallback", "claude", "ChatGPT when Claude's limit runs out", "swap", "With both connected, your ChatGPT plan takes over until Claude's limit resets.", [], "needs"),
+          F("pictures", "claude", "Pictures made by AI", "board", "Ask for a picture: it appears on the board and stays in Pictures › Abdoh.", ["Make me a picture of a really cool coffee mug"], demoOpenRouter ? "on" : "needs"),
+          F("fallback", "claude", "The next AI when one runs out", "swap", "When one of your AI accounts can't answer (its limit, credit or key), the next one does.", [], "needs"),
           F("look", "screen", "Look at my screen", "eye", "“What does this error mean?”: Claude looks at the screen you're using.", ["What does this error mean?", "Read this to me"]),
           F("watch", "screen", "Watch me while I work", "eye", "Abdoh watches your screen as you work: it tells you about mistakes, and gives tips if you want.", ["Watch me fill in this form and tell me if I get anything wrong", "Watch while I shop and give me suggestions"]),
           F("codoh", "codoh", "Codoh, your coding assistant", "code", "Open a folder and let Claude or ChatGPT read, change and run your code.", ["Abdoh, open Codoh"], "on", { where: { page: "codoh", label: "Codoh" } }),
@@ -278,7 +433,7 @@ const Bridge = (() => {
       demo: true,
       boot: async () => ({
         version: "0.16.2", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, board: currentRole ? demoBoard : [], gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async () => queue.splice(0),
       send: async (text) => {
@@ -436,8 +591,15 @@ const Bridge = (() => {
       open_mic_privacy: async () => {},
       restart: async () => {},
       claude_status: async () => ({
-        installed: true, signed_in: true, plan: "pro", method: "claude.ai", has_api_key: false,
-        has_openrouter_key: demoOpenRouter, openrouter_model: settings.claude.openrouter_model || "openrouter/auto",
+        installed: true, signed_in: true, plan: "pro", method: "claude.ai", has_api_key: false, api_key_source: "",
+        has_openrouter_key: demoOpenRouter, openrouter_key_source: demoOpenRouter ? (params.get("key") === "windows" ? "environment" : "file") : "",
+        has_gemini_key: demoGeminiKey, gemini_key_source: demoGeminiKey ? "file" : "", gemini: geminiStatus(),
+        gemini_model: settings.claude.gemini_model || "", gemini_key_model: settings.claude.gemini_key_model || "gemini-flash-latest",
+        // ?problem=limit: Claude's limit reached until 8 PM (the card's status)
+        health: params.get("problem") ? { code: { kind: params.get("problem"), message: "Claude's usage limit is reached. It resets at 8 PM.", until: new Date().setHours(20, 0, 0, 0) / 1000, resets_at: new Date().setHours(20, 0, 0, 0) / 1000 } } : {},
+        openrouter_model: settings.claude.openrouter_model || "openrouter/auto",
+        order: settings.claude.order, present: ["code", ...(demoChatGPT ? ["chatgpt"] : []), ...(demoGemini.state === "ready" ? ["gemini"] : []),
+          ...(demoOpenRouter ? ["openrouter"] : []), ...(demoGeminiKey ? ["gemini_key"] : [])],
         backend: settings.claude.backend, using: settings.claude.backend === "chatgpt" && demoChatGPT ? "chatgpt" : "code", connected: true,
         chatgpt: { connected: demoChatGPT, email: demoChatGPT ? "you@example.com" : "", plan_usage: demoChatGPT, model: settings.claude.chatgpt_model || "" },
         summary: settings.claude.backend === "chatgpt" && demoChatGPT ? "Using your ChatGPT plan." : "Connected with your Pro plan.",
@@ -481,31 +643,44 @@ const Bridge = (() => {
       },
       open_log: async () => true,
       catalog: async () => demoCatalog(),
+      ...codexApi,
+      ...geminiApi,
       codoh_state: async () => ({
         folders: codoh.folders,
         chats: Object.values(codoh.chats).map(summaryOf).sort((a, b) => b.updated - a.updated),
-        engines: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: { ready: demoChatGPT, why: demoChatGPT ? "" : "Your ChatGPT plan isn't connected. Connect it in Settings → AI." } },
-        default_engine: codoh.limited && demoChatGPT ? "chatgpt" : "claude",
+        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: codexAccount(), gemini: geminiAccount(),
+          openrouter: { ready: demoOpenRouter, plan: demoOpenRouter ? "your key" : "", why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", setup: "ready" } },
+        default_account: codoh.limited && demoCodex.state === "ready" ? "chatgpt" : "claude",
         limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
       }),
-      codoh_models: async () => ({
-        claude: [
+      codoh_models: async () => ({ accounts: [
+        { account: "claude", agent: "claude", name: "Claude", plan: "Claude Pro", ready: true, why: "", error: "", models: [
           { id: "default", name: "Default (recommended)", line: "Opus 5.5 · Best for everyday, complex tasks" },
           { id: "opus", name: "Opus 5.5", line: "For complex work and everyday tasks" },
           { id: "sonnet", name: "Sonnet 5.5", line: "Most efficient for simpler tasks" },
           { id: "fable", name: "Fable 5.2", line: "For your toughest challenges" },
           { id: "haiku", name: "Haiku 5.5", line: "Fastest for quick answers" },
-        ],
-        claude_plan: "Claude Pro",
-        chatgpt: demoChatGPT ? [{ id: "gpt-6.2", name: "GPT-6.2 Sol", line: "" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "" }] : [],
-        chatgpt_error: "",
-      }),
+        ] },
+        { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "Plus", ready: true, why: "", error: "", setup: "ready", models: [
+          { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs" }] },
+        { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: true, why: "", error: "", setup: "ready", models: [
+          { id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "The smartest" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "Quick" }] },
+        { account: "openrouter", agent: "opencode", name: "OpenRouter", plan: "", ready: demoOpenRouter, search: true, error: "",
+          why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", models: demoOpenRouter ? [
+            { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", line: "$3 / $15 per million tokens", agent: "claude" },
+            { id: "openai/gpt-6.2", name: "OpenAI: GPT-6.2", line: "$1.25 / $10 per million tokens", agent: "codex" },
+            { id: "qwen/qwen4-coder", name: "Qwen: Qwen4 Coder", line: "$0.30 / $1.20 per million tokens", agent: "opencode" },
+            { id: "z-ai/glm-5", name: "Z.ai: GLM 5", line: "$0.60 / $2.20 per million tokens", agent: "opencode" },
+            { id: "moonshotai/kimi-k3", name: "MoonshotAI: Kimi K3", line: "$0.60 / $2.50 per million tokens", agent: "opencode" },
+            { id: "deepseek/deepseek-v4", name: "DeepSeek: DeepSeek V4", line: "$0.27 / $1.10 per million tokens", agent: "opencode" }] : [] },
+      ].map((g) => (g.account === "chatgpt" && demoCodex.state !== "ready" ? { ...g, ...codexAccount(), plan: "", models: [] }
+        : g.account === "gemini" && demoGemini.state !== "ready" ? { ...g, ...geminiAccount(), models: [] } : g)) }),
       codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
       codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: 2 } : null }),
       codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
-      codoh_new_chat: async (folder, engine, model, mode) => {
+      codoh_new_chat: async (folder, account, model, mode) => {
         const id = `demo-${Date.now()}`;
-        codoh.chats[id] = { id, title: "New chat", folder, engine: engine || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
+        codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
         return { ok: true, chat: summaryOf(codoh.chats[id]) };
       },
       codoh_chat: async (id, since) => {
@@ -516,8 +691,25 @@ const Bridge = (() => {
       },
       codoh_send: async (id, text) => {
         const chat = codoh.chats[id];
+        const said = text;
+        const at = /^\s*@(gpt|gpt-6\.2 sol|gpt-6\.2 mini|opus 5\.5|opus|sonnet 5\.5|sonnet|fable 5\.2|fable|haiku 5\.5|haiku)(?=\s|$)/i.exec(text);
+        if (/^\s*@gpt(\s|$)/i.test(text)) {
+          return { ok: false, error: "Which one: GPT-6.2 Sol (ChatGPT) or GPT-6.2 mini (ChatGPT)?", typed: "gpt", choices: [
+            { account: "chatgpt", agent: "codex", model: "gpt-6.2", name: "GPT-6.2 Sol" }, { account: "chatgpt", agent: "codex", model: "gpt-6.2-mini", name: "GPT-6.2 mini" }] };
+        }
+        if (/^\s*@/.test(text) && !at) return { ok: false, error: `I don't know a model called ${text.trim().slice(1).split(" ")[0]}. Pick one from the list.`, typed: text.trim().slice(1).split(" ")[0] };
         if (chat.running) { (chat.queue = chat.queue || []).push(text); return { ok: true, queued: true }; }
-        chat.items.push(item("user", { text }));
+        if (at) {
+          const name = at[1].toLowerCase();
+          const account = name.startsWith("gpt") ? "chatgpt" : "claude";
+          const model = account === "chatgpt" ? (name.includes("mini") ? "gpt-6.2-mini" : "gpt-6.2") : name.split(" ")[0];
+          if (account !== chat.account) chat.items.push(item("note", { text: `Now with ${account === "claude" ? "Claude" : "ChatGPT"}. It got a summary of this chat.` }));
+          else if (model !== chat.model) chat.items.push(item("note", { text: `Now with ${at[1]}.` }));
+          chat.account = account; chat.agent = account === "chatgpt" ? "codex" : "claude"; chat.model = model;
+          text = text.slice(at[0].length).trim();
+          if (!text) return { ok: true, chat: summaryOf(chat) };
+        }
+        chat.items.push(item("user", { text: said }));
         if (chat.title === "New chat") chat.title = text.slice(0, 60);
         chat.updated = Date.now() / 1000;
         demoReply(chat, text);
@@ -538,7 +730,7 @@ const Bridge = (() => {
         if (ask.tool === "AskUserQuestion") {
           ask.answers = answers || {};
           const picked = Object.values(ask.answers)[0] || "";
-          chat.items.push(item("assistant", { engine: chat.engine, model: chat.model, text: decision === "deny" ? "Okay, I'll pick the newest one myself." : `Got it: **${picked}**. Adding it now, the same way as the others.` }));
+          chat.items.push(item("assistant", { by: byOf(chat), text: decision === "deny" ? "Okay, I'll pick the newest one myself." : `Got it: **${picked}**. Adding it now, the same way as the others.` }));
           chat.running = false; chat.status = "";
           return { ok: true };
         }
@@ -546,12 +738,12 @@ const Bridge = (() => {
           chat.status = "Editing src/settings.ts";
           setTimeout(() => {
             chat.items.push(tool("edit", "src/settings.ts", { diff: ask.diff }));
-            chat.items.push(item("assistant", { engine: chat.engine, model: chat.model, text: "Added a `theme` setting (`system`, `light` or `dark`). The toggle in the header switches it." }));
+            chat.items.push(item("assistant", { by: byOf(chat), text: "Added a `theme` setting (`system`, `light` or `dark`). The toggle in the header switches it." }));
             chat.items.push(item("done", { seconds: 12 }));
             chat.running = false; chat.status = "";
           }, 700);
         } else {
-          chat.items.push(item("assistant", { engine: chat.engine, model: chat.model, text: "Okay, I left `settings.ts` as it is. How would you like the theme stored?" }));
+          chat.items.push(item("assistant", { by: byOf(chat), text: "Okay, I left `settings.ts` as it is. How would you like the theme stored?" }));
           chat.running = false; chat.status = "";
         }
         return { ok: true };
@@ -559,14 +751,40 @@ const Bridge = (() => {
       codoh_configure: async (id, changes) => {
         const chat = codoh.chats[id];
         if (changes.model !== undefined) {
-          const [engine, model] = String(changes.model).includes(":") ? String(changes.model).split(":") : [chat.engine, changes.model];
-          if (engine !== chat.engine) chat.items.push(item("note", { text: `Now with ${engine === "claude" ? "Claude" : "ChatGPT"}. It got a summary of this chat.` }));
-          chat.engine = engine; chat.model = model;
+          const text = String(changes.model);
+          const [account, model] = text.includes(":") ? [text.slice(0, text.indexOf(":")), text.slice(text.indexOf(":") + 1)] : [chat.account, text];
+          const runner = account === "openrouter" ? ({ anthropic: "claude", openai: "codex" }[model.split("/")[0]] || "opencode")
+            : { chatgpt: "codex", gemini: "antigravity" }[account] || "claude";
+          const names = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", openrouter: `${model} in ${{ claude: "Claude Code", codex: "Codex", opencode: "OpenCode" }[runner]}` };
+          if (account !== chat.account || runner !== chat.agent) chat.items.push(item("note", { text: `Now with ${names[account]}. It got a summary of this chat.` }));
+          chat.account = account; chat.agent = runner; chat.model = model;
+        }
+        if (changes.agent) {
+          if (chat.account !== "openrouter") return { ok: false, error: "Only OpenRouter's models can run in another agent." };
+          chat.agent = changes.agent;
+          chat.items.push(item("note", { text: `Now with ${chat.model} in ${{ claude: "Claude Code", codex: "Codex", opencode: "OpenCode" }[changes.agent]}.` }));
         }
         if (changes.mode) chat.mode = changes.mode;
         if (changes.effort !== undefined) chat.effort = changes.effort;
         return { ok: true, chat: summaryOf(chat) };
       },
+      codoh_steps_edit: async (id, n, changes) => {
+        const card = codoh.chats[id].items.find((i) => i.kind === "steps");
+        const step = card.run.steps[n];
+        if (changes.task) step.task = changes.task;
+        if (changes.kind) step.kind = changes.kind;
+        if (changes.model) { const [account, model] = changes.model.split(":"); step.model = Object.values(M).find((m) => m.account === account && m.model === model) || { account, agent: account === "chatgpt" ? "codex" : "claude", model, name: model }; }
+        if (changes.remove) card.run.steps.splice(n, 1);
+        touch(codoh.chats[id], card);
+        return { ok: true };
+      },
+      codoh_steps_action: async (id, action) => {
+        const card = codoh.chats[id].items.find((i) => i.kind === "steps");
+        card.run.state = { run: "running", cancel: "cancelled", stop: "stopped", retry: "running", skip: "running" }[action] || card.run.state;
+        touch(codoh.chats[id], card);
+        return { ok: true };
+      },
+      codoh_steps_at_once: async () => ({ ok: true }),
       codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); return { ok: true }; },
       codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
       codoh_changes: async () => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 }, files: [
@@ -600,10 +818,19 @@ const Bridge = (() => {
       phone_state: async () => demoPhone.state(),
       open_phone_file: async () => ({ ok: true }),
       show_phone_file: async () => ({ ok: true }),
+      open_ai_picture: async () => ({ ok: true }),
+      show_ai_picture: async () => ({ ok: true }),
       phone_share: async () => demoPhone.share(),
       phone_unshare: async () => ({ ok: true }),
       phone_pair: async () => ({ ok: true, url: "https://laptop.tail1234.ts.net/#pair=K7MX-2Q9P", code: "K7MX-2Q9P", minutes: 30,
         qr: '<svg viewBox="0 0 29 29" xmlns="http://www.w3.org/2000/svg"><rect width="29" height="29" fill="#fff"/><path fill="#111" d="M2 2h7v7H2zM20 2h7v7h-7zM2 20h7v7H2zM4 4v3h3V4zM22 4v3h3V4zM4 22v3h3v-3zM11 2h2v2h-2zM14 4h2v3h-2zM11 8h3v2h-3zM16 10h3v2h-3zM10 12h2v4h-2zM13 13h4v2h-4zM18 14h3v3h-3zM22 12h3v2h-3zM11 17h2v3h-2zM14 18h4v2h-4zM20 19h2v3h-2zM23 21h4v2h-4zM12 22h3v3h-3zM16 23h3v4h-3zM21 25h4v2h-4zM2 11h3v2H2zM6 13h3v3H6zM2 16h2v2H2z"/></svg>' }),
+      google_state: async () => ({ set_up: true, connected: params.get("google") !== "off", email: "sam.example@gmail.com",
+        missing: params.get("google") === "partial" ? "the calendar" : "", send_without_asking: settings.mail_send_without_asking || false }),
+      google_connect: async () => ({ ok: true, url: "https://accounts.google.com/o/oauth2/v2/auth" }),
+      google_progress: async () => ({ state: "done", error: "", warning: "" }),
+      google_disconnect: async () => ({ ok: true, revoked: true }),
+      google_send_without_asking: async (on) => { settings.mail_send_without_asking = on; return { ok: true }; },
+      phone_forget_where: async (id) => { demoPhone.phones = demoPhone.phones.map((p) => (p.id === id ? { ...p, located: undefined } : p)); return { ok: true, phones: demoPhone.phones }; },
       phone_remove: async (id) => { demoPhone.phones = demoPhone.phones.filter((p) => p.id !== id); return { ok: true, phones: demoPhone.phones }; },
       open_power_settings: async () => {},
     };
@@ -612,7 +839,7 @@ const Bridge = (() => {
   /* The demo's Settings → Phone. */
   const demoPhone = {
     stage: params.get("phone") || "ready",
-    phones: [{ id: "a1", name: "iPhone", added: Date.now() / 1000 - 86400 * 3, seen: Date.now() / 1000 - 300 }],
+    phones: [{ id: "a1", name: "iPhone", added: Date.now() / 1000 - 86400 * 3, seen: Date.now() / 1000 - 300, located: Date.now() / 1000 - 7200 }],
     state() {
       const s = this.stage;
       const order = ["off", "install", "signin", "share", "https", "ready"];
@@ -631,8 +858,43 @@ const Bridge = (() => {
     },
   };
 
+  /* ?demo=empty: a new install, with nothing made yet and the values Python sends as null
+     (scripts/check_pages.py looks for "null" or "undefined" on every page with it). */
+  function emptyDemo(api) {
+    const none = async () => ({ ok: true });
+    return {
+      ...api,
+      commands: async () => ({ ok: true, commands: [], templates: [] }),
+      modes: async () => ({ ok: true, modes: [], templates: [], current: null, displays: [], outputs: [], icons: {}, roles: [] }),
+      roles: async () => ({ ok: true, roles: [], suggestions: [], current: null }),
+      memory: async () => ({ ok: true, entries: [], max_entries: 60, max_chars: 4000, chars: 0 }),
+      conversations: async () => ({ days: [], keep_days: 7, since: "", since_date: "" }),
+      displays: async () => ({ displays: [] }),
+      lamps: async () => ({ lamps: [], options: { colours: [], whites: [], scenes: [] } }),
+      lamp_states: async () => ({ options: { colours: [], whites: [], scenes: [] }, lamps: [] }),
+      codoh_state: async () => ({ folders: [], chats: [], accounts: { claude: { ready: false, plan: "", why: "Claude Code isn't installed." }, chatgpt: { ready: false, plan: "", why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", setup: "missing" },
+        gemini: { ready: false, plan: "", why: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", setup: "missing" } },
+        default_account: "claude", limited_until: 0, limited_text: "" }),
+      codoh_models: async () => ({ accounts: [
+        { account: "claude", agent: "claude", name: "Claude", plan: "", ready: false, why: "Claude Code isn't installed.", error: "", models: [] },
+        { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "", ready: false, why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", error: "", setup: "missing", models: [] },
+        { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: false, why: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", error: "", setup: "missing", models: [] },
+        { account: "openrouter", agent: "opencode", name: "OpenRouter", plan: "", ready: false, why: "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", error: "", search: true, models: [] }] }),
+      mic_volume: async () => ({ ok: false }),
+      phone_state: async () => ({ on: false, running: false, port: 47811, error: "", download: "", phones: [], tailscale: { installed: false, running: false, signed_in: false, https: false, shared: false, address: "", error: "" } }),
+      logs: async () => ({ ok: true, entries: [], total: 0, problems: 0, path: "" }),
+      claude_status: async () => ({ installed: false, signed_in: false, plan: "", method: "", has_api_key: false, api_key_source: "", has_openrouter_key: false,
+        openrouter_key_source: "", has_gemini_key: false, gemini_key_source: "", gemini: { state: "missing", error: "", version: "", note: "" },
+        gemini_model: "", gemini_key_model: "gemini-flash-latest",
+        health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
+        chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
+      connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
+      stop_watching: none,
+    };
+  }
+
   const ready = new Promise((resolve) => {
-    if (params.has("demo")) return resolve(demoApi());
+    if (params.has("demo")) return resolve(params.get("demo") === "empty" ? emptyDemo(demoApi()) : demoApi());
     const api = () => window.pywebview && window.pywebview.api;
     if (api() && api().boot) return resolve(api());
     window.addEventListener("pywebviewready", () => resolve(api()));

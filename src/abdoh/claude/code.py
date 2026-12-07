@@ -35,7 +35,14 @@ from datetime import datetime
 from pathlib import Path
 
 from abdoh.about import about
-from abdoh.claude.brain import Brain, BrainError, stamp, system_prompt
+from abdoh.claude.brain import (
+    SIGNED_OUT,
+    UNREACHABLE,
+    Brain,
+    BrainError,
+    stamp,
+    system_prompt,
+)
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
@@ -247,7 +254,9 @@ def limit_error(resets_at=None) -> BrainError:
 def failure(detail: str) -> BrainError:
     """The error to raise for what Claude Code reported (a limit is marked as one)."""
     message = error_message(detail)
-    return limit_error() if message == LIMIT else BrainError(message)
+    if message == LIMIT:
+        return limit_error()
+    return BrainError(message, kind=SIGNED_OUT if message == NOT_SIGNED_IN else "")
 
 
 def error_message(detail: str) -> str:
@@ -370,6 +379,7 @@ class ClaudeCodeBrain(Brain):
     """
 
     name = "Claude Code"
+    account_id = "code"
     remembers = True
     MAX_TURNS = 40
     IDLE_SECONDS = 600.0
@@ -537,7 +547,7 @@ class ClaudeCodeBrain(Brain):
         except OSError as e:
             stderr.close()
             log.error("Couldn't start Claude Code (%s): %s", self.exe, e)
-            raise BrainError(START_FAILED) from e
+            raise BrainError(START_FAILED, kind=UNREACHABLE) from e
         log.debug("Claude Code started")
         self._started_with = self._setup()
         return _Session(proc, stderr)

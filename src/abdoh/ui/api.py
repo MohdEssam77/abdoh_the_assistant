@@ -168,6 +168,7 @@ def _open_path(target) -> None:
 # Installing an update: the window says so for this long, then Abdoh closes for the installer.
 UPDATE_CLOSE_SECONDS = 2.0
 PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
+AI_PICTURE_GONE = "That picture isn't in Pictures › Abdoh any more."
 # Edge made no PDF: the page opens the print dialog instead.
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
 
@@ -637,7 +638,11 @@ class AppApi:
         key = str(key or "").strip()
         if key and (len(key) < 8 or any(c.isspace() for c in key)):
             return {"ok": False, "error": "That doesn't look like a Munsit key."}
-        save_api_key(self._cfg.env_path, key, MUNSIT_KEY)
+        try:
+            save_api_key(self._cfg.env_path, key, MUNSIT_KEY)
+        except OSError as e:
+            log.warning("Couldn't save the Munsit key: %s", e)
+            return {"ok": False, "error": f"Couldn't save the key: {e.strerror or e}."}
         cfg = self._config()
         return {"ok": True, "settings": settings_view(cfg), "restart": self._restart_needed(cfg)}
 
@@ -827,6 +832,39 @@ class AppApi:
             self._open_path(str(path.parent))
         return {"ok": True}
 
+    def _ai_picture(self, path) -> Path | None:
+        """A picture made by AI, only from where they're kept (Pictures, Abdoh)."""
+        from abdoh.claude.code import user_folders
+        from abdoh.pictures import AI_FOLDER
+
+        folder = (user_folders()["Pictures"] / AI_FOLDER).resolve()
+        try:
+            found = Path(str(path or "")).resolve()
+        except (OSError, ValueError):
+            return None
+        return found if found.parent == folder and found.is_file() else None
+
+    def open_ai_picture(self, path) -> dict:
+        """The board's Open: a picture made by AI, in the Photos app (or what opens pictures)."""
+        found = self._ai_picture(path)
+        if found is None:
+            return {"ok": False, "error": AI_PICTURE_GONE}
+        self._open_path(str(found))
+        return {"ok": True}
+
+    def show_ai_picture(self, path) -> dict:
+        """The board's Show in folder: Pictures, Abdoh, with the picture selected."""
+        found = self._ai_picture(path)
+        if found is None:
+            return {"ok": False, "error": AI_PICTURE_GONE}
+        if sys.platform == "win32":
+            import subprocess
+
+            subprocess.Popen(["explorer", f"/select,{found}"])  # noqa: S603, S607
+        else:
+            self._open_path(str(found.parent))
+        return {"ok": True}
+
     def open_folder(self, which) -> bool:
         """Open Abdoh's data folder ("data": settings and commands) or its log folder."""
         cfg = self._config()
@@ -858,6 +896,61 @@ class AppApi:
     def codoh_models(self, refresh=False) -> dict:
         return self._codoh_manager().models(bool(refresh))
 
+    # Codex, which runs Codoh's chats on the ChatGPT plan (codoh/agents/codex_setup.py)
+
+    def _codex(self):
+        from abdoh.codoh.agents import codex_setup
+
+        return codex_setup.shared(self._cfg.app_dir)  # the same one Codoh uses
+
+    def codex_status(self) -> dict:
+        """{state: checking, missing, downloading, signed_out, signing_in, ready or failed,
+        progress, error, url, plan, email, version}"""
+        return self._codex().status()
+
+    def codex_setup(self) -> dict:
+        """Download Codex if it isn't there, then sign it in to ChatGPT if it isn't."""
+        return self._codex().setup()
+
+    def codex_sign_in(self) -> dict:
+        return self._codex().sign_in()
+
+    def codex_cancel(self) -> dict:
+        return self._codex().cancel()
+
+    def codex_sign_out(self) -> dict:
+        return self._codex().sign_out()
+
+    # ----- your Gemini plan, through Antigravity (Codoh and Abdoh's chat share it) -----
+
+    def _agy(self):
+        from abdoh.codoh.agents import agy_setup
+
+        return agy_setup.shared(self._cfg.app_dir)
+
+    def gemini_status(self) -> dict:
+        """{state: checking, missing, installing, signed_out, signing_in, ready or failed,
+        error, version, note}. Signed in (or out) since the last time: Abdoh reconnects."""
+        status = self._agy().status()
+        ready = status["state"] == "ready"
+        before, self._gemini_ready = getattr(self, "_gemini_ready", None), ready
+        if before is not None and before != ready and status["state"] != "checking":
+            self.refresh_claude()
+        return status
+
+    def gemini_setup(self) -> dict:
+        """Install Antigravity if it isn't there, then sign in to Google if it isn't."""
+        return self._agy().setup()
+
+    def gemini_sign_in(self) -> dict:
+        return self._agy().sign_in()
+
+    def gemini_cancel(self) -> dict:
+        return self._agy().cancel()
+
+    def gemini_sign_out(self) -> dict:
+        return self._agy().sign_out()
+
     def codoh_open_folder(self, path=None) -> dict:
         """Open a project folder: the one given, or one picked in the folder dialog."""
         if not path:
@@ -872,8 +965,8 @@ class AppApi:
     def codoh_forget_folder(self, path) -> dict:
         return self._codoh_manager().forget_folder(str(path))
 
-    def codoh_new_chat(self, folder, engine="", model="", mode="") -> dict:
-        return self._codoh_manager().new_chat(str(folder), str(engine), str(model), str(mode))
+    def codoh_new_chat(self, folder, account="", model="", mode="") -> dict:
+        return self._codoh_manager().new_chat(str(folder), str(account), str(model), str(mode))
 
     def codoh_chat(self, chat_id, since=0) -> dict:
         return self._codoh_manager().chat(str(chat_id), int(since or 0))
@@ -883,6 +976,21 @@ class AppApi:
 
     def codoh_stop(self, chat_id) -> dict:
         return self._codoh_manager().stop(str(chat_id))
+
+    def codoh_steps_edit(self, chat_id, n, changes) -> dict:
+        """A step of the plan card changed (its model, task, kind, or removed)."""
+        return self._codoh_manager().steps_edit(str(chat_id), int(n), dict(changes or {}))
+
+    def codoh_steps_action(self, chat_id, action) -> dict:
+        """The plan card's and a step's buttons: run, cancel, retry, skip, stop."""
+        return self._codoh_manager().steps_action(str(chat_id), str(action))
+
+    def codoh_steps_at_once(self, on) -> dict:
+        """Run a task's steps without showing the plan card first (Settings too)."""
+        result = self.save_settings({"codoh_steps_at_once": bool(on)})
+        if result.get("ok") and self._codoh is not None:
+            self._codoh.cfg.codoh_steps_at_once = bool(on)
+        return result
 
     def codoh_answer(self, chat_id, item_id, decision, answers=None) -> dict:
         return self._codoh_manager().answer(
@@ -1036,6 +1144,11 @@ class AppApi:
         phones = self._phones()
         return {"ok": phones.remove(str(phone_id)), "phones": phones.list()}
 
+    def phone_forget_where(self, phone_id) -> dict:
+        """Settings, Phone: "Forget where it was" (find my phone, story 176)."""
+        phones = self._phones()
+        return {"ok": phones.set_where(str(phone_id), None), "phones": phones.list()}
+
     def open_power_settings(self) -> None:
         """Windows' power and sleep settings: a laptop that sleeps can't answer the phone."""
         self._open_path("ms-settings:powersleep")
@@ -1064,12 +1177,15 @@ class AppApi:
 
     def _claude_action(self, action, *args, refresh: bool = False) -> dict:
         try:
-            action(*args)
+            note = action(*args)
         except self._claude().SetupError as e:
             return {"ok": False, "error": str(e)}
+        except OSError as e:
+            log.warning("An AI setting couldn't be changed: %s", e)
+            return {"ok": False, "error": f"That didn't work: {e.strerror or e}."}
         if refresh:
             self.refresh_claude()
-        return {"ok": True}
+        return {"ok": True, "note": note} if isinstance(note, str) and note else {"ok": True}
 
     # ----- smart lamps -----
 
@@ -1180,6 +1296,16 @@ class AppApi:
             self._claude().set_openrouter_key, self._config(), str(key or ""), refresh=True
         )
 
+    def set_gemini_key(self, key) -> dict:
+        """Save your own Gemini API key on this computer ("" removes it)."""
+        return self._claude_action(
+            self._claude().set_gemini_key, self._config(), str(key or ""), refresh=True
+        )
+
+    def gemini_models(self) -> dict:
+        """The Gemini models: your plan's (Antigravity's) and your key's."""
+        return self._claude().gemini_models(self._config())
+
     def openrouter_models(self) -> dict:
         """The models on OpenRouter (its public list), to pick one in Settings."""
         return self._claude().openrouter_models()
@@ -1191,9 +1317,10 @@ class AppApi:
     def picture_price(self, model) -> dict:
         return self._claude().picture_price(str(model or ""))
 
-    def claude_test(self) -> dict:
-        """Ask Claude for one word, to check the connection."""
-        return self._claude().check_connection(self._config())
+    def claude_test(self, which="") -> dict:
+        """Ask the AI for one word, to check the connection: `which` account (code, api,
+        openrouter, chatgpt, ...), or "" for the one that answers now."""
+        return self._claude().check_connection(self._config(), str(which or ""))
 
     # ----- your ChatGPT plan (Sign in with ChatGPT) -----
 
@@ -1223,6 +1350,33 @@ class AppApi:
         result = chatgpt.disconnect(self._config())
         self.refresh_claude()
         return result
+
+    # ----- email and calendar (Connect with Google, story 177) -----
+
+    def google_state(self) -> dict:
+        from abdoh.google import auth
+
+        return auth.state(self._config())
+
+    def google_connect(self) -> dict:
+        """Start "Connect with Google": Google's page opens in your browser."""
+        from abdoh.google import auth
+
+        return auth.connect(self._config(), open_browser=self._open_url)
+
+    def google_progress(self) -> dict:
+        from abdoh.google import auth
+
+        return auth.progress()
+
+    def google_disconnect(self) -> dict:
+        """Revoked at Google, the tokens deleted here."""
+        from abdoh.google import auth
+
+        return auth.disconnect(self._config())
+
+    def google_send_without_asking(self, on) -> dict:
+        return self.save_settings({"mail_send_without_asking": bool(on)})
 
     def refresh_claude(self) -> None:
         """The connection changed (signed in, installed, key): Abdoh reconnects."""

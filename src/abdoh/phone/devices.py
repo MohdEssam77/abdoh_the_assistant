@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import secrets
 import threading
 import time
@@ -61,6 +62,23 @@ def phone_name(user_agent: str) -> str:
     return "Phone"
 
 
+def clean_where(data) -> dict | None:
+    """A place as kept: {lat, lon, accuracy (metres), at}, or None if it isn't one."""
+    if not isinstance(data, dict):
+        return None
+    try:
+        lat, lon = float(data["lat"]), float(data["lon"])
+        accuracy = max(0.0, float(data.get("accuracy") or 0.0))
+        at = float(data["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not all(map(math.isfinite, (lat, lon, accuracy, at))):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return {"lat": round(lat, 6), "lon": round(lon, 6), "accuracy": round(accuracy), "at": at}
+
+
 class Phones:
     """The paired phones (phones.json in Abdoh's folder) and the current pairing code."""
 
@@ -95,6 +113,9 @@ class Phones:
                     phone["push"] = p["push"]
                 if p.get("kind") == SHORTCUTS and isinstance(p.get("owner"), str):
                     phone["kind"], phone["owner"] = SHORTCUTS, p["owner"]
+                where = clean_where(p.get("where"))
+                if where is not None:  # where it was last (story 176)
+                    phone["where"] = where
                 read.append(phone)
         return read
 
@@ -165,10 +186,43 @@ class Phones:
         return None
 
     def list(self) -> list[dict]:
-        """The paired phones, newest first, without their keys."""
+        """The paired phones, newest first, without their keys ("located": when it was last
+        somewhere, if it keeps that)."""
         with self._lock:
-            phones = [{k: p[k] for k in ("id", "name", "added", "seen")} for p in self._phones]
+            phones = [{**{k: p[k] for k in ("id", "name", "added", "seen")},
+                       **({"located": p["where"]["at"]} if p.get("where") else {})}
+                      for p in self._phones]  # fmt: skip
         return sorted(phones, key=lambda p: p.get("added") or 0, reverse=True)
+
+    def own(self) -> "list[dict]":  # (list is the method above, in here)
+        """The phones themselves (not their Shortcuts), newest first: id, name, seen, where."""
+        with self._lock:
+            phones = [{"id": p["id"], "name": p["name"], "added": p.get("added"),
+                       "seen": p.get("seen"), "where": dict(p["where"]) if p.get("where") else None}
+                      for p in self._phones if p.get("kind") != SHORTCUTS]  # fmt: skip
+        return sorted(phones, key=lambda p: p.get("added") or 0, reverse=True)
+
+    # ----- where a phone was last (story 176) -----
+
+    def set_where(self, phone_id: str, where: dict | None) -> bool:
+        """Where the phone is now ({lat, lon, accuracy}), kept with the time: only the latest,
+        never a history. None forgets it. False: no such phone, or not a place."""
+        if where is not None:
+            where = clean_where({**where, "at": self._clock()})
+            if where is None:
+                return False
+        with self._lock:
+            phone = next((p for p in self._phones if p["id"] == phone_id
+                          and p.get("kind") != SHORTCUTS), None)  # fmt: skip
+            if phone is None:
+                return False
+            if where is None:
+                if phone.pop("where", None) is None:
+                    return True
+            else:
+                phone["where"] = where
+            self._write()
+            return True
 
     # ----- notifications (phone/push.py) -----
 

@@ -654,6 +654,33 @@ select.input.compact { width: 280px; max-width: 46vw; }
 .point p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
 
 .claude-summary { margin: 0 0 4px; font-weight: 600; }
+/* The AI card: who answers now, your accounts (one block each), which one answers */
+.ai-now { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); }
+.ai-now .label { flex: 1; min-width: 0; }
+.ai-now .label b { display: block; font-weight: 650; font-size: 14.5px; }
+.ai-now .label small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.ai-now .label small:first-child { font-size: 11.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); }
+.ai-section { margin: 18px 0 2px; font-size: 11.5px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); }
+.ai-account { padding: 12px 0; border-top: 1px solid var(--border); }
+.ai-accounts > .ai-account:first-child { border-top: 0; }
+.ai-account-head { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
+.ai-account-head .label { flex: 1 1 240px; min-width: 0; }
+.ai-account-head .label b { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.ai-account-head .label small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; margin-top: 1px; }
+.ai-in-use { font-size: 11px; font-weight: 650; color: var(--accent-text); background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
+.ai-problem { margin: 6px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--danger); }
+.ai-options { margin-top: 6px; }
+.ai-options > summary { cursor: pointer; width: fit-content; font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 2px 0; }
+.ai-options > summary:hover { color: var(--text); }
+.ai-options > .row { padding-left: 14px; border-left: 2px solid var(--border); }
+.ai-options[open] > summary { margin-bottom: 4px; }
+.ai-order { list-style: none; margin: 0 0 4px; padding: 0 0 0 2px; display: grid; gap: 2px; }
+.ai-order li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 2px 4px 2px 10px; border-radius: 10px; background: var(--panel-2); }
+.ai-order li.skipped .ai-order-name, .ai-order li.skipped .ai-order-n { color: var(--faint); }
+.ai-order-n { width: 16px; text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); }
+.ai-order-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; }
+.ai-order .faint { font-size: 12px; }
+.ai-order .moves { display: flex; gap: 0; }
 .fine { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
 .tag svg { width: 12px; height: 12px; }
 
@@ -944,3 +971,5 @@ details.card.advanced[open] > summary .chev svg { transform: rotate(180deg); }
 .phone-list-head + .row { border-top: 0; }
 @media (max-width: 860px) { .phone-pair { flex-direction: column; } }
 
+.board-picture-actions { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
+@media print { .board-picture-actions { display: none; } }

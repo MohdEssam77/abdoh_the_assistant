@@ -6,7 +6,7 @@ how a feature is meant to work. Tests check that every page, setting and permiss
 exists.
 
 A feature: id, section, title, icon, line (one sentence), what (a few sentences), say (phrases
-to try), steps, where ({page, label, anchor}), tips, needs ("claude", "claude_code", "chatgpt",
+to try), steps, where ({page, label, anchor}), tips, needs ("claude", "claude_code", "tools", "chatgpt",
 "openrouter", "lamps"), setting (a switch that turns it off: "memory", "claude.allow_screen",
 or "follow_up_seconds" for a number that is off at 0), try (a harmless phrase the page may send).
 """
@@ -319,21 +319,41 @@ FEATURES: list[dict] = [
     {
         "id": "fallback",
         "section": "claude",
-        "title": "ChatGPT when Claude's limit runs out",
+        "title": "The next AI when one runs out",
         "icon": "swap",
-        "line": "With both connected, your ChatGPT plan takes over until Claude's limit resets.",
-        "what": "When Claude's usage limit is reached, Abdoh says so once (“Claude's limit is used "
-        "up until 8:50 PM, so your ChatGPT plan answers for now”), ChatGPT answers until then, and "
-        "Claude comes back by itself. Codoh's chats switch too.",
+        "line": "When one of your AI accounts can't answer (its limit, credit or key), the next "
+        "one does.",
+        "what": "Automatic goes through your AI accounts in your order. When one can't answer, "
+        "Abdoh says so once (“Claude's limit is used up until 8:50 PM, so your ChatGPT plan "
+        "answers for now”), the next one answers, and the first comes back by itself once its "
+        "limit resets. Codoh's chats move too.",
         "say": [],
         "steps": [
-            "Connect your ChatGPT plan in Settings → AI.",
-            "Leave “When Claude's limit runs out” on.",
+            "Connect two or more AI accounts in Settings → AI.",
+            "Keep “Which one answers” on Automatic, and put them in the order you like.",
         ],
-        "where": {"page": "settings", "label": "Settings → AI → When Claude's limit runs out"},
-        "needs": "chatgpt",
+        "where": {"page": "settings", "label": "Settings → AI → Which one answers"},
+        "needs": "two_ais",
         "setting": "claude.fallback",
-        "tips": ["ChatGPT has no file tools or Gmail; those wait for Claude."],
+        "tips": ["Only your Claude account has file tools and Gmail; those wait for it."],
+    },
+    {
+        "id": "pictures",
+        "section": "claude",
+        "title": "Pictures made by AI",
+        "icon": "board",
+        "line": "Ask for a picture: it appears on the board and stays in Pictures › Abdoh.",
+        "what": "With an OpenRouter key, whichever AI answers can have a picture made: it opens "
+        "on the board (on your phone too when you asked from there, as a card you can save to "
+        "Photos). Every one is kept in Pictures › Abdoh; the board's Open and Show in folder "
+        "open it, and “put it on my desktop” copies the latest one there.",
+        "say": ["Make me a picture of a really cool coffee mug", "Put it on my desktop"],
+        "steps": ["Save an OpenRouter key in Settings → AI.", "Ask for a picture, in any words."],
+        "where": {"page": "settings", "label": "Settings → AI → OpenRouter key → Options"},
+        "needs": "openrouter",
+        "tips": [
+            "A picture costs a little (FLUX 3 Klein: about $0.009); the same one again is free."
+        ],
     },
     {
         "id": "files",
@@ -343,7 +363,9 @@ FEATURES: list[dict] = [
         "line": "Claude sorts files and reads your mail and calendar, asking before changes.",
         "what": "With Claude Code, Claude works with the files in your folders (and runs "
         "PowerShell), and uses the services connected to your Claude account, like Gmail and "
-        "Google Calendar. It asks before deleting, overwriting or sending anything.",
+        "Google Calendar. Your other AI accounts work with your files through their own agent "
+        "(Codex for ChatGPT, Antigravity for Gemini, OpenCode for a key). It asks before "
+        "deleting, overwriting or sending anything.",
         "say": [
             "How many files are in my Downloads?",
             "What's on my calendar tomorrow?",
@@ -351,7 +373,7 @@ FEATURES: list[dict] = [
         ],
         "steps": ["Permissions → Work with your files.", "Permissions → Connected services."],
         "where": {"page": "permissions", "label": "Permissions"},
-        "needs": "claude_code",
+        "needs": "tools",
         "setting": "claude.allow_files",
         "tips": ["Limit it to some folders under “Folders Claude may use”."],
     },
@@ -717,7 +739,9 @@ FEATURES: list[dict] = [
 NEEDS_TEXT = {
     "claude": "Connect an AI",
     "claude_code": "Needs Claude Code",
+    "tools": "Needs Claude Code, or an AI's agent",
     "chatgpt": "Connect ChatGPT",
+    "two_ais": "Connect a second AI",
     "openrouter": "Needs an OpenRouter key",
     "lamps": "Find your lamps",
 }
@@ -746,14 +770,29 @@ def _ready(cfg: Config) -> dict[str, bool]:
         chatgpt = Account.of(cfg).plan_usage
     except Exception:
         chatgpt = False
+    try:
+        from abdoh.codoh.agents import agy_setup
+
+        gemini = agy_setup.shared(cfg.app_dir).usable()
+    except Exception:
+        gemini = False
+    try:
+        from abdoh.codoh.agents import codex_setup
+
+        codex = chatgpt and codex_setup.shared(cfg.app_dir).exe() is not None
+    except Exception:
+        codex = False
     lamps = Path(cfg.app_dir / "lamps.json")
+    ais = (exe, cfg.has_api_key, cfg.has_openrouter_key, chatgpt, gemini, cfg.has_gemini_key)
     return {
         "claude_code": bool(exe),
+        # Files and the web: Claude Code's own tools, or an account's agent (claude/work.py).
+        "tools": bool(exe) or codex or gemini or cfg.has_gemini_key or cfg.has_openrouter_key,
         "chatgpt": chatgpt,
         "openrouter": cfg.has_openrouter_key,
-        "claude": cfg.claude.backend != "off"
-        and bool(exe or cfg.has_api_key or cfg.has_openrouter_key or chatgpt),
+        "claude": cfg.claude.backend != "off" and any(ais),
         "lamps": lamps.exists() and lamps.stat().st_size > 4,
+        "two_ais": sum(map(bool, ais)) > 1,
     }
 
 
@@ -790,6 +829,8 @@ def ai_in_use(cfg: Config) -> str:
         return "Claude"
     if via == "chatgpt":
         return "ChatGPT"
+    if via in ("gemini", "gemini_key"):
+        return "Gemini"
     if via == "openrouter":
         return maker_name(cfg.claude.openrouter_model) or "the AI"
     return "Claude"

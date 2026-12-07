@@ -72,6 +72,7 @@ def state_line(
     screens: str = "",
     role: str = "",
     lamps: str = "",
+    pictures: str = "",
 ) -> str:
     """How Abdoh is right now, for the start of a message: "mode: Work; voice replies on;
     screens: 1 laptop (on); not connected: 2 HP 32f; lamps: Desk lamp (colours and whites)"."""
@@ -83,6 +84,8 @@ def state_line(
         parts.append(f"screens: {screens}")
     if lamps:
         parts.append(f"lamps: {lamps}")
+    if pictures:
+        parts.append(pictures)  # "AI pictures: on (flux-3-image-klein, credit left $4.37)"
     if role:
         parts.append(role)  # last: "acting as German teacher: <its instructions>"
     return "; ".join(parts)
@@ -167,6 +170,19 @@ def _thinking(cfg: Config, via: str) -> str:
             f"you run as the ChatGPT model {model}, paid by the user's own ChatGPT plan (no "
             "files, web search or connectors there)"
         )
+    elif via == "gemini":
+        model = c.gemini_model or "Antigravity's default model"
+        how = (
+            f"you run as the Gemini model {model}, inside Google's Antigravity agent with the "
+            "user's own Gemini plan (its own tools: the web and the user's files, as Abdoh's "
+            "settings allow; no connectors)"
+        )
+    elif via == "gemini_key":
+        model = c.gemini_key_model or "gemini-flash-latest"
+        how = (
+            f"you run as the Gemini model {model} through the Gemini API with the user's own "
+            "key (no files, web search or connectors there)"
+        )
     else:
         model = c.code_model or "the user's Claude Code default model"
         how = (
@@ -175,9 +191,11 @@ def _thinking(cfg: Config, via: str) -> str:
         )
     effort = c.effort or "default"
     backup = ""
-    if via == "code" and c.fallback and _safe(lambda: _chatgpt_ready(cfg), ""):
+    order = _safe(lambda: _order(cfg), "") if c.backend == "auto" and c.fallback else ""
+    if order:
         backup = (
-            " When Claude's usage limit runs out, the user's ChatGPT plan answers until it resets."
+            " When an account can't answer (a used-up limit, no credit, a rejected key, can't "
+            f"reach it), the next of the user's AI accounts does, in this order: {order}."
         )
     return (
         f"{how}, effort {effort}. Answers are at most {c.voice_reply_max_sentences} "
@@ -185,10 +203,13 @@ def _thinking(cfg: Config, via: str) -> str:
     )
 
 
-def _chatgpt_ready(cfg: Config) -> str:
-    from abdoh.claude.chatgpt import Account
+def _order(cfg: Config) -> str:
+    """The user's AI accounts Automatic goes through, when there's more than one."""
+    from abdoh.claude.brain import auto_accounts
+    from abdoh.claude.chain import WHO
 
-    return "yes" if Account.of(cfg).plan_usage else ""
+    accounts = auto_accounts(cfg)
+    return ", ".join(WHO.get(a, a) for a in accounts) if len(accounts) > 1 else ""
 
 
 def _conversation(cfg: Config) -> str:

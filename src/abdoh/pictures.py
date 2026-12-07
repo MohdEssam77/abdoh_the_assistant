@@ -13,8 +13,10 @@ import hashlib
 import html
 import logging
 import re
+import shutil
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -52,10 +54,51 @@ class Picture:
     credit: str  # "Photo: Shisma, CC BY 4.0, Wikimedia Commons"
     title: str = ""
     ai: bool = False  # made by AI ([picture: draw: ...])
+    saved: str = ""  # ... and its copy in Pictures\Abdoh ("" if it couldn't be kept)
 
     def data_url(self) -> str:
         data = base64.b64encode(self.path.read_bytes()).decode("ascii")
         return f"data:{self.mime};base64,{data}"
+
+
+# Every picture made by AI is kept (it cost money): <Pictures>\Abdoh\<date> <a few words>.png
+AI_FOLDER = "Abdoh"
+NAME_WORDS = 6
+
+
+def keep_copy(data: bytes, mime: str, description: str, folder: Path, now=None) -> Path:
+    """Write an AI picture into `folder` as "2026-12-07 a really cool coffee mug.png" (with
+    " (2)" when that name is taken). Raises OSError."""
+    words = re.sub(r"[^\w\s-]", " ", description).split()[:NAME_WORDS]
+    stem = f"{(now or datetime.now()):%Y-%m-%d} {' '.join(words)}".strip()[:80].strip()
+    ext = TYPES.get(mime, ".png")
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path, n = folder / f"{stem}{ext}", 2
+    while path.exists():
+        path, n = folder / f"{stem} ({n}){ext}", n + 1
+    path.write_bytes(data)
+    return path
+
+
+def copy_to(source: Path, folder: Path) -> Path:
+    """Copy a kept picture into another folder, keeping its name (" (2)" when taken)."""
+    source, folder = Path(source), Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path, n = folder / source.name, 2
+    while path.exists():
+        path, n = folder / f"{source.stem} ({n}){source.suffix}", n + 1
+    shutil.copy2(source, path)
+    return path
+
+
+def latest(folder: Path) -> Path | None:
+    """The newest picture in `folder` (the AI pictures folder), or None."""
+    try:
+        found = [p for p in Path(folder).iterdir() if p.suffix.lower() in TYPES.values()]
+    except OSError:
+        return None
+    return max(found, key=lambda p: p.stat().st_mtime) if found else None
 
 
 def picture_lines(text: str) -> list[str]:
@@ -143,20 +186,26 @@ class Pictures:
             raise PictureError("There's nothing to draw.")
         name = "ai-" + hashlib.sha1(description.encode("utf-8")).hexdigest()[:20]
         credit_file = self.folder / f"{name}.txt"
+        saved_file = self.folder / f"{name}.saved"  # where its copy went
         for mime, ext in TYPES.items():
             kept = self.folder / f"{name}{ext}"
             if kept.exists():
                 credit = credit_file.read_text(encoding="utf-8") if credit_file.exists() else ""
-                return Picture(kept, mime, credit or "Made by AI", description, ai=True)
+                saved = saved_file.read_text(encoding="utf-8") if saved_file.exists() else ""
+                return Picture(kept, mime, credit or "Made by AI", description, True, saved)
         if self._ai is None:
             raise PictureError("I can't make pictures with AI here.")
-        data, mime, credit = self._ai(description)
+        made = self._ai(description)  # (bytes, mime, credit) and, maybe, where its copy went
+        data, mime, credit = made[:3]
+        saved = str(made[3]) if len(made) > 3 and made[3] else ""
         mime = mime if mime in TYPES else "image/png"
         self.folder.mkdir(parents=True, exist_ok=True)
         kept = self.folder / f"{name}{TYPES[mime]}"
         kept.write_bytes(data)
         credit_file.write_text(credit, encoding="utf-8")
-        return Picture(kept, mime, credit, description, ai=True)
+        if saved:
+            saved_file.write_text(saved, encoding="utf-8")
+        return Picture(kept, mime, credit, description, ai=True, saved=saved)
 
     def _commons(self, what: str) -> list[tuple[str, str, str]]:
         r = self._client().get(COMMONS, params={

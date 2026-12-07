@@ -113,13 +113,21 @@
     if (!phones.length) return state.on ? row("Your phones", "None paired yet.", null) : null;
     return el("div", { class: "phone-list" },
       el("div", { class: "phone-list-head" }, el("b", {}, "Your phones")),
-      phones.map((p) => row(p.name, `Paired ${ago(p.added)} · used ${ago(p.seen)}`,
-        el("button", { class: "btn small", onclick: async (e) => {
-          e.currentTarget.disabled = true;
-          await call("phone_remove", p.id);
-          toast(`Removed. That ${p.name} can't reach Abdoh any more.`);
-          redraw();
-        } }, "Remove"))));
+      phones.map((p) => row(p.name, [p.added ? `Paired ${ago(p.added)}` : "", p.seen ? `used ${ago(p.seen)}` : "not used yet",
+        p.located ? `last place kept ${ago(p.located)}` : ""].filter(Boolean).join(" · "),
+        el("div", { class: "btn-row" },
+          p.located ? el("button", { class: "btn small", title: "Abdoh keeps only the latest place, for “where's my phone?”", onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            await call("phone_forget_where", p.id);
+            toast(`Forgotten. Abdoh doesn't know where that ${p.name} was any more.`);
+            redraw();
+          } }, "Forget where it was") : null,
+          el("button", { class: "btn small", onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            await call("phone_remove", p.id);
+            toast(`Removed. That ${p.name} can't reach Abdoh any more.`);
+            redraw();
+          } }, "Remove")))));
   }
 
   async function draw(card, body) {

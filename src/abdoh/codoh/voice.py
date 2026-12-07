@@ -9,7 +9,13 @@ Claude writes one line, `ACTION codoh: <verb> | <folder> | <message>`:
   set | <model, mode or effort>   for that chat ("opus", "full access", "high")
   allow | always | deny          what that chat waits for the user to allow
   answer | <words>               the question it asked
-  stop                            its reply stops
+  stop                            its reply stops (or its steps, or their discussion)
+  skip                            the step running now (or the one that failed): the next begins
+  to | <agent> | <message>        for one agent of the chat's steps ("tell Astra to also check
+                                  the tests"): now if it's working, else with its step's task
+
+A message for several models ("plan it with Opus, then have Sonnet build it") goes as it is:
+Codoh makes the steps, and they start at once.
 
 A folder is a full path, or a name as the user said it ("my portfolio", "abdoh the
 assistant"), found among Codoh's folders and the folders in the usual places. Chats started or
@@ -40,6 +46,7 @@ NO_CHAT = "There's no Codoh chat yet: say which folder it should work in."
 QUEUED = "Codoh is still working on something: it gets that as soon as it's done."
 NOTHING_WAITING = "Codoh isn't waiting for anything right now."
 UNKNOWN = "I didn't understand what to do in Codoh."
+NO_STEPS = "Codoh isn't running steps in that chat, so there's nothing to skip."
 
 
 @dataclass
@@ -122,10 +129,12 @@ def act(codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False
         if verb == "answer":
             return _answer(codoh, "|".join(parts[1:]).strip())
         if verb == "stop":
-            chat = current(codoh)
-            if chat:
-                codoh.stop(chat)
-            return Result(chat=chat, show=bool(chat))
+            return _stop(codoh)
+        if verb == "skip":
+            return _skip(codoh)
+        if verb == "to":
+            name = parts[1] if len(parts) > 1 else ""
+            return _to(codoh, name, "|".join(parts[2:]).strip(), by_phone)
     except Exception:
         log.exception("Couldn't do %r in Codoh", arg)
         return Result("Something went wrong in Codoh.")
@@ -185,6 +194,45 @@ def _send(codoh, message: str, chat: str = "", by_phone: bool = False) -> Result
     return Result(chat=chat, show=True)
 
 
+def _stop(codoh) -> Result:
+    """Its reply stops; steps that wait (failed, or not started) stop too."""
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    found = codoh._chat(chat)
+    run = found.run if found is not None else None
+    if found is not None and not found.running and run is not None:
+        if run["state"] == "planned":
+            codoh.steps_action(chat, "cancel")
+        elif run["state"] == "failed":
+            codoh.steps_action(chat, "stop")
+    else:
+        codoh.stop(chat)
+    return Result(chat=chat, show=True)
+
+
+def _skip(codoh) -> Result:
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    found = codoh._chat(chat)
+    if found is None or found.run is None or found.run["state"] not in ("running", "failed",
+                                                                          "stopped"):  # fmt: skip
+        return Result(NO_STEPS, chat=chat, show=True)
+    done = codoh.steps_action(chat, "skip")
+    return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
+
+
+def _to(codoh, name: str, message: str, by_phone: bool = False) -> Result:
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    if not name or not message:
+        return Result(UNKNOWN)
+    sent = codoh.to_agent(chat, name, message, by_voice=not by_phone, by_phone=by_phone)
+    return Result("" if sent.get("ok") else sent.get("error", ""), chat=chat, show=True)
+
+
 def _set(codoh, words: str) -> Result:
     chat = current(codoh)
     if not chat:
@@ -211,7 +259,7 @@ def _set(codoh, words: str) -> Result:
 
 def _model(codoh, said: str) -> str:
     """ "opus" -> "claude:opus"; "chatgpt" -> "chatgpt:" (its default); "" if none named."""
-    from abdoh.codoh.claude import MODELS
+    from abdoh.codoh.agents.claude import MODELS
 
     for m in codoh.claude_models or MODELS:
         names = {str(m.get("id", "")).lower(), str(m.get("name", "")).lower()}
@@ -311,6 +359,8 @@ DONE = {
     "deny": "said no to Codoh",
     "answer": "answered Codoh",
     "stop": "stopped Codoh",
+    "skip": "skipped the step in Codoh",
+    "to": "told that agent in Codoh",
 }
 
 
