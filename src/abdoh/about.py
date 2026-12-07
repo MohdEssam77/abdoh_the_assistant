@@ -173,8 +173,9 @@ def _thinking(cfg: Config, via: str) -> str:
     elif via == "gemini":
         model = c.gemini_model or "Antigravity's default model"
         how = (
-            f"you run as the Gemini model {model}, through Google's Antigravity with the user's "
-            "own Gemini plan (no files, web search or connectors there)"
+            f"you run as the Gemini model {model}, inside Google's Antigravity agent with the "
+            "user's own Gemini plan (its own tools: the web and the user's files, as Abdoh's "
+            "settings allow; no connectors)"
         )
     elif via == "gemini_key":
         model = c.gemini_key_model or "gemini-flash-latest"

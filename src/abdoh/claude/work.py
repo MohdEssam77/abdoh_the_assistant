@@ -1,12 +1,13 @@
 """Tools for every account (ABDOH_EPIC_13.md, story 172a).
 
-Claude Code answers with its own tools. The other accounts answer fast without tools, and when
+Claude Code and the Gemini plan (Antigravity, story 182) answer with their own tools. The other
+accounts answer fast without tools, and when
 a request needs them (a search through the user's files, the web, a command), the AI writes
 
     ACTION work: <the task>
 
 and Abdoh hands that task to the account's own agent, Codoh's agents (abdoh/codoh/agents):
-Codex for the ChatGPT plan, Antigravity for the Gemini plan, Claude Code with the API key,
+Codex for the ChatGPT plan, Claude Code with the API key,
 OpenCode for a Gemini key, and for OpenRouter the agent of the model's maker. The agent works
 in the user's folders, its approvals answered by Abdoh's settings (claude.allow_files,
 claude.allow_web), and what it found goes back to the AI, which answers.

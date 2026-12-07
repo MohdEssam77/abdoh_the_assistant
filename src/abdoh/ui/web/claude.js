@@ -345,7 +345,8 @@
 
   /* Your Gemini plan (Google AI Pro, Ultra), through Antigravity, Google's coding agent: Abdoh
      installs it with Google's installer, and you sign it in to your Google account in the
-     browser. It answers Abdoh and runs Codoh's Gemini chats. The row asks again every second
+     browser. It does Abdoh's requests as an agent, with its own tools, and runs Codoh's Gemini
+     chats. The row asks again every second
      while something is going on, and the whole card redraws when that's over. */
   const GEMINI_BUSY = ["checking", "installing", "signing_in"];
   function geminiAccount(state, body) {

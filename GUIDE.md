@@ -495,21 +495,28 @@ Codoh, your plan works through Codex, which signs in on its own (see Codoh below
   rights; it puts `agy` in `%LOCALAPPDATA%\agy`), then **Sign in with Google** opens Google's page
   in your browser (if Antigravity can't do that by itself, it opens in a window of its own: sign
   in there). Antigravity keeps the sign-in itself (Windows' Credential Manager); Abdoh never sees
-  it. Each question to Gemini is a new Antigravity session in an empty folder of Abdoh's
-  (`agents/agy/chat`), with Abdoh's instructions in the message; every tool Antigravity asks for
-  is refused, so it only answers. Pick the model under **Options** (Antigravity's list).
+  it. Each request is a new Antigravity session, and Antigravity does it as the agent it is:
+  it searches the web or works with your files when the request needs it (in your home folder,
+  or only in the folders under Settings → AI), its approvals answered by Abdoh's switches (the
+  web, your files), and it answers with Abdoh's instructions, Abdoh's actions included. Google's
+  terms allow running its own CLI from another app this way, but not using it as a bare model
+  behind one, so Abdoh doesn't (reports say breaking them suspends only Antigravity, not your
+  Google account). It's slower than a key: a whole agent turn each time. Pick the model under
+  **Options** (Antigravity's list).
   **Sign out** opens Antigravity in a window: type `/logout` there. The same Antigravity runs
   Codoh's Gemini chats.
 - **A Gemini API key** (Google AI Studio, aistudio.google.com/apikey; it starts with `AIza`):
   paste it in the **Gemini API key** row. It has a free tier and is quicker than the plan; beyond
   the free tier Google bills you. Its model (`claude.gemini_key_model`, Gemini Flash by default)
   is under Options. The key stays in Abdoh's `.env` file (`GEMINI_API_KEY`).
-- Either way, Abdoh's actions and looking at the screen work; your files and the web go through
-  an agent (below), connectors don't, and only the last exchange is remembered. Choose **Only my Gemini
+- Either way, Abdoh's actions and looking at the screen work, connectors don't, and only the
+  last exchange is remembered. The plan has its own tools; with the key, your files and the web
+  go through an agent (below). Choose **Only my Gemini
   plan** or **Only my Gemini API key** under **Which one answers** (`claude.backend: gemini`,
   `gemini_key`); Automatic uses them in your order, the plan before the key.
 
-**Tools for every account.** Only Claude Code has tools of its own. The other accounts answer
+**Tools for every account.** Only Claude Code and the Gemini plan (Antigravity) have tools of
+their own. The other accounts answer
 just as fast without them, and when a request needs them ("find my CV", "what's in my Downloads
 folder?", "what's the news on the election?"), the AI hands the task to its account's own agent
 and answers with what the agent found. Meanwhile the window says "Working on it"; "stop" stops
@@ -518,7 +525,6 @@ it, and a task gets five minutes at most.
 | Account | The agent that does the work |
 | --- | --- |
 | ChatGPT plan | Codex (set up on Codoh's start page) |
-| Gemini plan | Antigravity |
 | Claude API key | Claude Code, with your key (when Claude Code is installed) |
 | Gemini API key | OpenCode, with your key (downloaded the first time) |
 | OpenRouter | the agent of the model's maker, as in Codoh: Claude Code, Codex or OpenCode |
