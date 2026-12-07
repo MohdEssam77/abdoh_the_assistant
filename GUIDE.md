@@ -1176,6 +1176,20 @@ reached at all (the app closed and notifications off), it rings on the computer 
 it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
 reminders** lists what's running and when it rings, each with **Cancel**.
 
+**Find my phone.** Say "ring my phone", "where's my phone?" or "find my phone" to Abdoh on the
+computer (it works without an AI too). With Abdoh's app open on the phone, it rings loudly
+again and again until you tap **Stop** (2 minutes at most). With the app closed, the phone gets
+a notification ("Abdoh is looking for your phone": the normal sound, once; an iPhone stays
+quiet on silent or in a Focus), and Abdoh opens Find My (icloud.com/find, or Google's Find My
+Device for an Android phone) in the browser, which can ring it even on silent. For "where's
+my phone?", turn on **Location** in the phone's menu: each time the app opens or comes to the
+front (and every few minutes while it's open), the phone sends where it is. The computer keeps
+only the latest place in phones.json, never a history. Abdoh then says "Your iPhone was last
+seen 2 hours ago near Baker Street, Marylebone", whether Abdoh is open on it, and shows the
+place on OpenStreetMap. The place's name comes from OpenStreetMap's Nominatim: one request at
+a time, cached, with a plain "Abdoh" User-Agent and nothing about you. Turning Location off on
+the phone, **Forget where it was** in Settings → Phone, and unpairing all forget the place.
+
 **Tap and type on the screen.** In the live view, **Control** turns the phone into the
 computer's remote: a tap clicks there, a double tap double-clicks, a long press right-clicks,
 dragging with one finger drags (a window, a slider, a selection), and two fingers scroll.
