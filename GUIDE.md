@@ -613,6 +613,17 @@ each command with its output.
   group chat with each agent's name and colour; the header shows the round and whose turn it
   is. Type while they talk and your words go into the next turn, as yours. Each turn starts
   that model's agent, so turns between Claude Code and Codex take a few seconds more.
+- **Steps by voice**: say the whole thing to Abdoh ("tell Codoh to plan it with Opus, then
+  have Sonnet build it") and the steps start at once. "What is Codoh doing?" and "what did
+  Astra say?" are answered from each step and turn, by the model's name. "Skip this step" stops
+  the step running now and goes on with the next one (the page shows **Skip this step** under
+  it too). "Tell Astra to also check the tests" is for one agent: it gets it now if it's
+  working (in a discussion, in its next turn, marked for it), else with its step when that
+  begins. "Stop" stops the run, a discussion, or a failed run that waits for you.
+- **Away from the computer**: when no key or mouse was touched for 5 minutes, or the computer
+  is locked, what any Codoh chat needs (an approval, an answer) and what it finished (each step,
+  and the whole run) also goes to every paired phone as a notification. A tap opens that chat
+  on the phone, with Allow and Deny. At the computer, Abdoh says them as before. Windows only.
 - **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
   the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
   Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
