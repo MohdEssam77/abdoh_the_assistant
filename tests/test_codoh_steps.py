@@ -389,3 +389,17 @@ def test_the_agreed_plan_shows_between_the_steps(tmp_path):
     finish(world.engines[2], "1. Redis")
     plan = items(codoh, chat_id, "plan")[-1]
     assert plan["agreed"] and "section" not in plan
+
+
+def test_a_folder_gone_during_a_run_fails_the_next_step(tmp_path):
+    import shutil
+
+    world = steps_world(tmp_path)
+    codoh, chat_id = world.codoh, world.chat()
+    codoh.send(chat_id, GOAL)
+    codoh.steps_action(chat_id, "run")
+    shutil.rmtree(world.folder)
+    finish(world.engines[0], "The plan.")
+    run = card(codoh, chat_id)
+    assert run["state"] == "failed" and "folder doesn't exist" in run["steps"][1]["error"]
+    assert len(world.engines) == 1  # no agent started in a missing folder

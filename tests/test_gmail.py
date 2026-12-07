@@ -252,3 +252,38 @@ def test_the_raw_mail_is_right(tmp_path):
     mail = email.message_from_bytes(raw)
     assert mail["To"] == "anna@example.org" and mail["Cc"] == "bo@example.org"
     assert mail.get_payload().strip() == "Hello there."
+
+
+def test_no_id_or_a_failing_gmail_doesnt_end_the_answer(tmp_path):
+    router, gmail, _, _ = mail_router(
+        tmp_path, ["ACTION mail: archive\n"], ["ACTION mail: archive | m1\n"],
+        ["ACTION mail: search | anna\n"], ["Nothing came back."])  # fmt: skip
+    assert said(router, "archive it") == "I couldn't tell which email that was."
+    assert gmail.modified == []
+
+    def broken(*args):
+        raise KeyError("labelIds")
+
+    gmail.modify = gmail.search = broken
+    assert said(router, "archive it") == "Something went wrong with Gmail. It's in my log."
+    assert said(router, "anything from anna?") == "Nothing came back."
+    assert "couldn't be looked up" in router.brain.asked[-1]
+
+
+def test_a_revoked_sign_in_is_said_in_the_look_up(tmp_path):
+    from abdoh.google.auth import NOT_CONNECTED, SIGNED_OUT, GoogleError
+
+    router, gmail, brain, _ = mail_router(
+        tmp_path, ["ACTION mail: search | anna\n"],
+        ["Connect Google again in Settings."])  # fmt: skip
+
+    def revoked(query):
+        raise GoogleError(SIGNED_OUT)
+
+    gmail.search = revoked
+    assert said(router, "anything from anna?") == "Connect Google again in Settings."
+    assert SIGNED_OUT in brain.asked[1]
+    router.gmail = None  # not connected at all: not offered, so the line does nothing
+    router.brain.answers = [["ACTION mail: archive | m1\n"]]
+    assert said(router, "archive it") == "" and gmail.modified == []
+    assert router._mail_change("archive | m1", False) == NOT_CONNECTED

@@ -75,6 +75,7 @@ READING_LOG = "Reading my log"
 WORKING = "Working on it"
 LOOKING_MAIL = "Looking in your mail"
 LOOKING_CALENDAR = "Looking at your calendar"
+GOOGLE_FAILED = "Something went wrong with {what}. It's in my log."
 LOOKUPS = 3  # mail and calendar look-ups for one request
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
@@ -1174,7 +1175,11 @@ class Router:
         calendar = self._calendar()
         if calendar is None:
             return NOT_CONNECTED
-        return CalendarChange(calendar, self.ask_first, self._board(), now=self.clock).run(arg)
+        try:
+            return CalendarChange(calendar, self.ask_first, self._board(), now=self.clock).run(arg)
+        except Exception:  # never the end of the answer
+            log.exception("ACTION calendar failed")
+            return GOOGLE_FAILED.format(what="the calendar")
 
     def _mail_change(self, arg: str, mail_read: bool) -> str:
         from abdoh.google.act import MailChange
@@ -1183,7 +1188,11 @@ class Router:
         gmail = self._gmail()
         if gmail is None:
             return NOT_CONNECTED
-        return MailChange(self.cfg, gmail, self.ask_first, self._board()).run(arg, mail_read)
+        try:
+            return MailChange(self.cfg, gmail, self.ask_first, self._board()).run(arg, mail_read)
+        except Exception:  # never the end of the answer
+            log.exception("ACTION mail failed")
+            return GOOGLE_FAILED.format(what="Gmail")
 
     def _lookups(self, asked: list[tuple[str, str]], request: str, more: bool,
                  mail_read: list[bool]) -> str:  # fmt: skip
@@ -1199,15 +1208,18 @@ class Router:
                 mail_read[0] = True
                 self.on_activity(LOOKING_MAIL)
                 gmail = self._gmail()
-                what, text = mail_lookup(gmail, arg) if gmail else ("Gmail", NOT_CONNECTED)
+                what, text = (_safely(mail_lookup, gmail, arg) if gmail
+                              else ("Gmail", NOT_CONNECTED))  # fmt: skip
             elif kind == CALENDAR:
                 self.on_activity(LOOKING_CALENDAR)
                 calendar = self._calendar()
                 now = self.clock() if self.clock else None
-                what, text = (calendar_lookup(calendar, arg, now) if calendar
+                what, text = (_safely(calendar_lookup, calendar, arg, now) if calendar
                               else ("Google Calendar", NOT_CONNECTED))  # fmt: skip
             else:
                 continue
+            if text is None:
+                text = "(It couldn't be looked up: something went wrong.)"
             whats.append(what)
             found.append(f"[{what}]\n{text}")
         return follow_up(request, "; ".join(whats), "\n\n".join(found), more)
@@ -1574,3 +1586,12 @@ def _aside_note(aside: bool | str) -> str:
 def _prepend(first: str, rest: Iterator[str]) -> Iterator[str]:
     yield first
     yield from rest
+
+
+def _safely(lookup, *args) -> tuple[str, str | None]:
+    """A mail or calendar look-up: (what, None) when it failed unexpectedly (logged)."""
+    try:
+        return lookup(*args)
+    except Exception:
+        log.exception("A mail or calendar look-up failed")
+        return "a look-up", None
