@@ -977,6 +977,21 @@ class AppApi:
     def codoh_stop(self, chat_id) -> dict:
         return self._codoh_manager().stop(str(chat_id))
 
+    def codoh_steps_edit(self, chat_id, n, changes) -> dict:
+        """A step of the plan card changed (its model, task, kind, or removed)."""
+        return self._codoh_manager().steps_edit(str(chat_id), int(n), dict(changes or {}))
+
+    def codoh_steps_action(self, chat_id, action) -> dict:
+        """The plan card's and a step's buttons: run, cancel, retry, skip, stop."""
+        return self._codoh_manager().steps_action(str(chat_id), str(action))
+
+    def codoh_steps_at_once(self, on) -> dict:
+        """Run a task's steps without showing the plan card first (Settings too)."""
+        result = self.save_settings({"codoh_steps_at_once": bool(on)})
+        if result.get("ok") and self._codoh is not None:
+            self._codoh.cfg.codoh_steps_at_once = bool(on)
+        return result
+
     def codoh_answer(self, chat_id, item_id, decision, answers=None) -> dict:
         return self._codoh_manager().answer(
             str(chat_id), str(item_id), str(decision), dict(answers or {})
