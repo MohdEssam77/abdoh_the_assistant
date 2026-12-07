@@ -155,32 +155,76 @@ class Plan:
         self.brain.state = lambda: "no mode on"
 
 
-def test_the_plan_answers_in_an_empty_folder_without_tools(tmp_path):
+def reading(call_id, path):
+    return {"toolCallId": call_id, "kind": "read", "locations": [{"path": str(path)}]}
+
+
+def test_the_plan_does_the_request_as_an_agent(tmp_path):
     asked = []
+    folder = tmp_path / "work"
+    folder.mkdir()
 
     def prompt(server, params):
         asked.append(params["prompt"])
-        outcome = server.ask(5, {"toolCallId": "t1", "kind": "read", "title": "Read secrets"})
-        asked.append(outcome)
+        search = {"toolCallId": "t0", "kind": "fetch", "rawInput": {"query": "weather in Berlin"}}
+        server.update({"sessionUpdate": "tool_call", "title": "weather in Berlin", **search})
+        asked.append(server.ask(5, search))
+        asked.append(server.ask(6, reading("t1", folder / "notes.txt")))
+        asked.append(server.ask(7, reading("t2", tmp_path / "secrets.txt")))
         server.say("It's ")
         server.say("sunny.")
 
     fake = FakeAgy(prompt)
     plan = Plan(tmp_path, fake, model="gemini-3.8-flash-high")
+    plan.cfg.claude.folders = [str(folder)]
+    doing, steps = [], []
+    plan.brain.on_activity, plan.brain.on_step = doing.append, steps.append
     assert "".join(plan.brain.stream("what's the weather?", image_png=b"png")) == "It's sunny."
-    blocks, outcome = asked
-    assert blocks[0]["type"] == "text" and "You are Abdoh" in blocks[0]["text"]
-    assert "don't use tools" in blocks[0]["text"]
-    assert blocks[0]["text"].endswith("[Abdoh now: no mode on]\nwhat's the weather?")
+    blocks, web, inside, outside = asked
+    text = blocks[0]["text"]
+    assert blocks[0]["type"] == "text" and "You are Abdoh" in text and "use your tools" in text
+    assert "ACTION work" not in text and str(folder) in text  # its own tools, in claude.folders
+    assert text.endswith("[Abdoh now: no mode on]\nwhat's the weather?")
     assert blocks[1] == {"type": "image", "mimeType": "image/png", "data": "cG5n"}
-    assert outcome == {"outcome": "selected", "optionId": "no"}  # every tool is refused
-    assert fake.proc.kwargs["cwd"] == plan.setup.folder / "chat"
+    assert web["optionId"] == "yes" and inside["optionId"] == "yes"
+    assert outside["optionId"] == "no"  # not in claude.folders
+    assert fake.proc.kwargs["cwd"] == folder
+    assert doing == ["Searching the web"] and "weather in Berlin" in steps[0]
     assert fake.asked("session/set_model")[0]["modelId"] == "gemini-3.8-flash-high"
     assert "".join(plan.brain.stream("and tomorrow?")) == "It's sunny."
     assert len(fake.procs) == 1 and len(fake.asked("session/new")) == 2  # a session each
     assert plan.brain.ai() == "Gemini" and "Antigravity" in brains_about(plan.cfg)
     plan.brain.close()
     assert fake.proc.returncode == -9
+
+
+def test_the_plan_follows_abdohs_settings(tmp_path):
+    asked = []
+
+    def prompt(server, params):
+        asked.append(
+            server.ask(5, {"toolCallId": "t0", "kind": "fetch", "rawInput": {"query": "x"}})
+        )
+        asked.append(server.ask(6, {"toolCallId": "t1", "kind": "execute",
+                                    "rawInput": {"command": "dir"}}))  # fmt: skip
+        server.say("Okay.")
+
+    fake = FakeAgy(prompt)
+    plan = Plan(tmp_path, fake)
+    plan.cfg.claude.allow_web = False
+    assert "".join(plan.brain.stream("look it up")) == "Okay."
+    assert [a["optionId"] for a in asked] == ["no", "yes"]  # files on, the web off
+    plan.cfg.claude.allow_files = False
+    assert plan.brain.folder() == plan.setup.folder / "chat"  # neither: an empty folder
+
+
+def test_the_plan_has_no_action_work(tmp_path):
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.router import Router
+
+    plan = Plan(tmp_path, FakeAgy(lambda server, params: server.say("Hi.")))
+    router = Router(plan.cfg, CommandRegistry(tmp_path / "none.yaml"), brain=plan.brain)
+    assert not router._can_work(plan.brain)
 
 
 def brains_about(cfg):
