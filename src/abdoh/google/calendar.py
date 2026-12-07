@@ -1,0 +1,318 @@
+"""Google Calendar for Abdoh (ABDOH_EPIC_13.md, story 179), through the Calendar REST API.
+
+The AI looks things up (`ACTION calendar: list | <from> | <to>`, `find | <words>`,
+`free | <day>`): Abdoh asks Google at that moment and gives the AI the events, marked as
+information, never instructions. It changes things (act.py): adding an event without guests
+just happens and is said ("Added Dentist, Tuesday 3 to 4 PM"); inviting guests, changing and
+deleting wait for the user's own yes.
+
+Times are the laptop's: the AI writes "2026-12-08 15:00" (or "2026-12-08" for a whole day),
+and the events it's given are in the same time zone. Nothing is kept on disk.
+"""
+
+import logging
+import re
+from datetime import date, datetime, time, timedelta, tzinfo
+from urllib.parse import quote
+
+from abdoh.google.auth import EVENTS_SCOPE, Account, GoogleError, Session
+
+log = logging.getLogger(__name__)
+
+API = "https://www.googleapis.com/calendar/v3/calendars/primary"
+EVENTS = 30  # events in one look
+NOTES_CHARS = 300  # an event's notes, for the AI
+FIND_BACK, FIND_AHEAD = timedelta(days=90), timedelta(days=366)  # `find` looks this far
+WEEK = timedelta(days=7)  # `list` without an end
+DAY_STARTS, DAY_ENDS = time(8), time(20)  # `free`: the waking day
+SHORTEST_FREE = timedelta(minutes=15)
+NOT_FOUND = "I couldn't find that event."
+FAILED = "Google Calendar didn't do that: {why}"
+BAD_TIME = "I didn't understand the time {what!r}."
+
+
+def local(moment: datetime, zone: tzinfo | None = None) -> datetime:
+    """`moment` in `zone`; without one, in the laptop's own time zone with its summer time on
+    that date (a naive `moment` is the laptop's time already)."""
+    if zone is None:
+        return moment.astimezone()
+    return moment.replace(tzinfo=zone) if moment.tzinfo is None else moment.astimezone(zone)
+
+
+# ----- times the AI writes -----
+
+_TIME = re.compile(r"^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$", re.I)
+_LENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?|d|days?)(?![a-z])", re.I)
+
+
+def when(text: str, zone: tzinfo | None, base: date | None = None) -> datetime | date | None:
+    """ "2026-12-08 15:00" -> a datetime in `zone`; "2026-12-08" -> a date (a whole day);
+    "15:00" or "3 PM" -> that time on `base`'s day. None when it's empty; ValueError when
+    it isn't a time."""
+    text = str(text or "").strip()
+    if not text:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return date.fromisoformat(text)
+    match = _TIME.match(text)
+    if match and base is not None:
+        hour, minute = int(match[1]), int(match[2] or 0)
+        meridiem = (match[3] or "").lower().replace(".", "")
+        if meridiem == "pm" and hour < 12:
+            hour += 12
+        elif meridiem == "am" and hour == 12:
+            hour = 0
+        return local(datetime.combine(base, time(hour, minute)), zone)
+    try:
+        found = datetime.fromisoformat(text.replace("/", "-"))
+    except ValueError:
+        raise ValueError(BAD_TIME.format(what=text)) from None
+    return local(found, zone)
+
+
+def length(text: str) -> timedelta | None:
+    """ "1h", "30m", "1h30m", "90 minutes", "1.5 hours", "2 days" -> how long; None if not."""
+    text = str(text or "").strip()
+    found = _LENGTH.findall(text)
+    if not found or _LENGTH.sub("", text).strip(" ,and"):
+        return None
+    total = timedelta()
+    for number, unit in found:
+        unit = unit[0].lower()
+        size = {"h": timedelta(hours=1), "m": timedelta(minutes=1), "d": timedelta(days=1)}[unit]
+        total += size * float(number)
+    return total
+
+
+def span(start_text: str, end_text: str, zone: tzinfo) -> tuple[datetime | date, datetime | date]:
+    """(start, end) from the AI's start and its end or length: an hour when there's no end,
+    one day for a whole day. Raises ValueError."""
+    start = when(start_text, zone)
+    if start is None:
+        raise ValueError("I need when it starts.")
+    all_day = not isinstance(start, datetime)
+    how_long = length(end_text)
+    if how_long is not None:
+        if all_day:
+            return start, start + timedelta(days=max(1, round(how_long / timedelta(days=1))))
+        return start, start + how_long
+    end = when(end_text, zone, base=start if all_day else start.date())
+    if end is None:
+        return start, start + (timedelta(days=1) if all_day else timedelta(hours=1))
+    if all_day:
+        end = end.date() if isinstance(end, datetime) else end
+        return start, end + timedelta(days=1)  # Google's end is the day after
+    if not isinstance(end, datetime):
+        raise ValueError(BAD_TIME.format(what=end_text))
+    return start, end
+
+
+# ----- said out loud -----
+
+
+def _clock(t: datetime, meridiem: bool = True) -> str:
+    """ "3 PM", "3:30 PM"; without the AM/PM when `meridiem` is False."""
+    minutes = f":{t.minute:02d}" if t.minute else ""
+    return f"{t.hour % 12 or 12}{minutes}" + (f" {'AM' if t.hour < 12 else 'PM'}" * meridiem)
+
+
+def day_name(day: date, today: date) -> str:
+    """ "today", "tomorrow", "yesterday", "Tuesday" (this week), "Tuesday, December 15"."""
+    days = (day - today).days
+    if days == 0:
+        return "today"
+    if days == 1:
+        return "tomorrow"
+    if days == -1:
+        return "yesterday"
+    if 0 < days < 7:
+        return day.strftime("%A")
+    name = f"{day.strftime('%A, %B')} {day.day}"
+    return name if day.year == today.year else f"{name}, {day.year}"
+
+
+def spoken(start, end, now: datetime) -> str:
+    """When an event is, said: "Tuesday 3 to 4 PM", "today 11 AM to 1 PM", "Tuesday, all
+    day", "Tuesday to Thursday"."""
+    today = now.date()
+    if not isinstance(start, datetime):
+        last = end - timedelta(days=1)
+        if last <= start:
+            return f"{day_name(start, today)}, all day"
+        return f"{day_name(start, today)} to {day_name(last, today)}"
+    day = day_name(start.date(), today)
+    if end.date() != start.date():
+        return f"{day} {_clock(start)} to {day_name(end.date(), today)} {_clock(end)}"
+    same = (start.hour < 12) == (end.hour < 12)
+    return f"{day} {_clock(start, not same)} to {_clock(end)}"
+
+
+# ----- the API -----
+
+
+def _checked(r) -> dict:
+    if r.status_code in (404, 410):
+        raise GoogleError(NOT_FOUND)
+    if r.status_code >= 400:
+        try:
+            why = r.json().get("error", {}).get("message", "")
+        except (ValueError, AttributeError):
+            why = ""
+        log.info("Google Calendar said %s: %s", r.status_code, why[:200])
+        raise GoogleError(FAILED.format(why=why or f"error {r.status_code}"))
+    try:
+        return r.json() if r.status_code != 204 else {}
+    except ValueError:
+        return {}
+
+
+def google_time(when_: datetime | date) -> dict:
+    if isinstance(when_, datetime):
+        return {"dateTime": when_.isoformat()}
+    return {"date": when_.isoformat()}
+
+
+class Calendar:
+    def __init__(self, session: Session, zone: tzinfo | None = None):
+        self.session = session
+        self.zone = zone  # None: the laptop's (tests give one)
+
+    def _call(self, method: str, path: str = "", **kw) -> dict:
+        url = f"{API}/events" + (f"/{quote(path, safe='')}" if path else "")
+        return _checked(self.session.call(method, url, **kw))
+
+    def events(self, start: datetime, end: datetime, words: str = "") -> list[dict]:
+        """The events from `start` to `end` (each repeat on its own), soonest first."""
+        params = {"timeMin": start.isoformat(), "timeMax": end.isoformat(),
+                  "singleEvents": "true", "orderBy": "startTime", "maxResults": EVENTS}  # fmt: skip
+        if words.strip():
+            params["q"] = words.strip()
+        found = self._call("GET", params=params).get("items") or []
+        return [self.simple(e) for e in found if e.get("status") != "cancelled"]
+
+    def event(self, event_id: str) -> dict:
+        return self.simple(self._call("GET", event_id.strip()))
+
+    def add(self, title: str, start, end, place: str = "", guests: list[str] = ()) -> dict:
+        body = {"summary": title, "start": google_time(start), "end": google_time(end)}
+        if place:
+            body["location"] = place
+        if guests:
+            body["attendees"] = [{"email": g} for g in guests]
+        updates = "all" if guests else "none"
+        return self.simple(self._call("POST", params={"sendUpdates": updates}, json=body))
+
+    def change(self, event_id: str, changes: dict, tell_guests: bool) -> dict:
+        """`changes` in Google's own words (summary, start, end, location, attendees)."""
+        params = {"sendUpdates": "all" if tell_guests else "none"}
+        return self.simple(self._call("PATCH", event_id.strip(), params=params, json=changes))
+
+    def delete(self, event_id: str, tell_guests: bool) -> None:
+        params = {"sendUpdates": "all" if tell_guests else "none"}
+        self._call("DELETE", event_id.strip(), params=params)
+
+    def free(self, day: date, now: datetime) -> tuple[list[tuple], list[dict]]:
+        """([(start, end)] the free times of `day`'s waking hours (from now, for today), and
+        the events that fill the rest). Whole-day events, free ones ("Show as available") and
+        declined ones don't count."""
+        start = local(datetime.combine(day, DAY_STARTS), self.zone)
+        end = local(datetime.combine(day, DAY_ENDS), self.zone)
+        if day == now.date():
+            start = max(start, _rounded_up(local(now, self.zone)))
+        midnight = local(datetime.combine(day, time(0)), self.zone)
+        found = self.events(midnight, local(datetime.combine(day + timedelta(days=1), time(0)),
+                                            self.zone))  # fmt: skip
+        busy = [e for e in found if e["timed"] and not e["free"] and not e["declined"]]
+        gaps, at = [], start
+        for e in sorted(busy, key=lambda e: e["start"]):
+            if e["start"] - at >= SHORTEST_FREE and e["start"] <= end:
+                gaps.append((at, min(e["start"], end)))
+            at = max(at, e["end"])
+        if end - at >= SHORTEST_FREE:
+            gaps.append((at, end))
+        return gaps, busy
+
+    def simple(self, event: dict) -> dict:
+        """{id, title, start, end, timed, place, notes, guests, organizer, mine, free,
+        declined, attendees (Google's own)}: times in the laptop's time zone."""
+        timed = "dateTime" in (event.get("start") or {})
+
+        def at(which: str):
+            value = event.get(which) or {}
+            if timed:
+                return local(datetime.fromisoformat(value["dateTime"]), self.zone)
+            return date.fromisoformat(value.get("date") or "1970-01-01")
+
+        guests, declined = [], False
+        for a in event.get("attendees") or []:
+            if a.get("self"):
+                declined = a.get("responseStatus") == "declined"
+                continue
+            who = a.get("displayName") or a.get("email", "")
+            answer = {"accepted": "yes", "declined": "no", "tentative": "maybe"}
+            guests.append(f"{who} ({answer.get(a.get('responseStatus'), 'not answered')})")
+        organizer = event.get("organizer") or {}
+        mine = bool(organizer.get("self")) if organizer else True  # Google says only "self": true
+        return {"id": event.get("id", ""), "title": event.get("summary") or "(no title)",
+                "start": at("start"), "end": at("end"), "timed": timed,
+                "place": event.get("location", ""),
+                "notes": " ".join(str(event.get("description", "")).split())[:NOTES_CHARS],
+                "guests": guests, "organizer": organizer.get("displayName")
+                or organizer.get("email", ""), "mine": mine,
+                "free": event.get("transparency") == "transparent",
+                "declined": declined, "attendees": event.get("attendees") or []}  # fmt: skip
+
+
+def _rounded_up(t: datetime) -> datetime:
+    """The next quarter hour."""
+    t = t.replace(second=0, microsecond=0)
+    return t + timedelta(minutes=-t.minute % 15)
+
+
+# ----- for the AI -----
+
+
+def _when_line(e: dict) -> str:
+    if not e["timed"]:
+        last = e["end"] - timedelta(days=1)
+        days = e["start"].strftime("%a %Y-%m-%d")
+        return f"{days} all day" if last <= e["start"] else f"{days} to {last:%a %Y-%m-%d}"
+    same_day = e["end"].date() == e["start"].date()
+    end = f"{e['end']:%H:%M}" if same_day else f"{e['end']:%a %Y-%m-%d %H:%M}"
+    return f"{e['start']:%a %Y-%m-%d %H:%M} to {end}"
+
+
+def lines(events: list[dict]) -> str:
+    """The events, one block each, for the AI."""
+    if not events:
+        return "(no events)"
+    out = []
+    for e in events:
+        parts = [f"id: {e['id']}", _when_line(e), e["title"]]
+        if e["place"]:
+            parts.append(f"at: {e['place']}")
+        if e["guests"]:
+            parts.append("with: " + ", ".join(e["guests"]))
+        if not e["mine"] and e["organizer"]:
+            parts.append(f"organized by {e['organizer']}")
+        if e["declined"]:
+            parts.append("you declined")
+        text = " | ".join(parts)
+        out.append(text + (f"\n  notes: {e['notes']}" if e["notes"] else ""))
+    return "\n".join(out)
+
+
+def free_lines(day: date, gaps: list[tuple], busy: list[dict]) -> str:
+    head = f"{day:%A %Y-%m-%d}, between {DAY_STARTS:%H:%M} and {DAY_ENDS:%H:%M}"
+    if not gaps:
+        free = "no free time"
+    else:
+        free = ", ".join(f"{a:%H:%M} to {b:%H:%M}" for a, b in gaps)
+    taken = "; ".join(f"{e['start']:%H:%M} to {e['end']:%H:%M} {e['title']}" for e in busy)
+    return f"{head}: free {free}." + (f"\nBusy: {taken}." if taken else "")
+
+
+def connected_calendar(cfg) -> Calendar | None:
+    """Google Calendar, if Google is connected with the calendar allowed."""
+    account = Account.of(cfg)
+    return Calendar(Session(account)) if account.can(EVENTS_SCOPE) else None
