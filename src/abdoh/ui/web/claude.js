@@ -8,6 +8,8 @@
   const CONSOLE_URL = "https://platform.claude.com/";
   const OPENROUTER_URL = "https://openrouter.ai/keys";
   const CHATGPT_USAGE_URL = "https://chatgpt.com/settings/usage";
+  const AI_STUDIO_URL = "https://aistudio.google.com/apikey";
+  const GEMINI_PLANS_URL = "https://gemini.google/subscriptions/";
   const POLL_MS = 3000;
   let waiting = null; // {kind: "install" | "sign_in", until: time, url: the sign-in page}
   let chatgptWaiting = null; // {url: OpenAI's sign-in page, until: time}
@@ -143,6 +145,17 @@
       ],
       outro: "Keep your key to yourself, like a password. You can delete it on OpenRouter any time, and Abdoh keeps it only on this computer.",
     },
+    gemini: {
+      title: "Get a Gemini API key",
+      intro: "Google AI Studio gives you a Gemini key with a free tier: enough for a lot of talking. Beyond it, you pay Google for what Abdoh uses.",
+      steps: [
+        ["Open Google AI Studio and sign in with your Google account.", ["Open Google AI Studio", AI_STUDIO_URL]],
+        ["Press Create API key. Pick or make a project; call it “Abdoh”."],
+        ["Copy the key. It starts with AIza."],
+        ["Paste it into the box here and press Save key. Done!"],
+      ],
+      outro: "Keep your key to yourself, like a password. You can delete it in AI Studio any time, and Abdoh keeps it only on this computer.",
+    },
     munsit: {
       title: "Get a Munsit key",
       intro: "Munsit, by CNTXT AI, understands Arabic and its dialects and speaks it with natural voices. New accounts get free credits, no card needed.",
@@ -173,19 +186,24 @@
   }
   window.KeyHelp = { howTo };  // Settings' Munsit key uses it too
 
-  /* A key of your own (Anthropic's or OpenRouter's): save it, test it, replace it, remove it. */
+  /* A key of your own (Anthropic's, OpenRouter's, Google's): save it, test it, replace it, remove it. */
   const KEYS = {
     api: { name: "Claude API key", call: "set_api_key", placeholder: "sk-ant-…", help: "anthropic", env: "ANTHROPIC_API_KEY",
+      has: "has_api_key", source: "api_key_source",
       what: () => el("span", {}, "Pay as you go, from the ", link("Claude Console", CONSOLE_URL), ". ") },
     openrouter: { name: "OpenRouter key", call: "set_openrouter_key", placeholder: "sk-or-…", help: "openrouter", env: "OPENROUTER_API_KEY",
+      has: "has_openrouter_key", source: "openrouter_key_source",
       what: () => el("span", {}, "Claude, GPT, Gemini and many more with one key, from ", link("OpenRouter", OPENROUTER_URL), ". ") },
+    gemini_key: { name: "Gemini API key", call: "set_gemini_key", placeholder: "AIza…", help: "gemini", env: "GEMINI_API_KEY",
+      has: "has_gemini_key", source: "gemini_key_source",
+      what: () => el("span", {}, "Gemini, quick, with a free tier, from ", link("Google AI Studio", AI_STUDIO_URL), ". ") },
   };
   const replacing = new Set(); // the key rows showing a box for a new key
 
   function keyAccount(state, body, id) {
     const spec = KEYS[id];
-    const has = id === "api" ? state.has_api_key : state.has_openrouter_key;
-    const source = id === "api" ? state.api_key_source : state.openrouter_key_source;
+    const has = !!state[spec.has];
+    const source = state[spec.source] || "";
     if (!has || replacing.has(id)) {
       const input = el("input", { class: "input", type: "password", placeholder: spec.placeholder, autocomplete: "off", spellcheck: "false", style: "width:210px", "aria-label": spec.name });
       const save = el("button", { class: "btn small primary", onclick: async (e) => {
@@ -220,7 +238,7 @@
       } }, "Remove"),
     ];
     return account(state, { id, name: spec.name, line, status: chip(source === "environment" ? "From Windows" : "Saved", "good"), buttons,
-      options: id === "openrouter" ? [modelPart(state), picturePart()] : [] });
+      options: id === "openrouter" ? [modelPart(state), picturePart()] : id === "gemini_key" ? [geminiModelPart(state, "key")] : [] });
   }
   function modelPart(state) {
     const current = state.openrouter_model || "openrouter/auto";
@@ -325,6 +343,90 @@
     return box;
   }
 
+  /* Your Gemini plan (Google AI Pro, Ultra), through Antigravity, Google's coding agent: Abdoh
+     installs it with Google's installer, and you sign it in to your Google account in the
+     browser. It answers Abdoh and runs Codoh's Gemini chats. The row asks again every second
+     while something is going on, and the whole card redraws when that's over. */
+  const GEMINI_BUSY = ["checking", "installing", "signing_in"];
+  function geminiAccount(state, body) {
+    const s = state.gemini || { state: "missing" };
+    const about = "Your Google AI Pro or Ultra plan, through Antigravity, Google's coding agent. It answers here and runs Codoh's Gemini chats.";
+    const button = (text, method, kind = "") => el("button", { class: kind ? `btn small ${kind}` : "btn small", type: "button", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      const status = await call(method);
+      if (status && status.state === "failed" && status.error) toast(status.error, true);
+      else if (status && status.note) toast(status.note);
+      refresh(body);
+    } }, text);
+    let line, status;
+    const buttons = [];
+    if (s.state === "ready") {
+      line = el("span", {}, "Your Google account's Gemini plan, through Antigravity", s.version ? ` ${s.version}` : "", ". Its limits apply. ", link("Plans", GEMINI_PLANS_URL));
+      status = chip("Connected", "good");
+      buttons.push(testButton("gemini", body), button("Sign out", "gemini_sign_out"));
+    } else if (s.state === "installing") {
+      line = "Installing Antigravity with Google's installer… This takes a minute or two.";
+      status = chip("Installing…");
+    } else if (s.state === "signing_in") {
+      line = s.note || "Finish signing in to Google in your browser… This updates when you're signed in.";
+      status = chip("Signing in…");
+      buttons.push(button("Cancel", "gemini_cancel"));
+    } else if (s.state === "checking") {
+      line = "Checking Antigravity…";
+      status = chip("Checking");
+    } else if (s.state === "signed_out") {
+      line = `${about} Sign it in with your Google account, on Google's page in your browser.`;
+      status = chip("Not signed in", "warn");
+      buttons.push(button("Sign in with Google", "gemini_sign_in", "primary"));
+    } else if (s.state === "failed") {
+      line = s.error || "Setting Antigravity up didn't work.";
+      status = chip("Didn't work", "bad");
+      buttons.push(button("Try again", "gemini_setup"));
+    } else {
+      line = `${about} Abdoh installs it for you only (no admin rights), then you sign in with Google.`;
+      status = chip("Not installed");
+      buttons.push(button("Install Antigravity", "gemini_setup", "primary"));
+    }
+    if (GEMINI_BUSY.includes(s.state)) {
+      clearTimeout(body._geminiTimer);
+      body._geminiTimer = setTimeout(async () => {
+        if (!body.isConnected) return;
+        const now = await call("gemini_status");
+        if (now && now.state !== s.state) refresh(body);
+        else if (now && body.isConnected) { state.gemini = now; body._geminiTimer = null; geminiAgain(body, state); }
+      }, 1000);
+    }
+    return account(state, { id: "gemini", name: "Gemini plan", line, status, buttons,
+      options: s.state === "ready" ? [geminiModelPart(state, "plan")] : [] });
+  }
+  function geminiAgain(body, state) {  // still busy: ask again in a second
+    const block = body.querySelector('.ai-account[data-account="gemini"]');
+    if (block) block.replaceWith(geminiAccount(state, body));
+  }
+
+  /* The Gemini model: the plan's (what Antigravity offers) or the key's (what Google lists). */
+  function geminiModelPart(state, which) {
+    const setting = which === "plan" ? "gemini_model" : "gemini_key_model";
+    const current = state[setting] || "";
+    const select = el("select", { class: "input compact", "aria-label": "Gemini model", style: "width:280px;max-width:42vw" },
+      el("option", {}, "Loading…"));
+    const help = el("span", {}, which === "plan"
+      ? "The models your plan has in Antigravity. A faster one starts talking sooner."
+      : "The Gemini models your key may use. Flash is quick and cheap; Pro thinks harder.");
+    call("gemini_models").then((result) => {
+      if (!result) return;
+      const models = result[which] || [];
+      if (!result.ok && !models.length) { help.textContent = result.error; select.replaceChildren(el("option", {}, "Not available")); return; }
+      const first = which === "plan" ? [el("option", { value: "", selected: !current }, "Antigravity's default")] : [];
+      select.replaceChildren(...first, ...models.map((m) => el("option", { value: m.id, selected: m.id === current }, m.name)));
+      if (current && !models.some((m) => m.id === current)) select.append(el("option", { value: current, selected: true }, current));
+    });
+    select.addEventListener("change", async () => {
+      if (await saveSettings({ claude: { [setting]: select.value } })) toast("Model saved.");
+    });
+    return row("Gemini model", help, select);
+  }
+
   /* Your ChatGPT plan: OpenAI's "Sign in with ChatGPT" for apps on your own computer. */
   function chatgptAccount(state, body) {
     const g = state.chatgpt || {};
@@ -373,7 +475,8 @@
   }
 
   // The accounts the card lists, by abdoh/claude/health.py's names.
-  const ACCOUNT_NAMES = { code: "Claude account", chatgpt: "ChatGPT plan", api: "Claude API key", openrouter: "OpenRouter key" };
+  const ACCOUNT_NAMES = { code: "Claude account", chatgpt: "ChatGPT plan", gemini: "Gemini plan", api: "Claude API key",
+    openrouter: "OpenRouter key", gemini_key: "Gemini API key" };
 
   /* Automatic's order (claude.order): arrows move an account; one that isn't connected is
      greyed, and skipped until it is. */
@@ -464,7 +567,8 @@
   /* Which account answers: Automatic, only one of them, or none. */
   function backendPart(state, body) {
     const choices = [["auto", "Automatic"], ["code", "Only my Claude account"], ["chatgpt", "Only my ChatGPT plan"],
-      ["api", "Only my Claude API key"], ["openrouter", "Only OpenRouter"], ["off", "Off (no AI)"]];
+      ["gemini", "Only my Gemini plan"], ["api", "Only my Claude API key"], ["openrouter", "Only OpenRouter"],
+      ["gemini_key", "Only my Gemini API key"], ["off", "Off (no AI)"]];
     const select = el("select", { class: "input compact", "aria-label": "Which AI answers" },
       choices.map(([v, text]) => el("option", { value: v, selected: v === state.backend }, text)));
     select.addEventListener("change", async () => {
@@ -554,12 +658,14 @@
       el("div", { class: "ai-accounts" },
         claudeAccount(state, body),
         chatgptAccount(state, body),
+        geminiAccount(state, body),
         keyAccount(state, body, "api"),
-        keyAccount(state, body, "openrouter")),
+        keyAccount(state, body, "openrouter"),
+        keyAccount(state, body, "gemini_key")),
       backendPart(state, body),
       el("p", { class: "fine" },
         "Each account is billed to your own plan or key. Claude's free plan doesn't include Claude Code: use another account, or Abdoh without AI (your commands, timers, apps and music still work). ",
-        link("Compare Claude's plans", PLANS_URL), ". You sign in on Anthropic's or OpenAI's own page; Abdoh never sees your password."));
+        link("Compare Claude's plans", PLANS_URL), ". You sign in on Anthropic's, OpenAI's or Google's own page; Abdoh never sees your password."));
     for (const details of body.querySelectorAll(".ai-options")) {
       if (open.has(details.closest(".ai-account").dataset.account)) details.open = true;
     }

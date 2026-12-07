@@ -1,0 +1,260 @@
+"""Abdoh's chat with Gemini (story 171): a Gemini API key (Google's OpenAI-compatible endpoint,
+a fake network) and the Gemini plan through Antigravity (a fake `agy acp`). Nothing goes online
+or runs agy."""
+
+import json
+
+import httpx
+import pytest
+
+from abdoh.claude import brain as brains
+from abdoh.claude import gemini, health
+from abdoh.claude.brain import BrainError
+from abdoh.claude.gemini import DEFAULT_MODEL, GeminiKeyBrain, GeminiPlanBrain
+from abdoh.claude.setup import SetupError, claude_state, set_gemini_key
+from abdoh.codoh.agents import agy_setup
+from abdoh.config import ClaudeConfig, Config, load_config
+from tests.test_codoh_antigravity import FakeAgy
+
+
+def sse(*events):
+    lines = []
+    for event in events:
+        lines += [f"data: {json.dumps(event) if not isinstance(event, str) else event}", ""]
+    return "\n".join(lines).encode()
+
+
+def delta(text):
+    return {"choices": [{"delta": {"content": text}}]}
+
+
+def key_brain(handler, **claude):
+    seen = []
+
+    def record(request):
+        seen.append(request)
+        return handler(request)
+
+    cfg = Config(gemini_api_key="AIza-test", claude=ClaudeConfig(**claude))
+    brain = GeminiKeyBrain(cfg, client=httpx.Client(transport=httpx.MockTransport(record)))
+    brain.state = lambda: "no mode on"
+    return brain, seen
+
+
+# ----- a Gemini API key -----
+
+
+def test_the_key_streams_the_answer_with_abdohs_instructions():
+    answer = sse(delta("Turning the "), delta("lamp blue."), "[DONE]")
+    brain, seen = key_brain(lambda r: httpx.Response(200, content=answer))
+    assert "".join(brain.stream("make the lamp blue", image_png=b"png")) == "Turning the lamp blue."
+    (request,) = seen
+    assert str(request.url) == (
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    assert request.headers["Authorization"] == "Bearer AIza-test"
+    body = json.loads(request.content)
+    assert body["model"] == DEFAULT_MODEL == "gemini-flash-latest" and body["stream"] is True
+    system, user = body["messages"]
+    assert "You are Abdoh" in system["content"] and "ACTION lamp" in system["content"]
+    assert "through the Gemini API" in system["content"]
+    text, image = user["content"]
+    assert text["text"].startswith("[Abdoh now: no mode on]")
+    assert image["image_url"]["url"] == "data:image/png;base64,cG5n"
+    assert brain.ai() == "Gemini" and brain.status() == "Gemini API key (gemini-flash-latest)"
+
+
+@pytest.mark.parametrize(
+    "status, error, kind",
+    [
+        (400, "API key not valid. Please pass a valid API key.", brains.KEY),
+        (403, "Permission denied", brains.KEY),
+        (429, "Resource has been exhausted (e.g. check quota).", brains.LIMIT),
+        (503, "The model is overloaded.", brains.BUSY),
+        (404, "models/gemini-9 is not found", brains.MODEL),
+        (502, "Bad gateway", ""),
+    ],
+)
+def test_the_keys_problems_have_kinds(status, error, kind):
+    brain, _ = key_brain(
+        lambda r: httpx.Response(status, json=[{"error": {"message": error, "code": status}}])
+    )
+    with pytest.raises(BrainError) as found:
+        list(brain.stream("hi"))
+    assert found.value.kind == kind and error not in str(found.value)
+
+
+def test_the_keys_models():
+    listed = {
+        "data": [
+            {"id": "models/gemini-3.5-pro"},
+            {"id": "models/gemini-3.5-flash"},
+            {"id": "models/text-embedding-004"},
+            {"id": "models/gemini-3.5-flash-tts"},
+        ]
+    }
+
+    def handler(request):
+        assert request.headers["Authorization"] == "Bearer AIza-k"
+        return httpx.Response(200, json=listed)
+
+    gemini._models.update(at=0.0, list=[])
+    found = gemini.key_models("AIza-k", httpx.Client(transport=httpx.MockTransport(handler)))
+    assert [m["id"] for m in found] == [DEFAULT_MODEL, "gemini-3.5-pro", "gemini-3.5-flash"]
+    assert found[1]["name"] == "Gemini 3.5 Pro"
+
+
+@pytest.mark.real_key_checks
+def test_whether_google_takes_the_key():
+    def client(status):
+        return httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status)))
+
+    assert gemini.key_works("AIza-k", client(200))
+    assert not gemini.key_works("AIza-k", client(400))
+
+
+def test_saving_the_key(app_dir):
+    cfg = load_config(app_dir)
+    with pytest.raises(SetupError, match="start with AIza"):
+        set_gemini_key(cfg, "sk-or-wrong")
+    assert set_gemini_key(cfg, " AIzaSyTest ") == ""
+    cfg = load_config(app_dir)
+    assert cfg.gemini_api_key == "AIzaSyTest" and cfg.has_gemini_key
+    state = claude_state(cfg, find=lambda path: None)
+    assert state["has_gemini_key"] and state["gemini_key_source"] == "file"
+    assert "gemini_key" in state["present"] and state["gemini"]["state"] == "missing"
+    assert isinstance(brains.brain_for(cfg, "gemini_key"), GeminiKeyBrain)
+    set_gemini_key(cfg, "")
+    assert load_config(app_dir).gemini_api_key is None
+
+
+def test_just_the_key_answers(app_dir):
+    cfg = load_config(app_dir)
+    cfg.gemini_api_key = "AIzaSyTest"
+    cfg.claude.backend = "gemini_key"
+    assert isinstance(brains.make_brain(cfg, lambda path: None), GeminiKeyBrain)
+    state = claude_state(cfg, find=lambda path: None)
+    assert state["using"] == "gemini_key" and state["connected"]
+    assert "Gemini API key" in state["summary"]
+
+
+# ----- the Gemini plan, through Antigravity -----
+
+
+class Plan:
+    def __init__(self, tmp_path, fake, model=""):
+        self.exe = tmp_path / "agy.exe"
+        self.exe.write_text("agy")
+        self.setup = agy_setup.AgySetup(
+            tmp_path / "app", find=lambda: self.exe if self.exe.is_file() else None,
+            ask=lambda exe, folder: agy_setup.account(exe, folder, popen=fake.popen, seconds=5),
+            popen=fake.popen, run_later=lambda fn: fn(), get_version=lambda e: "1.5.2",
+        )  # fmt: skip
+        self.cfg = Config(app_dir=tmp_path / "app", claude=ClaudeConfig(gemini_model=model))
+        self.brain = GeminiPlanBrain(self.cfg, self.setup, popen=fake.popen)
+        self.brain.state = lambda: "no mode on"
+
+
+def test_the_plan_answers_in_an_empty_folder_without_tools(tmp_path):
+    asked = []
+
+    def prompt(server, params):
+        asked.append(params["prompt"])
+        outcome = server.ask(5, {"toolCallId": "t1", "kind": "read", "title": "Read secrets"})
+        asked.append(outcome)
+        server.say("It's ")
+        server.say("sunny.")
+
+    fake = FakeAgy(prompt)
+    plan = Plan(tmp_path, fake, model="gemini-3.8-flash-high")
+    assert "".join(plan.brain.stream("what's the weather?", image_png=b"png")) == "It's sunny."
+    blocks, outcome = asked
+    assert blocks[0]["type"] == "text" and "You are Abdoh" in blocks[0]["text"]
+    assert "don't use tools" in blocks[0]["text"]
+    assert blocks[0]["text"].endswith("[Abdoh now: no mode on]\nwhat's the weather?")
+    assert blocks[1] == {"type": "image", "mimeType": "image/png", "data": "cG5n"}
+    assert outcome == {"outcome": "selected", "optionId": "no"}  # every tool is refused
+    assert fake.proc.kwargs["cwd"] == plan.setup.folder / "chat"
+    assert fake.asked("session/set_model")[0]["modelId"] == "gemini-3.8-flash-high"
+    assert "".join(plan.brain.stream("and tomorrow?")) == "It's sunny."
+    assert len(fake.procs) == 1 and len(fake.asked("session/new")) == 2  # a session each
+    assert plan.brain.ai() == "Gemini" and "Antigravity" in brains_about(plan.cfg)
+    plan.brain.close()
+    assert fake.proc.returncode == -9
+
+
+def brains_about(cfg):
+    from abdoh.about import about
+
+    return about(cfg, "gemini")
+
+
+def test_no_pictures_when_antigravity_takes_none(tmp_path):
+    asked = []
+    fake = FakeAgy(lambda server, params: asked.append(params["prompt"]), images=False)
+    list(Plan(tmp_path, fake).brain.stream("look", image_png=b"png"))
+    assert len(asked[0]) == 1
+
+
+def test_the_plans_problems_have_kinds(tmp_path):
+    plan = Plan(tmp_path, FakeAgy(signed_in=False))
+    with pytest.raises(BrainError) as found:
+        list(plan.brain.stream("hi"))
+    assert found.value.kind == brains.SIGNED_OUT and "sign in" in str(found.value)
+
+    fake = FakeAgy()
+    fake.error = {"code": -32603, "message": "Quota exceeded for Gemini"}
+    with pytest.raises(BrainError) as found:
+        list(Plan(tmp_path, fake).brain.stream("hi"))
+    assert found.value.kind == brains.LIMIT
+
+    fake = FakeAgy(lambda server, params: server.die())
+    with pytest.raises(BrainError) as found:
+        list(Plan(tmp_path, fake).brain.stream("hi"))
+    assert found.value.kind == brains.UNREACHABLE
+
+    plan = Plan(tmp_path, FakeAgy())
+    plan.exe.unlink()
+    with pytest.raises(BrainError, match="isn't installed"):
+        list(plan.brain.stream("hi"))
+
+
+def test_the_plan_joins_automatic_once_signed_in(app_dir, monkeypatch):
+    fake = FakeAgy()
+    plan = Plan(app_dir, fake)
+    monkeypatch.setattr(agy_setup, "shared", lambda folder: plan.setup)
+    cfg = load_config(app_dir)
+    cfg.gemini_api_key = "AIzaSyTest"
+    order = brains.auto_accounts(cfg, lambda path: None)
+    assert order == ["gemini", "gemini_key"]  # the plan before the key
+    assert isinstance(brains.brain_for(cfg, "gemini"), GeminiPlanBrain)
+    state = claude_state(cfg, find=lambda path: None)
+    assert state["using"] == "gemini" and state["connected"]
+    assert state["gemini"]["state"] == "ready" and "Gemini plan" in state["summary"]
+    fake.signed_in = False
+    plan.setup.refresh()
+    assert brains.auto_accounts(cfg, lambda path: None) == ["gemini_key"]
+    assert brains.brain_for(cfg, "gemini") is None
+    assert isinstance(brains.brain_for(cfg, "gemini", chosen=True), GeminiPlanBrain)
+
+
+def test_tests_never_find_a_real_antigravity(app_dir):
+    cfg = load_config(app_dir)
+    assert not brains.has_account(cfg, "gemini")
+    assert agy_setup.shared(app_dir).status()["state"] == "missing"
+    assert health.GEMINI == "gemini"
+
+
+def test_just_after_abdoh_starts_an_installed_plan_counts(app_dir, monkeypatch):
+    later = []
+    fake = FakeAgy()
+    plan = Plan(app_dir, fake)
+    plan.setup._later = later.append  # the check hasn't finished yet
+    monkeypatch.setattr(agy_setup, "shared", lambda folder: plan.setup)
+    cfg = load_config(app_dir)
+    assert plan.setup.status()["state"] == "checking"
+    assert brains.auto_accounts(cfg, lambda path: None) == ["gemini"]
+    fake.signed_in = False
+    later.pop()()
+    assert plan.setup.status()["state"] == "signed_out"
+    assert brains.auto_accounts(cfg, lambda path: None) == []

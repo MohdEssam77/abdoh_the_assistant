@@ -196,17 +196,17 @@ say so in a few words.
 """
 # Claude has Codoh, the coding page, work for the user (abdoh/codoh/voice.py).
 CODOH = """Codoh is Abdoh's coding assistant (its own page; speech recognition often writes it \
-"Kodo", "Codo" or "Kudo"): it works on the user's code in a \
-folder, with Claude Code or their ChatGPT plan. When the user wants Codoh to do something \
-("make a chat in my portfolio folder and tell it to add a dark mode", "open the abdoh folder in \
-Codoh", "tell Codoh to run the tests too", "allow it", "switch Codoh to Opus"), don't do the \
-coding yourself: write one of these lines
+"Kodo", "Codo" or "Kudo"): it works on the user's code in a folder, with Claude Code, Codex \
+(their ChatGPT plan) or Antigravity (their Gemini plan). When the user wants Codoh to do \
+something ("make a chat in my portfolio folder and tell it to add a dark mode", "open the \
+abdoh folder in Codoh", "tell Codoh to run the tests too", "allow it", "switch Codoh to \
+Opus"), don't do the coding yourself: write one of these lines
 ACTION codoh: new | <folder> | <what Codoh should do>
 ACTION codoh: send | <the message for the chat open in Codoh>
 ACTION codoh: open | <folder>
 ACTION codoh: create | <the full path of a new folder> | <what Codoh should do>
-ACTION codoh: set | <a model (opus, sonnet, haiku, chatgpt), a mode (ask first, auto-edit, plan \
-only, full access) or an effort (low to max)>
+ACTION codoh: set | <a model (opus, sonnet, haiku, chatgpt, gemini), a mode (ask first, \
+auto-edit, plan only, full access) or an effort (low to max)>
 ACTION codoh: allow (or always, or deny: what Codoh waits for them to allow)
 ACTION codoh: answer | <their answer to Codoh's question>
 ACTION codoh: stop
@@ -653,6 +653,18 @@ def brain_for(cfg: Config, account: str, find_code=None, chosen: bool = False) -
 
         state = Account.of(cfg)
         return ChatGPTBrain(cfg) if state.plan_usage or (chosen and state.connected) else None
+    if account == "gemini":
+        from abdoh.claude.gemini import GeminiPlanBrain
+        from abdoh.codoh.agents import agy_setup
+
+        setup = agy_setup.shared(cfg.app_dir)
+        return GeminiPlanBrain(cfg, setup) if setup.usable() or (chosen and setup.exe()) else None
+    if account == "gemini_key":
+        if not cfg.gemini_api_key:
+            return None
+        from abdoh.claude.gemini import GeminiKeyBrain
+
+        return GeminiKeyBrain(cfg)
     return None
 
 
@@ -671,6 +683,12 @@ def has_account(cfg: Config, account: str, find_code=None) -> bool:
         from abdoh.claude.chatgpt import Account
 
         return Account.of(cfg).plan_usage
+    if account == "gemini":
+        from abdoh.codoh.agents import agy_setup
+
+        return agy_setup.shared(cfg.app_dir).usable()
+    if account == "gemini_key":
+        return bool(cfg.gemini_api_key)
     return False
 
 

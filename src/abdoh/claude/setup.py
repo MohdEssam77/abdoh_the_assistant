@@ -24,6 +24,7 @@ from abdoh.claude.code import (
 )
 from abdoh.config import (
     ANTHROPIC_KEY,
+    GEMINI_KEY,
     OPENROUTER_KEY,
     Config,
     api_key_source,
@@ -61,6 +62,12 @@ def using(cfg: Config, exe: Path | None) -> str | None:
         from abdoh.claude.chatgpt import Account
 
         return "chatgpt" if Account.of(cfg).connected else None
+    if backend == "gemini":
+        from abdoh.codoh.agents import agy_setup
+
+        return "gemini" if agy_setup.shared(cfg.app_dir).exe() else None
+    if backend == "gemini_key":
+        return "gemini_key" if cfg.has_gemini_key else None
     if backend != "auto":
         return None
     accounts = auto_accounts(cfg, lambda _path: exe)
@@ -101,13 +108,24 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
             summary = f"Using your ChatGPT plan{f' ({model})' if model else ''}."
         else:
             summary = "ChatGPT is connected, but Abdoh may not use your plan yet."
+    elif via == "gemini":
+        model = cfg.claude.gemini_model
+        summary = f"Using your Gemini plan{f' ({model})' if model else ''}, through Antigravity."
+    elif via == "gemini_key":
+        summary = f"Connected with your Gemini API key ({cfg.claude.gemini_key_model})."
     else:
         summary = "Not connected."
     from abdoh.claude import chatgpt, health
     from abdoh.claude.brain import auto_accounts
+    from abdoh.codoh.agents import agy_setup
     from abdoh.config import ai_order
 
-    signed = {health.CODE: signed_in, health.CHATGPT: chatgpt.Account.of(cfg).plan_usage}
+    gemini = agy_setup.shared(cfg.app_dir).status()
+    signed = {
+        health.CODE: signed_in,
+        health.CHATGPT: chatgpt.Account.of(cfg).plan_usage,
+        health.GEMINI: gemini["state"] == "ready",
+    }
     for account, now_in in signed.items():  # signed in again: it doesn't rest anymore
         problem = health.of(account)
         if now_in and problem and problem["kind"] == "signed_out":
@@ -126,11 +144,19 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
         "health": health.snapshot(),
         "order": ai_order(cfg.claude.order),  # Automatic's, and the ones it has now
         "present": auto_accounts(cfg, lambda _path: exe),
+        "has_gemini_key": cfg.has_gemini_key,
+        "gemini_key_source": (
+            api_key_source(cfg.app_dir, GEMINI_KEY) if cfg.has_gemini_key else ""
+        ),
+        "gemini": gemini,
+        "gemini_model": cfg.claude.gemini_model,
+        "gemini_key_model": cfg.claude.gemini_key_model,
         "openrouter_model": cfg.claude.openrouter_model,
         "backend": cfg.claude.backend,
         "using": via,
         "connected": (via == "code" and signed_in)
-        or via in ("api", "openrouter")
+        or via in ("api", "openrouter", "gemini_key")
+        or (via == "gemini" and gemini["state"] == "ready")
         or (via == "chatgpt" and chatgpt.connected(cfg)),
         "chatgpt": chatgpt.state(cfg),
         "summary": summary,
@@ -352,6 +378,33 @@ def set_openrouter_key(cfg: Config, key: str, check=None) -> str:
     return note
 
 
+def set_gemini_key(cfg: Config, key: str, check=None) -> str:
+    """Save your own Gemini API key (Google AI Studio; or remove it with "") in Abdoh's .env
+    file. Returns a note for the page ("" when there's nothing to add)."""
+    from abdoh.claude import gemini, health
+
+    key = _clean_key(key, gemini.KEY_PREFIX, "Gemini API")
+    check = gemini.key_works if check is None else check
+    note = _check_online(check, key, "Google") if key and check else ""
+    _save_key(cfg, key, GEMINI_KEY)
+    health.forget(health.GEMINI_KEY)
+    return note
+
+
+def gemini_models(cfg: Config) -> dict:
+    """The Gemini models to pick from in Settings: the plan's (Antigravity's) and the key's."""
+    from abdoh.claude import gemini
+    from abdoh.codoh.agents import agy_setup
+
+    out = {"ok": True, "plan": agy_setup.shared(cfg.app_dir).models(), "key": []}
+    if cfg.gemini_api_key:
+        try:
+            out["key"] = gemini.key_models(cfg.gemini_api_key)
+        except BrainError as e:
+            out.update(ok=False, error=str(e))
+    return out
+
+
 def openrouter_models() -> dict:
     """The models on OpenRouter, for picking one in Settings."""
     from abdoh.claude.openrouter import models
@@ -428,4 +481,6 @@ NOT_THERE = {
     "api": "There's no Claude API key.",
     "openrouter": "There's no OpenRouter key.",
     "chatgpt": "Your ChatGPT plan isn't connected.",
+    "gemini": "Antigravity isn't installed: install it under Gemini plan first.",
+    "gemini_key": "There's no Gemini API key.",
 }

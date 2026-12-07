@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from abdoh.codoh import git
-from abdoh.codoh.manager import CODEX_WHY, NEW_CHAT, Codoh, summary
+from abdoh.codoh.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, Codoh, summary
 from abdoh.config import Config
 
 
@@ -77,10 +77,31 @@ class FakeCodex:
         pass
 
 
-class World:
-    """Codoh with fake engines, a fake Claude Code and a ChatGPT plan that may be there."""
+class FakeAgy:
+    """Antigravity for the Gemini plan (agents/agy_setup.py): set up and signed in, or not."""
 
-    def __init__(self, tmp_path, chatgpt=True, claude=True):
+    def __init__(self, world):
+        self.world = world
+
+    def exe(self):
+        return self.world.tmp_path / "agy.exe" if self.world.gemini else None
+
+    def status(self):
+        state = "ready" if self.world.gemini else "missing"
+        return {"state": state, "error": "", "version": "", "note": ""}
+
+    def models(self):
+        return [{"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (high)", "line": ""}]
+
+    def refresh(self):
+        pass
+
+
+class World:
+    """Codoh with fake engines, a fake Claude Code, and ChatGPT and Gemini plans that may be
+    there."""
+
+    def __init__(self, tmp_path, chatgpt=True, claude=True, gemini=False):
         self.tmp_path = tmp_path
         self.cfg = Config(app_dir=tmp_path / "app")
         self.folder = tmp_path / "project"
@@ -89,6 +110,7 @@ class World:
         self.chatgpt = chatgpt
         self.codex_models = [{"id": "gpt-6.2", "name": "GPT-6.2", "line": ""}]
         self.claude = claude
+        self.gemini = gemini
         self.clock = Clock()
         self.codoh = self.make()
 
@@ -103,12 +125,19 @@ class World:
             self.engines.append(engine)
             return engine
 
+        def agy(exe, folder, on_event, **settings):
+            engine = FakeEngine("antigravity", folder, on_event, exe=exe, **settings)
+            self.engines.append(engine)
+            return engine
+
         return Codoh(
             self.cfg,
             find_code=lambda _: self.tmp_path / "claude.exe" if self.claude else None,
             make_claude=claude,
             make_codex=codex,
             codex=FakeCodex(self),
+            make_agy=agy,
+            agy=FakeAgy(self),
             probe=lambda exe, folder: {
                 "models": [{"id": "opus", "name": "Opus 5.5"}],
                 "plan": "Pro",
@@ -406,14 +435,42 @@ def test_models_of_both_plans(world):
     deadline = time.monotonic() + 3
     while not world.codoh.claude_models and time.monotonic() < deadline:
         time.sleep(0.01)
-    claude, chatgpt = world.codoh.models()["accounts"]  # in the user's AI order
+    claude, chatgpt, gemini = world.codoh.models()["accounts"]  # in the user's AI order
     assert claude["models"] == [{"id": "opus", "name": "Opus 5.5"}] and claude["plan"] == "Pro"
     assert claude["agent"] == "claude" and claude["ready"]
     assert chatgpt["models"] == [{"id": "gpt-6.2", "name": "GPT-6.2", "line": ""}]
     assert chatgpt["agent"] == "codex" and chatgpt["plan"] == "Plus"
     assert chatgpt["setup"] == "ready"
-    world.cfg.claude.order = ["chatgpt", "code"]
-    assert [g["account"] for g in world.codoh.models()["accounts"]] == ["chatgpt", "claude"]
+    assert gemini["agent"] == "antigravity" and not gemini["ready"] and not gemini["models"]
+    assert gemini["setup"] == "missing" and "Settings → AI → Gemini plan" in gemini["why"]
+    world.cfg.claude.order = ["gemini", "chatgpt", "code"]
+    accounts = [g["account"] for g in world.codoh.models()["accounts"]]
+    assert accounts == ["gemini", "chatgpt", "claude"]
+
+
+def test_a_gemini_chat_runs_antigravity(tmp_path):
+    world = World(tmp_path, gemini=True)
+    groups = {g["account"]: g for g in world.codoh.models()["accounts"]}
+    assert groups["gemini"]["ready"] and groups["gemini"]["models"][0]["id"] == "gemini-4-neon-high"
+    chat = world.codoh.new_chat(str(world.folder), account="gemini")["chat"]
+    assert chat["agent"] == "antigravity" and chat["account"] == "gemini"
+    assert world.codoh.send(chat["id"], "fix the bug")["ok"]
+    assert (
+        world.engines[-1].agent == "antigravity"
+        and world.engines[-1].settings["exe"].name == "agy.exe"
+    )
+
+
+def test_a_gemini_chat_without_antigravity_says_how_to_set_it_up(tmp_path):
+    world = World(tmp_path, gemini=False)
+    assert world.codoh.default_account() == "claude"
+    world.gemini = True
+    chat = world.codoh.new_chat(str(world.folder), account="gemini")["chat"]
+    world.gemini = False
+    answer = world.codoh.send(chat["id"], "hello")
+    assert not answer["ok"] and answer["error"] == GEMINI_WHY["missing"]
+    error = world.codoh.configure(world.chat(), {"model": "gemini:gemini-4-neon-high"})["error"]
+    assert error == GEMINI_WHY["missing"]
 
 
 def test_summary_for_the_other_plan():

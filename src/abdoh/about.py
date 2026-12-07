@@ -170,6 +170,18 @@ def _thinking(cfg: Config, via: str) -> str:
             f"you run as the ChatGPT model {model}, paid by the user's own ChatGPT plan (no "
             "files, web search or connectors there)"
         )
+    elif via == "gemini":
+        model = c.gemini_model or "Antigravity's default model"
+        how = (
+            f"you run as the Gemini model {model}, through Google's Antigravity with the user's "
+            "own Gemini plan (no files, web search or connectors there)"
+        )
+    elif via == "gemini_key":
+        model = c.gemini_key_model or "gemini-flash-latest"
+        how = (
+            f"you run as the Gemini model {model} through the Gemini API with the user's own "
+            "key (no files, web search or connectors there)"
+        )
     else:
         model = c.code_model or "the user's Claude Code default model"
         how = (

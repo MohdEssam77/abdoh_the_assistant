@@ -32,7 +32,7 @@ def _default_app_dir() -> Path:
 DEFAULT_APP_DIR = _default_app_dir()
 
 
-CLAUDE_BACKENDS = ("auto", "code", "api", "openrouter", "chatgpt", "off")
+CLAUDE_BACKENDS = ("auto", "code", "api", "openrouter", "chatgpt", "gemini", "gemini_key", "off")
 # The AI accounts, in Automatic's default order: the plans first (already paid for), then the
 # pay-per-use keys (abdoh/claude/health.py names them)
 AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
@@ -102,7 +102,8 @@ def ai_order(order) -> list[str]:
 @dataclass
 class ClaudeConfig:
     # auto: every account you connected, in `order` (the next answers when one can't); or one:
-    # code (your Claude account), chatgpt, api (Claude API key), openrouter; or off
+    # code (your Claude account), chatgpt, gemini (your Gemini plan), api (Claude API key),
+    # openrouter, gemini_key (a Gemini API key); or off
     backend: str = "auto"
     order: list[str] = field(default_factory=lambda: list(AI_ORDER))
     code_path: str = ""  # claude.exe; empty = find it
@@ -111,6 +112,8 @@ class ClaudeConfig:
     max_tokens: int = 4000  # API key and OpenRouter only
     openrouter_model: str = "openrouter/auto"  # OpenRouter only: any model there
     chatgpt_model: str = ""  # your ChatGPT plan only: one of its models; empty = its first
+    gemini_model: str = ""  # your Gemini plan only (Antigravity): empty = its default
+    gemini_key_model: str = "gemini-flash-latest"  # a Gemini API key only
     # Automatic: when an account can't answer (its limit, credit, key...), the next one in
     # `order` does until it's back (abdoh/claude/chain.py). Off: only the first one answers.
     fallback: bool = True
@@ -198,6 +201,7 @@ class Config:
     app_dir: Path = DEFAULT_APP_DIR
     anthropic_api_key: str | None = None
     openrouter_api_key: str | None = None  # OpenRouter: Claude, GPT, Gemini... with one key
+    gemini_api_key: str | None = None  # Google AI Studio: Gemini, pay per use
     munsit_api_key: str | None = None  # Munsit, for Arabic speech (arabic_speech: munsit)
 
     @property
@@ -207,6 +211,10 @@ class Config:
     @property
     def has_openrouter_key(self) -> bool:
         return bool(self.openrouter_api_key)
+
+    @property
+    def has_gemini_key(self) -> bool:
+        return bool(self.gemini_api_key)
 
     @property
     def uses_munsit(self) -> bool:
@@ -267,6 +275,7 @@ def write_atomic(path: Path, text: str) -> None:
 
 ANTHROPIC_KEY = "ANTHROPIC_API_KEY"
 OPENROUTER_KEY = "OPENROUTER_API_KEY"
+GEMINI_KEY = "GEMINI_API_KEY"
 MUNSIT_KEY = "MUNSIT_API_KEY"
 
 
@@ -372,7 +381,8 @@ def load_config(app_dir: Path | None = None) -> Config:
 
     raw = upgrade(raw)
     known = {f.name for f in fields(Config)} - {
-        "app_dir", "anthropic_api_key", "openrouter_api_key", "munsit_api_key", "claude"
+        "app_dir", "anthropic_api_key", "openrouter_api_key", "gemini_api_key", "munsit_api_key",
+        "claude",
     }  # fmt: skip
     kwargs = {k: v for k, v in raw.items() if k in known}
     for k in raw.keys() - known - {"claude"} - REMOVED_KEYS:
@@ -392,6 +402,7 @@ def load_config(app_dir: Path | None = None) -> Config:
         app_dir=app_dir,
         anthropic_api_key=read_api_key(app_dir),
         openrouter_api_key=read_api_key(app_dir, OPENROUTER_KEY),
+        gemini_api_key=read_api_key(app_dir, GEMINI_KEY),
         munsit_api_key=read_api_key(app_dir, MUNSIT_KEY),
     )
     if cfg.speech_engine not in SPEECH_ENGINES:

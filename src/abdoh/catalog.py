@@ -767,15 +767,21 @@ def _ready(cfg: Config) -> dict[str, bool]:
         chatgpt = Account.of(cfg).plan_usage
     except Exception:
         chatgpt = False
+    try:
+        from abdoh.codoh.agents import agy_setup
+
+        gemini = agy_setup.shared(cfg.app_dir).usable()
+    except Exception:
+        gemini = False
     lamps = Path(cfg.app_dir / "lamps.json")
+    ais = (exe, cfg.has_api_key, cfg.has_openrouter_key, chatgpt, gemini, cfg.has_gemini_key)
     return {
         "claude_code": bool(exe),
         "chatgpt": chatgpt,
         "openrouter": cfg.has_openrouter_key,
-        "claude": cfg.claude.backend != "off"
-        and bool(exe or cfg.has_api_key or cfg.has_openrouter_key or chatgpt),
+        "claude": cfg.claude.backend != "off" and any(ais),
         "lamps": lamps.exists() and lamps.stat().st_size > 4,
-        "two_ais": sum(map(bool, (exe, cfg.has_api_key, cfg.has_openrouter_key, chatgpt))) > 1,
+        "two_ais": sum(map(bool, ais)) > 1,
     }
 
 
@@ -812,6 +818,8 @@ def ai_in_use(cfg: Config) -> str:
         return "Claude"
     if via == "chatgpt":
         return "ChatGPT"
+    if via in ("gemini", "gemini_key"):
+        return "Gemini"
     if via == "openrouter":
         return maker_name(cfg.claude.openrouter_model) or "the AI"
     return "Claude"

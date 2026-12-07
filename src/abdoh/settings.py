@@ -33,7 +33,10 @@ SPEECH_MODEL_IDS = ("", "parakeet-v3", "parakeet-v2", "canary-180m-flash", "cana
 TEMPLATE = "config.example.yaml"
 # Config fields that aren't settings: where the files live, the API key (kept in .env), and the
 # claude group (handled as its own section).
-_NOT_SETTINGS = {"app_dir", "anthropic_api_key", "openrouter_api_key", "munsit_api_key", "claude"}
+_NOT_SETTINGS = {
+    "app_dir", "anthropic_api_key", "openrouter_api_key", "gemini_api_key", "munsit_api_key",
+    "claude",
+}  # fmt: skip
 # Settings that only take effect after Abdoh restarts.
 RESTART_KEYS = (
     "hotkey",

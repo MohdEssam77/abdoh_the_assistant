@@ -404,14 +404,14 @@ Your Claude plan's usage limits apply; if you hit one, Abdoh tells you when it r
 
 **The AI card** (Settings → AI) has three parts. **Answering now** names the account that
 answers and has a **Test** button. **Your AI accounts** lists each one (Claude account, ChatGPT
-plan, Claude API key, OpenRouter key) on its own row with its state (Connected, No key, Limit
+plan, Gemini plan, Claude API key, OpenRouter key, Gemini API key) on its own row with its state (Connected, No key, Limit
 reached until 8 PM, Key rejected, Can't reach...), its own **Test**, and its settings under
 **Options**; the one answering wears an **Answering** badge. **Which one answers** picks
 Automatic, one account only, or Off.
 
 **Automatic uses every account you connected, in your order.** The list under **Which one
-answers** starts with the plans you already pay for (Claude account, ChatGPT plan), then the
-pay-per-use keys (Claude API key, OpenRouter); the arrows change it (`claude.order`), and an
+answers** starts with the plans you already pay for (Claude account, ChatGPT plan, Gemini plan),
+then the pay-per-use keys (Claude API key, OpenRouter, Gemini API key); the arrows change it (`claude.order`), and an
 account that isn't connected is greyed and skipped. The first one that can answer does. When it
 can't, before it said anything, the next one answers the same request and Abdoh says so once:
 "Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers for now". The one that
@@ -488,6 +488,26 @@ Codoh, your plan works through Codex, which signs in on its own (see Codoh below
   Abdoh in your ChatGPT settings, or it wasn't used for 30 days): press **Reconnect**. **"Your
   ChatGPT plan can't be used in other apps"**: it needs Plus or Pro.
 
+**Or Gemini**, two ways, like Claude's account and API key:
+- **Your Gemini plan** (Google AI Pro or Ultra): Settings → AI card → Gemini plan → **Install
+  Antigravity**. Abdoh runs Google's official installer for your Windows user only (no admin
+  rights; it puts `agy` in `%LOCALAPPDATA%\agy`), then **Sign in with Google** opens Google's page
+  in your browser (if Antigravity can't do that by itself, it opens in a window of its own: sign
+  in there). Antigravity keeps the sign-in itself (Windows' Credential Manager); Abdoh never sees
+  it. Each question to Gemini is a new Antigravity session in an empty folder of Abdoh's
+  (`agents/agy/chat`), with Abdoh's instructions in the message; every tool Antigravity asks for
+  is refused, so it only answers. Pick the model under **Options** (Antigravity's list).
+  **Sign out** opens Antigravity in a window: type `/logout` there. The same Antigravity runs
+  Codoh's Gemini chats.
+- **A Gemini API key** (Google AI Studio, aistudio.google.com/apikey; it starts with `AIza`):
+  paste it in the **Gemini API key** row. It has a free tier and is quicker than the plan; beyond
+  the free tier Google bills you. Its model (`claude.gemini_key_model`, Gemini Flash by default)
+  is under Options. The key stays in Abdoh's `.env` file (`GEMINI_API_KEY`).
+- Either way, Abdoh's actions and looking at the screen work; Claude Code's own tools (files, web
+  search, connectors) don't, and only the last exchange is remembered. Choose **Only my Gemini
+  plan** or **Only my Gemini API key** under **Which one answers** (`claude.backend: gemini`,
+  `gemini_key`); Automatic uses them in your order, the plan before the key.
+
 Without Claude, everything else still works and Abdoh tells you Claude isn't connected.
 
 ### The Catalog
@@ -526,6 +546,14 @@ each command with its output.
   Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
   already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
   chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
+- **Antigravity for your Gemini plan**: Codoh's Gemini chats run **Antigravity**, Google's coding
+  agent (`agy acp`, the Agent Client Protocol, as Zed and T3 Code use it), signed in to your
+  Google account. Set it up with **Set up** on the Gemini card of Codoh's start page, or in
+  Settings → AI → Gemini plan. Its edits, commands, searches and plan show as the same cards;
+  what it asks before doing shows as an approval card; a chat goes on in the same Antigravity
+  session after Abdoh restarts. Codoh's modes are Antigravity's own (default, accept-edits,
+  plan, auto), and Effort is its thinking level. Keys in your environment (`GEMINI_API_KEY`,
+  `GOOGLE_API_KEY`) aren't passed to it, so your plan pays.
 - **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
   the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
   Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
@@ -1497,6 +1525,13 @@ Developer scripts:
   the microphone each time it starts (Apple's rule for web apps). How loud you must be for a call
   (and to talk over Abdoh) is a first guess, not tuned on a real phone's microphone.
 
+- **Antigravity (the Gemini plan) isn't tried live yet.** TODO(blocked): Antigravity wasn't
+  installed or run in the session that built it. Abdoh speaks the Agent Client Protocol to `agy
+  acp` as the protocol describes it, tested with a fake `agy`: chats, approvals, stopping,
+  sessions loaded again, sign-in, limits, and the Gemini brain. Google hasn't said whether another
+  app may drive Antigravity with a consumer plan (T3 Code does; a forum answer says it's fine,
+  a later one that the FAQ calls it unsupported): if that changes, use the Gemini API key. To try
+  it: Settings → AI → Gemini plan → Install Antigravity, then Test, and a Gemini chat in Codoh.
 - **Codex in Codoh isn't tried live yet.** TODO(blocked): running the downloaded Codex wasn't
   allowed in the session that built it. Codoh speaks Codex's app-server protocol as Codex
   0.174.0's own schema (`codex app-server generate-json-schema`) describes it, and it's tested

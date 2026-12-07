@@ -40,8 +40,10 @@ class AppServer:
         on_exit: Callable[[str], None] = lambda detail: None,
         popen=subprocess.Popen,
         name: str = "agent",
+        jsonrpc: bool = False,
     ):
         self.name = name
+        self._jsonrpc = jsonrpc  # every message says "jsonrpc": "2.0" (ACP); Codex's leave it out
         self._on_message = on_message
         self._on_exit = on_exit
         self._lock = threading.Lock()
@@ -66,6 +68,8 @@ class AppServer:
         return self._proc is not None and self._proc.poll() is None
 
     def _write(self, message: dict) -> None:
+        if self._jsonrpc:
+            message = {"jsonrpc": "2.0", **message}
         line = json.dumps(message, ensure_ascii=False) + "\n"
         with self._lock:
             proc = self._proc
@@ -111,6 +115,10 @@ class AppServer:
     def respond(self, request_id, result: dict) -> None:
         """The answer to one of the server's requests."""
         self._write({"id": request_id, "result": result})
+
+    def respond_error(self, request_id, code: int, message: str) -> None:
+        """No to one of the server's requests."""
+        self._write({"id": request_id, "error": {"code": code, "message": message}})
 
     def _read(self) -> None:
         proc = self._proc

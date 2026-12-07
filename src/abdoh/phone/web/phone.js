@@ -1641,7 +1641,7 @@ async function showChats() {
 }
 
 // Codoh's agents (the programs that work), as the chats and answers name them
-const CODOH_AGENTS = { claude: "Claude Code", codex: "Codex", chatgpt: "ChatGPT" };  // chatgpt: older chats
+const CODOH_AGENTS = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", chatgpt: "ChatGPT" };  // chatgpt: older chats
 const agentOf = (agent) => CODOH_AGENTS[agent] || agent || "Codoh";
 
 function chatRow(chat) {
