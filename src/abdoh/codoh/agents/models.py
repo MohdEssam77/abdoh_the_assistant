@@ -44,8 +44,9 @@ def score(query: str, model: dict) -> int:
 
 
 def find(query: str, groups: list[dict]) -> list[dict]:
-    """The models `query` names, best first: [{account, agent, model, name}] (several when
-    it's not clear which one)."""
+    """The models `query` names: [{account, agent, model, name}], several when it's not clear
+    which one. The same model on two accounts isn't a question: the first group's (the
+    chat's own account, then the user's order) is the one."""
     found = []
     for group in groups:
         for model in group.get("models") or []:
@@ -57,7 +58,10 @@ def find(query: str, groups: list[dict]) -> list[dict]:
     if not found:
         return []
     best = max(points for points, _ in found)
-    return [match for points, match in found if points == best]
+    matches = [match for points, match in found if points == best]
+    if len({norm(m["name"]) for m in matches}) == 1:
+        return matches[:1]
+    return matches
 
 
 def mention(text: str, groups: list[dict]) -> tuple[list[dict] | None, str, str]:

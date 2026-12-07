@@ -178,7 +178,13 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-avatar svg { width: 16px; height: 16px; }
 .cx-avatar.claude { background: linear-gradient(135deg, #e89a7c, #c8613f); }
 .cx-avatar.chatgpt { background: linear-gradient(135deg, #2bd393, #0b8a64); }
+.cx-ai-main { min-width: 0; }
+.cx-at { color: var(--accent-text); font-weight: 600; }
 .cx-ai-body { min-width: 0; padding-top: 3px; line-height: 1.6; }
+/* who answers, when it's someone else than the answer before */
+.cx-ai-by { display: flex; align-items: baseline; gap: 8px; padding-top: 4px; margin-bottom: 2px; min-width: 0; }
+.cx-ai-by b { font-size: 13px; font-weight: 700; }
+.cx-ai-by small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cx-md > :first-child { margin-top: 0; }
 .cx-md > :last-child { margin-bottom: 0; }
 .cx-md p { margin: 0 0 10px; }
@@ -336,7 +342,7 @@ button.cx-chip.quiet { cursor: pointer; }
 /* ----- the composer ----- */
 .cx-composer { padding: 0 24px 16px; background: linear-gradient(180deg, transparent, var(--bg) 30%); }
 .cx-composer .cx-box {
-  margin: 0 auto; max-width: 840px; border: 1px solid var(--border-strong);
+  position: relative; margin: 0 auto; max-width: 840px; border: 1px solid var(--border-strong);
   border-radius: 18px; background: var(--panel); box-shadow: var(--shadow); padding: 10px 10px 8px 14px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -365,6 +371,23 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-send:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
 .cx-send.stop { background: var(--danger); box-shadow: none; }
 .cx-send .cx-ico svg { width: 17px; height: 17px; stroke-width: 2.4; }
+
+/* ----- @ a model ----- */
+.cx-mentions {
+  position: absolute; left: 8px; right: 8px; bottom: calc(100% + 8px); z-index: 20; max-height: 300px; overflow-y: auto;
+  padding: 6px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel); box-shadow: var(--shadow);
+  animation: cx-menu-in 0.12s ease-out;
+}
+.cx-mentions[hidden] { display: none; }
+.cx-mention {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.cx-mention .cx-dot { margin: 0 2px; }
+.cx-mention b { font-weight: 600; }
+.cx-mention small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.cx-mention:hover, .cx-mention.on { background: var(--accent-soft); }
+.cx-mention-empty { padding: 8px 10px; color: var(--muted); font-size: 12.5px; }
 
 /* ----- menus ----- */
 .cx-menu {

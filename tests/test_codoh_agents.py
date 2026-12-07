@@ -8,7 +8,7 @@ from test_codoh_manager import World, items
 
 from abdoh.codoh.agents import agent_for
 from abdoh.codoh.agents.models import find, mention, norm
-from abdoh.codoh.manager import UNKNOWN_MODEL
+from abdoh.codoh.manager import BUSY, UNKNOWN_MODEL
 from abdoh.codoh.store import CodohStore
 
 GROUPS = [
@@ -133,3 +133,29 @@ def test_a_chat_from_before_agents(tmp_path):
     assert chat["items"][1]["by"] == {"agent": "claude", "account": "claude", "model": "opus"}
     assert "claude_session" not in chat and "openai_items" not in chat
     assert store.load("c1") == chat  # read again: the same
+
+
+def test_the_same_model_on_two_accounts_isnt_a_question():
+    twice = [
+        {"account": "claude", "agent": "claude", "models": [{"id": "opus", "name": "Opus"}]},
+        {"account": "other", "agent": "claude", "models": [{"id": "x/opus", "name": "Opus"}]},
+    ]
+    assert [m["account"] for m in find("opus", twice)] == ["claude"]  # the first group's
+    assert [m["account"] for m in find("opus", twice[::-1])] == ["other"]
+
+
+def test_a_mention_while_it_works_waits_its_turn(world):
+    _wait_for_models(world)
+    codoh = world.codoh
+    chat_id = world.chat()
+    codoh.send(chat_id, "build it")
+    claude = world.engines[0]
+    assert codoh.send(chat_id, "@opus")["error"] == BUSY  # a switch waits for the end
+    assert codoh.send(chat_id, "@astra and the docs")["error"].startswith("I don't know a model")
+    assert codoh.send(chat_id, "@gpt-6.2 and the docs")["queued"]
+    assert codoh.chat(chat_id)["queued"] == ["@gpt-6.2 and the docs"]
+    claude.on_event({"type": "done", "ok": True})
+    chatgpt = world.engines[1]
+    assert chatgpt.agent == "chatgpt" and chatgpt.sent[0].endswith("and the docs")
+    assert "@gpt-6.2" not in chatgpt.sent[0]
+    assert items(codoh, chat_id, "user")[-1]["text"] == "@gpt-6.2 and the docs"

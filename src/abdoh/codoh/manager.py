@@ -158,7 +158,8 @@ class Chat:
         self.lock = threading.RLock()
         self.voice = False  # the latest message came from Abdoh: it says what happens next
         self.phone = False  # ... from the phone: its notices go there (ABDOH_EPIC_11.md)
-        # Messages sent while a reply runs, sent when it ends: (text, by voice, by phone).
+        # Messages sent while a reply runs, sent when it ends: (text, by voice, by phone, the
+        # model it @mentions or None, what goes to the model).
         # Shown beside the conversation, and part of it once sent.
         self.queue: list[tuple[str, bool, bool]] = []
 
@@ -589,8 +590,13 @@ class Codoh:
         if chat is None or not text:
             return {"ok": False, "error": "Nothing to send."}
         with chat.lock:
+            match, rest, refused = self._mention(chat, text)
+            if refused is not None:
+                return refused
             if chat.running:  # it goes next, when this reply ends (and then it's its own)
-                chat.queue.append((text, by_voice, by_phone))
+                if match is not None and not rest:
+                    return {"ok": False, "error": BUSY}
+                chat.queue.append((text, by_voice, by_phone, match, rest))
                 chat.bump()
                 log.info("Codoh: a message queued in %s", Path(chat.data["folder"]).name)
                 return {"ok": True, "queued": True}
@@ -598,19 +604,12 @@ class Codoh:
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": "The chat's folder doesn't exist anymore."}
             said = text
-            found, rest, name = model_list.mention(text, self._ready_groups())
-            if found is not None:  # "@sonnet add the tests": that model does it
-                if not found:
-                    return {"ok": False, "error": UNKNOWN_MODEL.format(name=name)}
-                if len(found) > 1:
-                    names = " or ".join(f"{m['name']} ({ACCOUNTS[m['account']]})" for m in found)
-                    return {"ok": False, "error": WHICH_MODEL.format(names=names),
-                            "choices": found}  # fmt: skip
-                self._use(chat, found[0])
+            if match is not None:  # "@sonnet add the tests": that model does it
+                self._use(chat, match)
                 if not rest:  # only "@opus": the chat goes on with it
                     self._save(chat)
                     return {"ok": True, "chat": chat.summary()}
-                text = rest
+            text = rest
             account = chat.data["account"]
             target = self._next_account(account) if self._resting(account) else None
             if target is not None:
@@ -625,6 +624,26 @@ class Codoh:
                 chat.data.get("model") or chat.data["agent"],
             )
             return self._run(chat, text)
+
+    def _mention(self, chat: Chat, text: str) -> tuple[dict | None, str, dict | None]:
+        """ "@sonnet add the tests": (that model, "add the tests", None). Without a mention:
+        (None, the text, None). A name that isn't one model: (None, "", the answer saying so,
+        with the `choices` when it's one of a few)."""
+        if not text.lstrip().startswith("@"):
+            return None, text, None
+        groups = self._ready_groups()  # the chat's own account first, then the user's order
+        groups.sort(key=lambda g: g["account"] != chat.data["account"])
+        found, rest, name = model_list.mention(text, groups)
+        if found is None:
+            return None, text, None
+        if not found:
+            return None, "", {"ok": False, "error": UNKNOWN_MODEL.format(name=name), "typed": name}
+        if len(found) > 1:
+            names = " or ".join(f"{m['name']} ({ACCOUNTS[m['account']]})" for m in found)
+            refused = {"ok": False, "error": WHICH_MODEL.format(names=names), "choices": found,
+                       "typed": name}  # fmt: skip
+            return None, "", refused
+        return found[0], rest, None
 
     def _run(self, chat: Chat, text: str) -> dict:
         """Hand the message to the agent (with the summary first after a move)."""
@@ -1037,8 +1056,10 @@ class Codoh:
             chat.queue.clear()
             self._save(chat)
             return None
-        text, by_voice, by_phone = chat.queue.pop(0)
-        chat.add("user", text=text)
+        said, by_voice, by_phone, match, text = chat.queue.pop(0)
+        if match is not None:  # "@opus and the docs": it goes on with Opus
+            self._use(chat, match)
+        chat.add("user", text=said)
         self._save(chat)
         chat.voice, chat.phone = by_voice, by_phone
         return text

@@ -1586,7 +1586,7 @@ function closeViewer() {
    (asked again every 0.8 s while it works), instructions for it (queued while it works),
    Stop, Allow / Always / Deny, answers to its questions, and a new chat in one of its folders. */
 
-const codoh = { open: false, chatId: "", rev: 0, nodes: new Map(), timer: null, running: false, folders: [], asking: 0 };
+const codoh = { open: false, chatId: "", rev: 0, nodes: new Map(), timer: null, running: false, folders: [], asking: 0, speaker: "" };
 const CODOH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>';
 const DID = { read: "Read", search: "Searched", list: "Looked in", edit: "Edited", write: "Wrote", command: "Ran",
   web: "Looked up", task: "Worked on", todo: "Planned", other: "Used" };
@@ -1640,12 +1640,16 @@ async function showChats() {
   if ((data.chats || []).some((c) => c.running)) codoh.timer = setTimeout(() => { if (codoh.open && !codoh.chatId) showChats(); }, 4000);
 }
 
+// Codoh's agents (the programs that work), as the chats and answers name them
+const CODOH_AGENTS = { claude: "Claude Code", chatgpt: "ChatGPT" };
+const agentOf = (agent) => CODOH_AGENTS[agent] || agent || "Codoh";
+
 function chatRow(chat) {
-  const engine = chat.engine === "chatgpt" ? "ChatGPT" : "Claude";
+  const agent = agentOf(chat.agent);
   return el("button", { class: "codoh-chat", type: "button", onclick: () => showChat(chat.id) },
     el("i", { class: `codoh-dot${chat.running ? " on" : ""}` }),
     el("span", {}, el("b", {}, chat.title || "New chat"),
-      el("small", {}, [chat.where, chat.model ? `${engine} ${chat.model}` : engine, ago(chat.updated)].filter(Boolean).join(" · "))));
+      el("small", {}, [chat.where, chat.model ? `${agent} ${chat.model}` : agent, ago(chat.updated)].filter(Boolean).join(" · "))));
 }
 
 function ago(seconds) {
@@ -1710,7 +1714,7 @@ async function pollChat() {
   if (!data.ok) return codohSay(data.error || "That chat is gone.");
   const body = $("#codoh-body");
   const near = body.scrollHeight - body.scrollTop - body.clientHeight < 200 || codoh.rev === 0;
-  if (codoh.rev === 0) body.replaceChildren();
+  if (codoh.rev === 0) { body.replaceChildren(); codoh.speaker = ""; }
   for (const item of data.items || []) putItem(item);
   codoh.rev = data.rev;
   codoh.running = !!data.running;
@@ -1724,9 +1728,16 @@ async function pollChat() {
   codoh.timer = setTimeout(pollChat, data.running ? 800 : 3000);
 }
 
+/* An answer by someone other than the one before (or the first) says who. */
 function putItem(item) {
-  const node = codohItem(item);
   const old = codoh.nodes.get(item.id);
+  let named = false;
+  if (item.kind === "assistant") {
+    const who = item.by ? `${item.by.agent}:${item.by.account}:${item.by.model}` : "";
+    if (old) named = old.classList.contains("named");
+    else { named = !!item.by && who !== codoh.speaker; codoh.speaker = who; }
+  }
+  const node = codohItem(item, named);
   if (old) {
     if (old.open) node.open = true; // a card you opened stays open
     old.replaceWith(node);
@@ -1734,10 +1745,15 @@ function putItem(item) {
   codoh.nodes.set(item.id, node);
 }
 
-function codohItem(item) {
+function codohItem(item, named = false) {
   switch (item.kind) {
     case "user": return el("div", { class: "msg you" }, el("div", { class: "bubble" }, el("span", { class: "text" }, item.text || "")));
-    case "assistant": return el("div", { class: "cx-answer" }, codeText(item.text || ""));
+    case "assistant": {
+      const by = item.by || {};
+      return el("div", { class: `cx-answer${named ? " named" : ""}` },
+        named ? el("small", { class: "cx-by" }, [by.model, agentOf(by.agent)].filter(Boolean).join(" · ")) : null,
+        codeText(item.text || ""));
+    }
     case "tool": return toolCard(item);
     case "approval": return askCard(item);
     case "error": return el("p", { class: "cx-error" }, item.text || "Something went wrong.");

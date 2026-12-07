@@ -530,6 +530,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .codoh-queued { font-size: 12.5px; color: var(--muted); padding: 0 6px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-button.codoh-open { color: var(--accent-text); background: var(--accent-soft); }
 .cx-answer { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.cx-answer .cx-by { display: block; margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .cx-answer p { margin: 0 0 6px; white-space: pre-wrap; }
 .cx-code, .cx-diff {
   margin: 6px 0; padding: 10px 12px; border-radius: 10px; overflow: auto; max-height: 320px; font-size: 12.5px; line-height: 1.45;
