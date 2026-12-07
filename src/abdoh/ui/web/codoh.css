@@ -496,3 +496,59 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-queue-item .kind { color: var(--accent-text); }
 .cx-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-queue-item small { flex: none; color: var(--muted); font-size: 12px; }
+
+/* ---------- one task, several agents: the plan card and each step ---------- */
+.cx-run { margin-left: 40px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); overflow: hidden; }
+.cx-run.planned { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+.cx-run-head { display: flex; align-items: center; gap: 9px; padding: 11px 14px 4px; }
+.cx-run-head > .cx-ico { color: var(--accent-text); }
+.cx-run-head .cx-chip { margin-left: auto; font-size: 11.5px; }
+.cx-run-head .state-failed { color: var(--danger); }
+.cx-run-head .state-done { color: var(--accent-text); }
+.cx-run-steps { list-style: none; margin: 0; padding: 4px 14px 10px; display: grid; gap: 2px; }
+.cx-run-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 8px 0; }
+.cx-run-step + .cx-run-step { border-top: 1px dashed var(--border); }
+.cx-run-step.skipped, .cx-run-step.waiting:not(:first-child) { opacity: 0.95; }
+.cx-run-step.skipped .cx-run-task { text-decoration: line-through; color: var(--faint); }
+.cx-run-mark { display: grid; place-items: center; height: 28px; }
+.cx-run-n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--panel-2); color: var(--muted); }
+.cx-run-main { display: grid; gap: 6px; min-width: 0; }
+.cx-run-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cx-run-line > small { color: var(--faint); font-size: 12px; }
+.cx-run-line .cx-pill:disabled { cursor: default; opacity: 1; }
+.cx-run-line .cx-pill:disabled:hover { background: transparent; border-color: var(--border); }
+.cx-pill.quiet { color: var(--muted); }
+.cx-pill.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.cx-run-task { margin: 0; font: inherit; font-size: 13.5px; line-height: 1.45; color: var(--text); }
+textarea.cx-run-task {
+  width: 100%; resize: none; overflow: hidden; border: 1px solid var(--border); border-radius: 9px;
+  padding: 7px 10px; background: var(--bg); color: var(--text);
+}
+textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cx-run-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px 12px; background: var(--panel-2); flex-wrap: wrap; }
+.cx-run-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.cx-run-foot .btn .cx-ico svg { width: 14px; height: 14px; }
+.cx-orb.small { width: 10px; height: 10px; }
+
+.cx-step { display: flex; flex-direction: column; gap: 12px; }
+.cx-step-head {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; color: inherit;
+  background: none; border: none; border-top: 1px solid var(--border); padding: 14px 0 2px; cursor: default;
+}
+.cx-step.done .cx-step-head, .cx-step.skipped .cx-step-head, .cx-step.moved .cx-step-head { cursor: pointer; }
+.cx-step-who { display: grid; gap: 1px; min-width: 0; }
+.cx-step-who small { color: var(--faint); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+.cx-step-who b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-step-state { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.cx-step.done .cx-step-state { color: var(--accent-text); }
+.cx-step.failed .cx-step-state { color: var(--danger); }
+.cx-step-chev svg { width: 15px; height: 15px; transition: transform 0.15s; transform: rotate(90deg); }
+.cx-step.folded .cx-step-chev svg { transform: none; }
+.cx-step-task { margin: 0 0 0 40px; color: var(--muted); font-size: 13px; }
+.cx-step-body { display: flex; flex-direction: column; gap: 12px; }
+.cx-step.folded .cx-step-body, .cx-step.folded .cx-step-task { display: none; }
+.cx-step.skipped .cx-step-who b { text-decoration: line-through; color: var(--faint); }
+.cx-step .cx-error { margin-left: 40px; }
+.cx-step-actions { margin-left: 40px; display: flex; gap: 8px; flex-wrap: wrap; }
+.cx-step-actions .btn .cx-ico svg { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { .cx-step-chev svg { transition: none; } }

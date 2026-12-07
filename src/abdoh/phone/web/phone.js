@@ -1757,9 +1757,29 @@ function codohItem(item, named = false) {
     case "tool": return toolCard(item);
     case "approval": return askCard(item);
     case "error": return el("p", { class: "cx-error" }, item.text || "Something went wrong.");
-    case "done": return el("p", { class: "cx-note" }, `Done in ${Math.round(item.seconds || 0)} s`);
+    case "done": return el("p", { class: "cx-note" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${Math.round(item.seconds || 0)} s`);
+    case "steps": return stepsCard(item.run || {});
+    case "step": return stepHead(item);
     default: return el("p", { class: "cx-note" }, item.text || "");
   }
+}
+
+/* One task, several agents: the steps (the computer's Codoh runs them), and each one's line. */
+const STEP_MARK = { done: "✓", running: "●", failed: "✕", skipped: "–", stopped: "■", moved: "→" };
+function stepsCard(run) {
+  const title = { planned: "Steps, waiting to run on the computer", running: "Steps", done: "Steps, all done",
+    failed: "Steps: one failed", stopped: "Steps, stopped", cancelled: "Steps, not run" }[run.state] || "Steps";
+  return el("div", { class: "cx-steps" }, el("b", {}, title),
+    el("ol", {}, (run.steps || []).map((step) => el("li", { class: step.state || "" },
+      el("span", { class: "mark" }, STEP_MARK[step.state] || ""),
+      el("span", {}, `${(step.model || {}).name || step.asked || "Pick a model"}: ${step.task || ""}`)))));
+}
+function stepHead(item) {
+  const state = { running: "working…", failed: "failed", stopped: "stopped", skipped: "skipped", moved: "moved on" }[item.state] || "";
+  const line = item.state === "done" && item.summary ? item.summary : [item.name, item.task].filter(Boolean).join(": ");
+  return el("div", { class: `cx-step ${item.state || ""}` },
+    el("small", {}, `Step ${item.n} of ${item.of}${state ? ` · ${state}` : ""}`), el("span", {}, line),
+    item.error ? el("p", { class: "cx-error" }, item.error) : null);
 }
 
 /* An answer: its words, and its code blocks as code. */

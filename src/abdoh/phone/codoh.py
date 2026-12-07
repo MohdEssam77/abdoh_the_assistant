@@ -23,7 +23,9 @@ KEEP = {
                  "answers", "suggestions"),
     "note": ("text",),
     "error": ("text",),
-    "done": ("seconds",),
+    "done": ("seconds", "steps"),
+    "steps": ("run",),
+    "step": ("n", "of", "kind_of", "task", "state", "seconds", "summary", "error", "name", "by"),
 }  # fmt: skip
 
 
@@ -38,6 +40,8 @@ def slim(item: dict) -> dict:
     """One of a chat's items as the phone shows it."""
     kind = item.get("kind", "")
     out = {"id": item.get("id"), "kind": kind, "rev": item.get("rev", 0)}
+    if item.get("section"):
+        out["section"] = item["section"]  # under a step (codoh/steps.py)
     for name in KEEP.get(kind, ("text",)):
         if name in item:
             out[name] = item[name]

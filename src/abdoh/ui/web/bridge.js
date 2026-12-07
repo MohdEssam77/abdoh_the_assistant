@@ -262,6 +262,45 @@ const Bridge = (() => {
     const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, agent: "codex", account: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
     const third = { id: "demo-3", title: "Explain the project layout", folder: "C:\\Users\\you\\code\\portfolio", agent: "claude", account: "claude", model: "", mode: "plan", effort: "", created: now - 86400 * 2, updated: now - 86400 * 2, items: [] };
     for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
+    // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
+    const stepsState = params.get("steps") || "";
+    const M = {
+      opus: { account: "claude", agent: "claude", model: "opus", name: "Opus 5.5" },
+      gpt: { account: "chatgpt", agent: "codex", model: "gpt-6.2", name: "GPT-6.2 Sol" },
+      sonnet: { account: "claude", agent: "claude", model: "sonnet", name: "Sonnet 5.5" },
+    };
+    const GOAL = "Plan how to make the hourly chart faster with Opus 5.5, then review the plan with GPT-6.2 Sol, then implement it with Sonnet 5.5";
+    const runOf = (state) => {
+      const st = { planned: ["waiting", "waiting", "waiting"], running: ["done", "done", "running"], done: ["done", "done", "done"], failed: ["done", "done", "failed"] }[state];
+      return { goal: GOAL, state, current: state === "planned" ? 0 : 2, mode: "ask", steps: [
+        { model: M.opus, asked: "Opus 5.5", kind: "plan", task: "Plan how to make the hourly chart faster", state: st[0], item: "s1" },
+        { model: M.gpt, asked: "GPT-6.2 Sol", kind: "review", task: "Review the plan", state: st[1], item: "s2" },
+        { model: M.sonnet, asked: "Sonnet 5.5", kind: "change", task: "Implement it", state: st[2], item: "s3", error: state === "failed" ? "Claude's limit is used up until 8:50 PM, and no other account is ready." : "" },
+      ] };
+    };
+    if (stepsState) {
+      const run = runOf(stepsState);
+      const head = (id, n, m, kind, task, state, extra = {}) => ({ ...item("step", { n, of: 3, kind_of: kind, task, state, seconds: 0, summary: "", error: "", name: m.name, by: { agent: m.agent, account: m.account, model: m.model }, ...extra }), id });
+      const under = (section, it) => ({ ...it, section });
+      const items = [item("user", { text: GOAL }), { ...item("steps", { run }), id: "card" }];
+      if (stepsState !== "planned") {
+        items.push(
+          head("s1", 1, M.opus, "plan", run.steps[0].task, "done", { seconds: 74, summary: "Opus 5.5 planned: 4 steps" }),
+          under("s1", tool("read", "src/chart/HourlyChart.tsx")), under("s1", tool("search", "useMemo", { detail: "in src/chart" })),
+          under("s1", tool("read", "src/chart/scale.ts")), under("s1", tool("command", "npm run bench -- chart", { detail: "Time the chart", output: "hourly chart: 182 ms per render" })),
+          under("s1", item("assistant", { by: BY.opus, text: "The chart re-computes every point's scale on each render.\n\n1. Memoize `buildScale` on the hours and the width\n2. Draw the 168 points as one `<path>`, not 168 `<circle>`s\n3. Throttle the hover handler to one frame" })),
+          head("s2", 2, M.gpt, "review", run.steps[1].task, "done", { seconds: 31, summary: "GPT-6.2 Sol reviewed: 2 steps" }),
+          under("s2", tool("read", "src/chart/HourlyChart.tsx")), under("s2", tool("read", "src/chart/scale.ts")),
+          under("s2", item("assistant", { by: BY.gpt, text: "The plan is sound. One catch: `buildScale` also depends on the unit (°C or °F), so memoize on that too." })),
+          head("s3", 3, M.sonnet, "change", run.steps[2].task, stepsState === "done" ? "done" : stepsState, stepsState === "done" ? { seconds: 96, summary: "Sonnet 5.5 made the changes: 3 steps, 2 files" } : stepsState === "failed" ? { error: run.steps[2].error } : {}),
+          under("s3", tool("edit", "src/chart/scale.ts", { diff: "--- a/src/chart/scale.ts\n+++ b/src/chart/scale.ts\n@@ -1,4 +1,6 @@\n-export function buildScale(hours, width) {\n+import { memo } from \"../util/memo\";\n+\n+export const buildScale = memo((hours, width, unit) => {" })),
+          under("s3", tool("edit", "src/chart/HourlyChart.tsx")),
+        );
+        if (stepsState === "done") items.push(under("s3", tool("command", "npm run bench -- chart", { detail: "Time the chart", output: "hourly chart: 21 ms per render" })),
+          under("s3", item("assistant", { by: { agent: "claude", account: "claude", model: "sonnet" }, text: "Done: the hourly chart renders in **21 ms** instead of 182 ms." })), item("done", { seconds: 201, steps: 3 }));
+      }
+      codoh.chats["demo-4"] = { id: "demo-4", title: "Make the hourly chart faster", folder: WEATHER, agent: "claude", account: "claude", model: "sonnet", mode: stepsState === "running" ? "ask" : "ask", effort: "", created: now - 600, updated: now, items, running: stepsState === "running", status: stepsState === "running" ? "Editing src/chart/HourlyChart.tsx" : "", started: now - 40 };
+    }
     const summaryOf = (c) => ({ id: c.id, title: c.title, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
     const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
     const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
@@ -707,6 +746,23 @@ const Bridge = (() => {
         if (changes.effort !== undefined) chat.effort = changes.effort;
         return { ok: true, chat: summaryOf(chat) };
       },
+      codoh_steps_edit: async (id, n, changes) => {
+        const card = codoh.chats[id].items.find((i) => i.kind === "steps");
+        const step = card.run.steps[n];
+        if (changes.task) step.task = changes.task;
+        if (changes.kind) step.kind = changes.kind;
+        if (changes.model) { const [account, model] = changes.model.split(":"); step.model = Object.values(M).find((m) => m.account === account && m.model === model) || { account, agent: account === "chatgpt" ? "codex" : "claude", model, name: model }; }
+        if (changes.remove) card.run.steps.splice(n, 1);
+        touch(codoh.chats[id], card);
+        return { ok: true };
+      },
+      codoh_steps_action: async (id, action) => {
+        const card = codoh.chats[id].items.find((i) => i.kind === "steps");
+        card.run.state = { run: "running", cancel: "cancelled", stop: "stopped", retry: "running", skip: "running" }[action] || card.run.state;
+        touch(codoh.chats[id], card);
+        return { ok: true };
+      },
+      codoh_steps_at_once: async () => ({ ok: true }),
       codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); return { ok: true }; },
       codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
       codoh_changes: async () => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 }, files: [

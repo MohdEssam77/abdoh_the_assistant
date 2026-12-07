@@ -159,6 +159,7 @@ class Config:
     silence_seconds: float = 0.6
     confirm_actions: str = "sound"  # sound: a short sound after "open Spotify"; words: say it
     follow_up_seconds: float = 6.0  # after a reply, keep listening this long (0 = off)
+    codoh_steps_at_once: bool = False  # Codoh runs a task's steps without the plan card first
     # In a lesson (a role explaining on the board, the window open), listen without the wake word
     # until this long passes with no word from either side (0 = off: always the wake word).
     lesson_listen_seconds: float = 120.0
