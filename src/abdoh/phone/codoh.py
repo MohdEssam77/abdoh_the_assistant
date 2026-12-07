@@ -17,7 +17,7 @@ NO_CODOH = "Codoh isn't available on the computer right now."
 NO_FOLDER = "That folder isn't one of Codoh's (or isn't there any more)."
 KEEP = {
     "user": ("text",),
-    "assistant": ("text", "engine", "model"),
+    "assistant": ("text", "by"),
     "tool": ("kind_of", "title", "detail", "diff", "output", "ok", "status"),
     "approval": ("tool", "kind_of", "title", "detail", "diff", "description", "state",
                  "answers", "suggestions"),
@@ -82,7 +82,8 @@ def chats(state: dict) -> dict:
                 "title": c.get("title") or "New chat",
                 "folder": c.get("folder", ""),
                 "where": Path(str(c.get("folder", ""))).name,
-                "engine": c.get("engine", ""),
+                "agent": c.get("agent", ""),
+                "account": c.get("account", ""),
                 "model": c.get("model", ""),
                 "updated": c.get("updated") or 0,
                 "running": bool(c.get("running")),

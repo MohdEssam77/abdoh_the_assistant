@@ -1,11 +1,11 @@
-"""Codoh's Claude chats: a fake Claude Code process (codoh/claude.py, codoh/cards.py)."""
+"""Codoh's Claude chats: a fake Claude Code process (codoh/agents/claude.py, codoh/cards.py)."""
 
 import json
 import queue
 import time
 
 from abdoh.codoh import cards
-from abdoh.codoh.claude import MODELS, ClaudeChat, models_from
+from abdoh.codoh.agents.claude import MODELS, ClaudeChat, models_from
 
 
 class FakeProcess:

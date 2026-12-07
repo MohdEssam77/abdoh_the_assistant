@@ -2,7 +2,8 @@
 
 folders.json: the project folders opened lately, newest first. index.json: a short line for
 each chat (for the chats list). chats/<id>.json: a whole chat: what the page shows (items),
-which engine and model, Claude Code's session id, or the ChatGPT items to send again.
+which agent, account and model, and each agent's session (Claude Code's session id, the ChatGPT
+items to send again). Chats from before agents (story 169) are brought up to date on loading.
 """
 
 import json
@@ -18,7 +19,35 @@ log = logging.getLogger(__name__)
 FOLDER = "codoh"
 MAX_FOLDERS = 20
 # What the chats list needs of each chat (the rest stays in its own file).
-SUMMARY = ("id", "title", "folder", "engine", "model", "mode", "effort", "created", "updated")
+SUMMARY = ("id", "title", "folder", "agent", "account", "model", "mode", "effort", "created",
+           "updated")  # fmt: skip
+
+
+def migrate(chat: dict) -> dict:
+    """A chat from before agents ({"engine": "claude" or "chatgpt", "claude_session",
+    "openai_items"}) as one now: agent, account, a session per agent, and who made each
+    answer. A chat that's up to date comes back as it is."""
+    if "agent" in chat:
+        return chat
+    from abdoh.codoh.agents import AGENTS
+
+    engine = chat.pop("engine", "") or "claude"
+    agent = engine if engine in AGENTS else "claude"
+    chat["agent"], chat["account"] = agent, AGENTS[agent]["account"]
+    sessions = {}
+    if chat.get("claude_session"):
+        sessions["claude:claude"] = {"session": chat["claude_session"]}
+    if chat.get("openai_items"):
+        sessions["chatgpt:chatgpt"] = {"items": chat["openai_items"]}
+    chat.pop("claude_session", None)
+    chat.pop("openai_items", None)
+    chat["sessions"] = sessions
+    for item in chat.get("items") or []:
+        if item.get("kind") == "assistant" and "engine" in item:
+            made = item.pop("engine") or agent
+            account = AGENTS.get(made, {}).get("account", made)
+            item["by"] = {"agent": made, "account": account, "model": item.pop("model", "")}
+    return chat
 
 
 def _read(path: Path, default):
@@ -71,11 +100,14 @@ class CodohStore:
         """Every chat's summary, the latest first."""
         index = _read(self.root / "index.json", {})
         found = [c for c in index.values() if isinstance(c, dict) and c.get("id")]
+        for c in found:  # from before agents: its engine is its agent and its account
+            if "agent" not in c:
+                c["agent"] = c["account"] = c.pop("engine", "") or "claude"
         return sorted(found, key=lambda c: c.get("updated", 0), reverse=True)
 
     def load(self, chat_id: str) -> dict | None:
         data = _read(self._chat_path(chat_id), None)
-        return data if isinstance(data, dict) and data.get("id") == chat_id else None
+        return migrate(data) if isinstance(data, dict) and data.get("id") == chat_id else None
 
     def save(self, chat: dict) -> None:
         chat["updated"] = chat.get("updated") or self._clock()

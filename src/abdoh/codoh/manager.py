@@ -1,4 +1,4 @@
-"""Codoh's chats while the app runs: what the page shows, the engines, approvals.
+"""Codoh's chats while the app runs: what the page shows, the agents, approvals.
 
 Each chat is a list of items the page draws: the user's messages, the model's answers, tool
 cards, approval cards, notes and errors. Every change bumps the chat's revision, and the page
@@ -8,7 +8,7 @@ second while a reply runs.
 A chat moves to the other plan when the user picks a model of it, or by itself when its plan
 can't work now (a used-up limit, signed out) and another is connected (claude.fallback), in the
 user's order (claude.order), the way Abdoh's Automatic goes on to the next account: the new
-engine gets a summary of the chat so far, made from the items (ABDOH_EPIC_9.md, 3.1.3). Which
+agent gets a summary of the chat so far, made from the items (ABDOH_EPIC_9.md, 3.1.3). Which
 plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same limit.
 """
 
@@ -17,7 +17,9 @@ import threading
 import time
 from pathlib import Path
 
-from abdoh.codoh import DEFAULT_MODE, EFFORTS, ENGINES, MODES, cards, git
+from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
+from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, agent_for
+from abdoh.codoh.agents import models as model_list
 from abdoh.codoh.store import FOLDER, CodohStore, new_id
 from abdoh.config import Config
 
@@ -28,17 +30,23 @@ MODELS_SECONDS = 600.0  # the ChatGPT plan's models are asked again after this
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
 NEW_CHAT = "New chat"
-ENGINE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT"}
 MOVED = "{why}, so {who} continues this chat."
-# Each engine's AI account (abdoh.claude.health), and the problems that move a chat on
-ENGINE_ACCOUNT = {"claude": "code", "chatgpt": "chatgpt"}
-MOVES_ON = ("limit", "signed_out", "credit", "key")
+MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
 HANDOFF = """(This chat started with another coding assistant, {before}. It's yours now: here is \
-what happened so far, oldest first. The files on disk are as it left them.)
+what happened so far, oldest first, each part with who did it. The files on disk are as it left \
+them.)
 {lines}
 (End of the summary.)
 
 """
+REJOIN = """(You worked on this chat before; meanwhile {before} went on with it. Here is what \
+happened since, oldest first. The files on disk are as it left them.)
+{lines}
+(End of the summary.)
+
+"""
+UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
+WHICH_MODEL = "Which one: {names}?"
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 NO_CHATGPT = "Your ChatGPT plan isn't connected. Connect it in Settings → AI."
 BUSY = "Codoh is still answering. Stop it first, or wait."
@@ -91,8 +99,24 @@ def _until_text(limit: dict | None) -> str:
     return f"until {clock(limit['resets_at'])}" if limit["resets_at"] else "for now"
 
 
-def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
-    """The chat so far in lines, for the engine that takes it over (the latest kept)."""
+def who(by: dict | None, plan: bool = True) -> str:
+    """'Claude Code (opus, your Claude plan)' for an item's `by`; 'Claude Code (opus)' without
+    the plan."""
+    by = by or {}
+    agent = AGENTS.get(by.get("agent", ""), {}).get("name") or by.get("agent") or "Assistant"
+    account = ACCOUNTS.get(by.get("account", ""), by.get("account", ""))
+    parts = [by.get("model") or ""]
+    if plan and account:
+        parts.append(f"your {account} plan")
+    inside = ", ".join(p for p in parts if p)
+    return f"{agent} ({inside})" if inside else agent
+
+
+def summary(
+    items: list[dict], before: str, chars: int = SUMMARY_CHARS, rejoin: bool = False
+) -> str:
+    """The chat in lines, for the agent that takes it over (the latest kept), each part with
+    who did it. `rejoin`: for an agent that worked on it before (only what came since)."""
     lines = []
     for item in items:
         kind = item.get("kind")
@@ -100,7 +124,8 @@ def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
             lines.append(f"User: {item.get('text', '')}")
         elif kind == "assistant" and item.get("text"):
             text = item["text"].strip()
-            lines.append(f"Assistant: {text[:1500]}{'…' if len(text) > 1500 else ''}")
+            said = f"{text[:1500]}{'…' if len(text) > 1500 else ''}"
+            lines.append(f"{who(item.get('by'), plan=False)}: {said}")
         elif kind == "tool":
             verb = VERBS.get(item.get("kind_of", ""), "used")
             state = "" if item.get("ok", True) else " (it failed)"
@@ -111,23 +136,25 @@ def summary(items: list[dict], engine: str, chars: int = SUMMARY_CHARS) -> str:
         if total > chars:
             break
         text.append(line)
-    return HANDOFF.format(before=ENGINE_NAMES.get(engine, engine), lines="\n".join(reversed(text)))
+    return (REJOIN if rejoin else HANDOFF).format(before=before, lines="\n".join(reversed(text)))
 
 
 class Chat:
-    """One chat while the app runs: its saved data, its engine, and what the page has."""
+    """One chat while the app runs: its saved data, its agent's process, and what the page
+    has."""
 
     def __init__(self, data: dict):
         self.data = data
+        data.setdefault("sessions", {})
         self.items: list[dict] = data.setdefault("items", [])
         self.by_id = {item["id"]: item for item in self.items}
         self.rev = max((item.get("rev", 0) for item in self.items), default=0)
-        self.engine = None
+        self.proc = None  # the agent at work (agents/claude.py, ...), started when needed
         self.running = False
         self.status = ""
         self.started = 0.0
         self.writing: str | None = None  # the answer being written (its item's id)
-        self.tools: dict[str, str] = {}  # the engine's tool id -> the card's item id
+        self.tools: dict[str, str] = {}  # the agent's tool id -> the card's item id
         self.lock = threading.RLock()
         self.voice = False  # the latest message came from Abdoh: it says what happens next
         self.phone = False  # ... from the phone: its notices go there (ABDOH_EPIC_11.md)
@@ -140,7 +167,21 @@ class Chat:
         if item is not None:
             item["rev"] = self.rev
 
+    @property
+    def by(self) -> dict:
+        """Who works on the chat now: {agent, account, model}."""
+        d = self.data
+        return {"agent": d.get("agent", ""), "account": d.get("account", ""),
+                "model": d.get("model", "")}  # fmt: skip
+
+    @property
+    def key(self) -> str:
+        """Its agent's session in `sessions`: "claude:claude"."""
+        return f"{self.data.get('agent', '')}:{self.data.get('account', '')}"
+
     def add(self, kind: str, **fields) -> dict:
+        if kind not in ("user", "note") and "by" not in fields:
+            fields["by"] = self.by  # every answer and card says who made it
         item = {"id": new_id(), "kind": kind, "at": time.time(), **fields}
         self.items.append(item)
         self.by_id[item["id"]] = item
@@ -148,8 +189,9 @@ class Chat:
         return item
 
     def summary(self) -> dict:
-        return {k: self.data.get(k) for k in ("id", "title", "folder", "engine", "model", "mode",
-                                               "effort", "created", "updated")}  # fmt: skip
+        return {k: self.data.get(k) for k in ("id", "title", "folder", "agent", "account",
+                                               "model", "mode", "effort", "created",
+                                               "updated")}  # fmt: skip
 
 
 _ACTIVE = None  # the app's Codoh (the latest made)
@@ -194,9 +236,9 @@ class Codoh:
         clock_fn=time.time,
     ):
         from abdoh.claude.code import find_claude_code
+        from abdoh.codoh.agents.claude import ClaudeChat
+        from abdoh.codoh.agents.claude import probe as probe_claude
         from abdoh.codoh.chatgpt import ChatGPTChat
-        from abdoh.codoh.claude import ClaudeChat
-        from abdoh.codoh.claude import probe as probe_claude
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
@@ -243,7 +285,8 @@ class Codoh:
     def claude_exe(self):
         return self._find_code(self.cfg.claude.code_path)
 
-    def engines(self) -> dict:
+    def accounts(self) -> dict:
+        """Whose plans Codoh can use now: {account: {ready, why, plan?}}."""
         exe = self.claude_exe()
         chatgpt = self._chatgpt_ready()
         return {
@@ -255,40 +298,40 @@ class Codoh:
             "chatgpt": {"ready": chatgpt, "why": "" if chatgpt else NO_CHATGPT},
         }
 
-    def default_engine(self) -> str:
-        """A new chat's engine: the first ready one in the user's order that can work now."""
-        ready = self.engines()
-        usable = [e for e in self._engine_order() if ready[e]["ready"]]
+    def default_account(self) -> str:
+        """A new chat's account: the first ready one in the user's order that can work now."""
+        ready = self.accounts()
+        usable = [a for a in self._account_order() if ready[a]["ready"]]
         if not usable:
             return "claude"
         if self.cfg.claude.fallback:
-            free = [e for e in usable if not self._resting(e)]
+            free = [a for a in usable if not self._resting(a)]
             if free:
                 return free[0]
         return usable[0]
 
-    def _engine_order(self) -> list[str]:
-        """Codoh's engines in the user's AI order (claude.order)."""
+    def _account_order(self) -> list[str]:
+        """Codoh's accounts in the user's AI order (claude.order)."""
         from abdoh.config import ai_order
 
-        engines = {account: engine for engine, account in ENGINE_ACCOUNT.items()}
-        return [engines[a] for a in ai_order(self.cfg.claude.order) if a in engines]
+        ours = {health: account for account, health in HEALTH.items()}
+        return [ours[a] for a in ai_order(self.cfg.claude.order) if a in ours]
 
-    def _resting(self, engine: str) -> dict | None:
-        """The engine's plan's problem while it can't work (its limit, signed out), or None."""
+    def _resting(self, account: str) -> dict | None:
+        """The account's problem while it can't work (its limit, signed out), or None."""
         from abdoh.claude import health
 
-        problem = health.resting(ENGINE_ACCOUNT.get(engine, engine), self._now)
+        problem = health.resting(HEALTH.get(account, account), self._now)
         return problem if problem and problem["kind"] in MOVES_ON else None
 
-    def _next_engine(self, engine: str) -> str | None:
-        """Where a chat of `engine` goes on: the next ready engine in the user's order that can
-        work now (None: there's none, or the takeover is off)."""
+    def _next_account(self, account: str) -> str | None:
+        """Where a chat on `account` goes on: the next ready account in the user's order that
+        can work now (None: there's none, or the takeover is off)."""
         if not self.cfg.claude.fallback:
             return None
-        ready = self.engines()
-        for other in self._engine_order():
-            if other != engine and ready[other]["ready"] and not self._resting(other):
+        ready = self.accounts()
+        for other in self._account_order():
+            if other != account and ready[other]["ready"] and not self._resting(other):
                 return other
         return None
 
@@ -302,7 +345,7 @@ class Codoh:
     def models(self, refresh: bool = False) -> dict:
         """Both plans' models: Claude's from Claude Code (asked once in the background), the
         ChatGPT plan's from OpenAI (kept for a while)."""
-        from abdoh.codoh.claude import MODELS
+        from abdoh.codoh.agents.claude import MODELS
 
         self._probe_claude()
         chatgpt: list[dict] = []
@@ -320,12 +363,23 @@ class Codoh:
                     self._chatgpt_error = found.get("error") or "Couldn't get the models."
                 self._chatgpt_at = self._now()
             chatgpt, error = self._chatgpt_list, self._chatgpt_error
-        return {
-            "claude": self.claude_models or MODELS,
-            "claude_plan": self.claude_plan,
-            "chatgpt": chatgpt,
-            "chatgpt_error": error,
-        }
+        ready = self.accounts()
+        groups = [
+            {"account": "claude", "agent": "claude", "name": "Claude",
+             "plan": self.claude_plan, "ready": ready["claude"]["ready"],
+             "why": ready["claude"]["why"], "error": "", "models": self.claude_models or MODELS},
+            {"account": "chatgpt", "agent": "chatgpt", "name": "ChatGPT", "plan": "",
+             "ready": ready["chatgpt"]["ready"], "why": ready["chatgpt"]["why"],
+             "error": error, "models": chatgpt},
+        ]  # fmt: skip
+        order = self._account_order()
+        groups.sort(key=lambda g: order.index(g["account"]) if g["account"] in order else 99)
+        return {"accounts": groups}
+
+    def find_model(self, name: str) -> list[dict]:
+        """The models (of the accounts that are ready) `name` means, loosely: "opus 5.5"."""
+        groups = [g for g in self.models()["accounts"] if g["ready"]]
+        return model_list.find(name, groups)
 
     def _probe_claude(self) -> None:
         if self.claude_models or self._probing:
@@ -368,8 +422,8 @@ class Codoh:
         return {
             "folders": folders,
             "chats": chats,
-            "engines": self.engines(),
-            "default_engine": self.default_engine(),
+            "accounts": self.accounts(),
+            "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited),
         }
@@ -405,23 +459,23 @@ class Codoh:
 
     # ----- chats -----
 
-    def new_chat(self, folder: str, engine: str = "", model: str = "", mode: str = "") -> dict:
+    def new_chat(self, folder: str, account: str = "", model: str = "", mode: str = "") -> dict:
         if not Path(folder).is_dir():
             return {"ok": False, "error": "That folder doesn't exist anymore."}
-        engine = engine if engine in ENGINES else self.default_engine()
+        account = account if account in ACCOUNTS else self.default_account()
         now = self._now()
         data = {
             "id": new_id(),
             "title": NEW_CHAT,
             "folder": str(folder),
-            "engine": engine,
+            "agent": agent_for(account),
+            "account": account,
             "model": model,
             "mode": mode if mode in MODES else DEFAULT_MODE,
             "effort": "",
             "created": now,
             "updated": now,
-            "claude_session": "",
-            "openai_items": [],
+            "sessions": {},
             "items": [],
         }
         self.store.save(data)
@@ -474,8 +528,8 @@ class Codoh:
     def delete(self, chat_id: str) -> dict:
         with self._lock:
             chat = self._chats.pop(chat_id, None)
-        if chat is not None and chat.engine is not None:
-            chat.engine.close()
+        if chat is not None and chat.proc is not None:
+            chat.proc.close()
         self.store.delete(chat_id)
         return {"ok": True}
 
@@ -488,43 +542,43 @@ class Codoh:
 
     # ----- sending -----
 
-    def _engine(self, chat: Chat):
-        """The chat's engine, started for its plan (RuntimeError when that plan isn't
-        there)."""
+    def _agent(self, chat: Chat):
+        """The chat's agent, started for its account (RuntimeError when that isn't there),
+        with its own session in the chat."""
         data = chat.data
-        kind = data["engine"]
-        if chat.engine is not None and chat.engine.engine == kind:
-            return chat.engine
-        if chat.engine is not None:
-            chat.engine.close()
+        kind = data["agent"]
+        if chat.proc is not None and getattr(chat.proc, "agent", "") == kind:
+            return chat.proc
+        if chat.proc is not None:
+            chat.proc.close()
         on_event = lambda event: self._on_event(chat, event)  # noqa: E731
         folder = Path(data["folder"])
         if kind == "claude":
             exe = self.claude_exe()
             if not exe:
                 raise RuntimeError(NO_CLAUDE)
-            chat.engine = self._make_claude(
+            chat.proc = self._make_claude(
                 exe,
                 folder,
                 on_event,
                 model=data.get("model", ""),
                 mode=data.get("mode", DEFAULT_MODE),
                 effort=data.get("effort", ""),
-                session_id=data.get("claude_session", ""),
+                session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
         else:
             if not self._chatgpt_ready():
                 raise RuntimeError(NO_CHATGPT)
-            chat.engine = self._make_chatgpt(
+            chat.proc = self._make_chatgpt(
                 self.cfg,
                 folder,
                 on_event,
                 model=data.get("model", ""),
                 mode=data.get("mode", DEFAULT_MODE),
                 effort=data.get("effort", ""),
-                items=data.get("openai_items") or [],
+                items=data["sessions"].get(chat.key, {}).get("items") or [],
             )
-        return chat.engine
+        return chat.proc
 
     def send(self, chat_id: str, text: str, by_voice: bool = False, by_phone: bool = False) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
@@ -543,30 +597,44 @@ class Codoh:
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": "The chat's folder doesn't exist anymore."}
-            engine = chat.data["engine"]
-            target = self._next_engine(engine) if self._resting(engine) else None
+            said = text
+            found, rest, name = model_list.mention(text, self._ready_groups())
+            if found is not None:  # "@sonnet add the tests": that model does it
+                if not found:
+                    return {"ok": False, "error": UNKNOWN_MODEL.format(name=name)}
+                if len(found) > 1:
+                    names = " or ".join(f"{m['name']} ({ACCOUNTS[m['account']]})" for m in found)
+                    return {"ok": False, "error": WHICH_MODEL.format(names=names),
+                            "choices": found}  # fmt: skip
+                self._use(chat, found[0])
+                if not rest:  # only "@opus": the chat goes on with it
+                    self._save(chat)
+                    return {"ok": True, "chat": chat.summary()}
+                text = rest
+            account = chat.data["account"]
+            target = self._next_account(account) if self._resting(account) else None
             if target is not None:
-                self._move(chat, target, "", note=self._moved_text(engine, target))
-            chat.add("user", text=text)
+                self._move(chat, target, "", note=self._moved_text(account, target))
+            chat.add("user", text=said)
             if chat.data.get("title") in (None, "", NEW_CHAT):
                 chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
             self._save(chat)
             log.info(
                 "Codoh: a request in %s with %s",
                 Path(chat.data["folder"]).name,
-                chat.data.get("model") or chat.data["engine"],
+                chat.data.get("model") or chat.data["agent"],
             )
             return self._run(chat, text)
 
     def _run(self, chat: Chat, text: str) -> dict:
-        """Hand the message to the engine (with the summary first after a move)."""
+        """Hand the message to the agent (with the summary first after a move)."""
         handoff = chat.data.pop("handoff", "")
         try:
-            engine = self._engine(chat)
+            agent = self._agent(chat)
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
-            engine.send(handoff + text if handoff else text)
+            agent.send(handoff + text if handoff else text)
         except RuntimeError as e:
             chat.running = False
             chat.status = ""
@@ -579,10 +647,10 @@ class Codoh:
 
     def stop(self, chat_id: str) -> dict:
         chat = self._chat(chat_id)
-        if chat is not None and chat.running and chat.engine is not None:
+        if chat is not None and chat.running and chat.proc is not None:
             chat.status = "Stopping"
             chat.bump()
-            chat.engine.interrupt()
+            chat.proc.interrupt()
         return {"ok": True}
 
     def answer(self, chat_id: str, item_id: str, decision: str, answers=None) -> dict:
@@ -608,9 +676,9 @@ class Codoh:
                 item["state"] = "always"
             chat.status = "Working" if allow else "Thinking"
             chat.bump(item)
-            engine = chat.engine
-        if engine is not None:
-            engine.answer(
+            agent = chat.proc
+        if agent is not None:
+            agent.answer(
                 item["request_id"],
                 allow,
                 data=data,
@@ -638,10 +706,9 @@ class Codoh:
             return ""
         with chat.lock:
             data = chat.data
-            model = data.get("model") or "its default model"
             lines = [
                 f'Chat: "{data.get("title", "")}" in the folder {data.get("folder", "")}, with '
-                f"{ENGINE_NAMES.get(data.get('engine'), data.get('engine'))} ({model}), "
+                f"{who(chat.by)}, "
                 f"mode {MODE_NAMES.get(data.get('mode'), data.get('mode'))}."
             ]
             waiting = [i for i in chat.items if i.get("kind") == "approval"
@@ -701,7 +768,8 @@ class Codoh:
     # ----- settings of a chat -----
 
     def configure(self, chat_id: str, changes: dict) -> dict:
-        """Change a chat's model ("claude:opus", "chatgpt:gpt-6.2"), mode or effort."""
+        """Change a chat's model ("claude:opus", "chatgpt:gpt-6.2": account and model), mode
+        or effort."""
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False, "error": "That chat is gone."}
@@ -709,72 +777,93 @@ class Codoh:
         with chat.lock:
             data = chat.data
             if "model" in changes:
-                engine, _, model = str(changes["model"] or "").partition(":")
-                if engine not in ENGINES:
-                    engine, model = data["engine"], str(changes["model"] or "")
-                if engine != data["engine"]:
+                account, _, model = str(changes["model"] or "").partition(":")
+                if account not in ACCOUNTS:
+                    account, model = data["account"], str(changes["model"] or "")
+                if account != data["account"]:
                     if chat.running:
                         return {"ok": False, "error": BUSY}
-                    ready = self.engines()[engine]
+                    ready = self.accounts()[account]
                     if not ready["ready"]:
                         return {"ok": False, "error": ready["why"]}
-                    self._move(chat, engine, model)
+                    self._move(chat, account, model)
                 elif model != data.get("model", ""):
                     data["model"] = model
-                    if chat.engine is not None:
-                        chat.engine.set_model(model)
+                    if chat.proc is not None:
+                        chat.proc.set_model(model)
             if changes.get("mode") in MODES:
                 data["mode"] = changes["mode"]
-                if chat.engine is not None:
-                    chat.engine.set_mode(data["mode"])
+                if chat.proc is not None:
+                    chat.proc.set_mode(data["mode"])
             if "effort" in changes and (changes["effort"] in EFFORTS or changes["effort"] == ""):
                 data["effort"] = changes["effort"]
-                if chat.engine is not None:
-                    chat.engine.set_effort(data["effort"])
+                if chat.proc is not None:
+                    chat.proc.set_effort(data["effort"])
             chat.bump()
             self._save(chat)
             return {"ok": True, "chat": chat.summary()}
 
-    def _move(self, chat: Chat, engine: str, model: str, note: str = "") -> None:
-        """The chat goes on with the other plan, which gets a summary of it first."""
+    def _use(self, chat: Chat, match: dict) -> None:
+        """The chat goes on with a model from the one list ({account, agent, model})."""
+        if match["account"] != chat.data["account"]:
+            self._move(chat, match["account"], match["model"])
+        elif match["model"] != chat.data.get("model", ""):
+            chat.data["model"] = match["model"]
+            if chat.proc is not None:
+                chat.proc.set_model(match["model"])
+            chat.add("note", text=f"Now with {match['name']}.")
+
+    def _ready_groups(self) -> list[dict]:
+        """The one model list, of the accounts that are ready (for @ in a message)."""
+        try:
+            return [g for g in self.models()["accounts"] if g["ready"]]
+        except Exception:
+            log.debug("Codoh: couldn't list the models", exc_info=True)
+            return []
+
+    def _move(self, chat: Chat, account: str, model: str, note: str = "") -> None:
+        """The chat goes on with another account's agent. One that worked on it before goes
+        on in its own session, told what happened since; a new one gets a summary of it all."""
         data = chat.data
-        before = data["engine"]
-        if chat.engine is not None:
-            chat.engine.close()
-            chat.engine = None
-        if any(i.get("kind") == "user" for i in chat.items):
-            data["handoff"] = summary(chat.items, before)
-        data["engine"], data["model"] = engine, model
-        if engine == "claude":
-            data["claude_session"] = ""  # a new Claude Code session, told what happened
-        else:
-            data["openai_items"] = []
-        chat.add(
-            "note", text=note or f"Now with {ENGINE_NAMES[engine]}. It got a summary of this chat."
-        )
-        log.info("Codoh: a chat moved from %s to %s", before, engine)
+        before, before_who = data["account"], who(chat.by)
+        if chat.proc is not None:
+            chat.proc.close()
+            chat.proc = None
+        data["sessions"].setdefault(chat.key, {})["upto"] = len(chat.items)  # where it left
+        data["agent"], data["account"], data["model"] = agent_for(account), account, model
+        session = data["sessions"].get(chat.key) or {}
+        upto = int(session.get("upto", 0) or 0)
+        if session.get("session") or session.get("items"):  # it was here: what came since
+            if any(i.get("kind") == "user" for i in chat.items[upto:]):
+                data["handoff"] = summary(chat.items[upto:], before_who, rejoin=True)
+        elif any(i.get("kind") == "user" for i in chat.items):
+            data["handoff"] = summary(chat.items, before_who)
+        name = ACCOUNTS.get(account, account)
+        joined = "It got a summary of this chat." if data.get("handoff") else ""
+        chat.add("note", text=note or " ".join(f"Now with {name}. {joined}".split()))
+        log.info("Codoh: a chat moved from %s to %s", before, account)
 
-    # ----- what the engines say -----
+    # ----- what the agents say -----
 
-    def _moved_text(self, engine: str, target: str) -> str:
+    def _moved_text(self, account: str, target: str) -> str:
         """ "Claude's limit is used up until 8 PM, so your ChatGPT plan continues this chat."."""
         from abdoh.claude import health
         from abdoh.claude.chain import WHO, why
 
-        account = ENGINE_ACCOUNT.get(engine, engine)
-        problem = health.of(account, self._now) or {"kind": "limit", "resets_at": 0.0}
-        text = why(account, problem["kind"], problem["resets_at"], self._now())
-        who = WHO.get(ENGINE_ACCOUNT.get(target, target), target)
-        return MOVED.format(why=text[:1].upper() + text[1:], who=who)
+        name = HEALTH.get(account, account)
+        problem = health.of(name, self._now) or {"kind": "limit", "resets_at": 0.0}
+        text = why(name, problem["kind"], problem["resets_at"], self._now())
+        next_one = WHO.get(HEALTH.get(target, target), target)
+        return MOVED.format(why=text[:1].upper() + text[1:], who=next_one)
 
-    def _rest(self, engine: str, event: dict) -> None:
-        """The engine's plan reached its limit: it rests, for Abdoh's Automatic too."""
+    def _rest(self, account: str, event: dict) -> None:
+        """The account's plan reached its limit: it rests, for Abdoh's Automatic too."""
         from abdoh.claude import health
 
         resets = event.get("resets_at")
         until = health.rest_until("limit", resets, self._now)
         error = event.get("error") or "limit"
-        health.failed(ENGINE_ACCOUNT.get(engine, engine), "limit", error, until, self._now, resets)
+        health.failed(HEALTH.get(account, account), "limit", error, until, self._now, resets)
 
     def _on_event(self, chat: Chat, event: dict) -> None:
         kind = event.get("type")
@@ -787,12 +876,12 @@ class Codoh:
                     self.claude_models = event["models"]
                 self.claude_plan = event.get("plan") or self.claude_plan
                 return
-            if kind == "session":
-                chat.data["claude_session"] = event.get("id", "")
+            if kind == "session":  # the agent's own session, kept per agent
+                chat.data["sessions"].setdefault(chat.key, {})["session"] = event.get("id", "")
                 self._save(chat)
                 return
             if kind == "items":
-                chat.data["openai_items"] = event.get("items") or []
+                chat.data["sessions"].setdefault(chat.key, {})["items"] = event.get("items") or []
                 return
             if kind == "status":
                 chat.status = event.get("text") or chat.status
@@ -801,12 +890,7 @@ class Codoh:
             if kind == "text":
                 item = chat.by_id.get(chat.writing or "")
                 if item is None:
-                    item = chat.add(
-                        "assistant",
-                        text="",
-                        engine=chat.data["engine"],
-                        model=chat.data.get("model", ""),
-                    )
+                    item = chat.add("assistant", text="")  # with `by`: who writes it
                     chat.writing = item["id"]
                 item["text"] += event.get("delta", "")
                 chat.status = "Writing"
@@ -883,8 +967,8 @@ class Codoh:
                         said = ""  # not done: the next message goes now
                     elif self._speaks_up(chat) and not event.get("stopped"):
                         said = self._done_notice(chat, event)
-        if allowed is not None and chat.engine is not None:
-            chat.engine.answer(allowed[0], True, data=allowed[1])
+        if allowed is not None and chat.proc is not None:
+            chat.proc.answer(allowed[0], True, data=allowed[1])
         if said and kind == "done":
             self._tell(said, chat=chat)
         if resend is not None:
@@ -908,7 +992,7 @@ class Codoh:
             chat.add("note", text="Stopped.")
         elif event.get("limit") and (target := self._limit_reached(chat, event)) is not None:
             last = next((i for i in reversed(chat.items) if i.get("kind") == "user"), None)
-            self._move(chat, target, "", note=self._moved_text(chat.data["engine"], target))
+            self._move(chat, target, "", note=self._moved_text(chat.data["account"], target))
             self._save(chat)
             return last.get("text") if last else None
         elif event.get("error"):
@@ -917,7 +1001,7 @@ class Codoh:
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
             from abdoh.claude import health
 
-            health.worked(ENGINE_ACCOUNT.get(chat.data["engine"], ""))  # its plan works again
+            health.worked(HEALTH.get(chat.data["account"], ""))  # its plan works again
         chat.bump()
         self._save(chat)
         return None
@@ -925,9 +1009,9 @@ class Codoh:
     def _limit_reached(self, chat: Chat, event: dict) -> str | None:
         """The chat's plan reached its limit: it rests. Returns where the chat goes on (None:
         it stays, and says so)."""
-        engine = chat.data["engine"]
-        self._rest(engine, event)
-        return self._next_engine(engine)
+        account = chat.data["account"]
+        self._rest(account, event)
+        return self._next_account(account)
 
     def seen(self, chat_id: str) -> bool:
         """The user is looking at this chat: on the Codoh page, in Abdoh's open window."""
@@ -995,16 +1079,16 @@ class Codoh:
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:
-            engine = chat.engine
-            if engine is None or chat.running:
+            agent = chat.proc
+            if agent is None or chat.running:
                 continue
-            if now - getattr(engine, "last_used", now) > IDLE_SECONDS and engine.alive():
+            if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
                 log.info("Codoh: closing a chat's Claude Code after a quiet while")
-                engine.close()
+                agent.close()
 
     def close_all(self) -> None:
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:
-            if chat.engine is not None:
-                chat.engine.close()
+            if chat.proc is not None:
+                chat.proc.close()

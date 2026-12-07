@@ -7,7 +7,7 @@ none (at most MAX_ROUNDS times a request). `store: false`: OpenAI keeps nothing,
 items (messages, calls, their output, and the model's encrypted reasoning) are kept here and
 sent each time; the manager saves them with the chat. Not tried with a real ChatGPT account.
 
-Events for the manager: the same as codoh/claude.py, plus items {items} after each round.
+Events for the manager: the same as codoh/agents/claude.py, plus items {items} after each round.
 """
 
 import json
@@ -103,7 +103,7 @@ def trimmed(items: list[dict], keep: int = KEEP_ITEMS) -> list[dict]:
 class ChatGPTChat:
     """One chat on the ChatGPT plan. Each message runs on a thread of its own."""
 
-    engine = "chatgpt"
+    agent = "chatgpt"  # its name in codoh.agents.AGENTS
 
     def __init__(
         self,
