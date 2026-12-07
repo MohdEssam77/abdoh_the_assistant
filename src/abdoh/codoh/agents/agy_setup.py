@@ -178,6 +178,11 @@ class AgySetup:
         """Installed and signed in, as last known (never waits)."""
         return self.status()["state"] == "ready"
 
+    def usable(self) -> bool:
+        """For Abdoh's Automatic: ready, or installed and not asked yet (just after Abdoh
+        started: if it isn't signed in after all, Automatic goes on to the next account)."""
+        return self.status()["state"] in ("ready", "checking")
+
     def models(self) -> list[dict]:
         with self._lock:
             return list((self._account or {}).get("models") or [])

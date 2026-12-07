@@ -243,3 +243,18 @@ def test_tests_never_find_a_real_antigravity(app_dir):
     assert not brains.has_account(cfg, "gemini")
     assert agy_setup.shared(app_dir).status()["state"] == "missing"
     assert health.GEMINI == "gemini"
+
+
+def test_just_after_abdoh_starts_an_installed_plan_counts(app_dir, monkeypatch):
+    later = []
+    fake = FakeAgy()
+    plan = Plan(app_dir, fake)
+    plan.setup._later = later.append  # the check hasn't finished yet
+    monkeypatch.setattr(agy_setup, "shared", lambda folder: plan.setup)
+    cfg = load_config(app_dir)
+    assert plan.setup.status()["state"] == "checking"
+    assert brains.auto_accounts(cfg, lambda path: None) == ["gemini"]
+    fake.signed_in = False
+    later.pop()()
+    assert plan.setup.status()["state"] == "signed_out"
+    assert brains.auto_accounts(cfg, lambda path: None) == []

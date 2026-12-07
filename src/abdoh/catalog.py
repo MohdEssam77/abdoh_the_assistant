@@ -770,7 +770,7 @@ def _ready(cfg: Config) -> dict[str, bool]:
     try:
         from abdoh.codoh.agents import agy_setup
 
-        gemini = agy_setup.shared(cfg.app_dir).ready()
+        gemini = agy_setup.shared(cfg.app_dir).usable()
     except Exception:
         gemini = False
     lamps = Path(cfg.app_dir / "lamps.json")
