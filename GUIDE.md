@@ -603,6 +603,16 @@ each command with its output.
   moves the step to your next account by itself; Stop (Esc) stops the whole run, and one cut by
   a restart shows **Continue**. Steps are found by simple rules (a part that names a model
   starts a step; "then", "after that", "finally" and ";" separate them), so check the card.
+- **Agents discuss**: "Let Opus and GPT-6.2 discuss the plan", "have Opus and GPT agree on how
+  to fix the login bug, then implement it with Sonnet" makes a discussion step: two or three
+  models take turns, all only reading. The first proposes, the next says what it agrees with
+  and would change, the first revises, and so on; a turn that has nothing left to change ends
+  with AGREED ("Opus 5.5 agrees."). It ends when they all agree in a row, after the rounds asked
+  for (3 unless you say "for 5 rounds", 6 at most), or on Stop. Then the first writes **the plan
+  they agreed on** (and what they still disagree on), which the next step gets. It reads as a
+  group chat with each agent's name and colour; the header shows the round and whose turn it
+  is. Type while they talk and your words go into the next turn, as yours. Each turn starts
+  that model's agent, so turns between Claude Code and Codex take a few seconds more.
 - **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
   the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
   Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
