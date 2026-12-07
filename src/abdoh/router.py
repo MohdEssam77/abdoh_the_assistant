@@ -121,6 +121,12 @@ CAMERA_NOTE = (
     "(They're showing you their phone's camera: {path}. The picture with this message is what it "
     "sees right now; answer about it.) "
 )
+# "Abdoh, look" (story 180): a screenshot of the phone, from the Back Tap Shortcut.
+SCREEN_NOTE = (
+    "(They're showing you their phone's screen: {path}. The picture with this message is a "
+    "screenshot they just took, of the app or page they're using; answer about it, briefly, "
+    "as it will be spoken.) "
+)
 PHONE_FILES = (
     "(They sent this from the phone; it's on the computer now: {files}. Read, open or use it "
     "as they ask: you can read pictures too.) "
@@ -312,6 +318,7 @@ class Router:
         self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
         self.phone_files: list[str] = []  # files the phone sent with the request (full paths)
         self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
+        self.phone_screen = False  # ... and it's a screenshot of the phone (story 180)
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
         # Claude changed a command, mode or role ("command", "mode", "role"): the pages refresh.
         self.on_self_edit: Callable[[str], None] = lambda kind: None
@@ -1395,7 +1402,10 @@ class Router:
         return PHONE_FILES.format(files="; ".join(described)) if described else ""
 
     def _camera_note(self) -> str:
-        return CAMERA_NOTE.format(path=self.phone_camera) if self.phone_camera else ""
+        if not self.phone_camera:
+            return ""
+        note = SCREEN_NOTE if self.phone_screen else CAMERA_NOTE
+        return note.format(path=self.phone_camera)
 
     def _camera_image(self) -> bytes | None:
         """The phone camera's picture for Claude, as a PNG (as the screen's is), or None."""

@@ -75,7 +75,7 @@ NOT_PAIRED = "This phone isn't paired with Abdoh. Scan the code in Settings → 
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone."
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
 # its key is gone.
-SHORTCUT_ROUTES = frozenset({"/api/ask", "/api/share"})
+SHORTCUT_ROUTES = frozenset({"/api/ask", "/api/share", "/api/look"})
 SHORTCUT_GONE = ("Abdoh doesn't know this Shortcut any more. Set it up again: Add to Siri, in "
                  "Abdoh on your phone.")  # fmt: skip
 ONLY_ASKS = "A Shortcut may only ask Abdoh things."
@@ -326,6 +326,8 @@ class PhoneApp:
             data = _json(body[:MAX_JSON])
             owner = phone.get("owner") or phone["id"]
             return answer(self.hub.ask_wait(str(data.get("text") or ""), phone["id"], owner))
+        if route == "/api/look":  # sent as a form, a piece at a time: look()
+            raise PhoneError("Send the screenshot as a form, with the screen and the question.")
         if route == "/api/share":  # the share sheet, a link or text (files: share())
             data = _json(body[:MAX_JSON])
             owner = phone.get("owner") or phone["id"]
@@ -430,6 +432,19 @@ class PhoneApp:
         except PhoneError as e:
             return _spoken(error(400, str(e)))
 
+    def look(self, headers: dict, reader, length: int) -> Response:
+        """POST /api/look as a form ("Abdoh, look", the Back Tap Shortcut): a screenshot of the
+        phone and a question; the whole answer comes back, for the Shortcut to say."""
+        phone = self.phones.check(_bearer(headers))
+        if phone is None:
+            return _spoken(error(401, NOT_PAIRED), SHORTCUT_GONE)
+        owner = phone.get("owner") or phone["id"]
+        try:
+            return answer(self.hub.look(reader, length, str(headers.get("content-type") or ""),
+                                        phone["id"], owner))  # fmt: skip
+        except PhoneError as e:
+            return _spoken(error(400, str(e)))
+
     def _media(self, method: str, key: str, query: dict, headers: dict) -> Response:
         """A picture or a file behind its secret link (media.py). ?download=1: saved, not
         shown; and anything a phone shouldn't open as a page of this site is only saved."""
@@ -486,7 +501,7 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
-           "/api/shortcut", "/api/camera", "/api/where"}  # fmt: skip
+           "/api/shortcut", "/api/camera", "/api/where", "/api/look"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -509,6 +524,9 @@ def _handler(app: PhoneApp):
             if method == "POST" and urlsplit(self.path).path == "/api/share" and length >= 0:
                 self._upload(length, share=True)  # a file from the share sheet, a piece at a time
                 return
+            if method == "POST" and urlsplit(self.path).path == "/api/look" and length >= 0:
+                self._upload(length, look=True)  # the phone's screenshot, a piece at a time
+                return
             if length < 0 or length > MAX_VOICE + MAX_JSON:
                 self.close_connection = True
                 self._send(error(413, "That's too big."), method)
@@ -522,11 +540,13 @@ def _handler(app: PhoneApp):
                 response = error(500, "Something went wrong on your computer.")
             self._send(response, method)
 
-        def _upload(self, length: int, share: bool = False) -> None:
+        def _upload(self, length: int, share: bool = False, look: bool = False) -> None:
             headers = {k.lower(): v for k, v in self.headers.items()}
             reader = _Counted(self.rfile)
             try:
-                if share:
+                if look:
+                    response = app.look(headers, reader, length)
+                elif share:
                     response = app.share(headers, reader, length)
                 else:
                     response = app.upload(headers, self.path, reader, length)
