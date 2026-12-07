@@ -73,6 +73,7 @@ BUSY = "Codoh is still answering. Stop it first, or wait."
 STEPS_GONE = "Those steps aren't waiting anymore."
 STEP_NEEDS_MODEL = "Pick a model for step {n} first."
 NOT_READY = "That model isn't ready."
+FOLDER_GONE = "The chat's folder doesn't exist anymore."
 ONE_STEP = "Steps need two at least: send it as a message instead."
 EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
 LIMIT_STAYS = "Its limit is used up, and no other account is ready."
@@ -796,7 +797,7 @@ class Codoh:
                 return {"ok": True, "queued": True}
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
-                return {"ok": False, "error": "The chat's folder doesn't exist anymore."}
+                return {"ok": False, "error": FOLDER_GONE}
             said = text
             if match is not None:  # "@sonnet add the tests": that model does it
                 self._use(chat, match)
@@ -989,7 +990,7 @@ class Codoh:
         if not found:
             return None
         if not Path(chat.data["folder"]).is_dir():
-            return {"ok": False, "error": "The chat's folder doesn't exist anymore."}
+            return {"ok": False, "error": FOLDER_GONE}
         chat.voice, chat.phone = by_voice, by_phone
         chat.add("user", text=text)
         if chat.data.get("title") in (None, "", NEW_CHAT):
@@ -1146,6 +1147,9 @@ class Codoh:
         chat.section = header["id"]
         if before is not None:
             chat.bump(before)  # its buttons go: they're the new header's now
+        if not Path(chat.data["folder"]).is_dir():  # moved or deleted during the run
+            self._step_failed(chat, run, FOLDER_GONE)
+            return None
         ready = self.accounts().get(model["account"]) or {}
         if not ready.get("ready"):
             self._step_failed(chat, run, ready.get("why") or NOT_READY)
@@ -1171,6 +1175,9 @@ class Codoh:
         talkers = step["with"]
         speaker = 0 if step.get("phase") == "final" else step["turn"] % len(talkers)
         model = talkers[speaker]
+        if not Path(chat.data["folder"]).is_dir():  # moved or deleted during the run
+            self._step_failed(chat, run, FOLDER_GONE)
+            return None
         ready = self.accounts().get(model["account"]) or {}
         if not ready.get("ready"):
             self._step_failed(chat, run, ready.get("why") or NOT_READY)
