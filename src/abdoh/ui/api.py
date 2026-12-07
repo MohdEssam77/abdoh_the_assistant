@@ -1144,6 +1144,11 @@ class AppApi:
         phones = self._phones()
         return {"ok": phones.remove(str(phone_id)), "phones": phones.list()}
 
+    def phone_forget_where(self, phone_id) -> dict:
+        """Settings, Phone: "Forget where it was" (find my phone, story 176)."""
+        phones = self._phones()
+        return {"ok": phones.set_where(str(phone_id), None), "phones": phones.list()}
+
     def open_power_settings(self) -> None:
         """Windows' power and sleep settings: a laptop that sleeps can't answer the phone."""
         self._open_path("ms-settings:powersleep")

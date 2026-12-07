@@ -17,6 +17,7 @@ for (const proto of [Element.prototype, DocumentFragment.prototype]) {
 
 const KEY = "abdoh.key";
 const SPEAK = "abdoh.speak";
+const LOCATE = "abdoh.locate";
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 const WAIT_MS = 35000; // the computer answers within 25 s, even with nothing new
@@ -199,8 +200,12 @@ async function openApp() {
     navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
   }
   refreshPush();
+  sendPlace(true); // where this phone is, if Location is on
+  setInterval(() => sendPlace(), 60 * 1000);
   openFrom({ open: params.get("open"), chat: params.get("chat") }); // opened by a notification's tap
   takeShared(); // Android's share sheet
+  if (DEMO && params.has("menu")) { $("#menu").hidden = false; showPush(); showPlace(); }
+  if (DEMO && params.has("ring")) ringPhone({ text: "Abdoh is looking for your phone.", seconds: 120 });
 }
 
 /* A notification was tapped: what it's about (the chat, a Codoh chat, the alarm). */
@@ -209,6 +214,7 @@ function openFrom(data) {
   if (params.has("open")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
   if (data.open === "codoh" && data.chat) return openCodoh(String(data.chat));
   stopAlarm(); // a timer's notification: it rang there
+  if (data.open === "find") toast("Found it");
   for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
@@ -309,6 +315,7 @@ function take(event) {
     case "setting": if (prefs.open) showSettings(); break;
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
+    case "ring": if (event.for === S.me) ringPhone(event); break;
     case "remote": if (event.for === S.me && remote.on) controlOff(false, event.text || ""); break;
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
@@ -435,6 +442,77 @@ async function switchPush() {
   showPush();
 }
 
+/* ---------- where this phone was last (story 176) ----------
+   Only with Location on (the menu): when the app opens or comes to the front, and every few
+   minutes while it's open, the computer gets where the phone is. It keeps only the latest. */
+
+const spot = { on: localStorage.getItem(LOCATE) === "1", sent: 0, busy: false };
+const PLACE_EVERY_MS = 4 * 60 * 1000;
+
+function here() {
+  return new Promise((resolve, reject) => {
+    if (!("geolocation" in navigator)) return reject({ code: 0 });
+    navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: false, maximumAge: 60000, timeout: 20000 });
+  });
+}
+
+async function sendPlace(force = false) {
+  if (DEMO || !spot.on || !S.key || document.hidden || spot.busy) return;
+  if (!force && Date.now() - spot.sent < PLACE_EVERY_MS) return;
+  spot.busy = true;
+  try {
+    const at = await here();
+    await api("POST", "/api/where", { lat: at.coords.latitude, lon: at.coords.longitude, accuracy: at.coords.accuracy });
+    spot.sent = Date.now();
+  } catch (error) {
+    if (error instanceof Unpaired) unpaired();
+    else if (error && error.code === 1) showPlace("Location isn't allowed for Abdoh: allow it in the phone's settings, then turn this on again.");
+  } finally {
+    spot.busy = false;
+  }
+}
+
+function showPlace(problem = "") {
+  $("#locate").checked = spot.on;
+  $("#locate").disabled = spot.busy;
+  $("#locate-note").textContent = problem || (spot.on ? "On: Abdoh keeps where this phone was last (only the latest), for “where's my phone?”."
+    : "Abdoh keeps where this phone was last, for “where's my phone?”.");
+  $("#locate-row").classList.toggle("problem", !!problem);
+}
+
+/* The switch: on asks for the phone's location right here (the tap allows it); off forgets. */
+async function switchPlace() {
+  const want = $("#locate").checked;
+  spot.busy = true;
+  showPlace();
+  try {
+    if (DEMO) {
+      spot.on = want;
+    } else if (want) {
+      const at = await here();
+      await api("POST", "/api/where", { lat: at.coords.latitude, lon: at.coords.longitude, accuracy: at.coords.accuracy });
+      spot.on = true;
+      spot.sent = Date.now();
+    } else {
+      spot.on = false;
+      await api("POST", "/api/where", { forget: true });
+    }
+    localStorage.setItem(LOCATE, spot.on ? "1" : "0");
+    toast(spot.on ? "Location is on" : "Location is off, and Abdoh forgot where this phone was");
+  } catch (error) {
+    spot.busy = false;
+    if (error instanceof Unpaired) return unpaired();
+    spot.on = false;
+    localStorage.setItem(LOCATE, "0");
+    const why = error && error.code === 1 ? "Location isn't allowed for Abdoh: allow it in the phone's settings (on an iPhone: Settings → Privacy → Location Services → Safari Websites), then try again."
+      : error && error.code !== undefined ? "The phone couldn't tell where it is right now. Try again outside or near a window."
+      : "Location couldn't be changed right now. Try again.";
+    return showPlace(why);
+  }
+  spot.busy = false;
+  showPlace();
+}
+
 /* The app went to the background (or came back): your computer sends notifications meanwhile. */
 function tellPresence() {
   if (!S.key) return;
@@ -446,10 +524,12 @@ function tellPresence() {
    it's closed. The computer only shows it in its conversation. */
 
 const ALARM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M4.5 5.5l2-2M19.5 5.5l-2-2"/></svg>';
-const alarm = { tones: [], stop: null };
+const alarm = { tones: [], stop: null, again: null };
+const PHONE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2M2.5 8.5a6 6 0 0 0 0 7M21.5 8.5a6 6 0 0 1 0 7"/></svg>';
 
 function ringAlarm(text) {
   const reminder = /^Reminder:/.test(text);
+  $("#alarm .alarm-icon").innerHTML = ALARM_ICON;
   $("#alarm-title").textContent = reminder ? "Reminder" : "Timer";
   $("#alarm-text").textContent = reminder ? text.replace(/^Reminder:\s*/, "").replace(/\.$/, "") : text;
   $("#alarm").hidden = false;
@@ -457,9 +537,29 @@ function ringAlarm(text) {
   alarmSound();
 }
 
-/* Two rising beeps a second, for eight seconds (or until Stop). */
-function alarmSound() {
+/* Find my phone (story 176): a loud alarm, again and again, until Stop or the time is up. */
+function ringPhone(event) {
+  $("#alarm .alarm-icon").innerHTML = PHONE_ICON;
+  $("#alarm-title").textContent = "Find my phone";
+  $("#alarm-text").textContent = event.text || "Abdoh is looking for your phone.";
+  $("#alarm").hidden = false;
   stopAlarmSound();
+  const until = Date.now() + Math.min(Number(event.seconds) || 120, 300) * 1000;
+  const again = () => {
+    if (Date.now() >= until || $("#alarm").hidden) return stopAlarm();
+    alarmSound(true);
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([700, 300, 700, 300, 700, 300, 700]);
+  };
+  again();
+  alarm.again = setInterval(again, 8000);
+}
+
+/* Two rising beeps a second, for eight seconds (or until Stop); `loud`: as loud as it goes. */
+function alarmSound(loud = false) {
+  for (const osc of alarm.tones) {
+    try { osc.stop(); } catch (error) { /* already over */ }
+  }
+  alarm.tones = [];
   const ctx = audioContext();
   if (!ctx || DEMO) return;
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -469,11 +569,11 @@ function alarmSound() {
       const t = start + i + offset;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = "triangle";
+      osc.type = loud ? "square" : "triangle";
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.9, t + 0.02);
-      gain.gain.setValueAtTime(0.9, t + 0.16);
+      gain.gain.exponentialRampToValueAtTime(loud ? 1 : 0.9, t + 0.02);
+      gain.gain.setValueAtTime(loud ? 1 : 0.9, t + 0.16);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -485,6 +585,7 @@ function alarmSound() {
 }
 
 function stopAlarmSound() {
+  if (alarm.again) { clearInterval(alarm.again); alarm.again = null; }
   for (const osc of alarm.tones) {
     try { osc.stop(); } catch (error) { /* already over */ }
   }
@@ -3180,8 +3281,9 @@ function setupMenu() {
     S.speak = speak.checked;
     localStorage.setItem(SPEAK, S.speak ? "1" : "0");
   });
-  $("#menu-button").addEventListener("click", () => { menu.hidden = false; showPush(); });
+  $("#menu-button").addEventListener("click", () => { menu.hidden = false; showPush(); showPlace(); });
   $("#notify").addEventListener("change", switchPush);
+  $("#locate").addEventListener("change", switchPlace);
   $("#open-codoh").addEventListener("click", () => openCodoh());
   $("#open-settings").addEventListener("click", openSettings);
   $("#open-camera").addEventListener("click", openCamera);
@@ -3225,6 +3327,7 @@ document.addEventListener("visibilitychange", () => {
   tellPresence();
   if (!document.hidden && S.wake) S.wake(); // back in the app: try again now
   if (!document.hidden && S.boot) refreshPush();
+  if (!document.hidden) sendPlace(true);
 });
 
 setupComposer();
