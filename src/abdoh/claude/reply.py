@@ -86,6 +86,9 @@ CODOH_STATE = "codoh_state"
 # An AI without tools has its account's agent do a task (abdoh/claude/work.py), and answers
 # with what it found.
 WORK = "work"
+# Gmail and Google Calendar (abdoh/google): look things up (the AI is asked again with what
+# was found, up to 3 times), or change them (sending, trashing, invitations ask first).
+MAIL, CALENDAR = "mail", "calendar"
 # Find my phone (abdoh/phone/find.py): ring it, or where it was last.
 FIND_PHONE = "phone"
 # While a role is on: keep listening without the wake word (on), or only after it (off).
