@@ -271,7 +271,7 @@ const Bridge = (() => {
     };
     const GOAL = "Plan how to make the hourly chart faster with Opus 5.5, then review the plan with GPT-6.2 Sol, then implement it with Sonnet 5.5";
     const runOf = (state) => {
-      const st = { planned: ["waiting", "waiting", "waiting"], running: ["done", "done", "running"], done: ["done", "done", "done"], failed: ["done", "done", "failed"] }[state];
+      const st = { planned: ["waiting", "waiting", "waiting"], running: ["done", "done", "running"], done: ["done", "done", "done"], failed: ["done", "done", "failed"] }[state] || ["done", "done", "done"];
       return { goal: GOAL, state, current: state === "planned" ? 0 : 2, mode: "ask", steps: [
         { model: M.opus, asked: "Opus 5.5", kind: "plan", task: "Plan how to make the hourly chart faster", state: st[0], item: "s1" },
         { model: M.gpt, asked: "GPT-6.2 Sol", kind: "review", task: "Review the plan", state: st[1], item: "s2" },
@@ -299,7 +299,29 @@ const Bridge = (() => {
         if (stepsState === "done") items.push(under("s3", tool("command", "npm run bench -- chart", { detail: "Time the chart", output: "hourly chart: 21 ms per render" })),
           under("s3", item("assistant", { by: { agent: "claude", account: "claude", model: "sonnet" }, text: "Done: the hourly chart renders in **21 ms** instead of 182 ms." })), item("done", { seconds: 201, steps: 3 }));
       }
-      codoh.chats["demo-4"] = { id: "demo-4", title: "Make the hourly chart faster", folder: WEATHER, agent: "claude", account: "claude", model: "sonnet", mode: stepsState === "running" ? "ask" : "ask", effort: "", created: now - 600, updated: now, items, running: stepsState === "running", status: stepsState === "running" ? "Editing src/chart/HourlyChart.tsx" : "", started: now - 40 };
+      if (stepsState === "discuss" || stepsState === "talked") {  // story 174: two agents discuss, then one implements
+        const talked = stepsState === "talked";
+        const TOPIC = "Have Opus 5.5 and GPT-6.2 Sol agree on how to cache the forecast, then implement it with Sonnet 5.5";
+        const talk = { model: M.opus, with: [M.opus, M.gpt], rounds: 3, asked: "", kind: "discuss", task: "Have Opus 5.5 and GPT-6.2 Sol agree on how to cache the forecast", state: talked ? "done" : "running", item: "t1" };
+        const impl = { model: M.sonnet, asked: "Sonnet 5.5", kind: "change", task: "Implement it", state: talked ? "running" : "waiting", item: "t2" };
+        const drun = { goal: TOPIC, state: "running", current: talked ? 1 : 0, mode: "ask", steps: [talk, impl] };
+        const gptBy = BY.gpt;
+        items.splice(0, items.length, item("user", { text: TOPIC }), { ...item("steps", { run: drun }), id: "card" },
+          { ...item("step", { n: 1, of: 2, kind_of: "discuss", task: talk.task, state: talked ? "done" : "running", seconds: 142, summary: "Opus 5.5 & GPT-6.2 Sol agreed on a plan: 4 turns", error: "", name: "Opus 5.5 & GPT-6.2 Sol", round: 2, rounds: 3, speaker: "GPT-6.2 Sol", by: { agent: "claude", account: "claude", model: "opus" } }), id: "t1" },
+          under("t1", tool("read", "src/api/forecast.ts")),
+          under("t1", item("assistant", { by: BY.opus, text: "Cache each city's forecast in memory for **10 minutes**, keyed by the rounded coordinates, and refresh it in the background when it's older than 8." })),
+          under("t1", item("assistant", { by: gptBy, text: "Agreed on the key and the 10 minutes. I'd change one thing: keep the cache in `localStorage` too, so a reload doesn't fetch again. And never serve an entry older than an hour, even offline." })),
+          under("t1", item("user", { text: "Keep it simple: no service worker." })),
+          under("t1", item("assistant", { by: BY.opus, text: "Revised: memory **and** `localStorage`, 10 minutes fresh, background refresh after 8, never older than an hour. No service worker." })),
+          under("t1", item("note", { text: "Opus 5.5 agrees." })));
+        if (talked) {
+          items.push(under("t1", item("assistant", { by: gptBy, text: "That's it." })), under("t1", item("note", { text: "GPT-6.2 Sol agrees." })),
+            (item("plan", { by: BY.opus, agreed: true, text: "1. Add `forecastCache` (memory + `localStorage`), keyed by coordinates rounded to 2 places\n2. Serve entries under 10 minutes old; refresh in the background after 8\n3. Drop entries older than an hour\n4. Tests for fresh, stale and expired entries" })),
+            { ...item("step", { n: 2, of: 2, kind_of: "change", task: "Implement it", state: "running", seconds: 0, summary: "", error: "", name: "Sonnet 5.5", by: { agent: "claude", account: "claude", model: "sonnet" } }), id: "t2" },
+            under("t2", tool("write", "src/api/forecastCache.ts", { status: "running" })));
+        }
+      }
+      codoh.chats["demo-4"] = { id: "demo-4", title: "Make the hourly chart faster", folder: WEATHER, agent: "claude", account: "claude", model: "sonnet", mode: stepsState === "running" ? "ask" : "ask", effort: "", created: now - 600, updated: now, items, running: ["running", "discuss", "talked"].includes(stepsState), status: { running: "Editing src/chart/HourlyChart.tsx", discuss: "Writing", talked: "Writing src/api/forecastCache.ts" }[stepsState] || "", started: now - 40 };
     }
     const summaryOf = (c) => ({ id: c.id, title: c.title, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
     const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };

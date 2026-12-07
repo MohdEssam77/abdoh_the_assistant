@@ -1760,6 +1760,7 @@ function codohItem(item, named = false) {
     case "done": return el("p", { class: "cx-note" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${Math.round(item.seconds || 0)} s`);
     case "steps": return stepsCard(item.run || {});
     case "step": return stepHead(item);
+    case "plan": return el("div", { class: "cx-answer named" }, el("small", { class: "cx-by" }, item.agreed ? "The plan they agreed on" : "The plan, and what they still disagree on"), codeText(item.text || ""));
     default: return el("p", { class: "cx-note" }, item.text || "");
   }
 }
@@ -1772,13 +1773,14 @@ function stepsCard(run) {
   return el("div", { class: "cx-steps" }, el("b", {}, title),
     el("ol", {}, (run.steps || []).map((step) => el("li", { class: step.state || "" },
       el("span", { class: "mark" }, STEP_MARK[step.state] || ""),
-      el("span", {}, `${(step.model || {}).name || step.asked || "Pick a model"}: ${step.task || ""}`)))));
+      el("span", {}, `${(step.with || []).map((m) => m.name).join(" & ") || (step.model || {}).name || step.asked || "Pick a model"}: ${step.task || ""}`)))));
 }
 function stepHead(item) {
   const state = { running: "working…", failed: "failed", stopped: "stopped", skipped: "skipped", moved: "moved on" }[item.state] || "";
   const line = item.state === "done" && item.summary ? item.summary : [item.name, item.task].filter(Boolean).join(": ");
+  const round = item.rounds && item.state !== "done" ? ` · round ${item.round} of ${item.rounds}` : "";
   return el("div", { class: `cx-step ${item.state || ""}` },
-    el("small", {}, `Step ${item.n} of ${item.of}${state ? ` · ${state}` : ""}`), el("span", {}, line),
+    el("small", {}, `Step ${item.n} of ${item.of}${round}${state ? ` · ${state}` : ""}`), el("span", {}, line),
     item.error ? el("p", { class: "cx-error" }, item.error) : null);
 }
 

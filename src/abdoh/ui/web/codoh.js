@@ -489,6 +489,12 @@
         return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`);
       case "steps":
         return planCard(item);
+      case "plan":
+        return el("div", { class: `cx-agreed${item.agreed ? "" : " open-points"}` },
+          el("div", { class: "cx-agreed-head" }, icon(item.agreed ? "check" : "map", item.agreed ? "good" : ""),
+            el("b", {}, item.agreed ? "The plan they agreed on" : "The plan, and what they still disagree on"),
+            el("small", {}, modelName(item.by || {}))),
+          el("div", { class: "cx-ai-body" }, markdown(item.text)));
       case "step":
         return stepNode(item);
       default:
@@ -555,13 +561,14 @@
     return found;
   }
 
-  function stepModelMenu(anchor, n, step) {
+  function stepModelMenu(anchor, n, step, member = null) {
+    const current = member === null ? step.model : (step.with || [])[member];
     const sections = groups().map((g) => ({
       title: g.name,
       options: g.ready ? (g.models || []).map((m) => ({
         label: m.name, id: m.id, dot: m.agent || g.agent, line: g.account === "openrouter" ? m.line || "" : "",
-        selected: step.model && step.model.account === g.account && step.model.model === m.id,
-        run: () => editStep(n, { model: `${g.account}:${m.id === "default" && g.account === "claude" ? "" : m.id}` }),
+        selected: !!current && current.account === g.account && current.model === m.id,
+        run: () => editStep(n, { model: `${g.account}:${m.id === "default" && g.account === "claude" ? "" : m.id}`, ...(member === null ? {} : { member }) }),
       })) : [],
       empty: g.ready ? ((g.models || []).length ? null : "Loading…") : (g.why || "Not connected."),
       search: g.search ? "Search OpenRouter's models" : "",
@@ -599,13 +606,19 @@
     const rows = run.steps.map((step, n) => {
       const model = step.model;
       const [kindLabel, kindLine, kindIcon] = KINDS[step.kind] || KINDS.change;
-      const picker = el("button", { class: `cx-pill${model ? "" : " warn"}`, type: "button", disabled: !editable(step),
+      const talkers = step.with || [];
+      const picker = talkers.length ? el("span", { class: "cx-run-talkers" }, talkers.flatMap((m, i) => [i ? el("span", { class: "cx-run-amp" }, "&") : null,
+        el("button", { class: "cx-pill", type: "button", disabled: !editable(step), title: `${m.name} (${agentName(m.agent)})`, onclick: (e) => stepModelMenu(e.currentTarget, n, step, i) },
+          el("span", { class: `cx-dot ${m.agent}` }), m.name, editable(step) ? icon("down", "small") : null)]))
+        : el("button", { class: `cx-pill${model ? "" : " warn"}`, type: "button", disabled: !editable(step),
         title: model ? `${model.name} (${agentName(model.agent)})` : "Pick a model",
         onclick: (e) => stepModelMenu(e.currentTarget, n, step) },
       model ? el("span", { class: `cx-dot ${model.agent}` }) : icon("alert"), model ? model.name : step.asked ? `${step.asked}?` : "Pick a model",
       editable(step) ? icon("down", "small") : null);
       const kind = el("button", { class: "cx-pill quiet", type: "button", title: kindLine, disabled: !planned,
         onclick: (e) => kindMenu(e.currentTarget, n, step) }, icon(kindIcon), kindLabel, planned ? icon("down", "small") : null);
+      if (talkers.length) kind.disabled = true;  // a discussion stays one
+      const rounds = talkers.length ? el("small", { class: "cx-run-rounds" }, `up to ${step.rounds} round${step.rounds === 1 ? "" : "s"}, until they agree`) : null;
       const task = planned
         ? el("textarea", { class: "cx-run-task", rows: 1, "aria-label": `Step ${n + 1}'s task`, value: step.task })
         : el("p", { class: "cx-run-task" }, step.task);
@@ -620,7 +633,7 @@
         : step.state === "running" ? el("span", { class: "cx-orb small" }) : el("span", { class: "cx-run-n" }, String(n + 1));
       return el("li", { class: `cx-run-step ${step.state}` }, el("span", { class: "cx-run-mark" }, mark),
         el("div", { class: "cx-run-main" },
-          el("div", { class: "cx-run-line" }, picker, kind,
+          el("div", { class: "cx-run-line" }, picker, kind, rounds,
             STEP_STATE[step.state] && !planned ? el("small", {}, STEP_STATE[step.state]) : null,
             el("span", { class: "spacer" }),
             planned && run.steps.length > 2 ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove this step", onclick: () => editStep(n, { remove: true }) }, icon("x")) : null),
@@ -655,7 +668,9 @@
     const folded = item.state === "done" || item.state === "skipped" || item.state === "moved";
     const open = C.openSteps.has(item.id);
     const [kindLabel] = KINDS[item.kind_of] || KINDS.change;
-    const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : STEP_STATE[item.state] || "";
+    const turn = item.state === "running" && item.speaker ? (item.speaker === "final" ? "Writing the agreed plan" : `${item.speaker}'s turn`) : "";
+    const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : turn || STEP_STATE[item.state] || "";
+    const round = item.rounds && item.state !== "done" ? ` · round ${item.round} of ${item.rounds}` : "";
     const section = el("section", { class: `cx-step ${item.state}${folded && !open ? " folded" : ""}`, "data-step": item.id });
     const head = el("button", { class: "cx-step-head", type: "button", "aria-expanded": String(!folded || open),
       onclick: () => {
@@ -665,7 +680,7 @@
         head.setAttribute("aria-expanded", String(C.openSteps.has(item.id)));
       } },
     avatar(by.agent),
-    el("span", { class: "cx-step-who" }, el("small", {}, `Step ${item.n} of ${item.of} · ${kindLabel}`),
+    el("span", { class: "cx-step-who" }, el("small", {}, `Step ${item.n} of ${item.of} · ${kindLabel}${round}`),
       el("b", {}, folded && item.summary ? item.summary : item.name || modelName(by))),
     el("span", { class: "spacer" }),
     el("small", { class: "cx-step-state" }, item.state === "running" ? el("span", { class: "cx-orb small" }) : null, status),
