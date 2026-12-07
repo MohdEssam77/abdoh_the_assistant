@@ -6,7 +6,7 @@
 
 (() => {
   // The programs that work (an item's `by.agent`), and whose plan pays (`by.account`).
-  const AGENT = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", chatgpt: "ChatGPT" };  // chatgpt: older chats' answers
+  const AGENT = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", chatgpt: "ChatGPT" };  // chatgpt: older chats' answers
   // A plan's agent while it's being set up (accounts.chatgpt.setup, accounts.gemini.setup)
   const SETUP_BUSY = ["checking", "downloading", "installing", "signing_in"];
   // Setting up the agent of a plan that isn't Claude's: its API calls, and what the start page offers
@@ -20,7 +20,7 @@
       signed_out: ["Sign in", "Sign Antigravity in with your Google account."],
       failed: ["Try again", "Setting Antigravity up didn't work."] } },
   };
-  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
+  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", openrouter: "OpenRouter" };
   const agentName = (agent) => AGENT[agent] || "Codoh";
   const MODES = [
     ["ask", "Ask first", "Reads freely; asks before every change and command.", "shield"],
@@ -453,6 +453,7 @@
   const AVATARS = {
     claude: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.6 6.3 6.2-2.2-4.4 5 4.4 5-6.2-2.2L12 21.5l-1.6-6.3-6.2 2.2 4.4-5-4.4-5 6.2 2.2z"/></svg>',
     codex: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 8l4 4-4 4"/><path d="M13 16.5h5"/></svg>',
+    opencode: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>',
     antigravity: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"/></svg>',
     chatgpt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3.5 19.4 7.8v8.4L12 20.5 4.6 16.2V7.8z"/><path d="M12 8v8M8.5 10l7 4M15.5 10l-7 4"/></svg>',
   };
@@ -790,14 +791,29 @@
     for (const section of sections) {
       if (section.title) menu.append(el("div", { class: "cx-menu-title" }, section.title));
       if (section.empty) menu.append(el("div", { class: "cx-menu-empty" }, section.empty));
-      for (const o of section.options || []) {
-        menu.append(el("button", {
-          class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
-          onclick: () => { closeMenu(); o.run(); },
-        }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
-        el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", {}, o.line) : null),
-        o.selected ? icon("check", "good") : null));
+      const item = (o) => el("button", {
+        class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
+        onclick: () => { closeMenu(); o.run(); },
+      }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
+      el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", {}, o.line) : null),
+      o.selected ? icon("check", "good") : null);
+      if (section.search && (section.options || []).length) {  // hundreds (OpenRouter): a search box, a few shown
+        const box = el("input", { class: "cx-menu-search", type: "search", placeholder: section.search, "aria-label": section.search });
+        const list = el("div", {});
+        const fill = () => {
+          const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+          const found = section.options.filter((o) => o.selected || words.every((w) => `${o.label} ${o.id || ""}`.toLowerCase().includes(w)));
+          list.replaceChildren(...found.slice(0, 40).map(item),
+            found.length ? (found.length > 40 ? el("div", { class: "cx-menu-empty" }, `${found.length - 40} more: type to narrow them down.`) : "")
+              : el("div", { class: "cx-menu-empty" }, "No model is called that."));
+        };
+        box.addEventListener("input", fill);
+        box.addEventListener("keydown", (e) => { if (e.key === "Enter") { const first = list.querySelector(".cx-menu-item"); if (first) first.click(); } });
+        fill();
+        menu.append(box, list);
+        continue;
       }
+      for (const o of section.options || []) menu.append(item(o));
     }
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();
@@ -832,12 +848,21 @@
       const list = g.models || [];
       const current = chat.account === g.account ? (chat.model || (g.account === "claude" ? "default" : (list[0] || {}).id)) : null;
       const options = g.ready ? list.map((m, i) => ({
-        label: m.name, line: m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""), dot: g.agent,
-        selected: current === m.id, run: () => pick(g.account, m.id),
+        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id, run: () => pick(g.account, m.id),
+        line: g.account === "openrouter" ? [m.line, `in ${AGENT[m.agent] || m.agent}`].filter(Boolean).join(" · ")
+          : m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""),
       })) : [];
       const empty = !g.ready ? (g.why || "Not connected.") : g.error || (options.length ? null : "Loading…");
-      return { title: `${g.name}${g.plan ? ` · ${g.plan}` : " · your plan"}`, options, empty };
+      const plan = g.account === "openrouter" ? " · your key, paid from your credit" : g.plan ? ` · ${g.plan}` : " · your plan";
+      return { title: `${g.name}${plan}`, options, empty, search: g.search ? "Search OpenRouter's models" : "" };
     });
+    if (chat.account === "openrouter") {  // "run Qwen in Codex"
+      const runners = [["opencode", "OpenCode"], ["codex", "Codex"], ...(String(chat.model).startsWith("anthropic/") ? [["claude", "Claude Code"]] : [])];
+      sections.push({ title: "Runs in", options: runners.map(([agent, name]) => ({
+        label: name, dot: agent, selected: chat.agent === agent, run: () => configure({ agent }),
+        line: agent === "opencode" ? "Any model on OpenRouter" : "",
+      })) });
+    }
     if (!sections.length) sections.push({ empty: "Loading the models…" });
     sections.push({ empty: "Tip: start a message with @ and a model's name to ask it." });
     popover(anchor, sections);

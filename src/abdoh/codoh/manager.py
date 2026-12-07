@@ -20,6 +20,7 @@ from pathlib import Path
 from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
 from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh.codoh.agents import models as model_list
+from abdoh.codoh.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh.codoh.store import FOLDER, CodohStore, new_id
 from abdoh.config import Config
 
@@ -66,6 +67,16 @@ GEMINI_WHY = {
     "signing_in": "Finish signing in to Google in your browser…",
 }
 BUSY = "Codoh is still answering. Stop it first, or wait."
+# OpenRouter's models (agents/opencode.py): paid from the user's credit
+NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
+LOW_CREDIT = "Your OpenRouter credit is low: ${left:.2f} left."
+LOW_CREDIT_USD = 0.5
+COST = "That cost about ${cost:.2f} of your OpenRouter credit (${left:.2f} left)."
+OPENCODE_WHY = {
+    "missing": "OpenCode runs this model. Downloading it…",
+    "downloading": "Downloading OpenCode… {percent}%",
+}
+RUNNER_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 # Tools that ask the user something rather than for permission: never answered by the mode.
 QUESTION = "AskUserQuestion"
 DECISIONS = (QUESTION, "ExitPlanMode")
@@ -166,6 +177,7 @@ class Chat:
         self.by_id = {item["id"]: item for item in self.items}
         self.rev = max((item.get("rev", 0) for item in self.items), default=0)
         self.proc = None  # the agent at work (agents/claude.py, ...), started when needed
+        self.credit_before: float | None = None  # OpenRouter's credit when the step began
         self.running = False
         self.status = ""
         self.started = 0.0
@@ -249,12 +261,17 @@ class Codoh:
         codex=None,
         make_agy=None,
         agy=None,
+        make_opencode=None,
+        opencode=None,
+        openrouter_models=None,
         probe=None,
         git_module=git,
         clock_fn=time.time,
     ):
+        from abdoh.claude import openrouter
         from abdoh.claude.code import find_claude_code
         from abdoh.codoh.agents import agy_setup, codex_setup
+        from abdoh.codoh.agents import opencode as opencode_module
         from abdoh.codoh.agents.antigravity import AntigravityChat
         from abdoh.codoh.agents.claude import ClaudeChat
         from abdoh.codoh.agents.claude import probe as probe_claude
@@ -268,6 +285,11 @@ class Codoh:
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
         self._make_agy = make_agy or AntigravityChat
         self.agy = agy or agy_setup.shared(cfg.app_dir)  # Antigravity for the Gemini plan
+        self._make_opencode = make_opencode or opencode_module.OpenCodeChat
+        self.opencode = opencode or opencode_module.shared(cfg.app_dir)  # OpenRouter's others
+        self._list_openrouter = openrouter_models or openrouter.models
+        self.openrouter_models: list[dict] = []
+        self._listing = False
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
@@ -320,6 +342,12 @@ class Codoh:
                 "plan": "",
                 "why": agy_why,
                 "setup": agy["state"],
+            },
+            "openrouter": {
+                "ready": bool(self.cfg.openrouter_api_key),
+                "plan": "your key" if self.cfg.openrouter_api_key else "",
+                "why": "" if self.cfg.openrouter_api_key else NO_OPENROUTER_KEY,
+                "setup": self.opencode.status()["state"],
             },
         }
 
@@ -377,7 +405,9 @@ class Codoh:
             self.codex.refresh()
             self.agy.refresh()
         ready = self.accounts()
-        chatgpt, gemini = ready["chatgpt"], ready["gemini"]
+        chatgpt, gemini, paid = ready["chatgpt"], ready["gemini"], ready["openrouter"]
+        if paid["ready"]:
+            self._list_openrouter_models()
         groups = [
             {"account": "claude", "agent": "claude", "name": "Claude",
              "plan": self.claude_plan, "ready": ready["claude"]["ready"],
@@ -389,10 +419,36 @@ class Codoh:
             {"account": "gemini", "agent": "antigravity", "name": "Gemini", "plan": "",
              "ready": gemini["ready"], "why": gemini["why"], "error": "",
              "models": self.agy.models() if gemini["ready"] else [], "setup": gemini["setup"]},
+            {"account": "openrouter", "agent": "opencode", "name": "OpenRouter", "plan": "",
+             "ready": paid["ready"], "why": paid["why"], "error": "", "search": True,
+             "models": self.openrouter_models if paid["ready"] else []},
         ]  # fmt: skip
         order = self._account_order()
         groups.sort(key=lambda g: order.index(g["account"]) if g["account"] in order else 99)
         return {"accounts": groups}
+
+    def _list_openrouter_models(self) -> None:
+        """OpenRouter's models that can use tools (its list says), asked in the background:
+        each runs in the agent of its maker."""
+        from abdoh.codoh.agents.opencode import runner_for
+
+        with self._lock:
+            if self.openrouter_models or self._listing:
+                return
+            self._listing = True
+
+        def run() -> None:
+            try:
+                found = [{"id": m["id"], "name": m["name"], "line": m.get("price") or "",
+                          "agent": runner_for(m["id"])}
+                         for m in self._list_openrouter() if m.get("tools")]  # fmt: skip
+                self.openrouter_models = found
+            except Exception as e:
+                log.info("Codoh: couldn't list OpenRouter's models: %s", e)
+            finally:
+                self._listing = False
+
+        threading.Thread(target=run, name="abdoh-codoh-openrouter", daemon=True).start()
 
     def find_model(self, name: str) -> list[dict]:
         """The models (of the accounts that are ready) `name` means, loosely: "opus 5.5"."""
@@ -486,7 +542,7 @@ class Codoh:
             "id": new_id(),
             "title": NEW_CHAT,
             "folder": str(folder),
-            "agent": agent_for(account),
+            "agent": agent_for(account, model),
             "account": account,
             "model": model,
             "mode": mode if mode in MODES else DEFAULT_MODE,
@@ -571,7 +627,9 @@ class Codoh:
             chat.proc.close()
         on_event = lambda event: self._on_event(chat, event)  # noqa: E731
         folder = Path(data["folder"])
-        if kind == "claude":
+        if data["account"] == "openrouter":
+            chat.proc = self._openrouter_agent(chat, kind, folder, on_event)
+        elif kind == "claude":
             exe = self.claude_exe()
             if not exe:
                 raise RuntimeError(NO_CLAUDE)
@@ -603,6 +661,74 @@ class Codoh:
                 session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
         return chat.proc
+
+    def _openrouter_agent(self, chat: Chat, kind: str, folder: Path, on_event):
+        """An OpenRouter model's agent, with the key in its own environment only."""
+        from abdoh.codoh.agents import opencode
+
+        data, key = chat.data, self.cfg.openrouter_api_key
+        if not key:
+            raise RuntimeError(opencode.NO_KEY)
+        session = data["sessions"].get(chat.key, {}).get("session", "")
+        settings = {"model": data.get("model", ""), "mode": data.get("mode", DEFAULT_MODE),
+                    "effort": data.get("effort", ""), "session_id": session}  # fmt: skip
+        if kind == "claude" and self.claude_exe():
+            return self._make_claude(self.claude_exe(), folder, on_event,
+                                     extra_env=opencode.claude_env(key), **settings)  # fmt: skip
+        if kind == "codex" and self.codex.exe() is not None:
+            return self._make_codex(self.codex.exe(), folder, on_event,
+                                    extra_env=opencode.codex_env(self.cfg.app_dir, key),
+                                    **settings)  # fmt: skip
+        if kind != "opencode":  # its agent isn't there: OpenCode runs it
+            data["agent"] = "opencode"
+            settings["session_id"] = data["sessions"].get(chat.key, {}).get("session", "")
+        exe = self.opencode.exe()
+        if exe is None:
+            status = self.opencode.setup()
+            why = OPENCODE_WHY.get(status["state"], status.get("error") or OPENCODE_WHY["missing"])
+            raise RuntimeError(why.format(percent=round(100 * status.get("progress", 0))))
+        return self._make_opencode(exe, folder, on_event, key=key, app_dir=self.cfg.app_dir,
+                                   **settings)  # fmt: skip
+
+    def _credit_first(self, chat: Chat) -> str:
+        """OpenRouter costs money: "" when the credit is fine (or not known), else why not.
+        The credit last read is used (no waiting); a fresh one is read in the background."""
+        from abdoh.claude import openrouter
+
+        key = self.cfg.openrouter_api_key
+        if chat.data["account"] != "openrouter" or not key:
+            return ""
+        left = openrouter.known_credit(key)
+        chat.credit_before = left
+        if left is None:
+            threading.Thread(target=lambda: openrouter.credit_left(key), daemon=True).start()
+            return ""
+        if left <= 0:
+            return NO_CREDIT
+        if left < LOW_CREDIT_USD:
+            chat.add("note", text=LOW_CREDIT.format(left=left))
+        return ""
+
+    def _cost_after(self, chat: Chat) -> None:
+        """What the step cost, from the credit before and after (when OpenRouter tells it)."""
+        from abdoh.claude import openrouter
+
+        before, key = getattr(chat, "credit_before", None), self.cfg.openrouter_api_key
+        if chat.data["account"] != "openrouter" or not key:
+            return
+
+        def run() -> None:
+            try:
+                left = openrouter.credit_left(key, fresh=True)
+            except Exception:
+                return
+            if before is None or left is None or before - left < 0.005:
+                return
+            with chat.lock:
+                chat.add("note", text=COST.format(cost=before - left, left=left))
+                self._save(chat)
+
+        threading.Thread(target=run, name="abdoh-codoh-cost", daemon=True).start()
 
     def send(self, chat_id: str, text: str, by_voice: bool = False, by_phone: bool = False) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
@@ -690,6 +816,9 @@ class Codoh:
         self._joins(chat)
         handoff = chat.data.pop("handoff", "")
         try:
+            refused = self._credit_first(chat)
+            if refused:
+                raise RuntimeError(refused)
             agent = self._agent(chat)
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
@@ -840,7 +969,8 @@ class Codoh:
                 account, _, model = str(changes["model"] or "").partition(":")
                 if account not in ACCOUNTS:
                     account, model = data["account"], str(changes["model"] or "")
-                if account != data["account"]:
+                runner = agent_for(account, model)
+                if account != data["account"] or runner != data["agent"]:
                     if chat.running:
                         return {"ok": False, "error": BUSY}
                     ready = self.accounts()[account]
@@ -851,6 +981,10 @@ class Codoh:
                     data["model"] = model
                     if chat.proc is not None:
                         chat.proc.set_model(model)
+            if changes.get("agent") and changes["agent"] != data["agent"]:
+                refused = self._runner(chat, str(changes["agent"]))
+                if refused:
+                    return {"ok": False, "error": refused}
             if changes.get("mode") in MODES:
                 data["mode"] = changes["mode"]
                 if chat.proc is not None:
@@ -863,10 +997,25 @@ class Codoh:
             self._save(chat)
             return {"ok": True, "chat": chat.summary()}
 
+    def _runner(self, chat: Chat, agent: str) -> str:
+        """Another agent runs the chat's OpenRouter model ("run Qwen in Codex"). Returns why
+        not, or ""."""
+        data = chat.data
+        if data["account"] != "openrouter":
+            return "Only OpenRouter's models can run in another agent."
+        if agent not in RUNNER_NAMES or (
+            agent == "claude" and agent_for("openrouter", data["model"]) != agent
+        ):
+            return "Claude Code runs only Anthropic's models from OpenRouter."
+        if chat.running:
+            return BUSY
+        self._move(chat, "openrouter", data.get("model", ""), agent=agent)
+        return ""
+
     def _use(self, chat: Chat, match: dict) -> None:
         """The chat goes on with a model from the one list ({account, agent, model})."""
-        if match["account"] != chat.data["account"]:
-            self._move(chat, match["account"], match["model"])
+        if match["account"] != chat.data["account"] or match["agent"] != chat.data["agent"]:
+            self._move(chat, match["account"], match["model"], agent=match["agent"])
         elif match["model"] != chat.data.get("model", ""):
             chat.data["model"] = match["model"]
             if chat.proc is not None:
@@ -881,7 +1030,7 @@ class Codoh:
             log.debug("Codoh: couldn't list the models", exc_info=True)
             return []
 
-    def _move(self, chat: Chat, account: str, model: str, note: str = "") -> None:
+    def _move(self, chat: Chat, account: str, model: str, note: str = "", agent: str = "") -> None:
         """The chat goes on with another account's agent. One that worked on it before goes
         on in its own session, told what happened since; a new one gets a summary of it all."""
         data = chat.data
@@ -890,7 +1039,8 @@ class Codoh:
             chat.proc.close()
             chat.proc = None
         data["sessions"].setdefault(chat.key, {})["upto"] = len(chat.items)  # where it left
-        data["agent"], data["account"], data["model"] = agent_for(account), account, model
+        data["agent"] = agent or agent_for(account, model)
+        data["account"], data["model"] = account, model
         session = data["sessions"].get(chat.key) or {}
         upto = int(session.get("upto", 0) or 0)
         if session.get("session"):  # it was here: what came since
@@ -899,6 +1049,8 @@ class Codoh:
         elif any(i.get("kind") == "user" for i in chat.items):
             data["handoff"] = summary(chat.items, before_who)
         name = ACCOUNTS.get(account, account)
+        if account == "openrouter":
+            name = f"{model or name} in {RUNNER_NAMES.get(data['agent'], data['agent'])}"
         joined = "It got a summary of this chat." if data.get("handoff") else ""
         chat.add("note", text=note or " ".join(f"Now with {name}. {joined}".split()))
         log.info("Codoh: a chat moved from %s to %s", before, account)
@@ -1020,6 +1172,7 @@ class Codoh:
                     self._tell(said, still=lambda: item.get("state") == "waiting", chat=chat)
                 return
             if kind == "done":
+                self._cost_after(chat)
                 resend = self._done(chat, event)
                 if resend is None:
                     resend = self._next_queued(chat, stopped=bool(event.get("stopped")))

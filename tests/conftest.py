@@ -118,3 +118,16 @@ def no_real_antigravity(monkeypatch):
         return setups[key]
 
     monkeypatch.setattr(agy_setup, "shared", shared)
+
+
+@pytest.fixture(autouse=True)
+def no_real_opencode(monkeypatch):
+    """Tests never download OpenCode (tests give theirs a fake download)."""
+    from abdoh.codoh.agents import opencode
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test tried to download OpenCode")
+
+    monkeypatch.setattr(
+        opencode, "shared", lambda app_dir: opencode.OpenCodeSetup(app_dir, latest_release=refuse)
+    )
