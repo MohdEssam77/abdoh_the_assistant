@@ -6,10 +6,21 @@
 
 (() => {
   // The programs that work (an item's `by.agent`), and whose plan pays (`by.account`).
-  const AGENT = { claude: "Claude Code", codex: "Codex", chatgpt: "ChatGPT" };  // chatgpt: older chats' answers
-  // Codex for the ChatGPT plan, while it's being set up (accounts.chatgpt.setup)
-  const SETUP_BUSY = ["checking", "downloading", "signing_in"];
-  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT" };
+  const AGENT = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", chatgpt: "ChatGPT" };  // chatgpt: older chats' answers
+  // A plan's agent while it's being set up (accounts.chatgpt.setup, accounts.gemini.setup)
+  const SETUP_BUSY = ["checking", "downloading", "installing", "signing_in"];
+  // Setting up the agent of a plan that isn't Claude's: its API calls, and what the start page offers
+  const SETUPS = {
+    chatgpt: { call: "codex_setup", offer: {
+      missing: ["Set up", "Codex, OpenAI's coding agent, runs these chats: a one-time download of about 200 MB."],
+      signed_out: ["Sign in", "Sign Codex in with your ChatGPT account."],
+      failed: ["Try again", "Setting Codex up didn't work."] } },
+    gemini: { call: "gemini_setup", offer: {
+      missing: ["Set up", "Antigravity, Google's coding agent, runs these on your Gemini plan."],
+      signed_out: ["Sign in", "Sign Antigravity in with your Google account."],
+      failed: ["Try again", "Setting Antigravity up didn't work."] } },
+  };
+  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
   const agentName = (agent) => AGENT[agent] || "Codoh";
   const MODES = [
     ["ask", "Ask first", "Reads freely; asks before every change and command.", "shield"],
@@ -442,6 +453,7 @@
   const AVATARS = {
     claude: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.6 6.3 6.2-2.2-4.4 5 4.4 5-6.2-2.2L12 21.5l-1.6-6.3-6.2 2.2 4.4-5-4.4-5 6.2 2.2z"/></svg>',
     codex: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 8l4 4-4 4"/><path d="M13 16.5h5"/></svg>',
+    antigravity: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"/></svg>',
     chatgpt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3.5 19.4 7.8v8.4L12 20.5 4.6 16.2V7.8z"/><path d="M12 8v8M8.5 10l7 4M15.5 10l-7 4"/></svg>',
   };
 
@@ -586,15 +598,14 @@
     const plan = (account) => {
       const info = accounts[account] || {};
       const agent = (groupOf(account).agent) || account;
-      const setup = info.ready ? "" : info.setup || "";  // Codex for this plan, not ready yet
+      const setup = info.ready ? "" : info.setup || "";  // the plan's agent (Codex, Antigravity), not ready yet
       const busy = SETUP_BUSY.includes(setup);
-      const offer = { missing: ["Set up", "Codex, OpenAI's coding agent, runs these chats: a one-time download of about 200 MB."],
-        signed_out: ["Sign in", "Sign Codex in with your ChatGPT account."],
-        failed: ["Try again", info.why || "Setting Codex up didn't work."] }[setup];
+      const found = (SETUPS[account] || { offer: {} }).offer[setup];
+      const offer = found && setup === "failed" ? [found[0], info.why || found[1]] : found;
       const said = info.ready ? line(account, info) : offer ? offer[1] : info.why || "Not connected";
       const end = info.ready ? el("span", { class: "cx-tag good" }, "Ready")
         : busy ? el("span", { class: "cx-spin", title: info.why || "" })
-          : offer ? el("button", { class: "btn small primary", type: "button", onclick: (e) => setUpCodex(e.currentTarget) }, offer[0])
+          : offer ? el("button", { class: "btn small primary", type: "button", onclick: (e) => setUp(account, e.currentTarget) }, offer[0])
             : el("span", { class: "cx-tag" }, "Off");
       return el("div", { class: `cx-plan ${info.ready ? "ready" : ""}` },
         avatar(agent),
@@ -919,30 +930,34 @@
     if (!C.chat && $(".cx-main")) $(".cx-main").replaceWith(main());
   }
 
-  /* Codex for the ChatGPT plan: download it / sign it in, then watch until it's done. */
-  async function setUpCodex(button) {
+  /* A plan's agent (Codex for ChatGPT, Antigravity for Gemini): get it / sign it in, then
+     watch until it's done. */
+  async function setUp(account, button) {
     button.disabled = true;
-    const status = await call("codex_setup");
+    const status = await call(SETUPS[account].call);
     if (status && status.state === "failed" && status.error) toast(status.error, true);
     await refreshState();
     watchSetup();
   }
 
-  function setupState() {
-    return (((C.state || {}).accounts || {}).chatgpt || {}).setup || "";
+  function setupStates() {
+    const accounts = (C.state || {}).accounts || {};
+    return Object.keys(SETUPS).map((account) => (accounts[account] || {}).setup || "");
   }
 
   function watchSetup() {
     clearTimeout(C.setupTimer);
-    if (!SETUP_BUSY.includes(setupState())) return;
+    if (!setupStates().some((s) => SETUP_BUSY.includes(s))) return;
     C.setupTimer = setTimeout(async () => {
       if (!C.visible) return;
+      const before = setupStates();
       await refreshState();
-      if (SETUP_BUSY.includes(setupState())) { watchSetup(); return; }
-      if (setupState() === "ready") {
+      const after = setupStates();
+      if (after.some((s, i) => s === "ready" && before[i] !== "ready")) {
         const fresh = await call("codoh_models");
         if (fresh) { C.models = fresh; await refreshState(); }
       }
+      watchSetup();
     }, 1000);
   }
 

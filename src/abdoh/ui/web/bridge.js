@@ -25,7 +25,7 @@ const Bridge = (() => {
         effort: "low", allow_web: true, allow_files: true, allow_screen: true, allow_self_edit: true, allow_logs: true,
         actions: ["open_url", "open_app", "play_youtube", "media", "timer", "volume", "brightness", "app_volume", "remind", "note", "mode", "displays", "audio_output", "dark_mode", "lamp", "window"], folders: [], connectors: ["Gmail", "Google Calendar"],
         instructions: "", timeout_seconds: 120, followup_seconds: 60, listen_after_question: true,
-        translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", fallback: true,
+        translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", gemini_model: "", gemini_key_model: "gemini-flash-latest", fallback: true,
         order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
       },
     };
@@ -182,6 +182,41 @@ const Bridge = (() => {
       codex_sign_in: async () => { codexSignIn(); return codexStatus(); },
       codex_cancel: async () => { clearTimeout(demoCodex.timer); demoCodex.state = "signed_out"; return codexStatus(); },
       codex_sign_out: async () => { demoCodex.state = "signed_out"; return codexStatus(); },
+    };
+    // Antigravity, for the Gemini plan (?gemini=ready, signed_out or failed; not installed otherwise)
+    // and a Gemini API key (?geminikey=1)
+    const demoGemini = { state: params.get("gemini") || "missing", timer: 0, note: "" };
+    let demoGeminiKey = params.get("geminikey") === "1";
+    const geminiWhy = () => ({
+      missing: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", checking: "Checking Antigravity…",
+      installing: "Installing Antigravity…", signed_out: "Sign Antigravity in to your Google account: Settings → AI → Gemini plan.",
+      signing_in: "Finish signing in to Google in your browser…", failed: "Antigravity's installer didn't finish. Try again, or install it yourself.",
+    }[demoGemini.state] || "");
+    const geminiStatus = () => ({ state: demoGemini.state, error: demoGemini.state === "failed" ? geminiWhy() : "",
+      version: ["missing", "installing", "failed"].includes(demoGemini.state) ? "" : "1.5.2", note: demoGemini.note });
+    const geminiAccount = () => ({ ready: demoGemini.state === "ready", plan: "", why: demoGemini.state === "ready" ? "" : geminiWhy(), setup: demoGemini.state });
+    const geminiSignIn = () => {
+      demoGemini.state = "signing_in";
+      clearTimeout(demoGemini.timer);
+      demoGemini.timer = setTimeout(() => { demoGemini.state = "ready"; }, 2500);
+    };
+    const geminiApi = {
+      gemini_status: async () => geminiStatus(),
+      gemini_setup: async () => {
+        if (demoGemini.state === "signed_out") geminiSignIn();
+        else if (!["installing", "signing_in", "ready"].includes(demoGemini.state)) {
+          demoGemini.state = "installing";
+          demoGemini.timer = setTimeout(geminiSignIn, 2000);
+        }
+        return geminiStatus();
+      },
+      gemini_sign_in: async () => { geminiSignIn(); return geminiStatus(); },
+      gemini_cancel: async () => { clearTimeout(demoGemini.timer); demoGemini.state = "signed_out"; return geminiStatus(); },
+      gemini_sign_out: async () => ({ ...geminiStatus(), note: "Antigravity opened in a window of its own: type /logout there and press Enter." }),
+      gemini_models: async () => ({ ok: true,
+        plan: demoGemini.state === "ready" ? [{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "" }] : [],
+        key: demoGeminiKey ? [{ id: "gemini-flash-latest", name: "Gemini Flash (the newest)" }, { id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }, { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash" }] : [] }),
+      set_gemini_key: async (key) => { demoGeminiKey = !!key; return { ok: true }; },
     };
     // ----- Codoh (?demo): a weather app project with one finished chat and live replies -----
     const now = Date.now() / 1000;
@@ -497,10 +532,13 @@ const Bridge = (() => {
       claude_status: async () => ({
         installed: true, signed_in: true, plan: "pro", method: "claude.ai", has_api_key: false, api_key_source: "",
         has_openrouter_key: demoOpenRouter, openrouter_key_source: demoOpenRouter ? (params.get("key") === "windows" ? "environment" : "file") : "",
+        has_gemini_key: demoGeminiKey, gemini_key_source: demoGeminiKey ? "file" : "", gemini: geminiStatus(),
+        gemini_model: settings.claude.gemini_model || "", gemini_key_model: settings.claude.gemini_key_model || "gemini-flash-latest",
         // ?problem=limit: Claude's limit reached until 8 PM (the card's status)
         health: params.get("problem") ? { code: { kind: params.get("problem"), message: "Claude's usage limit is reached. It resets at 8 PM.", until: new Date().setHours(20, 0, 0, 0) / 1000, resets_at: new Date().setHours(20, 0, 0, 0) / 1000 } } : {},
         openrouter_model: settings.claude.openrouter_model || "openrouter/auto",
-        order: settings.claude.order, present: ["code", ...(demoChatGPT ? ["chatgpt"] : []), ...(demoOpenRouter ? ["openrouter"] : [])],
+        order: settings.claude.order, present: ["code", ...(demoChatGPT ? ["chatgpt"] : []), ...(demoGemini.state === "ready" ? ["gemini"] : []),
+          ...(demoOpenRouter ? ["openrouter"] : []), ...(demoGeminiKey ? ["gemini_key"] : [])],
         backend: settings.claude.backend, using: settings.claude.backend === "chatgpt" && demoChatGPT ? "chatgpt" : "code", connected: true,
         chatgpt: { connected: demoChatGPT, email: demoChatGPT ? "you@example.com" : "", plan_usage: demoChatGPT, model: settings.claude.chatgpt_model || "" },
         summary: settings.claude.backend === "chatgpt" && demoChatGPT ? "Using your ChatGPT plan." : "Connected with your Pro plan.",
@@ -545,10 +583,11 @@ const Bridge = (() => {
       open_log: async () => true,
       catalog: async () => demoCatalog(),
       ...codexApi,
+      ...geminiApi,
       codoh_state: async () => ({
         folders: codoh.folders,
         chats: Object.values(codoh.chats).map(summaryOf).sort((a, b) => b.updated - a.updated),
-        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: codexAccount() },
+        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: codexAccount(), gemini: geminiAccount() },
         default_account: codoh.limited && demoCodex.state === "ready" ? "chatgpt" : "claude",
         limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
       }),
@@ -562,7 +601,10 @@ const Bridge = (() => {
         ] },
         { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "Plus", ready: true, why: "", error: "", setup: "ready", models: [
           { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs" }] },
-      ].map((g) => (g.account === "chatgpt" && demoCodex.state !== "ready" ? { ...g, ...codexAccount(), plan: "", models: [] } : g)) }),
+        { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: true, why: "", error: "", setup: "ready", models: [
+          { id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "The smartest" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "Quick" }] },
+      ].map((g) => (g.account === "chatgpt" && demoCodex.state !== "ready" ? { ...g, ...codexAccount(), plan: "", models: [] }
+        : g.account === "gemini" && demoGemini.state !== "ready" ? { ...g, ...geminiAccount(), models: [] } : g)) }),
       codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
       codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: 2 } : null }),
       codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
@@ -727,16 +769,20 @@ const Bridge = (() => {
       displays: async () => ({ displays: [] }),
       lamps: async () => ({ lamps: [], options: { colours: [], whites: [], scenes: [] } }),
       lamp_states: async () => ({ options: { colours: [], whites: [], scenes: [] }, lamps: [] }),
-      codoh_state: async () => ({ folders: [], chats: [], accounts: { claude: { ready: false, plan: "", why: "Claude Code isn't installed." }, chatgpt: { ready: false, plan: "", why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", setup: "missing" } },
+      codoh_state: async () => ({ folders: [], chats: [], accounts: { claude: { ready: false, plan: "", why: "Claude Code isn't installed." }, chatgpt: { ready: false, plan: "", why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", setup: "missing" },
+        gemini: { ready: false, plan: "", why: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", setup: "missing" } },
         default_account: "claude", limited_until: 0, limited_text: "" }),
       codoh_models: async () => ({ accounts: [
         { account: "claude", agent: "claude", name: "Claude", plan: "", ready: false, why: "Claude Code isn't installed.", error: "", models: [] },
-        { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "", ready: false, why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", error: "", setup: "missing", models: [] }] }),
+        { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "", ready: false, why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", error: "", setup: "missing", models: [] },
+        { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: false, why: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", error: "", setup: "missing", models: [] }] }),
       mic_volume: async () => ({ ok: false }),
       phone_state: async () => ({ on: false, running: false, port: 47811, error: "", download: "", phones: [], tailscale: { installed: false, running: false, signed_in: false, https: false, shared: false, address: "", error: "" } }),
       logs: async () => ({ ok: true, entries: [], total: 0, problems: 0, path: "" }),
       claude_status: async () => ({ installed: false, signed_in: false, plan: "", method: "", has_api_key: false, api_key_source: "", has_openrouter_key: false,
-        openrouter_key_source: "", health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
+        openrouter_key_source: "", has_gemini_key: false, gemini_key_source: "", gemini: { state: "missing", error: "", version: "", note: "" },
+        gemini_model: "", gemini_key_model: "gemini-flash-latest",
+        health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
         chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
       connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
       stop_watching: none,
