@@ -472,7 +472,8 @@ account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**,
 under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it
 in its place in your order. Like an API key, Abdoh's actions and looking
 at the screen (with a model that sees images) work; Claude Code's own tools (your files, web
-search, Gmail and Calendar) don't, and only the last exchange is remembered.
+search, Gmail and Calendar) don't, and only the last exchange is remembered. For coding in
+Codoh, your plan works through Codex, which signs in on its own (see Codoh below).
 - **When Claude's limit runs out**, your ChatGPT plan takes over by itself in Automatic (the
   next one in your order, see above), and Claude answers again once its limit resets.
 - Your plan's limits apply: for ChatGPT Plus the five-hour limit is shared with ChatGPT itself
@@ -511,10 +512,20 @@ each command with its output.
 
 - **One list of models**, in your AI order (Settings → AI), switched any time in the composer:
   Claude's (through Claude Code, your Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude
-  Code lists them) and your ChatGPT plan's (Settings → AI → Continue with ChatGPT). Each chat
-  runs an **agent** (the program that does the work, Claude Code for Claude) on an **account**
-  (whose plan pays) with a **model**, and every answer says who wrote it ("Opus · Claude Code ·
-  your Claude plan") when it's someone else than the answer before.
+  Code lists them) and your ChatGPT plan's (through Codex, as Codex lists them). Each chat runs
+  an **agent** (the program that does the work: Claude Code for Claude, Codex for ChatGPT) on an
+  **account** (whose plan pays) with a **model**, and every answer says who wrote it ("Opus ·
+  Claude Code · your Claude plan") when it's someone else than the answer before.
+- **Codex for your ChatGPT plan**: Codoh's ChatGPT chats run **Codex**, OpenAI's own coding
+  agent. Set it up once with **Set up** on the ChatGPT card of Codoh's start page, or in
+  Settings → AI → ChatGPT plan → Options → **Coding in Codoh**: Abdoh downloads OpenAI's Windows
+  package from Codex's GitHub releases (about 200 MB, into `agents/codex/<version>` in Abdoh's
+  data folder, checked against the release's SHA-256 before it's used), then Codex's own **Sign
+  in with ChatGPT** opens OpenAI's page in your browser. It's a sign-in of its own: the one
+  Abdoh has for its answers can't be handed to Codex (OpenAI keeps that for its own apps). A
+  Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
+  already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
+  chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
 - **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
   the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
   Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
@@ -528,6 +539,12 @@ each command with its output.
   command shows an approval card: Allow, Allow for this chat, Deny), **Auto-edit** (changes just
   happen, commands ask), **Plan only** (changes nothing, proposes a plan), **Full access**
   (nothing asks, also when you switch to it mid-chat). **Effort** sets how hard it thinks.
+  With Codex they're its approval policy and sandbox: Ask first is "untrusted" (anything but
+  plain reading asks) in its workspace sandbox (the folder only, no network); Auto-edit is
+  "on-request" (changes in the folder and sandboxed commands just happen, anything more asks);
+  Plan only is Codex's plan mode, read-only; Full access is "never" without a sandbox. Codex's
+  Windows sandbox is set up the first time without admin rights; if that can't be done, the
+  chat says so and every change and command asks instead.
 - **When the model asks you something** (which project, which approach), a question card shows
   its options: pick one (or several), or write your own answer, then **Send answer** (or
   **Skip**).
@@ -556,10 +573,11 @@ each command with its output.
   on the page, Abdoh's window elsewhere; "what is Codoh doing?" and "what's left?" were answered
   from its to-do list and the change it waited for.
 - **Separate from Abdoh**: a Claude chat is plain Claude Code started in your folder (its own
-  coding prompt and tools, your CLAUDE.md and Claude Code settings), and a ChatGPT chat uses
-  Codoh's own tools (list, read, search, write, edit, run a command), which work only inside the
-  folder. None of Abdoh's instructions, actions or memory go to them, and coding chats don't go
-  into Abdoh's conversations.
+  coding prompt and tools, your CLAUDE.md and Claude Code settings), and a ChatGPT chat is plain
+  Codex (`codex app-server`) started there (its own prompt and tools, your AGENTS.md and Codex
+  settings; an `OPENAI_API_KEY` in your environment isn't passed on, so your plan pays). None of
+  Abdoh's instructions, actions or memory go to them, and coding chats don't go into Abdoh's
+  conversations.
 - **The header** shows the folder (click: Explorer), its git branch, and **N changed**, which
   opens the **Changes** panel: every changed file with its diff. **Stop** (or Esc) stops a reply;
   the chat goes on.
@@ -568,10 +586,10 @@ each command with its output.
   and the chat says so; new chats start there until the limit resets. It works both ways
   (ChatGPT's limit moves a chat to Claude), and Abdoh's own answers skip that plan meanwhile.
 - Chats are kept in `codoh/` in Abdoh's data folder (rename and delete them in the list); Claude
-  Code also keeps its sessions as usual, so a chat continues after a restart. A chat's Claude
-  Code closes after 15 quiet minutes and starts again with the next message.
+  Code and Codex also keep their sessions as usual, so a chat continues after a restart. A chat's
+  agent closes after 15 quiet minutes and starts again with the next message.
 - Checked with real Claude Code: a bug fixed in a temporary repository through the page, with the
-  approval card and the Changes panel. The ChatGPT side isn't tried with a real account yet.
+  approval card and the Changes panel. Codex isn't tried live yet (see Known issues).
 
 ## 5. Your commands
 
@@ -1479,10 +1497,14 @@ Developer scripts:
   the microphone each time it starts (Apple's rule for web apps). How loud you must be for a call
   (and to talk over Abdoh) is a first guess, not tuned on a real phone's microphone.
 
-- **Codoh and the switch to ChatGPT are not tried with a real ChatGPT account yet.** Codoh's
-  ChatGPT chats (OpenAI's Responses API with Codoh's own tools) and ChatGPT taking over when
-  Claude's limit runs out are tested with a fake OpenAI only. Codoh's Claude chats and watching
-  the screen were checked with real Claude Code.
+- **Codex in Codoh isn't tried live yet.** TODO(blocked): running the downloaded Codex wasn't
+  allowed in the session that built it. Codoh speaks Codex's app-server protocol as Codex
+  0.174.0's own schema (`codex app-server generate-json-schema`) describes it, and it's tested
+  with a fake app-server: chats, approvals, questions, plan mode, limits, the Windows sandbox,
+  the download, the checksum and the sign-in. To try it: Settings → AI → ChatGPT plan → Options →
+  Coding in Codoh → Set up, then a ChatGPT chat in Codoh. ChatGPT taking over when Claude's
+  limit runs out is tested with fakes only too. Codoh's Claude chats and watching the screen
+  were checked with real Claude Code.
 
 - **Watching the screen uses your plan as you work.** Each time the screen changes, a picture
   goes to Claude (at most every 5 seconds, `watch_seconds`); a long watch of a busy screen adds
