@@ -885,6 +885,7 @@
       restartBanner(),
       ...extra,
       voiceCard(voices, munsit), micCard(mics), wakeCard(), conversationCard(), speech, lampsCard(),
+      window.MailCard ? window.MailCard() : null,
       window.PhoneCard ? window.PhoneCard() : null, generalCard(login),
       advancedCard(models),
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),

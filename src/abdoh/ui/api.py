@@ -1351,6 +1351,33 @@ class AppApi:
         self.refresh_claude()
         return result
 
+    # ----- email and calendar (Connect with Google, story 177) -----
+
+    def google_state(self) -> dict:
+        from abdoh.google import auth
+
+        return auth.state(self._config())
+
+    def google_connect(self) -> dict:
+        """Start "Connect with Google": Google's page opens in your browser."""
+        from abdoh.google import auth
+
+        return auth.connect(self._config(), open_browser=self._open_url)
+
+    def google_progress(self) -> dict:
+        from abdoh.google import auth
+
+        return auth.progress()
+
+    def google_disconnect(self) -> dict:
+        """Revoked at Google, the tokens deleted here."""
+        from abdoh.google import auth
+
+        return auth.disconnect(self._config())
+
+    def google_send_without_asking(self, on) -> dict:
+        return self.save_settings({"mail_send_without_asking": bool(on)})
+
     def refresh_claude(self) -> None:
         """The connection changed (signed in, installed, key): Abdoh reconnects."""
         self._bus.request("settings_changed")
