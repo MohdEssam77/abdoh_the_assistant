@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
-from abdoh.codoh.agents import ACCOUNTS, HEALTH, NAMES, agent_for
+from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh.codoh.agents import models as model_list
 from abdoh.codoh.store import FOLDER, CodohStore, new_id
 from abdoh.config import Config
@@ -56,6 +56,14 @@ CODEX_WHY = {
     "signed_out": "Sign Codex in to your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in "
     "Codoh.",
     "signing_in": "Finish signing in to ChatGPT in your browser…",
+}
+# Antigravity for the Gemini plan (agents/agy_setup.py), by its state
+GEMINI_WHY = {
+    "missing": "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.",
+    "checking": "Checking Antigravity…",
+    "installing": "Installing Antigravity…",
+    "signed_out": "Sign Antigravity in to your Google account: Settings → AI → Gemini plan.",
+    "signing_in": "Finish signing in to Google in your browser…",
 }
 BUSY = "Codoh is still answering. Stop it first, or wait."
 # Tools that ask the user something rather than for permission: never answered by the mode.
@@ -239,12 +247,15 @@ class Codoh:
         make_claude=None,
         make_codex=None,
         codex=None,
+        make_agy=None,
+        agy=None,
         probe=None,
         git_module=git,
         clock_fn=time.time,
     ):
         from abdoh.claude.code import find_claude_code
-        from abdoh.codoh.agents import codex_setup
+        from abdoh.codoh.agents import agy_setup, codex_setup
+        from abdoh.codoh.agents.antigravity import AntigravityChat
         from abdoh.codoh.agents.claude import ClaudeChat
         from abdoh.codoh.agents.claude import probe as probe_claude
         from abdoh.codoh.agents.codex import CodexChat
@@ -255,6 +266,8 @@ class Codoh:
         self._make_claude = make_claude or ClaudeChat
         self._make_codex = make_codex or CodexChat
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
+        self._make_agy = make_agy or AntigravityChat
+        self.agy = agy or agy_setup.shared(cfg.app_dir)  # Antigravity for the Gemini plan
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
@@ -282,11 +295,14 @@ class Codoh:
 
     def accounts(self) -> dict:
         """Whose plans Codoh can use now: {account: {ready, why, plan, setup?}}. `setup`: the
-        state of Codex for the ChatGPT plan, so the page can offer to set it up."""
+        state of Codex (the ChatGPT plan) or Antigravity (the Gemini plan), so the page can offer
+        to set it up."""
         exe = self.claude_exe()
         codex = self.codex.status()
         state = codex["state"]
         why = CODEX_WHY.get(state, codex.get("error") or "")
+        agy = self.agy.status()
+        agy_why = GEMINI_WHY.get(agy["state"], agy.get("error") or "")
         return {
             "claude": {
                 "ready": bool(exe),
@@ -298,6 +314,12 @@ class Codoh:
                 "plan": str(codex.get("plan") or "").capitalize(),
                 "why": why.format(percent=round(100 * codex.get("progress", 0))),
                 "setup": state,
+            },
+            "gemini": {
+                "ready": agy["state"] == "ready",
+                "plan": "",
+                "why": agy_why,
+                "setup": agy["state"],
             },
         }
 
@@ -353,8 +375,9 @@ class Codoh:
         self._probe_claude()
         if refresh:
             self.codex.refresh()
+            self.agy.refresh()
         ready = self.accounts()
-        chatgpt = ready["chatgpt"]
+        chatgpt, gemini = ready["chatgpt"], ready["gemini"]
         groups = [
             {"account": "claude", "agent": "claude", "name": "Claude",
              "plan": self.claude_plan, "ready": ready["claude"]["ready"],
@@ -363,6 +386,9 @@ class Codoh:
              "ready": chatgpt["ready"], "why": chatgpt["why"], "error": "",
              "models": self.codex.models() if chatgpt["ready"] else [],
              "setup": chatgpt["setup"]},
+            {"account": "gemini", "agent": "antigravity", "name": "Gemini", "plan": "",
+             "ready": gemini["ready"], "why": gemini["why"], "error": "",
+             "models": self.agy.models() if gemini["ready"] else [], "setup": gemini["setup"]},
         ]  # fmt: skip
         order = self._account_order()
         groups.sort(key=lambda g: order.index(g["account"]) if g["account"] in order else 99)
@@ -559,11 +585,15 @@ class Codoh:
                 session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
         else:
-            ready = self.accounts()["chatgpt"]
-            exe = self.codex.exe()
+            account = AGENTS.get(kind, {}).get("account", "chatgpt")
+            setup, why, make = {
+                "gemini": (self.agy, GEMINI_WHY, self._make_agy),
+            }.get(account, (self.codex, CODEX_WHY, self._make_codex))
+            ready = self.accounts()[account]
+            exe = setup.exe()
             if not ready["ready"] or exe is None:
-                raise RuntimeError(ready["why"] or CODEX_WHY["missing"])
-            chat.proc = self._make_codex(
+                raise RuntimeError(ready["why"] or why["missing"])
+            chat.proc = make(
                 exe,
                 folder,
                 on_event,
