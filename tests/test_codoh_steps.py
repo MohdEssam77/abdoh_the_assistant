@@ -365,7 +365,7 @@ def test_the_user_writes_in_and_the_next_turn_gets_it(tmp_path):
     assert codoh.send(chat_id, "Don't touch the database schema")["queued"]
     finish(world.engines[0], "Plan A.\nAGREED")
     nxt = world.engines[1]
-    assert "The user (the user): Don't touch the database schema" in nxt.sent[0]
+    assert "The user: Don't touch the database schema" in nxt.sent[0]
     users = items(codoh, chat_id, "user")
     assert users[-1]["text"] == "Don't touch the database schema" and users[-1]["section"]
     finish(nxt, "Fine.\nAGREED")  # Opus' AGREED came before the user's words: not in a row

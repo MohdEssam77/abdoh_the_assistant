@@ -2039,10 +2039,15 @@ class Daemon:
 
         codoh = shared(self.cfg)
         codoh.on_notice = self.say_later
-        codoh.on_phone_notice = lambda chat, text: self.bus.emit(
-            "phone_codoh", {"chat": chat, "text": text}
+        codoh.on_phone_notice = lambda chat, text, away=False: self.bus.emit(
+            "phone_codoh", {"chat": chat, "text": text, "away": away}
         )
         codoh.window_open = lambda: bool(getattr(self, "_window_open", False))
+        if getattr(self, "_presence", None) is None:
+            from abdoh.away import Presence
+
+            self._presence = Presence()
+        codoh.away = self._presence.away
         return codoh
 
     def _show_codoh(self, chat: str = "") -> None:

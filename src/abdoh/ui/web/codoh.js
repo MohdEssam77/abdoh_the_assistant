@@ -695,6 +695,10 @@
         el("button", { class: "btn small", type: "button", onclick: (e) => stepModelMenu(e.currentTarget, run.current, step) }, "Another model"),
         el("button", { class: "btn small", type: "button", onclick: () => stepAction("skip") }, "Skip"),
         el("button", { class: "btn small", type: "button", onclick: () => stepAction("stop") }, "Stop")));
+    } else if (now && item.state === "running" && run.state === "running" && run.steps.length > 1) {
+      section.append(el("div", { class: "cx-step-actions" },
+        el("button", { class: "btn small ghost", type: "button", title: "Stop this step and go on with the next one",
+          onclick: () => stepAction("skip") }, "Skip this step")));
     }
     return section;
   }

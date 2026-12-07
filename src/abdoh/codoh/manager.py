@@ -102,6 +102,7 @@ write ACTION codoh_state. What the user tells you for Codoh ("tell it to also ru
 """
 BRIEF_STEPS = 8
 BRIEF_TEXT = 600
+BRIEF_STEP_TEXT = 300  # what each step of a run said
 BRIEF_DIFF = 1200
 # What the header says while a tool runs.
 DOING = {
@@ -342,6 +343,9 @@ class Codoh:
         self.on_phone_notice = None
         # Abdoh's window is open (not minimized or hidden): set by the daemon.
         self.window_open = lambda: False
+        # The owner isn't at the computer (abdoh/away.py): what Codoh needs goes to the phones
+        # too, for every chat. Set by the daemon.
+        self.away = lambda: False
         global _ACTIVE
         _ACTIVE = self
 
@@ -880,6 +884,48 @@ class Codoh:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "rev": chat.rev}
 
+    def to_agent(
+        self, chat_id: str, name: str, text: str, by_voice: bool = False, by_phone: bool = False
+    ) -> dict:
+        """A message for one agent of the chat ("tell Astra to also check the tests"): the step
+        it's doing now gets it (a discussion: in its next turn, for it), a step of its still to
+        come gets it with its task, and without steps, the chat's own agent."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        text = " ".join(str(text or "").split())
+        if not text:
+            return {"ok": False, "error": "Say what to tell it."}
+        with chat.lock:
+            run = chat.run
+            live = run is not None and run["state"] in ("planned", "running", "failed", "stopped")
+            found = runs.find(run, name) if live else None
+            if found is not None:
+                n, member = found
+                step = run["steps"][n]
+                if not (step["state"] == "running" and chat.running):
+                    step["task"] = runs.added_to(step["task"], text)
+                    self._bump_card(chat)
+                    self._save(chat)
+                    log.info("Codoh: a message for step %d's %s", n + 1, member["name"])
+                    return {"ok": True, "rev": chat.rev, "step": n + 1}
+                if step.get("with"):
+                    text = f"(For {member['name']}) {text}"
+            elif live or not runs.names_match(name, self._own_names(chat)):
+                return {"ok": False, "error": f"{name.strip() or 'That agent'} isn't working in "
+                                              "this chat."}  # fmt: skip
+        return self.send(chat_id, text, by_voice=by_voice, by_phone=by_phone)
+
+    def _own_names(self, chat: Chat) -> list[str]:
+        data = chat.data
+        return [
+            data.get("agent", ""),
+            data.get("account", ""),
+            data.get("model", "") or "",
+            NAMES.get(data.get("agent", ""), ""),
+            ACCOUNTS.get(data.get("account", ""), ""),
+        ]
+
     def stop(self, chat_id: str) -> dict:
         chat = self._chat(chat_id)
         if chat is not None and chat.running and chat.proc is not None:
@@ -1022,7 +1068,9 @@ class Codoh:
             if run is None:
                 return {"ok": False, "error": STEPS_GONE}
             state = run["state"]
-            if action == "stop" and chat.running and chat.section:
+            if action in ("stop", "skip") and chat.running and chat.section:
+                if action == "skip":
+                    run["skip"] = True  # the step stops, and the next one begins
                 return self.stop(chat_id)
             if chat.running:
                 return {"ok": False, "error": BUSY}
@@ -1240,6 +1288,18 @@ class Codoh:
         header = chat.by_id.get(step.get("item", "")) or {}
         self._settle(chat, event)
         step["seconds"] = round(self._now() - (step.get("started") or self._now()), 1)
+        skip = run.pop("skip", False)
+        if event.get("stopped") and skip:
+            self._next_queued(chat, stopped=True)
+            step["state"] = header["state"] = "skipped"
+            chat.section = ""
+            chat.add("note", text=f"Skipped step {n + 1}.")
+            self._bump_card(chat, header)
+            after = self._next_step(run, n)
+            if after is None:
+                self._finish_run(chat, run)
+                return None
+            return self._step_begin(chat, run, after)
         if event.get("stopped"):
             self._next_queued(chat, stopped=True)
             step["state"] = header["state"] = "stopped"
@@ -1373,11 +1433,17 @@ class Codoh:
             users = [i for i in chat.items if i.get("kind") == "user"]
             if users:
                 lines.append(f'The user\'s latest message to it: "{users[-1].get("text", "")}"')
+            run = chat.run
+            if run is not None and run.get("state") != "cancelled":
+                lines.append(runs.describe(run, chat.items, BRIEF_STEP_TEXT))
             answers = [i for i in chat.items if i.get("kind") == "assistant" and i.get("text")]
             if answers:
+                from abdoh.codoh.report import speaker
+
                 text = " ".join(answers[-1]["text"].split())
                 cut = "…" if len(text) > BRIEF_TEXT else ""
-                lines.append(f'Its latest words: "{text[:BRIEF_TEXT]}{cut}"')
+                lines.append(f'The latest words, by {speaker(answers[-1], run)}: '
+                             f'"{text[:BRIEF_TEXT]}{cut}"')  # fmt: skip
             steps = [i for i in chat.items if i.get("kind") == "tool"][-BRIEF_STEPS:]
             if steps:
                 done = []
@@ -1630,12 +1696,15 @@ class Codoh:
                 return
             if kind == "done" and chat.section and chat.run is not None:
                 self._cost_after(chat)
+                before = chat.run["current"]
                 resend = self._step_done(chat, event)
                 run = chat.run
                 if resend is None and self._speaks_up(chat) and run["state"] in ("done", "failed"):
                     step = run["steps"][run["current"]]
                     failed = {"error": step.get("error")} if run["state"] == "failed" else {}
                     said = self._done_notice(chat, failed)
+                elif resend is not None and run["current"] != before and self._away():
+                    said = runs.step_notice(run, before)  # away: each step, on the phone
             elif kind == "done":
                 self._cost_after(chat)
                 resend = self._done(chat, event)
@@ -1707,8 +1776,16 @@ class Codoh:
 
     def _speaks_up(self, chat: Chat) -> bool:
         """Abdoh says when this chat needs the user or is done: always when the voice sent its
-        latest message, else when the user isn't looking at it (the card shows it then)."""
-        return chat.voice or chat.phone or not self.seen(chat.data.get("id", ""))
+        latest message or the user is away, else when they aren't looking at it (the card
+        shows it then)."""
+        return chat.voice or chat.phone or not self.seen(chat.data.get("id", "")) or self._away()
+
+    def _away(self) -> bool:
+        try:
+            return bool(self.away())
+        except Exception:
+            log.debug("Couldn't tell if the user is away", exc_info=True)
+            return False
 
     def _next_queued(self, chat: Chat, stopped: bool) -> str | None:
         """A reply ended: the next queued message, to send now (None if there's none). Stopped:
@@ -1749,6 +1826,12 @@ class Codoh:
             except Exception:
                 log.exception("Couldn't tell the phone about Codoh")
             return
+        if chat is not None and phone is not None and text and self._away():
+            log.info("Codoh: the user is away, telling their phones: %s", text)
+            try:
+                phone(chat.data.get("id", ""), text, True)
+            except Exception:
+                log.exception("Couldn't tell the phones about Codoh")
         hook = self.on_notice
         if hook is None or not text:
             return

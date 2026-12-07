@@ -349,11 +349,14 @@ class PhoneHub:
                 self.codoh_sent(chat, self._asker)
             phone = self._codoh_phones.get(chat) or self._asker
             text = str(value.get("text") or "")[:500]
-            self._add({"type": "codoh", "chat": chat, "text": text,
-                       "open": bool(value.get("open")), "for": phone})  # fmt: skip
-            if text and not value.get("open"):  # it needs you, or it's done
-                self.notify(phone, {"title": "Codoh", "body": text, "tag": f"codoh-{chat}",
-                                    "open": "codoh", "chat": chat}, "high")  # fmt: skip
+            # away from the computer: every phone
+            phones = self._own_phones() if value.get("away") and text else [phone]
+            for phone in phones:
+                self._add({"type": "codoh", "chat": chat, "text": text,
+                           "open": bool(value.get("open")), "for": phone})  # fmt: skip
+                if text and not value.get("open"):  # it needs you, or it's done
+                    self.notify(phone, {"title": "Codoh", "body": text, "tag": f"codoh-{chat}",
+                                        "open": "codoh", "chat": chat}, "high")  # fmt: skip
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
             self._add({"type": "setting", "key": str(value.get("key") or ""),
@@ -423,6 +426,19 @@ class PhoneHub:
                 self._answer, self._questioned = "", False
                 self._turn_waiter = waiter
                 break
+
+    def _own_phones(self) -> list[str]:
+        """The paired phones that can hear from Codoh: notifications on, or the app open (a
+        Shortcut has neither)."""
+        phones = getattr(self.push, "phones", None)
+        if phones is None:
+            return []
+        try:
+            ids = [p["id"] for p in phones.list()]
+            return [i for i in ids if self.here(i) or self.push.has(i)]
+        except Exception:
+            log.exception("Couldn't list the phones")
+            return []
 
     def codoh_sent(self, chat: str, phone: str) -> None:
         """This phone sent to that Codoh chat: what the chat needs goes to it."""

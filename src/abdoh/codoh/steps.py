@@ -264,7 +264,7 @@ def agreed(text: str) -> tuple[bool, str]:
 
 def talk_lines(talk: list[dict]) -> str:
     """The discussion so far, the latest kept when it's long."""
-    lines = [f"{t['name']}{' (the user)' if t.get('user') else ''}: "
+    lines = [f"{t['name']}: "
              f"{_short(t['text'], TURN_CHARS)}{' [agreed]' if t.get('agreed') else ''}"
              for t in talk]  # fmt: skip
     kept, total = [], 0
@@ -294,3 +294,150 @@ def turn_text(goal: str, steps: list[dict], n: int, speaker: int, changes: str =
     return TURN.format(others=others, topic=step.get("task", ""), goal=goal.strip(),
                        earlier=earlier.strip("\n") + "\n" if earlier.strip() else "",
                        so_far=so_far, what=what, agreed=AGREED).replace("{me}", me)  # fmt: skip
+
+
+# ----- what Abdoh is told about a run (story 175) -----
+
+RUN_NOW = {
+    "planned": "planned, not started: the plan card waits for the user to press Run",
+    "running": "running",
+    "done": "done",
+    "failed": "stopped at a step that failed: it waits for the user to retry, skip or stop",
+    "stopped": "stopped by the user",
+    "cancelled": "cancelled before it ran",
+}
+STEP_NOW = {
+    "waiting": "not started yet",
+    "running": "running now",
+    "done": "done",
+    "failed": "failed",
+    "skipped": "skipped",
+    "stopped": "stopped",
+    "moved": "moved to another account",
+}
+DOING = {PLAN: "planning", REVIEW: "checking", DISCUSS: "discussing", CHANGE: "making the changes"}
+WILL = {PLAN: "plans", REVIEW: "checks", DISCUSS: "discuss", CHANGE: "makes the changes"}
+
+
+def step_name(step: dict) -> str:
+    """Who does a step: "Opus 5.5", "Opus 5.5 & Astra 6.2" for a discussion."""
+    talkers = step.get("with") or []
+    if talkers:
+        return " & ".join(t.get("name", "") for t in talkers)
+    return (step.get("model") or {}).get("name") or "no model chosen yet"
+
+
+def describe(run: dict, items: list[dict] | None = None, chars: int = 600) -> str:
+    """A run for Abdoh's AI: where it is, then each step (who, what, its state, what it said),
+    so "what is Codoh doing?" and "what did Astra say?" can be answered. `items`: the chat's,
+    for what the running step has said so far; `chars`: each answer's letters."""
+    steps = run.get("steps") or []
+    total = len(steps)
+    lines = [f"Its task runs in {total} steps, one model after another; the run is "
+             f"{RUN_NOW.get(run.get('state', ''), run.get('state', ''))}."]  # fmt: skip
+    if run.get("state") == "running" and steps:
+        n = min(run.get("current", 0), total - 1)
+        step = steps[n]
+        now = f"Now: step {n + 1} of {total}, {step_name(step)} "
+        now += f"{'are' if step.get('with') else 'is'} {DOING.get(step.get('kind'), 'working')}"
+        if step.get("with"):
+            if step.get("phase") == "final":
+                now += f", and {step['with'][0].get('name', '')} writes the plan they settled on"
+            else:
+                rounds = step.get("rounds") or ROUNDS
+                talkers = step["with"]
+                now += (f", round {min(step.get('turn', 0) // len(talkers) + 1, rounds)} of "
+                        f"{rounds}, {talkers[step.get('turn', 0) % len(talkers)].get('name', '')}"
+                        "'s turn")  # fmt: skip
+        after = [s for s in steps[n + 1 :] if s.get("state") == "waiting"]
+        if after:
+            now += "; then " + ", then ".join(f"{step_name(s)} {WILL.get(s.get('kind'), 'works')}"
+                                              for s in after)  # fmt: skip
+        lines.append(now + ".")
+    for i, step in enumerate(steps):
+        state = STEP_NOW.get(step.get("state", ""), step.get("state", ""))
+        line = (f"Step {i + 1} of {total} ({step.get('kind', CHANGE)}, {state}): "
+                f"{step_name(step)}, asked to: {_short(step.get('task', ''), 300)}")  # fmt: skip
+        if step.get("error"):
+            line += f"\n  Why it failed: {_short(step['error'], 300)}"
+        for turn in step.get("talk") or []:
+            line += (f"\n  {turn.get('name', '')}: {_short(turn.get('text', ''), chars)}"
+                     f"{' [agreed]' if turn.get('agreed') else ''}")  # fmt: skip
+        said = step.get("answer") or ""
+        if not said and step.get("state") == "running" and items and step.get("item"):
+            said = next((str(it.get("text", "")) for it in reversed(items)
+                         if it.get("section") == step["item"] and it.get("kind") == "assistant"
+                         and str(it.get("text", "")).strip()), "")  # fmt: skip
+            if said and step.get("with"):
+                said = ""  # a discussion's turn so far: its talk has the turns that ended
+        if said:
+            label = "The plan they wrote" if step.get("with") else "What it said"
+            line += f"\n  {label}: {_short(' '.join(said.split()), chars)}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+(?:\.[a-z0-9]+)*", str(text or "").lower())
+
+
+def names_match(said: str, names: list[str]) -> bool:
+    """Is `said` ("astra", "Astra 6.2", "codex") one of these names: all its words are in
+    one of them ("Astra 6.2", "gpt-5.5", "Codex")?"""
+    wanted = _words(said)
+    if not wanted:
+        return False
+    for name in names:
+        have = _words(name)
+        if have and (set(wanted) <= set(have) or "".join(wanted) == "".join(have)):
+            return True
+    return False
+
+
+def model_names(model: dict) -> list[str]:
+    """A step's model by every name it's called: "Astra 6.2", its id, its agent, its plan."""
+    from abdoh.codoh.agents import ACCOUNTS, NAMES
+
+    agent, account = model.get("agent", ""), model.get("account", "")
+    return [model.get("name", ""), model.get("model", ""), agent, account,
+            NAMES.get(agent, ""), ACCOUNTS.get(account, "")]  # fmt: skip
+
+
+def find(run: dict | None, said: str) -> tuple[int, dict] | None:
+    """The step (from 0) and model the user means by `said`: the step running now first, then
+    the steps still to come. None: no step that isn't over has that model."""
+    if not run:
+        return None
+    steps = run.get("steps") or []
+    current = run.get("current", 0)
+    order = [i for i in range(len(steps)) if steps[i].get("state") == "running"]
+    order += [i for i in range(len(steps)) if steps[i].get("state") in ("waiting", "failed",
+                                                                         "stopped", "moved")
+              and i not in order and (i >= current or run.get("state") == "planned")]  # fmt: skip
+    for i in order:
+        step = steps[i]
+        for model in step.get("with") or [step.get("model") or {}]:
+            if model and names_match(said, model_names(model)):
+                return i, model
+    return None
+
+
+ADDED = " The user adds: {text}"
+
+
+def added_to(task: str, text: str) -> str:
+    """A step's task with what the user told its model before it began."""
+    return (str(task or "").rstrip() + ADDED.format(text=text.strip()))[: TASK_CHARS * 2]
+
+
+def step_notice(run: dict, n: int) -> str:
+    """Step `n` (from 0) is over and the next began: for the phone, while the user is away."""
+    steps = run.get("steps") or []
+    step = steps[n]
+    what = {"done": "is done", "skipped": "was skipped"}.get(step.get("state", ""), "is over")
+    text = f"Step {n + 1} of {len(steps)} {what} ({step_name(step)})."
+    now = steps[min(run.get("current", 0), len(steps) - 1)]
+    if run.get("state") == "running" and now is not step:
+        verb = "are" if now.get("with") else "is"
+        text += f" Now {step_name(now)} {verb} {DOING.get(now.get('kind'), 'working')}."
+    return text
