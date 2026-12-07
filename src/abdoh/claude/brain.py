@@ -228,7 +228,10 @@ what each model said, its to-do list, the latest of the conversation, git's chan
 answer.
 """
 # The user's phone (abdoh/phone, ABDOH_EPIC_11.md 2.1): what's different for its requests.
-PHONE = """The user can also talk to you from their phone, wherever they are. A message that \
+PHONE = """When the user can't find their phone ("ring my phone", "where's my phone?", "find my \
+phone"), write only the line ACTION phone: ring (to ring it), ACTION phone: locate (where it was \
+last) or ACTION phone: find (both): Abdoh does it and says the rest.
+The user can also talk to you from their phone, wherever they are. A message that \
 starts with (From the phone) comes from there: they read and hear your answer on the phone, \
 they can't see the computer's screen, and what you do still happens on the computer. When \
 seeing helps more than hearing (steps, a table, code, math, a drawing, a picture of something), \

@@ -86,6 +86,8 @@ CODOH_STATE = "codoh_state"
 # An AI without tools has its account's agent do a task (abdoh/claude/work.py), and answers
 # with what it found.
 WORK = "work"
+# Find my phone (abdoh/phone/find.py): ring it, or where it was last.
+FIND_PHONE = "phone"
 # While a role is on: keep listening without the wake word (on), or only after it (off).
 LISTEN = "listen"
 # Memory (abdoh/memory.py), while it's on: a fact about the user, a lesson (what works on this
