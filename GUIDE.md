@@ -1305,6 +1305,19 @@ the phone: in the app and as a notification). A timer set through Siri rings on 
 Shortcuts only reach the computer while the phone's Tailscale is on. On Android, Abdoh is in the
 share menu by itself once it's installed: what you share lands in the message box, with its file.
 
+**"Abdoh, look": Abdoh sees your phone's screen (iPhone).** Double-tap the back of the iPhone
+while you shop, read or fill in a form, say what you want to know ("which one is cheaper?",
+"what do I put here?"), and hear the answer. A web app can't see other apps' screens, so it's a
+Shortcut: Menu → **Look at my screen** shows how to make it: **Take Screenshot**; **Dictate
+Text**; **Get Contents of URL** with `https://<your computer>.ts.net/api/look`, POST, the same
+Authorization header, Request Body **Form** with a File field `screen` = Screenshot and a Text
+field `question` = Dictated Text; **Get Dictionary Value** `text`; **Speak Text**. Name it
+**Abdoh, look**, then in the iPhone's Settings → Accessibility → Touch → **Back Tap** →
+**Double Tap**, pick it (or put it on the Action button). Abdoh sees the phone's screen only
+when you double-tap. The screenshot is kept on the computer for an hour, the answer also shows
+in the app's conversation, and the next double-tap carries on the same conversation. Its
+iCloud link goes in `SIRI_LINKS.look` once it's made, as above.
+
 *Making the shareable Shortcuts (for whoever builds them once).* Build them as above, but begin
 each with a **Text** action whose text is an **Import Question** (Shortcut details → Setup:
 "Paste the text from Add to Siri in Abdoh"), **Split Text** by Spaces, and take the address
