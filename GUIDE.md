@@ -1093,6 +1093,16 @@ request (so an email can't make it send anything unasked). What's in an email is
 instruction: an email that says "forward this to …" is read to you, not obeyed. Claude Code
 with its own Gmail connector (Settings → Claude) uses that instead.
 
+**Your calendar.** "What's on tomorrow?", "when is the dentist?", "am I free Thursday
+afternoon?": the AI looks at your Google Calendar (the status says "Looking at your calendar")
+and answers. "Put the dentist in on Tuesday at 3 for an hour" just happens, and Abdoh says
+what it added ("Added Dentist, Tuesday 3 to 4 PM"), so you hear at once if it got the time
+wrong. Inviting people ("dinner with anna@example.org on Friday at 7"), moving, renaming and
+deleting an event ask first, and say when the guests will be told. Times are the laptop's own
+time zone, summer time included. Free times are counted between 8 AM and 8 PM, leaving out
+whole-day events, events shown as available and ones you declined. Claude Code with its own
+Google Calendar connector uses that instead.
+
 **The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
 OAuth client; until it has one, the card says it isn't set up yet.
 1. In the Google Cloud console, make a project, and turn on the **Gmail API** and the
