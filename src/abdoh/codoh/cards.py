@@ -1,4 +1,4 @@
-"""What Codoh shows for a tool the model used: one card, the same for both engines.
+"""What Codoh shows for a tool the model used: one card, the same for every agent.
 
 A card is a dict: {kind, title, detail, diff, output, ok, status}. `kind` says what the tool
 did (read, search, list, edit, write, command, web, task, todo, other); `title` is the thing it
@@ -13,24 +13,18 @@ from pathlib import Path
 OUTPUT_CHARS = 20_000  # of a command's output or a tool's result, kept for the card
 DIFF_LINES = 800
 
-# Claude Code's tools, and Codoh's own (codoh/tools.py), by what they do.
+# Claude Code's tools by what they do (other agents' steps are given these names too).
 KINDS = {
     "Read": "read",
-    "read_file": "read",
     "Glob": "search",
     "Grep": "search",
-    "search": "search",
     "LS": "list",
-    "list_files": "list",
     "Edit": "edit",
     "MultiEdit": "edit",
-    "edit_file": "edit",
     "NotebookEdit": "edit",
     "Write": "write",
-    "write_file": "write",
     "Bash": "command",
     "PowerShell": "command",
-    "run_command": "command",
     "WebSearch": "web",
     "WebFetch": "web",
     "Task": "task",
@@ -133,6 +127,8 @@ def card(tool: str, data: dict, folder: Path | None = None) -> dict:
     else:
         title = tool
         detail = json.dumps(data)[:300] if data else ""
+    if data.get("diff") and kind in CHANGES:  # an agent that gives the change as a diff (Codex)
+        diff = str(data["diff"])
     return {
         "tool": tool,
         "kind": kind,
@@ -156,7 +152,7 @@ def finish(item: dict, ok: bool, output: str = "", result=None, folder: Path | N
     if isinstance(result, dict):
         name = item.get("title") or ""
         patch = result.get("structuredPatch")
-        if result.get("diff"):  # Codoh's own tools: the whole change, before and after
+        if result.get("diff"):  # the whole change, as the agent gave it (Codex)
             item["diff"] = str(result["diff"])
         elif patch:
             item["diff"] = from_patch(patch, name) or item.get("diff", "")

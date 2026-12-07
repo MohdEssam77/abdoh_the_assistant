@@ -18,15 +18,14 @@ import time
 from pathlib import Path
 
 from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
-from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, agent_for
+from abdoh.codoh.agents import ACCOUNTS, HEALTH, NAMES, agent_for
 from abdoh.codoh.agents import models as model_list
 from abdoh.codoh.store import FOLDER, CodohStore, new_id
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
 
-IDLE_SECONDS = 900.0  # a chat's Claude Code process is closed after this long unused
-MODELS_SECONDS = 600.0  # the ChatGPT plan's models are asked again after this
+IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
 NEW_CHAT = "New chat"
@@ -48,7 +47,16 @@ happened since, oldest first. The files on disk are as it left them.)
 UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
 WHICH_MODEL = "Which one: {names}?"
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
-NO_CHATGPT = "Your ChatGPT plan isn't connected. Connect it in Settings → AI."
+# Codex for the ChatGPT plan (agents/codex_setup.py), by its state
+CODEX_WHY = {
+    "missing": "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in "
+    "Codoh.",
+    "checking": "Checking Codex…",
+    "downloading": "Downloading Codex… {percent}%",
+    "signed_out": "Sign Codex in to your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in "
+    "Codoh.",
+    "signing_in": "Finish signing in to ChatGPT in your browser…",
+}
 BUSY = "Codoh is still answering. Stop it first, or wait."
 # Tools that ask the user something rather than for permission: never answered by the mode.
 QUESTION = "AskUserQuestion"
@@ -103,7 +111,7 @@ def who(by: dict | None, plan: bool = True) -> str:
     """'Claude Code (opus, your Claude plan)' for an item's `by`; 'Claude Code (opus)' without
     the plan."""
     by = by or {}
-    agent = AGENTS.get(by.get("agent", ""), {}).get("name") or by.get("agent") or "Assistant"
+    agent = NAMES.get(by.get("agent", ""), "") or by.get("agent") or "Assistant"
     account = ACCOUNTS.get(by.get("account", ""), by.get("account", ""))
     parts = [by.get("model") or ""]
     if plan and account:
@@ -229,25 +237,24 @@ class Codoh:
         cfg: Config,
         find_code=None,
         make_claude=None,
-        make_chatgpt=None,
-        chatgpt_ready=None,
-        chatgpt_models=None,
+        make_codex=None,
+        codex=None,
         probe=None,
         git_module=git,
         clock_fn=time.time,
     ):
         from abdoh.claude.code import find_claude_code
+        from abdoh.codoh.agents import codex_setup
         from abdoh.codoh.agents.claude import ClaudeChat
         from abdoh.codoh.agents.claude import probe as probe_claude
-        from abdoh.codoh.chatgpt import ChatGPTChat
+        from abdoh.codoh.agents.codex import CodexChat
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
         self._find_code = find_code or find_claude_code
         self._make_claude = make_claude or ClaudeChat
-        self._make_chatgpt = make_chatgpt or ChatGPTChat
-        self._chatgpt_ready = chatgpt_ready or self._plan_allowed
-        self._chatgpt_models = chatgpt_models or self._ask_chatgpt_models
+        self._make_codex = make_codex or CodexChat
+        self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
@@ -256,9 +263,6 @@ class Codoh:
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
-        self._chatgpt_list: list[dict] = []
-        self._chatgpt_at = 0.0
-        self._chatgpt_error = ""
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
@@ -273,30 +277,28 @@ class Codoh:
 
     # ----- what's there -----
 
-    def _plan_allowed(self) -> bool:
-        from abdoh.claude.chatgpt import Account
-
-        return Account.of(self.cfg).plan_usage
-
-    def _ask_chatgpt_models(self) -> dict:
-        from abdoh.claude import chatgpt
-
-        return chatgpt.models(self.cfg)
-
     def claude_exe(self):
         return self._find_code(self.cfg.claude.code_path)
 
     def accounts(self) -> dict:
-        """Whose plans Codoh can use now: {account: {ready, why, plan?}}."""
+        """Whose plans Codoh can use now: {account: {ready, why, plan, setup?}}. `setup`: the
+        state of Codex for the ChatGPT plan, so the page can offer to set it up."""
         exe = self.claude_exe()
-        chatgpt = self._chatgpt_ready()
+        codex = self.codex.status()
+        state = codex["state"]
+        why = CODEX_WHY.get(state, codex.get("error") or "")
         return {
             "claude": {
                 "ready": bool(exe),
                 "plan": self.claude_plan,
                 "why": "" if exe else NO_CLAUDE,
             },
-            "chatgpt": {"ready": chatgpt, "why": "" if chatgpt else NO_CHATGPT},
+            "chatgpt": {
+                "ready": state == "ready",
+                "plan": str(codex.get("plan") or "").capitalize(),
+                "why": why.format(percent=round(100 * codex.get("progress", 0))),
+                "setup": state,
+            },
         }
 
     def default_account(self) -> str:
@@ -344,34 +346,23 @@ class Codoh:
         return problem if problem and problem["kind"] == "limit" else None
 
     def models(self, refresh: bool = False) -> dict:
-        """Both plans' models: Claude's from Claude Code (asked once in the background), the
-        ChatGPT plan's from OpenAI (kept for a while)."""
+        """Every account's models: Claude's from Claude Code (asked once in the background),
+        the ChatGPT plan's from Codex (asked now and then in the background)."""
         from abdoh.codoh.agents.claude import MODELS
 
         self._probe_claude()
-        chatgpt: list[dict] = []
-        error = ""
-        if self._chatgpt_ready():
-            if refresh or self._now() - self._chatgpt_at > MODELS_SECONDS or not self._chatgpt_list:
-                found = self._chatgpt_models()
-                if found.get("ok"):
-                    self._chatgpt_list = [
-                        {"id": m["id"], "name": m.get("name") or m["id"], "line": ""}
-                        for m in found.get("models") or []
-                    ]
-                    self._chatgpt_error = ""
-                else:
-                    self._chatgpt_error = found.get("error") or "Couldn't get the models."
-                self._chatgpt_at = self._now()
-            chatgpt, error = self._chatgpt_list, self._chatgpt_error
+        if refresh:
+            self.codex.refresh()
         ready = self.accounts()
+        chatgpt = ready["chatgpt"]
         groups = [
             {"account": "claude", "agent": "claude", "name": "Claude",
              "plan": self.claude_plan, "ready": ready["claude"]["ready"],
              "why": ready["claude"]["why"], "error": "", "models": self.claude_models or MODELS},
-            {"account": "chatgpt", "agent": "chatgpt", "name": "ChatGPT", "plan": "",
-             "ready": ready["chatgpt"]["ready"], "why": ready["chatgpt"]["why"],
-             "error": error, "models": chatgpt},
+            {"account": "chatgpt", "agent": "codex", "name": "ChatGPT", "plan": chatgpt["plan"],
+             "ready": chatgpt["ready"], "why": chatgpt["why"], "error": "",
+             "models": self.codex.models() if chatgpt["ready"] else [],
+             "setup": chatgpt["setup"]},
         ]  # fmt: skip
         order = self._account_order()
         groups.sort(key=lambda g: order.index(g["account"]) if g["account"] in order else 99)
@@ -568,16 +559,18 @@ class Codoh:
                 session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
         else:
-            if not self._chatgpt_ready():
-                raise RuntimeError(NO_CHATGPT)
-            chat.proc = self._make_chatgpt(
-                self.cfg,
+            ready = self.accounts()["chatgpt"]
+            exe = self.codex.exe()
+            if not ready["ready"] or exe is None:
+                raise RuntimeError(ready["why"] or CODEX_WHY["missing"])
+            chat.proc = self._make_codex(
+                exe,
                 folder,
                 on_event,
                 model=data.get("model", ""),
                 mode=data.get("mode", DEFAULT_MODE),
                 effort=data.get("effort", ""),
-                items=data["sessions"].get(chat.key, {}).get("items") or [],
+                session_id=data["sessions"].get(chat.key, {}).get("session", ""),
             )
         return chat.proc
 
@@ -645,8 +638,26 @@ class Codoh:
             return None, "", refused
         return found[0], rest, None
 
+    def _joins(self, chat: Chat) -> None:
+        """An agent without its own session in a chat that has a past (an older chat whose
+        agent Codoh no longer has, a session that was lost): it gets the summary too."""
+        data = chat.data
+        if "handoff" in data or data["sessions"].get(chat.key, {}).get("session"):
+            return
+        agent = chat.proc
+        if agent is not None and getattr(agent, "agent", "") == data["agent"] and agent.alive():
+            return  # it's been in this chat all along (its session id isn't known yet)
+        users = [n for n, i in enumerate(chat.items) if i.get("kind") == "user"]
+        before = chat.items[: users[-1]] if users else []
+        if not any(i.get("kind") == "assistant" for i in before):
+            return  # nothing was answered yet (the first message, one that failed)
+        made = next((i.get("by") for i in reversed(before)
+                     if i.get("kind") == "assistant" and i.get("by")), None)  # fmt: skip
+        data["handoff"] = summary(before, who(made) if made else "an earlier one")
+
     def _run(self, chat: Chat, text: str) -> dict:
         """Hand the message to the agent (with the summary first after a move)."""
+        self._joins(chat)
         handoff = chat.data.pop("handoff", "")
         try:
             agent = self._agent(chat)
@@ -852,7 +863,7 @@ class Codoh:
         data["agent"], data["account"], data["model"] = agent_for(account), account, model
         session = data["sessions"].get(chat.key) or {}
         upto = int(session.get("upto", 0) or 0)
-        if session.get("session") or session.get("items"):  # it was here: what came since
+        if session.get("session"):  # it was here: what came since
             if any(i.get("kind") == "user" for i in chat.items[upto:]):
                 data["handoff"] = summary(chat.items[upto:], before_who, rejoin=True)
         elif any(i.get("kind") == "user" for i in chat.items):
@@ -890,7 +901,7 @@ class Codoh:
         allowed = None  # an approval the chat's mode answers: (request id, input)
         said = ""  # what Abdoh says about a chat the voice started
         with chat.lock:
-            if kind == "ready":
+            if kind == "ready":  # Claude Code's models and plan (only it says this)
                 if event.get("models"):
                     self.claude_models = event["models"]
                 self.claude_plan = event.get("plan") or self.claude_plan
@@ -899,8 +910,8 @@ class Codoh:
                 chat.data["sessions"].setdefault(chat.key, {})["session"] = event.get("id", "")
                 self._save(chat)
                 return
-            if kind == "items":
-                chat.data["sessions"].setdefault(chat.key, {})["items"] = event.get("items") or []
+            if kind == "note":  # the agent tells the chat something (a new session, ...)
+                chat.add("note", text=str(event.get("text") or ""))
                 return
             if kind == "status":
                 chat.status = event.get("text") or chat.status
@@ -1104,7 +1115,7 @@ class Codoh:
             if agent is None or chat.running:
                 continue
             if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
-                log.info("Codoh: closing a chat's Claude Code after a quiet while")
+                log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
                 agent.close()
 
     def close_all(self) -> None:

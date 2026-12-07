@@ -277,6 +277,54 @@
     return row("Picture model", help, select);
   }
 
+  /* Codex, OpenAI's coding agent, which runs Codoh's chats on your ChatGPT plan: downloaded
+     once, and signed in to ChatGPT on its own (Abdoh's sign-in can't be handed to it). It
+     redraws itself, and asks again every second while something is going on. */
+  const CODEX_BUSY = ["checking", "downloading", "signing_in"];
+  function codexPart() {
+    const help = el("span", {});
+    const control = el("div", { class: "btn-row" });
+    const box = row("Coding in Codoh", help, control);
+    const button = (text, method, kind = "") => el("button", { class: kind ? `btn small ${kind}` : "btn small", type: "button", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      const status = await call(method);
+      if (status && status.state === "failed" && status.error) toast(status.error, true);
+      draw(status);
+    } }, text);
+    const draw = (s) => {
+      if (!s || !box.isConnected && box.dataset.drawn) return;
+      box.dataset.drawn = "1";
+      const about = "Codoh runs Codex, OpenAI's coding agent, for chats on your ChatGPT plan.";
+      const who = [s.email, s.plan ? `${s.plan[0].toUpperCase()}${s.plan.slice(1)} plan` : ""].filter(Boolean).join(" · ");
+      if (s.state === "ready") {
+        help.replaceChildren(`${about} Signed in${who ? ` as ${who}` : ""}${s.version ? `. Codex ${s.version}` : ""}.`);
+        control.replaceChildren(chip("Ready", "good"), button("Sign out", "codex_sign_out"));
+      } else if (s.state === "downloading") {
+        help.replaceChildren(`Downloading Codex from OpenAI's releases on GitHub… ${Math.round(100 * (s.progress || 0))}%`);
+        control.replaceChildren(chip("Downloading"));
+      } else if (s.state === "signing_in") {
+        help.replaceChildren("Finish signing in to ChatGPT in your browser… ", s.url ? link("The browser didn't open?", s.url) : "");
+        control.replaceChildren(chip("Signing in…"), button("Cancel", "codex_cancel"));
+      } else if (s.state === "checking") {
+        help.replaceChildren(`${about} Checking it…`);
+        control.replaceChildren(chip("Checking"));
+      } else if (s.state === "signed_out") {
+        help.replaceChildren(`${about} Sign it in with your ChatGPT account (on OpenAI's page in your browser).`);
+        control.replaceChildren(button("Sign in", "codex_sign_in", "primary"));
+      } else if (s.state === "failed") {
+        help.replaceChildren(s.error || "Setting Codex up didn't work.");
+        control.replaceChildren(chip("Didn't work", "bad"), button("Try again", "codex_setup"));
+      } else {
+        help.replaceChildren(`${about} It's a one-time download of about 200 MB, checked before it's used, then you sign it in with your ChatGPT account.`);
+        control.replaceChildren(button("Set up Codex", "codex_setup", "primary"));
+      }
+      clearTimeout(box._timer);
+      if (CODEX_BUSY.includes(s.state)) box._timer = setTimeout(async () => { if (box.isConnected) draw(await call("codex_status")); }, 1000);
+    };
+    call("codex_status").then(draw);
+    return box;
+  }
+
   /* Your ChatGPT plan: OpenAI's "Sign in with ChatGPT" for apps on your own computer. */
   function chatgptAccount(state, body) {
     const g = state.chatgpt || {};
@@ -291,7 +339,8 @@
       return account(state, { id: "chatgpt", name: "ChatGPT plan",
         line: "ChatGPT Plus or Pro: sign in on OpenAI's page in your browser, and eligible requests use your plan.",
         status: chip("Not connected"),
-        buttons: [el("button", { class: "btn small", onclick: (e) => connectChatGPT(e.currentTarget, body) }, "Continue with ChatGPT")] });
+        buttons: [el("button", { class: "btn small", onclick: (e) => connectChatGPT(e.currentTarget, body) }, "Continue with ChatGPT")],
+        options: [codexPart()] });
     }
     const who = g.email || "your ChatGPT account";
     const disconnect = el("button", { class: "btn small danger", onclick: async (e) => {
@@ -306,12 +355,12 @@
     if (!g.plan_usage) {
       return account(state, { id: "chatgpt", name: "ChatGPT plan",
         line: `Connected as ${who}, but Abdoh may not use your plan yet: press Reconnect and allow it.`,
-        status: chip("Needs your OK", "warn"), buttons: [reconnect, disconnect] });
+        status: chip("Needs your OK", "warn"), buttons: [reconnect, disconnect], options: [codexPart()] });
     }
     return account(state, { id: "chatgpt", name: "ChatGPT plan",
       line: el("span", {}, `Connected as ${who}. Eligible requests use your plan. `, link("Manage usage", CHATGPT_USAGE_URL)),
       status: chip("Connected", "good"), buttons: [testButton("chatgpt", body), reconnect, disconnect],
-      options: [chatgptModelPart()] });
+      options: [chatgptModelPart(), codexPart()] });
   }
   /* Automatic: when one account can't answer, the next one does (claude.fallback). */
   function fallbackPart(body) {

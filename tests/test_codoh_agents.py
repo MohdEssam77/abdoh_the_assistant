@@ -15,7 +15,7 @@ GROUPS = [
     {"account": "claude", "agent": "claude", "models": [
         {"id": "opus", "name": "Opus 5.5"}, {"id": "sonnet", "name": "Sonnet 5.5"},
         {"id": "claude-haiku-5-5", "name": "Haiku 5.5"}]},
-    {"account": "chatgpt", "agent": "chatgpt", "models": [
+    {"account": "chatgpt", "agent": "codex", "models": [
         {"id": "gpt-6.2", "name": "GPT-6.2"}, {"id": "gpt-6.2-mini", "name": "GPT-6.2 mini"}]},
 ]  # fmt: skip
 
@@ -50,7 +50,7 @@ def test_a_mention_and_the_rest_of_the_message():
 
 
 def test_an_agent_for_each_account():
-    assert agent_for("claude") == "claude" and agent_for("chatgpt") == "chatgpt"
+    assert agent_for("claude") == "claude" and agent_for("chatgpt") == "codex"
 
 
 def _wait_for_models(world):
@@ -68,7 +68,7 @@ def test_at_a_model_sends_the_message_to_it(world):
     chat_id = world.chat()
     assert codoh.send(chat_id, "@gpt-6.2 add the tests")["ok"]
     [engine] = world.engines
-    assert engine.agent == "chatgpt" and engine.settings["model"] == "gpt-6.2"
+    assert engine.agent == "codex" and engine.settings["model"] == "gpt-6.2"
     assert engine.sent == ["add the tests"]  # the mention isn't part of what it's told
     said = items(codoh, chat_id, "user")[-1]
     assert said["text"] == "@gpt-6.2 add the tests"  # the chat shows what was typed
@@ -91,11 +91,10 @@ def test_an_unknown_or_unclear_model_asks(world):
     chat_id = world.chat()
     result = codoh.send(chat_id, "@astra fix it")
     assert not result["ok"] and result["error"] == UNKNOWN_MODEL.format(name="astra")
-    world.codoh._chatgpt_list = [
+    world.codex_models = [
         {"id": "gpt-6.2", "name": "GPT-6.2", "line": ""},
         {"id": "gpt-6.2-mini", "name": "GPT-6.2 mini", "line": ""},
     ]
-    world.codoh._chatgpt_at = world.clock.now
     result = codoh.send(chat_id, "@gpt fix it")
     assert not result["ok"] and result["error"].startswith("Which one: GPT-6.2 (ChatGPT) or")
     assert [c["model"] for c in result["choices"]] == ["gpt-6.2", "gpt-6.2-mini"]
@@ -110,6 +109,7 @@ def test_a_model_of_an_account_that_isnt_there_isnt_offered(tmp_path):
 
 
 def test_a_chat_from_before_agents(tmp_path):
+    """A chat of Codoh's own ChatGPT agent (gone in story 170) goes on with Codex."""
     root = tmp_path / "codoh"
     (root / "chats").mkdir(parents=True)
     old = {
@@ -125,14 +125,47 @@ def test_a_chat_from_before_agents(tmp_path):
     )
     store = CodohStore(root)
     [listed] = store.chats()
-    assert listed["agent"] == listed["account"] == "chatgpt" and "engine" not in listed
+    assert (listed["agent"], listed["account"]) == ("codex", "chatgpt")
+    assert "engine" not in listed
     chat = store.load("c1")
-    assert chat["agent"] == chat["account"] == "chatgpt" and "engine" not in chat
-    assert chat["sessions"] == {"claude:claude": {"session": "s-9"},
-                                "chatgpt:chatgpt": {"items": [{"role": "user"}]}}  # fmt: skip
+    assert (chat["agent"], chat["account"]) == ("codex", "chatgpt") and "engine" not in chat
+    assert chat["sessions"] == {"claude:claude": {"session": "s-9"}}
     assert chat["items"][1]["by"] == {"agent": "claude", "account": "claude", "model": "opus"}
     assert "claude_session" not in chat and "openai_items" not in chat
     assert store.load("c1") == chat  # read again: the same
+
+
+def test_an_old_chatgpt_chat_goes_on_with_codex_told_what_happened(world):
+    root = world.codoh.store.root
+    (root / "chats").mkdir(parents=True, exist_ok=True)
+    old = {
+        "id": "c1", "title": "Old", "folder": str(world.folder), "engine": "chatgpt",
+        "model": "gpt-6.2", "openai_items": [{"role": "user"}],
+        "items": [{"id": "a", "kind": "user", "text": "What does calc.py do?"},
+                  {"id": "b", "kind": "assistant", "text": "It adds.", "engine": "chatgpt",
+                   "model": "gpt-6.2"}],
+    }  # fmt: skip
+    (root / "chats" / "c1.json").write_text(json.dumps(old), encoding="utf-8")
+    assert world.codoh.send("c1", "Now add tests")["ok"]
+    [codex] = world.engines
+    assert codex.agent == "codex" and codex.settings["session_id"] == ""
+    told = codex.sent[0]
+    assert told.startswith("(This chat started with another coding assistant, ChatGPT (gpt-6.2")
+    assert "User: What does calc.py do?" in told and "ChatGPT (gpt-6.2): It adds." in told
+    assert told.endswith("Now add tests") and told.count("Now add tests") == 1
+    codex.on_event({"type": "session", "id": "th-1"})
+    codex.on_event({"type": "done", "ok": True})
+    world.codoh.send("c1", "and the docs")
+    assert codex.sent[1] == "and the docs"  # once is enough
+
+
+def test_a_first_message_that_failed_isnt_a_past(tmp_path):
+    world = World(tmp_path, chatgpt=False)
+    chat_id = world.chat(account="chatgpt")
+    assert not world.codoh.send(chat_id, "hi")["ok"]  # Codex isn't signed in
+    world.chatgpt = True
+    assert world.codoh.send(chat_id, "hello again")["ok"]
+    assert world.engines[0].sent == ["hello again"]
 
 
 def test_the_same_model_on_two_accounts_isnt_a_question():
@@ -156,6 +189,6 @@ def test_a_mention_while_it_works_waits_its_turn(world):
     assert codoh.chat(chat_id)["queued"] == ["@gpt-6.2 and the docs"]
     claude.on_event({"type": "done", "ok": True})
     chatgpt = world.engines[1]
-    assert chatgpt.agent == "chatgpt" and chatgpt.sent[0].endswith("and the docs")
+    assert chatgpt.agent == "codex" and chatgpt.sent[0].endswith("and the docs")
     assert "@gpt-6.2" not in chatgpt.sent[0]
     assert items(codoh, chat_id, "user")[-1]["text"] == "@gpt-6.2 and the docs"
