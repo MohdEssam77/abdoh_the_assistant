@@ -1,9 +1,9 @@
 """Codoh's coding agents: the programs a chat runs (ABDOH_EPIC_13.md, story 169).
 
-A chat says three things: `agent`, the program that works (claude: Claude Code; chatgpt:
-Codoh's own tools on the ChatGPT plan, until Codex replaces it), `account`, whose plan or key
-pays (claude, chatgpt, and later gemini, openrouter), and `model`. Every agent has the same
-methods, and tells the manager what happens with the same events (agents/claude.py lists them).
+A chat says three things: `agent`, the program that works (claude: Claude Code; codex: Codex),
+`account`, whose plan or key pays (claude, chatgpt, and later gemini, openrouter), and `model`.
+Every agent has the same methods, and tells the manager what happens with the same events
+(agents/claude.py lists them).
 """
 
 from collections.abc import Callable
@@ -11,8 +11,10 @@ from collections.abc import Callable
 # The programs, and the account each uses unless the chat says another.
 AGENTS = {
     "claude": {"name": "Claude Code", "account": "claude"},
-    "chatgpt": {"name": "ChatGPT", "account": "chatgpt"},
+    "codex": {"name": "Codex", "account": "chatgpt"},
 }
+# Every agent's name, also of ones Codoh had before (an older chat's answers say who wrote them).
+NAMES = {**{agent: info["name"] for agent, info in AGENTS.items()}, "chatgpt": "ChatGPT"}
 # Whose plan or key pays, as people say it.
 ACCOUNTS = {"claude": "Claude", "chatgpt": "ChatGPT"}
 # ... and its name in abdoh.claude.health (the rests Abdoh's Automatic keeps too)
@@ -22,7 +24,7 @@ HEALTH = {"claude": "code", "chatgpt": "chatgpt"}
 class Agent:
     """What the manager asks of an agent (agents/claude.py is the model of one).
 
-    `on_event(dict)` gets: ready, session, status, text, tool, tool_result, approval, done.
+    `on_event(dict)` gets: ready, session, note, status, text, tool, tool_result, approval, done.
     """
 
     agent = ""  # its AGENTS name

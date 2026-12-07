@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from abdoh.codoh import git
-from abdoh.codoh.manager import NEW_CHAT, NO_CHATGPT, Codoh, summary
+from abdoh.codoh.manager import CODEX_WHY, NEW_CHAT, Codoh, summary
 from abdoh.config import Config
 
 
@@ -57,6 +57,26 @@ class Clock:
         return self.now
 
 
+class FakeCodex:
+    """Codex for the ChatGPT plan (agents/codex_setup.py): set up and signed in, or not."""
+
+    def __init__(self, world):
+        self.world = world
+
+    def exe(self):
+        return self.world.tmp_path / "codex.exe" if self.world.chatgpt else None
+
+    def status(self):
+        state = "ready" if self.world.chatgpt else "signed_out"
+        return {"state": state, "plan": "plus", "progress": 0.0, "error": ""}
+
+    def models(self):
+        return self.world.codex_models
+
+    def refresh(self):
+        pass
+
+
 class World:
     """Codoh with fake engines, a fake Claude Code and a ChatGPT plan that may be there."""
 
@@ -67,6 +87,7 @@ class World:
         self.folder.mkdir(exist_ok=True)
         self.engines = []
         self.chatgpt = chatgpt
+        self.codex_models = [{"id": "gpt-6.2", "name": "GPT-6.2", "line": ""}]
         self.claude = claude
         self.clock = Clock()
         self.codoh = self.make()
@@ -77,8 +98,8 @@ class World:
             self.engines.append(engine)
             return engine
 
-        def chatgpt(cfg, folder, on_event, **settings):
-            engine = FakeEngine("chatgpt", folder, on_event, **settings)
+        def codex(exe, folder, on_event, **settings):
+            engine = FakeEngine("codex", folder, on_event, exe=exe, **settings)
             self.engines.append(engine)
             return engine
 
@@ -86,9 +107,8 @@ class World:
             self.cfg,
             find_code=lambda _: self.tmp_path / "claude.exe" if self.claude else None,
             make_claude=claude,
-            make_chatgpt=chatgpt,
-            chatgpt_ready=lambda: self.chatgpt,
-            chatgpt_models=lambda: {"ok": True, "models": [{"id": "gpt-6.2", "name": "GPT-6.2"}]},
+            make_codex=codex,
+            codex=FakeCodex(self),
             probe=lambda exe, folder: {
                 "models": [{"id": "opus", "name": "Opus 5.5"}],
                 "plan": "Pro",
@@ -242,11 +262,12 @@ def test_moving_a_chat_to_the_other_plan(world):
     assert "ChatGPT" in note["text"]
     codoh.send(chat_id, "Now add tests")
     chatgpt = world.engines[1]
-    assert chatgpt.agent == "chatgpt" and chatgpt.settings["model"] == "gpt-6.2"
+    assert chatgpt.agent == "codex" and chatgpt.settings["model"] == "gpt-6.2"
+    assert chatgpt.settings["session_id"] == ""
     sent = chatgpt.sent[0]
     assert "User: What does calc.py do?" in sent and "Claude Code: It adds numbers." in sent
     assert sent.endswith("Now add tests")
-    chatgpt.on_event({"type": "items", "items": [{"role": "user", "content": "Now add tests"}]})
+    chatgpt.on_event({"type": "session", "id": "thread-1"})
     chatgpt.on_event({"type": "text", "delta": "Tests added."})
     chatgpt.on_event({"type": "done", "ok": True})
     # and back: Claude Code goes on in its own session, told only what happened since
@@ -255,24 +276,25 @@ def test_moving_a_chat_to_the_other_plan(world):
     back = world.engines[2]
     assert back.agent == "claude" and back.settings["session_id"] == "s-1"
     told = back.sent[0]
-    assert told.startswith("(You worked on this chat before; meanwhile ChatGPT (gpt-6.2")
-    assert "User: Now add tests" in told and "ChatGPT (gpt-6.2): Tests added." in told
+    assert told.startswith("(You worked on this chat before; meanwhile Codex (gpt-6.2")
+    assert "User: Now add tests" in told and "Codex (gpt-6.2): Tests added." in told
     assert "What does calc.py do?" not in told and told.endswith("and the docs")
     saved = world.codoh.store.load(chat_id)["sessions"]
-    assert saved["chatgpt:chatgpt"]["items"] == [{"role": "user", "content": "Now add tests"}]
-    # and to ChatGPT again: its own items, and only what came since
+    assert saved["codex:chatgpt"]["session"] == "thread-1"
+    # and to Codex again: its own thread, and only what came since
     back.on_event({"type": "done", "ok": True})
     codoh.configure(chat_id, {"model": "chatgpt:gpt-6.2"})
     codoh.send(chat_id, "one more")
     again = world.engines[3]
-    assert again.settings["items"] == [{"role": "user", "content": "Now add tests"}]
+    assert again.agent == "codex" and again.settings["session_id"] == "thread-1"
     assert "Now add tests" not in again.sent[0] and "User: and the docs" in again.sent[0]
 
 
 def test_moving_needs_the_other_plan(tmp_path):
     world = World(tmp_path, chatgpt=False)
     chat_id = world.chat()
-    assert world.codoh.configure(chat_id, {"model": "chatgpt:gpt-6.2"})["error"] == NO_CHATGPT
+    error = world.codoh.configure(chat_id, {"model": "chatgpt:gpt-6.2"})["error"]
+    assert error == CODEX_WHY["signed_out"]
 
 
 def test_chatgpt_takes_over_when_claudes_limit_runs_out(world):
@@ -285,7 +307,7 @@ def test_chatgpt_takes_over_when_claudes_limit_runs_out(world):
         {"type": "done", "ok": False, "error": "limit", "limit": True, "resets_at": resets}
     )
     chatgpt = world.engines[1]
-    assert chatgpt.agent == "chatgpt"
+    assert chatgpt.agent == "codex"
     assert chatgpt.sent[0].endswith("Refactor the parser")  # the same request, sent again
     note = items(codoh, chat_id, "note")[-1]["text"]
     assert note.startswith("Claude's limit is used up until") and "ChatGPT plan" in note
@@ -293,7 +315,7 @@ def test_chatgpt_takes_over_when_claudes_limit_runs_out(world):
     state = codoh.state()
     assert state["default_account"] == "chatgpt" and state["limited_until"] == resets
     other = world.chat()  # a new chat starts on ChatGPT meanwhile
-    assert codoh.chat(other)["chat"]["agent"] == "chatgpt"
+    assert codoh.chat(other)["chat"]["agent"] == "codex"
     world.clock.now = resets + 1
     assert codoh.state()["default_account"] == "claude"
 
@@ -305,7 +327,7 @@ def test_a_claude_chat_moves_when_sent_during_the_limit(world):
     codoh.send(first, "a")
     world.engines[0].on_event({"type": "done", "limit": True, "resets_at": world.clock.now + 60})
     codoh.send(second, "b")
-    assert world.engines[-1].agent == "chatgpt" and world.engines[-1].sent == ["b"]
+    assert world.engines[-1].agent == "codex" and world.engines[-1].sent == ["b"]
 
 
 def test_a_chatgpt_chat_moves_to_claude_when_its_limit_runs_out(world):
@@ -314,7 +336,7 @@ def test_a_chatgpt_chat_moves_to_claude_when_its_limit_runs_out(world):
     world.cfg.claude.order = ["chatgpt", "code"]  # the user's order: ChatGPT first
     codoh = world.codoh
     chat_id = world.chat()
-    assert codoh.chat(chat_id)["chat"]["agent"] == "chatgpt"
+    assert codoh.chat(chat_id)["chat"]["agent"] == "codex"
     codoh.send(chat_id, "Fix the tests")
     world.engines[0].on_event({"type": "done", "ok": False, "error": "x", "limit": True})
     claude = world.engines[1]
@@ -388,6 +410,8 @@ def test_models_of_both_plans(world):
     assert claude["models"] == [{"id": "opus", "name": "Opus 5.5"}] and claude["plan"] == "Pro"
     assert claude["agent"] == "claude" and claude["ready"]
     assert chatgpt["models"] == [{"id": "gpt-6.2", "name": "GPT-6.2", "line": ""}]
+    assert chatgpt["agent"] == "codex" and chatgpt["plan"] == "Plus"
+    assert chatgpt["setup"] == "ready"
     world.cfg.claude.order = ["chatgpt", "code"]
     assert [g["account"] for g in world.codoh.models()["accounts"]] == ["chatgpt", "claude"]
 

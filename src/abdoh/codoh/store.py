@@ -26,27 +26,29 @@ SUMMARY = ("id", "title", "folder", "agent", "account", "model", "mode", "effort
 def migrate(chat: dict) -> dict:
     """A chat from before agents ({"engine": "claude" or "chatgpt", "claude_session",
     "openai_items"}) as one now: agent, account, a session per agent, and who made each
-    answer. A chat that's up to date comes back as it is."""
-    if "agent" in chat:
-        return chat
-    from abdoh.codoh.agents import AGENTS
+    answer. A chat whose agent Codoh no longer has (Codoh's own ChatGPT agent, story 170) goes
+    on with its account's agent, which gets a summary of it. Up to date: as it is."""
+    from abdoh.codoh.agents import AGENTS, agent_for
 
-    engine = chat.pop("engine", "") or "claude"
-    agent = engine if engine in AGENTS else "claude"
-    chat["agent"], chat["account"] = agent, AGENTS[agent]["account"]
-    sessions = {}
-    if chat.get("claude_session"):
-        sessions["claude:claude"] = {"session": chat["claude_session"]}
-    if chat.get("openai_items"):
-        sessions["chatgpt:chatgpt"] = {"items": chat["openai_items"]}
-    chat.pop("claude_session", None)
-    chat.pop("openai_items", None)
-    chat["sessions"] = sessions
-    for item in chat.get("items") or []:
-        if item.get("kind") == "assistant" and "engine" in item:
-            made = item.pop("engine") or agent
-            account = AGENTS.get(made, {}).get("account", made)
-            item["by"] = {"agent": made, "account": account, "model": item.pop("model", "")}
+    if "agent" not in chat:
+        engine = chat.pop("engine", "") or "claude"
+        chat["agent"], chat["account"] = engine, "chatgpt" if engine == "chatgpt" else "claude"
+        sessions = {}
+        if chat.get("claude_session"):
+            sessions["claude:claude"] = {"session": chat["claude_session"]}
+        chat.pop("claude_session", None)
+        chat.pop("openai_items", None)  # Codoh's own agent's: no other agent can use them
+        chat["sessions"] = sessions
+        for item in chat.get("items") or []:
+            if item.get("kind") == "assistant" and "engine" in item:
+                made = item.pop("engine") or chat["agent"]
+                account = "chatgpt" if made == "chatgpt" else "claude"
+                item["by"] = {"agent": made, "account": account, "model": item.pop("model", "")}
+    if chat.get("agent") not in AGENTS:
+        chat["agent"] = agent_for(chat.get("account", ""))
+    sessions = chat.setdefault("sessions", {})
+    for key in [k for k in sessions if k.split(":")[0] not in AGENTS]:
+        del sessions[key]
     return chat
 
 
@@ -98,11 +100,16 @@ class CodohStore:
 
     def chats(self) -> list[dict]:
         """Every chat's summary, the latest first."""
+        from abdoh.codoh.agents import AGENTS, agent_for
+
         index = _read(self.root / "index.json", {})
         found = [c for c in index.values() if isinstance(c, dict) and c.get("id")]
-        for c in found:  # from before agents: its engine is its agent and its account
+        for c in found:  # from before agents (or with an agent Codoh no longer has)
             if "agent" not in c:
-                c["agent"] = c["account"] = c.pop("engine", "") or "claude"
+                c["account"] = "chatgpt" if c.pop("engine", "") == "chatgpt" else "claude"
+                c["agent"] = ""
+            if c["agent"] not in AGENTS:
+                c["agent"] = agent_for(c.get("account", ""))
         return sorted(found, key=lambda c: c.get("updated", 0), reverse=True)
 
     def load(self, chat_id: str) -> dict | None:
