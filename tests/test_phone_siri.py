@@ -276,11 +276,12 @@ def test_the_page_has_the_links_and_android_shares_to_it():
     target = manifest["share_target"]
     assert target["action"] == "share" and target["method"] == "POST"
     assert target["params"]["files"][0]["name"] == "file"
-    links = re.search(r"const SIRI_LINKS = \{ ask: \"(.*?)\", share: \"(.*?)\" \};",
-                      (web / "phone.js").read_text("utf-8"))  # fmt: skip
+    pattern = r"const SIRI_LINKS = \{ ask: \"(.*?)\", share: \"(.*?)\", look: \"(.*?)\" \};"
+    links = re.search(pattern, (web / "phone.js").read_text("utf-8"))
     # only links checked to hold no address or key (the owner's first Ask Abdoh had both)
     assert links.group(1) == "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c"
     assert links.group(2) == "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436"
+    assert links.group(3) == "" or links.group(3).startswith("https://www.icloud.com/shortcuts/")
     worker = (web / "sw.js").read_text(encoding="utf-8")
     assert 'url.pathname === "/share"' in worker and "k !== SHARED" in worker
 

@@ -205,6 +205,7 @@ async function openApp() {
   openFrom({ open: params.get("open"), chat: params.get("chat") }); // opened by a notification's tap
   takeShared(); // Android's share sheet
   if (DEMO && params.has("menu")) { $("#menu").hidden = false; showPush(); showPlace(); }
+  if (DEMO && params.has("siri")) setTimeout(() => { if (SIRI_TITLES[params.get("siri")]) openSiri(params.get("siri")); }); // screenshots
   if (DEMO && params.has("ring")) ringPhone({ text: "Abdoh is looking for your phone.", seconds: 120 });
 }
 
@@ -739,7 +740,8 @@ async function keepPhoto() {
 
 // The owner's iCloud links to the ready-made Shortcuts ("Share → Copy iCloud Link"): empty
 // until they're made; then Add to Siri is one tap. The steps stay in GUIDE.md either way.
-const SIRI_LINKS = { ask: "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436" };
+const SIRI_LINKS = { ask: "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436", look: "" };
+const SIRI_TITLES = { ask: "Add to Siri", share: "Add to the share sheet", look: "Look at my screen" };
 const SHORTCUT_KEY = "abdoh.shortcut";
 
 async function shortcutKey(fresh = false) {
@@ -777,13 +779,14 @@ const b = (text) => el("b", {}, text);
 async function openSiri(kind) {
   $("#menu").hidden = true;
   $("#siri-view").hidden = false;
-  $("#siri-title").textContent = kind === "share" ? "Add to the share sheet" : "Add to Siri";
+  $("#siri-title").textContent = SIRI_TITLES[kind];
   dockCall();
   const body = $("#siri-body");
   if (!iPhone() && !DEMO) {
-    return body.replaceChildren(el("p", { class: "board-empty" }, kind === "share"
-      ? "On Android, Abdoh is in the share menu by itself once it's installed (Menu → Install app in Chrome): share a photo, a file or a link to Abdoh, then say what to do with it."
-      : "Siri is on iPhones. Here, tap the microphone or start a call in Abdoh."));
+    return body.replaceChildren(el("p", { class: "board-empty" }, {
+      share: "On Android, Abdoh is in the share menu by itself once it's installed (Menu → Install app in Chrome): share a photo, a file or a link to Abdoh, then say what to do with it.",
+      look: "This is for iPhones, with a Shortcut on the back of the phone. On Android, take a screenshot, share it to Abdoh and say what you want to know.",
+      ask: "Siri is on iPhones. Here, tap the microphone or start a call in Abdoh." }[kind]));
   }
   body.replaceChildren(el("p", { class: "board-empty" }, "…"));
   let key;
@@ -802,6 +805,35 @@ function closeSiri() {
   dockCall();
 }
 
+/* "Abdoh, look" (story 180): Take Screenshot, Dictate Text, send both, Speak Text; on Back Tap. */
+function lookSteps(origin, key, after) {
+  const intro = el("p", { class: "siri-intro" }, "Double-tap the back of your iPhone while you shop, read or fill in a form, say what you want to know (“which one is cheaper?”, “what do I put here?”), and hear Abdoh's answer. Abdoh only sees your screen when you double-tap.");
+  const backTap = step(0, el("span", {}, "Put it on the back of the phone: in the iPhone's ", b("Settings"), " → ", b("Accessibility"), " → ", b("Touch"), " → ", b("Back Tap"), " → ", b("Double Tap"), ", pick ", b("Abdoh, look"), "."),
+    el("small", { class: "siri-tip" }, "An iPhone with an Action button can use that instead: Settings → Action Button → Shortcut."));
+  const link = SIRI_LINKS.look;
+  const steps = link ? [
+    step(1, el("span", {}, "Copy your text first (your computer's address and this phone's key):"), copyRow("Address and key", `${origin} ${key}`)),
+    step(2, el("a", { class: "sheet-button primary siri-open", href: link, target: "_blank", rel: "noopener" }, "Get “Abdoh, look”"),
+      el("span", {}, "Tap ", b("Add Shortcut"), ". When it asks for the text from Abdoh, paste it.")),
+  ] : [
+    step(1, el("a", { class: "sheet-button primary siri-open", href: "shortcuts://create-shortcut" }, "Open Shortcuts"),
+      el("span", {}, "It opens a new Shortcut. Add the actions below in order: tap ", b("Search Actions"), " and type each one's name.")),
+    step(2, b("Take Screenshot")),
+    step(3, b("Dictate Text")),
+    step(4, el("span", {}, "In ", b("Get Contents of URL"), ": tap URL and paste:"), copyRow("URL", `${origin}/api/look`),
+      el("span", {}, "Tap ", b("›"), " (Show More): ", b("Method"), " POST. ", b("Headers"), ": add one, Key ", b("Authorization"), ", Text:"),
+      copyRow("Header value", `Bearer ${key}`),
+      el("span", {}, b("Request Body"), " Form. Add a ", b("File"), " field, key ", b("screen"), ", value ", b("Screenshot"), "; and a ", b("Text"), " field, key ", b("question"), ", value ", b("Dictated Text"), "."),
+      el("small", { class: "siri-tip" }, "A value in bold is a variable: don't type its name. Tap the field, then tap it in the bar above the keyboard; it shows as a coloured bubble.")),
+    step(5, el("span", {}, b("Get Dictionary Value"), ": Value for key ", b("text"), " in ", b("Contents of URL"), ".")),
+    step(6, el("span", {}, b("Speak Text"), ": ", b("Dictionary Value"), ".")),
+    step(7, el("span", {}, "Tap the name at the top, call it ", b("Abdoh, look"), ", and tap ", b("Done"), ".")),
+  ];
+  backTap.querySelector(".n").textContent = String(steps.length + 1);
+  steps.push(backTap);
+  return [intro, el("ol", { class: "steps" }, steps), ...after];
+}
+
 function siriSteps(kind, origin, key) {
   const share = kind === "share";
   const name = share ? "Send to Abdoh" : "Ask Abdoh";
@@ -816,6 +848,7 @@ function siriSteps(kind, origin, key) {
       try { siriView(kind, await shortcutKey(true)); } catch (error) { failed(error); }
     } }, "Make a new key"),
   ];
+  if (kind === "look") return lookSteps(origin, key, after);
   if (link) {
     return [intro, el("ol", { class: "steps" },
       step(1, el("span", {}, "Copy your text first (your computer's address and this phone's key):"), copyRow("Address and key", `${origin} ${key}`)),
@@ -3293,6 +3326,7 @@ function setupMenu() {
   $("#camera-keep").addEventListener("click", keepPhoto);
   $("#open-siri").addEventListener("click", () => openSiri("ask"));
   $("#open-share").addEventListener("click", () => openSiri("share"));
+  $("#open-look").addEventListener("click", () => openSiri("look"));
   $("#siri-close").addEventListener("click", closeSiri);
   $("#settings-close").addEventListener("click", closeSettings);
   $("#menu-close").addEventListener("click", () => { menu.hidden = true; });

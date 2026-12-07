@@ -98,6 +98,10 @@ AWAY_SECONDS = 12.0
 CAMERA_FOLDER = "phone_camera"
 MAX_CAMERA = 6_000_000
 CAMERA_GONE = "That camera picture is gone. Ask again."
+# "Abdoh, look" (story 180): a Shortcut on Back Tap sends a screenshot and a question.
+MAX_SCREENSHOT = 20_000_000
+LOOK_QUESTION = "What's on my screen? Help me with it."
+NO_SCREENSHOT = "No screenshot came. Check that the Shortcut sends Screenshot as the screen field."
 # "Hey Siri, ask Abdoh" (story 163): the Shortcut waits this long for the whole answer.
 ASK_SECONDS = 50.0
 STILL_WORKING = "Still working on it. I'll send the answer to your phone."
@@ -606,13 +610,15 @@ class PhoneHub:
         rings: str = "",
         waiter: dict | None = None,
         camera: str = "",
+        screen: bool = False,
     ) -> str:
         """A request from the phone (`phone`: its id; its reply is spoken there). `spoken`: it
         was said, not typed (the week's conversations keep which). `files`: the ids of files
         it sent first (save); the request names them ("[sent photo.jpg]"), and Claude gets
         where they are. `rings`: the phone a timer set now rings on (a Shortcut's: its
         phone's); `waiter`: a Shortcut waiting for the answer (ask_wait). `camera`: the id of
-        the camera's picture taken with it (story 164): Claude sees it."""
+        the camera's picture taken with it (story 164): Claude sees it; `screen`: that picture
+        is a screenshot of the phone instead (story 180)."""
         text = " ".join(str(text or "").split())[:MAX_TEXT]
         picture = self._camera_picture(camera) if camera else None
         sent = self._sent_files(files or [])
@@ -635,13 +641,22 @@ class PhoneHub:
             request["files"] = [str(p) for p in sent]
         if picture is not None:
             request["camera"] = str(picture)
+            if screen:
+                request["screen"] = True
         self.bus.request("phone", request)
         return text
 
     # ----- Siri and the share sheet (story 163) -----
 
     def ask_wait(
-        self, text: str, phone: str, owner: str = "", files=None, wait: float = ASK_SECONDS
+        self,
+        text: str,
+        phone: str,
+        owner: str = "",
+        files=None,
+        wait: float = ASK_SECONDS,
+        camera: str = "",
+        screen: bool = False,
     ) -> dict:
         """ "Hey Siri, ask Abdoh": a request from a Shortcut (`phone`: its device), and the whole
         answer, waited for up to `wait` seconds; past that, it's said that it comes to the phone
@@ -649,7 +664,8 @@ class PhoneHub:
         if " ".join(str(text).split()).lower() in PLACEHOLDERS:  # a variable's name, typed
             return {"ok": False, "text": TYPED_VARIABLE}
         waiter = {"done": threading.Event(), "answer": "", "late": False, "notify": owner}
-        self.ask(text, False, phone, files=files, rings=owner, waiter=waiter)
+        self.ask(text, False, phone, files=files, rings=owner, waiter=waiter, camera=camera,
+                 screen=screen)  # fmt: skip
         if not waiter["done"].wait(wait):
             with self._cond:
                 waiter["late"] = not waiter["done"].is_set()
@@ -812,6 +828,43 @@ class PhoneHub:
             return self.ask(text, speak, phone, spoken=True, files=files, camera=camera)
         return text
 
+    # ----- "Abdoh, look": the phone's screen (story 180) -----
+
+    def look(self, reader, length: int, content_type: str, phone: str, owner: str = "") -> dict:
+        """The "Abdoh, look" Shortcut's form: a screenshot (`screen`) and what was asked
+        (`question`). The screenshot is kept an hour, like the camera's pictures, and goes
+        with the question; the whole answer comes back, like ask_wait."""
+        from abdoh.phone.files import FileProblem, save_form
+
+        if self._camera_to is None:
+            raise PhoneError("Abdoh can't take the phone's screenshots here.")
+        folder = self._camera_to()
+        try:
+            fields, files = save_form(folder, reader, length, content_type, limit=MAX_SCREENSHOT)
+        except FileProblem as e:
+            raise PhoneError(str(e)) from e
+        except OSError as e:
+            log.exception("Couldn't keep the phone's screenshot")
+            raise PhoneError("Abdoh couldn't keep the screenshot.") from e
+        key = ""
+        for path in files:
+            if not key and _picture(path):
+                key = secrets.token_hex(8)
+                kept = folder / f"screen-{time.strftime('%Y%m%d-%H%M%S')}-{key[:4]}.png"
+                path.replace(kept)
+                with self._audio_lock:
+                    self._cameras[key] = kept
+            else:
+                path.unlink(missing_ok=True)
+        if not key:
+            raise PhoneError(NO_SCREENSHOT)
+        self.prune_camera(force=True)
+        question = " ".join(str(fields.get("question") or "").split())
+        if not question or question.lower() in PLACEHOLDERS:
+            question = LOOK_QUESTION
+        log.info("The phone's screen, with a question (%d KB)", kept.stat().st_size // 1024)
+        return self.ask_wait(question, phone, owner, camera=key, screen=True)
+
     # ----- the phone's camera (story 164) -----
 
     def save_camera(self, jpeg: bytes) -> str:
@@ -852,8 +905,9 @@ class PhoneHub:
             return
         self._pruned = now
         try:
-            old = [p for p in self._camera_to().glob("camera-*.jpg")
-                   if now - p.stat().st_mtime > KEEP_SECONDS]  # fmt: skip
+            folder = self._camera_to()
+            found = [*folder.glob("camera-*.jpg"), *folder.glob("screen-*.png")]
+            old = [p for p in found if now - p.stat().st_mtime > KEEP_SECONDS]
         except OSError:
             return
         for path in old:
@@ -1067,3 +1121,13 @@ class PhoneHub:
                 del self._audio[old]
             found = self._audio.get(key)
         return found[0] if found else None
+
+
+def _picture(path: Path) -> bool:
+    """A PNG, JPEG or HEIC picture (by its first bytes)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        return False
+    return head.startswith((b"\x89PNG", b"\xff\xd8")) or head[4:12] in (b"ftypheic", b"ftypmif1")
