@@ -546,6 +546,18 @@ each command with its output.
   Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
   already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
   chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
+- **OpenRouter's models**, with your OpenRouter key (Settings → AI), paid from your OpenRouter
+  credit: the model menu lists the ones that can use tools, with a search box (there are
+  hundreds) and each one's price. Each runs in the agent of its maker: Anthropic's in **Claude
+  Code** (pointed at OpenRouter in that process only; your Claude sign-in isn't touched),
+  OpenAI's in **Codex** (with a Codex home of Abdoh's, `agents/codex-openrouter`, so your own
+  Codex setup isn't touched), and all the others (Gemini, Qwen, GLM, DeepSeek, Kimi, ...) in
+  **OpenCode**, which Abdoh downloads from OpenCode's GitHub releases the first time (checked
+  against the release's SHA-256, into `agents/opencode`). **Runs in** at the end of the model
+  menu moves a chat's model to another agent ("run Qwen in Codex"); a model whose agent isn't
+  installed runs in OpenCode. The key goes only into that agent's own environment, never into a
+  file or the log. Codoh checks the credit before each step (when OpenRouter tells it), says
+  when it's low, refuses when it's used up, and says after a step about what it cost.
 - **Antigravity for your Gemini plan**: Codoh's Gemini chats run **Antigravity**, Google's coding
   agent (`agy acp`, the Agent Client Protocol, as Zed and T3 Code use it), signed in to your
   Google account. Set it up with **Set up** on the Gemini card of Codoh's start page, or in
@@ -1525,6 +1537,12 @@ Developer scripts:
   the microphone each time it starts (Apple's rule for web apps). How loud you must be for a call
   (and to talk over Abdoh) is a first guess, not tuned on a real phone's microphone.
 
+- **OpenRouter's models in Codoh aren't tried live yet.** TODO(blocked): no OpenRouter key,
+  Codex or OpenCode was run in the session that built it; it's tested with fakes (the routing,
+  each agent's environment, OpenCode's ACP chat and download, the credit). OpenCode's own docs
+  point Windows users to WSL; its native Windows build is what Abdoh downloads. If it misbehaves,
+  pick **Runs in → Codex** for those models. What a step cost is known only when OpenRouter tells
+  a normal key its credit (a key with a spending limit).
 - **Antigravity (the Gemini plan) isn't tried live yet.** TODO(blocked): Antigravity wasn't
   installed or run in the session that built it. Abdoh speaks the Agent Client Protocol to `agy
   acp` as the protocol describes it, tested with a fake `agy`: chats, approvals, stopping,
