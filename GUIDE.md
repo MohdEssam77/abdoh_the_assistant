@@ -588,6 +588,21 @@ each command with its output.
   session after Abdoh restarts. Codoh's modes are Antigravity's own (default, accept-edits,
   plan, auto), and Effort is its thinking level. Keys in your environment (`GEMINI_API_KEY`,
   `GOOGLE_API_KEY`) aren't passed to it, so your plan pays.
+- **One task, several agents**: name more than one model in a message ("Plan the cache with Opus
+  5.5, then review the plan with GPT-6.2, then implement it with Sonnet", or "@opus plan it then
+  @gpt review it") and it becomes **steps**, run one after another in the same folder. A plan card
+  shows them first: each step's model (pick another; a name Codoh doesn't know, or one that could
+  be several, asks), what it does (**Plan**, **Review** and **Discuss** only read; **Change**
+  works as the chat's mode allows) and its task (edit it); **Run**, or **Cancel**. Tick **Next
+  time, run steps without asking** to skip the card (`codoh_steps_at_once`); by voice and from
+  the phone they run at once. Each step gets the whole goal, what the steps before it answered
+  (the last one in full) and what changed in the folder so far (git). Each step is a section
+  with its agent, model, time and its own cards; a finished one folds to a line ("Opus 5.5
+  planned: 6 steps") that opens. What you type meanwhile goes to the step that's running. A
+  step that fails offers **Retry**, **Another model**, **Skip** or **Stop**; a used-up limit
+  moves the step to your next account by itself; Stop (Esc) stops the whole run, and one cut by
+  a restart shows **Continue**. Steps are found by simple rules (a part that names a model
+  starts a step; "then", "after that", "finally" and ";" separate them), so check the card.
 - **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
   the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
   Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
