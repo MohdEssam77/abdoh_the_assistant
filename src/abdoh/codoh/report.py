@@ -15,6 +15,7 @@ CHATS = 5  # the latest chats in the report (running or waiting ones always)
 STEPS = 8
 MESSAGES = (8, 3)  # the conversation's latest messages: the first chat, the others
 TEXT = (1500, 500)  # letters of each of Codoh's answers: the first chat, the others
+RUN_TEXT = (600, 200)  # letters of what each step said
 DIFF = 1000
 FILES = 12
 
@@ -25,9 +26,10 @@ latest first. Times are the user's local time; it's {now} now.
 
 The user's request was: "{request}". Answer it from this in a few spoken sentences: what Codoh is \
 doing or did, what it waits for, what's left on its to-do list, or a summary, whatever they asked. \
-Say it plainly, as you'd tell someone: no file paths unless they ask, no code read out. If they \
-also want Codoh to do something, write the ACTION codoh lines for it. Don't ask for Codoh's state \
-again."""
+Say it plainly, as you'd tell someone: no file paths unless they ask, no code read out. Each \
+answer is labeled with the model or agent that wrote it: when they ask what one of them said or \
+did, answer from what that one wrote, by its name. If they also want Codoh to do something, \
+write the ACTION codoh lines for it. Don't ask for Codoh's state again."""
 EMPTY = """Codoh has no chats yet. The user's request was: "{request}". Say so in one short \
 sentence, and that they can start one by voice ("make a chat in my … folder and tell Codoh to …") \
 or on the Codoh page. Don't ask for Codoh's state again."""
@@ -76,6 +78,22 @@ def todo_list(items: list[dict]) -> list[tuple[str, str]]:
 def _clip(text: str, chars: int) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= chars else text[:chars] + "…"
+
+
+def speaker(item: dict, run: dict | None = None) -> str:
+    """Who said an answer: its step's model ("Astra 6.2"), else its agent ("Codex (gpt-5.5)")."""
+    from abdoh.codoh.manager import who
+
+    by = item.get("by") or {}
+    name = ""
+    for step in (run or {}).get("steps") or []:
+        for model in step.get("with") or [step.get("model") or {}]:
+            same = (model.get("account"), model.get("model") or "") == (
+                by.get("account"), by.get("model") or "")  # fmt: skip
+            if same and model.get("name") and not name:
+                name = model["name"]
+    name = name or who(by, plan=False)
+    return f"The plan {name} wrote" if item.get("kind") == "plan" else name
 
 
 def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
@@ -134,13 +152,18 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
             f"Its to-do list ({left} of {len(todos)} left): "
             + "; ".join(f"[{state}] {text}" for text, state in todos)
         )
-    talk = [i for i in items if i.get("kind") in ("user", "assistant") and i.get("text")]
+    run = next((i.get("run") for i in items if i.get("id") == data.get("run")), None)
+    if run and run.get("state") != "cancelled":
+        from abdoh.codoh.steps import describe
+
+        lines.append(describe(run, items, RUN_TEXT[0 if first else 1]))
+    talk = [i for i in items if i.get("kind") in ("user", "assistant", "plan") and i.get("text")]
     talk = talk[-MESSAGES[0 if first else 1] :]
     if talk:
         said = []
         for item in talk:
-            who = "User" if item["kind"] == "user" else "Codoh"
-            limit = TEXT[0 if first else 1] if who == "Codoh" else 600
+            who = "User" if item["kind"] == "user" else speaker(item, run)
+            limit = TEXT[0 if first else 1] if item["kind"] != "user" else 600
             said.append(f"{who}: {_clip(item['text'], limit)}")
         lines.append("The conversation, latest last:\n" + "\n".join(said))
     steps = [i for i in items if i.get("kind") == "tool"][-STEPS:]
