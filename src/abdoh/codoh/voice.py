@@ -211,7 +211,7 @@ def _set(codoh, words: str) -> Result:
 
 def _model(codoh, said: str) -> str:
     """ "opus" -> "claude:opus"; "chatgpt" -> "chatgpt:" (its default); "" if none named."""
-    from abdoh.codoh.claude import MODELS
+    from abdoh.codoh.agents.claude import MODELS
 
     for m in codoh.claude_models or MODELS:
         names = {str(m.get("id", "")).lower(), str(m.get("name", "")).lower()}

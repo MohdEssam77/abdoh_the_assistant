@@ -94,7 +94,7 @@ def probe(exe: Path, folder: Path, popen=subprocess.Popen, seconds: float = 20.0
 class ClaudeChat:
     """One chat's Claude Code process (started when the first message is sent)."""
 
-    engine = "claude"
+    agent = "claude"  # its name in codoh.agents.AGENTS
 
     def __init__(
         self,

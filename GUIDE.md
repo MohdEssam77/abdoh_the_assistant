@@ -509,10 +509,21 @@ reads and searches the code, changes files and runs commands (tests, builds, git
 and you see each step as a card: what it read or searched, each change with its diff (+/− lines),
 each command with its output.
 
-- **Your plans' models**, switched any time in the composer: Claude (through Claude Code, your
-  Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude Code lists them) and your ChatGPT
-  plan's models (Settings → AI → Continue with ChatGPT). Switching to the other plan
-  mid-chat carries the chat over: the new model gets a summary of it.
+- **One list of models**, in your AI order (Settings → AI), switched any time in the composer:
+  Claude's (through Claude Code, your Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude
+  Code lists them) and your ChatGPT plan's (Settings → AI → Continue with ChatGPT). Each chat
+  runs an **agent** (the program that does the work, Claude Code for Claude) on an **account**
+  (whose plan pays) with a **model**, and every answer says who wrote it ("Opus · Claude Code ·
+  your Claude plan") when it's someone else than the answer before.
+- **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
+  the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
+  Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
+  are matched loosely ("opus 5.5", "Opus", "claude-opus-5-5"); when it's not clear which one,
+  Codoh asks. Only "@opus" switches the chat without sending anything. While a reply runs, a
+  message with @ waits its turn like any other.
+- **Moving between them**: a model on another account gets a summary of the chat so far, each
+  part with who did it. An agent that worked on the chat before goes on in its own session and
+  is told only what happened since. Chats from before are kept as they were.
 - **How it may act** (the second menu): **Ask first** (reading just happens; every change and
   command shows an approval card: Allow, Allow for this chat, Deny), **Auto-edit** (changes just
   happen, commands ask), **Plan only** (changes nothing, proposes a plan), **Full access**

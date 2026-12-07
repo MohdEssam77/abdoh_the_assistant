@@ -910,8 +910,8 @@ class AppApi:
     def codoh_forget_folder(self, path) -> dict:
         return self._codoh_manager().forget_folder(str(path))
 
-    def codoh_new_chat(self, folder, engine="", model="", mode="") -> dict:
-        return self._codoh_manager().new_chat(str(folder), str(engine), str(model), str(mode))
+    def codoh_new_chat(self, folder, account="", model="", mode="") -> dict:
+        return self._codoh_manager().new_chat(str(folder), str(account), str(model), str(mode))
 
     def codoh_chat(self, chat_id, since=0) -> dict:
         return self._codoh_manager().chat(str(chat_id), int(since or 0))

@@ -1,10 +1,14 @@
-/* Codoh: the coding assistant page. Open a folder, chat with Claude (Claude Code) or your
-   ChatGPT plan about the code; Codoh reads, changes and runs things there, and asks first.
-   The logic lives in Python (abdoh/codoh); this draws it and polls for what changed. */
+/* Codoh: the coding assistant page. Open a folder, chat about the code with coding agents
+   (Claude Code, ...) on your plans; Codoh reads, changes and runs things there, and asks first.
+   Any model of any connected account can answer: pick it, or start a message with @ and its
+   name. The logic lives in Python (abdoh/codoh); this draws it and polls for what changed. */
 "use strict";
 
 (() => {
-  const ENGINE = { claude: "Claude", chatgpt: "ChatGPT" };
+  // The programs that work (an item's `by.agent`), and whose plan pays (`by.account`).
+  const AGENT = { claude: "Claude Code", chatgpt: "ChatGPT" };
+  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT" };
+  const agentName = (agent) => AGENT[agent] || "Codoh";
   const MODES = [
     ["ask", "Ask first", "Reads freely; asks before every change and command.", "shield"],
     ["auto_edit", "Auto-edit", "Changes files without asking; still asks before commands.", "pencil"],
@@ -82,13 +86,39 @@
     try { await navigator.clipboard.writeText(text); toast(what); } catch (e) { toast("Couldn't copy.", true); }
   }
 
-  function modelName(chat) {
-    const models = C.models || {};
-    const list = chat.engine === "claude" ? models.claude || [] : models.chatgpt || [];
-    const found = list.find((m) => m.id === chat.model);
+  const groups = () => ((C.models || {}).accounts || []);
+  const groupOf = (account) => groups().find((g) => g.account === account) || { models: [] };
+
+  /* A model's name as people say it: "Opus" for {account: "claude", model: "opus"}. */
+  function modelName(by) {
+    const list = groupOf(by.account).models || [];
+    const found = list.find((m) => m.id === by.model);
     if (found) return found.name;
-    if (!chat.model) return chat.engine === "claude" ? "Default" : (list[0] ? list[0].name : "Automatic");
-    return chat.model;
+    if (!by.model) return by.account === "claude" ? "Default" : (list[0] ? list[0].name : "Automatic");
+    return by.model;
+  }
+
+  /* Loosely, as Python's agents/models.py: "Opus 5.5", "opus" and "claude-opus-5-5" are alike. */
+  function norm(text) {
+    let t = String(text || "").toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
+    if (t.startsWith("claude") && t.length > 6) t = t.slice(6);
+    return t;
+  }
+
+  /* The models of ready accounts whose name starts with or contains what's typed after @. */
+  function mentionMatches(query) {
+    const q = norm(query);
+    const found = [];
+    for (const g of groups()) {
+      if (!g.ready) continue;
+      for (const m of g.models || []) {
+        if (m.id === "default") continue;
+        const names = [norm(m.name), norm(m.id)];
+        const at = q ? Math.min(...names.map((n) => (n.startsWith(q) ? 0 : n.includes(q) ? 1 : 9))) : 0;
+        if (at < 9) found.push({ at, account: g.account, agent: g.agent, model: m.id, name: m.name, line: m.line || "" });
+      }
+    }
+    return found.sort((a, b) => a.at - b.at).slice(0, 8);
   }
 
   /* ---------- Markdown, safely: text nodes only ---------- */
@@ -305,7 +335,7 @@
     const waiting = item.state === "waiting";
     const picked = new Map(questions.map((q) => [q.question, new Set()]));
     const own = new Map();
-    const who = ENGINE[C.chat && C.chat.engine] || "Codoh";
+    const who = agentName((item.by || C.chat || {}).agent);
     const node = el("div", { class: `cx-ask cx-q-card ${item.state}` },
       el("div", { class: "cx-ask-head" }, icon("ask", "kind"),
         el("b", {}, waiting ? `${who} has a question for you` : `${who} asked you`),
@@ -381,7 +411,7 @@
     const waiting = item.state === "waiting";
     const node = el("div", { class: `cx-ask ${item.state}` },
       el("div", { class: "cx-ask-head" }, icon(kind === "command" ? "command" : "edit", "kind"),
-        el("b", {}, `${ENGINE[C.chat && C.chat.engine] || "Codoh"} wants to ${what}`),
+        el("b", {}, `${agentName((item.by || C.chat || {}).agent)} wants to ${what}`),
         el("span", { class: "spacer" }),
         waiting ? el("span", { class: "cx-tag warn" }, "Needs you") : el("span", { class: `cx-tag ${item.state === "denied" ? "bad" : item.state === "expired" ? "" : "good"}` },
           { allowed: "Allowed", always: "Allowed for this chat", denied: "Denied", expired: "Not answered" }[item.state] || item.state)));
@@ -407,9 +437,9 @@
     return node;
   }
 
-  function avatar(engine) {
-    return el("span", { class: `cx-avatar ${engine || "claude"}`, title: ENGINE[engine] || "" },
-      el("span", { html: engine === "chatgpt"
+  function avatar(agent) {
+    return el("span", { class: `cx-avatar ${agent || "claude"}`, title: AGENT[agent] || "" },
+      el("span", { html: agent === "chatgpt"
         ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3.5 19.4 7.8v8.4L12 20.5 4.6 16.2V7.8z"/><path d="M12 8v8M8.5 10l7 4M15.5 10l-7 4"/></svg>'
         : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.6 6.3 6.2-2.2-4.4 5 4.4 5-6.2-2.2L12 21.5l-1.6-6.3-6.2 2.2 4.4-5-4.4-5 6.2 2.2z"/></svg>' }));
   }
@@ -417,9 +447,16 @@
   function itemNode(item) {
     switch (item.kind) {
       case "user":
-        return el("div", { class: "cx-msg user" }, el("div", { class: "cx-bubble" }, item.text));
-      case "assistant":
-        return el("div", { class: "cx-msg ai" }, avatar(item.engine), el("div", { class: "cx-ai-body" }, markdown(item.text)));
+        return el("div", { class: "cx-msg user" }, el("div", { class: "cx-bubble" }, userText(item.text)));
+      case "assistant": {
+        const by = item.by || {};
+        const named = speakerChanged(item) && by.agent;
+        return el("div", { class: `cx-msg ai${named ? " named" : ""}` }, avatar(by.agent),
+          el("div", { class: "cx-ai-main" },
+            named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
+              el("small", {}, paidBy(by, !by.model))) : null,
+            el("div", { class: "cx-ai-body" }, markdown(item.text))));
+      }
       case "tool":
         return toolNode(item);
       case "approval":
@@ -434,6 +471,37 @@
       default:
         return el("div");
     }
+  }
+
+  /* "Claude Code · your Claude plan"; just "your ChatGPT plan" when they're called the same. */
+  function paidBy(by, agentShown = false) {
+    const plan = `your ${ACCOUNT[by.account] || by.account} plan`;
+    return agentShown || agentName(by.agent) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by.agent)} · ${plan}`;
+  }
+
+  /* A message that starts with "@Opus 5.5": the name shows as the model it went to. */
+  function userText(text) {
+    const typed = String(text || "");
+    const lower = typed.trimStart().toLowerCase();
+    if (!lower.startsWith("@")) return typed;
+    const names = groups().flatMap((g) => (g.models || []).flatMap((m) => [m.name, m.id]))
+      .filter((n) => n && lower.slice(1).startsWith(n.toLowerCase()) && /^(\s|$)/.test(lower.slice(1 + n.length)))
+      .sort((a, b) => b.length - a.length);
+    if (!names.length) return typed;
+    const at = typed.indexOf("@");
+    const end = at + 1 + names[0].length;
+    return [el("span", { class: "cx-at" }, typed.slice(at, end)), typed.slice(end)];
+  }
+
+  /* An answer by someone other than the answer before it (or the first): it says who. */
+  function speakerChanged(item) {
+    const key = (by) => (by ? `${by.agent}:${by.account}:${by.model}` : "");
+    let before = null;
+    for (const other of C.items.values()) {
+      if (other.id === item.id) break;
+      if (other.kind === "assistant") before = other;
+    }
+    return !before || key(before.by) !== key(item.by);
   }
 
   function retry() {
@@ -496,7 +564,7 @@
       chats.length ? chats.map((chat) => el("button", {
         class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
         onclick: () => openChat(chat.id),
-      }, el("span", { class: `cx-dot ${chat.engine}${chat.running ? " running" : ""}` }),
+      }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
       el("span", { class: "cx-chat-title" }, chat.title), el("small", {}, ago(chat.updated)))) : null);
   }
 
@@ -505,16 +573,23 @@
   }
 
   function hero() {
-    const state = C.state || { folders: [], engines: {} };
-    const engines = state.engines || {};
-    const plan = (name, info, line) => el("div", { class: `cx-plan ${info && info.ready ? "ready" : ""}` },
-      avatar(name),
-      el("div", {}, el("b", {}, ENGINE[name]), el("small", {}, info && info.ready ? line : (info && info.why) || "Not connected")),
-      el("span", { class: `cx-tag ${info && info.ready ? "good" : ""}` }, info && info.ready ? "Ready" : "Off"));
+    const state = C.state || { folders: [], accounts: {} };
+    const accounts = state.accounts || {};
+    const order = groups().length ? groups().map((g) => g.account) : Object.keys(accounts);
+    const line = (account, info) => (account === "claude" ? `Claude Code · ${info.plan || "your Claude plan"}` : `Your ${ACCOUNT[account] || account} plan`);
+    const plan = (account) => {
+      const info = accounts[account] || {};
+      const agent = (groupOf(account).agent) || account;
+      return el("div", { class: `cx-plan ${info.ready ? "ready" : ""}` },
+        avatar(agent),
+        el("div", {}, el("b", {}, ACCOUNT[account] || account), el("small", {}, info.ready ? line(account, info) : info.why || "Not connected")),
+        el("span", { class: `cx-tag ${info.ready ? "good" : ""}` }, info.ready ? "Ready" : "Off"));
+    };
+    const meanwhile = state.default_account && state.default_account !== "claude" ? `new chats use your ${ACCOUNT[state.default_account] || state.default_account} plan meanwhile` : "new chats wait for it";
     return el("div", { class: "cx-hero" },
       el("div", { class: "cx-hero-mark" }, el("span", { class: "cx-logo big" }, icon("codoh"))),
       el("h1", {}, "What are we building?"),
-      el("p", { class: "cx-hero-lead" }, "Open a folder and talk to Claude or ChatGPT about your code. Codoh reads it, changes it and runs things there, and asks before anything risky."),
+      el("p", { class: "cx-hero-lead" }, "Open a folder and talk to any of your AIs about your code. Codoh reads it, changes it and runs things there, and asks before anything risky."),
       el("button", { class: "btn primary cx-hero-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder"),
       state.folders.length ? el("div", { class: "cx-recent" },
         el("h3", {}, "Recent folders"),
@@ -522,10 +597,8 @@
           class: "cx-recent-card", type: "button", disabled: f.exists === false, onclick: () => newChat(f.path),
         }, icon("folder"), el("b", {}, f.name), el("small", {}, short(f.path)),
         el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => c.folder === f.path).length, "chat")))))) : null,
-      el("div", { class: "cx-plans" },
-        plan("claude", engines.claude, `Claude Code · ${engines.claude && engines.claude.plan ? engines.claude.plan : "your Claude plan"}`),
-        plan("chatgpt", engines.chatgpt, "Your ChatGPT plan")),
-      state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: new chats use your ChatGPT plan meanwhile.`) : null);
+      el("div", { class: "cx-plans" }, order.map(plan)),
+      state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: ${meanwhile}.`) : null);
   }
 
   function chatView() {
@@ -557,16 +630,19 @@
     return el("div", { class: "cx-start", id: "cx-start" },
       el("span", { class: "cx-logo" }, icon("codoh")),
       el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}`),
-      el("p", {}, `${ENGINE[chat.engine]} · ${modelName(chat)} · ${MODES.find((m) => m[0] === chat.mode)[1]}. Ask anything about this code, or let it make changes.`),
+      el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Start a message with @ to ask another model.`),
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${ENGINE[chat.engine]} to build, fix or explain something…`, "aria-label": "Message Codoh" });
+    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for another model)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
-    box.addEventListener("input", () => { resize(); updateSend(); });
+    box.addEventListener("input", () => { resize(); updateSend(); mentionList(box); });
+    box.addEventListener("click", () => mentionList(box));
+    box.addEventListener("blur", () => setTimeout(() => closeMentions(), 120));
     box.addEventListener("keydown", (e) => {
+      if (C.mention && mentionKey(e, box)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(box.value); }  // while it works: queued
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
     });
@@ -574,10 +650,11 @@
     const effort = EFFORTS.find((e) => e[0] === (chat.effort || "")) || EFFORTS[0];
     return el("footer", { class: "cx-composer" },
       el("div", { class: "cx-box" },
+        el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
         box,
         el("div", { class: "cx-bar" },
-          el("button", { class: "cx-pill", type: "button", title: "Model", onclick: modelMenu },
-            el("span", { class: `cx-dot ${chat.engine}` }), modelName(chat), icon("down", "small")),
+          el("button", { class: "cx-pill", type: "button", title: `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`, onclick: modelMenu },
+            el("span", { class: `cx-dot ${chat.agent}` }), modelName(chat), icon("down", "small")),
           el("button", { class: `cx-pill mode-${chat.mode}`, type: "button", title: mode[2], onclick: modeMenu },
             icon(mode[3]), mode[1], icon("down", "small")),
           el("button", { class: "cx-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
@@ -599,6 +676,83 @@
     button.disabled = !C.running && !typed;
     const hint = $("#cx-hint");
     if (hint) hint.textContent = C.running ? (typed ? "Enter to send it next · Esc to stop" : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+  }
+
+  /* ---------- @ a model: the list above the message box ---------- */
+
+  /* "@" then part of a model's name, at the start of the message: the models it may be. */
+  function mentionList(box) {
+    const before = box.value.slice(0, box.selectionStart);
+    const typed = /^\s*@([^\n@]{0,40})$/.exec(before);
+    if (!typed || typed[1].split(" ").length > 3) { closeMentions(); return; }
+    const found = mentionMatches(typed[1]);
+    const list = $("#cx-mentions");
+    if (!list) return;
+    if (!groups().some((g) => g.ready)) {
+      list.hidden = false;
+      list.replaceChildren(el("div", { class: "cx-mention-empty" }, "No AI is connected yet: connect one in Settings → AI."));
+      C.mention = { found: [], at: 0, typed: typed[1] };
+      return;
+    }
+    if (!found.length) {
+      list.hidden = false;
+      list.replaceChildren(el("div", { class: "cx-mention-empty" }, `No model is called “${typed[1].trim()}”. Keep typing, or Esc.`));
+      C.mention = { found: [], at: 0, typed: typed[1] };
+      return;
+    }
+    const at = C.mention && C.mention.typed === typed[1] ? Math.min(C.mention.at, found.length - 1) : 0;
+    C.mention = { found, at, typed: typed[1] };
+    drawMentions(box);
+  }
+
+  function drawMentions(box) {
+    const list = $("#cx-mentions");
+    if (!list || !C.mention) return;
+    list.hidden = false;
+    list.replaceChildren(el("div", { class: "cx-menu-title" }, "Ask a model"),
+      ...C.mention.found.map((m, i) => el("button", {
+        class: `cx-mention${i === C.mention.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === C.mention.at),
+        onmousedown: (e) => { e.preventDefault(); C.mention.at = i; pickMention(box); },
+      }, el("span", { class: `cx-dot ${m.agent}` }), el("b", {}, m.name),
+      el("small", {}, paidBy(m)))));
+    box.setAttribute("aria-expanded", "true");
+  }
+
+  function mentionKey(e, box) {
+    const m = C.mention;
+    if (e.key === "Escape") { e.preventDefault(); closeMentions(); return true; }
+    if (!m.found.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      m.at = (m.at + (e.key === "ArrowDown" ? 1 : m.found.length - 1)) % m.found.length;
+      drawMentions(box);
+      return true;
+    }
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pickMention(box); return true; }
+    return false;
+  }
+
+  /* The picked model's name replaces what was typed after @; the message goes on after it. */
+  function pickMention(box) {
+    const m = C.mention && C.mention.found[C.mention.at];
+    if (!m) return;
+    const start = box.value.indexOf("@");
+    const end = box.selectionStart;
+    const rest = box.value.slice(end).replace(/^\s+/, "");
+    box.value = `${box.value.slice(0, start)}@${m.name} ${rest}`;
+    const caret = start + m.name.length + 2;
+    box.setSelectionRange(caret, caret);
+    closeMentions();
+    box.focus();
+    updateSend();
+  }
+
+  function closeMentions() {
+    C.mention = null;
+    const list = $("#cx-mentions");
+    if (list) { list.hidden = true; list.replaceChildren(); }
+    const box = $("#cx-input");
+    if (box) box.setAttribute("aria-expanded", "false");
   }
 
   /* ---------- menus ---------- */
@@ -641,25 +795,25 @@
     C.menu = null;
   }
 
+  /* One list: every account's models, in the user's AI order. */
   async function modelMenu(e) {
     const anchor = e.currentTarget;
     const chat = C.chat;
-    const engines = (C.state && C.state.engines) || {};
     if (!C.models) C.models = await call("codoh_models");
-    const models = C.models || {};
-    const pick = (engine, id) => configure({ model: `${engine}:${id === "default" && engine === "claude" ? "" : id}` });
-    const claudeOptions = (models.claude || []).map((m) => ({
-      label: m.name, line: m.line, dot: "claude",
-      selected: chat.engine === "claude" && (chat.model || "default") === m.id, run: () => pick("claude", m.id),
-    }));
-    const chatgptOptions = (models.chatgpt || []).map((m, i) => ({
-      label: m.name, line: i === 0 ? "Your plan's first model" : "", dot: "chatgpt",
-      selected: chat.engine === "chatgpt" && (chat.model || (models.chatgpt[0] || {}).id) === m.id, run: () => pick("chatgpt", m.id),
-    }));
-    popover(anchor, [
-      { title: `Claude${models.claude_plan ? ` · ${models.claude_plan}` : ""}`, options: engines.claude && engines.claude.ready ? claudeOptions : [], empty: engines.claude && engines.claude.ready ? null : engines.claude ? engines.claude.why : "" },
-      { title: "ChatGPT · your plan", options: chatgptOptions, empty: engines.chatgpt && engines.chatgpt.ready ? (models.chatgpt_error || (chatgptOptions.length ? null : "Loading…")) : "Connect your ChatGPT plan in Settings → AI." },
-    ]);
+    const pick = (account, id) => configure({ model: `${account}:${id === "default" && account === "claude" ? "" : id}` });
+    const sections = groups().map((g) => {
+      const list = g.models || [];
+      const current = chat.account === g.account ? (chat.model || (g.account === "claude" ? "default" : (list[0] || {}).id)) : null;
+      const options = g.ready ? list.map((m, i) => ({
+        label: m.name, line: m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""), dot: g.agent,
+        selected: current === m.id, run: () => pick(g.account, m.id),
+      })) : [];
+      const empty = !g.ready ? (g.why || "Not connected.") : g.error || (options.length ? null : "Loading…");
+      return { title: `${g.name}${g.plan ? ` · ${g.plan}` : " · your plan"}`, options, empty };
+    });
+    if (!sections.length) sections.push({ empty: "Loading the models…" });
+    sections.push({ empty: "Tip: start a message with @ and a model's name to ask it." });
+    popover(anchor, sections);
   }
 
   function modeMenu(e) {
@@ -680,6 +834,11 @@
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
     C.chat = result.chat;
+    configured();
+  }
+
+  /* The chat's model, mode or effort changed: the box and the start show it. */
+  function configured() {
     const footer = $(".cx-composer");
     const text = $("#cx-input") ? $("#cx-input").value : "";
     if (footer) footer.replaceWith(composer());
@@ -762,9 +921,8 @@
       if (!chosen) { openFolder(); return; }
       folder = chosen;
     }
-    const engine = C.chat ? C.chat.engine : "";
-    const model = C.chat && C.chat.engine === engine ? C.chat.model : "";
-    const result = await call("codoh_new_chat", folder, engine, model, C.chat ? C.chat.mode : "");
+    const account = C.chat ? C.chat.account : "";  // a new chat goes on with the same model
+    const result = await call("codoh_new_chat", folder, account, C.chat ? C.chat.model : "", C.chat ? C.chat.mode : "");
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
     await refreshState();
@@ -896,12 +1054,29 @@
     const input = $("#cx-input");
     const result = await call("codoh_send", C.chatId, text);
     if (!result) return;
+    if (!result.ok && (result.choices || []).length) { whichModel(result, text); return; }
     if (!result.ok) { toast(result.error, true); poll(true); return; }
+    if (result.chat) {  // "@opus" alone: the chat goes on with it
+      C.chat = { ...C.chat, ...result.chat };
+      if (input) { input.value = ""; input.style.height = "auto"; }
+      configured();
+      return;
+    }
     if (input) { input.value = ""; input.style.height = "auto"; }
     C.running = true;
     updateSend();
     poll(true);
     refreshState();
+  }
+
+  /* "@gpt fix it" and it's not clear which: the models it may be, and the message goes to the
+     one picked. */
+  function whichModel(result, text) {
+    const anchor = $("#cx-send") || $("#cx-input");
+    popover(anchor, [{ title: "Which one?", options: result.choices.map((m) => ({
+      label: m.name, line: paidBy(m), dot: m.agent,
+      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`)),
+    })) }]);
   }
 
   async function stop() {
@@ -943,7 +1118,7 @@
   async function show() {
     C.visible = true;
     const [state, models] = await Promise.all([call("codoh_state"), call("codoh_models")]);
-    C.state = state || { folders: [], chats: [], engines: {} };
+    C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
     const known = C.chatId && (C.state.chats || []).some((c) => c.id === C.chatId);
     if (known) await openChat(C.chatId);

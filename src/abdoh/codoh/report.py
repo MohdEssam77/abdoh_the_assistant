@@ -80,16 +80,17 @@ def _clip(text: str, chars: int) -> str:
 
 def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
     """One chat, for the report. `chat`: the manager's Chat (its lock is taken here)."""
+    from abdoh.codoh.manager import who as made_by
+
     with chat.lock:
         data = chat.data
         items = list(chat.items)
         running, status, started = chat.running, chat.status, chat.started
-    engine = {"claude": "Claude", "chatgpt": "ChatGPT"}.get(data.get("engine"), data.get("engine"))
     folder = Path(data.get("folder", ""))
     shown = " It's the chat open on Codoh's page." if codoh.viewing == data.get("id") else ""
     lines = [
         f'Chat {number}: "{data.get("title", "")}" in the folder {folder.name} ({folder}), with '
-        f"{engine} ({data.get('model') or 'its default model'}), mode "
+        f"{made_by(chat.by)}, mode "
         f"{MODE_NAMES.get(data.get('mode'), data.get('mode'))}. Started "
         f"{ago(data.get('created', now), now)}, last active {ago(data.get('updated', now), now)}."
         + shown

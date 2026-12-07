@@ -81,18 +81,18 @@
     started: Date.now() - 41000,
     items: [
       { id: "i1", rev: 1, kind: "user", text: "Add a dark mode that follows the system setting, with a toggle in the header." },
-      { id: "i2", rev: 2, kind: "assistant", text: "I'll look at how the styles are set up first." },
+      { id: "i2", rev: 2, kind: "assistant", by: { agent: "claude", account: "claude", model: "opus" }, text: "I'll look at how the styles are set up first." },
       { id: "i3", rev: 3, kind: "tool", kind_of: "read", title: "src/styles/theme.css", status: "done", ok: true },
       { id: "i4", rev: 4, kind: "tool", kind_of: "edit", title: "src/styles/theme.css", status: "done", ok: true,
         diff: "@@ -8,6 +8,14 @@\n :root {\n   --bg: #ffffff;\n   --text: #111827;\n }\n+@media (prefers-color-scheme: dark) {\n+  :root {\n+    --bg: #0f1115;\n+    --text: #eceef3;\n+  }\n+}" },
-      { id: "i5", rev: 5, kind: "assistant", text: "The colours switch with the system now. I'll run the tests before adding the toggle." },
+      { id: "i5", rev: 5, kind: "assistant", by: { agent: "claude", account: "claude", model: "opus" }, text: "The colours switch with the system now. I'll run the tests before adding the toggle." },
       { id: "i6", rev: 6, kind: "approval", tool: "Bash", kind_of: "command", title: "npm test", description: "Run the test suite", state: "waiting", suggestions: true },
     ],
   };
   const CHATS = [
-    { id: "c1", title: "Add a dark mode", folder: "C:/code/portfolio", where: "portfolio", engine: "claude", model: "opus", updated: now - 60, running: true },
-    { id: "c2", title: "Fix the contact form", folder: "C:/code/portfolio", where: "portfolio", engine: "claude", model: "sonnet", updated: now - 7200, running: false },
-    { id: "c3", title: "Write tests for the parser", folder: "C:/code/notes-app", where: "notes-app", engine: "chatgpt", model: "", updated: now - 90000, running: false },
+    { id: "c1", title: "Add a dark mode", folder: "C:/code/portfolio", where: "portfolio", agent: "claude", account: "claude", model: "opus", updated: now - 60, running: true },
+    { id: "c2", title: "Fix the contact form", folder: "C:/code/portfolio", where: "portfolio", agent: "claude", account: "claude", model: "sonnet", updated: now - 7200, running: false },
+    { id: "c3", title: "Write tests for the parser", folder: "C:/code/notes-app", where: "notes-app", agent: "chatgpt", account: "chatgpt", model: "", updated: now - 90000, running: false },
   ];
 
   function codohChange(item) {
@@ -111,7 +111,7 @@
     setTimeout(() => {
       codohChange({ id: "i7", kind: "tool", kind_of: "command", title: "npm test", status: "done", ok: true,
         output: "PASS  src/theme.test.js\nPASS  src/header.test.js\n\nTests: 48 passed, 48 total\nTime:  3.2 s" });
-      codohChange({ id: "i8", kind: "assistant", text: "All 48 tests pass. Next I'll add the toggle to the header." });
+      codohChange({ id: "i8", kind: "assistant", by: { agent: "claude", account: "claude", model: "opus" }, text: "All 48 tests pass. Next I'll add the toggle to the header." });
       codoh.status = "Writing";
     }, 1500);
   }
