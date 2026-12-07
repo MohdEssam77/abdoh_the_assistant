@@ -1225,11 +1225,12 @@ class Router:
         return follow_up(request, "; ".join(whats), "\n\n".join(found), more)
 
     def _can_work(self, brain) -> bool:
-        """Can this AI have its account's agent work (ACTION work)? Not Claude Code: it has
-        its own tools."""
+        """Can this AI have its account's agent work (ACTION work)? Not Claude Code, nor the
+        Gemini plan (Antigravity, story 182): they have their own tools."""
         from abdoh.claude import work
 
-        return work.wanted(self.cfg) and getattr(brain, "account_id", "") not in ("", "code")
+        own_tools = ("", "code", "gemini")
+        return work.wanted(self.cfg) and getattr(brain, "account_id", "") not in own_tools
 
     def _work(self, brain, task: str, request: str):
         """The AI asked its account's agent to do a task (ACTION work: task): the agent does
