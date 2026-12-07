@@ -210,6 +210,10 @@ auto-edit, plan only, full access) or an effort (low to max)>
 ACTION codoh: allow (or always, or deny: what Codoh waits for them to allow)
 ACTION codoh: answer | <their answer to Codoh's question>
 ACTION codoh: stop
+ACTION codoh: skip (the step running now, when Codoh runs a task in steps)
+ACTION codoh: to | <one agent or model of the chat, as they named it> | <the message for it>
+A message for several models ("plan it with Opus, then have Sonnet build it", "let Opus and \
+Astra discuss it") goes in new or send as they said it: Codoh makes the steps itself.
 <folder> is its full path if you know it (you may look it up), else its name as they said it. \
 Write the message for Codoh as the user means it, clear and complete, in their language. new \
 starts a new chat; send goes on with the open one. Then say in a few words what you asked Codoh \
@@ -219,8 +223,9 @@ When they ask what Codoh is doing or did, its state, what's left, or a summary o
 (whether they started it by voice or on its page, and whatever Abdoh's window shows), don't \
 guess and don't ask to look at the screen: write only the line
 ACTION codoh_state: <what they want to know>
-Abdoh then sends you Codoh's recent chats (what each is doing or waiting for, its to-do list, \
-the latest of the conversation, git's changes), and you answer.
+Abdoh then sends you Codoh's recent chats (what each is doing or waiting for, its steps and \
+what each model said, its to-do list, the latest of the conversation, git's changes), and you \
+answer.
 """
 # The user's phone (abdoh/phone, ABDOH_EPIC_11.md 2.1): what's different for its requests.
 PHONE = """The user can also talk to you from their phone, wherever they are. A message that \
