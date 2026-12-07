@@ -295,6 +295,14 @@ class Daemon:
             ],  # fmt: skip
             self._open_codoh,
         )
+        router.find_phone = self.find_phone  # ACTION phone: ring | locate | find
+        router.add_builtin("find_phone", ["find my phone", "where did i leave my phone"],
+                           lambda: self.find_phone("find"))  # fmt: skip
+        router.add_builtin("ring_phone", ["ring my phone", "make my phone ring"],
+                           lambda: self.find_phone("ring"))  # fmt: skip
+        router.add_builtin("where_phone", ["where is my phone", "wheres my phone",
+                                           "locate my phone"],
+                           lambda: self.find_phone("locate"))  # fmt: skip
         router.add_builtin("stop_listening", ["stop listening"], self._stop_listening)
         router.add_builtin("pause_listening", [], self._pause_listening)  # after a yes
         router.add_builtin("start_listening", ["start listening"], self._start_listening)
@@ -895,6 +903,23 @@ class Daemon:
     def _show_window(self) -> str:
         self.bus.emit("show")
         return ""
+
+    def find_phone(self, what: str = "ring") -> str:
+        """Find my phone (abdoh/phone/find.py): ring it, where it was last, or both."""
+        import webbrowser
+
+        from abdoh.phone.find import Finder, Places
+
+        if getattr(self, "_places", None) is None:
+            self._places = Places()  # its names are cached for the session
+        service = self.phone
+        finder = Finder(service.phones if service else None, service.hub if service else None,
+                        webbrowser.open, self._places)  # fmt: skip
+        try:
+            return finder.act(what)
+        except Exception:
+            log.exception("Couldn't find the phone")
+            return "Something went wrong looking for your phone."
 
     def _open_codoh(self) -> str:
         """ "Abdoh, open Codoh": the window, on the coding assistant page."""

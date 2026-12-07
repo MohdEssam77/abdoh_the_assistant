@@ -20,6 +20,7 @@ from abdoh.claude.reply import (
     BOARD_PDF,
     CODOH,
     CODOH_STATE,
+    FIND_PHONE,
     FORGET,
     IGNORE,
     LESSON,
@@ -351,6 +352,8 @@ class Router:
         # The app's Codoh, for ACTION codoh (None: Claude doesn't get the action), and showing
         # a chat of it on the page.
         self.codoh: Callable[[], object] | None = None
+        # ACTION phone (ring | locate | find): the words to say (the daemon's find my phone)
+        self.find_phone: Callable[[str], str] | None = None
         self.on_codoh: Callable[[str], None] = lambda chat: None
 
     @property
@@ -815,6 +818,13 @@ class Router:
                 self.on_board_pdf()
                 turn.actions.append((BOARD_PDF, arg))
                 return
+            if kind == FIND_PHONE:
+                from abdoh.phone.find import PHONE_OFF
+
+                said = self.find_phone(arg) if self.find_phone is not None else PHONE_OFF
+                problems.append(said)  # Abdoh says it: ringing, or where it was last
+                turn.actions.append((FIND_PHONE, arg))
+                return
             if kind == CODOH:
                 said = self._codoh_action(arg)
                 if said:
@@ -888,6 +898,7 @@ class Router:
         if self.cfg.claude.allow_screen:
             allowed.append(WATCH)
         allowed.append(SAVE_PICTURE)  # the latest AI picture, for any AI
+        allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
             if BOARD_PDF not in allowed:

@@ -344,6 +344,14 @@ class PhoneApp:
                 raise PhoneError("The phone can't use this computer's mouse and keyboard.")
             data = _json(body[: MAX_JSON + MAX_INPUT_TEXT * 4])
             return answer(self.remote.handle(phone, data))
+        if route == "/api/where":  # where this phone is now, or forget it (story 176)
+            data = _json(body[:MAX_JSON])
+            if data.get("forget"):
+                self.phones.set_where(phone["id"], None)
+                return answer({"ok": True})
+            if not self.phones.set_where(phone["id"], data):
+                raise PhoneError("That isn't a place.")
+            return answer({"ok": True})
         if route == "/api/presence":  # the page came to the front, or went to the background
             data = _json(body[:MAX_JSON])
             self.hub.presence(phone["id"], bool(data.get("visible")))
@@ -478,7 +486,7 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
-           "/api/shortcut", "/api/camera"}  # fmt: skip
+           "/api/shortcut", "/api/camera", "/api/where"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):

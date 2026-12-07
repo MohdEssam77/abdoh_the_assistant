@@ -572,6 +572,17 @@ class PhoneHub:
                 return True
             return self._clock() - self._polled.get(phone, float("-inf")) < AWAY_SECONDS
 
+    def ring(self, phone: str, seconds: float, text: str) -> str:
+        """Find my phone (story 176): "ringing" (the app is open: it rings until Stop or
+        `seconds`), "notified" (closed: a notification), or "" (it can't be reached)."""
+        if self.here(phone):
+            self._add({"type": "ring", "for": phone, "seconds": seconds, "text": text})
+            return "ringing"
+        if self.notify(phone, {"title": "Abdoh", "body": text, "tag": "find", "open": "find"},
+                       "high"):  # fmt: skip
+            return "notified"
+        return ""
+
     def notify(self, phone: str, message: dict, urgency: str = "normal") -> bool:
         """`message` ({title, body, tag, open, ...}) to the phone's notifications, when its app
         is closed or in the background and it has them on. True when it was sent."""
