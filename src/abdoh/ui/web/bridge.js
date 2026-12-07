@@ -587,7 +587,8 @@ const Bridge = (() => {
       codoh_state: async () => ({
         folders: codoh.folders,
         chats: Object.values(codoh.chats).map(summaryOf).sort((a, b) => b.updated - a.updated),
-        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: codexAccount(), gemini: geminiAccount() },
+        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: codexAccount(), gemini: geminiAccount(),
+          openrouter: { ready: demoOpenRouter, plan: demoOpenRouter ? "your key" : "", why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", setup: "ready" } },
         default_account: codoh.limited && demoCodex.state === "ready" ? "chatgpt" : "claude",
         limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
       }),
@@ -603,6 +604,14 @@ const Bridge = (() => {
           { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs" }] },
         { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: true, why: "", error: "", setup: "ready", models: [
           { id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "The smartest" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "Quick" }] },
+        { account: "openrouter", agent: "opencode", name: "OpenRouter", plan: "", ready: demoOpenRouter, search: true, error: "",
+          why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", models: demoOpenRouter ? [
+            { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", line: "$3 / $15 per million tokens", agent: "claude" },
+            { id: "openai/gpt-6.2", name: "OpenAI: GPT-6.2", line: "$1.25 / $10 per million tokens", agent: "codex" },
+            { id: "qwen/qwen4-coder", name: "Qwen: Qwen4 Coder", line: "$0.30 / $1.20 per million tokens", agent: "opencode" },
+            { id: "z-ai/glm-5", name: "Z.ai: GLM 5", line: "$0.60 / $2.20 per million tokens", agent: "opencode" },
+            { id: "moonshotai/kimi-k3", name: "MoonshotAI: Kimi K3", line: "$0.60 / $2.50 per million tokens", agent: "opencode" },
+            { id: "deepseek/deepseek-v4", name: "DeepSeek: DeepSeek V4", line: "$0.27 / $1.10 per million tokens", agent: "opencode" }] : [] },
       ].map((g) => (g.account === "chatgpt" && demoCodex.state !== "ready" ? { ...g, ...codexAccount(), plan: "", models: [] }
         : g.account === "gemini" && demoGemini.state !== "ready" ? { ...g, ...geminiAccount(), models: [] } : g)) }),
       codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
@@ -681,9 +690,18 @@ const Bridge = (() => {
       codoh_configure: async (id, changes) => {
         const chat = codoh.chats[id];
         if (changes.model !== undefined) {
-          const [account, model] = String(changes.model).includes(":") ? String(changes.model).split(":") : [chat.account, changes.model];
-          if (account !== chat.account) chat.items.push(item("note", { text: `Now with ${account === "claude" ? "Claude" : "ChatGPT"}. It got a summary of this chat.` }));
-          chat.account = account; chat.agent = account === "chatgpt" ? "codex" : "claude"; chat.model = model;
+          const text = String(changes.model);
+          const [account, model] = text.includes(":") ? [text.slice(0, text.indexOf(":")), text.slice(text.indexOf(":") + 1)] : [chat.account, text];
+          const runner = account === "openrouter" ? ({ anthropic: "claude", openai: "codex" }[model.split("/")[0]] || "opencode")
+            : { chatgpt: "codex", gemini: "antigravity" }[account] || "claude";
+          const names = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", openrouter: `${model} in ${{ claude: "Claude Code", codex: "Codex", opencode: "OpenCode" }[runner]}` };
+          if (account !== chat.account || runner !== chat.agent) chat.items.push(item("note", { text: `Now with ${names[account]}. It got a summary of this chat.` }));
+          chat.account = account; chat.agent = runner; chat.model = model;
+        }
+        if (changes.agent) {
+          if (chat.account !== "openrouter") return { ok: false, error: "Only OpenRouter's models can run in another agent." };
+          chat.agent = changes.agent;
+          chat.items.push(item("note", { text: `Now with ${chat.model} in ${{ claude: "Claude Code", codex: "Codex", opencode: "OpenCode" }[changes.agent]}.` }));
         }
         if (changes.mode) chat.mode = changes.mode;
         if (changes.effort !== undefined) chat.effort = changes.effort;
@@ -775,7 +793,8 @@ const Bridge = (() => {
       codoh_models: async () => ({ accounts: [
         { account: "claude", agent: "claude", name: "Claude", plan: "", ready: false, why: "Claude Code isn't installed.", error: "", models: [] },
         { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "", ready: false, why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", error: "", setup: "missing", models: [] },
-        { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: false, why: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", error: "", setup: "missing", models: [] }] }),
+        { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: false, why: "Set up Antigravity for your Gemini plan: Settings → AI → Gemini plan.", error: "", setup: "missing", models: [] },
+        { account: "openrouter", agent: "opencode", name: "OpenRouter", plan: "", ready: false, why: "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", error: "", search: true, models: [] }] }),
       mic_volume: async () => ({ ok: false }),
       phone_state: async () => ({ on: false, running: false, port: 47811, error: "", download: "", phones: [], tailscale: { installed: false, running: false, signed_in: false, https: false, shared: false, address: "", error: "" } }),
       logs: async () => ({ ok: true, entries: [], total: 0, problems: 0, path: "" }),
