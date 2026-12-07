@@ -472,3 +472,12 @@ def disconnect(cfg: Config) -> dict:
 
 def connected(cfg: Config) -> bool:
     return Account.of(cfg).connected
+
+
+def offered(cfg: Config, connectors=()) -> tuple[bool, bool]:
+    """(mail, calendar): Abdoh's own Gmail and Calendar actions for an AI, when Google is
+    connected with them, but not for Claude Code with its own connectors (`connectors`)."""
+    account = Account.of(cfg)
+    own = " ".join(str(c) for c in connectors).lower()
+    return (account.can(GMAIL_SCOPE) and "gmail" not in own,
+            account.can(EVENTS_SCOPE) and "calendar" not in own)  # fmt: skip

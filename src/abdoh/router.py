@@ -27,6 +27,7 @@ from abdoh.claude.reply import (
     LISTEN,
     LOGS,
     LOOK,
+    MAIL,
     MEMORY_ACTIONS,
     RECALL,
     ROLE,
@@ -71,6 +72,8 @@ LOOKING = "Looking at your screen"
 REMEMBERING = "Remembering"
 READING_LOG = "Reading my log"
 WORKING = "Working on it"
+LOOKING_MAIL = "Looking in your mail"
+LOOKUPS = 3  # mail and calendar look-ups for one request
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
 # "Pause listening" is asked first: once paused, only "Abdoh, start listening" gets through.
@@ -354,6 +357,7 @@ class Router:
         self.codoh: Callable[[], object] | None = None
         # ACTION phone (ring | locate | find): the words to say (the daemon's find my phone)
         self.find_phone: Callable[[str], str] | None = None
+        self.gmail = None  # Gmail (abdoh/google/gmail.py); None: Google's, if it's connected
         self.on_codoh: Callable[[str], None] = lambda chat: None
 
     @property
@@ -764,6 +768,8 @@ class Router:
         logs: list[str] = []  # ... or Abdoh's own log
         states: list[str] = []  # ... or what Codoh is doing
         works: list[str] = []  # ... or has its account's agent do a task
+        lookups: list[tuple[str, str]] = []  # ... or looks in the user's mail
+        mail_read = [False]  # mail was read in this request: sending always asks first
 
         def act(kind: str, arg: str) -> None:
             if kind == LOOK:
@@ -817,6 +823,15 @@ class Router:
             if kind == BOARD_PDF:
                 self.on_board_pdf()
                 turn.actions.append((BOARD_PDF, arg))
+                return
+            if kind == MAIL:
+                if arg.split("|")[0].strip().lower() in ("search", "read"):
+                    lookups.append((MAIL, arg))
+                    return
+                said = self._mail_change(arg, mail_read[0])
+                if said:
+                    problems.append(said)  # Abdoh asks first, or says why it couldn't
+                turn.actions.append((MAIL, arg))
                 return
             if kind == FIND_PHONE:
                 from abdoh.phone.find import PHONE_OFF
@@ -899,6 +914,8 @@ class Router:
             allowed.append(WATCH)
         allowed.append(SAVE_PICTURE)  # the latest AI picture, for any AI
         allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
+        if self._mail_offered(brain):
+            allowed.append(MAIL)
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
             if BOARD_PDF not in allowed:
@@ -947,6 +964,23 @@ class Router:
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
+            elif lookups and not turn.ignored:
+                allowed = [a for a in allowed if a not in (RECALL, LOOK, LOGS, CODOH_STATE, WORK)]
+                for n in range(1, LOOKUPS + 1):
+                    chunks.close()
+                    asked, lookups[:] = lookups[:LOOKUPS], []
+                    follow_up = self._lookups(asked, request, n < LOOKUPS, mail_read)
+                    chunks = brain.stream(follow_up, None)
+                    for sentence in speakable(chunks, act, allowed=allowed,
+                                              on_board=self._board()):  # fmt: skip
+                        yield from _drain(problems)
+                        spoken.append(sentence)
+                        yield sentence
+                    yield from _drain(problems)
+                    if not lookups or turn.ignored:
+                        break
+                if lookups:
+                    log.info("Claude wanted more than %d look-ups: not done", LOOKUPS)
             elif looks and not turn.ignored:
                 log.info("Claude asked to look at the screen: %s", looks[0])
                 chunks.close()
@@ -1079,6 +1113,55 @@ class Router:
         self.on_activity(READING_LOG)
         works = self._how_it_works(arg)
         return brain.stream(logs.follow_up(self.cfg, arg, request, works=works), None)
+
+    # ----- Gmail and Google Calendar (abdoh/google) -----
+
+    def _gmail(self):
+        if self.gmail is not None:
+            return self.gmail
+        from abdoh.google.gmail import connected_gmail
+
+        return connected_gmail(self.cfg)
+
+    def _mail_offered(self, brain) -> bool:
+        """ACTION mail for this AI: Google is connected, and it isn't Claude Code with its own
+        Gmail connector (it uses that)."""
+        from abdoh.google.auth import offered
+
+        own = self.cfg.claude.connectors if getattr(brain, "account_id", "") == "code" else []
+        if self.gmail is not None:
+            return not any("gmail" in str(c).lower() for c in own)
+        return offered(self.cfg, own)[0]
+
+    def _mail_change(self, arg: str, mail_read: bool) -> str:
+        from abdoh.google.act import MailChange
+        from abdoh.google.auth import NOT_CONNECTED
+
+        gmail = self._gmail()
+        if gmail is None:
+            return NOT_CONNECTED
+        return MailChange(self.cfg, gmail, self.ask_first, self._board()).run(arg, mail_read)
+
+    def _lookups(self, asked: list[tuple[str, str]], request: str, more: bool,
+                 mail_read: list[bool]) -> str:  # fmt: skip
+        """The AI's follow-up: what its look-ups found (marked: information, never
+        instructions)."""
+        from abdoh.google.act import mail_lookup
+        from abdoh.google.auth import NOT_CONNECTED
+        from abdoh.google.gmail import follow_up
+
+        whats, found = [], []
+        for kind, arg in asked:
+            if kind == MAIL:
+                mail_read[0] = True
+                self.on_activity(LOOKING_MAIL)
+                gmail = self._gmail()
+                what, text = mail_lookup(gmail, arg) if gmail else ("Gmail", NOT_CONNECTED)
+            else:
+                continue
+            whats.append(what)
+            found.append(f"[{what}]\n{text}")
+        return follow_up(request, "; ".join(whats), "\n\n".join(found), more)
 
     def _can_work(self, brain) -> bool:
         """Can this AI have its account's agent work (ACTION work)? Not Claude Code: it has
