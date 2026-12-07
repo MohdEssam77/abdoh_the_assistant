@@ -896,6 +896,31 @@ class AppApi:
     def codoh_models(self, refresh=False) -> dict:
         return self._codoh_manager().models(bool(refresh))
 
+    # Codex, which runs Codoh's chats on the ChatGPT plan (codoh/agents/codex_setup.py)
+
+    def _codex(self):
+        from abdoh.codoh.agents import codex_setup
+
+        return codex_setup.shared(self._cfg.app_dir)  # the same one Codoh uses
+
+    def codex_status(self) -> dict:
+        """{state: checking, missing, downloading, signed_out, signing_in, ready or failed,
+        progress, error, url, plan, email, version}"""
+        return self._codex().status()
+
+    def codex_setup(self) -> dict:
+        """Download Codex if it isn't there, then sign it in to ChatGPT if it isn't."""
+        return self._codex().setup()
+
+    def codex_sign_in(self) -> dict:
+        return self._codex().sign_in()
+
+    def codex_cancel(self) -> dict:
+        return self._codex().cancel()
+
+    def codex_sign_out(self) -> dict:
+        return self._codex().sign_out()
+
     def codoh_open_folder(self, path=None) -> dict:
         """Open a project folder: the one given, or one picked in the folder dialog."""
         if not path:

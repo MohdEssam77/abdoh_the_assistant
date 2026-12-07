@@ -144,6 +144,45 @@ const Bridge = (() => {
     let voiceActive = false;
     let demoOpenRouter = params.get("openrouter") === "1";  // ?openrouter=1: a key is saved
     let demoChatGPT = params.has("chatgpt"); // ?chatgpt: already connected
+    // Codex, for Codoh's chats on the ChatGPT plan (?codex=missing, signed_out or failed;
+    // set up already otherwise, and not yet in ?demo=empty)
+    const demoCodex = { state: params.get("codex") || (params.get("demo") === "empty" ? "missing" : "ready"), progress: 0, timer: 0 };
+    const codexWhy = () => ({
+      missing: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", checking: "Checking Codex…",
+      downloading: `Downloading Codex… ${Math.round(demoCodex.progress * 100)}%`,
+      signed_out: "Sign Codex in to your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.",
+      signing_in: "Finish signing in to ChatGPT in your browser…", failed: "Couldn't find Codex's download (no internet?).",
+    }[demoCodex.state] || "");
+    const codexStatus = () => {
+      const s = demoCodex.state;
+      return { state: s, progress: demoCodex.progress, error: s === "failed" ? codexWhy() : "", url: s === "signing_in" ? "https://auth.openai.com/oauth/authorize" : "",
+        plan: s === "ready" ? "plus" : "", email: s === "ready" ? "you@example.com" : "", version: s === "missing" || s === "failed" ? "" : "0.174.0" };
+    };
+    const codexAccount = () => ({ ready: demoCodex.state === "ready", plan: demoCodex.state === "ready" ? "Plus" : "", why: codexWhy(), setup: demoCodex.state });
+    const codexSignIn = () => {
+      demoCodex.state = "signing_in";
+      clearTimeout(demoCodex.timer);
+      demoCodex.timer = setTimeout(() => { demoCodex.state = "ready"; }, 2500);
+    };
+    const codexSetup = () => {
+      if (["downloading", "signing_in", "ready"].includes(demoCodex.state)) return;
+      if (demoCodex.state === "signed_out") { codexSignIn(); return; }
+      demoCodex.state = "downloading";
+      demoCodex.progress = 0;
+      const step = () => {
+        demoCodex.progress = Math.min(1, demoCodex.progress + 0.08);
+        if (demoCodex.progress < 1) demoCodex.timer = setTimeout(step, 250);
+        else codexSignIn();
+      };
+      demoCodex.timer = setTimeout(step, 250);
+    };
+    const codexApi = {
+      codex_status: async () => codexStatus(),
+      codex_setup: async () => { codexSetup(); return codexStatus(); },
+      codex_sign_in: async () => { codexSignIn(); return codexStatus(); },
+      codex_cancel: async () => { clearTimeout(demoCodex.timer); demoCodex.state = "signed_out"; return codexStatus(); },
+      codex_sign_out: async () => { demoCodex.state = "signed_out"; return codexStatus(); },
+    };
     // ----- Codoh (?demo): a weather app project with one finished chat and live replies -----
     const now = Date.now() / 1000;
     const WEATHER = "C:\\Users\\you\\code\\weather-app";
@@ -163,7 +202,7 @@ const Bridge = (() => {
     // Who made an answer (agent: the program, account: whose plan, model)
     const BY = {
       opus: { agent: "claude", account: "claude", model: "opus" },
-      gpt: { agent: "chatgpt", account: "chatgpt", model: "gpt-6.2" },
+      gpt: { agent: "codex", account: "chatgpt", model: "gpt-6.2" },
     };
     const first = {
       id: "demo-1", title: "Fix the empty days in the daily forecast", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", created: now - 3600, updated: now - 300,
@@ -185,7 +224,7 @@ const Bridge = (() => {
         item("note", { text: "Now with Claude Code. It got what happened since." }),
       ],
     };
-    const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, agent: "chatgpt", account: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
+    const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, agent: "codex", account: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
     const third = { id: "demo-3", title: "Explain the project layout", folder: "C:\\Users\\you\\code\\portfolio", agent: "claude", account: "claude", model: "", mode: "plan", effort: "", created: now - 86400 * 2, updated: now - 86400 * 2, items: [] };
     for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
     const summaryOf = (c) => ({ id: c.id, title: c.title, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
@@ -505,11 +544,12 @@ const Bridge = (() => {
       },
       open_log: async () => true,
       catalog: async () => demoCatalog(),
+      ...codexApi,
       codoh_state: async () => ({
         folders: codoh.folders,
         chats: Object.values(codoh.chats).map(summaryOf).sort((a, b) => b.updated - a.updated),
-        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: { ready: demoChatGPT, why: demoChatGPT ? "" : "Your ChatGPT plan isn't connected. Connect it in Settings → AI." } },
-        default_account: codoh.limited && demoChatGPT ? "chatgpt" : "claude",
+        accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: codexAccount() },
+        default_account: codoh.limited && demoCodex.state === "ready" ? "chatgpt" : "claude",
         limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
       }),
       codoh_models: async () => ({ accounts: [
@@ -520,15 +560,15 @@ const Bridge = (() => {
           { id: "fable", name: "Fable 5.2", line: "For your toughest challenges" },
           { id: "haiku", name: "Haiku 5.5", line: "Fastest for quick answers" },
         ] },
-        { account: "chatgpt", agent: "chatgpt", name: "ChatGPT", plan: "", ready: true, why: "", error: "", models: [
-          { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "" }] },
-      ].map((g) => (g.account === "chatgpt" && !demoChatGPT ? { ...g, ready: false, models: [], why: "Your ChatGPT plan isn't connected. Connect it in Settings → AI." } : g)) }),
+        { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "Plus", ready: true, why: "", error: "", setup: "ready", models: [
+          { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs" }] },
+      ].map((g) => (g.account === "chatgpt" && demoCodex.state !== "ready" ? { ...g, ...codexAccount(), plan: "", models: [] } : g)) }),
       codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
       codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: 2 } : null }),
       codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
       codoh_new_chat: async (folder, account, model, mode) => {
         const id = `demo-${Date.now()}`;
-        codoh.chats[id] = { id, title: "New chat", folder, agent: account || "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
+        codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
         return { ok: true, chat: summaryOf(codoh.chats[id]) };
       },
       codoh_chat: async (id, since) => {
@@ -543,7 +583,7 @@ const Bridge = (() => {
         const at = /^\s*@(gpt|gpt-6\.2 sol|gpt-6\.2 mini|opus 5\.5|opus|sonnet 5\.5|sonnet|fable 5\.2|fable|haiku 5\.5|haiku)(?=\s|$)/i.exec(text);
         if (/^\s*@gpt(\s|$)/i.test(text)) {
           return { ok: false, error: "Which one: GPT-6.2 Sol (ChatGPT) or GPT-6.2 mini (ChatGPT)?", typed: "gpt", choices: [
-            { account: "chatgpt", agent: "chatgpt", model: "gpt-6.2", name: "GPT-6.2 Sol" }, { account: "chatgpt", agent: "chatgpt", model: "gpt-6.2-mini", name: "GPT-6.2 mini" }] };
+            { account: "chatgpt", agent: "codex", model: "gpt-6.2", name: "GPT-6.2 Sol" }, { account: "chatgpt", agent: "codex", model: "gpt-6.2-mini", name: "GPT-6.2 mini" }] };
         }
         if (/^\s*@/.test(text) && !at) return { ok: false, error: `I don't know a model called ${text.trim().slice(1).split(" ")[0]}. Pick one from the list.`, typed: text.trim().slice(1).split(" ")[0] };
         if (chat.running) { (chat.queue = chat.queue || []).push(text); return { ok: true, queued: true }; }
@@ -553,7 +593,7 @@ const Bridge = (() => {
           const model = account === "chatgpt" ? (name.includes("mini") ? "gpt-6.2-mini" : "gpt-6.2") : name.split(" ")[0];
           if (account !== chat.account) chat.items.push(item("note", { text: `Now with ${account === "claude" ? "Claude" : "ChatGPT"}. It got a summary of this chat.` }));
           else if (model !== chat.model) chat.items.push(item("note", { text: `Now with ${at[1]}.` }));
-          chat.agent = chat.account = account; chat.model = model;
+          chat.account = account; chat.agent = account === "chatgpt" ? "codex" : "claude"; chat.model = model;
           text = text.slice(at[0].length).trim();
           if (!text) return { ok: true, chat: summaryOf(chat) };
         }
@@ -601,7 +641,7 @@ const Bridge = (() => {
         if (changes.model !== undefined) {
           const [account, model] = String(changes.model).includes(":") ? String(changes.model).split(":") : [chat.account, changes.model];
           if (account !== chat.account) chat.items.push(item("note", { text: `Now with ${account === "claude" ? "Claude" : "ChatGPT"}. It got a summary of this chat.` }));
-          chat.agent = chat.account = account; chat.model = model;
+          chat.account = account; chat.agent = account === "chatgpt" ? "codex" : "claude"; chat.model = model;
         }
         if (changes.mode) chat.mode = changes.mode;
         if (changes.effort !== undefined) chat.effort = changes.effort;
@@ -687,11 +727,11 @@ const Bridge = (() => {
       displays: async () => ({ displays: [] }),
       lamps: async () => ({ lamps: [], options: { colours: [], whites: [], scenes: [] } }),
       lamp_states: async () => ({ options: { colours: [], whites: [], scenes: [] }, lamps: [] }),
-      codoh_state: async () => ({ folders: [], chats: [], accounts: { claude: { ready: false, plan: "", why: "Claude Code isn't installed." }, chatgpt: { ready: false, why: "Your ChatGPT plan isn't connected." } },
+      codoh_state: async () => ({ folders: [], chats: [], accounts: { claude: { ready: false, plan: "", why: "Claude Code isn't installed." }, chatgpt: { ready: false, plan: "", why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", setup: "missing" } },
         default_account: "claude", limited_until: 0, limited_text: "" }),
       codoh_models: async () => ({ accounts: [
         { account: "claude", agent: "claude", name: "Claude", plan: "", ready: false, why: "Claude Code isn't installed.", error: "", models: [] },
-        { account: "chatgpt", agent: "chatgpt", name: "ChatGPT", plan: "", ready: false, why: "Your ChatGPT plan isn't connected.", error: "", models: [] }] }),
+        { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "", ready: false, why: "Set up Codex for your ChatGPT plan: Settings → AI → ChatGPT plan → Coding in Codoh.", error: "", setup: "missing", models: [] }] }),
       mic_volume: async () => ({ ok: false }),
       phone_state: async () => ({ on: false, running: false, port: 47811, error: "", download: "", phones: [], tailscale: { installed: false, running: false, signed_in: false, https: false, shared: false, address: "", error: "" } }),
       logs: async () => ({ ok: true, entries: [], total: 0, problems: 0, path: "" }),

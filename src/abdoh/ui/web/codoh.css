@@ -3,6 +3,7 @@
 :root {
   --cx-claude: #d97757;
   --cx-chatgpt: #10a37f;
+  --cx-codex: #5b67e8;
   --cx-brand: linear-gradient(135deg, #7c5cff 0%, #4f8bff 48%, #2dd4bf 100%);
   --cx-code-bg: #0f1520;
   --cx-code-text: #dfe6f1;
@@ -45,6 +46,7 @@
 .cx-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; display: inline-block; }
 .cx-dot.claude { background: var(--cx-claude); }
 .cx-dot.chatgpt { background: var(--cx-chatgpt); }
+.cx-dot.codex { background: var(--cx-codex); }
 .cx-dot.running { animation: cx-pulse 1.4s ease-in-out infinite; }
 @keyframes cx-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
 
@@ -178,6 +180,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-avatar svg { width: 16px; height: 16px; }
 .cx-avatar.claude { background: linear-gradient(135deg, #e89a7c, #c8613f); }
 .cx-avatar.chatgpt { background: linear-gradient(135deg, #2bd393, #0b8a64); }
+.cx-avatar.codex { background: linear-gradient(135deg, #8590ff, #3f4bc9); }
 .cx-ai-main { min-width: 0; }
 .cx-at { color: var(--accent-text); font-weight: 600; }
 .cx-ai-body { min-width: 0; padding-top: 3px; line-height: 1.6; }

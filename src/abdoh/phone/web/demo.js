@@ -92,7 +92,7 @@
   const CHATS = [
     { id: "c1", title: "Add a dark mode", folder: "C:/code/portfolio", where: "portfolio", agent: "claude", account: "claude", model: "opus", updated: now - 60, running: true },
     { id: "c2", title: "Fix the contact form", folder: "C:/code/portfolio", where: "portfolio", agent: "claude", account: "claude", model: "sonnet", updated: now - 7200, running: false },
-    { id: "c3", title: "Write tests for the parser", folder: "C:/code/notes-app", where: "notes-app", agent: "chatgpt", account: "chatgpt", model: "", updated: now - 90000, running: false },
+    { id: "c3", title: "Write tests for the parser", folder: "C:/code/notes-app", where: "notes-app", agent: "codex", account: "chatgpt", model: "", updated: now - 90000, running: false },
   ];
 
   function codohChange(item) {
