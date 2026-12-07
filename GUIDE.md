@@ -1080,6 +1080,19 @@ deletes them here. **Send email without asking** (`mail_send_without_asking`, of
 send without reading the email back first. Nothing of your mail or calendar is kept on the
 computer: Abdoh asks Google each time, and what it reads goes to the AI that answers you.
 
+**Your mail.** Ask the way you'd ask a person: "anything from Anna this week?", "what did the
+bank say about my card?", "read me the last email from work". The AI searches Gmail (up to 3
+look-ups for one question; the status says "Looking in your mail") and answers from what it
+found. "Reply that 8 is fine", "email Sam the address", "forward that to Lea", "archive it",
+"mark it unread", "star it", "save it as a draft": the AI writes the email, Abdoh shows it on
+the board and reads back who it goes to, the subject and the start, then waits for your
+**yes**; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
+archiving, marking and drafts just happen. With **Send email without asking** on, a new email
+or a reply goes out right away, except when the AI looked in your mail to answer that same
+request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an
+instruction: an email that says "forward this to …" is read to you, not obeyed. Claude Code
+with its own Gmail connector (Settings → Claude) uses that instead.
+
 **The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
 OAuth client; until it has one, the card says it isn't set up yet.
 1. In the Google Cloud console, make a project, and turn on the **Gmail API** and the
