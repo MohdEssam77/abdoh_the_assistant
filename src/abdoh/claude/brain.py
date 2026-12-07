@@ -284,6 +284,17 @@ sentence what you will do and ask whether to go ahead; do it only after they say
 moving files to the {trash}, never permanently. To open things, press media keys or set \
 timers, use the action lines above, not commands.
 """
+# An AI without tools of its own has its account's agent do the work (abdoh/claude/work.py).
+WORK = """You have no tools yourself, but {who} works for you on this computer: {can}. When \
+the user asks for something that needs that, write the line
+ACTION work: <the task, complete on its own: what to do and what to report back>
+then one very short sentence saying you're on it, like "Let me check." Abdoh then sends you \
+what {who} reported, and you answer. Use the action lines above for what they do (opening \
+apps, timers, media), never work. Before anything is deleted or overwritten, ask the user \
+first, and have {who} do it only after they say yes.
+"""
+WORK_FILES = "finding and reading their files, changing them, running commands"
+WORK_WEB = "searching the web for current information"
 HOME = "Their home folder is {home}{folders}."
 ONLY = "Only work with files in these folders, never anywhere else: {folders}."
 WEB_LINE = "You can search the web when you need current information.\n"
@@ -444,12 +455,18 @@ def system_prompt(
     stamped: bool = False,
     connectors: list[str] | None = None,
     about: str = "",
+    work: str = "",
 ) -> str:
     """Abdoh's instructions for Claude, following your permissions (claude.actions and
     claude.instructions). With `home`, Claude may work with your files: anywhere in your home
-    folder, or with `only`, just in those folders."""
+    folder, or with `only`, just in those folders. `work`: the agent that does the work of an
+    AI without tools (ACTION work), by name."""
     now = now or datetime.now()
     files = ""
+    if work and home is None:
+        can = [WORK_FILES] if cfg.claude.allow_files else []
+        can += [WORK_WEB] if cfg.claude.allow_web else []
+        files = WORK.format(who=work, can=" and ".join(can)) if can else ""
     if home is not None:
         windows = sys.platform == "win32"
         if only:
@@ -462,7 +479,7 @@ def system_prompt(
             where=where,
             trash="Recycle Bin" if windows else "Trash",
         )
-    limits = "" if files else NO_COMMANDS
+    limits = "" if files and cfg.claude.allow_files else NO_COMMANDS
     allowed = [ACTION_HELP[name] for name in ACTION_HELP if name in cfg.claude.actions]
     if allowed:
         actions = ACTIONS.format(actions="\n".join(allowed), limits=limits) + _your_things(cfg)
@@ -488,7 +505,7 @@ def system_prompt(
         files=files,
         web=WEB_LINE if web else "",
         tools=(CONNECTORS.format(names=", ".join(connectors)) if connectors else "")
-        + (TOOLS_LINE if web or files or connectors else ""),
+        + (TOOLS_LINE if web or (files and home is not None) or connectors else ""),
         clock=STAMPED if stamped else CLOCK.format(date=_date(now), time=_time(now)),
         about=about,
         instructions=INSTRUCTIONS.format(text=instructions) if instructions else "",

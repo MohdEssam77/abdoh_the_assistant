@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 
 from abdoh.about import about
+from abdoh.claude import work
 from abdoh.claude.brain import (
     BUSY,
     CREDIT,
@@ -76,7 +77,11 @@ class OpenRouterBrain(Brain):
             "messages": [
                 {
                     "role": "system",
-                    "content": system_prompt(self.cfg, about=about(self.cfg, "openrouter")),
+                    "content": system_prompt(
+                        self.cfg,
+                        about=about(self.cfg, "openrouter"),
+                        work=work.name_for(self.cfg, "openrouter"),
+                    ),
                 },
                 {"role": "user", "content": content},
             ],

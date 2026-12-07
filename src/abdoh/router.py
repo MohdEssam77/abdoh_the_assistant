@@ -7,6 +7,7 @@ answering; the daemon speaks each one as soon as it comes.
 import itertools
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ from abdoh.claude.reply import (
     SHOW_SCREEN,
     UNDO_CHANGE,
     WATCH,
+    WORK,
     speakable,
 )
 from abdoh.claude.screen import ScreenCaptureError, capture_screen, front_window
@@ -67,6 +69,7 @@ SCREEN_OFF = "Looking at your screen is turned off in Abdoh's permissions."
 LOOKING = "Looking at your screen"
 REMEMBERING = "Remembering"
 READING_LOG = "Reading my log"
+WORKING = "Working on it"
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
 # "Pause listening" is asked first: once paused, only "Abdoh, start listening" gets through.
@@ -321,6 +324,7 @@ class Router:
         self._offer_at = 0.0
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
         self._in_steps = False  # one of several things asked at once is with Claude
+        self._work_stop = threading.Event()  # set: the agent's task stops (ACTION work)
         self.last_reply = ""  # what Abdoh said last, for "repeat that"
         self._run = run
         self._act = act
@@ -756,6 +760,7 @@ class Router:
         recalls: list[str] = []  # ... or what was said in an earlier conversation
         logs: list[str] = []  # ... or Abdoh's own log
         states: list[str] = []  # ... or what Codoh is doing
+        works: list[str] = []  # ... or has its account's agent do a task
 
         def act(kind: str, arg: str) -> None:
             if kind == LOOK:
@@ -769,6 +774,9 @@ class Router:
                 return
             if kind == CODOH_STATE:
                 states.append(arg)
+                return
+            if kind == WORK:
+                works.append(arg)
                 return
             if kind == WATCH:
                 if self._watch_action(arg):
@@ -889,6 +897,8 @@ class Router:
         if self.codoh is not None:
             allowed.append(CODOH)
             allowed.append(CODOH_STATE)  # once, like the log
+        if self._can_work(brain):
+            allowed.append(WORK)  # once, like the log
         if self.cfg.claude.allow_self_edit:
             allowed.extend(SELF_EDIT_ACTIONS)
             allowed.append(SETTING)
@@ -909,15 +919,18 @@ class Router:
                 spoken.append(sentence)
                 yield sentence
             yield from _drain(problems)
-            if (recalls or logs or states) and not turn.ignored:
+            if (recalls or logs or states or works) and not turn.ignored:
                 chunks.close()
                 if recalls:
                     chunks = self._recall(brain, recalls[0], request)
                 elif logs:
                     chunks = self._read_log(brain, logs[0], request)
-                else:
+                elif states:
                     chunks = self._codoh_state(brain, states[0], request)
-                allowed = [a for a in allowed if a not in (RECALL, LOOK, LOGS, CODOH_STATE)]
+                else:
+                    chunks = self._work(brain, works[0], request)
+                once = (RECALL, LOOK, LOGS, CODOH_STATE, WORK)
+                allowed = [a for a in allowed if a not in once]
                 for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                     yield from _drain(problems)
                     spoken.append(sentence)
@@ -1055,6 +1068,39 @@ class Router:
         self.on_activity(READING_LOG)
         works = self._how_it_works(arg)
         return brain.stream(logs.follow_up(self.cfg, arg, request, works=works), None)
+
+    def _can_work(self, brain) -> bool:
+        """Can this AI have its account's agent work (ACTION work)? Not Claude Code: it has
+        its own tools."""
+        from abdoh.claude import work
+
+        return work.wanted(self.cfg) and getattr(brain, "account_id", "") not in ("", "code")
+
+    def _work(self, brain, task: str, request: str):
+        """The AI asked its account's agent to do a task (ACTION work: task): the agent does
+        it, and the AI is asked again with what it reported. What went wrong is said instead."""
+        from abdoh.claude import work
+
+        worker = work.worker_for(self.cfg, getattr(brain, "account_id", ""))
+        if worker is None:
+            log.info("Asked for work, but there's no agent for it: %s", task)
+            return iter([work.NO_WORKER])
+        log.info("%s works on: %s", worker.who, task)
+        self.on_activity(WORKING)
+        self._work_stop.clear()
+        try:
+            result = work.run(self.cfg, worker, task, request, stop=self._work_stop)
+        except work.WorkError as e:
+            log.info("The work didn't finish: %s", e)
+            return iter([] if str(e) == work.STOPPED else [str(e)])
+        except Exception:
+            log.exception("%s failed", worker.who)
+            return iter([work.FAILED.format(who=worker.who)])
+        return brain.stream(work.follow_up(worker.who, task, request, result), None)
+
+    def stop_work(self) -> None:
+        """Stop the agent's task (you said stop, or talked over it)."""
+        self._work_stop.set()
 
     def _how_it_works(self, arg: str) -> str:
         """How Abdoh is meant to work, for the log's follow-up: the general text, and the

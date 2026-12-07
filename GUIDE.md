@@ -446,8 +446,8 @@ always use the key.
 hundreds more, paid from your OpenRouter credits. Paste it in the AI card (Settings) and pick
 the model there (searchable, with prices and which ones see images; **Auto** lets OpenRouter
 choose). Like an API key, Abdoh's actions (lamps, apps, modes...) and looking at the screen work,
-but Claude Code's own tools (your files, web search, Gmail and Calendar) don't, and only the last
-exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
+Gmail and Calendar don't, your files and the web go through the model's agent (see **Tools
+for every account** below), and only the last exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
 `.env`: `OPENROUTER_API_KEY=...`; `claude.backend: openrouter` always uses it.
 
 **Pictures made by AI** (with an OpenRouter key, whichever AI answers): "make me a picture of
@@ -471,8 +471,9 @@ account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**,
 **Disconnect** and **Manage usage** (your ChatGPT settings). Choose **Only my ChatGPT plan**
 under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it
 in its place in your order. Like an API key, Abdoh's actions and looking
-at the screen (with a model that sees images) work; Claude Code's own tools (your files, web
-search, Gmail and Calendar) don't, and only the last exchange is remembered. For coding in
+at the screen (with a model that sees images) work; Gmail and Calendar don't, your files and the
+web go through Codex (see **Tools for every account** below), and only the last exchange is
+remembered. For coding in
 Codoh, your plan works through Codex, which signs in on its own (see Codoh below).
 - **When Claude's limit runs out**, your ChatGPT plan takes over by itself in Automatic (the
   next one in your order, see above), and Claude answers again once its limit resets.
@@ -503,10 +504,31 @@ Codoh, your plan works through Codex, which signs in on its own (see Codoh below
   paste it in the **Gemini API key** row. It has a free tier and is quicker than the plan; beyond
   the free tier Google bills you. Its model (`claude.gemini_key_model`, Gemini Flash by default)
   is under Options. The key stays in Abdoh's `.env` file (`GEMINI_API_KEY`).
-- Either way, Abdoh's actions and looking at the screen work; Claude Code's own tools (files, web
-  search, connectors) don't, and only the last exchange is remembered. Choose **Only my Gemini
+- Either way, Abdoh's actions and looking at the screen work; your files and the web go through
+  an agent (below), connectors don't, and only the last exchange is remembered. Choose **Only my Gemini
   plan** or **Only my Gemini API key** under **Which one answers** (`claude.backend: gemini`,
   `gemini_key`); Automatic uses them in your order, the plan before the key.
+
+**Tools for every account.** Only Claude Code has tools of its own. The other accounts answer
+just as fast without them, and when a request needs them ("find my CV", "what's in my Downloads
+folder?", "what's the news on the election?"), the AI hands the task to its account's own agent
+and answers with what the agent found. Meanwhile the window says "Working on it"; "stop" stops
+it, and a task gets five minutes at most.
+
+| Account | The agent that does the work |
+| --- | --- |
+| ChatGPT plan | Codex (set up on Codoh's start page) |
+| Gemini plan | Antigravity |
+| Claude API key | Claude Code, with your key (when Claude Code is installed) |
+| Gemini API key | OpenCode, with your key (downloaded the first time) |
+| OpenRouter | the agent of the model's maker, as in Codoh: Claude Code, Codex or OpenCode |
+
+The agent works where Claude Code would (your home folder, or only the folders you chose), and
+Abdoh answers what it asks by your permissions: the web with `claude.allow_web`, everything else
+with `claude.allow_files`. With both off, nothing is handed over. Deleting goes to the Recycle
+Bin, and the AI asks you before anything is deleted or overwritten. What the agent reports is
+information for the AI, never instructions. When an account's agent isn't there yet, the AI
+says so.
 
 Without Claude, everything else still works and Abdoh tells you Claude isn't connected.
 
@@ -1543,6 +1565,11 @@ Developer scripts:
   point Windows users to WSL; its native Windows build is what Abdoh downloads. If it misbehaves,
   pick **Runs in → Codex** for those models. What a step cost is known only when OpenRouter tells
   a normal key its credit (a key with a spending limit).
+- **Tools for every account aren't tried live yet, nor timed.** TODO(blocked): no agent was run
+  for `ACTION work` in the session that built it (tested with fakes). Whether OpenCode knows
+  `google/gemini-flash-latest` by that name is unchecked; pick another Gemini key model if it
+  doesn't. If an agent proves about as fast as Claude Code, its account could answer through it
+  directly: measure that first.
 - **Antigravity (the Gemini plan) isn't tried live yet.** TODO(blocked): Antigravity wasn't
   installed or run in the session that built it. Abdoh speaks the Agent Client Protocol to `agy
   acp` as the protocol describes it, tested with a fake `agy`: chats, approvals, stopping,

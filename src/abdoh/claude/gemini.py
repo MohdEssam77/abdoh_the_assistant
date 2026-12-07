@@ -20,6 +20,7 @@ import time
 from collections.abc import Iterator
 
 from abdoh.about import about
+from abdoh.claude import work
 from abdoh.claude.brain import (
     BUSY,
     KEY,
@@ -80,7 +81,11 @@ class GeminiKeyBrain(Brain):
             "messages": [
                 {
                     "role": "system",
-                    "content": system_prompt(self.cfg, about=about(self.cfg, "gemini_key")),
+                    "content": system_prompt(
+                        self.cfg,
+                        about=about(self.cfg, "gemini_key"),
+                        work=work.name_for(self.cfg, "gemini_key"),
+                    ),
                 },
                 {"role": "user", "content": content},
             ],
@@ -304,7 +309,9 @@ class GeminiPlanBrain(Brain):
         from abdoh.codoh.agents.acp import image_block
 
         state = self.state_now()
-        rules = system_prompt(self.cfg, about=about(self.cfg, "gemini"))
+        rules = system_prompt(
+            self.cfg, about=about(self.cfg, "gemini"), work=work.name_for(self.cfg, "gemini")
+        )
         said = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
         text = f"{ANSWER_ONLY}\n\n<abdoh_instructions>\n{rules}\n</abdoh_instructions>\n\n{said}"
         out = [{"type": "text", "text": text}]
