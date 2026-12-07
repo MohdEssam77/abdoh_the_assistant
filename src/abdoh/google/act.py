@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 PREVIEW_CHARS = 90
 UNKNOWN = "I didn't understand what to do in Gmail."
+NO_ID = "I couldn't tell which email that was."
 CALENDAR_UNKNOWN = "I didn't understand what to do in the calendar."
 NEED_ADDRESS = "I need {who}'s email address to invite them."
 DAY = timedelta(days=1)
@@ -69,6 +70,10 @@ class MailChange:
         """What to say ("" when it's done and there's nothing to add)."""
         parts = _parts(arg)
         verb = parts[0].lower().replace(" ", "_") if parts else ""
+        if verb in ("reply", "reply_all", "forward", "archive", "mark", "trash") and (
+            len(parts) < 2 or not parts[1]
+        ):
+            return NO_ID
         try:
             if verb == "send":
                 to, subject, text = (parts[1:4] + ["", "", ""])[:3]
@@ -255,6 +260,8 @@ class CalendarChange:
         try:
             if verb == "add":
                 return self._add(*fields[:5])
+            if verb in ("change", "move", "update", "delete", "remove", "cancel") and not fields[0]:
+                return "I couldn't tell which event that was."
             if verb in ("change", "move", "update"):
                 return self._change(*fields[:6])
             if verb in ("delete", "remove", "cancel"):

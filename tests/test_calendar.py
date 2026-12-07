@@ -264,3 +264,11 @@ def test_offered_with_googles_calendar_but_not_claude_codes(tmp_path):
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
                      "scopes": ["openid", GMAIL_SCOPE]})  # fmt: skip
     assert auth.offered(cfg) == (True, False)
+
+
+def test_change_or_delete_without_an_id_asks_nothing(tmp_path):
+    router, google, _, _ = calendar_router(tmp_path, ["ACTION calendar: delete\n"],
+                                           ["ACTION calendar: change | | Dentist\n"])  # fmt: skip
+    assert said(router, "cancel it") == "I couldn't tell which event that was."
+    assert said(router, "rename it") == "I couldn't tell which event that was."
+    assert google.sent == []
