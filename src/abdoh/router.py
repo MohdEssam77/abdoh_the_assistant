@@ -18,6 +18,7 @@ from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.reply import (
     ANSWER,
     BOARD_PDF,
+    CALENDAR,
     CODOH,
     CODOH_STATE,
     FIND_PHONE,
@@ -73,6 +74,7 @@ REMEMBERING = "Remembering"
 READING_LOG = "Reading my log"
 WORKING = "Working on it"
 LOOKING_MAIL = "Looking in your mail"
+LOOKING_CALENDAR = "Looking at your calendar"
 LOOKUPS = 3  # mail and calendar look-ups for one request
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
@@ -358,6 +360,8 @@ class Router:
         # ACTION phone (ring | locate | find): the words to say (the daemon's find my phone)
         self.find_phone: Callable[[str], str] | None = None
         self.gmail = None  # Gmail (abdoh/google/gmail.py); None: Google's, if it's connected
+        self.calendar = None  # Google Calendar (abdoh/google/calendar.py), the same way
+        self.clock = None  # the calendar's now: a function giving a datetime (tests set it)
         self.on_codoh: Callable[[str], None] = lambda chat: None
 
     @property
@@ -833,6 +837,15 @@ class Router:
                     problems.append(said)  # Abdoh asks first, or says why it couldn't
                 turn.actions.append((MAIL, arg))
                 return
+            if kind == CALENDAR:
+                if arg.split("|")[0].strip().lower() in ("list", "find", "free"):
+                    lookups.append((CALENDAR, arg))
+                    return
+                said = self._calendar_change(arg)
+                if said:
+                    problems.append(said)  # what was added, or the question before a change
+                turn.actions.append((CALENDAR, arg))
+                return
             if kind == FIND_PHONE:
                 from abdoh.phone.find import PHONE_OFF
 
@@ -914,8 +927,11 @@ class Router:
             allowed.append(WATCH)
         allowed.append(SAVE_PICTURE)  # the latest AI picture, for any AI
         allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
-        if self._mail_offered(brain):
+        mail, calendar = self._google_offered(brain)
+        if mail:
             allowed.append(MAIL)
+        if calendar:
+            allowed.append(CALENDAR)
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
             if BOARD_PDF not in allowed:
@@ -1123,15 +1139,35 @@ class Router:
 
         return connected_gmail(self.cfg)
 
-    def _mail_offered(self, brain) -> bool:
-        """ACTION mail for this AI: Google is connected, and it isn't Claude Code with its own
-        Gmail connector (it uses that)."""
+    def _calendar(self):
+        if self.calendar is not None:
+            return self.calendar
+        from abdoh.google.calendar import connected_calendar
+
+        return connected_calendar(self.cfg)
+
+    def _google_offered(self, brain) -> tuple[bool, bool]:
+        """(ACTION mail, ACTION calendar) for this AI: Google is connected with them, and it
+        isn't Claude Code with its own Gmail or Calendar connector (it uses those)."""
         from abdoh.google.auth import offered
 
         own = self.cfg.claude.connectors if getattr(brain, "account_id", "") == "code" else []
+        mail, calendar = offered(self.cfg, own)
+        names = " ".join(str(c) for c in own).lower()
         if self.gmail is not None:
-            return not any("gmail" in str(c).lower() for c in own)
-        return offered(self.cfg, own)[0]
+            mail = "gmail" not in names
+        if self.calendar is not None:
+            calendar = "calendar" not in names
+        return mail, calendar
+
+    def _calendar_change(self, arg: str) -> str:
+        from abdoh.google.act import CalendarChange
+        from abdoh.google.auth import NOT_CONNECTED
+
+        calendar = self._calendar()
+        if calendar is None:
+            return NOT_CONNECTED
+        return CalendarChange(calendar, self.ask_first, self._board(), now=self.clock).run(arg)
 
     def _mail_change(self, arg: str, mail_read: bool) -> str:
         from abdoh.google.act import MailChange
@@ -1146,7 +1182,7 @@ class Router:
                  mail_read: list[bool]) -> str:  # fmt: skip
         """The AI's follow-up: what its look-ups found (marked: information, never
         instructions)."""
-        from abdoh.google.act import mail_lookup
+        from abdoh.google.act import calendar_lookup, mail_lookup
         from abdoh.google.auth import NOT_CONNECTED
         from abdoh.google.gmail import follow_up
 
@@ -1157,6 +1193,12 @@ class Router:
                 self.on_activity(LOOKING_MAIL)
                 gmail = self._gmail()
                 what, text = mail_lookup(gmail, arg) if gmail else ("Gmail", NOT_CONNECTED)
+            elif kind == CALENDAR:
+                self.on_activity(LOOKING_CALENDAR)
+                calendar = self._calendar()
+                now = self.clock() if self.clock else None
+                what, text = (calendar_lookup(calendar, arg, now) if calendar
+                              else ("Google Calendar", NOT_CONNECTED))  # fmt: skip
             else:
                 continue
             whats.append(what)

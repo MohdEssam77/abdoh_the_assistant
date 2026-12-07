@@ -3,19 +3,39 @@
 Look-ups (mail: search, read; calendar: list, find, free) give text for the AI's follow-up.
 Changes happen here; what can't be undone or reaches other people waits for the user's own
 yes (`ask_first`): sending mail always, unless "send without asking" is on and no mail was
-read in this request (an email can't make Abdoh send anything), trashing mail always.
+read in this request (an email can't make Abdoh send anything), trashing mail always; in the
+calendar, inviting guests, changing and deleting (adding an event of one's own just happens).
 """
 
 import logging
+import re
 from collections.abc import Callable
+from datetime import datetime, time, timedelta
+from email.utils import parseaddr
 
 from abdoh.google.auth import Account, GoogleError
+from abdoh.google.calendar import (
+    FIND_AHEAD,
+    FIND_BACK,
+    WEEK,
+    Calendar,
+    free_lines,
+    google_time,
+    local,
+    span,
+    spoken,
+    when,
+)
+from abdoh.google.calendar import lines as calendar_lines
 from abdoh.google.gmail import MARKS, Gmail, everyone, lines, name_of
 
 log = logging.getLogger(__name__)
 
 PREVIEW_CHARS = 90
 UNKNOWN = "I didn't understand what to do in Gmail."
+CALENDAR_UNKNOWN = "I didn't understand what to do in the calendar."
+NEED_ADDRESS = "I need {who}'s email address to invite them."
+DAY = timedelta(days=1)
 
 
 def _parts(arg: str) -> list[str]:
@@ -143,3 +163,190 @@ class MailChange:
         self.ask_first(trash)
         return (f'Move "{original["subject"] or "no subject"}" from {name_of(original["from"])} '
                 "to the trash?")  # fmt: skip
+
+
+# ----- Google Calendar (story 179) -----
+
+
+def _range(first: str, last: str, zone, now: datetime) -> tuple[datetime, datetime]:
+    """`list`'s from and to: from now for a week without them; a date alone is the whole day."""
+
+    def midnight(day) -> datetime:
+        return local(datetime.combine(day, time(0)), zone)
+
+    start = when(first, zone)
+    if start is None:
+        start = now
+    elif not isinstance(start, datetime):
+        start = midnight(start)
+    end = when(last, zone, base=start.date())
+    if end is None:
+        end = now + WEEK if not first else midnight(start.date() + DAY)
+    elif not isinstance(end, datetime):
+        end = midnight(end + DAY)  # to the end of that day
+    return start, end if end > start else start + DAY
+
+
+def calendar_lookup(calendar: Calendar, arg: str, now: datetime | None = None) -> tuple[str, str]:
+    """(what was looked up, what was found) for `list | <from> | <to>`, `find | <words>` or
+    `free | <day>`."""
+    parts = _parts(arg) + ["", ""]
+    verb, zone = parts[0].lower(), calendar.zone
+    now = local(now or datetime.now(), zone)
+    try:
+        if verb == "find":
+            words = "|".join(p for p in parts[1:] if p)
+            found = calendar.events(now - FIND_BACK, now + FIND_AHEAD, words)
+            return f"events matching {words!r}", calendar_lines(found)
+        if verb == "free":
+            day = when(parts[1], zone) or now.date()
+            day = day.date() if isinstance(day, datetime) else day
+            gaps, busy = calendar.free(day, now)
+            return f"free times on {day:%A %Y-%m-%d}", free_lines(day, gaps, busy)
+        start, end = _range(parts[1], parts[2], zone, now)
+        what = f"your calendar from {start:%a %Y-%m-%d %H:%M} to {end:%a %Y-%m-%d %H:%M}"
+        return what, calendar_lines(calendar.events(start, end))
+    except ValueError as e:
+        return "your calendar", f"({e})"
+    except GoogleError as e:
+        return "Google Calendar", f"(Google Calendar couldn't be asked: {e})"
+
+
+def _guests(text: str) -> list[str]:
+    """The guests' email addresses ("Anna <anna@x.org>, sam@y.com"); ValueError for a name
+    without one."""
+    found = []
+    for item in re.split(r"[,;]|\band\b", str(text or "")):
+        item = item.strip()
+        if not item:
+            continue
+        address = parseaddr(item)[1]
+        if "@" not in address:
+            raise ValueError(NEED_ADDRESS.format(who=item))
+        found.append(address)
+    return found
+
+
+def _together(names: list[str]) -> str:
+    """ "Anna", "Anna and Sam", "Anna, Sam and Lea"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+class CalendarChange:
+    """One changing `ACTION calendar` line: add, change or delete. Adding without guests just
+    happens; inviting, changing and deleting ask first (`ask_first`, like MailChange)."""
+
+    def __init__(self, calendar: Calendar, ask_first: Callable, show: Callable | None = None,
+                 now: Callable[[], datetime] | None = None):  # fmt: skip
+        self.calendar = calendar
+        self.ask_first = ask_first
+        self.show = show
+        self._clock = now
+
+    def now(self) -> datetime:
+        zone = self.calendar.zone
+        return local(self._clock() if self._clock else datetime.now(), zone)
+
+    def run(self, arg: str) -> str:
+        """What to say: what was done, or the question that waits for the user's yes."""
+        parts = _parts(arg)
+        verb = parts[0].lower() if parts else ""
+        fields = parts[1:] + [""] * 6
+        try:
+            if verb == "add":
+                return self._add(*fields[:5])
+            if verb in ("change", "move", "update"):
+                return self._change(*fields[:6])
+            if verb in ("delete", "remove", "cancel"):
+                return self._delete(fields[0])
+        except (ValueError, GoogleError) as e:
+            return str(e)
+        return CALENDAR_UNKNOWN
+
+    def _add(self, title: str, start_text: str, end_text: str, place: str, guests: str) -> str:
+        if not title:
+            return "I need what to call it."
+        start, end = span(start_text, end_text, self.calendar.zone)
+        invite = _guests(guests)
+        said = spoken(start, end, self.now())
+        if not invite:
+            self.calendar.add(title, start, end, place)
+            log.info("Calendar: added an event")
+            return f"Added {title}, {said}."
+
+        def add() -> str:
+            try:
+                self.calendar.add(title, start, end, place, invite)
+            except GoogleError as e:
+                return str(e)
+            log.info("Calendar: added an event with %d guests", len(invite))
+            return "Added it and sent the invitations."
+
+        self._show(title, said, place, [f"Invite {_together(invite)}"])
+        self.ask_first(add)
+        return f"Add {title}, {said}, and invite {_together(invite)}?"
+
+    def _change(self, event_id: str, title: str, start_text: str, end_text: str, place: str,
+                guests: str) -> str:  # fmt: skip
+        old = self.calendar.event(event_id)
+        now, zone = self.now(), self.calendar.zone
+        changes, said = {}, []
+        if start_text or end_text:
+            start_text = start_text or old["start"].isoformat()
+            start, end = span(start_text, end_text, zone)
+            if not end_text and isinstance(start, datetime) == old["timed"]:
+                end = start + (old["end"] - old["start"])  # it keeps its length
+            changes["start"], changes["end"] = google_time(start), google_time(end)
+            said.append(f"move it to {spoken(start, end, now)}")
+        if title:
+            changes["summary"] = title
+            said.append(f'call it "{title}"')
+        if place:
+            changes["location"] = place
+            said.append(f"put it at {place}")
+        known = {str(a.get("email", "")).lower() for a in old["attendees"]}
+        invite = [g for g in _guests(guests) if g.lower() not in known]
+        if invite:
+            changes["attendees"] = old["attendees"] + [{"email": g} for g in invite]
+            said.append(f"invite {_together(invite)}")
+        if not changes:
+            return "I didn't get what to change."
+        tell = bool(invite) or (old["mine"] and bool(old["guests"]))
+        if tell and old["guests"]:
+            said.append("tell the guests")
+        title_now = old["title"]
+
+        def change() -> str:
+            try:
+                self.calendar.change(old["id"], changes, tell)
+            except GoogleError as e:
+                return str(e)
+            log.info("Calendar: changed an event")
+            return "Changed it."
+
+        when_now = spoken(old["start"], old["end"], now)
+        self._show(title_now, when_now, old["place"], [s[0].upper() + s[1:] for s in said])
+        self.ask_first(change)
+        return f"Change {title_now}, {when_now}: {_together(said)}?"
+
+    def _delete(self, event_id: str) -> str:
+        old = self.calendar.event(event_id)
+        tell = old["mine"] and bool(old["guests"])
+
+        def delete() -> str:
+            try:
+                self.calendar.delete(old["id"], tell)
+            except GoogleError as e:
+                return str(e)
+            log.info("Calendar: deleted an event")
+            return "Deleted it."
+
+        self.ask_first(delete)
+        also = " and tell the guests" if tell else ""
+        return f"Delete {old['title']}, {spoken(old['start'], old['end'], self.now())}{also}?"
+
+    def _show(self, title: str, said: str, place: str, more: list[str]) -> None:
+        if self.show is None:
+            return
+        lines_ = [f"**{title}**", said] + ([f"At {place}"] if place else []) + more
+        self.show("  \n".join(lines_))
