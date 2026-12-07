@@ -52,7 +52,8 @@ def find(query: str, groups: list[dict]) -> list[dict]:
         for model in group.get("models") or []:
             points = score(query, model)
             if points:
-                found.append((points, {"account": group["account"], "agent": group["agent"],
+                agent = model.get("agent") or group["agent"]  # OpenRouter's: by its maker
+                found.append((points, {"account": group["account"], "agent": agent,
                                        "model": model["id"], "name": model.get("name") or
                                        model["id"]}))  # fmt: skip
     if not found:

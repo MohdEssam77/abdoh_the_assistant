@@ -187,6 +187,7 @@ def models(fetch: Callable[[], dict] | None = None) -> list[dict]:
                 "name": m.get("name") or m.get("id", ""),
                 "images": "image" in (arch.get("input_modalities") or []),
                 "price": _price(m.get("pricing") or {}),
+                "tools": "tools" in (m.get("supported_parameters") or []),  # Codoh needs them
             })  # fmt: skip
         found = [m for m in found if m["id"] and ":batch" not in m["id"]]  # batch: answers late
         found.sort(key=lambda m: m["name"].lower())
@@ -198,6 +199,7 @@ def models(fetch: Callable[[], dict] | None = None) -> list[dict]:
                     "name": "Auto (OpenRouter picks)",
                     "images": True,
                     "price": "",
+                    "tools": False,
                 },
             )
         else:

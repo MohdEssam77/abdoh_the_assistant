@@ -70,9 +70,13 @@ def effort_value(option: dict | None, effort: str) -> str:
 
 
 class AntigravityChat:
-    """One chat's Antigravity (started when the first message is sent)."""
+    """One chat's Antigravity (started when the first message is sent). Any agent that speaks
+    ACP works the same way: a subclass says its name, command, environment and what to say
+    when it fails (agents/opencode.py)."""
 
     agent = "antigravity"  # its name in codoh.agents.AGENTS
+    who = "Antigravity"
+    START_FAILED, DIED, FRESH, REFUSED, NO_MODEL = START_FAILED, DIED, FRESH, REFUSED, NO_MODEL
 
     def __init__(
         self,
@@ -129,12 +133,12 @@ class AntigravityChat:
                 self._on_exit, popen=self._popen, name="antigravity",
             )  # fmt: skip
         except OSError as e:
-            log.error("Codoh couldn't start Antigravity (%s): %s", self.exe, e)
+            log.error("Codoh couldn't start %s (%s): %s", self.who, self.exe, e)
             self._agent = None
-            raise RuntimeError(START_FAILED) from e
+            raise RuntimeError(self.START_FAILED) from e
         self._ready = False
         self._applied = {}
-        log.info("Codoh: Antigravity started in %s", self.folder)
+        log.info("Codoh: %s started in %s", self.who, self.folder)
 
     def _prepare(self, agent: AcpAgent) -> None:
         """The handshake and the chat's session. Raises AppServerError."""
@@ -150,12 +154,12 @@ class AntigravityChat:
                 except AppServerError as e:
                     if needs_sign_in(e):
                         raise
-                    log.info("Codoh: Antigravity couldn't load %s: %s", self.session_id, e)
-                    self._emit({"type": "note", "text": FRESH})
+                    log.info("Codoh: %s couldn't load %s: %s", self.who, self.session_id, e)
+                    self._emit({"type": "note", "text": self.FRESH})
                 finally:
                     self._loading = False
             elif self.session_id:
-                self._emit({"type": "note", "text": FRESH})
+                self._emit({"type": "note", "text": self.FRESH})
             if session is None:
                 session = agent.new_session(self.folder)
                 found = str(session.get("sessionId") or "")
@@ -171,14 +175,15 @@ class AntigravityChat:
         session = self._session
         if self.model and self.model != self._applied.get("model"):
             try:
+                model = self.model_id(self.model)
                 if session.get("models") or not config_option(session, "model"):
-                    agent.set_model(self.session_id, self.model)
+                    agent.set_model(self.session_id, model)
                 else:
                     agent.set_option(self.session_id,
-                                     config_option(session, "model")["id"], self.model)  # fmt: skip
+                                     config_option(session, "model")["id"], model)  # fmt: skip
             except AppServerError as e:
-                log.info("Codoh: Antigravity didn't take the model %s: %s", self.model, e)
-                self._emit({"type": "note", "text": NO_MODEL.format(model=self.model)})
+                log.info("Codoh: %s didn't take the model %s: %s", self.who, self.model, e)
+                self._emit({"type": "note", "text": self.NO_MODEL.format(model=self.model)})
             self._applied["model"] = self.model
         if self.mode != self._applied.get("mode"):
             offered = modes_of(session)
@@ -191,7 +196,7 @@ class AntigravityChat:
                     else:
                         agent.set_option(self.session_id, option["id"], wanted)
                 except AppServerError as e:
-                    log.info("Codoh: Antigravity didn't take the mode %s: %s", wanted, e)
+                    log.info("Codoh: %s didn't take the mode %s: %s", self.who, wanted, e)
             self._applied["mode"] = self.mode
         if self.effort != self._applied.get("effort"):
             option = config_option(session, "thought_level")
@@ -200,13 +205,13 @@ class AntigravityChat:
                 try:
                     agent.set_option(self.session_id, option["id"], value)
                 except AppServerError as e:
-                    log.info("Codoh: Antigravity didn't take the effort %s: %s", value, e)
+                    log.info("Codoh: %s didn't take the effort %s: %s", self.who, value, e)
             self._applied["effort"] = self.effort
 
     # ----- what the user does -----
 
     def send(self, text: str) -> None:
-        """A message from the user: starts Antigravity if needed; the reply comes as events.
+        """A message from the user: starts the agent if needed; the reply comes as events.
         Raises RuntimeError when it can't start."""
         with self._lock:
             if not self.alive():
@@ -232,7 +237,7 @@ class AntigravityChat:
             self._finish(reason)
         except AppServerError as e:
             if self.busy:
-                log.warning("Codoh: Antigravity's turn failed: %s", e)
+                log.warning("Codoh: %s's turn failed: %s", self.who, e)
                 self._finish("", e)
 
     def interrupt(self) -> None:
@@ -253,7 +258,7 @@ class AntigravityChat:
         asked = self._requests.pop(str(request_id), None)
         agent = self._agent
         if asked is None or agent is None:
-            log.info("Codoh: Antigravity no longer waits for %s", request_id)
+            log.info("Codoh: %s no longer waits for %s", self.who, request_id)
             return
         agent.choose(asked["id"], pick_option(asked["options"], allow, bool(rules)))
 
@@ -273,7 +278,24 @@ class AntigravityChat:
         if agent is not None:
             agent.close()
 
-    # ----- what Antigravity says -----
+    def model_id(self, model: str) -> str:
+        """The chat's model as the agent names it."""
+        return model
+
+    def problem(self, error: Exception) -> tuple[str, bool]:
+        """What to say when a turn failed, and whether it's the plan's limit."""
+        from abdoh.claude.chain import why
+
+        if needs_sign_in(error):
+            return NOT_SIGNED_IN, False
+        if used_up(error):
+            text = why("gemini", "limit", 0.0, time.time())
+            return f"{text[:1].upper()}{text[1:]}.", True
+        if getattr(error, "gone", False):
+            return self.DIED, False
+        return str(error)[:600] or self.DIED, False
+
+    # ----- what the agent says -----
 
     def _emit(self, event: dict) -> None:
         try:
@@ -285,8 +307,8 @@ class AntigravityChat:
         if not self.busy or self._agent is None:
             return  # closed by Codoh, or between replies
         if detail:
-            log.warning("Codoh: Antigravity ended: %s", detail[-300:])
-        self._finish("cancelled" if self._stopping else "", AppServerError(DIED, gone=True))
+            log.warning("Codoh: %s ended: %s", self.who, detail[-300:])
+        self._finish("cancelled" if self._stopping else "", AppServerError(self.DIED, gone=True))
 
     def _on_update(self, session_id: str, update: dict) -> None:
         if self._loading or (session_id and self.session_id and session_id != self.session_id):
@@ -362,8 +384,6 @@ class AntigravityChat:
 
     def _finish(self, reason: str, error: Exception | None = None) -> None:
         """The turn ended: done, with what went wrong."""
-        from abdoh.claude.chain import why
-
         with self._lock:
             if not self.busy:
                 return
@@ -376,19 +396,10 @@ class AntigravityChat:
         seconds = time.monotonic() - self._started_at if self._started_at else 0.0
         message, limit = None, False
         if error is not None and not stopped:
-            if needs_sign_in(error):
-                message = NOT_SIGNED_IN
-            elif used_up(error):
-                limit = True
-                text = why("gemini", "limit", 0.0, time.time())
-                message = f"{text[:1].upper()}{text[1:]}."
-            elif getattr(error, "gone", False):
-                message = DIED
-            else:
-                message = str(error)[:600] or DIED
-            log.warning("Codoh: Antigravity reported an error: %s", str(error)[:300])
+            message, limit = self.problem(error)
+            log.warning("Codoh: %s reported an error: %s", self.who, str(error)[:300])
         elif reason == "refusal":
-            message = REFUSED
+            message = self.REFUSED
         failed = message is not None
         self._emit({"type": "done", "ok": not failed, "error": message, "limit": limit,
                     "resets_at": None, "stopped": stopped,

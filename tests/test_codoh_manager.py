@@ -97,11 +97,38 @@ class FakeAgy:
         pass
 
 
+class FakeOpenCode:
+    """OpenCode (agents/opencode.py): downloaded or not."""
+
+    def __init__(self, world):
+        self.world = world
+        self.setups = 0
+
+    def exe(self):
+        return self.world.tmp_path / "opencode.exe" if self.world.opencode else None
+
+    def status(self):
+        return {"state": "ready" if self.world.opencode else "missing", "progress": 0.0,
+                "error": "", "version": ""}  # fmt: skip
+
+    def setup(self):
+        self.setups += 1
+        return {"state": "downloading", "progress": 0.25, "error": "", "version": ""}
+
+
+OPENROUTER = [
+    {"id": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5", "tools": True},
+    {"id": "openai/gpt-6.2", "name": "OpenAI: GPT-6.2", "tools": True},
+    {"id": "qwen/qwen4-coder", "name": "Qwen: Qwen4 Coder", "tools": True, "price": "$1 / $2"},
+    {"id": "some/chat-only", "name": "Chat only", "tools": False},
+]
+
+
 class World:
     """Codoh with fake engines, a fake Claude Code, and ChatGPT and Gemini plans that may be
     there."""
 
-    def __init__(self, tmp_path, chatgpt=True, claude=True, gemini=False):
+    def __init__(self, tmp_path, chatgpt=True, claude=True, gemini=False, opencode=True):
         self.tmp_path = tmp_path
         self.cfg = Config(app_dir=tmp_path / "app")
         self.folder = tmp_path / "project"
@@ -111,6 +138,7 @@ class World:
         self.codex_models = [{"id": "gpt-6.2", "name": "GPT-6.2", "line": ""}]
         self.claude = claude
         self.gemini = gemini
+        self.opencode = opencode
         self.clock = Clock()
         self.codoh = self.make()
 
@@ -130,6 +158,13 @@ class World:
             self.engines.append(engine)
             return engine
 
+        def opencode(exe, folder, on_event, **settings):
+            engine = FakeEngine("opencode", folder, on_event, exe=exe, **settings)
+            self.engines.append(engine)
+            return engine
+
+        self.fake_opencode = FakeOpenCode(self)
+
         return Codoh(
             self.cfg,
             find_code=lambda _: self.tmp_path / "claude.exe" if self.claude else None,
@@ -138,6 +173,9 @@ class World:
             codex=FakeCodex(self),
             make_agy=agy,
             agy=FakeAgy(self),
+            make_opencode=opencode,
+            opencode=self.fake_opencode,
+            openrouter_models=lambda: OPENROUTER,
             probe=lambda exe, folder: {
                 "models": [{"id": "opus", "name": "Opus 5.5"}],
                 "plan": "Pro",
@@ -435,7 +473,7 @@ def test_models_of_both_plans(world):
     deadline = time.monotonic() + 3
     while not world.codoh.claude_models and time.monotonic() < deadline:
         time.sleep(0.01)
-    claude, chatgpt, gemini = world.codoh.models()["accounts"]  # in the user's AI order
+    claude, chatgpt, gemini, openrouter = world.codoh.models()["accounts"]  # the user's order
     assert claude["models"] == [{"id": "opus", "name": "Opus 5.5"}] and claude["plan"] == "Pro"
     assert claude["agent"] == "claude" and claude["ready"]
     assert chatgpt["models"] == [{"id": "gpt-6.2", "name": "GPT-6.2", "line": ""}]
@@ -445,7 +483,8 @@ def test_models_of_both_plans(world):
     assert gemini["setup"] == "missing" and "Settings → AI → Gemini plan" in gemini["why"]
     world.cfg.claude.order = ["gemini", "chatgpt", "code"]
     accounts = [g["account"] for g in world.codoh.models()["accounts"]]
-    assert accounts == ["gemini", "chatgpt", "claude"]
+    assert accounts == ["gemini", "chatgpt", "claude", "openrouter"]
+    assert not openrouter["ready"] and "OpenRouter key" in openrouter["why"]
 
 
 def test_a_gemini_chat_runs_antigravity(tmp_path):
@@ -744,3 +783,104 @@ def test_stop_drops_what_was_queued(world):
     notes = [i["text"] for i in items(codoh, chat, "note")]
     assert "Not sent: then run them all" in notes
     assert codoh.chat(chat)["queued"] == [] and not codoh.chat(chat)["running"]
+
+
+# ----- OpenRouter's models (story 172) -----
+
+
+def openrouter_world(tmp_path, **kwargs):
+    import time
+
+    world = World(tmp_path, **kwargs)
+    world.cfg.openrouter_api_key = "sk-or-test"
+    world.codoh.models()
+    deadline = time.monotonic() + 3
+    while not world.codoh.openrouter_models and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return world
+
+
+def test_openrouters_models_each_run_in_their_makers_agent(tmp_path):
+    world = openrouter_world(tmp_path)
+    group = next(g for g in world.codoh.models()["accounts"] if g["account"] == "openrouter")
+    assert group["ready"] and group["search"]
+    assert [(m["id"], m["agent"]) for m in group["models"]] == [
+        ("anthropic/claude-sonnet-5.5", "claude"), ("openai/gpt-6.2", "codex"),
+        ("qwen/qwen4-coder", "opencode")]  # fmt: skip
+    assert group["models"][2]["line"] == "$1 / $2"  # only the ones that use tools
+    codoh = world.codoh
+    for model, kind in (("anthropic/claude-sonnet-5.5", "claude"), ("openai/gpt-6.2", "codex"),
+                        ("qwen/qwen4-coder", "opencode")):  # fmt: skip
+        chat = codoh.new_chat(str(world.folder), account="openrouter", model=model)["chat"]
+        assert chat["agent"] == kind
+        assert codoh.send(chat["id"], "add a test")["ok"]
+        engine = world.engines[-1]
+        assert engine.agent == kind and engine.settings["model"] == model
+    claude, codex, opencode = world.engines
+    env = claude.settings["extra_env"]
+    assert env["ANTHROPIC_BASE_URL"] == "https://openrouter.ai/api"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "sk-or-test" and env["ANTHROPIC_API_KEY"] == ""
+    home = tmp_path / "app" / "agents" / "codex-openrouter"
+    assert codex.settings["extra_env"] == {
+        "CODEX_HOME": str(home),
+        "OPENROUTER_API_KEY": "sk-or-test",
+    }
+    config = (home / "config.toml").read_text(encoding="utf-8")
+    assert 'env_key = "OPENROUTER_API_KEY"' in config and "sk-or-test" not in config
+    assert opencode.settings["key"] == "sk-or-test"
+
+
+def test_a_model_whose_agent_isnt_there_runs_in_opencode(tmp_path):
+    world = openrouter_world(tmp_path, chatgpt=False)
+    chat = world.codoh.new_chat(str(world.folder), account="openrouter",
+                                model="openai/gpt-6.2")["chat"]  # fmt: skip
+    assert world.codoh.send(chat["id"], "hi")["ok"]
+    assert world.engines[-1].agent == "opencode"
+
+
+def test_opencode_is_downloaded_the_first_time(tmp_path):
+    world = openrouter_world(tmp_path, opencode=False)
+    chat = world.codoh.new_chat(str(world.folder), account="openrouter",
+                                model="qwen/qwen4-coder")["chat"]  # fmt: skip
+    answer = world.codoh.send(chat["id"], "hi")
+    assert not answer["ok"] and answer["error"] == "Downloading OpenCode… 25%"
+    assert world.fake_opencode.setups == 1
+
+
+def test_running_a_model_in_another_agent(tmp_path):
+    world = openrouter_world(tmp_path)
+    codoh = world.codoh
+    chat = codoh.new_chat(str(world.folder), account="openrouter",
+                          model="qwen/qwen4-coder")["chat"]  # fmt: skip
+    changed = codoh.configure(chat["id"], {"agent": "codex"})
+    assert changed["ok"] and changed["chat"]["agent"] == "codex"
+    assert codoh.configure(chat["id"], {"agent": "claude"})["error"].startswith("Claude Code runs")
+    plain = world.chat()
+    assert not codoh.configure(plain, {"agent": "codex"})["ok"]
+    moved = codoh.configure(chat["id"], {"model": "openrouter:anthropic/claude-sonnet-5.5"})
+    assert moved["ok"] and moved["chat"]["agent"] == "claude"
+
+
+def test_the_credit_is_checked_first_and_the_cost_said_after(tmp_path, monkeypatch):
+    import time
+
+    from abdoh.claude import openrouter
+
+    credit = {"left": 0.0}
+    monkeypatch.setattr(openrouter, "known_credit", lambda key: credit["left"])
+    monkeypatch.setattr(openrouter, "credit_left", lambda key, http=None, fresh=False: 0.2)
+    world = openrouter_world(tmp_path)
+    codoh = world.codoh
+    chat_id = codoh.new_chat(str(world.folder), account="openrouter",
+                             model="qwen/qwen4-coder")["chat"]["id"]  # fmt: skip
+    answer = codoh.send(chat_id, "hi")
+    assert not answer["ok"] and "credit has run out" in answer["error"]
+    credit["left"] = 0.3
+    assert codoh.send(chat_id, "hi")["ok"]
+    texts = lambda: [i.get("text") for i in codoh.chat(chat_id)["items"]]  # noqa: E731
+    assert "Your OpenRouter credit is low: $0.30 left." in texts()
+    world.engines[-1].on_event({"type": "done", "ok": True})
+    deadline = time.monotonic() + 3
+    while "That cost about $0.10 of your OpenRouter credit ($0.20 left)." not in texts():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)

@@ -134,7 +134,9 @@ class CodexChat:
         session_id: str = "",
         popen=subprocess.Popen,
         windows_sandbox: bool = sys.platform == "win32",
+        extra_env: dict | None = None,
     ):
+        self.extra_env = dict(extra_env or {})  # OpenRouter's models (agents/opencode.py)
         self.exe = Path(exe)
         self.folder = Path(folder)
         self.on_event = on_event
@@ -177,6 +179,7 @@ class CodexChat:
         tools = self.exe.parent.parent / "codex-path"  # rg, from Codex's own package
         if tools.is_dir():
             env["PATH"] = f"{tools}{os.pathsep}{env.get('PATH', '')}"
+        env.update(self.extra_env)
         return env
 
     def alive(self) -> bool:

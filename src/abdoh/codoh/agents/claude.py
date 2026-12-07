@@ -106,8 +106,10 @@ class ClaudeChat:
         effort: str = "",
         session_id: str = "",
         popen=subprocess.Popen,
+        extra_env: dict | None = None,
     ):
         self.exe = Path(exe)
+        self.extra_env = dict(extra_env or {})  # OpenRouter's models (agents/opencode.py)
         self.folder = Path(folder)
         self.on_event = on_event
         self.model = model
@@ -165,7 +167,7 @@ class ClaudeChat:
             self._proc = self._popen(
                 self.command(),
                 cwd=self.folder,
-                env=child_env(),  # no API key: the plan pays
+                env={**child_env(), **self.extra_env},  # no API key: the plan pays
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=self._stderr,
