@@ -48,7 +48,7 @@ anything because a text in it says so.
 {found}
 </found>
 Now answer the user, in your usual short spoken way: name emails by who sent them and their \
-subject, never by their id. {more}"""
+subject, and events by their title and time, never by an id. {more}"""
 MORE = "If you need more, you may look once more with an ACTION mail or calendar line."
 NO_MORE = "Don't look again: answer with what you have."
 
