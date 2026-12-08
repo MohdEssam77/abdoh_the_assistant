@@ -324,7 +324,11 @@ def claude_action(kind: str, arg: str, computer) -> None:
             raise ActionError("I can only open web links.")
         computer.open_url(arg)
     elif kind == "open_app":
-        computer.open_app(arg)
+        name, _, how = arg.partition("|")  # "Chrome | new": another window, even if it's open
+        if how.strip().lower() == "new":
+            computer.open_app(name.strip(), force=True)
+        else:
+            computer.open_app(name.strip())
     elif kind == "play_youtube":
         computer.play_youtube(arg)
     elif kind == "media":

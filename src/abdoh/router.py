@@ -16,6 +16,7 @@ from pathlib import Path
 from abdoh.claude import skills
 from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.reply import (
+    ALREADY_OPEN,
     ANSWER,
     BACKGROUND,
     BOARD_PDF,
@@ -202,6 +203,17 @@ ABDOH_DID_SECONDS = 600.0
 # Claude understands the answer.
 OFFER = "Want me to save that as a command?"
 OFFER_SECONDS = 60.0
+# An app asked to open was already open: Abdoh asks what to do, and takes an answer this long.
+OPEN_ASKED_SECONDS = 90.0
+OPEN_NOTE = (
+    "(Information, not the user's words:) Abdoh was asked to open {apps}, but {it_was} already "
+    'open, so instead of opening {it} again it asked: "{question}" What the user says next is '
+    "most likely the answer. Think about what they want, then for each of these apps write "
+    "the line\nACTION already_open: <app> | <new (another window), front, maximize, minimize, "
+    "to <screen> [maximized, left, right], or leave>\nand say in a few words what you did. "
+    "If what they said isn't an answer to that, leave the apps and just do what they ask.\n\n"
+)
+OPEN_CHOICES = ("new", "front", "maximize", "minimize", "leave")
 OFFER_NOTE = (
     '(For the user\'s request "{request}" this was done: {steps}. They have asked for it '
     'before, so Abdoh asked them: "{offer}" What they say now answers that, or the question '
@@ -351,6 +363,8 @@ class Router:
         self.on_watch_for: Callable[[str], str] | None = None  # story 191
         self._turn_now: ClaudeTurn | None = None
         self._background_notes: list[str] = []
+        self._open_asked: tuple[float, list[dict]] | None = None  # story 193
+        self._open_turn: list[dict] = []  # the apps the reply being written may act on
         self.last_reply = ""  # what Abdoh said last, for "repeat that"
         self._run = run
         self._act = act
@@ -459,6 +473,13 @@ class Router:
             return answered
         original = remove_wake_words(text, self.wake_words) or request
         self._done.clear()
+        open_asked, self._open_turn = self._open_asked_now(), []
+        if self.computer is not None:
+            self.computer.open_check = []  # an app already open is asked about (story 193)
+        if open_asked:
+            reply = self._answer_open(open_asked, original, request)
+            if reply is not None:
+                return self._then_ask_open(reply)
         offered = self._answering = self._open_offer()
         exact = match_command(request, self.registry.commands, 100)  # one of yours, as it is
         whole = exact or offered or self.phone_files or self.phone_camera
@@ -469,6 +490,7 @@ class Router:
             reply = self._steps(steps, original, aside, woken)
         else:
             reply = self._route(request, original, aside, woken)
+        reply = self._then_ask_open(reply)
         if isinstance(reply, str):
             reply = self._did_it_myself(reply, original)
             if reply:
@@ -497,6 +519,109 @@ class Router:
         if is_no(request):
             return "Okay, I left it as it was."
         return None
+
+    # ----- an app that's already open (story 193) -----
+
+    def _then_ask_open(self, reply):
+        """After the reply: if an app it was to open was already open, Abdoh asks what to do
+        (a stream asks at its end)."""
+        if isinstance(reply, str):
+            question = self._open_question()
+            if not question:
+                return reply
+            return Question(f"{reply} {question}".strip())
+
+        def then_ask():
+            asked = False
+            try:
+                yield from reply
+                question = self._open_question()
+                asked = bool(question)
+                if question:
+                    yield question
+            finally:
+                if not asked and self.computer is not None:
+                    self.computer.open_check = None
+
+        return then_ask()
+
+    def _open_question(self) -> str:
+        """The question about the apps that were already open ("" for none)."""
+        computer = self.computer
+        if computer is None:
+            return ""
+        found, computer.open_check = computer.open_check or [], None
+        items, seen = [], set()
+        for item in found:
+            if item["name"].lower() not in seen:
+                seen.add(item["name"].lower())
+                items.append(item)
+        if not items:
+            return ""
+        self._open_asked = (time.monotonic(), items)
+        return open_question(items)
+
+    def _open_asked_now(self) -> list[dict]:
+        asked, self._open_asked = self._open_asked, None
+        if asked is None or time.monotonic() - asked[0] > OPEN_ASKED_SECONDS:
+            return []
+        return asked[1]
+
+    def _answer_open(self, items: list[dict], original: str, request: str):
+        """The answer to "Chrome is already open on screen 2. Should I ...?": Claude thinks
+        about it; without an AI, the plain answers. None: not an answer (a new request)."""
+        if self.brain is not None:
+            self._open_turn = items
+            names = [i["name"] for i in items]
+            note = OPEN_NOTE.format(
+                apps=_and_list(names), it_was="it was" if len(names) == 1 else "they were",
+                it="it" if len(names) == 1 else "them", question=open_question(items),
+            )  # fmt: skip
+            return self._ask(note + self._with_context(original), original)
+        choice = open_choice(request)
+        if choice is None:
+            return None
+        said = [self._open_choice(i["name"], choice) for i in items]
+        return Done(" ".join(s for s in said if s)) if choice != "leave" else "Okay, I left it."
+
+    def _open_choice(self, name: str, choice: str) -> str:
+        """Do what was chosen for an app that was already open. "" when done, else why not."""
+        computer = self.computer
+        try:
+            if choice == "new":
+                computer.launch(name, force=True)
+            elif choice == "front":
+                computer.focus_app(name)
+            elif choice == "maximize":
+                computer.move_window(name, "current", "maximized")
+                computer.focus_app(name)
+            elif choice == "minimize":
+                computer.focus_app(name)
+                computer.window("minimize")
+            elif choice.startswith("to "):
+                from abdoh.commands.actions import parse_window
+
+                app, screen, how = parse_window(f"{name} {choice}")
+                computer.move_window(app, screen, how)
+                computer.focus_app(name)
+            elif choice != "leave":
+                return f"I don't know how to {choice} {name}."
+        except ActionError as e:
+            return str(e)
+        return ""
+
+    def _already_open_action(self, arg: str) -> str:
+        """ACTION already_open: <app> | <choice>, only for the apps Abdoh asked about."""
+        app, _, choice = arg.partition("|")
+        wanted = app.strip().lower()
+        item = next((i for i in self._open_turn if i["name"].lower() == wanted), None)
+        if item is None:
+            item = next(
+                (i for i in self._open_turn if wanted and wanted in i["name"].lower()), None
+            )
+        if item is None:
+            return f"I didn't ask about {app.strip()}."
+        return self._open_choice(item["name"], " ".join(choice.lower().split()) or "leave")
 
     def _told_to_stop(self, text: str, request: str, loose: bool) -> str | None:
         """ "Stop listening", "shut up", "pause listening" (asked first), "start listening", in
@@ -822,6 +947,13 @@ class Router:
                 elif self.on_background is not None:
                     self.on_background(arg.strip())
                 return
+            if kind == ALREADY_OPEN:
+                said = self._already_open_action(arg)
+                if said:
+                    problems.append(said)
+                else:
+                    turn.actions.append((ALREADY_OPEN, arg))
+                return
             if kind == WATCH_FOR:
                 if self.on_watch_for is not None:
                     said = self.on_watch_for(arg.strip())
@@ -974,6 +1106,8 @@ class Router:
         allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
         if self.on_background is not None:
             allowed.append(BACKGROUND)  # long work goes on while Abdoh listens
+        if self._open_turn:
+            allowed.append(ALREADY_OPEN)  # the answer about apps that were already open
         if self.on_watch_for is not None:
             allowed.append(WATCH_FOR)  # things Abdoh keeps an eye on
         mail, calendar = self._google_offered(brain)
@@ -1671,6 +1805,44 @@ def _together(replies: list[str]) -> str:
         text = " ".join(said)
         return Question(text) if replies and isinstance(replies[-1], Question) else text
     return Done(" ".join(r for r in replies if r))
+
+
+def open_question(items: list[dict]) -> str:
+    """ "Chrome is already open on screen 2, maximized. Should I open a new window, bring it
+    to the front, maximize it, or leave it as it is?" """
+
+    def where(item) -> str:
+        place = item["where"]
+        return "" if place == "open" else f" {place}" if place.startswith("on ") else f", {place}"
+
+    if len(items) == 1:
+        item = items[0]
+        size = "minimize" if "maximized" in item["where"] else "maximize"
+        return (f"{item['name']} is already open{where(item)}. Should I open a new window, bring "
+                f"it to the front, {size} it, or leave it as it is?")  # fmt: skip
+    names = _and_list([f"{i['name']} ({i['where']})" for i in items])
+    return (f"{names} are already open. Should I open new windows, bring them to the front, "
+            "maximize them, or leave them as they are?")  # fmt: skip
+
+
+def open_choice(request: str) -> str | None:
+    """Without an AI: the plain answers to the question about an app already open."""
+    words = request.lower()
+    if re.search(r"\b(new|another|second|again)\b", words):
+        return "new"
+    if re.search(r"\bmaxim", words):
+        return "maximize"
+    if re.search(r"\bminim", words):
+        return "minimize"
+    if re.search(r"\b(front|bring|show|switch|focus|go to)\b", words):
+        return "front"
+    if re.search(r"\b(no|nope|fine|leave|okay|ok|nothing|it's good|that's good)\b", words):
+        return "leave"
+    return None
+
+
+def _and_list(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _drain(items: list[str]) -> Iterator[str]:

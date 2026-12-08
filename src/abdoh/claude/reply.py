@@ -25,7 +25,9 @@ ACTION_HELP: dict[str, str] = {
     "https://www.google.com/search?q=weather+tomorrow)",
     "play_youtube": "ACTION play_youtube: <what to play>   (starts the top YouTube video for "
     "that search, e.g. lofi hip hop radio)",
-    "open_app": "ACTION open_app: <app name>   (an installed program, e.g. Spotify)",
+    "open_app": "ACTION open_app: <app name>   (an installed program, e.g. Spotify; if it's "
+    "already open, Abdoh asks the user what to do with it. When they clearly want another "
+    "window of it: ACTION open_app: <app name> | new)",
     "media": "ACTION media: <play_pause, next, previous, volume_up, volume_down or mute>",
     "timer": "ACTION timer: <duration>   (e.g. 10 minutes; Abdoh announces when it's done)",
     "volume": "ACTION volume: <0 to 100>   (sets the speakers to exactly that volume)",
@@ -94,6 +96,9 @@ BACKGROUND = "background"
 # Things Abdoh keeps an eye on (abdoh/watching.py, story 191): checked every so often, and the
 # user is told once when the answer turns to yes (ACTION watch_for: <what> | <how often>).
 WATCH_FOR = "watch_for"
+# An app Abdoh was asked to open was already open, so it asked first (story 193): the AI says
+# what to do with it, only in the reply to that question.
+ALREADY_OPEN = "already_open"
 # Gmail and Google Calendar (abdoh/google): look things up (the AI is asked again with what
 # was found, up to 3 times), or change them (sending, trashing, invitations ask first).
 MAIL, CALENDAR = "mail", "calendar"

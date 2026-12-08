@@ -282,7 +282,7 @@ def press_keys(text: str, send=None) -> None:
 # ----- other programs' windows -----
 
 
-def app_windows(name: str, own: bool = False) -> list[tuple[int, str, str]]:
+def app_windows(name: str, own: bool = False, titles: bool = True) -> list[tuple[int, str, str]]:
     """Visible windows of a program you named: (handle, title, program), front first. Abdoh's
     own window only with `own` (to move or bring it up, not to close it), and then before the
     others ("Abdoh" also matches VS Code with abdoh_the_assistant open)."""
@@ -313,7 +313,7 @@ def app_windows(name: str, own: bool = False) -> list[tuple[int, str, str]]:
         buffer = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buffer, length + 1)
         program = process_name(pid.value)
-        if matches_window(squeezed, program, buffer.value):
+        if matches_window(squeezed, program, buffer.value if titles else ""):
             (mine if pid.value == me else found).append((hwnd, buffer.value, program))
         return True
 
@@ -372,6 +372,16 @@ def focus_app(name: str) -> str:
     hwnd, title, _ = windows[0]
     focus_window(hwnd)
     return title
+
+
+def window_state(hwnd: int) -> str:
+    """ "minimized", "maximized" or "" (a normal window)."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(hwnd):
+        return "minimized"
+    return "maximized" if user32.IsZoomed(hwnd) else ""
 
 
 def front_window_handle() -> int | None:

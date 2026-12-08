@@ -813,6 +813,13 @@ These work instantly, without Claude (your own commands still come first):
   clipboard only when you mention it ("translate what I copied into French").
 - **Apps**: "open {any installed app}", e.g. "open calculator", "open chrome", "open vs code".
   If no installed app matches, the request goes to Claude (so "open YouTube" still works).
+  **Already open?** When you (a command, a mode, or Claude) ask for an app that already has a
+  window, Abdoh doesn't open it again. It opens the others and asks, e.g. "Chrome is already
+  open on screen 2, maximized. Should I open a new window, bring it to the front, minimize it,
+  or leave it as it is?". Answer in your own words ("make it big", "put it on the laptop",
+  "a new one", "it's fine"): the AI works out what you want. Without an AI, the plain answers
+  work. "Open another Chrome window" opens one without asking. Modes started from the window's
+  buttons open everything as before (there's no one to ask).
 - **Talking**: "repeat that", "what can you do", and "thanks" or "never mind" to end a
   conversation
 
