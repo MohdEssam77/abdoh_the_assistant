@@ -113,10 +113,11 @@ def test_waiting_on_the_pump_can_time_out():
 class SlowRouter(StubRouter):
     """Its first reply says a sentence, then works until `gate` opens; others are quick."""
 
-    def __init__(self, gate, ask_for_it=False):
+    def __init__(self, gate, ask_for_it=False, ending="Docker uses 91 GB."):
         super().__init__([])
         self.gate = gate
         self.ask_for_it = ask_for_it
+        self.ending = ending  # what it says at the end ("": nothing)
         self.done = []
         self.stopped = threading.Event()
 
@@ -131,7 +132,8 @@ class SlowRouter(StubRouter):
         if self.ask_for_it:
             self.on_background("the SSD analysis")
         self.gate.wait(5)
-        yield "Docker uses 91 GB."
+        if self.ending:
+            yield self.ending
 
     def detached(self):
         return self.stopped.set
@@ -140,9 +142,9 @@ class SlowRouter(StubRouter):
         self.done.append((title, answer))
 
 
-def slow_daemon(ask_for_it=False, after=0.2):
+def slow_daemon(ask_for_it=False, after=0.2, ending="Docker uses 91 GB."):
     gate = threading.Event()
-    router = SlowRouter(gate, ask_for_it)
+    router = SlowRouter(gate, ask_for_it, ending)
     cfg = Config()
     cfg.claude.background_after_seconds = after
     daemon = make_daemon(router, cfg=cfg)
@@ -178,6 +180,50 @@ def test_the_ai_can_ask_for_the_background_up_front():
     gate.set()
     assert wait_for(lambda: later)
     assert later[0][0] == "Done with the SSD analysis. Docker uses 91 GB."
+
+
+def test_background_work_the_ai_couldnt_answer_isnt_done():
+    from abdoh.system_skills import Failed
+
+    broke = "The connection to OpenRouter broke off. Try again."
+    daemon, router, gate, later = slow_daemon(ending=Failed(broke))
+    daemon.handle_text("check my mail")
+    gate.set()
+    assert wait_for(lambda: later)
+    assert later[0][0] == f"I couldn't finish what you asked: check my mail. {broke}"
+    assert daemon.jobs.items()[0]["status"] == "failed"
+
+    daemon, router, gate, later = slow_daemon(ending="")  # an empty answer
+    daemon.handle_text("check my mail")
+    gate.set()
+    assert wait_for(lambda: later)
+    assert later[0][0] == ("I couldn't finish what you asked: check my mail: the AI gave no "
+                           "answer. Try again, or pick another model in Settings, AI.")  # fmt: skip
+
+
+def test_no_takes_a_while_when_its_already_done():
+    daemon, router, gate, later = slow_daemon()
+    gate.set()  # it's done the moment it goes to the background
+    spoken = []
+    job = type("J", (), {"status": "done"})()
+    daemon.jobs.add = lambda *a, **k: job
+    daemon._speak = spoken.append
+    daemon._finish_in_background = lambda job, pump: None
+    assert daemon._detach(type("P", (), {"close": lambda self: None})(), []) is True
+    assert spoken == []
+
+
+def test_work_that_ended_can_be_removed_from_the_list():
+    from abdoh.jobs import Jobs
+
+    shown = []
+    jobs = Jobs(on_change=shown.append)
+    running, ended = jobs.add("check my SSD"), jobs.add("check my mail")
+    jobs.finish(ended, "failed")
+    assert jobs.remove(running.id) is False  # running: stop it first
+    assert jobs.remove(ended.id) is True and jobs.remove("nope") is False
+    assert [j["title"] for j in jobs.items()] == ["check my SSD"]
+    assert [j["title"] for j in shown[-1]] == ["check my SSD"]  # the window was told
 
 
 def test_stopping_background_work():

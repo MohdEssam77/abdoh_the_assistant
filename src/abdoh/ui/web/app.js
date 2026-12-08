@@ -1033,7 +1033,9 @@ function renderJobs(items) {
       el("span", { class: "job-dot", "aria-hidden": "true" }),
       el("div", { class: "job-text" }, el("span", { class: "job-title", title: job.title }, job.title),
         el("span", { class: "job-step" }, job.status === "running" && job.step ? `${state} · ${job.step}` : state)),
-      job.status === "running" ? el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_job", job.id); } }, "Stop") : null);
+      job.status === "running" ? el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_job", job.id); } }, "Stop")
+        : el("button", { class: "icon-btn job-remove", type: "button", title: "Remove", "aria-label": `Remove ${job.title}`, html: svg("x"),
+          onclick: () => { jobsShown = jobsShown.filter((j) => j.id !== job.id); renderJobs(); call("dismiss_job", job.id); } }));
   }), ...watchShown.map((watch) => el("div", { class: "job", "data-status": "watching" },
     el("span", { class: "job-dot", "aria-hidden": "true" }),
     el("div", { class: "job-text" }, el("span", { class: "job-title", title: watch.what }, watch.what),

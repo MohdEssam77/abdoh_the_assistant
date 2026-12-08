@@ -360,6 +360,10 @@ class AppApi:
         """Stop on work going on in the background (story 187)."""
         self._bus.request("stop_job", str(job_id or ""))
 
+    def dismiss_job(self, job_id: str) -> None:
+        """Remove background work that ended (done, failed or stopped) from the list."""
+        self._bus.request("dismiss_job", str(job_id or ""))
+
     def stop_phone_remote(self) -> None:
         """The banner's Stop: the phone no longer uses the mouse and keyboard."""
         self._bus.request("stop_phone_remote")

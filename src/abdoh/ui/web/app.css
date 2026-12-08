@@ -311,6 +311,7 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
 .job[data-status="watching"] .job-dot { background: transparent; border: 2px solid var(--accent); box-sizing: border-box; animation: none; }
 .job .job-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .job .job-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job .job-remove { flex: none; }
 .job .job-step { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes job-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .job .job-dot { animation: none; } }

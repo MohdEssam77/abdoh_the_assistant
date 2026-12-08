@@ -127,6 +127,17 @@ class Jobs:
             self.finish(job, "stopped")
         return found
 
+    def remove(self, job_id: str) -> bool:
+        """The window's × on work that ended (done, failed or stopped): gone from the list.
+        Running work isn't removed: it's stopped first."""
+        with self._lock:
+            kept = [j for j in self._jobs if j.id != job_id or j.status == "running"]
+            removed = len(kept) != len(self._jobs)
+            self._jobs = kept
+        if removed:
+            self._changed()
+        return removed
+
     def items(self) -> list[dict]:
         """For the window: running jobs, and those that ended in the last few minutes."""
         now = self._clock()

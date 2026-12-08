@@ -62,7 +62,7 @@ from abdoh.commands.steps import StepRecorder
 from abdoh.config import Config
 from abdoh.local_skills import LocalSkills
 from abdoh.steps import split_steps
-from abdoh.system_skills import CONFIRM_SECONDS, Done, Question
+from abdoh.system_skills import CONFIRM_SECONDS, Done, Failed, Question
 
 log = logging.getLogger(__name__)
 
@@ -1220,7 +1220,7 @@ class Router:
                     self._offer, self._offer_at = self._answering, time.monotonic()
         except (BrainError, ScreenCaptureError) as e:
             turn.failed = isinstance(e, BrainError)
-            yield str(e)
+            yield Failed(str(e))
         finally:
             close = getattr(chunks, "close", None)
             if close:
