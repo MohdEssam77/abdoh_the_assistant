@@ -166,6 +166,21 @@ class WebWindow:
         self.window.hide()
         self._seen(False)
 
+    def own_window(self, action: str) -> None:
+        """Abdoh's window, asked for by name: hide puts it in the tray."""
+        if action == "hide":
+            self.hide()
+        elif action == "minimize":
+            self.window.minimize()
+        elif action in ("maximize", "restore"):
+            self.show()  # from the tray too
+            if action == "maximize":
+                self.window.maximize()
+            else:
+                self.window.restore()
+        else:
+            self.show()
+
     def pick_folder(self) -> str | None:
         """A folder chosen in Windows' folder picker, or None."""
         dialogs = getattr(self._webview, "FileDialog", None)
@@ -216,6 +231,8 @@ class WebWindow:
             log.exception("Couldn't update the tray icon")
         if kind == "show":
             self.show()
+        elif kind == "own_window":  # "hide yourself", "maximize Abdoh" (story 194)
+            self.own_window(str(value))
         elif kind == "quit":
             self._quitting.set()
             self.window.destroy()

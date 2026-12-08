@@ -374,6 +374,14 @@ def focus_app(name: str) -> str:
     return title
 
 
+def size_window(hwnd: int, action: str) -> None:
+    """Minimize, maximize or restore one window."""
+    import ctypes
+
+    shown = {"minimize": 6, "maximize": 3, "restore": 9}[action]  # ShowWindow commands
+    ctypes.windll.user32.ShowWindow(hwnd, shown)
+
+
 def window_state(hwnd: int) -> str:
     """ "minimized", "maximized" or "" (a normal window)."""
     import ctypes
