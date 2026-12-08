@@ -913,7 +913,25 @@ class Router:
         card, show = next(self._cards), self.on_board
         return lambda text: show(card, text)
 
-    def _stream(
+    def _stream(self, brain, prompt: str, request: str, screen: bool, aside: bool = False,
+                answer: bool = False) -> Iterator[str]:  # fmt: skip
+        """Claude's answer as sentences; runs the actions it asks for along the way. When an
+        action asks the user first ("Move … to the trash?"), the reply ends with that question:
+        whatever the AI says after it ("I've put it in the trash") isn't said, as it would be
+        untrue until the user's own yes (story 202)."""
+        before = self._yes_asked
+        sentences = self._answer(brain, prompt, request, screen, aside, answer)
+        try:
+            for sentence in sentences:
+                yield sentence
+                asked = self._yes_asked
+                if asked is not None and asked is not before and sentence:
+                    log.info("Abdoh asked first: the rest of the AI's reply isn't said")
+                    return
+        finally:
+            sentences.close()  # stops the AI
+
+    def _answer(
         self,
         brain,
         prompt: str,
@@ -922,7 +940,6 @@ class Router:
         aside: bool = False,
         answer: bool = False,
     ) -> Iterator[str]:
-        """Claude's answer as sentences; runs the actions it asks for along the way."""
         turn = ClaudeTurn(request)
         turn.actions = _Reported(lambda kind, arg: self.on_action(kind, arg))
         self._turn_now = turn

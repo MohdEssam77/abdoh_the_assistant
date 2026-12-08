@@ -223,3 +223,16 @@ def test_a_revoked_sign_in_is_said_in_the_look_up(tmp_path):
     router.brain.answers = [["ACTION mail: archive | m1\n"]]
     assert said(router, "archive it") == "" and gmail.modified == []
     assert router._mail_change("archive | m1", False) == NOT_CONNECTED
+
+
+def test_after_asking_first_the_ai_cant_claim_its_done(tmp_path):
+    """Gemini wrote "I've put it in the trash" after the trash line: Abdoh asked "Move … to the
+    trash?" and then said that, so nobody said yes and the email stayed (story 202)."""
+    router, gmail, _, _ = mail_router(
+        tmp_path, ["ACTION mail: trash | m1\n", "I've put that email in the trash for you."],
+        ["ACTION mail: send | anna@example.org | Dinner | Hi.\n", "Sent it to Anna!"])  # fmt: skip
+    assert said(router, "delete the email from Anna") == 'Move "Dinner" from Anna to the trash?'
+    assert gmail.trashed == []
+    assert router.handle("yes") == "Moved it to the trash." and gmail.trashed == ["m1"]
+    assert said(router, "email Anna hi") == 'Send to anna@example.org: Dinner, "Hi."?'
+    assert gmail.sent == []
