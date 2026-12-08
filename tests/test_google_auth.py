@@ -161,6 +161,24 @@ def test_a_refused_code_or_no_refresh_token_fails(tmp_path):
     assert sign_in.state == "failed" and not account(tmp_path).connected
 
 
+def test_the_client_comes_from_googles_file(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from abdoh import config
+
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT", {"id": "", "secret": ""})
+    assert auth.client() == {"id": "", "secret": ""}  # no file: not set up
+    kept = Path(config.BUNDLE_DIR) / "google_client.json"
+    downloaded = {"installed": {"client_id": "file.apps.googleusercontent.com",
+                                "client_secret": "GOCSPX-file"}}  # fmt: skip
+    kept.write_text(json.dumps(downloaded))
+    assert auth.client() == {"id": "file.apps.googleusercontent.com", "secret": "GOCSPX-file"}
+    assert auth.set_up()
+    kept.write_text("{not json")
+    assert auth.client()["id"] == ""
+
+
 def test_not_set_up_yet(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "GOOGLE_CLIENT", {"id": "", "secret": ""})
     cfg = Config(app_dir=tmp_path)
