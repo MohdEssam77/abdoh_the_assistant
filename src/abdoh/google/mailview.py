@@ -19,11 +19,13 @@ INLINE_MAX = 4_000_000  # bytes of inline pictures put in, in all
 NAME_CHARS = 120
 
 # Taken out with everything inside them.
-_DROP = {"script", "iframe", "frame", "frameset", "object", "embed",
-         "applet", "noscript", "template", "form", "svg", "math"}  # fmt: skip
+_DROP = {"script", "iframe", "frameset", "object", "applet", "noscript", "template", "form",
+         "svg", "math", "title"}  # fmt: skip
+# Taken out; they have no end tag, so nothing inside them to drop.
+_SKIP = {"embed", "frame", "param", "keygen"}
 # Taken out, their contents kept.
 _UNWRAP = {"html", "head", "body", "button", "select", "option", "textarea", "input", "label",
-           "base", "link", "meta", "title"}  # fmt: skip
+           "base", "link", "meta"}  # fmt: skip
 _VOID = {"area", "br", "col", "hr", "img", "wbr", "source", "track", "input", "link", "meta",
          "base"}  # fmt: skip
 _URL_ATTRS = {"href", "src", "background", "action", "poster", "xlink:href", "srcset"}
@@ -50,7 +52,7 @@ class _Cleaner(HTMLParser):
         if tag in _DROP:
             self.dropping = 1
             return
-        if tag in _UNWRAP:
+        if tag in _UNWRAP or tag in _SKIP:
             return
         kept = []
         for name, value in attrs:
@@ -70,6 +72,8 @@ class _Cleaner(HTMLParser):
         self.out.append(f"<{tag}{''.join(kept)}>")
 
     def handle_startendtag(self, tag, attrs):
+        if tag in _DROP or tag in _SKIP:  # <script/>, <svg/>: nothing inside to drop
+            return
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
@@ -77,7 +81,7 @@ class _Cleaner(HTMLParser):
             if tag in _DROP:
                 self.dropping -= 1
             return
-        if tag in _UNWRAP or tag in _VOID or tag in _DROP:
+        if tag in _UNWRAP or tag in _VOID or tag in _DROP or tag in _SKIP:
             return
         self.out.append(f"</{tag}>")
 

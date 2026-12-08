@@ -377,6 +377,79 @@ FEATURES: list[dict] = [
         "setting": "claude.allow_files",
         "tips": ["Limit it to some folders under “Folders Claude may use”."],
     },
+    {
+        "id": "background",
+        "section": "claude",
+        "title": "Long work in the background",
+        "icon": "refresh",
+        "line": "It keeps working on a big task while you ask other things.",
+        "what": "When something takes more than a minute (what fills your disk, sorting a "
+        "folder), Abdoh goes on with it in the background and listens to you again. A strip "
+        "above the chat shows it with Stop; Abdoh tells you when it's done.",
+        "say": [
+            "Find out what fills my SSD",
+            "How's the analysis going?",
+            "Stop the analysis",
+        ],
+        "steps": ["Just ask; long work moves to the background by itself."],
+        "where": {"page": "settings", "label": "Settings → Advanced"},
+        "needs": "claude",
+        "tips": ["Up to 5 things at once, each for up to 30 minutes."],
+    },
+    {
+        "id": "watch-for",
+        "section": "claude",
+        "title": "Keep an eye on something",
+        "icon": "eye",
+        "line": "“Tell me when Anna replies”: it checks and tells you once.",
+        "what": "Abdoh checks every so often by itself (in your mail, your calendar or on the "
+        "web) and speaks up, and tells your phone, when the answer turns to yes. Up to 10 at "
+        "once, listed above the chat.",
+        "say": [
+            "Tell me when Anna replies",
+            "Tell me when the RTX 5070 is under 500 euros, check every 6 hours",
+            "What are you keeping an eye on?",
+            "Stop watching the GPU price",
+        ],
+        "steps": ["Just ask."],
+        "where": {"page": "home", "label": "Home"},
+        "needs": "claude",
+        "tips": ["Each check uses a little of your AI plan; choose how often."],
+    },
+    {
+        "id": "chat-cards",
+        "section": "claude",
+        "title": "Tables, charts and emails in the chat",
+        "icon": "chat",
+        "line": "What's easier seen than heard shows under the answer.",
+        "what": "Tables, steps, code, math, drawings and charts show in the home page's chat. "
+        "“Show me that email” shows an email as it looks, with its attachments; pictures from "
+        "the web stay off until you press Show pictures.",
+        "say": [
+            "Compare the three laptops in a table",
+            "Chart my disk space by folder",
+            "Show me the email from TAP",
+        ],
+        "steps": ["Just ask."],
+        "where": {"page": "home", "label": "Home"},
+        "needs": "claude",
+        "tips": ["In a role with a board, they go on the board instead."],
+    },
+    {
+        "id": "speaks-up",
+        "section": "claude",
+        "title": "Before events, and a brief of the day",
+        "icon": "calendar",
+        "line": "It tells you before a meeting, and briefs you in the morning.",
+        "what": "Abdoh speaks up by itself a few minutes before an event in your calendar, and "
+        "your phone gets it too. With a brief of the day on, the first time you talk to it in "
+        "the morning it tells you about today's events, reminders and new mail.",
+        "say": ["What's my day?", "Remind me on the 17th of December to call my sister"],
+        "steps": ["Settings → Email and calendar: Tell me before events, Brief of the day."],
+        "where": {"page": "settings", "label": "Settings → Email and calendar"},
+        "needs": "claude",
+        "tips": ["Reminders set here also come to your phone."],
+    },
     # ----- screen -----
     {
         "id": "look",

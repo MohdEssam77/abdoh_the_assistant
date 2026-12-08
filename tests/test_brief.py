@@ -1,7 +1,7 @@
 """Story 190: a brief of the day, by itself (abdoh/brief.py and the daemon)."""
 
 import threading
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import pytest
 from test_keep_listening import make_daemon
@@ -67,6 +67,7 @@ def test_the_setting_takes_a_time_or_nothing(tmp_path):
 def test_the_first_request_after_the_time_brings_the_brief(tmp_path, monkeypatch):
     daemon, _ = make_daemon(tmp_path)
     daemon.cfg.morning_brief = "00:00"
+    monkeypatch.setattr("abdoh.brief.WINDOW", timedelta(hours=25))  # any time of day
     told = []
     monkeypatch.setattr(daemon.router, "note_next", told.append)
     daemon.router.handle = lambda text, **kw: "Okay."
@@ -78,6 +79,7 @@ def test_the_first_request_after_the_time_brings_the_brief(tmp_path, monkeypatch
 def test_not_from_the_phone(tmp_path, monkeypatch):
     daemon, _ = make_daemon(tmp_path)
     daemon.cfg.morning_brief = "00:00"
+    monkeypatch.setattr("abdoh.brief.WINDOW", timedelta(hours=25))  # any time of day
     told = []
     monkeypatch.setattr(daemon.router, "note_next", told.append)
     daemon.router.handle = lambda text, **kw: "Okay."
@@ -88,6 +90,7 @@ def test_not_from_the_phone(tmp_path, monkeypatch):
 def test_spoken_at_the_time_only_when_free(tmp_path, monkeypatch):
     daemon, _ = make_daemon(tmp_path)
     daemon.cfg.morning_brief = "00:00"
+    monkeypatch.setattr("abdoh.brief.WINDOW", timedelta(hours=25))  # any time of day
     asked = []
     monkeypatch.setattr(daemon, "handle_text", lambda text: asked.append(text))
     daemon._brief_by_itself()
@@ -100,3 +103,9 @@ def test_spoken_at_the_time_only_when_free(tmp_path, monkeypatch):
         if thread.name == "morning-brief":
             thread.join(5)
     assert asked == [ASK]
+
+
+def test_not_late_at_night(tmp_path):
+    brief = Brief(lambda: "08:00", tmp_path)
+    assert brief.due(datetime(2026, 12, 8, 19, 59))
+    assert not brief.due(datetime(2026, 12, 8, 20, 0))

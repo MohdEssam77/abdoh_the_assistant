@@ -185,3 +185,12 @@ def test_an_attachment_is_saved_in_downloads_and_opened(tmp_path, monkeypatch):
     result = api.mail_attachment("m1", 0, "open")
     assert result["ok"] and result["name"] != "pass.pdf"
     assert (tmp_path / result["name"]).read_bytes() == b"%PDF" and opened
+
+
+def test_tags_without_an_end_dont_hide_the_rest():
+    cleaned = clean_html(
+        "<title>Newsletter</title><embed src='x.swf'><p>One</p><script src='x.js'/>"
+        "<frame src='y'><p>Two</p><svg/><p>Three</p>"
+    )
+    assert "Newsletter" not in cleaned and "embed" not in cleaned and "frame" not in cleaned
+    assert "<p>One</p>" in cleaned and "<p>Two</p>" in cleaned and "<p>Three</p>" in cleaned
