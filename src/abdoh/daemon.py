@@ -104,6 +104,9 @@ BOARD_PDF_SILENT_PHONE = (
 
 # Notices (say_later): said within this long, else left out; looked at this often.
 LATER_SECONDS = 600.0
+STREAM_POLL_SECONDS = 0.2  # how often a reply's speaking looks whether it should go on alone
+CLOSE_WAIT_SECONDS = 1.5  # waiting for a stopped reply's AI to let go (it goes on alone then)
+GOES_ON = "This takes a while, so I'll keep working on it and tell you when it's done."
 LATER_POLL_SECONDS = 0.2
 LATER_GAP_SECONDS = 1.0  # ... and not straight after Abdoh's last words
 
@@ -261,6 +264,15 @@ class Daemon:
         self._later: deque[tuple[str, Callable[[], bool] | None, float, str]] = deque()
         self._later_event = threading.Event()
         self._later_thread: threading.Thread | None = None
+        # Work going on in the background (abdoh/jobs.py, story 187); in a job's own thread,
+        # _job_local.job is that job (its steps and board are its own).
+        from abdoh.jobs import Jobs
+
+        self.jobs = Jobs(on_change=lambda items: self.bus.emit("jobs", items))
+        self._job_local = threading.local()
+        self._detach_asked = ""
+        router.on_background = self._background_asked
+        router.on_stop_jobs = self.stop_jobs
         self._answer_window = False  # listening for an answer or an aside after a reply
         self._quiet_since = 0.0  # when Abdoh's voice last stopped (time.monotonic)
         self._sample_lock = threading.Lock()  # one voice sample at a time (Settings' Test)
@@ -378,6 +390,7 @@ class Daemon:
             role,
             self._lamps_now(),
             pictures=self._ai_pictures_now(),
+            background=self.jobs.note(),
         )
 
     def _lamps_now(self) -> str:
@@ -407,12 +420,18 @@ class Daemon:
     def _activity(self, text: str) -> None:
         """Claude started something slow (a web search, a file): show it, and say it if Claude
         didn't say what it was about to do."""
+        job = getattr(self._job_local, "job", None)
+        if job is not None:  # work in the background: its own step, quietly
+            self.jobs.step(job, text)
+            return
         self.bus.emit("activity", text)
         if not self._spoke and not self._phone_turn:  # the phone shows it as its status
             self._say_aside(f"{text}.")
 
     def _step(self, text: str) -> None:
         """One of Claude's steps ("Reading CV.pdf"): the phone shows it, for its requests."""
+        if getattr(self._job_local, "job", None) is not None:
+            return  # work in the background: not the phone's request any more
         if self._phone_turn and text:
             self.bus.emit("phone_step", text)
 
@@ -1011,26 +1030,57 @@ class Daemon:
         return not self._interrupted.is_set()
 
     def _speak_stream(self, sentences, started: float) -> str:
-        """Speak a streamed (Claude) reply sentence by sentence; show it in the history once."""
+        """Speak a streamed (Claude) reply sentence by sentence; show it in the history once.
+        A reply that works on for `claude.background_after_seconds` with nothing new to say,
+        or whose AI asks for it (ACTION background), goes on in the background (story 187)."""
+        from abdoh.jobs import END, NOTHING, Pump
+
         spoken: list[str] = []
         first = None
+        pump = Pump(sentences, local=self._job_local)
+        self._detach_asked = ""
+        after = float(self.cfg.claude.background_after_seconds or 0)
+        last = time.monotonic()
+        detached = False
         try:
-            for sentence in sentences:
+            pump.ask()
+            while True:
+                item = pump.get(STREAM_POLL_SECONDS)
+                if item is NOTHING:
+                    if self._interrupted.is_set():
+                        break  # don't wait for (or read) the rest of the answer
+                    slow = after > 0 and time.monotonic() - last >= after
+                    if self._detach_asked or slow:
+                        detached = self._detach(pump, spoken)
+                        if detached:
+                            break
+                        last = time.monotonic()  # it couldn't go: wait on
+                    continue
+                if item is END:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                sentence = item
                 if not spoken:
                     first = time.perf_counter() - started
                     self._answered = True
                 spoken.append(sentence)
                 self._speak(sentence)
+                last = time.monotonic()
                 if self._interrupted.is_set():
-                    break  # don't wait for (or read) the rest of the answer
+                    break
+                if self._detach_asked:
+                    detached = self._detach(pump, spoken)
+                    if detached:
+                        break
+                pump.ask()
         except Exception:
             log.exception("Error while speaking a streamed reply")
             spoken.append(SORRY)
             self._speak(SORRY)
         finally:
-            close = getattr(sentences, "close", None)
-            if close:
-                close()  # stops Claude if we were interrupted
+            if not detached:
+                pump.close(wait=CLOSE_WAIT_SECONDS)  # stops Claude if we were interrupted
         text = " ".join(spoken)
         if text:
             log.info("Abdoh: %s", text)
@@ -1039,6 +1089,92 @@ class Daemon:
             total = time.perf_counter() - started
             log.info("Timing: Claude began after %.1fs, reply spoken after %.1fs", first, total)
         return text
+
+    # ----- work in the background (abdoh/jobs.py, story 187) -----
+
+    def _background_asked(self, title: str) -> None:
+        """The AI asked for the reply to go on in the background (ACTION background)."""
+        self._detach_asked = " ".join(str(title or "").split()) or self._request or "that"
+
+    def _detach(self, pump, spoken: list[str]) -> bool:
+        """The reply goes on in the background: its AI's conversation leaves with it, Abdoh
+        listens again. False when it can't (too many jobs already)."""
+        asked, self._detach_asked = self._detach_asked, ""
+        if self.jobs.too_many():
+            log.info("Too much going on in the background: this reply waits")
+            return False
+        stops = []
+        brain = getattr(self.router, "brain", None)
+        detach = getattr(brain, "detach", None)
+        seconds = max(60.0, float(self.cfg.claude.background_minutes) * 60)
+        try:
+            stop = detach(seconds) if detach is not None else None
+        except Exception:
+            log.exception("Couldn't move the reply to the background")
+            stop = None
+        if stop is not None:
+            stops.append(stop)
+        router_detached = getattr(self.router, "detached", None)
+        if router_detached is not None:
+            stops.append(router_detached())
+        stops.append(pump.close)
+        job = self.jobs.add(asked or self._request, self.phone_now(), stops)
+        job.named = bool(asked)
+        pump.job = job
+        threading.Thread(target=self._finish_in_background, args=(job, pump),
+                         name="abdoh-job", daemon=True).start()  # fmt: skip
+        if not asked or not spoken:
+            self._speak(GOES_ON)
+            spoken.append(GOES_ON)
+        return True
+
+    def _finish_in_background(self, job, pump) -> None:
+        """Read the rest of a reply that went to the background, then say what came of it."""
+        from abdoh.jobs import END
+
+        said, failed = [], False
+        try:
+            while job.status == "running":
+                pump.ask()
+                item = pump.get(None)
+                if item is END:
+                    break
+                if isinstance(item, BaseException):
+                    log.error("Background work failed: %s", item)
+                    failed = True
+                    break
+                said.append(str(item))
+        finally:
+            pump.close()
+        if job.status != "running":
+            log.info("Background work stopped: %s", job.title)
+            return
+        self.jobs.finish(job, "failed" if failed else "done")
+        self._job_done(job, " ".join(said).strip(), failed)
+
+    def _job_done(self, job, answer: str, failed: bool) -> None:
+        name = job.title if getattr(job, "named", False) else f"what you asked: {job.title}"
+        if failed:
+            text = f"I couldn't finish {name}."
+        elif answer:
+            text = f"Done with {name}. {answer}"
+        else:
+            text = f"Done with {name}."
+        board = "\n\n".join(job.board.values())
+        done = getattr(self.router, "background_done", None)
+        if done is not None:
+            done(job.title, answer, board)  # the next question knows what came of it
+        self._keep_exchange(f"(in the background) {job.title}", answer, typed=True)
+        self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone})
+        self.say_later(text, sound="notice")
+
+    def stop_jobs(self, words: str = "") -> str:
+        """Stop background work ("stop the analysis"): what to say."""
+        stopped = self.jobs.stop(words)
+        if not stopped:
+            return "There's nothing like that going on in the background."
+        names = ", ".join(j.title for j in stopped)
+        return f"Stopped {names}."
 
     def announce(self, text: str, phone: str = "") -> None:
         """Something finished on its own (a timer): get attention, then say it. Set from a
@@ -1733,6 +1869,8 @@ class Daemon:
                 self.acting.set_listening(bool(value))
         elif kind == "stop_speaking":
             self._stopped_by_you()
+        elif kind == "stop_job":  # the window's Stop on background work: its id
+            self.stop_jobs(str(value or ""))
         elif kind == "listen":
             self.push_to_talk()  # the window's Talk button
         elif kind == "voice":
@@ -2042,6 +2180,9 @@ class Daemon:
     def _on_board(self, card: int, text: str) -> None:
         """A role's board card grew by a line. For a new card the window comes up on the Act as
         page; then Abdoh waits while the page writes the new part out."""
+        job = getattr(self._job_local, "job", None)
+        if job is not None:
+            job.board[card] = text  # shown when it's done, and kept with it
         before = self._board_text if card == self._board_card else ""
         new = text[len(before) :] if text.startswith(before) else text
         self.bus.emit("board", {"id": card, "text": text})

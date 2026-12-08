@@ -131,6 +131,10 @@ class ClaudeConfig:
     # claude.ai connectors Claude Code may use (connect them at claude.ai → Settings → Connectors)
     connectors: list[str] = field(default_factory=lambda: ["Gmail", "Google Calendar"])
     timeout_seconds: float = 120
+    # A reply still working after this long with nothing new to say goes on in the background,
+    # and Abdoh listens again (0: never); background work gets this many minutes (story 187).
+    background_after_seconds: float = 45
+    background_minutes: float = 30
     followup_seconds: float = 60  # a follow-up within this time gets the last exchange as context
     listen_after_question: bool = True  # answer Claude's questions without the wake word
     translate_target: str = "English"

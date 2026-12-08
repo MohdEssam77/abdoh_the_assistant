@@ -29,6 +29,8 @@ const Bridge = (() => {
         order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
       },
     };
+    // Work going on in the background (story 187)
+    let demoJobs = [{ id: "j1", title: "the SSD analysis", status: "running", step: "Running a command", seconds: 140, phone: "" }];
     const history = params.get("demo") === "empty" ? [] : [
       "You: What time is it?",
       "Abdoh: It is 9:41 AM.",
@@ -433,7 +435,7 @@ const Bridge = (() => {
       demo: true,
       boot: async () => ({
         version: "0.16.2", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async () => queue.splice(0),
       send: async (text) => {
@@ -451,6 +453,7 @@ const Bridge = (() => {
         setTimeout(() => push("status", paused ? "Paused" : "Listening"), 2500);
       },
       stop_speaking: async () => push("status", paused ? "Paused" : "Listening"),
+      stop_job: async (id) => { demoJobs = demoJobs.map((j) => (j.id === id ? { ...j, status: "stopped" } : j)); push("jobs", demoJobs); },
       stop_phone_remote: async () => push("remote_control", { on: false }),
       set_paused: async (value) => { paused = value; push("status", value ? "Paused" : "Listening"); },
       set_voice: async (on) => push("voice", on),

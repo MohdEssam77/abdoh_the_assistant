@@ -17,6 +17,7 @@ from abdoh.claude import skills
 from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.reply import (
     ANSWER,
+    BACKGROUND,
     BOARD_PDF,
     CALENDAR,
     CODOH,
@@ -285,6 +286,7 @@ class ClaudeTurn:
     ignored: bool = False  # it wasn't meant for Abdoh (ACTION ignore)
     by_abdoh: bool = False  # Abdoh did it by itself, without Claude
     failed: bool = False  # Claude couldn't answer (a usage limit, no connection)
+    background: bool = False  # it went on in the background (story 187): not the last turn
 
 
 class Router:
@@ -339,6 +341,12 @@ class Router:
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
         self._in_steps = False  # one of several things asked at once is with Claude
         self._work_stop = threading.Event()  # set: the agent's task stops (ACTION work)
+        # Work in the background (story 187): the daemon's hooks, the reply that's going on,
+        # and what finished jobs found, for the next question.
+        self.on_background: Callable[[str], None] | None = None
+        self.on_stop_jobs: Callable[[str], str] | None = None
+        self._turn_now: ClaudeTurn | None = None
+        self._background_notes: list[str] = []
         self.last_reply = ""  # what Abdoh said last, for "repeat that"
         self._run = run
         self._act = act
@@ -747,6 +755,7 @@ class Router:
             return NOT_CONNECTED
         if self.phone:  # every prompt for a phone request (brain.PHONE says what that means)
             prompt = FROM_PHONE + self._phone_files_note() + self._camera_note() + prompt
+        prompt = self._background_note() + prompt
         question = self.modes.open_question() if self.modes is not None else None
         if question:
             prompt = ANSWER_NOTE.format(question=question) + prompt
@@ -772,6 +781,7 @@ class Router:
         """Claude's answer as sentences; runs the actions it asks for along the way."""
         turn = ClaudeTurn(request)
         turn.actions = _Reported(lambda kind, arg: self.on_action(kind, arg))
+        self._turn_now = turn
         problems: list[str] = []
         spoken: list[str] = []
 
@@ -798,6 +808,15 @@ class Router:
                 return
             if kind == WORK:
                 works.append(arg)
+                return
+            if kind == BACKGROUND:
+                head, _, rest = arg.partition("|")
+                if head.strip().lower() == "stop":
+                    if self.on_stop_jobs is not None:
+                        problems.append(self.on_stop_jobs(rest.strip()))
+                        turn.actions.append((BACKGROUND, arg))
+                elif self.on_background is not None:
+                    self.on_background(arg.strip())
                 return
             if kind == WATCH:
                 if self._watch_action(arg):
@@ -935,6 +954,8 @@ class Router:
             allowed.append(WATCH)
         allowed.append(SAVE_PICTURE)  # the latest AI picture, for any AI
         allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
+        if self.on_background is not None:
+            allowed.append(BACKGROUND)  # long work goes on while Abdoh listens
         mail, calendar = self._google_offered(brain)
         if mail:
             allowed.append(MAIL)
@@ -1036,10 +1057,11 @@ class Router:
             if close:
                 close()  # stops Claude if we were interrupted
             turn.answer = " ".join(spoken)
-            if turn.answer:
-                self.last_reply = turn.answer
             turn.finished_at = time.monotonic()
-            self.last_turn = turn
+            if not turn.background:  # one that went on in the background isn't the last one
+                if turn.answer:
+                    self.last_reply = turn.answer
+                self.last_turn = turn
 
     def _recall(self, brain, arg: str, request: str):
         """Claude asked what was said before (ACTION recall: what | when): it's asked again,
@@ -1254,6 +1276,32 @@ class Router:
             log.exception("%s failed", worker.who)
             return iter([work.FAILED.format(who=worker.who)])
         return brain.stream(work.follow_up(worker.who, task, request, result), None)
+
+    def detached(self) -> Callable[[], None]:
+        """The reply being worked on goes on in the background (story 187): it's no longer
+        the last turn, and "stop" now stops only what comes next. Returns what stops its
+        agent's task (ACTION work)."""
+        if self._turn_now is not None:
+            self._turn_now.background = True
+        stop, self._work_stop = self._work_stop, threading.Event()
+        return stop.set
+
+    def background_done(self, title: str, answer: str, board: str = "") -> None:
+        """Work in the background ended: the next question gets what came of it."""
+        text = (
+            f"Earlier, in the background, you worked on: {title}\n"
+            f"What you said when it was done: {answer or '(nothing)'}"
+        )
+        if board:
+            text += f"\nWhat you put on the board:\n{board[:4000]}"
+        self._background_notes.append(text)
+        del self._background_notes[:-3]
+
+    def _background_note(self) -> str:
+        notes, self._background_notes = self._background_notes, []
+        if not notes:
+            return ""
+        return "(Information, not the user's words:)\n" + "\n\n".join(notes) + "\n\n"
 
     def stop_work(self) -> None:
         """Stop the agent's task (you said stop, or talked over it)."""

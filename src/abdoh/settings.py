@@ -68,6 +68,8 @@ _RANGES = {
     "phone_port": (1024, 65535),
     "claude.max_tokens": (100, 64000),
     "claude.timeout_seconds": (10, 900),
+    "claude.background_after_seconds": (0, 600),
+    "claude.background_minutes": (1, 240),
     "claude.followup_seconds": (0, 3600),
     "claude.voice_reply_max_sentences": (1, 20),
 }
@@ -85,6 +87,8 @@ _CHOICES = {
 _LIST_CHOICES = {"claude.actions": CLAUDE_ACTIONS}
 _NULLABLE: set[str] = set()
 LABELS = {
+    "claude.background_after_seconds": "Go on in the background after",
+    "claude.background_minutes": "Longest background work",
     "reminders_to_phone": "Reminders on my phone too",
     "calendar_heads_up_minutes": "Tell me before events",
     "wake_words": "Wake words",

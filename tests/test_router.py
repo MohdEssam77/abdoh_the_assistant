@@ -566,3 +566,39 @@ def test_a_failed_look_is_said(tmp_path):
 
     router._capture = broken
     assert list(router.handle("what's this")) == ["Let me look.", "I couldn't capture your screen."]
+
+
+# ----- work in the background (ABDOH_EPIC_14.md, story 187) -----
+
+
+def test_the_ai_asks_for_the_background_and_stops_it(setup):
+    router, _, _ = setup
+    asked, stops = [], []
+    router.on_background = asked.append
+    router.on_stop_jobs = lambda words: stops.append(words) or "Stopped the SSD analysis."
+    on_it = "On it, I'll tell you when it's done.\n"
+    router.brain = FakeBrain((on_it, "ACTION background: the SSD analysis\n", "Docker uses 91 GB."))
+    said = list(router.handle("analyse my SSD"))
+    assert asked == ["the SSD analysis"]
+    assert said == ["On it, I'll tell you when it's done.", "Docker uses 91 GB."]
+    router.brain = FakeBrain(("ACTION background: stop | the analysis\n",))
+    assert list(router.handle("stop the analysis")) == ["Stopped the SSD analysis."]
+    assert stops == ["the analysis"]
+
+
+def test_a_reply_in_the_background_isnt_the_last_turn_and_its_result_comes_next(setup):
+    router, _, _ = setup
+    router.brain = FakeBrain(("Checking. ", "Docker uses 91 GB."))
+    reply = router.handle("analyse my SSD")
+    assert next(reply) == "Checking."
+    router.detached()
+    list(reply)
+    assert router.last_turn is None or router.last_turn.request != "analyse my SSD"
+    router.background_done("the SSD analysis", "Docker uses 91 GB.", "| Folder | GB |")
+    router.brain = FakeBrain(("Yes.",))
+    list(router.handle("can I delete it?"))
+    prompt = router.brain.asked[0][0]
+    assert "in the background, you worked on: the SSD analysis" in prompt
+    assert "| Folder | GB |" in prompt and "can I delete it?" in prompt
+    list(router.handle("thanks"))
+    assert "in the background" not in router.brain.asked[1][0]  # once

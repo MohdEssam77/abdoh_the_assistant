@@ -321,6 +321,16 @@ class ChainBrain(Brain):
             if stop is not None:
                 stop()
 
+    def detach(self, seconds: float):
+        """The reply being worked on goes on in the background (story 187): whichever
+        account is answering lets it go. A function that stops it, or None."""
+        for brain in self._each():
+            detach = getattr(brain, "detach", None)
+            stop = detach(seconds) if detach is not None else None
+            if stop is not None:
+                return stop
+        return None
+
     def warm_up(self) -> None:
         warm = getattr(self.current, "warm_up", None)
         if warm:
