@@ -54,6 +54,9 @@ def when(text: str, zone: tzinfo | None, base: date | None = None) -> datetime |
         return None
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
         return date.fromisoformat(text)
+    dated = re.fullmatch(r"(\d{4}-\d{2}-\d{2})[ T,]+(.+)", text)
+    if dated and _TIME.match(dated[2].strip()):  # "2026-12-08 3 PM", "2026-12-08 3:30pm"
+        return when(dated[2], zone, base=date.fromisoformat(dated[1]))
     match = _TIME.match(text)
     if match and base is not None:
         hour, minute = int(match[1]), int(match[2] or 0)
@@ -104,6 +107,10 @@ def span(start_text: str, end_text: str, zone: tzinfo) -> tuple[datetime | date,
         return start, end + timedelta(days=1)  # Google's end is the day after
     if not isinstance(end, datetime):
         raise ValueError(BAD_TIME.format(what=end_text))
+    if end <= start and _TIME.match(str(end_text).strip()):
+        end += timedelta(days=1)  # "11 PM" to "1 AM": the next morning
+    if end <= start:
+        raise ValueError("It would end before it starts.")
     return start, end
 
 

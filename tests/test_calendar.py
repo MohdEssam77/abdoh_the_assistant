@@ -2,7 +2,7 @@
 Google Calendar."""
 
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from test_chatgpt import Response, scramble
@@ -272,3 +272,15 @@ def test_change_or_delete_without_an_id_asks_nothing(tmp_path):
     assert said(router, "cancel it") == "I couldn't tell which event that was."
     assert said(router, "rename it") == "I couldn't tell which event that was."
     assert google.sent == []
+
+
+def test_times_with_am_pm_and_past_midnight():
+    """ "2026-12-08 3 PM" was refused, and "11 PM to 1 AM" ended before it began (story 207)."""
+    zone = UTC
+    assert when("2026-12-08 3 PM", zone) == datetime(2026, 12, 8, 15, tzinfo=zone)
+    assert when("2026-12-08 3:30pm", zone) == datetime(2026, 12, 8, 15, 30, tzinfo=zone)
+    assert when("2026-12-08", zone) == date(2026, 12, 8)
+    start, end = span("2026-12-08 23:00", "1 AM", zone)
+    assert end == datetime(2026, 12, 9, 1, tzinfo=zone) and start.hour == 23
+    with pytest.raises(ValueError, match="end before it starts"):
+        span("2026-12-08 15:00", "2026-12-08 14:00", zone)
