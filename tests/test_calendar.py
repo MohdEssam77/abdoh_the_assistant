@@ -195,7 +195,7 @@ def test_inviting_guests_asks_first(tmp_path):
     line = "ACTION calendar: add | Dinner | 2026-12-11 19:00 | 2h | | Anna <anna@example.org>\n"
     router, google, _, shown = calendar_router(tmp_path, [line])
     reply = said(router, "dinner with Anna on Friday at 7")
-    assert reply == "Add Dinner, Friday 7 to 9 PM, and invite anna@example.org?"
+    assert reply == "Should I add Dinner, Friday 7 to 9 PM, and invite anna@example.org?"
     assert google.sent == [] and "Invite anna@example.org" in shown[-1]
     google.answer(EVENTS, Response(200, event("e9", "Dinner")))
     assert router.handle("yes") == "Added it and sent the invitations."
@@ -216,7 +216,7 @@ def test_changing_asks_first_and_keeps_the_length(tmp_path):
     )
     google.answer(f"{EVENTS}/e1", Response(200, event()))
     reply = said(router, "move the dentist to Wednesday half past 3")
-    assert reply == "Change Dentist, Thursday 3 to 4 PM: move it to Wednesday 3:30 to 4:30 PM?"
+    assert reply == "Dentist is Thursday 3 to 4 PM. Should I move it to Wednesday 3:30 to 4:30 PM?"
     assert [s[0] for s in google.sent] == ["GET"]
     google.answer(f"{EVENTS}/e1", Response(200, event()))
     assert router.handle("yes") == "Changed it."
@@ -232,7 +232,7 @@ def test_deleting_asks_first_and_tells_the_guests(tmp_path):
     guests = [{"email": "anna@example.org", "responseStatus": "accepted"}]
     google.answer(f"{EVENTS}/e1", Response(200, event(attendees=guests)))
     reply = said(router, "cancel the dentist")
-    assert reply == "Delete Dentist, Thursday 3 to 4 PM and tell the guests?"
+    assert reply == "Should I delete Dentist, Thursday 3 to 4 PM, and tell the guests?"
     assert router.handle("no") != "Deleted it." and [s[0] for s in google.sent] == ["GET"]
     google.answer(f"{EVENTS}/e1", Response(200, event(attendees=guests)), Response(204))
     said(router, "cancel the dentist")

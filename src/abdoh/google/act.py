@@ -126,7 +126,8 @@ class MailChange:
         preview = " ".join(text.split())
         preview = preview if len(preview) <= PREVIEW_CHARS else preview[:PREVIEW_CHARS] + "…"
         also = f" and {len(cc.split(','))} more" if cc else ""
-        return f'Send to {name_of(to)}{also}: {subject or "no subject"}, "{preview}"?'
+        about = f'about "{subject}"' if subject else "with no subject"
+        return f'Here\'s the email to {name_of(to)}{also}, {about}: "{preview}" Should I send it?'
 
     def _show(self, to: str, cc: str, subject: str, text: str) -> None:
         if self.show is None:
@@ -167,8 +168,8 @@ class MailChange:
             return "Moved it to the trash."
 
         self.ask_first(trash)
-        return (f'Move "{original["subject"] or "no subject"}" from {name_of(original["from"])} '
-                "to the trash?")  # fmt: skip
+        subject = f'"{original["subject"]}"' if original["subject"] else "with no subject"
+        return f"Should I move the email {subject} from {name_of(original['from'])} to the trash?"
 
 
 # ----- Google Calendar (story 179) -----
@@ -292,7 +293,7 @@ class CalendarChange:
 
         self._show(title, said, place, [f"Invite {_together(invite)}"])
         self.ask_first(add)
-        return f"Add {title}, {said}, and invite {_together(invite)}?"
+        return f"Should I add {title}, {said}, and invite {_together(invite)}?"
 
     def _change(self, event_id: str, title: str, start_text: str, end_text: str, place: str,
                 guests: str) -> str:  # fmt: skip
@@ -335,7 +336,7 @@ class CalendarChange:
         when_now = spoken(old["start"], old["end"], now)
         self._show(title_now, when_now, old["place"], [s[0].upper() + s[1:] for s in said])
         self.ask_first(change)
-        return f"Change {title_now}, {when_now}: {_together(said)}?"
+        return f"{title_now} is {when_now}. Should I {_together(said)}?"
 
     def _delete(self, event_id: str) -> str:
         old = self.calendar.event(event_id)
@@ -350,8 +351,9 @@ class CalendarChange:
             return "Deleted it."
 
         self.ask_first(delete)
-        also = " and tell the guests" if tell else ""
-        return f"Delete {old['title']}, {spoken(old['start'], old['end'], self.now())}{also}?"
+        also = ", and tell the guests" if tell else ""
+        when = spoken(old["start"], old["end"], self.now())
+        return f"Should I delete {old['title']}, {when}{also}?"
 
     def _show(self, title: str, said: str, place: str, more: list[str]) -> None:
         if self.show is None:

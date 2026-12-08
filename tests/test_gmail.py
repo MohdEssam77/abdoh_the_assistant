@@ -11,6 +11,11 @@ from abdoh.google.mailbox import MailAccount
 from abdoh.router import Router
 
 ANNA = "Anna Berg <anna@example.org>"
+TRASH_IT = 'Should I move the email "Dinner" from Anna to the trash?'
+
+
+def email_to(who, subject, text):
+    return f'Here\'s the email to {who}, about "{subject}": "{text}" Should I send it?'
 
 
 def test_html_mail_and_quotes():
@@ -115,7 +120,7 @@ def test_sending_asks_first_and_shows_the_mail(tmp_path):
         tmp_path, ["ACTION mail: send | anna@example.org | Dinner | Hi Anna, 8 is perfect.\n"]
     )
     reply = said(router, "email Anna that 8 is perfect")
-    assert reply == 'Send to anna@example.org: Dinner, "Hi Anna, 8 is perfect."?'
+    assert reply == email_to("anna@example.org", "Dinner", "Hi Anna, 8 is perfect.")
     assert gmail.sent == [] and "**To:** anna@example.org" in shown[-1]
     assert router.handle("yes") == "Sent to anna@example.org."
     sent = ("anna@example.org", "Dinner", "Hi Anna, 8 is perfect.", "", False, False)
@@ -156,10 +161,10 @@ def test_reply_trash_archive_and_mark(tmp_path):
     router, gmail, _, _ = mail_router(
         tmp_path, ["ACTION mail: reply | m1 | 8 is great.\n"], ["ACTION mail: trash | m1\n"],
         ["ACTION mail: archive | m1\nACTION mail: mark | m1 | starred\n", "Done."])  # fmt: skip
-    assert said(router, "reply yes").startswith("Send to Anna: Re: Dinner")
+    assert said(router, "reply yes").startswith('Here\'s the email to Anna, about "Re: Dinner"')
     assert router.handle("yes") == "Sent to Anna."
     assert gmail.sent[0][1] == "Re: Dinner" and gmail.sent[0][4]  # in the thread
-    assert said(router, "delete it") == 'Move "Dinner" from Anna to the trash?'
+    assert said(router, "delete it") == TRASH_IT
     assert router.handle("yes") == "Moved it to the trash." and gmail.trashed == ["m1"]
     said(router, "archive it and star it")
     assert gmail.modified == [("m1", [], ["INBOX"]), ("m1", ["STARRED"], [])]
@@ -167,7 +172,7 @@ def test_reply_trash_archive_and_mark(tmp_path):
 
 def test_reply_all_leaves_out_the_users_own_address(tmp_path):
     router, gmail, _, _ = mail_router(tmp_path, ["ACTION mail: reply_all | m1 | Sure.\n"])
-    assert said(router, "reply to everyone") == 'Send to Anna and 1 more: Re: Dinner, "Sure."?'
+    assert said(router, "reply to everyone") == email_to("Anna and 1 more", "Re: Dinner", "Sure.")
     assert router.handle("yes") == "Sent to Anna."
     to, subject, text, cc = gmail.sent[0][:4]
     assert (to, subject, text) == ("Anna <anna@example.org>", "Re: Dinner", "Sure.")
@@ -231,8 +236,8 @@ def test_after_asking_first_the_ai_cant_claim_its_done(tmp_path):
     router, gmail, _, _ = mail_router(
         tmp_path, ["ACTION mail: trash | m1\n", "I've put that email in the trash for you."],
         ["ACTION mail: send | anna@example.org | Dinner | Hi.\n", "Sent it to Anna!"])  # fmt: skip
-    assert said(router, "delete the email from Anna") == 'Move "Dinner" from Anna to the trash?'
+    assert said(router, "delete the email from Anna") == TRASH_IT
     assert gmail.trashed == []
     assert router.handle("yes") == "Moved it to the trash." and gmail.trashed == ["m1"]
-    assert said(router, "email Anna hi") == 'Send to anna@example.org: Dinner, "Hi."?'
+    assert said(router, "email Anna hi") == email_to("anna@example.org", "Dinner", "Hi.")
     assert gmail.sent == []
