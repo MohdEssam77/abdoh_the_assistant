@@ -365,6 +365,14 @@ class PhoneApp:
             data = _json(body[:MAX_JSON]) if body else {}
             key = self.hub.screen_now(str(data.get("screen") or ""), phone["id"])
             return answer({"ok": True, "id": key})
+        if route == "/api/call":  # Abdoh's call: answered, declined or missed (story 194)
+            data = _json(body[:MAX_JSON])
+            try:
+                which = int(data.get("id") or 0)
+            except (TypeError, ValueError):
+                raise PhoneError("That isn't a call.") from None
+            self.hub.call_answer(which, str(data.get("outcome") or ""))
+            return answer({"ok": True})
         if route == "/api/control":
             data = _json(body[:MAX_JSON])
             self.hub.control(str(data.get("kind") or ""), str(data.get("value") or ""),
@@ -497,7 +505,7 @@ class PhoneApp:
 
 
 _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", "/api/forget",
-           "/api/controls", "/api/control", "/api/screen", "/api/clipboard",
+           "/api/controls", "/api/control", "/api/call", "/api/screen", "/api/clipboard",
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",

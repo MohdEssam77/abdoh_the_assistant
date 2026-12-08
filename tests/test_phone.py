@@ -617,7 +617,9 @@ def test_the_controls_list_the_modes():
 def test_the_controls_ask_abdoh():
     bus, hub = make_hub(modes=lambda: ["Work"])
     hub.control("media", "next", speak=True, phone="p1")
-    assert bus.next_request(0) == ("phone_control", {"kind": "media", "value": "next"})
+    assert bus.next_request(0) == (
+        "phone_control", {"kind": "media", "value": "next", "phone": "p1"}
+    )  # fmt: skip
     hub.control("mode", "")
     hub.control("mode", "Work")
     hub.control("lock")
@@ -635,7 +637,8 @@ def test_the_controls_through_the_page(tmp_path):
     assert data == {"modes": ["Work"], "mode": "", "alarms": []}
     response, data = call(app, "POST", "/api/control", key=key, body={"kind": "lock"})
     assert data == {"ok": True}
-    assert bus.next_request(0) == ("phone_control", {"kind": "lock", "value": ""})
+    kind, value = bus.next_request(0)
+    assert kind == "phone_control" and value["kind"] == "lock" and value["phone"]
     response, data = call(app, "POST", "/api/control", key=key, body={"kind": "nope"})
     assert response.status == 400
     assert call(app, "GET", "/api/controls")[0].status == 401

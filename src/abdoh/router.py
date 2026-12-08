@@ -363,7 +363,8 @@ class Router:
         self.on_watch_for: Callable[[str], str] | None = None  # story 191
         self._turn_now: ClaudeTurn | None = None
         self._background_notes: list[str] = []
-        self._open_asked: tuple[float, list[dict]] | None = None  # story 193
+        self._open_asked: tuple[float, list[dict], int] | None = None  # until, apps, which
+        self._open_asks = 0
         self._open_turn: list[dict] = []  # the apps the reply being written may act on
         self.last_reply = ""  # what Abdoh said last, for "repeat that"
         self._run = run
@@ -545,7 +546,7 @@ class Router:
 
         return then_ask()
 
-    def _open_question(self) -> str:
+    def _open_question(self, seconds: float = OPEN_ASKED_SECONDS) -> str:
         """The question about the apps that were already open ("" for none)."""
         computer = self.computer
         if computer is None:
@@ -558,13 +559,28 @@ class Router:
                 items.append(item)
         if not items:
             return ""
-        self._open_asked = (time.monotonic(), items)
+        self._open_asks += 1
+        self._open_asked = (time.monotonic() + seconds, items, self._open_asks)
         return open_question(items)
 
     def _open_asked_now(self) -> list[dict]:
         asked, self._open_asked = self._open_asked, None
-        if asked is None or time.monotonic() - asked[0] > OPEN_ASKED_SECONDS:
+        if asked is None or time.monotonic() > asked[0]:
             return []
+        return asked[1]
+
+    def ask_about_open(self, seconds: float = OPEN_ASKED_SECONDS) -> tuple[str, int]:
+        """After a mode's button (story 194): the question about the apps it found already
+        open ("" for none), and which question it is (for unanswered)."""
+        question = self._open_question(seconds)
+        return question, (self._open_asks if question else 0)
+
+    def unanswered(self, which: int) -> list[dict]:
+        """That question's apps, if nobody answered it (it's dropped then): [] otherwise."""
+        asked = self._open_asked
+        if asked is None or asked[2] != which:
+            return []
+        self._open_asked = None
         return asked[1]
 
     def _answer_open(self, items: list[dict], original: str, request: str):
@@ -596,8 +612,7 @@ class Router:
                 computer.move_window(name, "current", "maximized")
                 computer.focus_app(name)
             elif choice == "minimize":
-                computer.focus_app(name)
-                computer.window("minimize")
+                computer.size_app(name, "minimize")
             elif choice.startswith("to "):
                 from abdoh.commands.actions import parse_window
 

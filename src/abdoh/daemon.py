@@ -36,6 +36,12 @@ HOUSEKEEPING_SECONDS = 30.0
 WARM_EVERY_SECONDS = 240.0
 PRUNE_EVERY_SECONDS = 3600.0
 SORRY = "Sorry, something went wrong."
+# A mode's button on the phone found apps already open (story 194): Abdoh calls the phone (its
+# app is in front) or asks in a notification, and opens them as usual after this long unheard.
+OPEN_WAIT_SECONDS = 120.0
+CALL_RING_SECONDS = 30
+CALL_WAIT_SECONDS = 45.0  # no word from the phone about the call: missed
+NO_ANSWER_OPENED = "No answer, so I opened {apps} as usual."
 PHONE_PORT_TAKEN = (
     "The phone page couldn't start: port {port} is taken by another program. Choose another "
     "port in Settings → Phone."
@@ -254,6 +260,8 @@ class Daemon:
         self._phone_app = ""  # ... of where this app is (the latest opened or moved)
         self._phone_turn = False
         self._phone_asker = ""  # ... and which phone it is (its id): timers set now ring there
+        self._open_call: dict | None = None  # Abdoh calls the phone about open apps (194)
+        self.start_timer = _start_timer  # (seconds, what): tests run it themselves
         if hasattr(speaker, "on_missing_voice"):
             speaker.on_missing_voice = self._missing_voice
         if hasattr(speaker, "on_download"):
@@ -1914,6 +1922,9 @@ class Daemon:
                     self.bus.emit("phone_done", None)  # a call on the phone listens again
         elif kind == "phone_control":  # the phone's quick controls: {"kind", "value"}
             self._phone_control(value)
+        elif kind == "phone_call_answer":  # the phone's call about open apps: {"id", "outcome"}
+            value = value if isinstance(value, dict) else {}
+            self.call_answered(int(value.get("id") or 0), str(value.get("outcome") or ""))
         elif kind == "stop_phone_remote":  # the window's banner: the phone lets go of the mouse
             remote = getattr(self.phone, "remote", None)
             if remote is not None:
@@ -2090,7 +2101,7 @@ class Daemon:
                 with self._handle_lock:  # its question (screens missing) goes to the phone
                     self._phone_turn = True
                     try:
-                        self._switch_mode(arg)
+                        self._switch_mode(arg, phone=str((value or {}).get("phone") or ""))
                     finally:
                         self._phone_turn = False
             elif kind == "media" and computer is not None:
@@ -2195,11 +2206,18 @@ class Daemon:
                 self.mic = None
                 mic.stop()
 
-    def _switch_mode(self, name: str) -> None:
+    def _switch_mode(self, name: str, phone: str = "") -> None:
+        """A mode from the window's or the phone's button (`phone`: its id). Apps it was to
+        open that are already open are asked about, as when it's said (story 194)."""
         from abdoh.commands.actions import ActionError
+        from abdoh.router import OPEN_ASKED_SECONDS
 
         if self.modes is None:
             return
+        computer = getattr(self.router, "computer", None)
+        checking = bool(name) and computer is not None and hasattr(self.router, "ask_about_open")
+        if checking:
+            computer.open_check = []
         try:
             reply = self.modes.activate(name) if name else self.modes.deactivate()
         except ActionError as e:
@@ -2207,6 +2225,18 @@ class Daemon:
         except Exception:
             log.exception("Couldn't switch the mode")
             reply = SORRY
+        question, which = "", 0
+        if checking and isinstance(reply, Question):
+            computer.open_check = None
+        elif checking:
+            wait = OPEN_WAIT_SECONDS + CALL_WAIT_SECONDS + 30 if phone else OPEN_ASKED_SECONDS
+            question, which = self.router.ask_about_open(wait)
+        if question and phone:
+            self.bus.emit("history", f"Abdoh: {reply}")
+            self._ask_open_on_phone(question, which, phone)
+            return
+        if question:  # the window's button: you're at the computer, as if you'd said it
+            reply = Question(f"{reply} {question}".strip())
         if isinstance(reply, Question):  # it needs screens that aren't there: ask, and listen
             self.say(reply)
             if self._phone_turn:  # asked from the phone: Yes and No there
@@ -2215,6 +2245,63 @@ class Daemon:
                 self.push_to_talk()
             return
         self.bus.emit("history", f"Abdoh: {reply}")
+
+    # ----- apps already open, after a mode's button on the phone (story 194) -----
+
+    def _ask_open_on_phone(self, question: str, which: int, phone: str) -> None:
+        """The phone's app is in front: Abdoh calls it. Not: a notification and the question
+        in its chat. Either way, unanswered, the apps open as usual."""
+        hub = getattr(self.phone, "hub", None)
+        try:
+            here = hub is not None and hub.here(phone)
+        except Exception:
+            log.exception("Couldn't tell whether the phone's app is open")
+            here = False
+        if not here:
+            return self._ask_on_phone(question, which, phone)
+        log.info("Calling the phone about apps already open")
+        self._open_call = {"which": which, "phone": phone, "text": question}
+        self.bus.emit("phone_call", {"id": which, "for": phone, "text": question,
+                                     "seconds": CALL_RING_SECONDS})  # fmt: skip
+        self.start_timer(CALL_WAIT_SECONDS, lambda: self.call_answered(which, "missed"))
+
+    def _ask_on_phone(self, question: str, which: int, phone: str) -> None:
+        self.bus.emit("phone_question", {"text": question, "for": phone})
+        self.start_timer(OPEN_WAIT_SECONDS, lambda: self._open_anyway(which, phone))
+
+    def call_answered(self, which: int, outcome: str) -> None:
+        """The phone's call: "answered" (it asks in the call), "declined" or "missed" (it
+        asks in a message instead)."""
+        call = self._open_call
+        if call is None or call["which"] != which:
+            return
+        self._open_call = None
+        log.info("The call about open apps: %s", outcome)
+        if outcome == "answered":
+            self.start_timer(OPEN_WAIT_SECONDS, lambda: self._open_anyway(which, call["phone"]))
+        else:
+            self._ask_on_phone(call["text"], which, call["phone"])
+
+    def _open_anyway(self, which: int, phone: str) -> None:
+        """Nobody answered: the apps open as they would have."""
+        items = self.router.unanswered(which)
+        computer = getattr(self.router, "computer", None)
+        if not items or computer is None:
+            return
+        opened = []
+        for item in items:
+            try:
+                computer.launch(item["name"], force=True)
+                opened.append(item["name"])
+            except Exception:
+                log.exception("Couldn't open %s", item["name"])
+        if not opened:
+            return
+        from abdoh.router import _and_list
+
+        text = NO_ANSWER_OPENED.format(apps=_and_list(opened))
+        self.bus.emit("history", f"Abdoh: {text}")
+        self.bus.emit("phone_note", {"text": text, "for": phone})
 
     # ----- roles ("act as my German teacher") -----
 
@@ -3046,6 +3133,7 @@ class Daemon:
             displays=Displays(cfg.app_dir / "displays.json"),
         )
         router.computer.lamps = Lamps(cfg.app_dir / "lamps.json")
+        router.computer.own_window = lambda action: daemon.bus.emit("own_window", action)
         if transcriber is not None:
             from abdoh.audio.gpu_speech import GpuSpeech
             from abdoh.models import ModelSwitch
@@ -3130,3 +3218,9 @@ def make_modes(cfg: Config, router: Router, daemon: Daemon):
         cfg.app_dir / "mode_state.json",
         emit=lambda name: daemon.bus.emit("mode", name),
     )
+
+
+def _start_timer(seconds: float, what: Callable[[], None]) -> None:
+    timer = threading.Timer(seconds, what)
+    timer.daemon = True
+    timer.start()

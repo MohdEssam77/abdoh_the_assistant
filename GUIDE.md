@@ -806,8 +806,11 @@ These work instantly, without Claude (your own commands still come first):
 - **Sleep and shutdown**: "go to sleep", "shut down the computer", "restart the computer" (Abdoh
   asks first: just say yes), "shut down in 30 minutes" (no question: it's for later), "cancel the
   shutdown". These can be turned off in Permissions.
-- **Programs**: "close Spotify", "switch to Chrome", "move Chrome to screen 2", "move this to the
-  other screen", "snap this to the left"
+- **Programs**: "close Spotify", "switch to Chrome", "minimize Chrome", "move Chrome to screen
+  2", "move this to the other screen", "snap this to the left"
+- **Abdoh's own window**: "close yourself" or "hide Abdoh" puts it in the tray (Abdoh keeps
+  listening); "show yourself", "open Abdoh", "maximize yourself", "minimize Abdoh". Claude can
+  do it too when you ask in your own words.
 - **Folders**: "open my downloads", "open my latest download", "open the newest screenshot"
 - **Clipboard**: "copy that" (Abdoh's last answer), "read my clipboard". Claude gets your
   clipboard only when you mention it ("translate what I copied into French").
@@ -818,8 +821,11 @@ These work instantly, without Claude (your own commands still come first):
   open on screen 2, maximized. Should I open a new window, bring it to the front, minimize it,
   or leave it as it is?". Answer in your own words ("make it big", "put it on the laptop",
   "a new one", "it's fine"): the AI works out what you want. Without an AI, the plain answers
-  work. "Open another Chrome window" opens one without asking. Modes started from the window's
-  buttons open everything as before (there's no one to ask).
+  work. "Open another Chrome window" opens one without asking. A mode's button in Abdoh's
+  window asks the same way, out loud. A mode's button on the phone asks there: with the app in
+  front, Abdoh calls you (Answer: it asks in the call; Decline or no answer: it asks in the
+  chat); with the app closed, a notification asks. If nobody answers within 2 minutes, the apps
+  open as usual.
 - **Talking**: "repeat that", "what can you do", and "thanks" or "never mind" to end a
   conversation
 
