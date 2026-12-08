@@ -1157,8 +1157,9 @@ class Router:
             allowed.append(CALENDAR)
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
-            if BOARD_PDF not in allowed:
-                allowed.append(BOARD_PDF)  # its board, as a PDF, also without a role
+        if BOARD_PDF not in allowed:
+            allowed.append(BOARD_PDF)  # what the chat (or the phone's board) shows, as a PDF
+        if self.phone:
             if self.cfg.claude.allow_files:
                 allowed.append(SEND_FILE)  # ... and files from where Claude may work
         if self.codoh is not None:
@@ -1173,8 +1174,6 @@ class Router:
             allowed.append(ROLE)
             if self.acting.current is not None and self.cfg.lesson_listen_seconds > 0:
                 allowed.append(LISTEN)
-            if self.acting.current is not None:
-                allowed.append(BOARD_PDF)
         chunks = None
         try:
             image = self._capture() if screen else self._camera_image()

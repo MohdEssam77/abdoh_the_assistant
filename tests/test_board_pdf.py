@@ -116,9 +116,12 @@ def test_the_app_saves_it_and_says_where_when_asked_by_voice(tmp_path, monkeypat
     assert no_edge["ok"] is False and no_edge["print"] is True  # the print dialog instead
 
 
-def test_claude_saves_the_board_only_while_a_role_is_on(tmp_path):
+def test_claude_saves_the_board_or_what_the_chat_shows(tmp_path):
+    """Outside a role, what the chat shows is saved (story 206: "save the analysis as a PDF"
+    was dropped on the computer)."""
     from test_roles import make_acting
 
+    from abdoh.claude.brain import system_prompt
     from abdoh.commands.registry import CommandRegistry
     from abdoh.config import Config
     from abdoh.router import Router
@@ -130,12 +133,13 @@ def test_claude_saves_the_board_only_while_a_role_is_on(tmp_path):
     asked = []
     router.on_board_pdf = lambda: asked.append(True)
     router.brain = FakeBrain(("ACTION board_pdf: now\n", "Saving it."))
-    " ".join(router.handle("save the board"))
-    assert asked == []  # no role: not an action Claude has
+    " ".join(router.handle("save the analysis as a PDF"))
+    assert asked == [True]  # no role: the chat's newest card
+    assert "ACTION board_pdf: now" in system_prompt(Config(app_dir=tmp_path))
     router.acting.start("German teacher")
     router.brain = FakeBrain(("ACTION board_pdf: now\n", "Saving it."))
     " ".join(router.handle("save the board"))
-    assert asked == [True]
+    assert asked == [True, True]
 
 
 def test_the_daemon_says_what_the_window_asks():
