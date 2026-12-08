@@ -336,7 +336,9 @@ FILES = """When the user asks, you can also work with their files and run {shell
 with your tools. {where} Before deleting files or overwriting existing ones, say in one short \
 sentence what you will do and ask whether to go ahead; do it only after they say yes. Delete by \
 moving files to the {trash}, never permanently. To open things, press media keys or set \
-timers, use the action lines above, not commands.
+timers, use the action lines above, not commands. Always wait for a command to finish, however \
+long it takes: never run one in the background (no run_in_background), because nothing reaches \
+you after your reply ends; Abdoh puts a long reply in the background itself.
 """
 # An AI without tools of its own has its account's agent do the work (abdoh/claude/work.py).
 WORK = """You have no tools yourself, but {who} works for you on this computer: {can}. When \

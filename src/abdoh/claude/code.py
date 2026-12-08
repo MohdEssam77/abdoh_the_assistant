@@ -173,8 +173,16 @@ def find_claude_code(configured: str = "", home: Path | None = None, which=shuti
     return bundled[0] if bundled else None
 
 
+# A command may run this long (Claude Code's own limit is 2 minutes, at most 10): a scan of the
+# disk takes longer, and a reply that takes long goes on in the background (story 187).
+COMMAND_LIMITS = {"BASH_DEFAULT_TIMEOUT_MS": "600000", "BASH_MAX_TIMEOUT_MS": "1800000"}
+
+
 def child_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
+    env = {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
+    for key, value in COMMAND_LIMITS.items():
+        env.setdefault(key, value)
+    return env
 
 
 def _shell_folder(name: str) -> str | None:

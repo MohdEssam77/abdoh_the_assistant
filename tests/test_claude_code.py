@@ -801,3 +801,12 @@ def test_a_busy_conversation_gets_a_second_process_meanwhile(tmp_path):
     assert "".join(first) == "Two."
     assert not popen.procs[0].killed.is_set()  # the conversation is kept
     brain.close()
+
+
+def test_claude_codes_commands_may_run_long(monkeypatch):
+    monkeypatch.delenv("BASH_DEFAULT_TIMEOUT_MS", raising=False)
+    from abdoh.claude.code import child_env
+
+    assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "600000"
+    monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", "5000")  # the user's own choice stays
+    assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "5000"
