@@ -78,6 +78,10 @@ TOOL_ACTIVITY = {
     "Bash": "Running a command",
 }
 
+# Shown, never said: a command is usually something done for you ("skip 10 seconds"), and
+# saying so only gets in the way (story 195).
+QUIET_ACTIVITY = frozenset({"Running a command"})
+
 FAILED = "Claude couldn't answer that right now."
 TOO_SLOW = "Claude took too long to answer."
 # After an interrupt, Claude Code confirms within a few hundredths of a second. If it hasn't
