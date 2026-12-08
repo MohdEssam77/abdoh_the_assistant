@@ -368,3 +368,35 @@ def test_old_settings_get_claudes_new_actions(app_dir):
     current = 'config_version: 11\nclaude:\n  actions: ["open_url"]\n'
     (app_dir / "config.yaml").write_text(current)
     assert load_config(app_dir).claude.actions == ["open_url"]  # your choice from then on
+
+
+# ----- reminders on any day (ABDOH_EPIC_14.md, story 184) -----
+
+
+def test_saying_a_day_further_ahead():
+    assert clock_text(datetime(2026, 12, 17, 10), NOW) == "on Thursday, December 17 at 10 AM"
+    assert clock_text(datetime(2027, 1, 2, 9), NOW) == "on Saturday, January 2, 2027 at 9 AM"
+
+
+def test_a_reminder_the_computer_slept_through_rings_once(tmp_path):
+    FakeTimer.made.clear()
+    said = []
+    clock = [NOW]
+    reminders = Reminders(tmp_path / "r.json", said.append, FakeTimer, now=lambda: clock[0])
+    reminders.add(NOW + timedelta(minutes=5), "stretch")
+    assert reminders.ring_overdue() == 0  # not yet
+    clock[0] = NOW + timedelta(minutes=30)  # woke up later; the timer never fired
+    assert reminders.ring_overdue() == 1
+    assert said == ["Reminder: stretch."] and FakeTimer.made[0].cancelled
+    FakeTimer.made[0].fire()  # a late timer finds nothing left to say
+    assert said == ["Reminder: stretch."] and reminders.pending() == []
+
+
+def test_claude_sets_reminders_for_any_day(tmp_path):
+    FakeTimer.made.clear()
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    computer = Computer(reminders=reminders, now=lambda: NOW)
+    said = computer.remind("2026-12-17 10:00 | call your sister")
+    assert said == "on Thursday, December 17 at 10 AM"
+    assert computer.remind("December 17 at 10:00 | call your sister") == said
+    assert reminders.pending()[0] == (datetime(2026, 12, 17, 10), "call your sister")
