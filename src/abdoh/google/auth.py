@@ -1,4 +1,5 @@
-"""Connect with Google (story 177): Gmail and Google Calendar for Abdoh.
+"""Connect with Google (story 177): Google Calendar for Abdoh. (Mail is IMAP with an app
+password since story 183, mailbox.py: Gmail's own API needs a paid Google review.)
 
 Like Continue with ChatGPT (claude/chatgpt.py): Google's page in the browser, which comes back
 to a page Abdoh serves on 127.0.0.1, with PKCE and a state. The tokens are kept encrypted for
@@ -37,10 +38,9 @@ AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"  # read, send, labels, drafts
 EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 CALENDARS_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-SCOPES = ("openid", "email", GMAIL_SCOPE, EVENTS_SCOPE, CALENDARS_SCOPE)
+SCOPES = ("openid", "email", EVENTS_SCOPE, CALENDARS_SCOPE)
 FOLDER = "google"  # in the app folder: account.json (the email, no secrets), tokens.bin
 SIGN_IN_SECONDS = 600.0
 REFRESH_EARLY_SECONDS = 120.0
@@ -51,9 +51,7 @@ NOT_SET_UP = (
     "one-time setup (GUIDE.md, Email and calendar)."
 )
 SIGNED_OUT = "Google signed Abdoh out. Connect again in Settings, Email and calendar."
-NOT_CONNECTED = (
-    "Gmail and Google Calendar aren't connected: connect them in Settings, Email and calendar."
-)
+NOT_CONNECTED = "Google Calendar isn't connected: connect it in Settings, Email and calendar."
 UNREACHABLE = "I couldn't reach Google right now."
 MISSING = "Google didn't allow everything: {what} won't work. Connect again and tick every box."
 
@@ -167,12 +165,7 @@ def _token_record(answer: dict, now: float, old: dict | None = None) -> dict:
 
 def missing(scopes: list[str]) -> str:
     """What won't work without the scopes that weren't granted ("" when all were)."""
-    lost = []
-    if GMAIL_SCOPE not in scopes:
-        lost.append("email")
-    if EVENTS_SCOPE not in scopes:
-        lost.append("the calendar")
-    return " and ".join(lost)
+    return "" if EVENTS_SCOPE in scopes else "the calendar"
 
 
 # ----- signing in -----
@@ -266,7 +259,7 @@ class SignIn:
         if self.state == "done":
             return (
                 200,
-                "Abdoh is connected to your Gmail and Google Calendar. You can close this tab.",
+                "Abdoh is connected to your Google Calendar. You can close this tab.",
             )
         return 400, f"{self.error} You can close this tab."
 
@@ -475,9 +468,12 @@ def connected(cfg: Config) -> bool:
 
 
 def offered(cfg: Config, connectors=()) -> tuple[bool, bool]:
-    """(mail, calendar): Abdoh's own Gmail and Calendar actions for an AI, when Google is
-    connected with them, but not for Claude Code with its own connectors (`connectors`)."""
+    """(mail, calendar): Abdoh's own mail and Calendar actions for an AI, when the email
+    (mailbox.py) and Google are connected, but not for Claude Code with its own connectors
+    (`connectors`)."""
+    from abdoh.google.mailbox import MailAccount
+
     account = Account.of(cfg)
     own = " ".join(str(c) for c in connectors).lower()
-    return (account.can(GMAIL_SCOPE) and "gmail" not in own,
+    return (MailAccount.of(cfg).connected and "gmail" not in own,
             account.can(EVENTS_SCOPE) and "calendar" not in own)  # fmt: skip

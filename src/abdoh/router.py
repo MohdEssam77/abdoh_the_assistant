@@ -367,7 +367,7 @@ class Router:
         self.codoh: Callable[[], object] | None = None
         # ACTION phone (ring | locate | find): the words to say (the daemon's find my phone)
         self.find_phone: Callable[[str], str] | None = None
-        self.gmail = None  # Gmail (abdoh/google/gmail.py); None: Google's, if it's connected
+        self.gmail = None  # the mailbox (abdoh/google/mailbox.py); None: the connected one
         self.calendar = None  # Google Calendar (abdoh/google/calendar.py), the same way
         self.clock = None  # the calendar's now: a function giving a datetime (tests set it)
         self.on_codoh: Callable[[str], None] = lambda chat: None
@@ -1138,14 +1138,14 @@ class Router:
         works = self._how_it_works(arg)
         return brain.stream(logs.follow_up(self.cfg, arg, request, works=works), None)
 
-    # ----- Gmail and Google Calendar (abdoh/google) -----
+    # ----- email (IMAP) and Google Calendar (abdoh/google) -----
 
     def _gmail(self):
         if self.gmail is not None:
             return self.gmail
-        from abdoh.google.gmail import connected_gmail
+        from abdoh.google.mailbox import connected_mailbox
 
-        return connected_gmail(self.cfg)
+        return connected_mailbox(self.cfg)
 
     def _calendar(self):
         if self.calendar is not None:
@@ -1155,8 +1155,8 @@ class Router:
         return connected_calendar(self.cfg)
 
     def _google_offered(self, brain) -> tuple[bool, bool]:
-        """(ACTION mail, ACTION calendar) for this AI: Google is connected with them, and it
-        isn't Claude Code with its own Gmail or Calendar connector (it uses those)."""
+        """(ACTION mail, ACTION calendar) for this AI: the email and Google are connected,
+        and it isn't Claude Code with its own Gmail or Calendar connector (it uses those)."""
         from abdoh.google.auth import offered
 
         own = self.cfg.claude.connectors if getattr(brain, "account_id", "") == "code" else []
@@ -1183,7 +1183,7 @@ class Router:
 
     def _mail_change(self, arg: str, mail_read: bool) -> str:
         from abdoh.google.act import MailChange
-        from abdoh.google.auth import NOT_CONNECTED
+        from abdoh.google.mailbox import NOT_CONNECTED
 
         gmail = self._gmail()
         if gmail is None:
@@ -1192,7 +1192,7 @@ class Router:
             return MailChange(self.cfg, gmail, self.ask_first, self._board()).run(arg, mail_read)
         except Exception:  # never the end of the answer
             log.exception("ACTION mail failed")
-            return GOOGLE_FAILED.format(what="Gmail")
+            return GOOGLE_FAILED.format(what="your email")
 
     def _lookups(self, asked: list[tuple[str, str]], request: str, more: bool,
                  mail_read: list[bool]) -> str:  # fmt: skip
@@ -1201,6 +1201,7 @@ class Router:
         from abdoh.google.act import calendar_lookup, mail_lookup
         from abdoh.google.auth import NOT_CONNECTED
         from abdoh.google.gmail import follow_up
+        from abdoh.google.mailbox import NOT_CONNECTED as MAIL_NOT_CONNECTED
 
         whats, found = [], []
         for kind, arg in asked:
@@ -1209,7 +1210,7 @@ class Router:
                 self.on_activity(LOOKING_MAIL)
                 gmail = self._gmail()
                 what, text = (_safely(mail_lookup, gmail, arg) if gmail
-                              else ("Gmail", NOT_CONNECTED))  # fmt: skip
+                              else ("your email", MAIL_NOT_CONNECTED))  # fmt: skip
             elif kind == CALENDAR:
                 self.on_activity(LOOKING_CALENDAR)
                 calendar = self._calendar()

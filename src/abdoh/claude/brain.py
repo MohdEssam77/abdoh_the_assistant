@@ -194,9 +194,9 @@ ACTION watch again with the same goal and the other kind, and say so in a few wo
 goes on. When they say they're done or want you to stop watching, write ACTION watch: off and \
 say so in a few words.
 """
-# The user's Gmail and Google Calendar (abdoh/google), when they're connected.
-MAIL = """The user's Gmail is connected. To look in it, write only the line
-ACTION mail: search | <Gmail search words, e.g. from:anna newer_than:7d, is:unread, subject:invoice>
+# The user's email (IMAP, abdoh/google/mailbox.py) and Google Calendar, when they're connected.
+MAIL = """The user's email is connected. To look in it, write only the line
+ACTION mail: search | <search words, e.g. from:anna newer_than:7d, is:unread, subject:invoice>
 or ACTION mail: read | <an email's id, for its whole conversation>
 and Abdoh asks you again with what it found (up to 3 look-ups for one request). To change mail:
 ACTION mail: send | <to> | <subject> | <the text>
@@ -477,7 +477,7 @@ def _screen_names(path: Path) -> str:
 
 
 def _google(cfg: Config, connectors: list[str] | None) -> str:
-    """Abdoh's own Gmail and Calendar actions, when Google is connected (not for Claude Code
+    """Abdoh's own mail and Calendar actions, when they're connected (not for Claude Code
     with its own Gmail or Calendar connector)."""
     try:
         from abdoh.google.auth import offered
