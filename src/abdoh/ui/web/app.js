@@ -1014,11 +1014,17 @@ async function phoneFile(how, name) {
    at it, its latest step, and Stop; finished ones stay a few minutes. */
 let jobsShown = [];
 let jobsTimer = null;
+/* Things Abdoh keeps an eye on (story 191): under the background work, with Stop. */
+let watchShown = [];
+function renderWatching(items) {
+  watchShown = items || [];
+  renderJobs();
+}
 function renderJobs(items) {
   if (items) jobsShown = items.map((j) => ({ ...j, seen: Date.now() }));
   const box = $("#jobs");
   if (!box) return;
-  box.hidden = !jobsShown.length;
+  box.hidden = !jobsShown.length && !watchShown.length;
   const long = (seconds) => (seconds < 60 ? "less than a minute" : `${Math.round(seconds / 60)} min`);
   box.replaceChildren(...jobsShown.map((job) => {
     const seconds = job.status === "running" ? job.seconds + (Date.now() - job.seen) / 1000 : job.seconds;
@@ -1028,7 +1034,11 @@ function renderJobs(items) {
       el("div", { class: "job-text" }, el("span", { class: "job-title", title: job.title }, job.title),
         el("span", { class: "job-step" }, job.status === "running" && job.step ? `${state} · ${job.step}` : state)),
       job.status === "running" ? el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_job", job.id); } }, "Stop") : null);
-  }));
+  }), ...watchShown.map((watch) => el("div", { class: "job", "data-status": "watching" },
+    el("span", { class: "job-dot", "aria-hidden": "true" }),
+    el("div", { class: "job-text" }, el("span", { class: "job-title", title: watch.what }, watch.what),
+      el("span", { class: "job-step", title: watch.last || "" }, `Keeping an eye on it · every ${watch.every}${watch.last ? ` · ${watch.last}` : ""}`)),
+    el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_watch_for", watch.id); } }, "Stop"))));
   clearInterval(jobsTimer);
   if (jobsShown.some((j) => j.status === "running")) jobsTimer = setInterval(() => renderJobs(), 30000);
 }
@@ -1145,6 +1155,7 @@ const HANDLERS = {
   activity: setActivity,
   history: addHistory,
   jobs: renderJobs,
+  watching: renderWatching,
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
@@ -1306,6 +1317,7 @@ async function start() {
   applyTheme(params.get("theme") || store("abdoh.theme"));
   const state = boot.state || {};
   (state.history || []).forEach(addHistory);
+  watchShown = state.watching || [];
   renderJobs(state.jobs || []);
   if (state.claude) setClaude(state.claude);
   if (state.wake) setWake(state.wake);

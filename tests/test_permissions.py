@@ -81,6 +81,7 @@ def test_prompt_without_any_actions():
     kept += ("ACTION setting:",)  # Abdoh's own settings (never permissions)
     kept += ("ACTION save_picture:",)  # a copy of Abdoh's own AI picture, like the board's PDF
     kept += ("ACTION background:",)  # how a reply goes on, not something done on the computer
+    kept += ("ACTION watch_for:",)  # checks that change nothing (story 191)
     assert all(line.startswith(kept) for line in lines)
     assert NO_ACTIONS.split(":")[0] in text  # roles aren't things done on the computer
 

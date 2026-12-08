@@ -31,6 +31,8 @@ const Bridge = (() => {
     };
     // Work going on in the background (story 187)
     let demoJobs = [{ id: "j1", title: "the SSD analysis", status: "running", step: "Running a command", seconds: 140, phone: "" }];
+    // Things Abdoh keeps an eye on (story 191)
+    let demoWatching = [{ id: "w1", what: "the RTX 5070 under 500 euros", every: "6 hours", checks: 3, last: "549 euros at Alternate, still too much." }];
     const history = params.get("demo") === "empty" ? [] : [
       "You: What time is it?",
       "Abdoh: It is 9:41 AM.",
@@ -448,7 +450,7 @@ const Bridge = (() => {
       demo: true,
       boot: async () => ({
         version: "0.16.2", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async () => queue.splice(0),
       send: async (text) => {
@@ -475,6 +477,7 @@ const Bridge = (() => {
         "<table style='border-collapse:collapse;width:100%'><tr><td style='padding:6px 0;color:#5f6368'>Flight</td><td><b>TP 1351</b></td></tr><tr><td style='padding:6px 0;color:#5f6368'>Leaves</td><td>Thu, Dec 17 · 10:05</td></tr><tr><td style='padding:6px 0;color:#5f6368'>Seat</td><td>14A</td></tr></table>" +
         "<p><img alt='Our logo' src='https://example.com/logo.png' width='120' height='30'></p><a href='https://example.com/booking' style='display:inline-block;background:#1a73e8;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none'>Manage booking</a></div></div></body></html>",
       mail_attachment: async (key, index, how) => ({ ok: true, name: "boarding-pass.pdf" }),
+      stop_watch_for: async (id) => { demoWatching = demoWatching.filter((w) => w.id !== id); push("watching", demoWatching); },
       stop_job: async (id) => { demoJobs = demoJobs.map((j) => (j.id === id ? { ...j, status: "stopped" } : j)); push("jobs", demoJobs); },
       stop_phone_remote: async () => push("remote_control", { on: false }),
       set_paused: async (value) => { paused = value; push("status", value ? "Paused" : "Listening"); },

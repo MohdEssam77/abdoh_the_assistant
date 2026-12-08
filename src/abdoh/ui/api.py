@@ -64,6 +64,7 @@ class UiState:
         self._history: deque[str] = deque(maxlen=self.HISTORY)
         self._jobs: list[dict] = []  # work going on in the background (story 187)
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
+        self._watching: list[dict] = []  # things Abdoh keeps an eye on (story 191)
 
     def _new_day(self) -> None:
         """Called with the lock held: a new day starts with an empty conversation."""
@@ -128,6 +129,8 @@ class UiState:
                     self._mails.pop(next(iter(self._mails)))
                 value = mail_card(value)
                 self._history.append(f"{MAIL_MARK}{key}\x00{json.dumps(value)}")
+            elif kind == "watching":
+                self._watching = [dict(w) for w in value or []]
             elif kind == "jobs":
                 self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
@@ -171,6 +174,7 @@ class UiState:
                 "voice_download": self._voice_download,
                 "history": list(self._history),
                 "jobs": [dict(j) for j in self._jobs],
+                "watching": [dict(w) for w in self._watching],
                 "remote": dict(self._remote) if self._remote else None,
             }
 
@@ -347,6 +351,10 @@ class AppApi:
         else:
             self._open_path(str(path.parent))
         return {"ok": True, "name": path.name}
+
+    def stop_watch_for(self, watch_id: str) -> None:
+        """Stop keeping an eye on something (story 191)."""
+        self._bus.request("stop_watch_for", str(watch_id or ""))
 
     def stop_job(self, job_id: str) -> None:
         """Stop on work going on in the background (story 187)."""

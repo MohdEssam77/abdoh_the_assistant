@@ -257,6 +257,14 @@ chat. Abdoh also moves a reply there by itself when it takes long, so never give
 because it's slow. The first line of each message says what's going on in the background; when \
 they ask how it's going, answer from that. To stop it ("stop the analysis"), write the line \
 ACTION background: stop | <which, as they said it, or all>
+To keep an eye on something for them ("tell me when Anna replies", "tell me when the RTX 5070 \
+is under 500 euros"), write the line
+ACTION watch_for: <what to check, in their words, with what makes it a yes> | <how often: \
+15m, 1h, 6h or daily>
+and say in a few words that you will. Abdoh has you check it every so often, by yourself, \
+and tells them once when it turns to yes (then it stops). What's watched is in the first line \
+of each message; to stop one ("stop watching the GPU price"), write the line
+ACTION watch_for: stop | <which, as they said it, or all>
 """
 CODOH = """Codoh is Abdoh's coding assistant (its own page; speech recognition often writes it \
 "Kodo", "Codo" or "Kudo"): it works on the user's code in a folder, with Claude Code, Codex \

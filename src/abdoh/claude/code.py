@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -425,6 +426,7 @@ class ClaudeCodeBrain(Brain):
         self._keep_warm = keep_warm  # start a fresh process whenever one is retired
         self._session: _Session | None = None
         self._lock = threading.RLock()  # guards _session
+        self._apart = threading.local()  # apart(): this thread asks in its own conversation
         self._idle = None  # the timer that retires a session nobody talks to
         self._closed = False
         self._interrupts = 0  # numbers the interrupt requests
@@ -568,6 +570,10 @@ class ClaudeCodeBrain(Brain):
     def _take_session(self) -> _Session:
         """The open conversation, or a new one. Marks it busy. While it's busy (work that went
         on in the background asks again), a separate one answers, closed when it's done."""
+        if getattr(self._apart, "seconds", None):  # a check of its own (story 191)
+            extra = self._start()
+            extra.busy = extra.extra = True
+            return extra
         with self._lock:
             session = self._session
             if session is not None and session.busy and session.alive():
@@ -687,7 +693,8 @@ class ClaudeCodeBrain(Brain):
                 log.error("Claude Code isn't taking requests: %s", detail or e)
                 raise failure(detail) from e
         session.timed_out = session.stopped_now = session.detached = False
-        self._time_limit(session, self.cfg.claude.timeout_seconds)
+        limit = getattr(self._apart, "seconds", None) or self.cfg.claude.timeout_seconds
+        self._time_limit(session, limit)
         finished = stopped = False
         if not session.extra:  # stop_now stops the conversation the user is having
             self._asking = session
@@ -737,6 +744,17 @@ class ClaudeCodeBrain(Brain):
         session.timer = self._timer(seconds, kill)
         session.timer.daemon = True
         session.timer.start()
+
+    @contextmanager
+    def apart(self, seconds: float):
+        """Questions this thread asks inside it go to a conversation of their own (closed
+        after), with `seconds` to answer: checks Abdoh makes by itself (story 191) stay out of
+        the user's conversation."""
+        self._apart.seconds = seconds
+        try:
+            yield
+        finally:
+            self._apart.seconds = None
 
     def detach(self, seconds: float):
         """The reply being worked on goes on in the background (ABDOH_EPIC_14.md, story 187):

@@ -16,6 +16,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 
 from abdoh.claude import health
@@ -320,6 +321,16 @@ class ChainBrain(Brain):
             stop = getattr(brain, "stop_now", None)
             if stop is not None:
                 stop()
+
+    @contextmanager
+    def apart(self, seconds: float):
+        """Each account that can asks this thread's questions in a conversation of its own."""
+        with ExitStack() as stack:
+            for brain in self._each():
+                apart = getattr(brain, "apart", None)
+                if apart is not None:
+                    stack.enter_context(apart(seconds))
+            yield
 
     def detach(self, seconds: float):
         """The reply being worked on goes on in the background (story 187): whichever

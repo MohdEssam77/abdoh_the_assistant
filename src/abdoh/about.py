@@ -74,6 +74,7 @@ def state_line(
     lamps: str = "",
     pictures: str = "",
     background: str = "",
+    watching: str = "",
 ) -> str:
     """How Abdoh is right now, for the start of a message: "mode: Work; voice replies on;
     screens: 1 laptop (on); not connected: 2 HP 32f; lamps: Desk lamp (colours and whites)"."""
@@ -89,6 +90,8 @@ def state_line(
         parts.append(pictures)  # "AI pictures: on (flux-3-image-klein, credit left $4.37)"
     if background:
         parts.append(background)  # "working in the background on the SSD analysis (3 minutes)"
+    if watching:
+        parts.append(watching)  # "keeping an eye on: Anna's reply (every hour)"
     if role:
         parts.append(role)  # last: "acting as German teacher: <its instructions>"
     return "; ".join(parts)
