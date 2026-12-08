@@ -754,3 +754,59 @@ def test_listing_your_connectors(tmp_path):
         {"name": "Google Calendar", "status": "sign in"},
         {"name": "Notion", "status": "failed"},
     ]
+
+
+# ----- a reply that goes on in the background (ABDOH_EPIC_14.md, story 187) -----
+
+
+def test_a_detached_reply_goes_on_in_its_own_process(tmp_path):
+    FakeTimer.made.clear()
+    popen = FakePopen([INIT, delta("Checking. "), delta("Docker uses 91 GB."), result()])
+    brain = make_brain(tmp_path, popen, timer=FakeTimer)
+    stream = brain.stream("what fills my SSD?")
+    assert next(stream) == "Checking. "
+    stop = brain.detach(1800)
+    assert stop is not None and brain.detach(1800) is None  # only one reply to let go
+    first_limit = FakeTimer.made[0]
+    assert first_limit.cancelled and FakeTimer.made[-1].seconds == 1800  # the longer limit
+    other = brain.stream("what time is it?")  # a new question: a new conversation
+    assert next(other) == "Checking. " and len(popen.procs) == 2  # (the fake says it again)
+    other.close()
+    assert "".join(stream) == "Docker uses 91 GB."
+    assert popen.procs[0].killed.is_set()  # done: its process is let go, not kept
+    brain.close()
+
+
+def test_stopping_a_detached_reply_is_quiet(tmp_path):
+    popen = FakePopen([INIT, delta("Checking. "), delta("More. "), result()], hang=True)
+    brain = make_brain(tmp_path, popen)
+    stream = brain.stream("what fills my SSD?")
+    next(stream)
+    stop = brain.detach(1800)
+    brain.stop_now()  # "stop" for what's next doesn't reach it
+    assert not popen.procs[0].killed.is_set()
+    stop()
+    assert popen.procs[0].killed.is_set()
+    brain.close()
+
+
+def test_a_busy_conversation_gets_a_second_process_meanwhile(tmp_path):
+    popen = FakePopen([INIT, delta("One. "), delta("Two."), result()])
+    brain = make_brain(tmp_path, popen)
+    first = brain.stream("count")
+    assert next(first) == "One. "
+    second = brain.stream("again")  # work in the background asks while the first is busy
+    assert "".join(second) == "One. Two." and len(popen.procs) == 2
+    assert popen.procs[1].killed.is_set()  # the extra one is closed when it's done
+    assert "".join(first) == "Two."
+    assert not popen.procs[0].killed.is_set()  # the conversation is kept
+    brain.close()
+
+
+def test_claude_codes_commands_may_run_long(monkeypatch):
+    monkeypatch.delenv("BASH_DEFAULT_TIMEOUT_MS", raising=False)
+    from abdoh.claude.code import child_env
+
+    assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "600000"
+    monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", "5000")  # the user's own choice stays
+    assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "5000"

@@ -173,8 +173,16 @@ def find_claude_code(configured: str = "", home: Path | None = None, which=shuti
     return bundled[0] if bundled else None
 
 
+# A command may run this long (Claude Code's own limit is 2 minutes, at most 10): a scan of the
+# disk takes longer, and a reply that takes long goes on in the background (story 187).
+COMMAND_LIMITS = {"BASH_DEFAULT_TIMEOUT_MS": "600000", "BASH_MAX_TIMEOUT_MS": "1800000"}
+
+
 def child_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
+    env = {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
+    for key, value in COMMAND_LIMITS.items():
+        env.setdefault(key, value)
+    return env
 
 
 def _shell_folder(name: str) -> str | None:
@@ -341,6 +349,12 @@ class _Session:
         self.stderr = stderr  # a temporary file with what it printed about errors
         self.turns = 0
         self.busy = False
+        # The request being read from it (see ClaudeCodeBrain._ask and detach):
+        self.timer = None  # kills it after the time limit
+        self.timed_out = False
+        self.stopped_now = False  # stop_now() asked it to stop: its end isn't an error
+        self.detached = False  # it goes on in the background: retired when it ends
+        self.extra = False  # a second one, while the conversation was busy: closed after
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -415,7 +429,6 @@ class ClaudeCodeBrain(Brain):
         self._closed = False
         self._interrupts = 0  # numbers the interrupt requests
         self._asking: _Session | None = None  # the session a reply is being read from
-        self._stopped_now = False  # stop_now() asked it to stop: its end isn't an error
         self._started_with: tuple | None = None  # see same_setup
         # The screenshot was handed over and Claude hasn't read it yet: that Read is Abdoh
         # looking at the screen (it already said so), not "Looking at a file".
@@ -553,9 +566,14 @@ class ClaudeCodeBrain(Brain):
         return _Session(proc, stderr)
 
     def _take_session(self) -> _Session:
-        """The open conversation, or a new one. Marks it busy."""
+        """The open conversation, or a new one. Marks it busy. While it's busy (work that went
+        on in the background asks again), a separate one answers, closed when it's done."""
         with self._lock:
             session = self._session
+            if session is not None and session.busy and session.alive():
+                extra = self._start()
+                extra.busy = extra.extra = True
+                return extra
             if session is not None and not (session.alive() and session.turns < self.MAX_TURNS):
                 self._retire(session)
                 session = None
@@ -668,18 +686,11 @@ class ClaudeCodeBrain(Brain):
                 self._retire(session)
                 log.error("Claude Code isn't taking requests: %s", detail or e)
                 raise failure(detail) from e
-        timed_out = threading.Event()
-
-        def kill() -> None:
-            timed_out.set()
-            session.proc.kill()
-
-        timer = self._timer(self.cfg.claude.timeout_seconds, kill)
-        timer.daemon = True
-        timer.start()
+        session.timed_out = session.stopped_now = session.detached = False
+        self._time_limit(session, self.cfg.claude.timeout_seconds)
         finished = stopped = False
-        self._stopped_now = False
-        self._asking = session
+        if not session.extra:  # stop_now stops the conversation the user is having
+            self._asking = session
         try:
             try:
                 yield from read_events(session.proc.stdout, self._on_tool, self._on_step)
@@ -687,28 +698,71 @@ class ClaudeCodeBrain(Brain):
                 stopped = True  # you interrupted: nobody wants the rest
                 raise
             except BrainError as e:
-                if self._stopped_now and not timed_out.is_set():
+                if session.stopped_now and not session.timed_out:
                     finished = True  # stopped on purpose (stop_now) before a word: no error
                     return
-                if timed_out.is_set():
+                if session.timed_out:
                     raise BrainError(TOO_SLOW) from e
                 if str(e) == FAILED:
                     detail = session.error_text()
                     log.error("Claude Code failed (exit %s): %s", session.proc.returncode, detail)
                     raise failure(detail) from e
                 raise
-            if timed_out.is_set():
+            if session.timed_out:
                 raise BrainError(TOO_SLOW)
             finished = True
         finally:
-            self._asking = None
-            timer.cancel()
-            if finished or (stopped and self._interrupt(session)):
+            if self._asking is session:
+                self._asking = None
+            if session.timer is not None:
+                session.timer.cancel()
+            if session.detached or session.extra:  # not the conversation that's kept
+                session.close()
+            elif finished or (stopped and self._interrupt(session)):
                 self._rest(session)
             else:  # an error, or it didn't stop when asked: start over next time
                 self._retire(session)
                 if self._keep_warm and not self._closed:
                     self.warm_up()
+
+    def _time_limit(self, session: _Session, seconds: float) -> None:
+        """Kill the session's process after `seconds` (a new limit replaces the old one)."""
+        if session.timer is not None:
+            session.timer.cancel()
+
+        def kill() -> None:
+            session.timed_out = True
+            session.proc.kill()
+
+        session.timer = self._timer(seconds, kill)
+        session.timer.daemon = True
+        session.timer.start()
+
+    def detach(self, seconds: float):
+        """The reply being worked on goes on in the background (ABDOH_EPIC_14.md, story 187):
+        its process leaves this conversation, with `seconds` more to finish, and the next
+        question gets a fresh one. Returns a function that stops it, or None with no reply."""
+        with self._lock:
+            session = self._asking
+            if session is None:
+                return None
+            self._asking = None
+            session.detached = True
+            if self._session is session:
+                self._session = None
+        self._time_limit(session, seconds)
+        log.info("Claude Code goes on with that in the background")
+        if self._keep_warm and not self._closed:
+            self.warm_up()
+
+        def stop() -> None:
+            session.stopped_now = True
+            try:
+                session.proc.kill()
+            except OSError:
+                pass
+
+        return stop
 
     def stop_now(self) -> None:
         """Stop the reply being worked on right away, also in the middle of a long tool (a
@@ -720,7 +774,7 @@ class ClaudeCodeBrain(Brain):
         self._interrupts += 1
         request = {"type": "control_request", "request_id": f"abdoh-{self._interrupts}"}
         request["request"] = {"subtype": "interrupt"}
-        self._stopped_now = True
+        session.stopped_now = True
         try:
             session.proc.stdin.write(json.dumps(request) + "\n")
             session.proc.stdin.flush()

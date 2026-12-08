@@ -60,6 +60,7 @@ class UiState:
         self._voice_download = None  # a natural voice downloading: {voice, language, percent}
         self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
         self._history: deque[str] = deque(maxlen=self.HISTORY)
+        self._jobs: list[dict] = []  # work going on in the background (story 187)
 
     def _new_day(self) -> None:
         """Called with the lock held: a new day starts with an empty conversation."""
@@ -107,6 +108,8 @@ class UiState:
                 self._voice_download = value or None
             elif kind == "history":
                 self._history.append(value)
+            elif kind == "jobs":
+                self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
                 self._remote = dict(value) if value and value.get("on") else None
             self._pending.append((kind, value))
@@ -141,6 +144,7 @@ class UiState:
                 "gpu": self._gpu,
                 "voice_download": self._voice_download,
                 "history": list(self._history),
+                "jobs": [dict(j) for j in self._jobs],
                 "remote": dict(self._remote) if self._remote else None,
             }
 
@@ -256,6 +260,10 @@ class AppApi:
 
     def stop_speaking(self) -> None:
         self._bus.request("stop_speaking")
+
+    def stop_job(self, job_id: str) -> None:
+        """Stop on work going on in the background (story 187)."""
+        self._bus.request("stop_job", str(job_id or ""))
 
     def stop_phone_remote(self) -> None:
         """The banner's Stop: the phone no longer uses the mouse and keyboard."""

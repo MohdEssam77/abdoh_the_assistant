@@ -908,6 +908,29 @@ async function phoneFile(how, name) {
   if (result && !result.ok) toast(result.error, true);
 }
 
+/* Work going on in the background (story 187): above the chat, each with how long it's been
+   at it, its latest step, and Stop; finished ones stay a few minutes. */
+let jobsShown = [];
+let jobsTimer = null;
+function renderJobs(items) {
+  if (items) jobsShown = items.map((j) => ({ ...j, seen: Date.now() }));
+  const box = $("#jobs");
+  if (!box) return;
+  box.hidden = !jobsShown.length;
+  const long = (seconds) => (seconds < 60 ? "less than a minute" : `${Math.round(seconds / 60)} min`);
+  box.replaceChildren(...jobsShown.map((job) => {
+    const seconds = job.status === "running" ? job.seconds + (Date.now() - job.seen) / 1000 : job.seconds;
+    const state = { running: `Working in the background · ${long(seconds)}`, done: "Done", failed: "Couldn't finish", stopped: "Stopped" }[job.status] || "";
+    return el("div", { class: "job", "data-status": job.status },
+      el("span", { class: "job-dot", "aria-hidden": "true" }),
+      el("div", { class: "job-text" }, el("span", { class: "job-title", title: job.title }, job.title),
+        el("span", { class: "job-step" }, job.status === "running" && job.step ? `${state} · ${job.step}` : state)),
+      job.status === "running" ? el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_job", job.id); } }, "Stop") : null);
+  }));
+  clearInterval(jobsTimer);
+  if (jobsShown.some((j) => j.status === "running")) jobsTimer = setInterval(() => renderJobs(), 30000);
+}
+
 /* A new day: the conversation starts empty (only today's is kept). */
 function clearHistory() {
   $$(".msg:not(#typing)", $("#chat-inner")).forEach((message) => message.remove());
@@ -1019,6 +1042,7 @@ const HANDLERS = {
   status: setStatus,
   activity: setActivity,
   history: addHistory,
+  jobs: renderJobs,
   clear: clearHistory,
   claude: setClaude,
   wake: setWake,
@@ -1178,6 +1202,7 @@ async function start() {
   applyTheme(params.get("theme") || store("abdoh.theme"));
   const state = boot.state || {};
   (state.history || []).forEach(addHistory);
+  renderJobs(state.jobs || []);
   if (state.claude) setClaude(state.claude);
   if (state.wake) setWake(state.wake);
   setHearing(state.hearing);

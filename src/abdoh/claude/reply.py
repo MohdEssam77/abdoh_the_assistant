@@ -88,6 +88,9 @@ CODOH_STATE = "codoh_state"
 # An AI without tools has its account's agent do a task (abdoh/claude/work.py), and answers
 # with what it found.
 WORK = "work"
+# Long work goes on in the background while Abdoh listens (abdoh/jobs.py, story 187): the AI
+# asks for it (ACTION background: <the work>), or stops it (ACTION background: stop | <which>).
+BACKGROUND = "background"
 # Gmail and Google Calendar (abdoh/google): look things up (the AI is asked again with what
 # was found, up to 3 times), or change them (sending, trashing, invitations ask first).
 MAIL, CALENDAR = "mail", "calendar"
