@@ -191,6 +191,7 @@ class Daemon:
         self.modes = None  # abdoh.modes.engine.ModeEngine (see use_modes)
         self.acting = None  # abdoh.roles.acting.Acting (see use_roles)
         self._board_card = 0  # the board card the window last came up for
+        self._chat_card = 0  # ... and the chat card (story 188)
         self._board_text = ""  # and what's on it
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
@@ -2182,7 +2183,10 @@ class Daemon:
         page; then Abdoh waits while the page writes the new part out."""
         job = getattr(self._job_local, "job", None)
         if job is not None:
-            job.board[card] = text  # shown when it's done, and kept with it
+            job.board[card] = text  # kept with it, for the next question
+        acting = getattr(self.acting, "current", None) if self.acting is not None else None
+        if acting is None and not self._phone_turn:
+            return self._on_chat_card(card, text, job is None)
         before = self._board_text if card == self._board_card else ""
         new = text[len(before) :] if text.startswith(before) else text
         self.bus.emit("board", {"id": card, "text": text})
@@ -2196,6 +2200,19 @@ class Daemon:
         self._board_shown = True
         self._find_pictures(text)
         self._pause(min(len(new) / self.BOARD_CHARS_PER_SECOND, self.BOARD_WAIT_MAX))
+
+    def _on_chat_card(self, card: int, text: str, show: bool) -> None:
+        """Outside a role, what the AI shows (a table, math, code, a chart...) goes into the
+        home page's chat, under its answer (story 188); the Act as board is for roles. For a
+        new card the window comes up on the home page (not for work in the background)."""
+        self.bus.emit("chat_card", {"id": card, "text": text})
+        if card != self._chat_card:
+            self._chat_card = card
+            if show:
+                self.bus.emit("show")
+                self.bus.emit("page", "home")
+        self._turn_board[card] = text
+        self._find_pictures(text)
 
     def _pause(self, seconds: float) -> None:
         """Wait a moment in the middle of a reply (ends early if you talk over it)."""

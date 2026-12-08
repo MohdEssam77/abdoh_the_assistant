@@ -852,7 +852,30 @@ function avatar() {
   return el("span", { class: "logo avatar", html: ICON.logo, "aria-hidden": "true" });
 }
 
+/* What the AI shows in the chat outside a role (story 188): tables, math, code, drawings,
+   charts and pictures, drawn by board.js under Abdoh's answer; the card grows while it's
+   written. In the day's history as NUL "card <id>" NUL <text>. */
+const CARD_LINE = /^\u0000card (\d+)\u0000([\s\S]*)$/;
+function addChatCard(card) {
+  if (!card || typeof Board === "undefined") return;  // board.js comes after app.js
+  $("#chat-empty").hidden = true;
+  const id = `chat-card-${card.id}`;
+  const body = Board.render(card.text || "");
+  const existing = document.getElementById(id);
+  if (existing) {
+    existing.querySelector(".bubble").replaceChildren(body);
+  } else {
+    const message = el("div", { class: "msg abdoh chat-card", id }, el("span", { class: "avatar-gap", "aria-hidden": "true" }),
+      el("div", { class: "bubble rich" }, body));
+    const inner = $("#chat-inner");
+    inner.insertBefore(message, $("#typing") || null);
+  }
+  scrollChat();
+}
+
 function addHistory(line) {
+  const card = CARD_LINE.exec(line);
+  if (card) { addChatCard({ id: Number(card[1]), text: card[2] }); return; }
   const match = /^(You|You \(phone\)|Abdoh): ([\s\S]*)$/.exec(line);
   const who = match ? (match[1] === "Abdoh" ? "abdoh" : "you") : "note";
   const phone = !!match && match[1] === "You (phone)";  // asked from your phone (abdoh/phone)
@@ -1043,6 +1066,7 @@ const HANDLERS = {
   activity: setActivity,
   history: addHistory,
   jobs: renderJobs,
+  chat_card: addChatCard,
   clear: clearHistory,
   claude: setClaude,
   wake: setWake,

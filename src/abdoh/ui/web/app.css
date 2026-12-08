@@ -360,6 +360,11 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
 .msg.note { justify-content: center; }
 .msg.note .bubble { background: transparent; color: var(--faint); font-size: 12.5px; padding: 2px 8px; }
 .typing .bubble { display: inline-flex; gap: 5px; padding: 14px 16px; }
+/* What the AI shows in the chat (story 188): the board's look, as wide as the chat. */
+.msg.chat-card .avatar-gap { width: 28px; flex: none; }
+.msg.chat-card .bubble.rich { max-width: calc(100% - 38px); width: 100%; padding: 0; background: none; border: 0; white-space: normal; }
+.msg.chat-card .board-item { background: var(--panel); }
+.msg.chat-card .board-drawing .board-paper svg { max-height: 460px; }
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); animation: blink 1.2s infinite; }
 .typing i:nth-child(2) { animation-delay: 0.2s; }
 .typing i:nth-child(3) { animation-delay: 0.4s; }
