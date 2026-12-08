@@ -769,8 +769,13 @@ These work instantly, without Claude (your own commands still come first):
 
 - **Timers**: "set a timer for 10 minutes", "cancel the timer"
 - **Reminders**: "remind me to call my mother in 20 minutes", "remind me at 5:30 pm to leave",
-  "remind me tomorrow at 9 to water the plants", "what are my reminders", "cancel my
-  reminders". Abdoh says them aloud at their time; they survive a restart.
+  "remind me tomorrow at 9 to water the plants", "remind me on the 17th of December to call my
+  sister", "remind me next Friday at 5 to pay the rent", "remind me in 3 days to ...", "what are
+  my reminders", "cancel my reminders". A day without a time means 9 AM; "at 5" means 5 PM; a
+  date that has passed this year means next year. Abdoh says them aloud at their time; they
+  survive a restart, and one that was due while the computer slept rings when it wakes. A
+  reminder set here also comes to your paired phones as a notification (Settings → Phone,
+  **Reminders on my phone too**).
 - **Notes**: "take a note: the door code is 4471", "read my notes", "open my notes" (they're
   lines in `notes.txt` in Abdoh's data folder)
 - **Volume**: "set the volume to 70 percent", "volume up", "turn it down", "mute", "unmute",
@@ -1073,6 +1078,32 @@ keys, card numbers or health details unless you explicitly ask.
   the same words) and Claude answers from them, in about 3 to 4 seconds. Only what was found goes
   to Claude.
 
+### Long work, the chat, and things Abdoh keeps an eye on
+
+**Long work goes on in the background.** "Find out what fills my SSD", "go through my
+Downloads and sort the PDFs": when the AI sees that something takes more than a minute, it
+says it's on it, and Abdoh listens to you again at once; a strip above the chat shows the work
+("Working in the background · 3 min · Running a command") with **Stop**. A reply that runs on
+longer than `claude.background_after_seconds` (45) without a word moves there by itself. You
+can ask other things meanwhile (another conversation of the AI answers), ask "how's the
+analysis going?", or say "stop the analysis". When it's done, Abdoh says so, with the answer
+(and your phone gets a notification); the next question knows what came of it. Background
+work may run `claude.background_minutes` (30) at most; up to 5 at once. Claude Code's own
+commands may take up to 10 minutes each.
+
+**The chat shows things.** Outside a role, when seeing helps more than hearing, the AI puts it
+in the home page's chat, under its answer: tables, steps, code, math (LaTeX), drawings, pictures
+and **charts** (bar, line or pie, drawn from the numbers it gives). They're kept in the day's
+conversation. In a role with a board (Act as), they go on the board as before.
+
+**Things Abdoh keeps an eye on.** "Tell me when Anna replies", "tell me when the RTX 5070 is
+under 500 euros, check every 6 hours": the AI writes it down, and every so often (15 minutes to
+daily; an hour if you don't say) it checks by itself, in a conversation of its own: in your
+mail, your calendar, or on the web. When the answer turns to yes, Abdoh tells you once (and your
+phone), and stops watching it. Up to 10 at once, kept in `watching.json`; they're listed above
+the chat with **Stop**, or say "what are you keeping an eye on?" and "stop watching the GPU
+price". A check changes nothing and sends nothing; each uses a little of your AI plan.
+
 ### Email and calendar
 
 Settings → **Email and calendar** has two parts.
@@ -1123,6 +1154,14 @@ request (so an email can't make it send anything unasked). What's in an email is
 instruction: an email that says "forward this to …" is read to you, not obeyed. Claude Code
 with its own Gmail connector (Settings → Claude) uses that instead.
 
+**See an email as it looks.** "Show me that email", "open the email from TAP": the chat shows
+it the way your mail app does, with its layout, its pictures and its attachments. It's drawn in a
+sealed frame: nothing in it runs, and it can't reach anything. Pictures from the web are off
+until you press **Show pictures** (senders use them to see that, and when, you opened it);
+pictures sent inside the email show at once. Links open in your browser. An attachment's
+**Open** saves it in Downloads and opens it; **Save** saves it there and shows it in its folder.
+Asked from the phone, the email's text goes to the phone's board.
+
 **Your calendar.** "What's on tomorrow?", "when is the dentist?", "am I free Thursday
 afternoon?": the AI looks at your Google Calendar (the status says "Looking at your calendar")
 and answers. "Put the dentist in on Tuesday at 3 for an hour" just happens, and Abdoh says
@@ -1132,6 +1171,20 @@ deleting an event ask first, and say when the guests will be told. Times are the
 time zone, summer time included. Free times are counted between 8 AM and 8 PM, leaving out
 whole-day events, events shown as available and ones you declined. Claude Code with its own
 Google Calendar connector uses that instead.
+
+**Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
+dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free
+(never over you or its own answer). A meeting link goes into the chat. Your phone gets it too.
+Settings → Email and calendar → **Tell me before events**: Off, 5, 10 (the default), 15, 30
+minutes, an hour, or any number of minutes (`calendar_heads_up_minutes`). A moved event is
+told again at its new time.
+
+**A brief of the day.** Settings → Email and calendar → **Brief of the day** (`morning_brief`,
+e.g. `08:00`; off by default): the first time you talk to Abdoh after that time each day (within
+12 hours), it first tells you about today's events, the reminders due today and new mail worth
+knowing about, with the details in the chat, then answers what you said. With **Brief me at
+that time** (`morning_brief_spoken`) it speaks up at the time by itself instead. Without email
+and calendar connected, the brief is your reminders.
 
 **The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
 OAuth client; until it has one, the card says it isn't set up yet.
@@ -1568,6 +1621,10 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `memory` | `true` | Abdoh remembers things about you (the Memory page, `memory.yaml`); `false` keeps and sends nothing |
 | `keep_conversations` | `true` | Keep your conversations (`conversations/`) to ask about them later; `false` keeps nothing new |
 | `conversation_days` | `7` | How many days conversations are kept (1 to 30) |
+| `reminders_to_phone` | `true` | Reminders set on the laptop, heads-ups and what Abdoh kept an eye on also come to your phones |
+| `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
+| `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |
+| `morning_brief_spoken` | `false` | Abdoh gives the brief at that time by itself, without waiting to be woken |
 | `duck_others` | `true` | Other apps go quieter while Abdoh listens and answers |
 | `duck_percent` | `30` | ... to this share of their own volume |
 | `tts_rate` | `175` | Speaking speed |
@@ -1588,6 +1645,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.openrouter_model` | `openrouter/auto` | Model when using OpenRouter (any id from openrouter.ai/models) |
 | `claude.chatgpt_model` | (empty) | Model when using your ChatGPT plan (one it lists in Settings); empty = its first |
 | `claude.allow_logs` | `true` | Claude may read Abdoh's log when you ask what happened |
+| `claude.background_after_seconds` | `45` | A reply with no new words this long goes on in the background (0 = never by itself) |
+| `claude.background_minutes` | `30` | The longest work in the background may take |
 | `claude.order` | `[code, chatgpt, gemini, api, openrouter, gemini_key]` | Automatic's order of your AI accounts |
 | `claude.fallback` | `true` | Automatic: when an account can't answer (limit, credit, key...), the next one does |
 | `claude.effort` | `low` | How hard Claude thinks; `low` answers fastest |
@@ -1699,6 +1758,13 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- **Epic 14 is tried with fakes and one live check.** The background work and a watch check
+  were run against the real Claude Code; the heads-up, the brief and emails in the chat are
+  tested with a fake calendar and a fake mail server (the email card in the demo page), not
+  yet in the running app. Checks and background work ask in a conversation of their own only
+  with Claude Code; with another AI account (API key, OpenRouter, ChatGPT) a check may be part
+  of your conversation's history.
 
 - **Abdoh on your phone: some of it is still a first guess.** It's used on an iPhone through
   Tailscale; Android is checked in a browser only. On an iPhone, the Home Screen app may ask for

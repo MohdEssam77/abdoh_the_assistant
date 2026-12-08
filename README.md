@@ -18,6 +18,9 @@ your own Claude account (or your ChatGPT plan, or an API key).
   any model through OpenRouter; **Automatic** moves to the next account when one's limit is hit.
 - **Gmail and Google Calendar**: "anything from Anna this week?", "reply that 8 is fine", "put
   the dentist in on Tuesday at 3". Sending and changing things wait for your yes.
+- **Speaks up by itself**: a heads-up before your events, a brief of the day, and "tell me when
+  Anna replies". Long work goes on in the background while it keeps listening; tables, charts
+  and emails (as they look) show in the chat.
 - **Your screen**: "what's this error?", or "watch me fill this in and tell me if I get it wrong".
 - **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
   OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
