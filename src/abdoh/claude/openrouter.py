@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from abdoh.about import about
 from abdoh.claude import work
@@ -34,6 +35,9 @@ API = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openrouter/auto"  # OpenRouter picks a model for each request
 KEY_PREFIX = "sk-or-"
 TIMEOUT_SECONDS = 60.0
+BUSY_STATUSES = (429, 502, 503, 504)  # the model's provider is busy: asked once more
+RETRY_SECONDS = 2.0
+MIN_TOKENS = 500  # "can only afford 3514": asked again with that many, never fewer than this
 # OpenRouter shows which app made a request (its public rankings): Abdoh, never who you are.
 APP_HEADERS = {
     "HTTP-Referer": "https://mohdessam77.github.io/abdoh_the_assistant/",
@@ -93,12 +97,7 @@ class OpenRouterBrain(Brain):
         headers = {"Authorization": f"Bearer {self.cfg.openrouter_api_key}", **APP_HEADERS}
         body = self.request(prompt, image_png)
         try:
-            with self._http().stream(
-                "POST", f"{API}/chat/completions", json=body, headers=headers
-            ) as r:
-                if r.status_code != 200:
-                    r.read()
-                    raise self._problem(r.status_code, _message(r.text))
+            with self._answer(body, headers) as r:
                 for line in r.iter_lines():
                     if not line.startswith("data:"):
                         continue  # ": OPENROUTER PROCESSING" keeps the connection alive
@@ -118,6 +117,31 @@ class OpenRouterBrain(Brain):
         except (httpx.HTTPError, UnicodeEncodeError) as e:
             raise connection_error(e, "OpenRouter", "openrouter.ai", self.model) from e
 
+    @contextmanager
+    def _answer(self, body: dict, headers: dict):
+        """The streamed response, once it says 200. Asked once more (nothing was said yet)
+        when the model's provider is busy, or with fewer tokens when the credit can't pay for
+        all of them ("You requested up to 4000 tokens, but can only afford 3514")."""
+        for attempt in range(2):
+            with self._http().stream(
+                "POST", f"{API}/chat/completions", json=body, headers=headers
+            ) as response:
+                if response.status_code == 200:
+                    yield response
+                    return
+                response.read()
+            message = _message(response.text)
+            if attempt == 0 and response.status_code in BUSY_STATUSES:
+                log.info("OpenRouter said %s: asking once more", response.status_code)
+                time.sleep(RETRY_SECONDS)
+                continue
+            fewer = _affordable(message) if response.status_code == 402 else None
+            if attempt == 0 and fewer is not None and MIN_TOKENS <= fewer < body["max_tokens"]:
+                log.info("OpenRouter's credit pays for %d tokens: asking for that many", fewer)
+                body = {**body, "max_tokens": fewer}
+                continue
+            raise self._problem(response.status_code, message)
+
     def _problem(self, status: int, message: str) -> BrainError:
         """What to say when OpenRouter says no (its own message goes to the log)."""
         log.error("OpenRouter said %s: %s", status or "error", message)
@@ -129,7 +153,7 @@ class OpenRouterBrain(Brain):
             )
         if status == 403 and "limit" in message.lower():
             return BrainError("Your OpenRouter key's spending limit is used up.", kind=CREDIT)
-        if status == 429:
+        if status in BUSY_STATUSES:
             return BrainError("OpenRouter is busy right now. Try again in a moment.", kind=BUSY)
         if "image" in message.lower():
             return BrainError(
@@ -159,6 +183,14 @@ class OpenRouterBrain(Brain):
     def close(self) -> None:
         if self._client is not None:
             self._client.close()
+
+
+def _affordable(message: str) -> int | None:
+    """The tokens the credit still pays for, from OpenRouter's 402 message."""
+    import re
+
+    found = re.search(r"can only afford (\d+)", message)
+    return int(found.group(1)) if found else None
 
 
 def _message(text: str) -> str:

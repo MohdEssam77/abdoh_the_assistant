@@ -70,7 +70,8 @@ def test_the_automatic_model_by_default():
         (429, "Rate limited", "busy right now"),
         (404, "No endpoints found that support image input", "can't look at pictures"),
         (400, "x-ai/nope is not a valid model ID", "couldn't use the model"),
-        (502, "Bad gateway", "couldn't answer right now"),
+        (502, "Bad gateway", "busy right now"),
+        (500, "Internal error", "couldn't answer right now"),
     ],
 )
 def test_problems_are_said_plainly(status, error, said):
@@ -79,6 +80,27 @@ def test_problems_are_said_plainly(status, error, said):
     )
     with pytest.raises(BrainError, match=said):
         list(brain.stream("hi"))
+
+
+def test_busy_or_short_of_credit_is_asked_once_more():
+    """A busy provider passes in a moment; a credit that pays for fewer tokens is asked for
+    that many (it said "You requested up to 4000 tokens, but can only afford 3514")."""
+    ok = httpx.Response(200, content=sse(delta("Hi."), "[DONE]"))
+    answers = [httpx.Response(503, json={"error": {"message": "overloaded"}}), ok]
+    brain, seen = brain_with(lambda r: answers.pop(0))
+    assert "".join(brain.stream("hi")) == "Hi." and len(seen) == 2
+    short = ("This request requires more credits, or fewer max_tokens. You requested up to "
+             "4000 tokens, but can only afford 3514.")  # fmt: skip
+    answers = [httpx.Response(402, json={"error": {"message": short}}),
+               httpx.Response(200, content=sse(delta("Hi."), "[DONE]"))]  # fmt: skip
+    brain, seen = brain_with(lambda r: answers.pop(0))
+    assert "".join(brain.stream("hi")) == "Hi."
+    assert [json.loads(r.content)["max_tokens"] for r in seen] == [4000, 3514]
+    poor = short.replace("3514", "120")
+    brain, seen = brain_with(lambda r: httpx.Response(402, json={"error": {"message": poor}}))
+    with pytest.raises(BrainError, match="credit has run out"):
+        list(brain.stream("hi"))
+    assert len(seen) == 1  # too few to answer with: said at once
 
 
 def test_a_failure_after_it_started():

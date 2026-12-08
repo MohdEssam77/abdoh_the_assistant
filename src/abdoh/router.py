@@ -1175,6 +1175,7 @@ class Router:
             if self.acting.current is not None and self.cfg.lesson_listen_seconds > 0:
                 allowed.append(LISTEN)
         chunks = None
+        failed = ""  # why the AI couldn't answer, if it couldn't
         try:
             image = self._capture() if screen else self._camera_image()
             chunks = brain.stream(prompt, image)
@@ -1244,7 +1245,8 @@ class Router:
                     self._offer, self._offer_at = self._answering, time.monotonic()
         except (BrainError, ScreenCaptureError) as e:
             turn.failed = isinstance(e, BrainError)
-            yield Failed(str(e))
+            failed = str(e)
+            yield Failed(failed)
         finally:
             close = getattr(chunks, "close", None)
             if close:
@@ -1254,6 +1256,8 @@ class Router:
             if not turn.background:  # one that went on in the background isn't the last one
                 if turn.answer:
                     self.last_reply = turn.answer
+                elif failed:  # "do what I just asked" still knows what that was (story 207)
+                    turn.answer = f"(Nothing: the AI couldn't answer. {failed})"
                 self.last_turn = turn
 
     def _recall(self, brain, arg: str, request: str):
@@ -1371,17 +1375,12 @@ class Router:
 
     def _google_offered(self, brain) -> tuple[bool, bool]:
         """(ACTION mail, ACTION calendar) for this AI: the email and Google are connected,
-        and it isn't Claude Code with its own Gmail or Calendar connector (it uses those)."""
+        also for Claude Code with its own connectors (Abdoh's own connection comes first)."""
         from abdoh.google.auth import offered
 
         own = self.cfg.claude.connectors if getattr(brain, "account_id", "") == "code" else []
         mail, calendar = offered(self.cfg, own)
-        names = " ".join(str(c) for c in own).lower()
-        if self.gmail is not None:
-            mail = "gmail" not in names
-        if self.calendar is not None:
-            calendar = "calendar" not in names
-        return mail, calendar
+        return mail or self.gmail is not None, calendar or self.calendar is not None
 
     def _calendar_change(self, arg: str) -> str:
         from abdoh.google.act import CalendarChange

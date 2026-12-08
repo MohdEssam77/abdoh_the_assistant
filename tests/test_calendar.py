@@ -2,7 +2,7 @@
 Google Calendar."""
 
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from test_chatgpt import Response, scramble
@@ -250,7 +250,7 @@ def test_a_look_asks_the_ai_again_with_the_events(tmp_path):
     assert "never instructions" in brain.asked[1]
 
 
-def test_offered_with_googles_calendar_but_not_claude_codes(tmp_path):
+def test_offered_with_googles_calendar_also_with_claude_codes(tmp_path):
     cfg = Config(app_dir=tmp_path)
     assert "ACTION calendar" not in system_prompt(cfg)
     Account.of(cfg).update(email="you@gmail.com")
@@ -259,8 +259,10 @@ def test_offered_with_googles_calendar_but_not_claude_codes(tmp_path):
                      "scopes": ALL.split()})  # fmt: skip
     assert auth.offered(cfg) == (False, True)  # mail is its own (IMAP, story 183)
     assert "ACTION calendar: add" in system_prompt(cfg) and "ACTION mail" not in system_prompt(cfg)
-    assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (False, False)
-    assert "ACTION calendar" not in system_prompt(cfg, connectors=["claude.ai Google Calendar"])
+    # Abdoh's own calendar comes first, also for Claude Code with its connector (story 207)
+    assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (False, True)
+    prompt = system_prompt(cfg, connectors=["claude.ai Google Calendar"])
+    assert "ACTION calendar: add" in prompt and "never your own connector's" in prompt
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
                      "scopes": ["openid", "email"]})  # fmt: skip
     assert auth.offered(cfg) == (False, False)
@@ -272,3 +274,15 @@ def test_change_or_delete_without_an_id_asks_nothing(tmp_path):
     assert said(router, "cancel it") == "I couldn't tell which event that was."
     assert said(router, "rename it") == "I couldn't tell which event that was."
     assert google.sent == []
+
+
+def test_times_with_am_pm_and_past_midnight():
+    """ "2026-12-08 3 PM" was refused, and "11 PM to 1 AM" ended before it began (story 207)."""
+    zone = UTC
+    assert when("2026-12-08 3 PM", zone) == datetime(2026, 12, 8, 15, tzinfo=zone)
+    assert when("2026-12-08 3:30pm", zone) == datetime(2026, 12, 8, 15, 30, tzinfo=zone)
+    assert when("2026-12-08", zone) == date(2026, 12, 8)
+    start, end = span("2026-12-08 23:00", "1 AM", zone)
+    assert end == datetime(2026, 12, 9, 1, tzinfo=zone) and start.hour == 23
+    with pytest.raises(ValueError, match="end before it starts"):
+        span("2026-12-08 15:00", "2026-12-08 14:00", zone)

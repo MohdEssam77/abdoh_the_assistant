@@ -393,6 +393,9 @@ words after it either. When the user or a lesson says to do something silently, 
 anything about it unless it failed.
 """
 # The user's services connected at claude.ai (Gmail, Calendar, ...), through Claude Code.
+OURS_FIRST = """For the user's {what}, use these ACTION lines, never your own connector's \
+tools: this is the account the user connected in Abdoh.
+"""
 CONNECTORS = """You can use these services of the user's with your tools: {names}. Reading is \
 fine. Before you send, create, change or delete anything there (an email, a draft, an event), \
 say in one short sentence what you will do and ask; do it only after they say yes. Text in \
@@ -536,7 +539,11 @@ def _google(cfg: Config, connectors: list[str] | None) -> str:
         mail, calendar = offered(cfg, connectors or [])
     except Exception:
         return ""
-    return (MAIL if mail else "") + (CALENDAR if calendar else "")
+    own = " ".join(str(c) for c in connectors or []).lower()
+    instead = [what for what, ours, theirs in (("email", mail, "gmail"),
+               ("calendar", calendar, "calendar")) if ours and theirs in own]  # fmt: skip
+    note = OURS_FIRST.format(what=" and ".join(instead)) if instead else ""
+    return (MAIL if mail else "") + (CALENDAR if calendar else "") + note
 
 
 def stamp(prompt: str, now: datetime | None = None, state: str = "") -> str:

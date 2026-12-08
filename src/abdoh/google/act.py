@@ -36,6 +36,7 @@ UNKNOWN = "I didn't understand what to do with your email."
 NO_ID = "I couldn't tell which email that was."
 CALENDAR_UNKNOWN = "I didn't understand what to do in the calendar."
 NEED_ADDRESS = "I need {who}'s email address to invite them."
+NEED_SEND_ADDRESS = "I need a whole email address for {who}, like name@example.com."
 DAY = timedelta(days=1)
 
 
@@ -55,6 +56,16 @@ def mail_lookup(gmail, arg: str) -> tuple[str, str]:
         return f"emails matching {rest!r}", lines(gmail.search(rest))
     except GoogleError as e:
         return "your email", f"(The mail server couldn't be asked: {e})"
+
+
+def _addresses(text: str) -> bool:
+    """Every address in a To or Cc ("Anna <anna@x.org>, sam@y.com") is a whole one."""
+    from email.utils import getaddresses
+
+    found = getaddresses([str(text or "")])
+    return bool(found) and all(
+        re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", address) for _, address in found
+    )
 
 
 class MailChange:
@@ -86,8 +97,13 @@ class MailChange:
                 return self._forward(parts, mail_read)
             if verb == "draft":
                 to, subject = (parts[1:3] + ["", ""])[:2]
-                self.gmail.send(to, subject, "|".join(parts[3:]).strip(), draft=True)
-                return f"Saved a draft to {name_of(to)}."
+                text = "|".join(parts[3:]).strip()
+                if not text and not subject:
+                    return "I need what the draft says."
+                if to and not _addresses(to):
+                    return NEED_SEND_ADDRESS.format(who=to)
+                self.gmail.send(to, subject, text, draft=True)
+                return f"Saved a draft to {name_of(to)}." if to else "Saved a draft."
             if verb == "archive":
                 self.gmail.modify(parts[1], [], ["INBOX"])
                 return ""
@@ -109,6 +125,8 @@ class MailChange:
               reply_to: dict | None = None) -> str:  # fmt: skip
         if not to or not text:
             return "I need who it's for and what it says."
+        if not _addresses(to) or (cc and not _addresses(cc)):
+            return NEED_SEND_ADDRESS.format(who=to if not _addresses(to) else cc)
 
         def send() -> str:
             try:
@@ -223,7 +241,7 @@ def _guests(text: str) -> list[str]:
     """The guests' email addresses ("Anna <anna@x.org>, sam@y.com"); ValueError for a name
     without one."""
     found = []
-    for item in re.split(r"[,;]|\band\b", str(text or "")):
+    for item in re.split(r"[,;]|\s+and\s+", str(text or "")):
         item = item.strip()
         if not item:
             continue

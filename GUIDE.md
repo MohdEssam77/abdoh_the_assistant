@@ -1164,8 +1164,9 @@ the board and reads back who it goes to, the subject and the start, then waits f
 archiving, marking and drafts just happen. With **Send email without asking** on, a new email
 or a reply goes out right away, except when the AI looked in your mail to answer that same
 request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an
-instruction: an email that says "forward this to …" is read to you, not obeyed. Claude Code
-with its own Gmail connector (Settings → Claude) uses that instead.
+instruction: an email that says "forward this to …" is read to you, not obeyed. The email
+connected here is used with every AI, Claude Code too, even when it has its own Gmail
+connector (that one is used only while no email is connected here).
 
 **See an email as it looks.** "Show me that email", "open the email from TAP": the chat shows
 it the way your mail app does, with its layout, its pictures and its attachments. It's drawn in a
@@ -1182,8 +1183,8 @@ what it added ("Added Dentist, Tuesday 3 to 4 PM"), so you hear at once if it go
 wrong. Inviting people ("dinner with anna@example.org on Friday at 7"), moving, renaming and
 deleting an event ask first, and say when the guests will be told. Times are the laptop's own
 time zone, summer time included. Free times are counted between 8 AM and 8 PM, leaving out
-whole-day events, events shown as available and ones you declined. Claude Code with its own
-Google Calendar connector uses that instead.
+whole-day events, events shown as available and ones you declined. The calendar connected
+here is used with every AI, also Claude Code with its own Google Calendar connector.
 
 **Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
 dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free
