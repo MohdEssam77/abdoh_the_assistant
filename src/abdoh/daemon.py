@@ -196,6 +196,12 @@ class Daemon:
         from abdoh.brief import Brief
 
         self._brief = Brief(lambda: self.cfg.morning_brief, self.cfg.app_dir)  # story 190
+        from abdoh.watching import Watching
+
+        self.watching = Watching(  # things Abdoh keeps an eye on (story 191)
+            self.cfg.app_dir, self._check_watch, self._watch_turned_yes,
+            on_change=lambda items: self.bus.emit("watching", items),
+        )  # fmt: skip
         self._board_text = ""  # and what's on it
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
@@ -290,6 +296,7 @@ class Daemon:
         router.on_setting = self._claude_setting
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
+        router.on_watch_for = self._watch_for
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
@@ -397,6 +404,7 @@ class Daemon:
             self._lamps_now(),
             pictures=self._ai_pictures_now(),
             background=self.jobs.note(),
+            watching=self.watching.note(),
         )
 
     def _lamps_now(self) -> str:
@@ -1602,6 +1610,7 @@ class Daemon:
             except Exception:
                 log.exception("Couldn't check the reminders")
         self._brief_by_itself()
+        self.watching.tick()
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -1615,6 +1624,54 @@ class Daemon:
                 self._conversations().clean()  # older than a week (conversation_days)
             except OSError:
                 log.warning("Couldn't delete old conversations", exc_info=True)
+
+    def _watch_for(self, arg: str) -> str:
+        """ACTION watch_for: <what> | <how often>, or stop | <which>. What to say ("" when
+        it's added: Claude says so itself)."""
+        head, _, rest = arg.partition("|")
+        if head.strip().lower() == "stop":
+            return self.watching.stop(rest.strip())
+        return self.watching.add(head.strip(), rest.strip())
+
+    def _check_watch(self, watch) -> str:
+        """One check, in a conversation of its own, with a few minutes to do it."""
+        from contextlib import nullcontext
+
+        from abdoh.watching import CHECK_SECONDS, run_check
+
+        brain = self.router.brain
+        apart = getattr(brain, "apart", None)
+
+        def ask(prompt: str) -> str:
+            with apart(CHECK_SECONDS) if apart is not None else nullcontext():
+                return "".join(brain.stream(prompt))
+
+        return run_check(ask, self._watch_lookup, watch.what, watch.every)
+
+    def _watch_lookup(self, kind: str, arg: str) -> str:
+        """A check's look-up in the mail or the calendar (never a change)."""
+        from abdoh.google.act import calendar_lookup, mail_lookup
+
+        try:
+            if kind == "mail":
+                gmail = self.router._gmail()
+                what, text = mail_lookup(gmail, arg) if gmail else ("your email", "(not connected)")
+            else:
+                calendar = self.router._calendar()
+                what, text = (calendar_lookup(calendar, arg) if calendar
+                              else ("Google Calendar", "(not connected)"))  # fmt: skip
+        except Exception:
+            log.exception("A check's look-up failed")
+            what, text = kind, "(It couldn't be looked up.)"
+        return f"[{what}]\n{text}"
+
+    def _watch_turned_yes(self, watch, sentence: str) -> None:
+        """What Abdoh kept an eye on happened: it says so (when free), and the phone hears."""
+        text = sentence or f"About what you asked me to watch: {watch.what}. It's a yes."
+        log.info("Abdoh (watching): %s", text)
+        self.bus.emit("history", f"Abdoh: {text}")
+        self.to_phones(text, "Abdoh", "watch")
+        self.say_later(text, sound="notice")
 
     def _brief_first(self) -> None:
         """The first request after the morning brief's time: Claude gives the brief first."""
@@ -1910,6 +1967,8 @@ class Daemon:
             self._stopped_by_you()
         elif kind == "stop_job":  # the window's Stop on background work: its id
             self.stop_jobs(str(value or ""))
+        elif kind == "stop_watch_for":  # the window's Stop on something watched: its id
+            self.watching.remove(str(value or ""))
         elif kind == "listen":
             self.push_to_talk()  # the window's Talk button
         elif kind == "voice":

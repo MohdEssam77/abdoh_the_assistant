@@ -42,6 +42,7 @@ from abdoh.claude.reply import (
     SHOW_SCREEN,
     UNDO_CHANGE,
     WATCH,
+    WATCH_FOR,
     WORK,
     speakable,
 )
@@ -347,6 +348,7 @@ class Router:
         # and what finished jobs found, for the next question.
         self.on_background: Callable[[str], None] | None = None
         self.on_stop_jobs: Callable[[str], str] | None = None
+        self.on_watch_for: Callable[[str], str] | None = None  # story 191
         self._turn_now: ClaudeTurn | None = None
         self._background_notes: list[str] = []
         self.last_reply = ""  # what Abdoh said last, for "repeat that"
@@ -820,6 +822,13 @@ class Router:
                 elif self.on_background is not None:
                     self.on_background(arg.strip())
                 return
+            if kind == WATCH_FOR:
+                if self.on_watch_for is not None:
+                    said = self.on_watch_for(arg.strip())
+                    if said:
+                        problems.append(said)
+                    turn.actions.append((WATCH_FOR, arg))
+                return
             if kind == WATCH:
                 if self._watch_action(arg):
                     turn.actions.append((WATCH, arg))
@@ -965,6 +974,8 @@ class Router:
         allowed.append(FIND_PHONE)  # ring the user's phone, or where it was last
         if self.on_background is not None:
             allowed.append(BACKGROUND)  # long work goes on while Abdoh listens
+        if self.on_watch_for is not None:
+            allowed.append(WATCH_FOR)  # things Abdoh keeps an eye on
         mail, calendar = self._google_offered(brain)
         if mail:
             allowed.append(MAIL)

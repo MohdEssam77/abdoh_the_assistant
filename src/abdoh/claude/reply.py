@@ -91,6 +91,9 @@ WORK = "work"
 # Long work goes on in the background while Abdoh listens (abdoh/jobs.py, story 187): the AI
 # asks for it (ACTION background: <the work>), or stops it (ACTION background: stop | <which>).
 BACKGROUND = "background"
+# Things Abdoh keeps an eye on (abdoh/watching.py, story 191): checked every so often, and the
+# user is told once when the answer turns to yes (ACTION watch_for: <what> | <how often>).
+WATCH_FOR = "watch_for"
 # Gmail and Google Calendar (abdoh/google): look things up (the AI is asked again with what
 # was found, up to 3 times), or change them (sending, trashing, invitations ask first).
 MAIL, CALENDAR = "mail", "calendar"
