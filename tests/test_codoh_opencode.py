@@ -136,3 +136,26 @@ def test_no_checksum_no_install():
     with pytest.raises(download.DownloadError, match="checksum"):
         opencode.latest(lambda request, timeout: Answer(json.dumps(release).encode()))
     assert Asset  # the same release asset as Codex's
+
+
+def test_asking_again_during_the_download_doesnt_hang(tmp_path):
+    """A second setup() (another request) while OpenCode downloads: it says "downloading",
+    and the download's progress still gets through (it once waited forever on its lock)."""
+    import threading
+
+    later = []
+
+    def offline():
+        raise OSError("no internet")
+
+    setup = opencode.OpenCodeSetup(tmp_path, latest_release=offline, run_later=later.append,
+                                   platform_name="win32")  # fmt: skip
+    assert setup.setup()["state"] == "downloading"
+    answers = []
+    again = threading.Thread(target=lambda: answers.append(setup.setup()), daemon=True)
+    again.start()
+    again.join(5)
+    assert answers and answers[0]["state"] == "downloading"
+    assert setup.status()["state"] == "downloading"
+    later[0]()  # the download fails: said, not stuck
+    assert setup.status()["state"] == "failed"
