@@ -1209,10 +1209,16 @@ OAuth client; until it has one, the card says it isn't set up yet.
    production**: in "Testing" every sign-in ends after 7 days. Unverified, up to 100 people can
    use it; the calendar scopes are "sensitive", not "restricted", so Google's verification is
    free (a privacy policy page, a short video, a few days) and takes away the warning.
-3. Credentials → Create credentials → OAuth client ID → **Desktop app**. Put its id and secret
-   in `GOOGLE_CLIENT` in `src/abdoh/google/auth.py` (a desktop app's secret isn't a secret, as
-   Google says), or for a try, in the environment variables `ABDOH_GOOGLE_CLIENT_ID` and
-   `ABDOH_GOOGLE_CLIENT_SECRET`.
+   The consent screen's Branding page needs the home page
+   (`https://mohdessam77.github.io/abdoh_the_assistant/`), the privacy policy
+   (`…/privacy.html`, `docs/privacy.html`) and the authorized domain `mohdessam77.github.io`.
+3. Clients → Create client → **Desktop app**. Download its JSON and save it as
+   **`google_client.json`** in the project folder (next to `pyproject.toml`). Git ignores it, so
+   it never reaches the public repository; a run from source reads it, and
+   `scripts/build_app.py` puts it into the built app (it says so when the file is missing:
+   then Connect with Google won't work in that build). Keep it: building on another computer
+   needs it too. For a try, the environment variables `ABDOH_GOOGLE_CLIENT_ID` and
+   `ABDOH_GOOGLE_CLIENT_SECRET` work as well.
 
 ### Abdoh on your phone
 
@@ -1790,11 +1796,9 @@ Developer scripts:
   point Windows users to WSL; its native Windows build is what Abdoh downloads. If it misbehaves,
   pick **Runs in → Codex** for those models. What a step cost is known only when OpenRouter tells
   a normal key its credit (a key with a spending limit).
-- **Connect with Google (the calendar) needs the owner's Google client.** TODO(blocked): the
-  Google Cloud project, the consent screen and the Desktop-app client (Email and calendar, "The
-  one-time Google setup") need the owner's Google account, so `GOOGLE_CLIENT` is still empty and
-  the card says it isn't set up yet. The sign-in, the tokens and Calendar are tested against a
-  fake Google only.
+- **Connect with Google isn't verified by Google yet.** The owner's client is set up (in
+  `google_client.json`, story 201) and the sign-in and Calendar work for real; until Google
+  verifies the app, users see "Google hasn't verified this app" and at most 100 can connect.
 - **Email over IMAP isn't tried against a real server yet.** TODO(blocked): it needs the
   owner's app password. It's tested against a fake IMAP server, Gmail's (its search words, ids,
   labels, All Mail) and a plain one (folders found by name, no MOVE); iCloud's and Yahoo's

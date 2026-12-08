@@ -31,8 +31,11 @@ from abdoh.config import Config
 
 log = logging.getLogger(__name__)
 
-# The owner's Desktop-app OAuth client (GUIDE.md). Empty: Google isn't set up yet.
+# The owner's Desktop-app OAuth client (GUIDE.md). Empty: it comes from CLIENT_FILE, kept out of
+# the public repository (story 201): next to the code when run from source, and bundled into the
+# built app by scripts/build_app.py.
 GOOGLE_CLIENT = {"id": "", "secret": ""}
+CLIENT_FILE = "google_client.json"
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -61,10 +64,32 @@ class GoogleError(RuntimeError):
 
 
 def client() -> dict:
-    """{"id", "secret"} of Abdoh's Google client ("" when it isn't set up)."""
+    """{"id", "secret"} of Abdoh's Google client ("" when it isn't set up): from the environment,
+    GOOGLE_CLIENT, or CLIENT_FILE."""
+    kept = GOOGLE_CLIENT if GOOGLE_CLIENT["id"] else client_file()
     return {
-        "id": os.environ.get("ABDOH_GOOGLE_CLIENT_ID") or GOOGLE_CLIENT["id"],
-        "secret": os.environ.get("ABDOH_GOOGLE_CLIENT_SECRET") or GOOGLE_CLIENT["secret"],
+        "id": os.environ.get("ABDOH_GOOGLE_CLIENT_ID") or kept["id"],
+        "secret": os.environ.get("ABDOH_GOOGLE_CLIENT_SECRET") or kept["secret"],
+    }
+
+
+def client_file(path: Path | None = None) -> dict:
+    """The client in google_client.json: the file Google lets you download for it (its
+    "installed" part), or {"id", "secret"}. Empty when there's none."""
+    from abdoh import config
+
+    path = Path(path or Path(config.BUNDLE_DIR) / CLIENT_FILE)
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"id": "", "secret": ""}
+    except (OSError, ValueError):
+        log.warning("Couldn't read %s: download it again from Google Cloud", path.name)
+        return {"id": "", "secret": ""}
+    part = found.get("installed") or found.get("web") or found if isinstance(found, dict) else {}
+    return {
+        "id": str(part.get("client_id") or part.get("id") or "").strip(),
+        "secret": str(part.get("client_secret") or part.get("secret") or "").strip(),
     }
 
 

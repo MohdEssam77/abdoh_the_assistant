@@ -52,6 +52,11 @@ def main() -> int:
         (ROOT / "src" / "abdoh" / "ui" / "web", "abdoh/ui/web"),  # the app window's page
         (ROOT / "src" / "abdoh" / "phone" / "web", "abdoh/phone/web"),  # the phone's page
     ]
+    client = ROOT / "google_client.json"  # Connect with Google's client: never in the repository
+    if client.exists():
+        data.append((client, "."))
+    else:
+        print("Not bundled (not found): google_client.json, so Connect with Google won't work")
     for name in BUNDLED_MODELS:
         path = ROOT / "models" / name
         if path.exists():
