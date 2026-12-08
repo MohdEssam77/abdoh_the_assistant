@@ -255,3 +255,50 @@ def test_the_daemon_lists_and_cancels_both(tmp_path):
     assert daemon.cancel_alarm(listed[1]["id"]) and reminders.items() == []
     assert daemon.cancel_alarm(listed[0]["id"]) and timers.items() == []
     assert daemon.cancel_alarm("x") is False
+
+
+# ----- reminders set on the laptop come to the phones too (ABDOH_EPIC_14.md, story 185) -----
+
+
+def test_a_laptop_reminder_is_said_here_and_sent_to_the_phones():
+    daemon, seen, sounds = ringing(push_on=["p1"])
+    daemon.remind("Reminder: call your sister.")
+    assert seen.of("phone_reminder") == [{"text": "Reminder: call your sister.",
+                                          "title": "Reminder", "tag": "alarm"}]  # fmt: skip
+    assert sounds == ["alarm"] and daemon.speaker.said == ["Reminder: call your sister."]
+
+
+def test_a_phones_own_reminder_only_rings_there():
+    daemon, seen, _ = ringing(push_on=["p1"])
+    daemon.remind("Reminder: stretch.", "p1")
+    assert seen.of("phone_reminder") == [] and len(seen.of("phone_alarm")) == 1
+
+
+def test_reminders_stay_on_the_laptop_when_the_owner_says_so():
+    daemon, seen, _ = ringing(push_on=["p1"])
+    daemon.cfg.reminders_to_phone = False
+    daemon.remind("Reminder: call your sister.")
+    assert seen.of("phone_reminder") == []
+    assert daemon.speaker.said == ["Reminder: call your sister."]
+
+
+class Phones:
+    def __init__(self, ids):
+        self.ids = ids
+
+    def list(self):
+        return [{"id": i} for i in self.ids]
+
+
+def test_every_phone_gets_the_laptops_reminder():
+    push = FakePush(on=["p1", "p2"])
+    push.phones = Phones(["p1", "p2", "p3"])  # p3: no notifications, page closed
+    clock = Clock()
+    _, hub = make_hub(clock=clock, push=push)
+    hub.take("phone_reminder", {"text": "Reminder: call your sister.", "title": "Reminder"})
+    assert [(p, m["title"], m["body"]) for p, m, _ in push.sent] == [
+        ("p1", "Reminder", "Reminder: call your sister."),
+        ("p2", "Reminder", "Reminder: call your sister."),
+    ]
+    alarms = [e for e in hub.events(0, wait=0)["events"] if e["type"] == "alarm"]
+    assert [(e["for"], e["notified"]) for e in alarms] == [("p1", True), ("p2", True)]

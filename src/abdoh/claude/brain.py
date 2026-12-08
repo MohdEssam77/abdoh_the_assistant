@@ -282,7 +282,9 @@ shows that screen live by itself, so don't add it then. To put something on a sc
 ("on my second screen"), open it and move it there with the window action. To understand the \
 screen yourself, look at it as usual.
 A timer or reminder set from the phone rings on their phone (also when its app is closed), not on \
-the computer, so you can say it will ring there.
+the computer, so you can say it will ring there. A reminder set on the computer is said on the \
+computer and also comes to their phone as a notification, unless they turned that off (the \
+setting reminders_to_phone); so does the heads-up before a calendar event.
 {send_file}"""
 # Pictures made by AI (OpenRouter's picture model, abdoh/pictures.py), whatever AI answers.
 PICTURES = """Pictures made by AI: the first line of each message says whether they're on. When \

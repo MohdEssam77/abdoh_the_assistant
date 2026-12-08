@@ -61,6 +61,7 @@ _RANGES = {
     "watch_seconds": (2, 60),
     "watch_minutes": (0, 240),
     "conversation_days": (1, 30),
+    "calendar_heads_up_minutes": (0, 1440),
     "duck_percent": (0, 90),
     "max_record_seconds": (3, 60),
     "tts_rate": (80, 400),
@@ -84,6 +85,8 @@ _CHOICES = {
 _LIST_CHOICES = {"claude.actions": CLAUDE_ACTIONS}
 _NULLABLE: set[str] = set()
 LABELS = {
+    "reminders_to_phone": "Reminders on my phone too",
+    "calendar_heads_up_minutes": "Tell me before events",
     "wake_words": "Wake words",
     "wake_word_threshold": "Wake word sensitivity",
     "wake_word_voice_threshold": "How sure it must be that it's you",
