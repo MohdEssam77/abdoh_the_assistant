@@ -260,7 +260,30 @@ class Calendar:
                 "guests": guests, "organizer": organizer.get("displayName")
                 or organizer.get("email", ""), "mine": mine,
                 "free": event.get("transparency") == "transparent",
-                "declined": declined, "attendees": event.get("attendees") or []}  # fmt: skip
+                "declined": declined, "attendees": event.get("attendees") or [],
+                "link": meeting_link(event)}  # fmt: skip
+
+
+_MEETING = re.compile(
+    r"https://(?:[\w-]+\.)?(?:zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com"
+    r"|webex\.com|whereby\.com)/[^\s<>\"')]+",
+    re.I,
+)
+
+
+def meeting_link(event: dict) -> str:
+    """The event's video call link: Google Meet's own, or a Zoom/Teams/... link in its place
+    or notes. "" when it has none."""
+    if event.get("hangoutLink"):
+        return str(event["hangoutLink"])
+    for point in (event.get("conferenceData") or {}).get("entryPoints") or []:
+        if point.get("entryPointType") == "video" and point.get("uri"):
+            return str(point["uri"])
+    for text in (event.get("location"), event.get("description")):
+        found = _MEETING.search(str(text or ""))
+        if found:
+            return found[0]
+    return ""
 
 
 def _rounded_up(t: datetime) -> datetime:

@@ -17,6 +17,7 @@ SOUNDS: dict[str, list[tuple[float, float]]] = {
     "done": [(880, 0.06), (587, 0.08)],  # falling: stopped
     "unclear": [(494, 0.05), (0, 0.05), (494, 0.05)],  # two low taps: heard you, didn't act
     "alarm": [(880, 0.15), (0, 0.08), (880, 0.15), (0, 0.08), (880, 0.15)],  # timer finished
+    "notice": [(659, 0.09), (0, 0.04), (880, 0.12)],  # two soft notes: something coming up
 }
 
 
