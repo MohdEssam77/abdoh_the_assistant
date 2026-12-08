@@ -315,6 +315,7 @@ class Computer:
         self._pictures = pictures  # where screenshots go
         self._system = system  # abdoh.system, or a fake: theme, power, keys, windows, folders
         self.displays = displays  # abdoh.displays.Displays, or None (no monitor control)
+        self.open_check: list[dict] | None = None  # see _already_open (story 193)
         self.now = now
         self._press_key = press_key
         self._lock = lock
@@ -340,13 +341,17 @@ class Computer:
         self.open_url(youtube.search_url(query))
         return "Here are the YouTube results."
 
-    def open_app(self, name: str) -> str:
+    def open_app(self, name: str, force: bool = False) -> str:
         """For Claude: only apps from the installed-app list."""
+        if not force and self._already_open(name):
+            return ""
         return self.apps.open(name)
 
-    def launch(self, target: str) -> None:
+    def launch(self, target: str, force: bool = False) -> None:
         """For your own commands: an installed app by name (Store apps too), or a path or
         anything else Windows can start."""
+        if not force and self._already_open(target):
+            return
         if not Path(target).expanduser().exists() and self.apps.find(target):
             self.apps.open(target)
         else:
@@ -619,6 +624,53 @@ class Computer:
 
     def focus_app(self, name: str) -> str:
         return self._on_system().focus_app(name)
+
+    # ----- an app that's already open (story 193) -----
+    # While the router answers a request, `open_check` is a list: an app asked to open that
+    # already has a window isn't opened again; it goes in the list, and Abdoh asks what to do.
+
+    def _already_open(self, target: str) -> bool:
+        if self.open_check is None:
+            return False
+        name = Path(target).stem if ("\\" in target or "/" in target) else target
+        try:
+            where = self.where_open(name)
+        except Exception:  # can't tell: open it as asked
+            log.debug("Couldn't tell if %s is open", name, exc_info=True)
+            return False
+        if not where:
+            return False
+        log.info("%s is already open (%s): asking first", name, where)
+        self.open_check.append({"name": name.strip(), "where": where})
+        return True
+
+    def where_open(self, name: str) -> str:
+        """Where a program's windows are ("on screen 2, maximized", "minimized", "on screens
+        1 and 2, 2 windows"), or "" when it has none. Its program, not window titles: a tab
+        called Notion isn't Notion."""
+        system = self._on_system()
+        windows = system.app_windows(name, titles=False)
+        if not windows:
+            return ""
+        states = [system.window_state(h) for h, _, _ in windows]
+        shown = [
+            h for (h, _, _), state in zip(windows, states, strict=True) if state != "minimized"
+        ]
+        parts = []
+        on = [d for d in self.displays.all() if d.active and d.rect] if self.displays else []
+        if shown and on:
+            screens = {}
+            for h in shown:
+                display = display_at(system.window_rect(h), on)
+                screens[display.number] = display
+            parts.append("on " + self.displays.numbers(list(screens.values())))
+        if len(windows) > 1:
+            parts.append(f"{len(windows)} windows")
+        elif states[0]:
+            parts.append(states[0])
+        if not shown and len(windows) > 1:
+            parts.append("all minimized")
+        return ", ".join(parts) or "open"
 
     def is_open(self, name: str) -> bool:
         return bool(self._on_system().app_windows(name))
