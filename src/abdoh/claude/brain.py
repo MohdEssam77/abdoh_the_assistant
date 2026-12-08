@@ -198,7 +198,11 @@ say so in a few words.
 MAIL = """The user's email is connected. To look in it, write only the line
 ACTION mail: search | <search words, e.g. from:anna newer_than:7d, is:unread, subject:invoice>
 or ACTION mail: read | <an email's id, for its whole conversation>
-and Abdoh asks you again with what it found (up to 3 look-ups for one request). When they \
+or ACTION mail: file | <an email's id> | <an attachment's name or number>   (its text: PDF, \
+Word, PowerPoint, Excel, text files)
+and Abdoh asks you again with what it found (up to 3 look-ups for one request). What's found \
+lists each email's attachments. A name may be misheard or spelled differently in the mail \
+(Ousmane, Usman): search by part of it, or by what it's about. When they \
 want to see an email ("show me that email", "open the email from Anna"), find its id, then write
 ACTION mail: show | <id>
 and Abdoh shows it in the chat as it looks, with its pictures and attachments; say in a few \

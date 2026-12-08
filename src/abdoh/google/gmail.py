@@ -92,6 +92,8 @@ def lines(messages: list[dict]) -> str:
         head += [f"Date: {m['date']}", f"Subject: {m['subject']}"]
         if m.get("labels"):
             head.append(f"Labels: {', '.join(m['labels'])}")
+        if m.get("attachments"):
+            head.append(f"Attachments: {', '.join(m['attachments'])}")
         body = m.get("text") or m.get("snippet") or ""
         blocks.append("\n".join(head) + (f"\n{body}" if body else ""))
     return "\n\n---\n\n".join(blocks)

@@ -52,6 +52,9 @@ TIMEOUT_SECONDS = 20.0
 FETCH_BYTES = 200_000  # of each message: enough for its text, not its attachments
 SNIPPET_CHARS = 160
 THREAD_MAX = 20
+NEAR_DAYS = 90  # a misheard name ("Ousmane" for Usman) is looked for among these days' senders
+NEAR_HEADERS = 300  # ... at most this many of the newest emails' headers
+NEAR_SCORE = 80
 
 # Known providers: (IMAP host, SMTP host, SMTP port, where to make an app password, its name).
 PROVIDERS = {
@@ -245,8 +248,28 @@ class Mailbox:
         def work(session):
             uids = session.search(query.strip())[-limit:][::-1]
             found = session.fetch(uids)
-            return [summary(found[u], TEXT_CHARS if n < FULL else 0, session.gmail)
-                    for n, u in enumerate(uids) if u in found]  # fmt: skip
+            names = session.attachment_names([u for u in uids if u in found])
+            return [summary(found[u], TEXT_CHARS if n < FULL else 0, session.gmail,
+                            names.get(u)) for n, u in enumerate(uids) if u in found]  # fmt: skip
+
+        return self._run(work)
+
+    def near(self, query: str, limit: int = MATCHES) -> list[dict]:
+        """When a search found nothing: emails whose sender or subject sounds like the names in
+        it ("from:Ousmane Khan" finds Usman Khan), the newest first; [] when none is close."""
+        wanted = _names_in(query)
+        if not wanted:
+            return []
+
+        def work(session):
+            uids = session.search(f"newer_than:{NEAR_DAYS}d")[-NEAR_HEADERS:]
+            heads = session.fetch(uids, headers_only=True)
+            close = [u for u in uids[::-1] if u in heads
+                     and _sounds_like(wanted, heads[u]["mail"])][:limit]  # fmt: skip
+            found = session.fetch(close)
+            names = session.attachment_names([u for u in close if u in found])
+            return [summary(found[u], TEXT_CHARS if n < FULL else 0, session.gmail,
+                            names.get(u)) for n, u in enumerate(close) if u in found]  # fmt: skip
 
         return self._run(work)
 
@@ -263,8 +286,9 @@ class Mailbox:
             # cut off mid-way with an even share, story 207), the rest shared by the others
             newest = THREAD_CHARS if len(kept) == 1 else THREAD_CHARS // 2
             each = max(600, (THREAD_CHARS - newest) // max(1, len(kept) - 1))
-            return [summary(found[u], newest if u == kept[-1] else each, session.gmail)
-                    for u in kept]  # fmt: skip
+            names = session.attachment_names(kept)
+            return [summary(found[u], newest if u == kept[-1] else each, session.gmail,
+                            names.get(u)) for u in kept]  # fmt: skip
 
         return self._run(work)
 
@@ -317,6 +341,34 @@ class Mailbox:
             return attachment(self._whole(message_id)["mail"], int(index))
         except (IndexError, ValueError):
             raise MailError("That attachment isn't in the email any more.") from None
+
+    def attachment_text(self, message_id: str, which: str) -> tuple[str, str]:
+        """(the file's name, its text) of one attachment: `which` is its name (or part of it)
+        or its number (1 = the first). Raises MailError (no such file, or no text in it)."""
+        from abdoh.google.files import NoText, text_of_file
+        from abdoh.google.mailview import _content, _name, attachments
+
+        parts = attachments(self._whole(message_id)["mail"])
+        if not parts:
+            raise MailError("That email has no attachments.")
+        which = str(which or "").strip()
+        names = [_name(p) for p in parts]
+        index = None
+        if which.isdigit() and 1 <= int(which) <= len(parts):
+            index = int(which) - 1
+        elif which:
+            wanted = which.lower()
+            index = next((i for i, n in enumerate(names) if n.lower() == wanted), None)
+            if index is None:
+                index = next((i for i, n in enumerate(names) if wanted in n.lower()), None)
+        elif len(parts) == 1:
+            index = 0
+        if index is None:
+            raise MailError("Which file? The email has: " + ", ".join(names))
+        try:
+            return names[index], text_of_file(names[index], _content(parts[index]))
+        except NoText as e:
+            raise MailError(f"{names[index]}: {e}") from e
 
     # ----- changing -----
 
@@ -505,6 +557,28 @@ class Session:
             }
         return out
 
+    def attachment_names(self, uids: list[bytes]) -> dict[bytes, list[str]]:
+        """UID -> the names of its attached files, from IMAP's BODYSTRUCTURE (the fetched text
+        stops at FETCH_BYTES, so a later file's name may not be in it). Asked on its own, and
+        nothing when the answer can't be read: never in the way of the mail itself."""
+        if not uids:
+            return {}
+        try:
+            data = _ok(self.imap.uid("FETCH", b",".join(uids).decode(), "(UID BODYSTRUCTURE)"))
+        except (imaplib.IMAP4.error, OSError, EOFError):
+            log.info("Couldn't ask for the attachments' names")
+            return {}
+        blob = b"".join(
+            b"".join(_bytes(p) for p in item) if isinstance(item, tuple) else _bytes(item)
+            for item in data
+        )
+        out: dict[bytes, list[str]] = {}
+        starts = list(re.finditer(rb"UID (\d+) BODYSTRUCTURE", blob))
+        for n, found in enumerate(starts):
+            end = starts[n + 1].start() if n + 1 < len(starts) else len(blob)
+            out[found[1]] = _files_in(blob[found.end() : end])
+        return out
+
     # ----- changing -----
 
     def change(self, message_id: str, add: list[str], remove: list[str]) -> None:
@@ -678,8 +752,36 @@ def text_of(mail) -> str:
     return _from_html(content) if body.get_content_subtype() == "html" else content
 
 
-def summary(fetched: dict, chars: int = 0, gmail: bool = False) -> dict:
-    """A message as the AI gets it; `chars`: with its text (quotes removed, shortened)."""
+_FILE = re.compile(
+    rb'\("(attachment|inline)"\s+\((?:"[^"]*"\s+"(?:[^"\\]|\\.)*"\s*)*?"filename\*?"\s+'
+    rb'"((?:[^"\\]|\\.)*)"',
+    re.I,
+)
+_PICTURE = re.compile(r"\.(png|jpe?g|gif|webp|bmp)$", re.I)
+
+
+def _files_in(structure: bytes) -> list[str]:
+    """The attached files' names in a BODYSTRUCTURE (pictures shown inside the text left out)."""
+    from email.header import decode_header, make_header
+
+    names = []
+    for disposition, raw in _FILE.findall(structure):
+        name = raw.decode("utf-8", "replace").replace('\\"', '"')
+        try:
+            name = str(make_header(decode_header(name)))
+        except Exception:
+            pass
+        if disposition.lower() == b"inline" and _PICTURE.search(name):
+            continue
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def summary(fetched: dict, chars: int = 0, gmail: bool = False,
+            files: list[str] | None = None) -> dict:  # fmt: skip
+    """A message as the AI gets it; `chars`: with its text (quotes removed, shortened);
+    `files`: its attachments' names."""
     mail = fetched["mail"]
     text = without_quotes(text_of(mail))
     out = {
@@ -694,9 +796,45 @@ def summary(fetched: dict, chars: int = 0, gmail: bool = False) -> dict:
     }
     if _head(mail, "cc"):
         out["cc"] = _head(mail, "cc")
+    if files:
+        out["attachments"] = files
     if chars:
         out["text"] = _short(text, chars)
     return out
+
+
+def _names_in(query: str) -> str:
+    """The words of a search that could be a name or a topic: what from:, to:, subject: and
+    plain words say ("from:\"Ousmane Khan\" newer_than:7d" -> "Ousmane Khan")."""
+    kept = []
+    for found in _WORD.finditer(str(query or "")):
+        minus, name, value, phrase, word = found.groups()
+        if minus:
+            continue
+        if name is None:
+            text = phrase if phrase is not None else word
+            if text.upper() not in ("OR", "AND"):
+                kept.append(text)
+        elif name.lower() in ("from", "to", "cc", "subject"):
+            kept.append(value.strip('"()'))
+    return " ".join(k for k in kept if k).strip()
+
+
+def _sounds_like(wanted: str, mail) -> bool:
+    """The sender's name or the subject is close to `wanted` (spelling or hearing apart)."""
+    from email.utils import parseaddr
+
+    from rapidfuzz import fuzz
+
+    name, address = parseaddr(_head(mail, "from"))
+    words = re.findall(r"\w+", wanted.lower())
+    for text in (f"{name} {address}", _head(mail, "subject")):
+        theirs = re.findall(r"\w+", text.lower())
+        if words and theirs:  # each word wanted, against its closest word there
+            close = sum(max(fuzz.ratio(w, t) for t in theirs) for w in words) / len(words)
+            if close >= NEAR_SCORE:
+                return True
+    return False
 
 
 # ----- Gmail's search words, for other servers -----

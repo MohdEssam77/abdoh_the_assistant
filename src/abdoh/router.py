@@ -222,6 +222,14 @@ OFFER_NOTE = (
     "what they'd like to say to start it, suggesting a short phrase. If it's no, just say "
     "okay. If they say something else, do that instead.)\n"
 )
+# The emails looked at in the last minutes (story 208): "that email" is one of them.
+MAIL_SEEN = 8
+MAIL_SEEN_SECONDS = 30 * 60
+MAIL_SEEN_NOTE = (
+    "(Emails you looked at in this conversation, the last one most recently. When the user "
+    'says "that email", "it" or "the email from …", it\'s one of these: use its id, don\'t '
+    "search again:\n{rows})\n"
+)
 FOLLOW_UP = """For context, the previous exchange was:
 User: {request}
 Abdoh: {answer}
@@ -351,6 +359,7 @@ class Router:
         # What Abdoh did by itself for the request being handled (steps.StepRecorder notes it).
         self._done: list[tuple[str, str]] = []
         self._told: ClaudeTurn | None = None  # the turn of Abdoh's own Claude was told about
+        self._mail_seen: list[tuple[float, dict]] = []  # emails just looked at (story 208)
         self._offer: ClaudeTurn | None = None  # Abdoh asked whether to save this as a command
         self._offer_at = 0.0
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
@@ -710,10 +719,10 @@ class Router:
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
                 note = self._watching_note() if aside else ""
-                prompt = self._unclear_note() + self._abdoh_did_note() + note + prompt
+                prompt = self._notes() + note + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
-            prompt = self._unclear_note() + self._abdoh_did_note() + note + prompt
+            prompt = self._notes() + note + prompt
             return self._ask(prompt, original, aside=bool(aside or woken))
 
         # 6. Nothing matched
@@ -819,7 +828,7 @@ class Router:
                 if reply is None:
                     note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
                     prompt = STEP.format(request=original, step=part)
-                    prompt = self._unclear_note() + self._abdoh_did_note() + note + prompt
+                    prompt = self._notes() + note + prompt
                     answer = self._ask(prompt, part, aside=bool(aside or woken))
                     for sentence in [answer] if isinstance(answer, str) else answer:
                         if sentence:
@@ -1039,7 +1048,7 @@ class Router:
                 turn.actions.append((BOARD_PDF, arg))
                 return
             if kind == MAIL:
-                if arg.split("|")[0].strip().lower() in ("search", "read"):
+                if arg.split("|")[0].strip().lower() in ("search", "read", "file"):
                     lookups.append((MAIL, arg))
                     return
                 if arg.split("|")[0].strip().lower() == "show":
@@ -1427,6 +1436,8 @@ class Router:
         except Exception:  # never the end of the answer
             log.exception("ACTION mail show failed")
             return GOOGLE_FAILED.format(what="your email")
+        files = [f.get("name", "") for f in shown.get("attachments") or []]
+        self._remember_mail([{**shown, "attachments": files}])
         if self.on_mail_view is None or not self.on_mail_view(shown):
             # no window (asked from the phone): its text on the board
             board = self._board()
@@ -1450,8 +1461,10 @@ class Router:
                 mail_read[0] = True
                 self.on_activity(LOOKING_MAIL)
                 gmail = self._gmail()
-                what, text = (_safely(mail_lookup, gmail, arg) if gmail
+                seen: list[dict] = []
+                what, text = (_safely(mail_lookup, gmail, arg, seen) if gmail
                               else ("your email", MAIL_NOT_CONNECTED))  # fmt: skip
+                self._remember_mail(seen)
             elif kind == CALENDAR:
                 self.on_activity(LOOKING_CALENDAR)
                 calendar = self._calendar()
@@ -1603,6 +1616,38 @@ class Router:
             lamps.keep_for_later()
         except Exception:
             log.debug("Couldn't note how the lamps were", exc_info=True)
+
+    def _notes(self) -> str:
+        """What comes before the request: a word that was unclear, what Abdoh just did by
+        itself, the emails just looked at."""
+        return self._unclear_note() + self._abdoh_did_note() + self._mail_note()
+
+    def _remember_mail(self, messages: list[dict]) -> None:
+        """Keep the emails just looked at, so the next question ("any attachments?", "reply
+        to it") is about the same email, not a new search (story 208)."""
+        now = time.monotonic()
+        for m in messages:
+            if not m.get("id"):
+                continue
+            self._mail_seen = [(at, s) for at, s in self._mail_seen if s["id"] != m["id"]]
+            self._mail_seen.append((now, m))
+        self._mail_seen = self._mail_seen[-MAIL_SEEN:]
+
+    def _mail_note(self) -> str:
+        """The emails looked at in the last minutes, for the next prompt (every AI: most don't
+        remember the ids they were given)."""
+        now = time.monotonic()
+        recent = [m for at, m in self._mail_seen if now - at <= MAIL_SEEN_SECONDS]
+        if not recent:
+            return ""
+        rows = []
+        for m in recent[-MAIL_SEEN:]:
+            row = f'- id {m["id"]}: from {m.get("from", "")}, "{m.get("subject", "")}"'
+            row += f", {m['date']}" if m.get("date") else ""
+            if m.get("attachments"):
+                row += "; attachments: " + ", ".join(m["attachments"])
+            rows.append(row)
+        return MAIL_SEEN_NOTE.format(rows="\n".join(rows))
 
     def _abdoh_did_note(self) -> str:
         """Tell Claude (once) what Abdoh did by itself just before, so "keep that as chat time"

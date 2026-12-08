@@ -30,6 +30,7 @@ dependencies = [
     "segno>=1.6", # the QR code that pairs a phone (BSD, pure Python, no dependencies)
     "cryptography>=42", # Web Push on the phone: its encryption and signing (P-256, AES-GCM)
     "lameenc>=1.7", # MP3 for Munsit's Arabic speech API (LGPL, one small wheel, no dependencies)
+    "pypdf>=5", # the text of a PDF attached to an email (BSD, pure Python, no dependencies)
 ]
 
 [project.optional-dependencies]
