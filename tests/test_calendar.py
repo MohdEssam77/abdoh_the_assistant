@@ -14,7 +14,7 @@ from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
 from abdoh.google import auth
 from abdoh.google.act import calendar_lookup
-from abdoh.google.auth import GMAIL_SCOPE, Account, Session
+from abdoh.google.auth import Account, Session
 from abdoh.google.calendar import API, Calendar, length, lines, span, spoken, when
 from abdoh.router import Router
 
@@ -257,13 +257,13 @@ def test_offered_with_googles_calendar_but_not_claude_codes(tmp_path):
     acc = Account(Account.of(cfg).folder, protect=scramble, unprotect=scramble)
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
                      "scopes": ALL.split()})  # fmt: skip
-    assert auth.offered(cfg) == (True, True)
-    assert "ACTION calendar: add" in system_prompt(cfg) and "ACTION mail" in system_prompt(cfg)
-    assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (True, False)
+    assert auth.offered(cfg) == (False, True)  # mail is its own (IMAP, story 183)
+    assert "ACTION calendar: add" in system_prompt(cfg) and "ACTION mail" not in system_prompt(cfg)
+    assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (False, False)
     assert "ACTION calendar" not in system_prompt(cfg, connectors=["claude.ai Google Calendar"])
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
-                     "scopes": ["openid", GMAIL_SCOPE]})  # fmt: skip
-    assert auth.offered(cfg) == (True, False)
+                     "scopes": ["openid", "email"]})  # fmt: skip
+    assert auth.offered(cfg) == (False, False)
 
 
 def test_change_or_delete_without_an_id_asks_nothing(tmp_path):

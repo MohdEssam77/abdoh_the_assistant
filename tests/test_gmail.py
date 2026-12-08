@@ -1,95 +1,39 @@
-"""Gmail (abdoh/google/gmail.py, act.py, and the router's look-ups; story 178)."""
+"""Mail for the AI (abdoh/google/gmail.py, act.py, and the router's look-ups; story 178).
+The mailbox itself (IMAP and SMTP, story 183) is tests/test_mailbox.py."""
 
-import base64
-import email
-import time
-
-import pytest
-from test_chatgpt import Response, scramble
-from test_google_auth import ALL, FakeGoogle
+from test_chatgpt import scramble
 
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
 from abdoh.google import auth
-from abdoh.google.auth import Account, Session
-from abdoh.google.gmail import API, Gmail, lines, without_quotes
+from abdoh.google.gmail import lines, without_quotes
+from abdoh.google.mailbox import MailAccount
 from abdoh.router import Router
 
-
-def b64(text: str) -> str:
-    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
-
-
 ANNA = "Anna Berg <anna@example.org>"
-
-
-def message(mid, frm=ANNA, subject="Dinner on Friday", text="Hi! Shall we say 8?",
-            html=False, thread="t1", labels=("INBOX", "UNREAD")):  # fmt: skip
-    kind = "text/html" if html else "text/plain"
-    headers = [{"name": "From", "value": frm}, {"name": "To", "value": "you@gmail.com"},
-               {"name": "Date", "value": "Fri, 4 Dec 2026 10:00:00 +0100"},
-               {"name": "Subject", "value": subject},
-               {"name": "Message-ID", "value": f"<{mid}@mail.example.org>"}]  # fmt: skip
-    return {"id": mid, "threadId": thread, "labelIds": list(labels), "snippet": text[:40],
-            "payload": {"mimeType": "multipart/alternative", "headers": headers,
-                        "parts": [{"mimeType": kind, "body": {"data": b64(text)}}]}}  # fmt: skip
-
-
-def gmail_at(tmp_path):
-    acc = Account(tmp_path / "google", protect=scramble, unprotect=scramble)
-    acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": time.time() + 3600,
-                     "scopes": ALL.split()})  # fmt: skip
-    google = FakeGoogle()
-    return Gmail(Session(acc, http=google)), google
-
-
-# ----- the API -----
-
-
-def test_a_search_has_the_first_ones_text(tmp_path):
-    gmail, google = gmail_at(tmp_path)
-    ids = {"messages": [{"id": f"m{i}"} for i in range(5)]}
-    google.answer(f"{API}/messages", Response(200, ids))
-    for i in range(5):
-        found = message(f"m{i}", text=f"Text {i}\n> old")
-        google.answer(f"{API}/messages/m{i}", Response(200, found))
-    found = gmail.search("from:anna newer_than:7d")
-    assert [m["id"] for m in found] == ["m0", "m1", "m2", "m3", "m4"]
-    assert found[0]["text"] == "Text 0" and "text" not in found[3]  # the first 3 in full
-    assert found[0]["from"] == ANNA and found[0]["labels"] == ["INBOX", "UNREAD"]
-    text = lines(found)
-    assert "id: m0" in text and "Subject: Dinner on Friday" in text
 
 
 def test_html_mail_and_quotes():
     assert without_quotes("Yes, 8 is fine.\n\nOn Fri, Anna wrote:\n> Shall we say 8?") == (
         "Yes, 8 is fine.")  # fmt: skip
     assert without_quotes("Sure\n> quoted\nThanks") == "Sure\nThanks"
-    from abdoh.google.gmail import summary
-
-    html = message("h", text="<p>Hello <b>there</b></p><script>x()</script>", html=True)
-    assert summary(html, 500)["text"] == "Hello there"
-
-
-def test_sending_builds_a_plain_mail_and_a_reply_keeps_the_thread(tmp_path):
-    gmail, google = gmail_at(tmp_path)
-    google.answer(f"{API}/messages/send", Response(200, {"id": "sent-1"}))
-    original = {"thread": "t1", "message_id": "<m1@x>", "references": "<m0@x>"}
-    assert gmail.send("anna@example.org", "Re: Dinner", "8 is fine.", reply_to=original) == "sent-1"
-    method, url, _ = google.calls[-1]
-    assert (method, url) == ("POST", f"{API}/messages/send")
+    text = lines([{"id": "1001", "from": ANNA, "to": "you@gmail.com", "date": "today",
+                   "subject": "Dinner", "labels": ["UNREAD"], "snippet": "Shall we?"}])  # fmt: skip
+    assert "id: 1001" in text and "Labels: UNREAD" in text and text.endswith("Shall we?")
 
 
-def test_not_connected_means_no_gmail(tmp_path):
-    from abdoh.google.gmail import connected_gmail
+def test_not_connected_means_no_mailbox(tmp_path):
+    from abdoh.google.mailbox import connected_mailbox
 
-    assert connected_gmail(Config(app_dir=tmp_path)) is None
+    assert connected_mailbox(Config(app_dir=tmp_path)) is None
 
 
 # ----- the router: look-ups and changes -----
 
 
 class FakeGmail:
+    address = "you@gmail.com"
+
     def __init__(self, found=None):
         self.searches, self.sent, self.modified, self.trashed = [], [], [], []
         self.found = found or [{"id": "m1", "thread": "t1", "from": "Anna <anna@example.org>",
@@ -106,7 +50,8 @@ class FakeGmail:
 
     def original(self, mid):
         return {"id": mid, "thread": "t1", "from": "Anna <anna@example.org>", "to": "you@gmail.com",
-                "cc": "", "subject": "Dinner", "message_id": "<m1@x>", "references": "",
+                "cc": "Bo <bo@example.org>", "subject": "Dinner", "message_id": "<m1@x>",
+                "references": "",
                 "date": "today", "text": "Shall we say 8?"}  # fmt: skip
 
     def send(self, to, subject, text, cc="", reply_to=None, draft=False):
@@ -220,38 +165,27 @@ def test_reply_trash_archive_and_mark(tmp_path):
     assert gmail.modified == [("m1", [], ["INBOX"]), ("m1", ["STARRED"], [])]
 
 
+def test_reply_all_leaves_out_the_users_own_address(tmp_path):
+    router, gmail, _, _ = mail_router(tmp_path, ["ACTION mail: reply_all | m1 | Sure.\n"])
+    assert said(router, "reply to everyone") == 'Send to Anna and 1 more: Re: Dinner, "Sure."?'
+    assert router.handle("yes") == "Sent to Anna."
+    to, subject, text, cc = gmail.sent[0][:4]
+    assert (to, subject, text) == ("Anna <anna@example.org>", "Re: Dinner", "Sure.")
+    assert cc == "Bo <bo@example.org>"  # not you@gmail.com, the mailbox's own address
+
+
 def test_not_offered_without_google_or_with_claude_codes_own_gmail(tmp_path):
     from abdoh.claude.brain import system_prompt
 
     cfg = Config(app_dir=tmp_path)
     assert "ACTION mail" not in system_prompt(cfg)
-    acc = Account.of(cfg)
+    acc = MailAccount.of(cfg)
     acc._protect = acc._unprotect = scramble
-    acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
-                     "scopes": ALL.split()})  # fmt: skip
-    assert auth.offered(cfg) == (True, True)
+    acc.save({"address": "you@gmail.com", "imap_host": "imap.gmail.com"}, "app-pass")
+    assert auth.offered(cfg) == (True, False)  # the calendar is Google's own sign-in
     assert "ACTION mail: search" in system_prompt(cfg)
-    assert auth.offered(cfg, ["claude.ai Gmail"]) == (False, True)
+    assert auth.offered(cfg, ["claude.ai Gmail"]) == (False, False)
     assert "ACTION mail" not in system_prompt(cfg, connectors=["claude.ai Gmail"])
-
-
-@pytest.fixture(autouse=True)
-def no_real_google(monkeypatch):
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT", {"id": "x", "secret": "y"})
-
-
-def test_the_raw_mail_is_right(tmp_path):
-    gmail, google = gmail_at(tmp_path)
-    sent = []
-    google.request = lambda method, url, headers=None, **kw: (
-        sent.append(kw["json"]),
-        Response(200, {"id": "s"}),
-    )[1]
-    gmail.send("anna@example.org", "Hi", "Hello there.", cc="bo@example.org")
-    raw = base64.urlsafe_b64decode(sent[0]["raw"])
-    mail = email.message_from_bytes(raw)
-    assert mail["To"] == "anna@example.org" and mail["Cc"] == "bo@example.org"
-    assert mail.get_payload().strip() == "Hello there."
 
 
 def test_no_id_or_a_failing_gmail_doesnt_end_the_answer(tmp_path):
@@ -265,13 +199,15 @@ def test_no_id_or_a_failing_gmail_doesnt_end_the_answer(tmp_path):
         raise KeyError("labelIds")
 
     gmail.modify = gmail.search = broken
-    assert said(router, "archive it") == "Something went wrong with Gmail. It's in my log."
+    assert said(router, "archive it") == "Something went wrong with your email. It's in my log."
     assert said(router, "anything from anna?") == "Nothing came back."
     assert "couldn't be looked up" in router.brain.asked[-1]
 
 
 def test_a_revoked_sign_in_is_said_in_the_look_up(tmp_path):
-    from abdoh.google.auth import NOT_CONNECTED, SIGNED_OUT, GoogleError
+    from abdoh.google.auth import GoogleError
+    from abdoh.google.mailbox import NOT_CONNECTED
+    from abdoh.google.mailbox import REFUSED as SIGNED_OUT
 
     router, gmail, brain, _ = mail_router(
         tmp_path, ["ACTION mail: search | anna\n"],

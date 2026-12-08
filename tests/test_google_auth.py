@@ -11,7 +11,6 @@ from abdoh.config import Config
 from abdoh.google import auth
 from abdoh.google.auth import (
     EVENTS_SCOPE,
-    GMAIL_SCOPE,
     NOT_CONNECTED,
     NOT_SET_UP,
     REVOKE_URL,
@@ -107,7 +106,8 @@ def test_googles_page_is_asked_for_everything_with_pkce(tmp_path):
     sign_in, _, query = sign_in_at(tmp_path)
     assert query["client_id"] == "abdoh.apps.googleusercontent.com"
     assert query["redirect_uri"] == "http://127.0.0.1:50123/"
-    assert set(query["scope"].split()) == set(SCOPES) and GMAIL_SCOPE in query["scope"]
+    assert set(query["scope"].split()) == set(SCOPES) and EVENTS_SCOPE in query["scope"]
+    assert "gmail" not in query["scope"]  # mail is IMAP with an app password (story 183)
     assert query["access_type"] == "offline" and query["prompt"] == "consent"
     assert query["code_challenge_method"] == "S256"
     assert query["code_challenge"] == b64url(hashlib.sha256(sign_in._verifier.encode()).digest())
@@ -128,14 +128,14 @@ def test_a_finished_sign_in_is_kept_encrypted(tmp_path):
     assert form["redirect_uri"] == "http://127.0.0.1:50123/"
     kept = account(tmp_path)
     assert kept.connected and kept.info()["email"] == "you@gmail.com"
-    assert kept.tokens()["refresh_token"] == "refresh-1" and kept.can(GMAIL_SCOPE)
+    assert kept.tokens()["refresh_token"] == "refresh-1" and kept.can(EVENTS_SCOPE)
     assert b"refresh-1" not in (tmp_path / "google" / "tokens.bin").read_bytes()
     assert "refresh" not in (tmp_path / "google" / "account.json").read_text()
 
 
 def test_an_unticked_box_connects_with_a_warning(tmp_path):
     sign_in, google, _ = sign_in_at(tmp_path)
-    google.answer(TOKEN_URL, Response(200, tokens(scope=f"openid email {GMAIL_SCOPE}")))
+    google.answer(TOKEN_URL, Response(200, tokens(scope="openid email")))
     google.answer(USERINFO_URL, Response(200, {"email": "you@gmail.com"}))
     come_back(sign_in, code="c")
     assert sign_in.state == "done" and "the calendar won't work" in sign_in.warning
@@ -221,7 +221,7 @@ def test_the_cards_state_has_no_secrets(tmp_path):
     Account(tmp_path / "google").update(email="you@gmail.com")
     acc = Account(tmp_path / "google", protect=scramble, unprotect=scramble)
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
-                     "scopes": ["openid", GMAIL_SCOPE]})  # fmt: skip
+                     "scopes": ["openid", "email"]})  # fmt: skip
     state = auth.state(cfg)
     assert state == {"set_up": True, "connected": True, "email": "you@gmail.com",
                      "missing": "the calendar", "send_without_asking": False}  # fmt: skip

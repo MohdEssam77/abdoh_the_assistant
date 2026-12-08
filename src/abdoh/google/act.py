@@ -13,7 +13,7 @@ from collections.abc import Callable
 from datetime import datetime, time, timedelta
 from email.utils import parseaddr
 
-from abdoh.google.auth import Account, GoogleError
+from abdoh.google.auth import GoogleError
 from abdoh.google.calendar import (
     FIND_AHEAD,
     FIND_BACK,
@@ -27,12 +27,12 @@ from abdoh.google.calendar import (
     when,
 )
 from abdoh.google.calendar import lines as calendar_lines
-from abdoh.google.gmail import MARKS, Gmail, everyone, lines, name_of
+from abdoh.google.gmail import MARKS, everyone, lines, name_of
 
 log = logging.getLogger(__name__)
 
 PREVIEW_CHARS = 90
-UNKNOWN = "I didn't understand what to do in Gmail."
+UNKNOWN = "I didn't understand what to do with your email."
 NO_ID = "I couldn't tell which email that was."
 CALENDAR_UNKNOWN = "I didn't understand what to do in the calendar."
 NEED_ADDRESS = "I need {who}'s email address to invite them."
@@ -43,24 +43,25 @@ def _parts(arg: str) -> list[str]:
     return [p.strip() for p in str(arg or "").split("|")]
 
 
-def mail_lookup(gmail: Gmail, arg: str) -> tuple[str, str]:
+def mail_lookup(gmail, arg: str) -> tuple[str, str]:
+    """`gmail`: the mailbox (mailbox.py)."""
     """(what was looked up, what was found) for `search | <words>` or `read | <id>`."""
     parts = _parts(arg)
     verb, rest = parts[0].lower(), "|".join(parts[1:]).strip()
     try:
         if verb == "read":
             return f"the email conversation {rest}", lines(gmail.thread(rest))
-        log.info("Gmail: a search for the AI")
+        log.info("Mail: a search for the AI")
         return f"emails matching {rest!r}", lines(gmail.search(rest))
     except GoogleError as e:
-        return "Gmail", f"(Gmail couldn't be asked: {e})"
+        return "your email", f"(The mail server couldn't be asked: {e})"
 
 
 class MailChange:
     """One changing `ACTION mail` line. `ask_first(on_yes)`: the reply asks the user, and
     their own yes runs `on_yes`; `show(text)`: the whole mail on the board (and the phone)."""
 
-    def __init__(self, cfg, gmail: Gmail, ask_first: Callable, show: Callable | None = None):
+    def __init__(self, cfg, gmail, ask_first: Callable, show: Callable | None = None):
         self.cfg = cfg
         self.gmail = gmail
         self.ask_first = ask_first
@@ -114,7 +115,7 @@ class MailChange:
                 self.gmail.send(to, subject, text, cc=cc, reply_to=reply_to)
             except GoogleError as e:
                 return str(e)
-            log.info("Gmail: sent an email")
+            log.info("Mail: sent an email")
             return f"Sent to {name_of(to)}."
 
         if self.cfg.mail_send_without_asking and not mail_read:
@@ -140,7 +141,7 @@ class MailChange:
             subject = f"Re: {subject}"
         to, cc = original["from"], ""
         if to_all:
-            to, cc = everyone(original, Account.of(self.cfg).info().get("email", ""))
+            to, cc = everyone(original, getattr(self.gmail, "address", ""))
         return self._send(to, subject, text, mail_read, cc=cc, reply_to=original)
 
     def _forward(self, parts: list[str], mail_read: bool) -> str:
