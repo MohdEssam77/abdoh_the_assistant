@@ -201,3 +201,19 @@ def test_a_check_asks_apart_from_the_conversation(tmp_path):
     (watch,) = daemon.watching._items
     assert verdict(daemon._check_watch(watch)) == (False, "Not yet.")
     assert Brain.apart_for == 300
+
+
+def test_at_most_two_checks_at_once(tmp_path):
+    clock = Clock()
+    started = []
+    found = Watching(tmp_path, lambda w: "NO\nNot yet.", lambda w, s: None, now=clock,
+                     start=started.append)  # fmt: skip
+    for i in range(4):
+        found.add(f"thing {i}", "1h")
+    clock.now += 60
+    found.tick()
+    assert len(started) == 2  # still running (not run yet): the other two wait
+    for run in started:
+        run()
+    found.tick()
+    assert len(started) == 4

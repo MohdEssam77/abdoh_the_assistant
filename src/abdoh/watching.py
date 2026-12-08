@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 FILE = "watching.json"
 MAX = 10
+AT_ONCE = 2  # checks running at the same time
 CHECK_SECONDS = 300.0  # the most one check may take
 LOOKUPS = 3
 SHORTEST = 15 * 60  # checked at most every 15 minutes
@@ -227,6 +228,7 @@ class Watching:
         now = self._now()
         with self._lock:
             due = [w for w in self._items if w.next_at <= now and w.id not in self._running]
+            due = due[: max(0, AT_ONCE - len(self._running))]  # the rest: at the next tick
             for w in due:
                 self._running.add(w.id)
                 w.next_at = now + w.every  # the next one, whatever this one says

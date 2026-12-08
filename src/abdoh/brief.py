@@ -10,12 +10,13 @@ is kept in <app_dir>/brief.json, so a restart doesn't give it again.
 import json
 import logging
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
 FILE = "brief.json"
+WINDOW = timedelta(hours=12)  # after its time, the brief is due this long
 ASK = "Morning brief"  # the request Abdoh makes itself when it speaks up at the time
 NOTE = """This is the first time the user talks to you \
 today since {time}, the time of their morning brief. Before you answer, give it: a few spoken \
@@ -59,9 +60,13 @@ class Brief:
             return None
 
     def due(self, now: datetime) -> bool:
-        """Set, after its time today, and not given today yet."""
+        """Set, after its time today (within WINDOW: not a "morning" brief at midnight), and
+        not given today yet."""
         at = parse_time(self._at())
-        return at is not None and now.time() >= at and self._given != now.date()
+        if at is None or self._given == now.date():
+            return False
+        start = datetime.combine(now.date(), at)
+        return start <= now < start + WINDOW
 
     def given(self, now: datetime) -> None:
         self._given = now.date()
