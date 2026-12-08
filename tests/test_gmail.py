@@ -255,3 +255,37 @@ def test_after_asking_first_the_ai_cant_claim_its_done(tmp_path):
     assert router.handle("yes") == "Moved it to the trash." and gmail.trashed == ["m1"]
     assert said(router, "email Anna hi") == email_to("anna@example.org", "Dinner", "Hi.")
     assert gmail.sent == []
+
+
+def test_no_empty_draft_and_no_half_address(tmp_path):
+    """A draft with nothing in it was saved, and a misheard "mockboob at gmail.com" would have
+    been sent to (story 207)."""
+    router, gmail, _, _ = mail_router(
+        tmp_path, ["ACTION mail: draft | anna@example.org | |\n"],
+        ["ACTION mail: send | mockboob at gmail.com | Hi | Hi.\n"],
+        ["ACTION mail: send | Anna | Hi | Hi.\n"],
+        ["ACTION mail: draft | | Party | You're invited.\n"])  # fmt: skip
+    assert said(router, "draft it") == "I need what the draft says." and gmail.sent == []
+    assert said(router, "email mockboob").startswith("I need a whole email address for mockboob")
+    assert said(router, "email Anna").startswith("I need a whole email address for Anna")
+    assert router._yes_asked is None
+    assert said(router, "draft the invitation") == "Saved a draft."
+    assert gmail.sent == [("", "Party", "You're invited.", "", False, True)]
+
+
+def test_after_the_ai_failed_the_request_is_still_known(tmp_path):
+    """Gemini was busy; "send the email I told you about" then had nothing to go on."""
+    from abdoh.claude.brain import BrainError
+
+    router, _, brain, _ = mail_router(tmp_path)
+
+    def busy(prompt, image=None):
+        brain.asked.append(prompt)
+        raise BrainError("Gemini is busy right now. Try again in a moment.")
+        yield  # a generator
+
+    brain.stream = busy
+    said(router, "email Anna that 8 is perfect")
+    brain.stream = Script(["Okay."]).stream
+    said(router, "send the email I told you about")
+    assert "email Anna that 8 is perfect" in router.brain.stream.__self__.asked[0]
