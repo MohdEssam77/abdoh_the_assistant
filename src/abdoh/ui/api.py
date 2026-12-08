@@ -1351,7 +1351,31 @@ class AppApi:
         self.refresh_claude()
         return result
 
-    # ----- email and calendar (Connect with Google, story 177) -----
+    # ----- email (IMAP with an app password, story 183) -----
+
+    def mail_state(self) -> dict:
+        from abdoh.google import mailbox
+
+        return mailbox.state(self._config())
+
+    def mail_help(self, address="") -> dict:
+        """As the address is typed: its provider and where to make an app password."""
+        from abdoh.google import mailbox
+
+        return mailbox.help_for(str(address or ""))
+
+    def mail_connect(self, address="", password="", imap_host="", smtp_host="") -> dict:
+        """Sign in to the mail servers with the app password; kept (encrypted) if it works."""
+        from abdoh.google import mailbox
+
+        return mailbox.connect(self._config(), address, password, imap_host, smtp_host)
+
+    def mail_disconnect(self) -> dict:
+        from abdoh.google import mailbox
+
+        return mailbox.disconnect(self._config())
+
+    # ----- calendar (Connect with Google, story 177) -----
 
     def google_state(self) -> dict:
         from abdoh.google import auth

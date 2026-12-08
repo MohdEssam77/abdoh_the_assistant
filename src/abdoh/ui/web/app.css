@@ -870,6 +870,11 @@ details.card.advanced[open] > summary .chev svg { transform: rotate(180deg); }
   background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: 13px; }
 .key-steps li span { padding-top: 4px; }
 .key-steps li .btn { justify-self: start; }
+.key-help .banner { margin: 0 0 14px; }
+
+/* Settings → Email and calendar: its two parts */
+.mail-head { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 2px; }
+.mail-head:first-child { margin-top: 2px; }
 
 /* ----- segmented choice (two or three buttons, one on) ----- */
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); flex: none; }
