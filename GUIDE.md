@@ -1075,21 +1075,45 @@ keys, card numbers or health details unless you explicitly ask.
 
 ### Email and calendar
 
-Settings → **Email and calendar** → **Connect with Google**: Google's page opens in the
-browser; pick your account and tick every box (read and send mail, labels and drafts, but
-never deleting mail for good; your calendar's events, and the list of your calendars). Google
-says **"Google hasn't verified this app"** because Abdoh hasn't been through Google's paid
-review: click **Advanced**, then **Go to Abdoh**. The sign-in comes back to Abdoh on
-127.0.0.1; the tokens are kept encrypted for your Windows user in `google/tokens.bin`,
-refreshed when they're used, never logged or shown. **Disconnect** revokes them at Google and
-deletes them here. **Send email without asking** (`mail_send_without_asking`, off) lets Abdoh
-send without reading the email back first. Nothing of your mail or calendar is kept on the
-computer: Abdoh asks Google each time, and what it reads goes to the AI that answers you.
+Settings → **Email and calendar** has two parts.
+
+**Email: an app password.** Abdoh reads and sends your mail the way mail apps do, over IMAP and
+SMTP, so it works with Gmail, iCloud, Yahoo and any mail with IMAP. (Gmail's own API would need
+a security review by Google that costs thousands a year.) Press **Connect email**, type your
+address, and Abdoh shows how to make an **app password**: a separate password just for Abdoh,
+which you can remove any time, while your own password stays yours. For Gmail:
+1. Turn on **2-Step Verification** in your Google account, if it isn't on yet.
+2. Open [App passwords](https://myaccount.google.com/apppasswords), type Abdoh as the name and
+   press **Create**.
+3. Copy the 16-letter password and paste it into Abdoh (the spaces don't matter), then
+   **Connect**.
+
+Abdoh signs in to both servers to check it, and keeps it only if they accept it: encrypted for
+your Windows user in `mail/password.bin`, never logged or shown (`mail/account.json` has the
+address and the servers). For a mail Abdoh doesn't know, it also asks for the IMAP server
+(`imap.example.com`; sending uses the same with `smtp` instead, or type both as
+`imap.example.com, smtp.example.com`). **Disconnect** forgets the password here; remove it
+where you made it too, to revoke it. If you change your Google password, Google revokes its
+app passwords: Abdoh then says so, and you connect again with a new one. **Send email without
+asking** (`mail_send_without_asking`, off) lets Abdoh send without reading the email back first.
+
+**Calendar: Connect with Google.** Google's page opens in the browser; pick your account and
+tick every box (your calendar's events, and the list of your calendars). Google may say
+**"Google hasn't verified this app"**: click **Advanced**, then **Go to Abdoh**. The sign-in
+comes back to Abdoh on 127.0.0.1; the tokens are kept encrypted for your Windows user in
+`google/tokens.bin`, refreshed when they're used, never logged or shown. **Disconnect**
+revokes them at Google and deletes them here.
+
+Nothing of your mail or calendar is kept on the computer: Abdoh asks each time (a connection
+for each look-up), and what it reads goes to the AI that answers you.
 
 **Your mail.** Ask the way you'd ask a person: "anything from Anna this week?", "what did the
 bank say about my card?", "read me the last email from work". The AI searches Gmail (up to 3
 look-ups for one question; the status says "Looking in your mail") and answers from what it
-found. "Reply that 8 is fine", "email Sam the address", "forward that to Lea", "archive it",
+found. On Gmail it uses Gmail's own search words (`from:anna newer_than:7d`, `has:attachment`,
+any language); on other mail, the common ones become IMAP's (`from:`, `to:`, `subject:`,
+`is:unread`, `is:starred`, `newer_than:`, `after:`, `before:`, and plain words), and only the
+inbox is searched. "Reply that 8 is fine", "email Sam the address", "forward that to Lea", "archive it",
 "mark it unread", "star it", "save it as a draft": the AI writes the email, Abdoh shows it on
 the board and reads back who it goes to, the subject and the start, then waits for your
 **yes**; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
@@ -1111,12 +1135,14 @@ Google Calendar connector uses that instead.
 
 **The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
 OAuth client; until it has one, the card says it isn't set up yet.
-1. In the Google Cloud console, make a project, and turn on the **Gmail API** and the
-   **Google Calendar API** (APIs & Services → Library).
+1. In the Google Cloud console, make a project, and turn on the **Google Calendar API**
+   (APIs & Services → Library). Mail doesn't need Google's setup: it's IMAP with an app
+   password.
 2. OAuth consent screen: **External**; the app's name (Abdoh), your email; add the scopes
-   `gmail.modify`, `calendar.events` and `calendar.calendarlist.readonly`. Then **Publish
-   app** to put it **In production**, without sending it for verification: in "Testing" every
-   sign-in ends after 7 days. Unverified, up to 100 people can use it.
+   `calendar.events` and `calendar.calendarlist.readonly`. Then **Publish app** to put it **In
+   production**: in "Testing" every sign-in ends after 7 days. Unverified, up to 100 people can
+   use it; the calendar scopes are "sensitive", not "restricted", so Google's verification is
+   free (a privacy policy page, a short video, a few days) and takes away the warning.
 3. Credentials → Create credentials → OAuth client ID → **Desktop app**. Put its id and secret
    in `GOOGLE_CLIENT` in `src/abdoh/google/auth.py` (a desktop app's secret isn't a secret, as
    Google says), or for a try, in the environment variables `ABDOH_GOOGLE_CLIENT_ID` and
@@ -1685,11 +1711,16 @@ Developer scripts:
   point Windows users to WSL; its native Windows build is what Abdoh downloads. If it misbehaves,
   pick **Runs in → Codex** for those models. What a step cost is known only when OpenRouter tells
   a normal key its credit (a key with a spending limit).
-- **Connect with Google needs the owner's Google client.** TODO(blocked): the Google Cloud
-  project, the consent screen and the Desktop-app client (Email and calendar, "The one-time
-  Google setup") need the owner's Google account, so `GOOGLE_CLIENT` is still empty and the
-  card says it isn't set up yet. The sign-in, the tokens and Gmail and Calendar are tested
-  against a fake Google only.
+- **Connect with Google (the calendar) needs the owner's Google client.** TODO(blocked): the
+  Google Cloud project, the consent screen and the Desktop-app client (Email and calendar, "The
+  one-time Google setup") need the owner's Google account, so `GOOGLE_CLIENT` is still empty and
+  the card says it isn't set up yet. The sign-in, the tokens and Calendar are tested against a
+  fake Google only.
+- **Email over IMAP isn't tried against a real server yet.** TODO(blocked): it needs the
+  owner's app password. It's tested against a fake IMAP server, Gmail's (its search words, ids,
+  labels, All Mail) and a plain one (folders found by name, no MOVE); iCloud's and Yahoo's
+  servers are from their help pages. Outlook.com isn't in the list: Microsoft turned off app
+  passwords for IMAP there.
 - **Tools for every account aren't tried live yet, nor timed.** TODO(blocked): no agent was run
   for `ACTION work` in the session that built it (tested with fakes). Whether OpenCode knows
   `google/gemini-flash-latest` by that name is unchecked; pick another Gemini key model if it
