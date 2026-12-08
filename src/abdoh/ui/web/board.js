@@ -257,7 +257,7 @@ const Board = (() => {
   /* ---------- drawings: Graphviz (DOT), Mermaid and Claude's own SVG ---------- */
 
   // Fenced blocks drawn as pictures instead of shown as code.
-  const DRAWINGS = { dot: "graphviz", graphviz: "graphviz", mermaid: "mermaid", svg: "svg" };
+  const DRAWINGS = { dot: "graphviz", graphviz: "graphviz", mermaid: "mermaid", svg: "svg", chart: "chart" };
   const SVG_NS = "http://www.w3.org/2000/svg";
   // What a drawing may contain. Anything else (script, foreignObject, image, a, iframe, ...) is
   // left out, so nothing Claude writes can run or load from outside.
@@ -352,7 +352,156 @@ const Board = (() => {
   }
 
   /* A drawing's text -> a clean <svg> element. Throws if it can't be drawn. */
+  /* ---------- charts: ```chart with a little JSON (story 188) ----------
+     {"type": "bar" | "line" | "pie", "title", "labels": [...], "series": [{"name", "values"}],
+      "unit"}. `chartModel` is plain data (tested in Node); `chartSvg` builds it element by
+     element. Colours: the validated reference palette (light steps: drawings sit on white
+     paper), in fixed order; a legend from two series on; each mark has a tooltip (<title>). */
+  const CHART_COLOURS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  const CHART_TEXT = "#191919";
+  const CHART_MUTED = "#666666";
+  const CHART_GRID = "#e6e6e6";
+
+  function niceMax(value) {
+    if (!(value > 0)) return 1;
+    const power = 10 ** Math.floor(Math.log10(value));
+    const step = [1, 2, 2.5, 5, 10].find((m) => m * power >= value) || 10;
+    return step * power;
+  }
+
+  function number(value, unit) {
+    const n = Number(value);
+    const text = Math.abs(n) >= 1000 ? n.toLocaleString("en-US", { maximumFractionDigits: 1 })
+      : String(Math.round(n * 100) / 100);
+    return unit ? `${text} ${unit}` : text;
+  }
+
+  function cut(text, length) {
+    const s = String(text ?? "");
+    return s.length > length ? `${s.slice(0, length - 1)}…` : s;
+  }
+
+  function chartModel(spec) {
+    if (!spec || typeof spec !== "object") throw new Error("A chart needs its data.");
+    const type = ["bar", "line", "pie"].includes(spec.type) ? spec.type : "bar";
+    const labels = (Array.isArray(spec.labels) ? spec.labels : []).slice(0, 40).map(String);
+    let series = (Array.isArray(spec.series) ? spec.series : [])
+      .filter((s) => s && Array.isArray(s.values)).slice(0, 8)
+      .map((s, i) => ({ name: String(s.name ?? `Series ${i + 1}`), values: s.values.slice(0, labels.length || 40).map(Number), colour: CHART_COLOURS[i] }));
+    if (!series.length) throw new Error("A chart needs at least one series of numbers.");
+    const count = labels.length || Math.max(...series.map((s) => s.values.length));
+    const names = labels.length ? labels : Array.from({ length: count }, (_, i) => String(i + 1));
+    const unit = spec.unit ? String(spec.unit) : "";
+    const title = spec.title ? String(spec.title) : "";
+    const items = [];
+    const W = 600;
+    let top = title ? 34 : 12;
+    if (title) items.push({ tag: "text", attrs: { x: 12, y: 22, "font-size": 15, "font-weight": 600, fill: CHART_TEXT }, text: cut(title, 70) });
+
+    if (type === "pie") {
+      const values = series[0].values.map((v) => Math.max(0, v || 0));
+      const total = values.reduce((a, b) => a + b, 0) || 1;
+      const slices = values.slice(0, 8);
+      const cx = 150, cy = top + 120, r = 105, hole = 58;
+      let angle = -Math.PI / 2;
+      slices.forEach((v, i) => {
+        const sweep = (v / total) * Math.PI * 2;
+        if (sweep <= 0) return;
+        const end = angle + Math.min(sweep, Math.PI * 2 - 0.0001);
+        const big = sweep > Math.PI ? 1 : 0;
+        const p = (a, rad) => `${(cx + rad * Math.cos(a)).toFixed(2)} ${(cy + rad * Math.sin(a)).toFixed(2)}`;
+        const d = `M ${p(angle, r)} A ${r} ${r} 0 ${big} 1 ${p(end, r)} L ${p(end, hole)} A ${hole} ${hole} 0 ${big} 0 ${p(angle, hole)} Z`;
+        const share = Math.round((v / total) * 100);
+        items.push({ tag: "path", attrs: { d, fill: CHART_COLOURS[i], stroke: "#ffffff", "stroke-width": 2 }, title: `${names[i]}: ${number(v, unit)} (${share}%)` });
+        items.push({ tag: "rect", attrs: { x: 300, y: top + 22 + i * 26, width: 12, height: 12, rx: 3, fill: CHART_COLOURS[i] } });
+        items.push({ tag: "text", attrs: { x: 320, y: top + 33 + i * 26, "font-size": 13, fill: CHART_TEXT }, text: `${cut(names[i], 28)}  ${share}%` });
+        angle += sweep;
+      });
+      return { width: W, height: top + 250, items };
+    }
+
+    if (series.length > 1) {  // the legend, in one row above the plot
+      let x = 12;
+      series.forEach((s) => {
+        items.push({ tag: "rect", attrs: { x, y: top + 2, width: 12, height: 12, rx: 3, fill: s.colour } });
+        items.push({ tag: "text", attrs: { x: x + 18, y: top + 12, "font-size": 12.5, fill: CHART_TEXT }, text: cut(s.name, 24) });
+        x += 34 + Math.min(24, s.name.length) * 7;
+      });
+      top += 26;
+    }
+    if (unit) top += 18;  // the unit gets its own row above the numbers
+    const all = series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
+    const high = niceMax(Math.max(0, ...all));
+    const low = Math.min(0, ...all) < 0 ? -niceMax(-Math.min(...all)) : 0;
+    const left = 56, right = W - 16, bottom = top + 220;
+    const y = (v) => bottom - ((v - low) / (high - low)) * (bottom - top - 8);
+    for (let i = 0; i <= 4; i += 1) {  // a recessive grid, with its numbers
+      const v = low + ((high - low) * i) / 4;
+      items.push({ tag: "line", attrs: { x1: left, x2: right, y1: y(v), y2: y(v), stroke: v === 0 ? "#bdbdbd" : CHART_GRID, "stroke-width": 1 } });
+      items.push({ tag: "text", attrs: { x: left - 8, y: y(v) + 4, "font-size": 11, fill: CHART_MUTED, "text-anchor": "end" }, text: number(v) });
+    }
+    const band = (right - left) / count;
+    const every = Math.ceil(count / 12);  // at most 12 names under the axis
+    names.forEach((name, i) => {
+      if (i % every) return;
+      items.push({ tag: "text", attrs: { x: left + band * (i + 0.5), y: bottom + 18, "font-size": 11.5, fill: CHART_MUTED, "text-anchor": "middle" }, text: cut(name, Math.max(4, Math.floor((band * every) / 7))) });
+    });
+    if (type === "bar") {
+      const gap = 2;
+      const width = Math.max(3, Math.min(32, (band * 0.72) / series.length - gap));
+      const group = series.length * (width + gap) - gap;
+      series.forEach((s, j) => s.values.forEach((v, i) => {
+        if (!Number.isFinite(v)) return;
+        const x = left + band * (i + 0.5) - group / 2 + j * (width + gap);
+        const y0 = y(0), y1 = y(v);
+        const h = Math.abs(y0 - y1);
+        const r = Math.min(4, width / 2, h);
+        const up = v >= 0;
+        const tip = up ? y1 : y1;  // the data end is rounded, the baseline end square
+        const d = up
+          ? `M ${x} ${y0} V ${tip + r} Q ${x} ${tip} ${x + r} ${tip} H ${x + width - r} Q ${x + width} ${tip} ${x + width} ${tip + r} V ${y0} Z`
+          : `M ${x} ${y0} V ${tip - r} Q ${x} ${tip} ${x + r} ${tip} H ${x + width - r} Q ${x + width} ${tip} ${x + width} ${tip - r} V ${y0} Z`;
+        items.push({ tag: "path", attrs: { d, fill: s.colour }, title: `${series.length > 1 ? `${s.name}, ` : ""}${names[i]}: ${number(v, unit)}` });
+      }));
+    } else {
+      series.forEach((s) => {
+        const points = s.values.map((v, i) => (Number.isFinite(v) ? [left + band * (i + 0.5), y(v)] : null)).filter(Boolean);
+        items.push({ tag: "polyline", attrs: { points: points.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" "), fill: "none", stroke: s.colour, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" } });
+        s.values.forEach((v, i) => {
+          if (!Number.isFinite(v)) return;
+          items.push({ tag: "circle", attrs: { cx: left + band * (i + 0.5), cy: y(v), r: 4, fill: s.colour, stroke: "#ffffff", "stroke-width": 2 }, title: `${series.length > 1 ? `${s.name}, ` : ""}${names[i]}: ${number(v, unit)}` });
+        });
+      });
+    }
+    if (unit) items.push({ tag: "text", attrs: { x: left - 8, y: top - 8, "font-size": 11, fill: CHART_MUTED, "text-anchor": "end" }, text: unit });
+    return { width: W, height: bottom + 30, items };
+  }
+
+  function chartSvg(text) {
+    let spec;
+    try { spec = JSON.parse(text); } catch (e) { throw new Error("That chart's data isn't JSON."); }
+    const model = chartModel(spec);
+    const root = document.createElementNS(SVG_NS, "svg");
+    root.setAttribute("viewBox", `0 0 ${model.width} ${model.height}`);
+    root.setAttribute("width", String(model.width));
+    root.setAttribute("role", "img");
+    root.setAttribute("font-family", "Segoe UI, Arial, sans-serif");
+    for (const item of model.items) {
+      const node = document.createElementNS(SVG_NS, item.tag);
+      for (const [name, value] of Object.entries(item.attrs)) node.setAttribute(name, String(value));
+      if (item.text != null) node.textContent = item.text;
+      if (item.title) {
+        const tip = document.createElementNS(SVG_NS, "title");
+        tip.textContent = item.title;
+        node.append(tip);
+      }
+      root.append(node);
+    }
+    return root;
+  }
+
   async function draw(kind, text) {
+    if (kind === "chart") return chartSvg(text);
     if (kind === "graphviz") {
       await load("vendor/viz/viz-global.js");
       viz = viz || Viz.instance();
@@ -385,7 +534,7 @@ const Board = (() => {
 
   function drawing(b) {
     const kind = DRAWINGS[b.lang.toLowerCase()];
-    const label = { graphviz: "Graphviz", mermaid: "Mermaid", svg: "Drawing" }[kind];
+    const label = { graphviz: "Graphviz", mermaid: "Mermaid", svg: "Drawing", chart: "Chart" }[kind];
     const source = document.createElement("code");
     source.textContent = b.text;
     const pre = el("pre", { hidden: true }, source);
@@ -481,7 +630,7 @@ const Board = (() => {
     return el("div", { class: "board-item" }, parse(text).map(block));
   }
 
-  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS };
+  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel };
 })();
 
 if (typeof module !== "undefined") module.exports = Board; // tests run parse() in Node

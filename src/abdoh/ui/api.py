@@ -108,6 +108,15 @@ class UiState:
                 self._voice_download = value or None
             elif kind == "history":
                 self._history.append(value)
+            elif kind == "chat_card":  # what the AI shows in the chat (story 188): kept in
+                # the day's conversation where it came, and replaced while it grows
+                mark = f"{CARD_MARK}{value['id']}\x00"
+                line = mark + str(value.get("text") or "")
+                at = next((i for i, h in enumerate(self._history) if h.startswith(mark)), None)
+                if at is None:
+                    self._history.append(line)
+                else:
+                    self._history[at] = line
             elif kind == "jobs":
                 self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
@@ -147,6 +156,10 @@ class UiState:
                 "jobs": [dict(j) for j in self._jobs],
                 "remote": dict(self._remote) if self._remote else None,
             }
+
+
+# A chat card in the conversation's history: CARD_MARK, its id, a NUL, then its text.
+CARD_MARK = "\x00card "
 
 
 def _connected_mics() -> list[dict]:

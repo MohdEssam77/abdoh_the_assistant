@@ -147,6 +147,8 @@ def make_daemon(tmp_path):
     )  # fmt: skip
     daemon.use_roles(Acting(lambda: parse_roles([TEACHER]), on_change=daemon._role_changed))
     daemon._pause = lambda seconds: None  # no real waiting while the page writes
+    daemon.acting.start("Math teacher")  # a role's board (outside a role: the chat, story 188)
+    bus.pending_events()
     return daemon, bus
 
 

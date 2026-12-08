@@ -39,6 +39,12 @@ const Bridge = (() => {
       "You: What's a good name for a grey cat?",
       "Abdoh: How about Smokey, Ash, or Pebble? Pebble is short, sweet and easy to call out.",
     ];
+    if (params.has("chart")) history.push(  // ?chart: what the AI shows in the chat (story 188)
+      "You: What fills my SSD?",
+      "\u0000card 1\u0000## What fills the SSD\n\n```chart\n" + JSON.stringify({ type: "bar", title: "Space used, by folder", labels: ["Docker", "Models", "Temp", "Downloads", "Games"], series: [{ name: "GB", values: [91, 38, 15, 12, 64] }], unit: "GB" }) +
+        "\n```\n\n| Folder | Size | Safe to clean? |\n|---|---|---|\n| Docker | 91 GB | Old images, yes |\n| Temp | 15 GB | Yes |\n\nFree space after cleaning: $512 - 220 + 106 = 398$ GB",
+      "Abdoh: Docker takes the most, 91 GB. Cleaning old images and Temp frees about 106 GB.",
+    );
     setTimeout(() => {
       push("claude", params.get("ai") === "chatgpt"  // ?ai=chatgpt: ChatGPT answers
         ? { name: "ChatGPT", label: "ChatGPT", status: "your plan (gpt-5.1)" }
