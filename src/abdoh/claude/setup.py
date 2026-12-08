@@ -306,7 +306,7 @@ def _clean_key(key: str, prefix: str, kind: str) -> str:
             f"That {kind} key has a space or a character a key can't have. Copy it again and "
             "paste it."
         )
-    if not key.startswith(prefix):
+    if prefix and not key.startswith(prefix):
         raise SetupError(f"That doesn't look like an {kind} key (they start with {prefix}).")
     return key
 
@@ -383,7 +383,9 @@ def set_gemini_key(cfg: Config, key: str, check=None) -> str:
     file. Returns a note for the page ("" when there's nothing to add)."""
     from abdoh.claude import gemini, health
 
-    key = _clean_key(key, gemini.KEY_PREFIX, "Gemini API")
+    key = _clean_key(key, "", "Gemini API")
+    if key.startswith(gemini.NOT_GEMINI):
+        raise SetupError("That looks like another service's key, not a Gemini API key.")
     check = gemini.key_works if check is None else check
     note = _check_online(check, key, "Google") if key and check else ""
     _save_key(cfg, key, GEMINI_KEY)

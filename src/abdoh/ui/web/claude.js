@@ -151,7 +151,7 @@
       steps: [
         ["Open Google AI Studio and sign in with your Google account.", ["Open Google AI Studio", AI_STUDIO_URL]],
         ["Press Create API key. Pick or make a project; call it “Abdoh”."],
-        ["Copy the key. It starts with AIza."],
+        ["Copy the key."],
         ["Paste it into the box here and press Save key. Done!"],
       ],
       outro: "Keep your key to yourself, like a password. You can delete it in AI Studio any time, and Abdoh keeps it only on this computer.",
@@ -194,7 +194,7 @@
     openrouter: { name: "OpenRouter key", call: "set_openrouter_key", placeholder: "sk-or-…", help: "openrouter", env: "OPENROUTER_API_KEY",
       has: "has_openrouter_key", source: "openrouter_key_source",
       what: () => el("span", {}, "Claude, GPT, Gemini and many more with one key, from ", link("OpenRouter", OPENROUTER_URL), ". ") },
-    gemini_key: { name: "Gemini API key", call: "set_gemini_key", placeholder: "AIza…", help: "gemini", env: "GEMINI_API_KEY",
+    gemini_key: { name: "Gemini API key", call: "set_gemini_key", placeholder: "Your Gemini key", help: "gemini", env: "GEMINI_API_KEY",
       has: "has_gemini_key", source: "gemini_key_source",
       what: () => el("span", {}, "Gemini, quick, with a free tier, from ", link("Google AI Studio", AI_STUDIO_URL), ". ") },
   };

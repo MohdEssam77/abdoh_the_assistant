@@ -115,8 +115,10 @@ def test_whether_google_takes_the_key():
 
 def test_saving_the_key(app_dir):
     cfg = load_config(app_dir)
-    with pytest.raises(SetupError, match="start with AIza"):
+    with pytest.raises(SetupError, match="another service's key"):
         set_gemini_key(cfg, "sk-or-wrong")
+    # Google's newer keys don't start with AIza: Google itself checks them
+    assert set_gemini_key(cfg, " AQ.NewStyleKey ", check=lambda key: True) == ""
     assert set_gemini_key(cfg, " AIzaSyTest ") == ""
     cfg = load_config(app_dir)
     assert cfg.gemini_api_key == "AIzaSyTest" and cfg.has_gemini_key

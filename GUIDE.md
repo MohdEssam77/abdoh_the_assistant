@@ -505,7 +505,7 @@ Codoh, your plan works through Codex, which signs in on its own (see Codoh below
   **Options** (Antigravity's list).
   **Sign out** opens Antigravity in a window: type `/logout` there. The same Antigravity runs
   Codoh's Gemini chats.
-- **A Gemini API key** (Google AI Studio, aistudio.google.com/apikey; it starts with `AIza`):
+- **A Gemini API key** (Google AI Studio, aistudio.google.com/apikey; older keys start with `AIza`, newer ones don't):
   paste it in the **Gemini API key** row. It has a free tier and is quicker than the plan; beyond
   the free tier Google bills you. Its model (`claude.gemini_key_model`, Gemini Flash by default)
   is under Options. The key stays in Abdoh's `.env` file (`GEMINI_API_KEY`).

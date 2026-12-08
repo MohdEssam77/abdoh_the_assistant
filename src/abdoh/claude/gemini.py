@@ -44,7 +44,9 @@ log = logging.getLogger(__name__)
 
 API = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-flash-latest"
-KEY_PREFIX = "AIza"
+# Google's keys used to start with AIza; newer ones don't, so a key is checked with Google
+# when it's saved instead (story 200). These are other services' keys, pasted by mistake.
+NOT_GEMINI = ("sk-ant-", "sk-or-", "sk-")
 TIMEOUT_SECONDS = 60.0
 MODELS_CACHE_SECONDS = 3600.0
 
