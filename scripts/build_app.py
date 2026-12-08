@@ -33,8 +33,8 @@ COLLECT = [
     # ended the app the first time it spoke).
     "piper_tts",
 ]
-# lameenc: MP3 for Munsit (imported only when Arabic goes there)
-HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc"]
+# lameenc: MP3 for Munsit (imported only when Arabic goes there); pypdf: email attachments
+HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc", "pypdf"]
 
 
 def main() -> int:

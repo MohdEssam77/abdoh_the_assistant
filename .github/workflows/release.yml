@@ -37,6 +37,17 @@ jobs:
       - name: Download the speech models
         run: python scripts/download_models.py
 
+      # Connect with Google's OAuth client (a desktop app's, so it ships inside the app) is kept
+      # out of the repository: the GOOGLE_CLIENT_JSON secret holds google_client.json.
+      - name: Add the Google client
+        shell: pwsh
+        env:
+          GOOGLE_CLIENT_JSON: ${{ secrets.GOOGLE_CLIENT_JSON }}
+        run: |
+          if (-not $env:GOOGLE_CLIENT_JSON) { throw "The GOOGLE_CLIENT_JSON secret is missing: Connect with Google wouldn't work" }
+          [IO.File]::WriteAllText("google_client.json", $env:GOOGLE_CLIENT_JSON)
+          python -c "import json; d = json.load(open('google_client.json')); assert (d.get('installed') or d).get('client_id')"
+
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
