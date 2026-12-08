@@ -20,7 +20,7 @@ from abdoh.audio.recorder import record_until_silence
 from abdoh.audio.wakeword import NoWakeWord, WakeWordEngine
 from abdoh.config import ClaudeConfig, Config, save_api_key
 from abdoh.events import Bus
-from abdoh.router import OVER_REPLY, Router
+from abdoh.router import CLEAR_WAKE, OVER_REPLY, Router
 from abdoh.speech.earcons import Earcons
 from abdoh.speech.tts import Speaker
 from abdoh.system_skills import Done, Failed, Question
@@ -790,8 +790,11 @@ class Daemon:
 
     def _still_working(self) -> None:
         """Claude has been quiet for a while: say that Abdoh is on it."""
-        if not self._spoke and self._handle_lock.locked():
-            self._say_aside(random.choice(FILLERS))
+        if self._spoke or not self._handle_lock.locked():
+            return
+        if getattr(self.router, "ignoring", False):
+            return  # it wasn't meant for Abdoh: nothing to say
+        self._say_aside(random.choice(FILLERS))
 
     def _missing_voice(self, language: str) -> None:
         from abdoh.speech.tts import LANGUAGE_NAMES
@@ -1479,9 +1482,13 @@ class Daemon:
                     self._awaiting_answer = True  # "Shut down the computer?": just answer
                     self._answer_wait, self._soft_chime = ANSWER_WAIT_SECONDS, False
             else:
+                # Not when it may not be for Abdoh (said without the wake word, or the name was
+                # heard faintly: a phone call, the TV): "Let me think" would break in on it.
+                unsure = aside or (isinstance(woken, tuple) and woken[0] < CLEAR_WAKE)
                 filler = threading.Timer(FILLER_SECONDS, self._still_working)
                 filler.daemon = True
-                filler.start()
+                if not unsure:
+                    filler.start()
                 try:
                     reply = self._speak_stream(reply, started)
                 finally:

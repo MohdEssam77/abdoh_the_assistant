@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from abdoh.claude import skills
@@ -235,6 +236,15 @@ User: {request}
 Abdoh: {answer}
 
 The user now says: {text}"""
+# Today's conversation, for every AI that doesn't keep it itself (story 209): "what we talked
+# about ten minutes ago" works with Gemini too, and with a Claude Code that started afresh.
+TODAY = """For context, today's conversation so far, oldest first (the user may be on to \
+something else now):
+{rows}
+
+The user now says: {text}"""
+DAY_CHARS = 16_000  # of today's conversation in one prompt: the newest exchanges that fit
+DAY_YOU_CHARS, DAY_ABDOH_CHARS = 800, 1_500  # of one exchange
 # Modes: "movie mode", "switch to work mode", "back to normal", "which mode am I in".
 _MODE_ON = (
     "{name} mode", "{name} mode on", "switch to {name} mode", "go to {name} mode",
@@ -360,6 +370,8 @@ class Router:
         self._done: list[tuple[str, str]] = []
         self._told: ClaudeTurn | None = None  # the turn of Abdoh's own Claude was told about
         self._mail_seen: list[tuple[float, dict]] = []  # emails just looked at (story 208)
+        self._day: list[tuple[datetime, str, str]] | None = None  # today's exchanges (story 209)
+        self.ignoring = False  # the request now wasn't meant for Abdoh (no "Let me think")
         self._offer: ClaudeTurn | None = None  # Abdoh asked whether to save this as a command
         self._offer_at = 0.0
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
@@ -465,6 +477,7 @@ class Router:
         wake word, which may have been a mistake (True, or how clearly the name was heard:
         (score, voice check or None)). Claude decides in both cases."""
         prefix = COMMANDS_FILE_ERROR if self.registry.refresh() else ""
+        self.ignoring = False
         request = strip_wake_words(text, self.wake_words)
         if not request:
             return prefix
@@ -1017,6 +1030,7 @@ class Router:
             if kind == IGNORE:
                 log.info("Not meant for Abdoh: staying quiet")
                 turn.ignored = True
+                self.ignoring = True
                 return
             if kind == SETTING:
                 problem = self.on_setting(arg)
@@ -1268,6 +1282,8 @@ class Router:
                 elif failed:  # "do what I just asked" still knows what that was (story 207)
                     turn.answer = f"(Nothing: the AI couldn't answer. {failed})"
                 self.last_turn = turn
+                if not turn.ignored:
+                    self.note_exchange(turn.request, turn.answer)
 
     def _recall(self, brain, arg: str, request: str):
         """Claude asked what was said before (ACTION recall: what | when): it's asked again,
@@ -1757,13 +1773,62 @@ class Router:
             return None
 
     def _with_context(self, text: str) -> str:
-        if getattr(self.brain, "remembers", False):
+        """The request with today's conversation before it, for an AI that doesn't keep it
+        itself (Claude Code does, until it starts afresh: after ten quiet minutes or 40
+        requests). Without memory, only the previous exchange of the last minute."""
+        brain = self.brain
+        if getattr(brain, "remembers", False) and not getattr(brain, "fresh", False):
             return text  # Claude Code keeps the conversation itself
+        if self.cfg.memory:
+            rows = self._day_rows()
+            return TODAY.format(rows=rows, text=text) if rows else text
         turn = self.last_turn
         window = self.cfg.claude.followup_seconds
         if turn and turn.answer and window > 0 and time.monotonic() - turn.finished_at <= window:
             return FOLLOW_UP.format(request=turn.request, answer=turn.answer, text=text)
         return text
+
+    def _today(self) -> datetime:
+        return self.clock() if self.clock else datetime.now()
+
+    def note_exchange(self, request: str, answer: str) -> None:
+        """One more exchange of today's conversation (kept here, for every AI)."""
+        request, answer = str(request or "").strip(), str(answer or "").strip()
+        if not request:
+            return
+        day = self._day_list()
+        day.append((self._today(), request, answer))
+        del day[:-200]
+
+    def _day_list(self) -> list[tuple[datetime, str, str]]:
+        """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
+        saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""
+        today = self._today().date()
+        if self._day is None:
+            self._day = []
+            try:
+                from abdoh.conversations import FOLDER, Conversations
+
+                if self.cfg.memory and self.cfg.keep_conversations:
+                    kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
+                    self._day = [(e.at, e.you, e.abdoh) for e in kept.day(today)]
+            except Exception:
+                log.debug("Couldn't read today's conversation", exc_info=True)
+        self._day = [e for e in self._day if e[0].date() == today]  # a new day starts afresh
+        return self._day
+
+    def _day_rows(self) -> str:
+        """Today's conversation as text: the newest exchanges that fit in DAY_CHARS."""
+        rows, size = [], 0
+        for at, you, abdoh in reversed(self._day_list()):
+            row = f"[{at:%H:%M}] User: {_clip(you, DAY_YOU_CHARS)}"
+            if abdoh:
+                row += f"\nAbdoh: {_clip(abdoh, DAY_ABDOH_CHARS)}"
+            if size + len(row) > DAY_CHARS:
+                break
+            rows.append(row)
+            size += len(row) + 1
+        return "\n".join(reversed(rows))
 
     def _self_editor(self):
         if self._editor is None:
@@ -1942,6 +2007,11 @@ def _aside_note(aside: bool | str) -> str:
 def _prepend(first: str, rest: Iterator[str]) -> Iterator[str]:
     yield first
     yield from rest
+
+
+def _clip(text: str, chars: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= chars else text[:chars].rstrip() + " …"
 
 
 def _safely(lookup, *args) -> tuple[str, str | None]:

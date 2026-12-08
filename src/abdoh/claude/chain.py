@@ -214,6 +214,10 @@ class ChainBrain(Brain):
     def remembers(self) -> bool:
         return getattr(self.current, "remembers", False)
 
+    @property
+    def fresh(self) -> bool:
+        return getattr(self.current, "fresh", False)
+
     def _rest(self, account: str, error: BrainError) -> None:
         until = health.rest_until(error.kind, error.resets_at, self._now)
         health.failed(account, error.kind, str(error), until, self._now, error.resets_at)

@@ -810,3 +810,17 @@ def test_claude_codes_commands_may_run_long(monkeypatch):
     assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "600000"
     monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", "5000")  # the user's own choice stays
     assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "5000"
+
+
+def test_it_says_when_the_next_request_starts_a_new_conversation(tmp_path):
+    """A fresh Claude Code is told today's conversation (story 209): it forgot it after ten
+    quiet minutes."""
+    popen = FakePopen(turn("One."), turn("Two."))
+    brain = make_brain(tmp_path, popen)
+    brain.MAX_TURNS = 2
+    assert brain.fresh
+    "".join(brain.stream("first"))
+    assert not brain.fresh
+    "".join(brain.stream("second"))
+    assert brain.fresh  # full: the next one starts over
+    brain.close()
