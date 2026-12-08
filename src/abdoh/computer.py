@@ -28,6 +28,13 @@ from abdoh.commands.matcher import normalize
 
 log = logging.getLogger(__name__)
 
+# Abdoh's own window, by name (story 194)
+OWN_NAMES = {
+    "abdoh", "yourself", "you", "your window", "your app", "abdoh window", "abdohs window",
+    "abdoh app", "abdohs app", "the assistant", "assistant",
+}  # fmt: skip
+SIZE_ACTIONS = ("minimize", "maximize", "restore", "hide")
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # ----- media keys -----
@@ -316,6 +323,9 @@ class Computer:
         self._system = system  # abdoh.system, or a fake: theme, power, keys, windows, folders
         self.displays = displays  # abdoh.displays.Displays, or None (no monitor control)
         self.open_check: list[dict] | None = None  # see _already_open (story 193)
+        # Abdoh's own window, by name ("hide yourself", "minimize Abdoh"): the daemon sets it, to
+        # tell the window (show, hide, minimize, maximize, restore). None: no window.
+        self.own_window: Callable[[str], None] | None = None
         self.now = now
         self._press_key = press_key
         self._lock = lock
@@ -343,6 +353,8 @@ class Computer:
 
     def open_app(self, name: str, force: bool = False) -> str:
         """For Claude: only apps from the installed-app list."""
+        if self._own(name, "show"):
+            return ""
         if not force and self._already_open(name):
             return ""
         return self.apps.open(name)
@@ -350,6 +362,8 @@ class Computer:
     def launch(self, target: str, force: bool = False) -> None:
         """For your own commands: an installed app by name (Store apps too), or a path or
         anything else Windows can start."""
+        if self._own(target, "show"):
+            return
         if not force and self._already_open(target):
             return
         if not Path(target).expanduser().exists() and self.apps.find(target):
@@ -617,13 +631,45 @@ class Computer:
         self._on_system().press_keys(keys)
 
     def close_app(self, name: str) -> int:
+        if self._own(name, "hide"):  # closing Abdoh's window hides it in the tray
+            return 1
         count = self._on_system().close_app(name)
         if not count:
             raise ActionError(f"{name.strip().capitalize()} isn't open.")
         return count
 
     def focus_app(self, name: str) -> str:
+        if self._own(name, "show"):
+            return "Abdoh"
         return self._on_system().focus_app(name)
+
+    def size_app(self, name: str, action: str) -> None:
+        """Minimize, maximize or restore a program's window by name; hide is Abdoh's own (to
+        the tray), and minimizes the others."""
+        if action not in SIZE_ACTIONS:
+            raise ActionError(f"I don't know the window action {action}.")
+        if self._own(name, action):
+            return
+        system = self._on_system()
+        windows = system.app_windows(name)
+        if not windows:
+            raise ActionError(f"{name.strip().capitalize()} isn't open.")
+        system.size_window(windows[0][0], "minimize" if action == "hide" else action)
+
+    # ----- Abdoh's own window -----
+
+    def is_abdoh(self, name: str | None) -> bool:
+        words = " ".join(str(name or "").lower().replace("'", "").split())
+        words = re.sub(r"^(?:the|my) ", "", words)
+        return words in OWN_NAMES
+
+    def _own(self, name: str | None, action: str) -> bool:
+        """Abdoh's own window, when that's the one named: tell it. False for any other app."""
+        if self.own_window is None or not self.is_abdoh(name):
+            return False
+        log.info("Abdoh's own window: %s", action)
+        self.own_window(action)
+        return True
 
     # ----- an app that's already open (story 193) -----
     # While the router answers a request, `open_check` is a list: an app asked to open that
@@ -673,6 +719,8 @@ class Computer:
         return ", ".join(parts) or "open"
 
     def is_open(self, name: str) -> bool:
+        if self.own_window is not None and self.is_abdoh(name):
+            return True  # in the tray too
         return bool(self._on_system().app_windows(name))
 
     def move_window(self, app: str | None, screen: str, how: str = "maximized") -> str:
@@ -680,7 +728,13 @@ class Computer:
         screen."""
         system = self._on_system()
         if app:
-            windows = system.app_windows(app, own=True)
+            windows = system.app_windows("Abdoh" if self.is_abdoh(app) else app, own=True)
+            if not windows and self._own(app, "show"):  # in the tray: up first
+                for _ in range(20):
+                    time.sleep(0.1)
+                    windows = system.app_windows("Abdoh", own=True)
+                    if windows:
+                        break
             if not windows:
                 raise ActionError(f"{app.strip().capitalize()} isn't open.")
             handle = windows[0][0]

@@ -180,6 +180,17 @@ ON_WORDS = {"on": True, "true": True, "yes": True, "dark": True, "off": False, "
 MAX_WAIT_SECONDS = 60
 WINDOW_WORDS = ("minimize", "maximize", "restore", "close", "desktop", "switch")
 WINDOW_PLACES = ("maximized", "left", "right", "keep")
+WINDOW_SIZES = ("minimize", "maximize", "restore", "hide", "close")  # + an app's name
+
+
+def _window_by_name(computer, action: str, app: str, own_only: bool) -> None:
+    """'close Abdoh' hides Abdoh in the tray; closing other apps is for your own commands."""
+    if action == "close":
+        if own_only and not computer.is_abdoh(app):
+            raise ActionError("I can't close windows.")  # unsaved work
+        computer.close_app(app)
+    else:
+        computer.size_app(app, action)
 
 
 def system_action(kind: str, arg: str, computer) -> str | None:
@@ -216,6 +227,8 @@ def system_action(kind: str, arg: str, computer) -> str | None:
         place = parse_window(arg)
         if isinstance(place, str):
             computer.window(place)
+        elif len(place) == 2:
+            _window_by_name(computer, *place, own_only=False)
         else:
             computer.move_window(*place)
     elif kind == "lamp":
@@ -248,10 +261,14 @@ def wait_seconds(text: str) -> float:
 
 def parse_window(text: str):
     """'minimize' -> 'minimize'; 'Chrome to 2 left' -> ('Chrome', '2', 'left');
-    'this to the laptop' -> (None, 'the laptop', 'maximized'). Raises ActionError."""
+    'this to the laptop' -> (None, 'the laptop', 'maximized'); 'minimize Chrome' ->
+    ('minimize', 'chrome'). Raises ActionError."""
     words = " ".join(text.lower().split())
     if words in WINDOW_WORDS:
         return words
+    first, _, app = words.partition(" ")
+    if first in WINDOW_SIZES and app and " to " not in f" {app} ":
+        return first, app
     app, sep, rest = words.partition(" to ")
     if not sep or not rest:
         raise ActionError("window is like 'Chrome to 2 maximized' or 'minimize'.")
@@ -371,6 +388,8 @@ def claude_action(kind: str, arg: str, computer) -> None:
             raise ActionError("I can't close windows.")  # unsaved work: only your own commands
         if isinstance(place, str):
             computer.window(place)
+        elif len(place) == 2:
+            _window_by_name(computer, *place, own_only=True)
         else:
             computer.move_window(*place)
     elif kind == "power":

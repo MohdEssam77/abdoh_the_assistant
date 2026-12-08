@@ -89,6 +89,11 @@ _CANCEL_SHUTDOWN = re.compile(
 
 _APP = r"(?P<app>[\w .]+?)"
 _CLOSE = re.compile(rf"(?:close|quit|exit) {_THE}{_APP}")
+_SIZE = re.compile(
+    rf"(?P<how>minimi[sz]e|maximi[sz]e|restore|hide) {_THE}{_APP}(?: window| app)?"
+    r"(?: (?:to|in) the (?:tray|taskbar))?"
+)
+_THIS = ("this window", "the window", "window", "this", "it", "that", "everything", "all")
 _FOCUS = re.compile(rf"(?:switch to|go to|show(?: me)?|bring up) {_THE}{_APP}")
 _MOVE = re.compile(
     rf"(?:move|put|send) {_THE}{_APP}(?: window)? (?:to|on|onto) {_THE}"
@@ -282,6 +287,10 @@ class SystemSkills:
             if app is None or computer.is_open(app):
                 screen = computer.move_window(app, found["screen"], found["how"] or "maximized")
                 return Done(f"On {screen}.")
+        found = _SIZE.fullmatch(request)
+        if found and found["app"] not in _THIS and computer.is_open(found["app"]):
+            computer.size_app(found["app"], found["how"].replace("ise", "ize"))
+            return ""
         found = _CLOSE.fullmatch(request)
         if found and found["app"] not in ("this window", "the window", "window", "this", "it"):
             if computer.is_open(found["app"]):

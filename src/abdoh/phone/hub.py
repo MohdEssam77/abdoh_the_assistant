@@ -77,7 +77,8 @@ SAID_KEPT = 12
 OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
     {"history", "status", "activity", "claude", "mode", "phone_say", "phone_aside",
-     "phone_question", "phone_done", "phone_step", "phone_image", "phone_note", "phone_file",
+     "phone_question", "phone_call", "phone_done", "phone_step", "phone_image", "phone_note",
+     "phone_file",
      "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm",
      "phone_remote", "phone_reminder", "phone_notify"}
 )  # fmt: skip
@@ -310,12 +311,19 @@ class PhoneHub:
                 self._add({"type": "say", "text": text, "audio": audio, "for": self._asker})
         elif kind == "phone_aside":
             self._add({"type": "aside", "text": str(value or "")})
-        elif kind == "phone_question":
-            text = str(value or "")
+        elif kind == "phone_question":  # the text, or {"text", "for"} (not an answer's)
+            asked = value if isinstance(value, dict) else {"text": value}
+            text, phone = str(asked.get("text") or ""), str(asked.get("for") or "")
             self._add({"type": "question", "text": text})
-            if self.notify(self._asker, {"title": "Abdoh asks", "body": text, "tag": "answer",
-                                         "open": "chat"}, "high"):  # fmt: skip
-                self._questioned = True
+            message = {"title": "Abdoh asks", "body": text, "tag": "answer", "open": "chat"}
+            if self.notify(phone or self._asker, message, "high"):
+                self._questioned = not phone
+        elif kind == "phone_call":  # {"id", "for", "text", "seconds"}: Abdoh calls the phone
+            value = value if isinstance(value, dict) else {}
+            text = str(value.get("text") or "")
+            self._add({"type": "call", "id": int(value.get("id") or 0), "text": text,
+                       "audio": self._render(text, always=True), "for": str(value.get("for") or ""),
+                       "seconds": int(value.get("seconds") or 30)})  # fmt: skip
         elif kind == "phone_done":
             self._add({"type": "done", "for": self._asker})
             with self._cond:
@@ -1040,7 +1048,13 @@ class PhoneHub:
         if kind not in ("mode", "media", "lock"):
             raise PhoneError("That button doesn't do anything.")
         self._speak, self._asker = bool(speak), phone
-        self.bus.request("phone_control", {"kind": kind, "value": value})
+        self.bus.request("phone_control", {"kind": kind, "value": value, "phone": phone})
+
+    def call_answer(self, which: int, outcome: str) -> None:
+        """The phone's answer to Abdoh's call: answered, declined or missed (story 194)."""
+        if outcome not in ("answered", "declined", "missed"):
+            raise PhoneError("That isn't how a call ends.")
+        self.bus.request("phone_call_answer", {"id": which, "outcome": outcome})
 
     # ----- your commands (story 162) -----
 
@@ -1117,8 +1131,8 @@ class PhoneHub:
 
     # ----- the replies' audio -----
 
-    def _render(self, text: str) -> str | None:
-        if not self._speak or self._voice is None:
+    def _render(self, text: str, always: bool = False) -> str | None:
+        if not (self._speak or always) or self._voice is None:
             return None
         try:
             wav = self._voice(text)

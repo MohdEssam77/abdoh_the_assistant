@@ -677,6 +677,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .alarm-card b { font-size: 22px; }
 .alarm-card p { margin: 0 0 10px; color: var(--muted); font-size: 17px; overflow-wrap: anywhere; }
 .alarm-card .sheet-button { width: 100%; margin: 0; }
+.incoming-buttons { display: flex; gap: 10px; width: 100%; }
+.incoming-buttons .sheet-button { flex: 1; }
 .alarm-icon {
   width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
   background: var(--accent-soft); color: var(--accent-text); animation: alarm-ring 1s ease-in-out infinite;

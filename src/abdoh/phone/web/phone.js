@@ -317,6 +317,7 @@ function take(event) {
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
     case "ring": if (event.for === S.me) ringPhone(event); break;
+    case "call": if (event.for === S.me) incomingCall(event); break;
     case "remote": if (event.for === S.me && remote.on) controlOff(false, event.text || ""); break;
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
@@ -553,6 +554,52 @@ function ringPhone(event) {
   };
   again();
   alarm.again = setInterval(again, 8000);
+}
+
+/* Abdoh calls (story 194): a mode's button found apps already open. Answer: a call, and it
+   asks there; Decline, or no answer: it asks in the chat instead. */
+const incoming = { event: null, until: 0 };
+
+function incomingCall(event) {
+  if (call.on || incoming.event) return callAnswer("missed", event); // busy: ask in the chat
+  incoming.event = event;
+  incoming.until = Date.now() + Math.min(Number(event.seconds) || 30, 60) * 1000;
+  $("#incoming-text").textContent = event.text || "Some apps are already open.";
+  $("#incoming").hidden = false;
+  stopAlarmSound();
+  const again = () => {
+    if (!incoming.event) return;
+    if (Date.now() >= incoming.until) return endIncoming("missed");
+    alarmSound();
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([900, 600, 900]);
+  };
+  again();
+  alarm.again = setInterval(again, 8000);
+}
+
+function endIncoming(outcome) {
+  const event = incoming.event;
+  if (!event) return;
+  incoming.event = null;
+  stopAlarmSound();
+  $("#incoming").hidden = true;
+  callAnswer(outcome, event);
+}
+
+function callAnswer(outcome, event) {
+  api("POST", "/api/call", { id: event.id, outcome }).catch(() => {});
+}
+
+async function answerIncoming() {
+  const event = incoming.event;
+  if (!event) return;
+  endIncoming("answered");
+  await startCall();
+  if (!call.on) return;
+  bubble("abdoh", event.text);
+  scrollDown(true);
+  call.state = "speaking"; // its question first, then your turn
+  play({ text: event.text, audio: event.audio, for: S.me });
 }
 
 /* Two rising beeps a second, for eight seconds (or until Stop); `loud`: as loud as it goes. */
@@ -3299,6 +3346,8 @@ function setupControls() {
   $("#clip").addEventListener("click", (e) => { if (e.target.id === "clip") $("#clip").hidden = true; });
   $("#viewer-close").addEventListener("click", closeViewer);
   $("#alarm-stop").addEventListener("click", stopAlarm);
+  $("#incoming-answer").addEventListener("click", answerIncoming);
+  $("#incoming-decline").addEventListener("click", () => endIncoming("declined"));
   $("#viewer").addEventListener("click", (e) => { if (e.target.id === "viewer") closeViewer(); });
   $("#lock").addEventListener("click", async () => {
     if (!confirm("Lock your computer now?")) return;
