@@ -192,3 +192,14 @@ def test_plain_answers():
     assert open_choice("just bring it to the front") == "front"
     assert open_choice("no, it's fine") == "leave"
     assert open_choice("what's the weather") is None
+
+
+def test_a_different_choice_for_each_app(tmp_path):
+    windows = Windows(chrome=[(1, ON_WIDE, "")], notion=[(2, ON_WIDE, "minimized")])
+    brain = FakeBrain(
+        ["ACTION already_open: Chrome | new\n", "ACTION already_open: Notion | maximize\n", "Done."]
+    )
+    r, _, started = router(tmp_path, windows, brain)
+    assert "Chrome (on screen" in r.handle("start work")
+    assert text_of(r.handle("a new Chrome window, and make Notion big")) == "Done."
+    assert started == ["Chrome"] and windows.moved == [(2, "maximized")]
