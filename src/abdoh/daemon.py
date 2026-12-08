@@ -193,6 +193,9 @@ class Daemon:
         self._board_card = 0  # the board card the window last came up for
         self._chat_card = 0  # ... and the chat card (story 188)
         self._mails_shown = 0  # emails shown in the chat (story 189)
+        from abdoh.brief import Brief
+
+        self._brief = Brief(lambda: self.cfg.morning_brief, self.cfg.app_dir)  # story 190
         self._board_text = ""  # and what's on it
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
@@ -1422,6 +1425,8 @@ class Daemon:
         self._request = text
         self._turn_board = {}
         self._last_exchange = time.monotonic()  # you're talking with Abdoh
+        if not phone:
+            self._brief_first()
         you = "You (phone)" if phone else "You"
         log.info("%s: %s", you, text)
         self.bus.emit("history", f"{you}: {text}")
@@ -1596,6 +1601,7 @@ class Daemon:
                 reminders.ring_overdue()  # a timer that slept with the computer
             except Exception:
                 log.exception("Couldn't check the reminders")
+        self._brief_by_itself()
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -1609,6 +1615,36 @@ class Daemon:
                 self._conversations().clean()  # older than a week (conversation_days)
             except OSError:
                 log.warning("Couldn't delete old conversations", exc_info=True)
+
+    def _brief_first(self) -> None:
+        """The first request after the morning brief's time: Claude gives the brief first."""
+        from abdoh.brief import due_today
+
+        now = datetime.now()
+        if not self._brief.due(now):
+            return
+        self._brief.given(now)
+        reminders = getattr(getattr(self.router, "computer", None), "_reminders", None)
+        pending = reminders.pending() if reminders is not None else []
+        try:
+            mail = self.router._gmail() is not None
+            calendar = self.router._calendar() is not None
+        except Exception:  # a broken connection: the brief is the reminders
+            log.warning("Couldn't tell if mail and the calendar are connected", exc_info=True)
+            mail = calendar = False
+        log.info("The morning brief comes with this request")
+        self.router.note_next(self._brief.note(due_today(pending, now), mail, calendar, now.date()))
+
+    def _brief_by_itself(self) -> None:
+        """morning_brief_spoken: at the time, Abdoh speaks up (when it's free)."""
+        from abdoh.brief import ASK
+
+        if not self.cfg.morning_brief_spoken or not self._brief.due(datetime.now()):
+            return
+        if self._handle_lock.locked() or self.router.is_paused():
+            return
+        threading.Thread(target=self.handle_text, args=(ASK,), daemon=True,
+                         name="morning-brief").start()  # fmt: skip
 
     def _done(self, text: str) -> None:
         """Something you asked for was done: it shows in the window, and a short sound says so

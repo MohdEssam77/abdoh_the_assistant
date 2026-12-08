@@ -131,6 +131,8 @@ _PLACES = {
     "use_gpu": ("settings", "Speech recognition"),
     "reminders_to_phone": ("settings", "Phone"),
     "calendar_heads_up_minutes": ("settings", "Email and calendar"),
+    "morning_brief": ("settings", "Email and calendar"),
+    "morning_brief_spoken": ("settings", "Email and calendar"),
 }
 SECTIONS = ("Voice", "Conversation", "Wake word and hotkey", "Memory", "General")
 _ON = {"on", "true", "yes", "1", "enable", "enabled"}

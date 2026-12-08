@@ -162,6 +162,46 @@
       el("div", { class: "btn-row" }, choice, customBox));
   }
 
+  /* "Brief of the day" (story 190): the first time you talk to Abdoh after this time, it
+     first tells you about today's events, reminders and new mail; or it speaks up at the time. */
+  const BRIEF_TIMES = ["", "07:00", "08:00", "09:00"];
+
+  function briefRows() {
+    const settings = App.settings || {};
+    const current = settings.morning_brief || "";
+    const usual = BRIEF_TIMES.includes(current);
+    const at = el("input", { class: "input compact", type: "time", value: current || "08:00", "aria-label": "Time of the brief", style: "width:110px" });
+    const choice = el("select", { class: "input compact", "aria-label": "Brief of the day" },
+      BRIEF_TIMES.map((t) => el("option", { value: t, selected: usual && t === current }, t ? `From ${t}` : "Off")),
+      el("option", { value: "custom", selected: !usual }, "Another time…"));
+    const customBox = el("span", { class: "heads-up-custom", hidden: usual }, at);
+    const spoken = toggle(!!settings.morning_brief_spoken, async (on, input) => {
+      input.disabled = true;
+      const saved = await saveSettings({ morning_brief_spoken: on }, true);
+      input.disabled = false;
+      if (!saved) { input.checked = !on; return; }
+      toast(on ? "Abdoh speaks up with the brief at that time." : "Abdoh gives the brief the first time you talk to it.");
+    }, "Brief me at that time");
+    spoken.disabled = !current;
+    async function save(value) {
+      const saved = await saveSettings({ morning_brief: value }, true);
+      if (!saved) return;
+      spoken.disabled = !value;
+      toast(value ? `The first time you talk to Abdoh after ${value}, it briefs you on your day.` : "No brief of the day.");
+    }
+    choice.addEventListener("change", () => {
+      customBox.hidden = choice.value !== "custom";
+      if (choice.value === "custom") { at.focus(); return; }
+      save(choice.value);
+    });
+    at.addEventListener("change", () => { if (at.value) save(at.value); });
+    return [
+      row("Brief of the day", "The first time you talk to Abdoh after this time each day, it first tells you about today's events, reminders and new mail.",
+        el("div", { class: "btn-row" }, choice, customBox)),
+      row("Brief me at that time", "Abdoh speaks up by itself at that time, instead of waiting until you talk to it.", spoken),
+    ];
+  }
+
   function heading(text) {
     return el("h3", { class: "mail-head" }, text);
   }
@@ -224,6 +264,7 @@
           : "Not set up yet in this copy of Abdoh: its Google sign-in needs a one-time setup (GUIDE.md, Email and calendar).",
         el("button", { class: "btn small primary", disabled: !state.set_up, onclick: (e) => connectCalendar(e.currentTarget, redraw) }, "Connect with Google")));
     }
+    parts.push(...briefRows());
     parts.push(el("p", { class: "muted small" }, "What Abdoh reads in your mail and calendar goes to the AI that answers you. Nothing of it is kept on this computer: Abdoh asks each time."));
     body.replaceChildren(...parts);
   }

@@ -91,6 +91,8 @@ LABELS = {
     "claude.background_minutes": "Longest background work",
     "reminders_to_phone": "Reminders on my phone too",
     "calendar_heads_up_minutes": "Tell me before events",
+    "morning_brief": "Brief of the day",
+    "morning_brief_spoken": "Brief me at that time",
     "wake_words": "Wake words",
     "wake_word_threshold": "Wake word sensitivity",
     "wake_word_voice_threshold": "How sure it must be that it's you",
@@ -223,6 +225,13 @@ def _checked(key: str, value, default):
         if not isinstance(value, str):
             raise SettingsError(f"{label} must be text.")
         value = value.strip()
+        if key == "morning_brief" and value:
+            from abdoh.brief import parse_time
+
+            at = parse_time(value)
+            if at is None:
+                raise SettingsError(f"{label} must be a time like 08:00, or empty for off.")
+            value = at.strftime("%H:%M")
         choices = _CHOICES.get(key)
         if choices and value not in choices:
             raise SettingsError(f"{label} must be one of: {', '.join(choices)}.")

@@ -169,6 +169,10 @@ class Config:
     reminders_to_phone: bool = True
     # Abdoh speaks up this many minutes before a calendar event (0: never; story 186).
     calendar_heads_up_minutes: int = 10
+    # A brief of the day (story 190): the first time you talk to Abdoh after this time ("08:00";
+    # "": off), it first tells you about today's events, reminders and new mail.
+    morning_brief: str = ""
+    morning_brief_spoken: bool = False  # ... or it speaks up at the time, without being woken
     # In a lesson (a role explaining on the board, the window open), listen without the wake word
     # until this long passes with no word from either side (0 = off: always the wake word).
     lesson_listen_seconds: float = 120.0

@@ -1333,6 +1333,10 @@ class Router:
         self._background_notes.append(text)
         del self._background_notes[:-3]
 
+    def note_next(self, text: str) -> None:
+        """Something the next question's prompt starts with (the morning brief, story 190)."""
+        self._background_notes.append(text)
+
     def _background_note(self) -> str:
         notes, self._background_notes = self._background_notes, []
         if not notes:
