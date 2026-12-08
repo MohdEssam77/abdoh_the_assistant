@@ -23,7 +23,7 @@ from abdoh.events import Bus
 from abdoh.router import OVER_REPLY, Router
 from abdoh.speech.earcons import Earcons
 from abdoh.speech.tts import Speaker
-from abdoh.system_skills import Done, Question
+from abdoh.system_skills import Done, Failed, Question
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +113,7 @@ LATER_SECONDS = 600.0
 STREAM_POLL_SECONDS = 0.2  # how often a reply's speaking looks whether it should go on alone
 CLOSE_WAIT_SECONDS = 1.5  # waiting for a stopped reply's AI to let go (it goes on alone then)
 GOES_ON = "This takes a while, so I'll keep working on it and tell you when it's done."
+NO_ANSWER = "the AI gave no answer. Try again, or pick another model in Settings, AI."
 LATER_POLL_SECONDS = 0.2
 LATER_GAP_SECONDS = 1.0  # ... and not straight after Abdoh's last words
 
@@ -1149,7 +1150,7 @@ class Daemon:
         pump.job = job
         threading.Thread(target=self._finish_in_background, args=(job, pump),
                          name="abdoh-job", daemon=True).start()  # fmt: skip
-        if not asked or not spoken:
+        if (not asked or not spoken) and job.status == "running":  # not when it's done already
             self._speak(GOES_ON)
             spoken.append(GOES_ON)
         return True
@@ -1169,6 +1170,8 @@ class Daemon:
                     log.error("Background work failed: %s", item)
                     failed = True
                     break
+                if isinstance(item, Failed):  # the AI couldn't answer: why
+                    failed = True
                 said.append(str(item))
         finally:
             pump.close()
@@ -1181,11 +1184,11 @@ class Daemon:
     def _job_done(self, job, answer: str, failed: bool) -> None:
         name = job.title if getattr(job, "named", False) else f"what you asked: {job.title}"
         if failed:
-            text = f"I couldn't finish {name}."
+            text = f"I couldn't finish {name}. {answer}".strip()
         elif answer:
             text = f"Done with {name}. {answer}"
         else:
-            text = f"Done with {name}."
+            text = f"I couldn't finish {name}: {NO_ANSWER}"
         board = "\n\n".join(job.board.values())
         done = getattr(self.router, "background_done", None)
         if done is not None:
@@ -1982,6 +1985,8 @@ class Daemon:
             self._stopped_by_you()
         elif kind == "stop_job":  # the window's Stop on background work: its id
             self.stop_jobs(str(value or ""))
+        elif kind == "dismiss_job":  # the window's × on work that ended: its id
+            self.jobs.remove(str(value or ""))
         elif kind == "stop_watch_for":  # the window's Stop on something watched: its id
             self.watching.remove(str(value or ""))
         elif kind == "listen":

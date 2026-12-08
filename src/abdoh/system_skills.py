@@ -134,6 +134,11 @@ class Done(str):
     confirm_actions is "words"), and doesn't listen for more afterwards."""
 
 
+class Failed(str):
+    """What went wrong, said instead of an answer (the AI couldn't be reached, its account has
+    no credit, ...): background work that ends with it says it couldn't finish."""
+
+
 class SystemSkills:
     def __init__(self, computer, allow_power=lambda: True, last_reply=lambda: "", clock=None):
         self.computer = computer
