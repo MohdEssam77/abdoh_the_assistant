@@ -873,9 +873,88 @@ function addChatCard(card) {
   scrollChat();
 }
 
+/* An email as it looks (story 189): its header, its HTML in a sandboxed frame (no scripts;
+   the page's own policy blocks pictures from the web until "Show pictures"), or its text, and
+   its attachments with Open and Save (to Downloads). The HTML is asked for when it's drawn
+   (api.mail_page); the history has the card as NUL "mail <key>" NUL <json>. */
+const MAIL_LINE = /^\u0000mail ([^\u0000]+)\u0000([\s\S]*)$/;
+const MAIL_FRAME_MAX = 1400;  // px; a longer email scrolls inside its frame
+function fileSize(bytes) {
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+function mailFrame(card) {
+  const frame = el("iframe", { class: "mail-frame", title: card.subject || "Email", referrerpolicy: "no-referrer",
+    sandbox: "allow-same-origin allow-popups allow-popups-to-escape-sandbox" });
+  const fit = () => {
+    const doc = frame.contentDocument;
+    if (!doc || !doc.documentElement) return;
+    frame.style.height = `${Math.min(MAIL_FRAME_MAX, doc.documentElement.scrollHeight + 2)}px`;
+  };
+  frame.addEventListener("load", () => {
+    const doc = frame.contentDocument;
+    if (!doc) return;
+    fit();
+    doc.querySelectorAll("img").forEach((img) => img.addEventListener("load", fit));
+    doc.addEventListener("click", (event) => {  // links open in the browser, never in the frame
+      const link = event.target.closest && event.target.closest("a[href]");
+      if (!link) return;
+      event.preventDefault();
+      call("open_link", link.getAttribute("href"));
+    });
+  });
+  const load = async (pictures) => {
+    const page = await call("mail_page", card.key, pictures);
+    if (page) frame.srcdoc = page;
+    else frame.replaceWith(el("p", { class: "mail-gone" }, "This email isn't kept any more: ask Abdoh to show it again."));
+  };
+  load(false);
+  return { frame, load };
+}
+function addMailCard(card) {
+  if (!card || !card.key) return;
+  $("#chat-empty").hidden = true;
+  const id = `mail-card-${card.key}`;
+  if (document.getElementById(id)) return;
+  const head = el("div", { class: "mail-top" },
+    el("div", { class: "mail-subject" }, card.subject || "(no subject)"),
+    el("div", { class: "mail-meta" }, el("b", {}, card.from || ""), card.date ? ` · ${card.date}` : ""),
+    card.to ? el("div", { class: "mail-meta" }, `To: ${card.to}`, card.cc ? ` · Cc: ${card.cc}` : "") : null);
+  const parts = [head];
+  if (card.html) {
+    const { frame, load } = mailFrame(card);
+    if (card.remote) {
+      const bar = el("div", { class: "mail-pictures" }, "Pictures from the web are off, so the sender can't see that you opened it.",
+        el("button", { class: "btn small", type: "button", onclick: () => { bar.remove(); load(true); } }, "Show pictures"));
+      parts.push(bar);
+    }
+    parts.push(frame);
+  } else {
+    parts.push(el("div", { class: "mail-text" }, card.text || ""));
+  }
+  if (card.attachments && card.attachments.length) {
+    parts.push(el("div", { class: "mail-files" }, card.attachments.map((file) => el("div", { class: "mail-file" },
+      el("span", { class: "mail-file-name", title: file.type }, `📎 ${file.name}`),
+      el("span", { class: "mail-file-size" }, fileSize(file.size || 0)),
+      el("button", { class: "btn small", type: "button", onclick: () => mailFile(card.key, file.index, "open") }, "Open"),
+      el("button", { class: "btn small", type: "button", onclick: () => mailFile(card.key, file.index, "save") }, "Save")))));
+  }
+  const message = el("div", { class: "msg abdoh chat-card mail-card", id }, el("span", { class: "avatar-gap", "aria-hidden": "true" }),
+    el("div", { class: "bubble rich" }, el("div", { class: "mail-box" }, parts)));
+  $("#chat-inner").insertBefore(message, $("#typing") || null);
+  scrollChat();
+}
+async function mailFile(key, index, how) {
+  const result = await call("mail_attachment", key, index, how);
+  if (result && !result.ok) toast(result.error, true);
+  else if (result && how === "save") toast(`Saved in Downloads as ${result.name}.`);
+}
+
 function addHistory(line) {
   const card = CARD_LINE.exec(line);
   if (card) { addChatCard({ id: Number(card[1]), text: card[2] }); return; }
+  const mail = MAIL_LINE.exec(line);
+  if (mail) { try { addMailCard(JSON.parse(mail[2])); } catch (_) { /* a broken line: left out */ } return; }
   const match = /^(You|You \(phone\)|Abdoh): ([\s\S]*)$/.exec(line);
   const who = match ? (match[1] === "Abdoh" ? "abdoh" : "you") : "note";
   const phone = !!match && match[1] === "You (phone)";  // asked from your phone (abdoh/phone)
@@ -1067,6 +1146,7 @@ const HANDLERS = {
   history: addHistory,
   jobs: renderJobs,
   chat_card: addChatCard,
+  mail_view: addMailCard,
   clear: clearHistory,
   claude: setClaude,
   wake: setWake,

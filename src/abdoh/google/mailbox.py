@@ -285,6 +285,32 @@ class Mailbox:
 
         return self._run(work)
 
+    def _whole(self, message_id: str):
+        def work(session):
+            uid = session.find(message_id)
+            fetched = session.fetch([uid], whole=True).get(uid)
+            if fetched is None:
+                raise MailError(NOT_FOUND)
+            return fetched
+
+        return self._run(work)
+
+    def view(self, message_id: str) -> dict:
+        """The whole message as the chat shows it (mailview.py), with its `id`."""
+        from abdoh.google.mailview import view
+
+        fetched = self._whole(message_id)
+        return {"id": fetched["id"], **view(fetched["mail"])}
+
+    def attachment(self, message_id: str, index: int) -> tuple[str, bytes]:
+        """(file name, bytes) of one of a message's attachments."""
+        from abdoh.google.mailview import attachment
+
+        try:
+            return attachment(self._whole(message_id)["mail"], int(index))
+        except (IndexError, ValueError):
+            raise MailError("That attachment isn't in the email any more.") from None
+
     # ----- changing -----
 
     def send(self, to: str, subject: str, text: str, cc: str = "", reply_to: dict | None = None,
@@ -443,11 +469,14 @@ class Session:
             uids = sorted(set(uids) | {uid}, key=int)
         return uids[-THREAD_MAX:]
 
-    def fetch(self, uids: list[bytes], headers_only: bool = False) -> dict[bytes, dict]:
-        """UID -> {id, thread, labels, mail (an EmailMessage)}."""
+    def fetch(self, uids: list[bytes], headers_only: bool = False,
+              whole: bool = False) -> dict[bytes, dict]:  # fmt: skip
+        """UID -> {id, thread, labels, mail (an EmailMessage)}; `whole`: with its
+        attachments (to show it, story 189)."""
         if not uids:
             return {}
-        part = "BODY.PEEK[HEADER]" if headers_only else f"BODY.PEEK[]<0.{FETCH_BYTES}>"
+        part = ("BODY.PEEK[HEADER]" if headers_only else "BODY.PEEK[]" if whole
+                else f"BODY.PEEK[]<0.{FETCH_BYTES}>")  # fmt: skip
         extra = " X-GM-MSGID X-GM-THRID X-GM-LABELS" if self.gmail else ""
         data = _ok(self.imap.uid("FETCH", b",".join(uids).decode(), f"(UID FLAGS{extra} {part})"))
         out = {}

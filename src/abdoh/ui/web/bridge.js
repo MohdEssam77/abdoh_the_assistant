@@ -45,6 +45,13 @@ const Bridge = (() => {
         "\n```\n\n| Folder | Size | Safe to clean? |\n|---|---|---|\n| Docker | 91 GB | Old images, yes |\n| Temp | 15 GB | Yes |\n\nFree space after cleaning: $512 - 220 + 106 = 398$ GB",
       "Abdoh: Docker takes the most, 91 GB. Cleaning old images and Temp frees about 106 GB.",
     );
+    if (params.has("mail")) history.push(  // ?mail: an email as it looks (story 189)
+      "You: Show me the email from TAP",
+      "\u0000mail m1\u0000" + JSON.stringify({ key: "m1", id: "1", from: "TAP Air Portugal <booking@flytap.example>", to: "Mo <mo@example.com>", cc: "",
+        date: "Tue, 8 Dec 2026 09:12", subject: "Your booking confirmation: Lisbon, Dec 17", html: true, remote: true, text: "",
+        attachments: [{ index: 0, name: "boarding-pass.pdf", type: "application/pdf", size: 184000 }] }),
+      "Abdoh: It's in the chat: your flight to Lisbon on December 17, with the boarding pass attached.",
+    );
     setTimeout(() => {
       push("claude", params.get("ai") === "chatgpt"  // ?ai=chatgpt: ChatGPT answers
         ? { name: "ChatGPT", label: "ChatGPT", status: "your plan (gpt-5.1)" }
@@ -459,6 +466,15 @@ const Bridge = (() => {
         setTimeout(() => push("status", paused ? "Paused" : "Listening"), 2500);
       },
       stop_speaking: async () => push("status", paused ? "Paused" : "Listening"),
+      // An email in the chat (story 189): the page the app would make (mailview.page)
+      mail_page: async (key, pictures) => key !== "m1" ? "" :
+        `<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:${pictures ? " https: http:" : ""}; style-src 'unsafe-inline'">` +
+        "<style>body{margin:0;padding:16px;font:14px/1.5 'Segoe UI',Arial,sans-serif;color:#202124;background:#fff}</style></head><body>" +
+        "<div style='max-width:560px'><div style='background:#1a73e8;color:#fff;padding:18px 20px;border-radius:10px 10px 0 0;font-size:20px;font-weight:600'>Your trip to Lisbon is booked ✈</div>" +
+        "<div style='border:1px solid #dadce0;border-top:0;padding:16px 20px;border-radius:0 0 10px 10px'><p>Hi Mo,</p><p>Here are the details of your flight. Your boarding pass is attached.</p>" +
+        "<table style='border-collapse:collapse;width:100%'><tr><td style='padding:6px 0;color:#5f6368'>Flight</td><td><b>TP 1351</b></td></tr><tr><td style='padding:6px 0;color:#5f6368'>Leaves</td><td>Thu, Dec 17 · 10:05</td></tr><tr><td style='padding:6px 0;color:#5f6368'>Seat</td><td>14A</td></tr></table>" +
+        "<p><img alt='Our logo' src='https://example.com/logo.png' width='120' height='30'></p><a href='https://example.com/booking' style='display:inline-block;background:#1a73e8;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none'>Manage booking</a></div></div></body></html>",
+      mail_attachment: async (key, index, how) => ({ ok: true, name: "boarding-pass.pdf" }),
       stop_job: async (id) => { demoJobs = demoJobs.map((j) => (j.id === id ? { ...j, status: "stopped" } : j)); push("jobs", demoJobs); },
       stop_phone_remote: async () => push("remote_control", { on: false }),
       set_paused: async (value) => { paused = value; push("status", value ? "Paused" : "Listening"); },

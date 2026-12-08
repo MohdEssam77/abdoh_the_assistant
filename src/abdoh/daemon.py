@@ -192,6 +192,7 @@ class Daemon:
         self.acting = None  # abdoh.roles.acting.Acting (see use_roles)
         self._board_card = 0  # the board card the window last came up for
         self._chat_card = 0  # ... and the chat card (story 188)
+        self._mails_shown = 0  # emails shown in the chat (story 189)
         self._board_text = ""  # and what's on it
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
@@ -285,6 +286,7 @@ class Daemon:
         router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
         router.on_board = self._on_board
+        router.on_mail_view = self._on_mail_view
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
@@ -2213,6 +2215,18 @@ class Daemon:
                 self.bus.emit("page", "home")
         self._turn_board[card] = text
         self._find_pictures(text)
+
+    def _on_mail_view(self, shown: dict) -> bool:
+        """ACTION mail: show: the whole email, as it looks, in the home page's chat (story
+        189). False when asked from the phone: then the router shows its text there."""
+        if self._phone_turn:
+            return False
+        self._mails_shown += 1
+        self.bus.emit("mail_view", {**shown, "key": f"m{self._mails_shown}"})
+        if getattr(self._job_local, "job", None) is None:
+            self.bus.emit("show")
+            self.bus.emit("page", "home")
+        return True
 
     def _pause(self, seconds: float) -> None:
         """Wait a moment in the middle of a reply (ends early if you talk over it)."""
