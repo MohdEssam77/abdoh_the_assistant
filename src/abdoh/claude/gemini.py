@@ -126,6 +126,9 @@ class GeminiKeyBrain(Brain):
                         piece = (choice.get("delta") or {}).get("content")
                         if piece:
                             yield piece
+                        why = choice.get("finish_reason")
+                        if why and why != "stop":  # cut off (length) or blocked: worth knowing
+                            log.warning("Gemini stopped early: %s", why)
         except (httpx.HTTPError, UnicodeEncodeError) as e:
             raise connection_error(e, "Gemini", "generativelanguage.googleapis.com",
                                    self.model) from e  # fmt: skip

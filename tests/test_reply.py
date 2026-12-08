@@ -80,3 +80,16 @@ def test_markdown_and_links_are_cleaned():
 def test_clean_for_speech():
     assert clean_for_speech("1. One\n2. Two") == "One Two"
     assert clean_for_speech("Use ```code``` here") == "Use here"
+
+
+def test_a_broken_or_wrapped_action_line_is_never_read_out():
+    """Gemini's reply once ended at "ACTION mail", and Abdoh said "ACTION mail" (story 203)."""
+    sentences, actions = run(["Let me look.\n", "ACTION mail"])
+    assert sentences == ["Let me look."] and actions == []
+    sentences, actions = run(["`ACTION mail: trash | 1884`\n", "**ACTION timer**: 5 minutes\n",
+                              "- ACTION note: buy milk\n", "Done."],
+                             allowed=[*ACTION_HELP, "mail"])  # fmt: skip
+    assert actions == [("mail", "trash | 1884"), ("timer", "5 minutes"), ("note", "buy milk")]
+    assert sentences == ["Done."]
+    sentences, _ = run(["Action movies are fun.\n"])  # a sentence that only starts like one
+    assert sentences == ["Action movies are fun."]

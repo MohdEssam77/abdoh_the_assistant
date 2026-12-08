@@ -226,6 +226,7 @@ def speakable(
 
 
 def _line(line: str, on_action, allowed: set[str]) -> Iterator[str]:
+    line = _unwrapped(line)
     match = _ACTION.match(line.strip())
     if match:
         kind, arg = match.group(1).lower(), match.group(2).strip()
@@ -235,8 +236,19 @@ def _line(line: str, on_action, allowed: set[str]) -> Iterator[str]:
         else:
             log.warning("Ignoring action Claude isn't allowed to use: %s: %s", kind, arg)
         return
+    if line.strip().startswith("ACTION "):  # cut off or malformed: never read out
+        log.warning("An ACTION line that isn't whole, not said: %s", line.strip()[:120])
+        return
     for sentence in _SENTENCE_END.split(line):
         yield from _speech(sentence)
+
+
+def _unwrapped(line: str) -> str:
+    """An ACTION line some models wrap in markdown (`ACTION …`, **ACTION mail**: …, - ACTION …)."""
+    bare = re.sub(r"^\s*(?:[-*•>]\s+)?[`*]*", "", line)
+    if not bare.startswith("ACTION "):
+        return line
+    return re.sub(r"[`*]+(\s*:)", r"\1", bare).rstrip("`* ")
 
 
 def _speech(text: str) -> Iterator[str]:
