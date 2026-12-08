@@ -382,8 +382,12 @@ HOME = "Their home folder is {home}{folders}."
 ONLY = "Only work with files in these folders, never anywhere else: {folders}."
 WEB_LINE = "You can search the web when you need current information.\n"
 # The user hears nothing while a tool runs, so Claude says what it's doing first.
-TOOLS_LINE = """Before you use a tool (a web search, anything with files), first say one very \
-short sentence about what you're about to do, like "Let me look that up." Then use the tool.
+TOOLS_LINE = """Before you use a tool to find something out (a web search, anything with \
+files), first say one very short sentence about what you're about to do, like "Let me look that \
+up." Then use the tool. A command that only does what the user asked (pressing keys, changing a \
+setting) is like an action line: run it without a word before it, and when it worked, write no \
+words after it either. When the user or a lesson says to do something silently, never say \
+anything about it unless it failed.
 """
 # The user's services connected at claude.ai (Gmail, Calendar, ...), through Claude Code.
 CONNECTORS = """You can use these services of the user's with your tools: {names}. Reading is \

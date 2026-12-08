@@ -58,6 +58,18 @@ def test_a_tool_is_announced_when_claude_didnt_say_anything_first():
     assert events(bus, "activity") == ["Searching the web"]
 
 
+def test_a_command_is_shown_never_said():
+    daemon, bus = make_daemon("")
+    daemon._activity("Running a command")  # "skip 10 seconds": done quietly (story 195)
+    assert daemon.speaker.said == []
+    assert events(bus, "activity") == ["Running a command"]
+
+
+def test_claude_is_told_to_run_commands_quietly():
+    text = system_prompt(Config(), web=True)
+    assert "run it without a word before it" in text and "silently" in text
+
+
 def test_a_tool_is_only_shown_when_claude_already_spoke():
     daemon, bus = make_daemon("")
     daemon._speak("Let me look that up.")

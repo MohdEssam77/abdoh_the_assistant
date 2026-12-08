@@ -447,6 +447,10 @@ class Daemon:
             self.jobs.step(job, text)
             return
         self.bus.emit("activity", text)
+        from abdoh.claude.code import QUIET_ACTIVITY
+
+        if text in QUIET_ACTIVITY:
+            return  # shown only: a command does what you asked, quietly
         if not self._spoke and not self._phone_turn:  # the phone shows it as its status
             self._say_aside(f"{text}.")
 
