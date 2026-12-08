@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from abdoh.commands.actions import ActionError
 from abdoh.commands.matcher import normalize
 from abdoh.computer import _NUMBERS, parse_duration
-from abdoh.desk import calculate, clock_text, parse_clock
+from abdoh.desk import calculate, clock_text, find_day, parse_clock, time_on
 from abdoh.system_skills import Done
 
 log = logging.getLogger(__name__)
@@ -59,7 +59,14 @@ _DATE = re.compile(
 )
 _CANCEL_TIMER = re.compile(r"\b(?:cancel|stop|delete|clear|remove)\b.*\btimers?\b")
 _TIMER = re.compile(r"\btimers?\b")
-_REMIND = re.compile(r"remind me\b(?P<rest>.*)", re.I | re.S)
+# "remind me ..." as a request: at the start, after a few filler or polite words. A question
+# about a reminder ("why will you remind me at 10?") is for the AI, never a new reminder.
+_REMIND = re.compile(
+    r"^\W*(?:(?:uh|um|so|okay|ok|oh|and|hey|hi|yo|well|also|abdoh|please)\b\W*)*"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:also\s+)?)?(?:please\s+)?"
+    r"remind me\b(?P<rest>.*)",
+    re.I | re.S,
+)
 _LIST_REMINDERS = re.compile(
     r"(?:what are|whats|show|list|read)(?: me)? my reminders|do i have (?:any )?reminders"
 )
@@ -351,6 +358,9 @@ def parse_reminder(rest: str, now: datetime | None = None) -> tuple[datetime, st
     now = now or datetime.now()
     rest = " ".join(rest.strip().strip(".!?").split())
     low = rest.lower()
+    on_day = _on_a_day(rest, low, now)
+    if on_day is not None:
+        return on_day
     starts = sorted({m.start() for m in re.finditer(r"\b(?:in|at|tomorrow|tonight)\b", low)})
     ends = sorted({len(low), *(m.start() for m in re.finditer(r",| to | that ", low))})
     for start in [*reversed(starts), *starts]:  # the time is usually at the end, or the start
@@ -378,6 +388,30 @@ def parse_reminder(rest: str, now: datetime | None = None) -> tuple[datetime, st
     return None
 
 
+def _on_a_day(rest: str, low: str, now: datetime) -> tuple[datetime, str, str] | None:
+    """A reminder for a day ("on December 17 at 10 to call my sister", "to pay rent on the
+    first of January", "2026-12-17 10:00, to call"): (when, what, how to say when), or None."""
+    found = find_day(low, now)
+    if found is None:
+        return None
+    day, start, end = found
+    left = f"{low[:start]} {' ' * (end - start)} {low[end:]}"  # same places, the day blanked
+    when, spans = time_on(day, left)
+    keep = [True] * len(left)
+    for a, b in [(start + 1, end + 1), *spans]:  # +1: the space put in front above
+        for i in range(a, b):
+            keep[i] = False
+    original = f"{rest[:start]} {' ' * (end - start)} {rest[end:]}"
+    what = "".join(c if k else " " for c, k in zip(original, keep, strict=True))
+    what = re.sub(r"\b(?:uh|um|erm|er)\b,?", " ", what, flags=re.I)  # speech fillers
+    what = " ".join(what.split()).strip(" ,")
+    what = re.sub(r"^(?:(?:to|that|about|on|at)\s+)+", "", what, flags=re.I)
+    what = re.sub(r"(?:\s+(?:on|at|,))+$", "", what, flags=re.I).strip(" ,")
+    if not what or when <= now:
+        return None
+    return when, what, _at(when, now)
+
+
 def _plural(duration: tuple[float, str]) -> str:
     _, label = duration
     return label if label.startswith("1 ") and "half" not in label else f"{label}s"
@@ -385,7 +419,7 @@ def _plural(duration: tuple[float, str]) -> str:
 
 def _at(when: datetime, now: datetime) -> str:
     text = clock_text(when, now)
-    return text if text.startswith(("tomorrow", when.strftime("%A"))) else f"at {text}"
+    return text if text.startswith(("tomorrow", "on ", when.strftime("%A"))) else f"at {text}"
 
 
 class LocalSkills:

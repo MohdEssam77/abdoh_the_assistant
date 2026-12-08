@@ -33,8 +33,10 @@ ACTION_HELP: dict[str, str] = {
     "app_volume": "ACTION app_volume: <app> | <0 to 100>   (one app's volume in the Windows "
     "volume mixer, e.g. browser | 30 or Spotify | 0; browser means every web browser. Use it "
     "when they want one app quieter or louder rather than everything)",
-    "remind": "ACTION remind: <when> | <what>   (when: 20 minutes, 17:30, or tomorrow at 9; "
-    "what: the reminder in a few words, e.g. call your mother. Abdoh says it aloud then)",
+    "remind": "ACTION remind: <when> | <what>   (when: a length from now (20 minutes, 2 hours) "
+    "or a day and time as YYYY-MM-DD HH:MM in 24 hours, e.g. 2026-12-17 10:00, any day ahead; "
+    "what: the reminder in a few words, e.g. call your mother. Abdoh says it aloud then, and "
+    "the user's phone gets it as a notification too when it's paired)",
     "note": "ACTION note: <text>   (adds a line to the user's notes)",
     "mode": "ACTION mode: <one of the user's modes, or normal>   (switches that mode on; normal "
     "puts back everything a mode changed)",

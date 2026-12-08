@@ -1396,6 +1396,12 @@ class Daemon:
         self._last_tick = wall
         if slept:
             log.info("The computer woke up: warming the speech model")
+        reminders = getattr(getattr(self.router, "computer", None), "_reminders", None)
+        if reminders is not None:
+            try:
+                reminders.ring_overdue()  # a timer that slept with the computer
+            except Exception:
+                log.exception("Couldn't check the reminders")
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()

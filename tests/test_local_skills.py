@@ -413,3 +413,113 @@ def test_what_an_interruption_means():
     for kind, texts in cases.items():
         for text in texts:
             assert interruption_kind(text) == kind, text
+
+
+# ----- reminders on any day (ABDOH_EPIC_14.md, story 184) -----
+
+DEC7 = datetime(2026, 12, 7, 10, 39)  # a Monday morning: when "the 17th" went wrong
+
+
+@pytest.mark.parametrize(
+    "said, when, what, spoken",
+    [
+        (
+            "on the seventeenth of December uh to call my sister and ask her to watch a movie?",
+            datetime(2026, 12, 17, 9, 0),
+            "call my sister and ask her to watch a movie",
+            "on Thursday, December 17 at 9 AM",
+        ),
+        (  # Claude's own words before story 184
+            "at December 17 at 10:00, to call your sister",
+            datetime(2026, 12, 17, 10, 0),
+            "call your sister",
+            "on Thursday, December 17 at 10 AM",
+        ),
+        (  # ... and since: a date and a 24-hour time
+            "at 2026-12-17 10:00, to call your sister",
+            datetime(2026, 12, 17, 10, 0),
+            "call your sister",
+            "on Thursday, December 17 at 10 AM",
+        ),
+        (
+            "to pay rent on the first of January",
+            datetime(2027, 1, 1, 9, 0),
+            "pay rent",
+            "on Friday, January 1, 2027 at 9 AM",
+        ),
+        (
+            "on Friday at 5 to leave early",
+            datetime(2026, 12, 11, 17, 0),
+            "leave early",
+            "Friday at 5 PM",
+        ),  # fmt: skip
+        (
+            "to call Bob on 17/12 at 14:30",
+            datetime(2026, 12, 17, 14, 30),
+            "call Bob",
+            "on Thursday, December 17 at 2:30 PM",
+        ),  # fmt: skip
+        (
+            "in 3 days to water the plants",
+            datetime(2026, 12, 10, 9, 0),
+            "water the plants",
+            "Thursday at 9 AM",
+        ),  # fmt: skip
+        (
+            "to buy milk next Monday in the evening",
+            datetime(2026, 12, 14, 18, 0),
+            "buy milk",
+            "on Monday, December 14 at 6 PM",
+        ),  # fmt: skip
+        (
+            "to call mom on the 20th",
+            datetime(2026, 12, 20, 9, 0),
+            "call mom",
+            "on Sunday, December 20 at 9 AM",
+        ),  # fmt: skip
+        (
+            "Dec 24th, 2027 at 7 pm to open gifts",
+            datetime(2027, 12, 24, 19, 0),
+            "open gifts",
+            "on Friday, December 24, 2027 at 7 PM",
+        ),  # fmt: skip
+        (
+            "on December twenty-first at 8:15 am to book the train",
+            datetime(2026, 12, 21, 8, 15),
+            "book the train",
+            "on Monday, December 21 at 8:15 AM",
+        ),  # fmt: skip
+    ],
+)
+def test_reminders_on_any_day(said, when, what, spoken):
+    assert parse_reminder(said, DEC7) == (when, what, spoken)
+
+
+def test_a_day_that_passed_this_year_is_next_years():
+    when, _, _ = parse_reminder("on March 3 to renew the passport", DEC7)
+    assert when == datetime(2027, 3, 3, 9, 0)
+
+
+def test_the_times_that_worked_before_still_do():
+    assert parse_reminder("to take out the bins tomorrow at 8", DEC7)[0] == datetime(2026, 12, 8, 8)
+    assert parse_reminder("to call mom in 20 minutes", DEC7)[0] == datetime(2026, 12, 7, 10, 59)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "today i asked you to remind me on 17 December to call my sister. why in my phone the "
+        "timer shows that you will remind me today at 22:00?",
+        "will you remind me here or on the phone?",
+        "did you remind me about the dentist",
+    ],
+)
+def test_a_question_about_a_reminder_is_not_a_new_one(skills, said):
+    assert skills.handle(said.lower(), said) is None
+    assert skills.computer.reminders.items == []
+
+
+def test_a_reminder_asked_for_politely_is_set(skills):
+    said = "Uh can you remind me on the seventeenth of December to call my sister?"
+    reply = skills.handle(said.lower(), said)
+    assert reply == "Okay, I'll remind you to call your sister on Thursday, December 17 at 9 AM."
