@@ -362,6 +362,7 @@ class Router:
         self.on_stop_jobs: Callable[[str], str] | None = None
         self.on_watch_for: Callable[[str], str] | None = None  # story 191
         self._turn_now: ClaudeTurn | None = None
+        self._requests = 0  # counts requests: a reply cut off by a newer one acts no more
         self._background_notes: list[str] = []
         self._open_asked: tuple[float, list[dict], int] | None = None  # until, apps, which
         self._open_asks = 0
@@ -458,6 +459,7 @@ class Router:
         request = strip_wake_words(text, self.wake_words)
         if not request:
             return prefix
+        self._requests += 1
         if self.watching:
             from abdoh.local_skills import stop_watching
 
@@ -953,8 +955,14 @@ class Router:
         works: list[str] = []  # ... or has its account's agent do a task
         lookups: list[tuple[str, str]] = []  # ... or looks in the user's mail
         mail_read = [False]  # mail was read in this request: sending always asks first
+        mine = self._requests
 
         def act(kind: str, arg: str) -> None:
+            if self._requests != mine and not turn.background:
+                # You spoke over this reply: its AI may still be writing, but what it asks for
+                # isn't done (it once sent a second email, story 205).
+                log.info("A reply that was cut off asked for %s: not done", kind)
+                return
             if kind == LOOK:
                 looks.append(arg)
                 return
