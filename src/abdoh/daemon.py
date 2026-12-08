@@ -1046,6 +1046,20 @@ class Daemon:
             self._unduck_unless_listening()
             self._status_idle()
 
+    def remind(self, text: str, phone: str = "") -> None:
+        """A reminder is due. Set from a phone, it rings there (announce). Set here, it's said
+        here, and with `reminders_to_phone` also comes to every paired phone (story 185)."""
+        if not phone:
+            self.to_phones(text, "Reminder")
+        self.announce(text, phone)
+
+    def to_phones(self, text: str, title: str, tag: str = "alarm") -> None:
+        """Something Abdoh says by itself (a reminder, an event soon) also rings on the
+        owner's phones: a notification, or the open app rings. Never for a phone request."""
+        if not self.cfg.reminders_to_phone or self.phone is None:
+            return
+        self.bus.emit("phone_reminder", {"text": text, "title": title, "tag": tag})
+
     def _ring_on_phone(self, text: str, phone: str) -> bool:
         service = self.phone
         if service is None:
@@ -2711,7 +2725,7 @@ class Daemon:
             apps=AppIndex(),
             notes=Notes(cfg.app_dir / "notes.txt"),
             reminders=Reminders(
-                cfg.app_dir / "reminders.json", announce=daemon.announce, phone_now=daemon.phone_now
+                cfg.app_dir / "reminders.json", announce=daemon.remind, phone_now=daemon.phone_now
             ),
             pictures=user_folders()["Pictures"] / "Screenshots",
             displays=Displays(cfg.app_dir / "displays.json"),

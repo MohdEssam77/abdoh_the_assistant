@@ -150,6 +150,14 @@
     if (state.error) parts.push(el("div", { class: "banner", "data-kind": "error" }, el("div", { class: "text" }, state.error)));
     if (state.on) {
       parts.push(steps(state, redraw), pairPart(state, redraw), phonesPart(state, redraw),
+        row("Reminders on my phone too", "A reminder set on this computer, and the heads-up before an event, also come to your phone as a notification.",
+          toggle((App.settings || {}).reminders_to_phone !== false, async (on, input) => {
+            input.disabled = true;
+            const saved = await saveSettings({ reminders_to_phone: on }, true);
+            input.disabled = false;
+            if (!saved) { input.checked = !on; return; }
+            toast(on ? "Reminders come to your phone too." : "Reminders stay on this computer.");
+          }, "Reminders on my phone too")),
         row("Keep this computer awake", "Your phone reaches Abdoh only while this computer is on and awake. When it's plugged in, let it never sleep.",
           el("button", { class: "btn small", onclick: () => call("open_power_settings") }, "Power settings")));
     } else parts.push(phonesPart(state, redraw));

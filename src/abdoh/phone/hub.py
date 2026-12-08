@@ -79,7 +79,7 @@ KINDS = frozenset(
     {"history", "status", "activity", "claude", "mode", "phone_say", "phone_aside",
      "phone_question", "phone_done", "phone_step", "phone_image", "phone_note", "phone_file",
      "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm",
-     "phone_remote"}
+     "phone_remote", "phone_reminder"}
 )  # fmt: skip
 
 
@@ -374,6 +374,16 @@ class PhoneHub:
             # "notified": it rang as a notification, so a page that comes back later doesn't
             # ring again
             self._add({"type": "alarm", "text": text, "for": phone, "notified": sent})
+        elif kind == "phone_reminder":  # {"text", "title", "tag"}: said on the computer by
+            # itself (a reminder, an event soon): it rings on every phone too (story 185)
+            value = value if isinstance(value, dict) else {}
+            text = str(value.get("text") or "")
+            title = str(value.get("title") or "Reminder")
+            tag = str(value.get("tag") or "alarm")
+            for phone in self._own_phones():
+                sent = self.notify(phone, {"title": title, "body": text, "tag": tag,
+                                           "open": "alarm"}, "high")  # fmt: skip
+                self._add({"type": "alarm", "text": text, "for": phone, "notified": sent})
         elif kind == "phone_remote":  # {"on", "for", "text"}: Stop at the computer
             value = value if isinstance(value, dict) else {}
             self._add(
