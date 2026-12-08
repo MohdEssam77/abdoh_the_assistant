@@ -365,6 +365,20 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
 .msg.chat-card .bubble.rich { max-width: calc(100% - 38px); width: 100%; padding: 0; background: none; border: 0; white-space: normal; }
 .msg.chat-card .board-item { background: var(--panel); }
 .msg.chat-card .board-drawing .board-paper svg { max-height: 460px; }
+/* An email as it looks (story 189): its own white paper, like in Gmail, in both themes. */
+.mail-box { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.mail-top { padding: 12px 16px 10px; border-bottom: 1px solid var(--border); }
+.mail-subject { font-size: 16px; font-weight: 650; margin-bottom: 3px; }
+.mail-meta { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.mail-meta b { color: var(--text); font-weight: 600; }
+.mail-pictures { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 8px 16px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.mail-frame { display: block; width: 100%; height: 240px; border: 0; background: #fff; }
+.mail-text { padding: 14px 16px; white-space: pre-wrap; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; max-height: 900px; overflow: auto; }
+.mail-gone { padding: 14px 16px; color: var(--muted); }
+.mail-files { display: grid; gap: 6px; padding: 10px 16px 12px; border-top: 1px solid var(--border); }
+.mail-file { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.mail-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-file-size { color: var(--faint); font-size: 12px; }
 .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); animation: blink 1.2s infinite; }
 .typing i:nth-child(2) { animation-delay: 0.2s; }
 .typing i:nth-child(3) { animation-delay: 0.4s; }

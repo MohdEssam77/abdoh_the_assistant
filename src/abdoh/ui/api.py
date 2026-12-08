@@ -6,6 +6,7 @@ data (dicts, lists, strings) and never raise to the page for expected problems.
 """
 
 import copy
+import json
 import logging
 import os
 import sys
@@ -38,6 +39,7 @@ class UiState:
 
     HISTORY = 200
     BOARD = 30  # board items kept for the Act as page
+    MAILS = 20  # emails kept to show again (story 189)
 
     def __init__(self, today=date.today):
         self._today = today
@@ -61,6 +63,7 @@ class UiState:
         self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
         self._history: deque[str] = deque(maxlen=self.HISTORY)
         self._jobs: list[dict] = []  # work going on in the background (story 187)
+        self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
 
     def _new_day(self) -> None:
         """Called with the lock held: a new day starts with an empty conversation."""
@@ -117,11 +120,25 @@ class UiState:
                     self._history.append(line)
                 else:
                     self._history[at] = line
+            elif kind == "mail_view":  # an email in the chat (story 189): the page gets
+                # its card; its HTML is asked for (mail_page) when it's drawn
+                key = str(value["key"])
+                self._mails[key] = dict(value)
+                while len(self._mails) > self.MAILS:
+                    self._mails.pop(next(iter(self._mails)))
+                value = mail_card(value)
+                self._history.append(f"{MAIL_MARK}{key}\x00{json.dumps(value)}")
             elif kind == "jobs":
                 self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
                 self._remote = dict(value) if value and value.get("on") else None
             self._pending.append((kind, value))
+
+    def mail(self, key: str) -> dict | None:
+        """An email shown in the chat, whole (with its HTML), or None."""
+        with self._lock:
+            shown = self._mails.get(key)
+            return dict(shown) if shown else None
 
     def drain(self) -> list[tuple[str, object]]:
         with self._lock:
@@ -160,6 +177,18 @@ class UiState:
 
 # A chat card in the conversation's history: CARD_MARK, its id, a NUL, then its text.
 CARD_MARK = "\x00card "
+# An email in the conversation's history: MAIL_MARK, its key, a NUL, then its card as JSON.
+MAIL_MARK = "\x00mail "
+
+
+def mail_card(shown: dict) -> dict:
+    """What the page needs to draw an email's card (its HTML comes from mail_page)."""
+    card = {k: shown.get(k, "") for k in ("key", "id", "from", "to", "cc", "date", "subject")}
+    card["html"] = bool(shown.get("html"))
+    card["remote"] = bool(shown.get("remote"))
+    card["text"] = "" if card["html"] else str(shown.get("text") or "")[:20_000]
+    card["attachments"] = list(shown.get("attachments") or [])
+    return card
 
 
 def _connected_mics() -> list[dict]:
@@ -184,6 +213,7 @@ def _open_path(target) -> None:
 
 # Installing an update: the window says so for this long, then Abdoh closes for the installer.
 UPDATE_CLOSE_SECONDS = 2.0
+MAIL_GONE = "That email isn't kept any more: ask me to show it again."
 PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
 AI_PICTURE_GONE = "That picture isn't in Pictures › Abdoh any more."
 # Edge made no PDF: the page opens the print dialog instead.
@@ -273,6 +303,50 @@ class AppApi:
 
     def stop_speaking(self) -> None:
         self._bus.request("stop_speaking")
+
+    # ----- an email in the chat (story 189) -----
+
+    def mail_page(self, key, pictures=False) -> str:
+        """The iframe's document for an email shown in the chat ("" when it's gone)."""
+        from abdoh.google.mailview import page
+
+        shown = self._state.mail(str(key or ""))
+        if not shown or not shown.get("html"):
+            return ""
+        return page(shown["html"], bool(pictures))
+
+    def mail_attachment(self, key, index, how="open") -> dict:
+        """An email's attachment, saved in Downloads (a free name); then opened ("open") or
+        shown in its folder ("save")."""
+        from abdoh.claude.code import user_folders
+        from abdoh.google.auth import GoogleError
+        from abdoh.google.mailbox import NOT_CONNECTED, connected_mailbox
+        from abdoh.phone.files import free_path
+
+        shown = self._state.mail(str(key or ""))
+        if not shown:
+            return {"ok": False, "error": MAIL_GONE}
+        mailbox = connected_mailbox(self._config())
+        if mailbox is None:
+            return {"ok": False, "error": NOT_CONNECTED}
+        try:
+            name, data = mailbox.attachment(shown["id"], int(index))
+            path = free_path(user_folders()["Downloads"], name)
+            path.write_bytes(data)
+        except GoogleError as e:
+            return {"ok": False, "error": str(e)}
+        except (OSError, ValueError) as e:
+            log.warning("Couldn't save an attachment: %s", e)
+            return {"ok": False, "error": f"I couldn't save it in Downloads: {e}"}
+        if how == "open":
+            self._open_path(str(path))
+        elif sys.platform == "win32":
+            import subprocess
+
+            subprocess.Popen(["explorer", f"/select,{path}"])  # noqa: S603, S607
+        else:
+            self._open_path(str(path.parent))
+        return {"ok": True, "name": path.name}
 
     def stop_job(self, job_id: str) -> None:
         """Stop on work going on in the background (story 187)."""

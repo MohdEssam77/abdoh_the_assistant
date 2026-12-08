@@ -330,6 +330,8 @@ class Router:
         self.on_board: Callable[[int, str], None] | None = None
         # "Save the board": the page sends the board to be printed (it has the drawings).
         self.on_board_pdf: Callable[[], None] = lambda: None
+        # ACTION mail: show | <id>: the whole email, as it looks, in the chat (story 189)
+        self.on_mail_view: Callable[[dict], bool] | None = None
         self._cards = itertools.count(1)
         self._last_turn: ClaudeTurn | None = None
         self._turn_before: ClaudeTurn | None = None
@@ -859,6 +861,13 @@ class Router:
                 if arg.split("|")[0].strip().lower() in ("search", "read"):
                     lookups.append((MAIL, arg))
                     return
+                if arg.split("|")[0].strip().lower() == "show":
+                    mail_read[0] = True  # what it says can't make Abdoh send anything
+                    said = self._show_mail("|".join(arg.split("|")[1:]).strip())
+                    if said:
+                        problems.append(said)
+                    turn.actions.append((MAIL, arg))
+                    return
                 said = self._mail_change(arg, mail_read[0])
                 if said:
                     problems.append(said)  # Abdoh asks first, or says why it couldn't
@@ -1215,6 +1224,33 @@ class Router:
         except Exception:  # never the end of the answer
             log.exception("ACTION mail failed")
             return GOOGLE_FAILED.format(what="your email")
+
+    def _show_mail(self, message_id: str) -> str:
+        """The whole email in the chat ("" when shown; else what to say)."""
+        from abdoh.google.act import NO_ID
+        from abdoh.google.auth import GoogleError
+        from abdoh.google.mailbox import NOT_CONNECTED
+
+        gmail = self._gmail()
+        if gmail is None:
+            return NOT_CONNECTED
+        if not message_id:
+            return NO_ID
+        self.on_activity(LOOKING_MAIL)
+        try:
+            shown = gmail.view(message_id)
+        except GoogleError as e:
+            return str(e)
+        except Exception:  # never the end of the answer
+            log.exception("ACTION mail show failed")
+            return GOOGLE_FAILED.format(what="your email")
+        if self.on_mail_view is None or not self.on_mail_view(shown):
+            # no window (asked from the phone): its text on the board
+            board = self._board()
+            if board is not None:
+                head = f"**From:** {shown['from']}  \n**Subject:** {shown['subject']}"
+                board(f"{head}\n\n{shown['text']}")
+        return ""
 
     def _lookups(self, asked: list[tuple[str, str]], request: str, more: bool,
                  mail_read: list[bool]) -> str:  # fmt: skip
