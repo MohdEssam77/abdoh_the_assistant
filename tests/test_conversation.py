@@ -102,6 +102,26 @@ def test_a_slow_answer_gets_a_one_moment(monkeypatch):
     assert history == ["You: something hard", "Abdoh: Here you go."]  # the aside isn't shown
 
 
+def test_no_filler_when_it_may_not_be_for_abdoh(monkeypatch):
+    """On a phone call the wake word was heard faintly (0.76); the AI decided it wasn't for
+    Abdoh, and "Let me think." came anyway (story 209)."""
+    monkeypatch.setattr("abdoh.daemon.FILLER_SECONDS", 0.02)
+
+    def slow():
+        time.sleep(0.2)
+        yield "Here you go."
+
+    daemon, _ = make_daemon(slow)
+    daemon.handle_text("I think I have to.", voice=True, woken=(0.76, 0.99))
+    daemon.handle_text("and then we", voice=True, aside=True)
+    assert all(s not in FILLERS for s in daemon.speaker.said)
+    daemon.router.ignoring = True  # the AI said it wasn't meant for Abdoh
+    daemon._spoke = False
+    with daemon._handle_lock:
+        daemon._still_working()
+    assert all(s not in FILLERS for s in daemon.speaker.said)
+
+
 def test_a_quick_answer_gets_no_filler(monkeypatch):
     monkeypatch.setattr("abdoh.daemon.FILLER_SECONDS", 0.2)
     daemon, _ = make_daemon(lambda: iter(["Tokyo."]))

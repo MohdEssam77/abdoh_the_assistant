@@ -468,13 +468,26 @@ def test_follow_up_gets_the_previous_exchange(learning):
     assert prompt.endswith("The user now says: and what about tomorrow?")
 
 
-def test_follow_up_context_expires(learning, monkeypatch):
+def test_the_whole_day_is_context_and_a_new_day_starts_afresh(learning):
+    """Ten minutes later, or with another AI, today's conversation is still known (story 209);
+    it used to be only the last exchange of the last minute."""
+    from datetime import datetime, timedelta
+
     router, _, _ = learning
+    now = [datetime(2026, 12, 8, 9, 0)]
+    router.clock = lambda: now[0]
     router.brain = FakeBrain(["It's sunny in Cairo."])
     text_of(router.handle("what's the weather in Cairo?"))
-    router.last_turn.finished_at -= router.cfg.claude.followup_seconds + 1
+    now[0] += timedelta(minutes=30)
     text_of(router.handle("tell me a joke"))
-    assert router.brain.asked[1][0] == "tell me a joke"
+    now[0] += timedelta(hours=3)
+    text_of(router.handle("what did I ask about this morning?"))
+    prompt = router.brain.asked[2][0]
+    assert "[09:00] User: what's the weather in Cairo?" in prompt
+    assert "Abdoh: It's sunny in Cairo." in prompt and "[09:30] User: tell me a joke" in prompt
+    now[0] += timedelta(days=1)
+    text_of(router.handle("tell me about Paris"))
+    assert router.brain.asked[3][0] == "tell me about Paris"  # a new day
 
 
 # ----- Claude asks to look at the screen -----

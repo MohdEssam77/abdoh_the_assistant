@@ -400,6 +400,14 @@ class ClaudeCodeBrain(Brain):
     name = "Claude Code"
     account_id = "code"
     remembers = True
+
+    @property
+    def fresh(self) -> bool:
+        """The next request starts a new conversation (none yet, it went quiet, or it's full):
+        then it's told today's conversation (story 209)."""
+        session = self._session
+        return session is None or session.turns == 0 or session.turns >= self.MAX_TURNS
+
     MAX_TURNS = 40
     IDLE_SECONDS = 600.0
 

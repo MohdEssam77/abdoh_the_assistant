@@ -385,9 +385,12 @@ say to start it, and the command is named by that phrase. It never offers for a 
 commands, or again after you say no. With memory on, the second time can be in a later
 conversation: Abdoh keeps a short list of those requests in `repeats.json` in its data folder.
 
-**Follow-up questions.** Within a minute of an answer you can follow up ("and what about
-tomorrow?"); Abdoh gives Claude the previous question and answer. Change the window with
-`claude.followup_seconds` (0 turns it off).
+**Abdoh remembers the day.** Whichever AI answers, it knows today's conversation: "and what
+about tomorrow?", or ten minutes later "what did the SSD analysis say?". Abdoh gives the AI the
+day's exchanges (the newest that fit), also after a restart when conversations are kept, and a
+new day starts afresh. Claude Code keeps the conversation itself and gets the day when it starts
+a new one. With memory off, only a follow-up within `claude.followup_seconds` of an answer gets
+the previous question and answer.
 
 **When Claude asks you something** ("Which city?"), just answer: after a question Abdoh plays
 the listening chime and listens for about 5 seconds, no wake word needed. If you say nothing, it
@@ -1687,7 +1690,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.actions` | all seventeen | What Claude may do: `open_url`, `open_app`, `play_youtube`, `media`, `timer`, `volume`, `brightness`, `app_volume`, `remind`, `note`, `mode`, `displays`, `audio_output`, `dark_mode`, `lamp`, `window`, `power` (lock the computer or turn the screens off; sleep and shutdown only when you say so to Abdoh, which asks first) |
 | `claude.instructions` | `""` | Your own instructions, sent to Claude with every request |
 | `claude.timeout_seconds` | `120` | Give up on an answer after this long |
-| `claude.followup_seconds` | `60` | API key only: a question this soon after an answer can follow up on it (0 = off). Claude Code remembers the whole conversation by itself |
+| `claude.followup_seconds` | `60` | With memory off: a question this soon after an answer gets the previous one (0 = off). With memory on, every AI gets the day's conversation |
 | `claude.listen_after_question` | `true` | When Claude asks you something, listen for your answer without the wake word |
 | `claude.translate_target` | `English` | Default language for screen translation |
 | `claude.voice_reply_max_sentences` | `4` | Keeps spoken answers short |
