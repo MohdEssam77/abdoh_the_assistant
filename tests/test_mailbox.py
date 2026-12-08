@@ -40,6 +40,7 @@ class FakeImap:
     def __init__(self, gmail=True, password="app-pass", move=True):
         self.gmail = gmail
         self.password = password
+        self.search_finds = None  # (keys) -> whether a search finds the messages
         caps = ["IMAP4REV1", "UIDPLUS"] + (["MOVE"] if move else [])
         caps += ["X-GM-EXT-1"] if gmail else []
         self.capabilities = tuple(caps)
@@ -110,9 +111,24 @@ class FakeImap:
                 found = [u for u, m in here.items() if str(m["thread"]) == keys[1]]
             elif keys[0] == "UID":
                 found = [u for u in here if str(u) == keys[1]]
+            elif self.search_finds is not None and not self.search_finds(keys):
+                found = []
             else:
                 found = list(here)
             return "OK", [" ".join(str(u) for u in found).encode()]
+        if command == "FETCH" and "BODYSTRUCTURE" in args[1]:
+            out = []
+            for uid in [int(u) for u in args[0].split(",")]:
+                if uid not in here:
+                    continue
+                mail = email.message_from_bytes(here[uid]["raw"], policy=policy.default)
+                parts = "".join(
+                    f'("application" "pdf" NIL NIL NIL "BASE64" 10 NIL ("attachment" '
+                    f'("filename" "{p.get_filename()}")) NIL)'
+                    for p in mail.iter_attachments()
+                )  # fmt: skip
+                out.append(f'{len(out) + 1} (UID {uid} BODYSTRUCTURE ({parts} "mixed"))'.encode())
+            return "OK", out
         if command == "FETCH":
             out = []
             for uid in [int(u) for u in args[0].split(",")]:
@@ -200,6 +216,29 @@ def test_a_gmail_search_uses_gmails_words_and_gives_the_first_ones_text():
     assert found[0]["id"] == "1005" and found[0]["from"] == ANNA
     assert found[0]["labels"] == ["INBOX"] and found[4]["labels"] == ["INBOX", "UNREAD"]
     assert found[3]["snippet"] == "Text 1"
+
+
+def test_attachments_are_listed_and_their_text_read():
+    """ "Is there an attachment?" and "what's in the deck?" (story 208)."""
+    from test_files import tiny_pdf
+
+    mb, server, _, _ = box()
+    mail = email.message_from_bytes(raw(subject="Re: Update"), policy=policy.default)
+    mail.add_attachment(tiny_pdf("Ockham Labs deck"), maintype="application", subtype="pdf",
+                        filename="Ockham Deck.pdf")  # fmt: skip
+    mail.add_attachment(b"Name,Price\nPilot,0", maintype="text", subtype="csv",
+                        filename="prices.csv")  # fmt: skip
+    server.add(mail.as_bytes())
+    server.add(raw(subject="No files"))
+    found = mb.search("update")
+    assert found[1]["attachments"] == ["Ockham Deck.pdf", "prices.csv"]
+    assert "attachments" not in found[0]
+    assert mb.attachment_text("1001", "deck") == ("Ockham Deck.pdf", "[page 1]\nOckham Labs deck")
+    assert mb.attachment_text("1001", "2") == ("prices.csv", "Name,Price\nPilot,0")
+    with pytest.raises(GoogleError, match="Which file"):
+        mb.attachment_text("1001", "")
+    with pytest.raises(GoogleError, match="no attachments"):
+        mb.attachment_text("1002", "1")
 
 
 def test_a_search_cant_break_out_of_its_command():
@@ -372,3 +411,17 @@ def test_the_parsed_message_survives_a_cut_off_fetch():
     fetched = {"id": "1", "thread": "1", "labels": [],
                "mail": email.message_from_bytes(data, policy=policy.default)}  # fmt: skip
     assert mailbox.summary(fetched, 100)["subject"] == "Dinner on Friday"
+
+
+def test_a_misheard_name_finds_the_sender_it_sounds_like():
+    """ "Ousmane Khan" found nothing: the email was from Usman Khan (story 208)."""
+    from abdoh.google.act import mail_lookup
+
+    mb, server, _, _ = box()
+    server.add(raw(subject="Re: Update", frm="Usman Khan <usman.khan@example.org>"))
+    server.add(raw(subject="Pension", frm="Commerzbank <info@commerzbank.de>"))
+    server.search_finds = lambda keys: keys[0] != "X-GM-RAW" or "newer_than" in keys[1]
+    what, text = mail_lookup(mb, 'search | from:"Ousmane Khan"')
+    assert "spelt differently" in what and "Usman Khan" in text and "Commerzbank" not in text
+    assert mb.near("from:anna") == []
+    assert mail_lookup(mb, "search | from:anna")[1] == "No emails matched."

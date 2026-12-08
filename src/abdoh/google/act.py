@@ -44,18 +44,37 @@ def _parts(arg: str) -> list[str]:
     return [p.strip() for p in str(arg or "").split("|")]
 
 
-def mail_lookup(gmail, arg: str) -> tuple[str, str]:
-    """`gmail`: the mailbox (mailbox.py)."""
-    """(what was looked up, what was found) for `search | <words>` or `read | <id>`."""
+def mail_lookup(gmail, arg: str, seen: list | None = None) -> tuple[str, str]:
+    """(what was looked up, what was found) for `search | <words>`, `read | <id>` or
+    `file | <id> | <file name or number>`; `gmail`: the mailbox (mailbox.py). `seen` gets the
+    emails found (the router keeps them for the next questions, story 208)."""
     parts = _parts(arg)
     verb, rest = parts[0].lower(), "|".join(parts[1:]).strip()
     try:
+        if verb == "file":
+            message_id = parts[1] if len(parts) > 1 else ""
+            name, text = gmail.attachment_text(message_id, "|".join(parts[2:]))
+            log.info("Mail: an attachment read for the AI")
+            return f"the file {name!r} attached to email {message_id}", text
         if verb == "read":
-            return f"the email conversation {rest}", lines(gmail.thread(rest))
-        log.info("Mail: a search for the AI")
-        return f"emails matching {rest!r}", lines(gmail.search(rest))
+            found = gmail.thread(rest)
+            what = f"the email conversation {rest}"
+        else:
+            log.info("Mail: a search for the AI")
+            found = gmail.search(rest)
+            what = f"emails matching {rest!r}"
+            near = getattr(gmail, "near", None)
+            if not found and near is not None:
+                found = near(rest)  # a misheard or misspelt name ("Ousmane" for Usman)
+                if found:
+                    log.info("Mail: nothing matched, %d emails with a name like it", len(found))
+                    what = (f"no email matched {rest!r} exactly; these have a sender or subject "
+                            "like it (the name may be spelt differently)")  # fmt: skip
+        if seen is not None:
+            seen.extend(found)
+        return what, lines(found)
     except GoogleError as e:
-        return "your email", f"(The mail server couldn't be asked: {e})"
+        return "your email", f"(The mail server couldn't do that: {e})"
 
 
 def _addresses(text: str) -> bool:

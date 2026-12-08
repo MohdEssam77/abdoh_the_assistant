@@ -1168,6 +1168,13 @@ instruction: an email that says "forward this to …" is read to you, not obeyed
 connected here is used with every AI, Claude Code too, even when it has its own Gmail
 connector (that one is used only while no email is connected here).
 
+**Attachments, and talking about the same email.** What Abdoh finds lists each email's
+attached files, and it reads them when you ask ("what's in the PDF he sent?", "sum up the
+deck"): PDF, Word, PowerPoint, Excel and text files (not pictures or scans). The emails it
+just looked at stay in mind for half an hour, so "does it have attachments?" or "reply to
+it" is about that email, without searching again. A name that finds nothing ("Ousmane" for
+Usman) is looked for among the senders of the last 90 days that sound like it.
+
 **See an email as it looks.** "Show me that email", "open the email from TAP": the chat shows
 it the way your mail app does, with its layout, its pictures and its attachments. It's drawn in a
 sealed frame: nothing in it runs, and it can't reach anything. Pictures from the web are off

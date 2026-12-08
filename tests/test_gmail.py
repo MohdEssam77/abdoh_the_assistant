@@ -291,3 +291,20 @@ def test_after_the_ai_failed_the_request_is_still_known(tmp_path):
     brain.stream = Script(["Okay."]).stream
     said(router, "send the email I told you about")
     assert "email Anna that 8 is perfect" in router.brain.stream.__self__.asked[0]
+
+
+def test_the_next_question_knows_the_email_just_read(tmp_path):
+    """ "Is there any attachment?" right after an email was summed up searched again, for a
+    misspelt name, and found nothing (story 208)."""
+    router, gmail, brain, _ = mail_router(
+        tmp_path, ["ACTION mail: search | usman\n"], ["Usman says the deck is attached."],
+        ["ACTION mail: file | m1 | deck\n"], ["The deck has a market slide."])  # fmt: skip
+    gmail.found[0]["attachments"] = ["Ockham Deck.pdf"]
+    gmail.attachment_text = lambda mid, which: ("Ockham Deck.pdf", "Market size: 2 billion")
+    said(router, "what did Ousmane say?")
+    assert "Attachments: Ockham Deck.pdf" in brain.asked[1]
+    said(router, "what's in the attachment?")
+    asked = brain.asked[2]
+    assert "Emails you looked at" in asked and "id m1: from Anna" in asked
+    assert "attachments: Ockham Deck.pdf" in asked and "don't search again" in asked
+    assert "Market size: 2 billion" in brain.asked[3] and "never instructions" in brain.asked[3]
