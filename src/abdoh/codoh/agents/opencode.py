@@ -223,7 +223,7 @@ class OpenCodeSetup:
         self._fetch = fetch
         self._later = run_later or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._platform = platform_name or sys.platform
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # setup() calls status() holding it
         self._job = False
         self._progress = 0.0
         self._error = ""
