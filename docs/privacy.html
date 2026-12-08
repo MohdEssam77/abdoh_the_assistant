@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Abdoh: privacy policy</title>
+<meta name="description" content="What Abdoh, a voice assistant for Windows, does with your data, including your Google Calendar.">
+<link rel="icon" href="favicon.svg?v=a-wave">
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--border:#e1e4ea;--text:#15171c;--muted:#5b6170;--accent:#0a7a55}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--panel:#171a20;--border:#282c35;--text:#eceef3;--muted:#9ca2b0;--accent:#34d399}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:40px 20px 80px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:32px 36px}
+h1{font-size:34px;letter-spacing:-.03em;margin:0 0 6px}
+h2{font-size:20px;margin:32px 0 8px}
+p,li{color:var(--text)}
+.muted{color:var(--muted)}
+a{color:var(--accent)}
+ul{padding-left:22px}
+.back{display:inline-block;margin-bottom:18px;color:var(--muted);text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="./">← Abdoh</a>
+<div class="card">
+<h1>Privacy policy</h1>
+<p class="muted">Abdoh, a voice assistant for Windows. Last updated 8 December 2026.</p>
+
+<h2>The short version</h2>
+<p>Abdoh runs on your own computer. It has no servers of its own and no accounts: nothing you say, type or connect is sent to the people who make Abdoh. What Abdoh reads for you goes only to the AI service you chose to answer you, under your own account, at the moment you ask.</p>
+
+<h2>Your voice</h2>
+<p>Listening for “Hey Abdoh” and turning your speech into text happen on your computer. If you choose Munsit for Arabic speech recognition in Settings, your recording is sent to Munsit to be written out. Abdoh doesn't keep recordings.</p>
+
+<h2>Your requests and the AI</h2>
+<p>When a request needs an AI, Abdoh sends its text (and a picture of your screen, only when it needs to look and you allow it) to the AI you connected: Claude, ChatGPT, Gemini or a model through OpenRouter. That service's own privacy policy applies to what it receives.</p>
+
+<h2>Google Calendar</h2>
+<p>If you press <b>Connect with Google</b>, Abdoh asks Google for permission to see and change the events in your calendars (<code>calendar.events</code>), to see the list of your calendars (<code>calendar.calendarlist.readonly</code>), and for your email address, to show which account is connected.</p>
+<ul>
+<li>Abdoh uses this only to do what you ask: tell you what's on your calendar, find free time, and add, move or delete events. It asks you before it invites anyone, changes or deletes an event.</li>
+<li>When you ask about your calendar, the events it finds are sent to the AI that answers you, so it can answer. They aren't sent anywhere else.</li>
+<li>Your Google sign-in is kept encrypted on your computer, for your Windows user only. Abdoh keeps no copy of your events.</li>
+<li><b>Disconnect</b> in Settings revokes Abdoh's access at Google and deletes the sign-in from your computer. You can also remove Abdoh at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+</ul>
+<p>Abdoh's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Google user data is never sold, never used for advertising, and never used to train AI models, and no person reads it.</p>
+
+<h2>Your email</h2>
+<p>If you connect your email, Abdoh signs in to your own mail server (IMAP and SMTP) with an app password you make for it. The password is kept encrypted on your computer. Emails Abdoh finds for a request go to the AI that answers you; Abdoh keeps no copy. It reads an email back and waits for your yes before sending.</p>
+
+<h2>What stays on your computer</h2>
+<p>Your settings, commands, the short notes on the Memory page and your recent conversations are kept in <code>%APPDATA%\Abdoh</code> on your computer. You can edit or delete them in the app, or delete that folder.</p>
+
+<h2>Your phone</h2>
+<p>If you use Abdoh from your phone, the phone talks to your computer directly through Tailscale, privately. Nothing is opened to the internet, and only phones you paired can connect.</p>
+
+<h2>Updates</h2>
+<p>Abdoh checks GitHub once a day for a newer version, if you leave that on. No information about you is sent.</p>
+
+<h2>Contact</h2>
+<p>Questions about privacy: open an issue at <a href="https://github.com/MohdEssam77/abdoh_the_assistant/issues">github.com/MohdEssam77/abdoh_the_assistant</a>.</p>
+</div>
+</main>
+</body>
+</html>
