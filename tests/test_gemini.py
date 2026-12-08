@@ -72,7 +72,8 @@ def test_the_key_streams_the_answer_with_abdohs_instructions():
         (429, "Resource has been exhausted (e.g. check quota).", brains.LIMIT),
         (503, "The model is overloaded.", brains.BUSY),
         (404, "models/gemini-9 is not found", brains.MODEL),
-        (502, "Bad gateway", ""),
+        (502, "Bad gateway", brains.BUSY),
+        (418, "I'm a teapot", ""),
     ],
 )
 def test_the_keys_problems_have_kinds(status, error, kind):
@@ -82,6 +83,22 @@ def test_the_keys_problems_have_kinds(status, error, kind):
     with pytest.raises(BrainError) as found:
         list(brain.stream("hi"))
     assert found.value.kind == kind and error not in str(found.value)
+
+
+def test_a_busy_gemini_is_asked_once_more():
+    """Google's "high demand" 503 usually passes in a moment (story 207)."""
+    answers = [httpx.Response(503, json=[{"error": {"message": "high demand"}}]),
+               httpx.Response(200, content=sse(delta("Here it is."), "[DONE]"))]  # fmt: skip
+    brain, seen = key_brain(lambda r: answers.pop(0))
+    assert "".join(brain.stream("hi")) == "Here it is." and len(seen) == 2
+    brain, seen = key_brain(lambda r: httpx.Response(503, json={"error": {"message": "busy"}}))
+    with pytest.raises(BrainError, match="busy right now"):
+        list(brain.stream("hi"))
+    assert len(seen) == 2  # once more only
+    brain, seen = key_brain(lambda r: httpx.Response(401, json={"error": {"message": "key"}}))
+    with pytest.raises(BrainError):
+        list(brain.stream("hi"))
+    assert len(seen) == 1  # a rejected key isn't asked again
 
 
 def test_the_keys_models():

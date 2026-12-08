@@ -21,6 +21,7 @@ import queue
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 from abdoh.about import about
 from abdoh.claude import work
@@ -49,6 +50,8 @@ DEFAULT_MODEL = "gemini-flash-latest"
 NOT_GEMINI = ("sk-ant-", "sk-or-", "sk-")
 TIMEOUT_SECONDS = 60.0
 MODELS_CACHE_SECONDS = 3600.0
+BUSY_STATUSES = (500, 502, 503, 504)  # "high demand": asked once more before saying so
+RETRY_SECONDS = 2.0
 
 
 class GeminiKeyBrain(Brain):
@@ -102,12 +105,7 @@ class GeminiKeyBrain(Brain):
         headers = {"Authorization": f"Bearer {self.cfg.gemini_api_key}"}
         body = self.request(prompt, image_png)
         try:
-            with self._http().stream(
-                "POST", f"{API}/chat/completions", json=body, headers=headers
-            ) as r:
-                if r.status_code != 200:
-                    r.read()
-                    raise self._problem(r.status_code, _message(r.text))
+            with self._answer(body, headers) as r:
                 for line in r.iter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -133,6 +131,24 @@ class GeminiKeyBrain(Brain):
             raise connection_error(e, "Gemini", "generativelanguage.googleapis.com",
                                    self.model) from e  # fmt: skip
 
+    @contextmanager
+    def _answer(self, body: dict, headers: dict):
+        """The streamed response, once it says 200. Google's "high demand" (503) usually passes
+        in a moment: asked once more before it's said (nothing was said yet then)."""
+        for attempt in range(2):
+            with self._http().stream(
+                "POST", f"{API}/chat/completions", json=body, headers=headers
+            ) as response:
+                if response.status_code == 200:
+                    yield response
+                    return
+                response.read()
+            if attempt == 0 and response.status_code in BUSY_STATUSES:
+                log.info("Gemini said %s: asking once more", response.status_code)
+                time.sleep(RETRY_SECONDS)
+                continue
+            raise self._problem(response.status_code, _message(response.text))
+
     def _problem(self, status: int, message: str) -> BrainError:
         """What to say when Google says no (its own message goes to the log)."""
         log.error("Gemini's API said %s: %s", status or "error", message)
@@ -146,7 +162,7 @@ class GeminiKeyBrain(Brain):
                 "Studio.",
                 kind=LIMIT,
             )
-        if status in (500, 503):
+        if status in BUSY_STATUSES:
             return BrainError("Gemini is busy right now. Try again in a moment.", kind=BUSY)
         if "image" in lower:
             return BrainError(

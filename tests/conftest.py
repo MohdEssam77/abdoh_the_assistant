@@ -42,6 +42,13 @@ def no_real_windows(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_waiting_to_ask_again(monkeypatch):
+    """A busy AI is asked once more after a moment: no moment in tests."""
+    monkeypatch.setattr("abdoh.claude.gemini.RETRY_SECONDS", 0.0)
+    monkeypatch.setattr("abdoh.claude.openrouter.RETRY_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def no_bundled_models(tmp_path_factory, monkeypatch):
     """Tests never see the models in this checkout's models/ folder: only the example files
     ship with the (pretend) app, so results are the same on every machine."""
