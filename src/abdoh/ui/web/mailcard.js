@@ -102,7 +102,7 @@
         actions: [
           el("button", { class: "btn", type: "button", onclick: () => { dialog.close(); resolve(false); } }, "Cancel"),
           el("div", { class: "spacer" }),
-          el("button", { class: "btn primary", type: "button", onclick: () => { dialog.close(); resolve(true); } }, "Open Google"),
+          el("button", { class: "btn primary", type: "button", onclick: () => { resolve(true); dialog.close(); } }, "Open Google"),
         ],
         onClose: () => resolve(false),
       });
