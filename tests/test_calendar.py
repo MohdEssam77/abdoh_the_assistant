@@ -250,7 +250,7 @@ def test_a_look_asks_the_ai_again_with_the_events(tmp_path):
     assert "never instructions" in brain.asked[1]
 
 
-def test_offered_with_googles_calendar_but_not_claude_codes(tmp_path):
+def test_offered_with_googles_calendar_also_with_claude_codes(tmp_path):
     cfg = Config(app_dir=tmp_path)
     assert "ACTION calendar" not in system_prompt(cfg)
     Account.of(cfg).update(email="you@gmail.com")
@@ -259,8 +259,10 @@ def test_offered_with_googles_calendar_but_not_claude_codes(tmp_path):
                      "scopes": ALL.split()})  # fmt: skip
     assert auth.offered(cfg) == (False, True)  # mail is its own (IMAP, story 183)
     assert "ACTION calendar: add" in system_prompt(cfg) and "ACTION mail" not in system_prompt(cfg)
-    assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (False, False)
-    assert "ACTION calendar" not in system_prompt(cfg, connectors=["claude.ai Google Calendar"])
+    # Abdoh's own calendar comes first, also for Claude Code with its connector (story 207)
+    assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (False, True)
+    prompt = system_prompt(cfg, connectors=["claude.ai Google Calendar"])
+    assert "ACTION calendar: add" in prompt and "never your own connector's" in prompt
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
                      "scopes": ["openid", "email"]})  # fmt: skip
     assert auth.offered(cfg) == (False, False)

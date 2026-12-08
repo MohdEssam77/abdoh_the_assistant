@@ -179,7 +179,7 @@ def test_reply_all_leaves_out_the_users_own_address(tmp_path):
     assert cc == "Bo <bo@example.org>"  # not you@gmail.com, the mailbox's own address
 
 
-def test_not_offered_without_google_or_with_claude_codes_own_gmail(tmp_path):
+def test_offered_once_connected_also_with_claude_codes_own_gmail(tmp_path):
     from abdoh.claude.brain import system_prompt
 
     cfg = Config(app_dir=tmp_path)
@@ -189,8 +189,10 @@ def test_not_offered_without_google_or_with_claude_codes_own_gmail(tmp_path):
     acc.save({"address": "you@gmail.com", "imap_host": "imap.gmail.com"}, "app-pass")
     assert auth.offered(cfg) == (True, False)  # the calendar is Google's own sign-in
     assert "ACTION mail: search" in system_prompt(cfg)
-    assert auth.offered(cfg, ["claude.ai Gmail"]) == (False, False)
-    assert "ACTION mail" not in system_prompt(cfg, connectors=["claude.ai Gmail"])
+    # Abdoh's own email comes first, also for Claude Code with its Gmail connector (story 207)
+    assert auth.offered(cfg, ["claude.ai Gmail"]) == (True, False)
+    prompt = system_prompt(cfg, connectors=["claude.ai Gmail"])
+    assert "ACTION mail: search" in prompt and "For the user's email, use" in prompt
 
 
 def test_no_id_or_a_failing_gmail_doesnt_end_the_answer(tmp_path):

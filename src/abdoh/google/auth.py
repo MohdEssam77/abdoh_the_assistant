@@ -493,12 +493,10 @@ def connected(cfg: Config) -> bool:
 
 
 def offered(cfg: Config, connectors=()) -> tuple[bool, bool]:
-    """(mail, calendar): Abdoh's own mail and Calendar actions for an AI, when the email
-    (mailbox.py) and Google are connected, but not for Claude Code with its own connectors
-    (`connectors`)."""
+    """(mail, calendar): Abdoh's own mail and Calendar actions for an AI, whenever the email
+    (mailbox.py) and Google are connected in Abdoh, also for Claude Code with its own Gmail or
+    Calendar connector (story 207: the connector wasn't ready in a new Claude Code, and may be
+    another account than the one connected here). `connectors` is kept for the callers."""
     from abdoh.google.mailbox import MailAccount
 
-    account = Account.of(cfg)
-    own = " ".join(str(c) for c in connectors).lower()
-    return (MailAccount.of(cfg).connected and "gmail" not in own,
-            account.can(EVENTS_SCOPE) and "calendar" not in own)  # fmt: skip
+    return MailAccount.of(cfg).connected, Account.of(cfg).can(EVENTS_SCOPE)

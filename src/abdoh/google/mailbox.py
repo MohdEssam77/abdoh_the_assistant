@@ -256,8 +256,15 @@ class Mailbox:
         def work(session):
             uids = session.conversation(message_id.strip())
             found = session.fetch(uids)
-            each = max(600, THREAD_CHARS // max(1, len(found)))
-            return [summary(found[u], each, session.gmail) for u in uids if u in found]
+            kept = [u for u in uids if u in found]
+            if not kept:
+                return []
+            # the newest message is the one asked about: half of it all for that one (it was
+            # cut off mid-way with an even share, story 207), the rest shared by the others
+            newest = THREAD_CHARS if len(kept) == 1 else THREAD_CHARS // 2
+            each = max(600, (THREAD_CHARS - newest) // max(1, len(kept) - 1))
+            return [summary(found[u], newest if u == kept[-1] else each, session.gmail)
+                    for u in kept]  # fmt: skip
 
         return self._run(work)
 

@@ -1375,17 +1375,12 @@ class Router:
 
     def _google_offered(self, brain) -> tuple[bool, bool]:
         """(ACTION mail, ACTION calendar) for this AI: the email and Google are connected,
-        and it isn't Claude Code with its own Gmail or Calendar connector (it uses those)."""
+        also for Claude Code with its own connectors (Abdoh's own connection comes first)."""
         from abdoh.google.auth import offered
 
         own = self.cfg.claude.connectors if getattr(brain, "account_id", "") == "code" else []
         mail, calendar = offered(self.cfg, own)
-        names = " ".join(str(c) for c in own).lower()
-        if self.gmail is not None:
-            mail = "gmail" not in names
-        if self.calendar is not None:
-            calendar = "calendar" not in names
-        return mail, calendar
+        return mail or self.gmail is not None, calendar or self.calendar is not None
 
     def _calendar_change(self, arg: str) -> str:
         from abdoh.google.act import CalendarChange
