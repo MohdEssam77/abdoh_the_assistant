@@ -130,6 +130,38 @@
     setTimeout(tick, 2000);
   }
 
+  /* "Tell me before events" (story 186): Abdoh speaks up by itself this many minutes before an
+     event: Off, a few usual choices, or any number of minutes. */
+  const HEADS_UP = [[0, "Off"], [5, "5 minutes before"], [10, "10 minutes before"], [15, "15 minutes before"],
+    [30, "30 minutes before"], [60, "1 hour before"]];
+
+  function headsUpRow() {
+    const current = Number((App.settings || {}).calendar_heads_up_minutes ?? 10);
+    const usual = HEADS_UP.some(([m]) => m === current);
+    const minutes = el("input", { class: "input compact", type: "number", min: "1", max: "1440", step: "1",
+      value: String(current || 10), "aria-label": "Minutes before an event", style: "width:90px" });
+    const choice = el("select", { class: "input compact", "aria-label": "Tell me before events" },
+      HEADS_UP.map(([m, label]) => el("option", { value: String(m), selected: usual && m === current }, label)),
+      el("option", { value: "custom", selected: !usual }, "Custom…"));
+    const customBox = el("span", { class: "heads-up-custom", hidden: usual }, minutes, " minutes");
+    async function save(value) {
+      const saved = await saveSettings({ calendar_heads_up_minutes: value }, true);
+      if (saved) toast(value ? `Abdoh tells you ${value} minute${value === 1 ? "" : "s"} before your events.` : "Abdoh won't tell you before events.");
+    }
+    choice.addEventListener("change", () => {
+      customBox.hidden = choice.value !== "custom";
+      if (choice.value === "custom") { minutes.focus(); return; }
+      save(Number(choice.value));
+    });
+    minutes.addEventListener("change", () => {
+      const value = Math.round(Number(minutes.value));
+      if (!(value >= 1 && value <= 1440)) { toast("Type a number of minutes from 1 to 1440.", true); return; }
+      save(value);
+    });
+    return row("Tell me before events", "Abdoh speaks up by itself before an event in your calendar, and your phone gets it too.",
+      el("div", { class: "btn-row" }, choice, customBox));
+  }
+
   function heading(text) {
     return el("h3", { class: "mail-head" }, text);
   }
@@ -180,6 +212,7 @@
               : "Disconnected here. Google didn't confirm it: you can also remove Abdoh at myaccount.google.com/permissions.");
             redraw();
           } }, "Disconnect"))));
+      parts.push(headsUpRow());
       if (state.missing) parts.push(el("div", { class: "banner", "data-kind": "warn" }, el("div", { class: "text" },
         `Google didn't allow everything, so ${state.missing} won't work. Press Reconnect and tick every box.`)));
     } else if (waiting) {

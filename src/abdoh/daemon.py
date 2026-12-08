@@ -11,6 +11,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import fields
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech_detector
@@ -256,8 +257,8 @@ class Daemon:
         # One voice at a time: a reply's sentences, a filler ("Just a second"), a notice.
         self._voice_lock = threading.RLock()
         self._said: deque[tuple[float, str]] = deque(maxlen=8)  # what Abdoh said lately
-        # Notices said when Abdoh is free (say_later): (text, still true?, when queued).
-        self._later: deque[tuple[str, Callable[[], bool] | None, float]] = deque()
+        # Notices said when Abdoh is free (say_later): (text, still true?, when queued, sound).
+        self._later: deque[tuple[str, Callable[[], bool] | None, float, str]] = deque()
         self._later_event = threading.Event()
         self._later_thread: threading.Thread | None = None
         self._answer_window = False  # listening for an answer or an aside after a reply
@@ -674,7 +675,9 @@ class Daemon:
         if not self._interrupted.is_set():
             self.bus.emit("status", "Thinking...")
 
-    def say_later(self, text: str, still: Callable[[], bool] | None = None) -> None:
+    def say_later(
+        self, text: str, still: Callable[[], bool] | None = None, sound: str = ""
+    ) -> None:
         """Say this once Abdoh is free: not talking, not hearing you, not waiting for your
         answer (Codoh's notices, where the board's PDF went). Never over another reply.
         `still()`: it's still true then (Codoh still waits for that OK), else it's left out.
@@ -682,7 +685,7 @@ class Daemon:
         if not text:
             return
         log.info("Abdoh will say when free: %s", text)
-        self._later.append((text, still, time.monotonic()))
+        self._later.append((text, still, time.monotonic(), sound))
         self._later_event.set()
         thread = self._later_thread
         if thread is None or not thread.is_alive():
@@ -709,7 +712,7 @@ class Daemon:
                 if not self._later:
                     self._later_event.wait(1.0)
                 continue
-            text, still, queued = self._later[0]
+            text, still, queued, sound = self._later[0]
             if time.monotonic() - queued > LATER_SECONDS:
                 self._later.popleft()
                 log.info("Too late to say: %s", text)
@@ -726,6 +729,9 @@ class Daemon:
                 self._floor.set()
                 log.info("Abdoh: %s", text)
                 self.bus.emit("history", f"Abdoh: {text}")
+                if sound:
+                    self.earcons.play(sound)  # even when voice replies are off or paused
+                    self.stop_event.wait(self.NOTICE_SECONDS)
                 if not self.paused:
                     self._speak(text)
                     self._unduck_unless_listening()
@@ -790,6 +796,8 @@ class Daemon:
         kept_clips = self.cfg.keep_unclear_clips
         used_gpu = self.cfg.use_gpu
         old_model = self.cfg.speech_model
+        if getattr(self, "_heads_up", None) is not None:
+            self._heads_up.again()  # the minutes, or the calendar, may have changed
         for f in fields(Config):
             if f.name not in ("app_dir", "claude"):
                 setattr(self.cfg, f.name, getattr(new, f.name))
@@ -1052,6 +1060,39 @@ class Daemon:
         if not phone:
             self.to_phones(text, "Reminder")
         self.announce(text, phone)
+
+    @property
+    def calendar_heads_up(self):
+        """Abdoh speaks up before calendar events (story 186): made on first use."""
+        heads_up = getattr(self, "_heads_up", None)
+        if heads_up is None:
+            from abdoh.heads_up import HeadsUp
+
+            def calendar():
+                finder = getattr(self.router, "_calendar", None)
+                try:
+                    return finder() if finder is not None else None
+                except Exception:
+                    log.debug("No calendar for heads-ups", exc_info=True)
+                    return None
+
+            heads_up = self._heads_up = HeadsUp(
+                calendar, lambda: self.cfg.calendar_heads_up_minutes, self._event_soon
+            )
+        return heads_up
+
+    def _event_soon(self, text: str, event: dict) -> None:
+        """An event starts soon: a soft sound and the words once Abdoh is free (never over a
+        reply), its link in the chat, and on the phones too."""
+        self.to_phones(text, "Calendar", tag=f"event-{event.get('id', '')}")
+        start = event.get("start")
+
+        def still() -> bool:  # said late (a long conversation): only while it hasn't started
+            return start is None or datetime.now().astimezone() < start + timedelta(minutes=1)
+
+        self.say_later(text, still, sound="notice")
+        if event.get("link"):
+            self.bus.emit("history", f"Abdoh: {event['title']}: {event['link']}")
 
     def to_phones(self, text: str, title: str, tag: str = "alarm") -> None:
         """Something Abdoh says by itself (a reminder, an event soon) also rings on the
@@ -1877,6 +1918,12 @@ class Daemon:
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()
+        threading.Thread(
+            target=self.calendar_heads_up.run,
+            args=(self.stop_event,),
+            name="abdoh-heads-up",
+            daemon=True,
+        ).start()
         if self.gpu_speech is not None:
             self.gpu_speech.start()
         if self.model_switch is not None:
@@ -1988,6 +2035,7 @@ class Daemon:
     # The page writes the board out at about this many characters a second (board.js); Abdoh
     # waits as long (at most BOARD_WAIT_MAX per line) before speaking on, like a teacher who
     # writes a line, then explains it.
+    NOTICE_SECONDS = 0.5  # the notice sound, before the words
     BOARD_CHARS_PER_SECOND = 40
     BOARD_WAIT_MAX = 3.0
 
