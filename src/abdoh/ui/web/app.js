@@ -314,9 +314,14 @@ function actionRows(actions, canBeEmpty = false) {
 /* The board as the page shows it (drawings drawn, pictures in) -> a PDF in
    Documents\Abdoh\Boards (Abdoh prints it with Edge, in the background). `spoken`: asked by
    voice, so Abdoh says where it went. Without Edge, the print dialog. */
-async function saveBoardPdf(spoken = false, button = null, phone = false) {
-  const items = App.board || [];
-  const title = App.role ? `${App.role} board` : "Board";
+async function saveBoardPdf(spoken = false, button = null, phone = false, only = null) {
+  // In a role: its board. Otherwise what the chat shows (story 206): the card asked for, or
+  // the newest one (the analysis just shown) when Abdoh was asked to save it.
+  const chat = App.chatCards || [];
+  let items = only ? [only] : App.board || [];
+  let title = App.role ? `${App.role} board` : "Board";
+  if (!only && !App.role && chat.length) items = [chat[chat.length - 1]];
+  if (!App.role && items.length) title = "Abdoh";
   // Abdoh always hears back (an empty board, or what went wrong): it says so, and logs it.
   if (!items.length) { if (spoken || phone) await call("board_pdf", [], title, spoken, phone); return; }
   let html;
@@ -861,12 +866,17 @@ function addChatCard(card) {
   $("#chat-empty").hidden = true;
   const id = `chat-card-${card.id}`;
   const body = Board.render(card.text || "");
+  const cards = (App.chatCards || []).filter((c) => c.id !== card.id);
+  App.chatCards = [...cards, card].slice(-30);  // what "save it as a PDF" saves (story 206)
   const existing = document.getElementById(id);
   if (existing) {
     existing.querySelector(".bubble").replaceChildren(body);
   } else {
+    const save = el("button", { class: "card-pdf", title: "Save this as a PDF in Documents → Abdoh → Boards",
+      onclick: () => saveBoardPdf(false, save, false, (App.chatCards || []).find((c) => c.id === card.id) || card) },
+      "Save as PDF");
     const message = el("div", { class: "msg abdoh chat-card", id }, el("span", { class: "avatar-gap", "aria-hidden": "true" }),
-      el("div", { class: "bubble rich" }, body));
+      el("div", { class: "card-col" }, el("div", { class: "bubble rich" }, body), el("div", { class: "card-actions" }, save)));
     const inner = $("#chat-inner");
     inner.insertBefore(message, $("#typing") || null);
   }

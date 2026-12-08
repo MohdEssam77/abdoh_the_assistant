@@ -96,7 +96,7 @@ def test_asking_in_any_words_from_the_phone_works_without_a_role(tmp_path):
     router.phone = False
     router.brain = FakeBrain(["ACTION board_pdf: now\n", "Sure."])
     text_of(router.handle("can I keep this explanation?"))
-    assert asked == [True]  # at the laptop without a role: as before, not an action
+    assert asked == [True, True]  # at the laptop too: the chat's newest card (story 206)
 
 
 def test_a_file_and_a_note_can_say_which_phone():

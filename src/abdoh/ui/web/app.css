@@ -366,6 +366,12 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
 .msg.chat-card .avatar-gap { width: 28px; flex: none; }
 .msg.chat-card .bubble.rich { max-width: calc(100% - 38px); width: 100%; padding: 0; background: none; border: 0; white-space: normal; }
 .msg.chat-card .board-item { background: var(--panel); }
+.msg.chat-card .card-col { max-width: calc(100% - 38px); width: 100%; }
+.msg.chat-card .card-col .bubble.rich { max-width: 100%; }
+.msg.chat-card .card-actions { display: flex; justify-content: flex-end; margin-top: 4px; opacity: 0; transition: opacity .15s; }
+.msg.chat-card:hover .card-actions, .msg.chat-card .card-actions:focus-within { opacity: 1; }
+.msg.chat-card .card-pdf { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.msg.chat-card .card-pdf:hover { color: var(--text); }
 .msg.chat-card .board-drawing .board-paper svg { max-height: 460px; }
 /* An email as it looks (story 189): its own white paper, like in Gmail, in both themes. */
 .mail-box { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; }

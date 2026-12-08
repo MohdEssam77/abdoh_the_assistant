@@ -243,7 +243,10 @@ four English words], and a chart as
  "series": [{"name": "GB", "values": [91, 15]}], "unit": "GB"}
 ```
 (type bar, line or pie; up to 8 series; one per thing measured). Keep what's said short when \
-the chat shows the details. In a role with a board, it goes on the role's board instead.
+the chat shows the details. In a role with a board, it goes on the role's board instead. When \
+they want to keep what the chat shows (save it, as a PDF), write the line ACTION board_pdf: now \
+and say you're saving it, never that it's saved: Abdoh says where it went (Documents, Abdoh, \
+Boards). It saves the newest thing shown, so show it again first if it's an older one.
 """
 # Long work goes on in the background while Abdoh listens (abdoh/jobs.py, ABDOH_EPIC_14.md 187).
 BACKGROUND = """Work that clearly takes more than a minute (an analysis of what fills their disk, \
