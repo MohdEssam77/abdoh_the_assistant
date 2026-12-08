@@ -230,6 +230,20 @@ def test_a_revoked_sign_in_is_said_in_the_look_up(tmp_path):
     assert router._mail_change("archive | m1", False) == NOT_CONNECTED
 
 
+def test_a_reply_cut_off_by_a_newer_request_does_nothing_more(tmp_path):
+    """You spoke over a reply; its AI went on writing and asked to send an email after the
+    newer request was answered, so a yes would have sent it (story 205)."""
+    router, gmail, _, _ = mail_router(
+        tmp_path, ["Okay.\n", "ACTION mail: send | x@example.org | Old | Old.\n", "Asked."],
+        ["Fine."])  # fmt: skip
+    old = router.handle("email x")
+    assert next(old) == "Okay."
+    assert said(router, "never mind") == "Fine."
+    assert list(old) == ["Asked."]  # the cut-off reply's send isn't done and doesn't ask
+    router.handle("yes")
+    assert gmail.sent == []
+
+
 def test_after_asking_first_the_ai_cant_claim_its_done(tmp_path):
     """Gemini wrote "I've put it in the trash" after the trash line: Abdoh asked "Move … to the
     trash?" and then said that, so nobody said yes and the email stayed (story 202)."""
