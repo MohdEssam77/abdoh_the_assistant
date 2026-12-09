@@ -16,14 +16,24 @@ from abdoh.system import POWER_NAMES
 CONFIRM_SECONDS = 60
 SHUTDOWN_DELAY = 20  # seconds: time to say "cancel the shutdown"
 NO_POWER = "Sleep, shutdown and restart are turned off in Abdoh's permissions."
-_YES = re.compile(
-    r"(?:yes|yeah|yep|sure|ok|okay|do it|go ahead|confirm|please do)(?: please| do it)?"
+# A yes is said loosely ("Yes, please, yes.", "Ya!", "yeah go ahead, delete it": the owner's
+# own answers, which once weren't taken for one): only yes words and a few around them, with
+# at least one real yes among them.
+_YES_WORD = (
+    r"(?:yes|yeah|yea|yeh|ya|yah|yep|yup|sure|ok|okay|alright|all right|confirm|confirmed|"
+    r"absolutely|definitely|of course|go ahead|go for it|please do|do it|do that)"
 )
+_YES_EXTRA = (
+    r"(?:please|um|uh|oh|so|and|just|then|thanks|thank you|now|it|that|"
+    r"(?:delete|send|change|move|add|trash|restart|turn) (?:it|that))"
+)
+_YES = re.compile(rf"(?:{_YES_EXTRA} )*{_YES_WORD}(?: (?:{_YES_WORD}|{_YES_EXTRA}))*")
 _NO = re.compile(r"(?:no|nope|dont|do not|cancel|never mind|stop)(?: .*)?")
 
 
 def is_yes(request: str) -> bool:
-    """'yes', 'sure', 'go ahead' (normalized words), to a question Abdoh asked."""
+    """'yes', 'sure', 'go ahead', 'yes please yes' (normalized words), to a question Abdoh
+    asked."""
     return bool(_YES.fullmatch(request))
 
 
@@ -162,7 +172,7 @@ class SystemSkills:
         pending, self._pending = self._pending, None
         if pending is None or self._clock() > pending.until:
             return None
-        if _YES.fullmatch(request):
+        if is_yes(request):
             return pending.run()
         if _NO.fullmatch(request):
             return "Okay, I won't."
