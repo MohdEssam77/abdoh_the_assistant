@@ -1163,7 +1163,9 @@ any language); on other mail, the common ones become IMAP's (`from:`, `to:`, `su
 inbox is searched. "Reply that 8 is fine", "email Sam the address", "forward that to Lea", "archive it",
 "mark it unread", "star it", "save it as a draft": the AI writes the email, Abdoh shows it on
 the board and reads back who it goes to, the subject and the start, then waits for your
-**yes**; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
+**yes** ("yes please", "yeah go ahead", "ya" all count; only your own spoken yes does it, never
+the AI). If your answer isn't a clear yes or no, the AI hears what was asked and has Abdoh ask
+once more; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
 archiving, marking and drafts just happen. With **Send email without asking** on, a new email
 or a reply goes out right away, except when the AI looked in your mail to answer that same
 request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an

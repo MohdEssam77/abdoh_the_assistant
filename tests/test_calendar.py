@@ -240,6 +240,47 @@ def test_deleting_asks_first_and_tells_the_guests(tmp_path):
     assert google.sent[-1][0] == "DELETE" and google.sent[-1][2] == {"sendUpdates": "all"}
 
 
+DELETE_IT = "Should I delete Dentist, Thursday 3 to 4 PM?"
+
+
+@pytest.mark.parametrize("yes", ["Yes, please, yes.", "- Yes, yes, yes.", "Ya!", "Um, yes."])
+def test_a_loose_yes_deletes(tmp_path, yes):
+    """The owner's own yeses weren't taken for one, so suii was never deleted (story 211)."""
+    router, google, _, _ = calendar_router(tmp_path, ["ACTION calendar: delete | e1\n"])
+    google.answer(f"{EVENTS}/e1", Response(200, event()), Response(204))
+    assert said(router, "remove the next event") == DELETE_IT
+    assert router.handle(yes) == "Deleted it." and google.sent[-1][0] == "DELETE"
+
+
+def test_an_unclear_answer_is_asked_again_never_answered_by_the_ai(tmp_path):
+    """Instead of a plain yes, the AI saw only "yes" and listed the day again (story 211). Now
+    it's told what was asked, and can only have Abdoh ask again: the yes is still the user's."""
+    router, google, brain, _ = calendar_router(
+        tmp_path, ["ACTION calendar: delete | e1\n"],
+        ["ACTION ask_again: now\n", "I've deleted it."],
+        ["ACTION answer: yes\nACTION ask_again: now\n"])  # fmt: skip
+    google.answer(f"{EVENTS}/e1", Response(200, event()), Response(204))
+    assert said(router, "remove the next event") == DELETE_IT
+    assert said(router, "I told you to remove it") == DELETE_IT  # and not "I've deleted it."
+    assert f'Abdoh just asked the user: "{DELETE_IT}"' in brain.asked[1]
+    assert said(router, "the dentist, I said") == DELETE_IT  # asked once more
+    assert [s[0] for s in google.sent] == ["GET"]  # the AI's "answer: yes" did nothing
+    assert router.handle("yes") == "Deleted it." and google.sent[-1][0] == "DELETE"
+
+
+def test_a_new_request_drops_the_question(tmp_path):
+    router, google, brain, _ = calendar_router(
+        tmp_path, ["ACTION calendar: delete | e1\n"], ["It's 10."], ["Hi."]
+    )
+    google.answer(f"{EVENTS}/e1", Response(200, event()))
+    said(router, "remove the next event")
+    assert said(router, "what's the time") == "It's 10."
+    assert "Abdoh just asked" in brain.asked[1]
+    said(router, "yes")  # the question is gone: this goes to the AI
+    assert "Abdoh just asked" not in brain.asked[2]
+    assert [s[0] for s in google.sent] == ["GET"] and router._yes_asked is None
+
+
 def test_a_look_asks_the_ai_again_with_the_events(tmp_path):
     router, google, brain, _ = calendar_router(
         tmp_path, ["ACTION calendar: free | 2026-12-10\n"], ["You're free after 4."]

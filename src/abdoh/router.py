@@ -19,6 +19,7 @@ from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.reply import (
     ALREADY_OPEN,
     ANSWER,
+    ASK_AGAIN,
     BACKGROUND,
     BOARD_PDF,
     CALENDAR,
@@ -185,6 +186,16 @@ CLEAR_WAKE, FAIR_WAKE = 0.8, 0.5
 ANSWER_NOTE = (
     '(Abdoh just asked the user: "{question}" If what they say now answers that, write only '
     "the line ACTION answer: yes or ACTION answer: no. Otherwise handle it as a new request.)\n"
+)
+# Abdoh asked first ("Should I delete suii, today 10:15?") and the answer wasn't a plain yes or
+# no ("yes but quickly", "delete it"): Claude can't answer it for the user, only have Abdoh
+# ask again (story 211). Without this it saw only "yes" and started over.
+ASKED_NOTE = (
+    '(Abdoh just asked the user: "{question}" Only their own spoken yes does that, and what '
+    "they say now wasn't a plain yes or no. If they mean yes, or answer it unclearly, don't "
+    "look anything up or do it another way: write only the line ACTION ask_again: now, and "
+    "Abdoh asks them once more. If they mean no, say in a few words that you left it. Otherwise "
+    "handle it as a new request.)\n"
 )
 # Abdoh heard you talk after its wake word but no words came out (daemon: heard_unclear).
 UNCLEAR = "(Just before this, Abdoh heard the user speak but couldn't make out any words.)\n"
@@ -402,7 +413,9 @@ class Router:
         self._pause_asked: float | None = None  # when Abdoh asked "Pause listening?"
         # A question Abdoh itself asked (a setting that lets it do more, a restart): when, and
         # what a yes does (ask_first).
-        self._yes_asked: tuple[float, Callable[[], str]] | None = None
+        self._yes_asked: _Asked | None = None
+        # ... and one whose answer wasn't a plain yes or no, for this request's AI (ASKED_NOTE)
+        self._unanswered: _Asked | None = None
         self._unclear_at: float | None = None  # when Abdoh last heard you but got no words
         self.watch = None  # abdoh.watch.Watch, made when Claude first watches the screen
         # A watch began (True) or ended (False): the daemon looks and listens, the window shows
@@ -493,6 +506,7 @@ class Router:
         told = self._told_to_stop(text, request, loose=bool(aside))
         if told is not None:
             return told
+        self._unanswered = None
         answered = self._answer_to_asked(request)
         if answered is not None:
             return answered
@@ -527,22 +541,26 @@ class Router:
             return Question(reply) if asks else reply
         return _prepend(prefix, reply) if prefix else reply
 
-    def ask_first(self, on_yes: Callable[[], str]) -> None:
+    def ask_first(self, on_yes: Callable[[], str], question: str = "") -> None:
         """Abdoh's reply asks a yes-or-no question; your yes (said, not written by Claude)
-        runs `on_yes`, whose words are the reply."""
-        self._yes_asked = (time.monotonic(), on_yes)
+        runs `on_yes`, whose words are the reply. `question`: what was asked (an action's
+        question is filled in from its words when it's said)."""
+        self._yes_asked = _Asked(time.monotonic(), on_yes, question)
 
     def _answer_to_asked(self, request: str) -> str | None:
-        """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped)."""
+        """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped;
+        the AI hears what was asked, and may have it asked again: ASKED_NOTE)."""
         from abdoh.system_skills import is_no, is_yes
 
         asked, self._yes_asked = self._yes_asked, None
-        if asked is None or time.monotonic() - asked[0] > CONFIRM_SECONDS:
+        if asked is None or time.monotonic() - asked.at > CONFIRM_SECONDS:
             return None
         if is_yes(request):
-            return asked[1]()
+            return asked.on_yes()
         if is_no(request):
             return "Okay, I left it as it was."
+        log.info("Not a plain yes or no to Abdoh's question: the AI hears what was asked")
+        self._unanswered = asked
         return None
 
     # ----- an app that's already open (story 193) -----
@@ -927,8 +945,13 @@ class Router:
         question = self.modes.open_question() if self.modes is not None else None
         if question:
             prompt = ANSWER_NOTE.format(question=question) + prompt
+        unanswered, self._unanswered = self._unanswered, None
+        if unanswered is not None:
+            asked = unanswered.question or "a yes-or-no question"
+            prompt = ASKED_NOTE.format(question=asked) + prompt
         self.on_thinking()
-        return self._stream(self.brain, prompt, request, screen, aside, answer=bool(question))
+        return self._stream(self.brain, prompt, request, screen, aside, answer=bool(question),
+                            unanswered=unanswered)  # fmt: skip
 
     def _board(self) -> Callable[[str], None] | None:
         """A new card on the board for one reply: it grows while Claude writes it."""
@@ -938,13 +961,14 @@ class Router:
         return lambda text: show(card, text)
 
     def _stream(self, brain, prompt: str, request: str, screen: bool, aside: bool = False,
-                answer: bool = False) -> Iterator[str]:  # fmt: skip
+                answer: bool = False, unanswered: "_Asked | None" = None,
+                ) -> Iterator[str]:  # fmt: skip
         """Claude's answer as sentences; runs the actions it asks for along the way. When an
         action asks the user first ("Move … to the trash?"), the reply ends with that question:
         whatever the AI says after it ("I've put it in the trash") isn't said, as it would be
         untrue until the user's own yes (story 202)."""
         before = self._yes_asked
-        sentences = self._answer(brain, prompt, request, screen, aside, answer)
+        sentences = self._answer(brain, prompt, request, screen, aside, answer, unanswered)
         try:
             for sentence in sentences:
                 yield sentence
@@ -963,6 +987,7 @@ class Router:
         screen: bool,
         aside: bool = False,
         answer: bool = False,
+        unanswered: "_Asked | None" = None,
     ) -> Iterator[str]:
         turn = ClaudeTurn(request)
         turn.actions = _Reported(lambda kind, arg: self.on_action(kind, arg))
@@ -980,6 +1005,13 @@ class Router:
         mine = self._requests
 
         def act(kind: str, arg: str) -> None:
+            before = self._yes_asked
+            act_one(kind, arg)
+            asked = self._yes_asked
+            if asked is not None and asked is not before and not asked.question and problems:
+                asked.question = problems[-1]  # "Should I delete suii, today 10:15 ...?"
+
+        def act_one(kind: str, arg: str) -> None:
             if self._requests != mine and not turn.background:
                 # You spoke over this reply: its AI may still be writing, but what it asks for
                 # isn't done (it once sent a second email, story 205).
@@ -1130,6 +1162,13 @@ class Router:
                 if self.acting is not None and self.acting.set_listening(wants_on(arg)):
                     turn.actions.append((LISTEN, arg))
                 return
+            if kind == ASK_AGAIN:
+                if unanswered is not None:
+                    log.info("Asking the question again: the answer wasn't a plain yes or no")
+                    again = unanswered.question or "Should I go ahead?"
+                    self._yes_asked = _Asked(time.monotonic(), unanswered.on_yes, again)
+                    problems.append(again)
+                return
             if kind == ANSWER:
                 name = self.modes.asked_mode() if self.modes is not None else ""
                 said = self.modes.answer_from_claude(arg) if name else ""
@@ -1153,6 +1192,8 @@ class Router:
             allowed.append(IGNORE)
         if answer:
             allowed.append(ANSWER)
+        if unanswered is not None:
+            allowed.append(ASK_AGAIN)
         if self.cfg.claude.actions:
             allowed.append(SAVE_STEPS)
         if self.cfg.memory:
@@ -1991,6 +2032,15 @@ def open_choice(request: str) -> str | None:
 
 def _and_list(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+@dataclass
+class _Asked:
+    """A question Abdoh asked first (ask_first): when, what a yes does, and what it said."""
+
+    at: float
+    on_yes: Callable[[], str]
+    question: str = ""
 
 
 def _drain(items: list[str]) -> Iterator[str]:

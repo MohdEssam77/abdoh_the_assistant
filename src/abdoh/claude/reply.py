@@ -80,6 +80,9 @@ LOGS = "logs"
 IGNORE = "ignore"
 # Yes or no to the question Abdoh just asked (a mode that needs screens that aren't there).
 ANSWER = "answer"
+# Your answer to a question Abdoh asked first (deleting an event, sending mail) wasn't a plain
+# yes or no: the AI can have it asked once more, never answer it itself (story 211).
+ASK_AGAIN = "ask_again"
 # Start a role ("act as my German teacher"), or end it (off). Not one of the switchable actions.
 ROLE = "role"
 # While a role is on: save the board as a PDF ("save the board").
