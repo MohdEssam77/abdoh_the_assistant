@@ -62,6 +62,23 @@ _FINAL = re.compile(
 _BUILD = re.compile(
     r"\b(?:implement|build|fix|refactor|code|apply|carry out|migrate|do it|make the change)", re.I
 )
+# "Gemini 4 Neon (from my Gemini plan)", "Opus on my Claude plan", "via OpenRouter": which
+# account a model is meant from, said right after its name (story 213).
+_ACCOUNT_WORDS = {
+    "claude": "claude", "anthropic": "claude", "chatgpt": "chatgpt", "openai": "chatgpt",
+    "codex": "chatgpt", "gemini": "gemini", "google": "gemini", "antigravity": "gemini",
+    "openrouter": "openrouter",
+}  # fmt: skip
+_ACCOUNTS = "|".join(_ACCOUNT_WORDS)
+_ON_ACCOUNT = re.compile(
+    rf"^[\s(,-]*(?:(?:from|on|in|via|using|through|by)\s+(?:my\s+|the\s+|your\s+)?"
+    rf"(?P<a>{_ACCOUNTS})(?:\s+(?:plan|account|subscription|key)s?)?"
+    rf"|(?:my\s+|the\s+|your\s+)?(?P<b>{_ACCOUNTS})\s+(?:plan|account|subscription|key)s?)"
+    r"\b[\s)]*",
+    re.I,
+)
+# ... anywhere, so "(from my Gemini plan)" doesn't make a discussion a plan
+_ACCOUNT_SAID = re.compile(_ON_ACCOUNT.pattern.replace("^[\\s(,-]*", "\\(?\\b", 1), re.I)
 AGREED = "AGREED"
 TALK_CHARS = 9000  # the discussion so far, its latest part
 TURN_CHARS = 3000  # each turn in it
@@ -106,6 +123,29 @@ def _match(query: str, groups: list[dict]) -> list[dict]:
     return model_list.find(query, groups)
 
 
+def _on_account(after: str) -> tuple[str, int]:
+    """The account said right after a model's name ("(from my gemini plan)"), and how many
+    characters that took: ("", 0) when none is."""
+    said = _ON_ACCOUNT.match(after)
+    if said is None:
+        return "", 0
+    return _ACCOUNT_WORDS[(said["a"] or said["b"]).lower()], said.end()
+
+
+def _from(query: str, groups: list[dict], account: str, found: list[dict]) -> list[dict]:
+    """`found` again, from that account only (when it has the model)."""
+    return _match(query, [g for g in groups if g["account"] == account]) or found
+
+
+def _one(found: list[dict], own: dict | None) -> dict | None:
+    """The one model a discussion means: when several of one account fit ("Gemini 4 Neon":
+    its High, Medium, ...), the chat's own, else the first; the card can change it."""
+    if len({m["account"] for m in found}) != 1:
+        return None
+    mine = [m for m in found if own is not None and _same(m, own)]
+    return (mine or found)[0]
+
+
 def _same(a: dict, b: dict) -> bool:
     return (a.get("account"), a.get("model")) == (b.get("account"), b.get("model"))
 
@@ -124,6 +164,9 @@ def _mention(part: str, groups: list[dict], own: dict | None = None) -> tuple[di
             found = _match(query, groups)
             if found:
                 end = part.index(query, start) + len(query)
+                account, length = _on_account(part[end:])
+                if account:
+                    found, end = _from(query, groups, account, found), end + length
                 return {"name": query.lstrip("@"), "found": found}, _without(part, start, end)
     you = _YOU_LEAD.match(part) if own is not None else None
     if you is not None:  # a model named in the part wins ("you know what, ask Opus")
@@ -152,7 +195,7 @@ def _discussion(part: str, groups: list[dict], own: dict | None = None) -> dict 
     """ "Let Opus and GPT discuss the plan (for 5 rounds)": a discussion step, with the models
     in it (two or three), or None. With fewer than two named, "you" is the chat's own model
     ("I want you to have a discussion with @opus"), in the place it was said."""
-    if kind_of(part) != DISCUSS:
+    if kind_of(_ACCOUNT_SAID.sub(" ", part)) != DISCUSS:
         return None
     words = part.replace(",", " , ").split()
     found: list[dict] = []
@@ -162,11 +205,16 @@ def _discussion(part: str, groups: list[dict], own: dict | None = None) -> dict 
         if you_at is None and words[i].strip(".,;:!?@").lower() in _YOU_WORDS:
             you_at = len(found)
         for n in range(min(3, len(words) - i), 0, -1):
-            query = " ".join(words[i : i + n]).strip(".,;:!?@")
+            query = " ".join(words[i : i + n]).strip(".,;:!?@()")
             match = _match(query, groups) if query.lower() not in _NOT_NAMES else []
-            if len(match) == 1 and not any(_same(match[0], f) for f in found):
-                found.append(match[0])
-                i += n
+            after = " ".join(words[i + n :])
+            account, length = _on_account(after)
+            if match and account:
+                match = _from(query, groups, account, match)
+            pick = _one(match, own) if match else None
+            if pick is not None and not any(_same(pick, f) for f in found):
+                found.append(pick)
+                i += n + len(after[:length].split())
                 break
         else:
             i += 1

@@ -295,7 +295,9 @@ def test_a_discussion_is_one_step_with_its_models():
     assert [m["name"] for m in found[0]["with"]] == ["Opus 5.5", "GPT-6.2"]
     two = steps.parse(TALK, GROUPS)
     assert [s["kind"] for s in two] == ["discuss", "change"] and two[0]["rounds"] == steps.ROUNDS
-    assert steps.parse("Let Opus and GPT discuss it for 9 rounds", GROUPS) is None  # GPT: which?
+    # "GPT" is two of one plan's models: the first, which the card can change (story 213)
+    gpt = steps.parse("Let Opus and GPT discuss it for 9 rounds", GROUPS)
+    assert [m["name"] for m in gpt[0]["with"]] == ["Opus 5.5", "GPT-6.2"]
     many = steps.parse("Let Opus, Haiku and GPT-6.2 debate it for 9 rounds", GROUPS)
     assert len(many[0]["with"]) == 3 and many[0]["rounds"] == steps.MAX_ROUNDS
 
@@ -341,6 +343,50 @@ def test_you_in_a_chat_starts_its_discussion(tmp_path):
     assert sent["ok"] and sent["steps"]
     talkers = [m["name"] for m in card(codoh, chat_id)["steps"][0]["with"]]
     assert talkers == ["GPT-6.2", "Sonnet 5.5"]
+
+
+PLANS_AND_KEY = [
+    GROUPS[0],
+    {"account": "gemini", "agent": "antigravity", "models": [
+        {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon High"},
+        {"id": "gemini-4-neon-medium", "name": "Gemini 4 Neon Medium"}]},
+    {"account": "openrouter", "agent": "opencode", "models": [
+        {"id": "google/gemini-4-neon", "name": "Google: Gemini 4 Neon", "agent": "opencode"},
+        {"id": "anthropic/claude-opus-5.5", "name": "Anthropic: Claude Opus 5.5",
+         "agent": "claude"}]},
+]  # fmt: skip
+NEON = {"account": "gemini", "agent": "antigravity", "model": "gemini-4-neon-medium",
+        "name": "Gemini 4 Neon Medium"}  # fmt: skip
+
+
+def talkers(found):
+    return [(m["account"], m["model"]) for m in found[0]["with"]]
+
+
+def test_your_plans_come_before_openrouter():
+    """The owner's "let gemini 4 Neon have the discussion with Opus 5.5" went to OpenRouter's
+    Gemini, with no credit left, not the Gemini plan's (story 213)."""
+    said = "now let gemini 4 Neon have the discussion with Opus 5.5 about the same thing"
+    assert talkers(steps.parse(said, PLANS_AND_KEY)) == [
+        ("gemini", "gemini-4-neon-high"), ("claude", "opus")]  # fmt: skip
+    # Several of the plan's fit: the chat's own one, else the first.
+    assert talkers(steps.parse(said, PLANS_AND_KEY, NEON))[0] == ("gemini", "gemini-4-neon-medium")
+    found = steps.parse("Plan it with Opus, then implement it with Sonnet", PLANS_AND_KEY)
+    assert [s["model"]["account"] for s in found] == ["claude", "claude"]
+
+
+def test_the_account_said_after_a_name_is_the_one():
+    said = ("now let gemini 4 Neon (from gemini plan) have the discussion with Opus 5.5 (from "
+            "claude plan) about the same thing and plan again")  # fmt: skip
+    found = steps.parse(said, PLANS_AND_KEY)
+    assert found[0]["kind"] == "discuss"  # the "plan" in "gemini plan" isn't what it does
+    assert talkers(found) == [("gemini", "gemini-4-neon-high"), ("claude", "opus")]
+    paid = steps.parse("let gemini 4 neon via openrouter and opus discuss it", PLANS_AND_KEY)
+    assert talkers(paid) == [("openrouter", "google/gemini-4-neon"), ("claude", "opus")]
+    two = steps.parse("Plan it with opus on my openrouter key, then build it with sonnet",
+                      PLANS_AND_KEY)  # fmt: skip
+    assert [(s["model"]["account"], s["task"]) for s in two] == [
+        ("openrouter", "Plan it"), ("claude", "Build it")]  # fmt: skip
 
 
 def test_agreed_ends_a_turn():

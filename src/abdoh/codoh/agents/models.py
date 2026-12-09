@@ -9,6 +9,7 @@ import re
 
 _NOT_ALNUM = re.compile(r"[^a-z0-9]")
 MAX_WORDS = 3  # "@opus 5.5 add tests": a model's name is at most this many words
+PAY_PER_USE = ("openrouter",)  # accounts that cost per use; the others are plans
 
 
 def norm(text: str) -> str:
@@ -58,6 +59,10 @@ def find(query: str, groups: list[dict]) -> list[dict]:
                                        model["id"]}))  # fmt: skip
     if not found:
         return []
+    if any(match["account"] not in PAY_PER_USE for _, match in found):
+        # A plan you pay for wins over the same model bought per use: "Gemini 4 Neon" once
+        # went to OpenRouter's, with no credit, instead of the Gemini plan's (story 213).
+        found = [(points, match) for points, match in found if match["account"] not in PAY_PER_USE]
     best = max(points for points, _ in found)
     matches = [match for points, match in found if points == best]
     if len({norm(m["name"]) for m in matches}) == 1:

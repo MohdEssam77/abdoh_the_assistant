@@ -628,6 +628,13 @@ each command with its output.
   you implement it" has the chat's model implement. A model named in the same part wins over
   "you". "Then Gemini writes the final plan" after a discussion Gemini leads is part of that
   discussion, not a step of its own.
+- **Your plans first**: a model on one of your plans (Claude, ChatGPT, Gemini) is picked over
+  the same model on OpenRouter, which costs credit; OpenRouter's is used only when no plan has
+  it, or when you say so. Say the account right after a name to choose: "Gemini 4 Neon (from my
+  Gemini plan)", "Opus on my Claude plan", "Qwen via OpenRouter". When a name fits several of a
+  plan's models ("Gemini 4 Neon": High, Medium, ...), a discussion takes the chat's own one,
+  else the first. On the plan card, a model paid from OpenRouter says **OpenRouter** on its
+  pill; click any pill to pick another.
 - **Steps by voice**: say the whole thing to Abdoh ("tell Codoh to plan it with Opus, then
   have Sonnet build it") and the steps start at once. "What is Codoh doing?" and "what did
   Astra say?" are answered from each step and turn, by the model's name. "Skip this step" stops
