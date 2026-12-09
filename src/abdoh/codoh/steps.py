@@ -45,6 +45,23 @@ ROUNDS, MAX_ROUNDS, MAX_TALKERS = 3, 6, 3
 _ROUNDS = re.compile(r"\b(\d+|one|two|three|four|five|six)\s+rounds?\b", re.I)
 _NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 _NOT_NAMES = {"and", "the", "it", "plan", "let", "have", "with", "to", "a", "on", "how", "for"}
+# "You" is the chat's own model (story 212): "have a discussion with @opus, then you finalize".
+_YOU_WORDS = {"you", "yourself"}
+_YOU = re.compile(r"\b(?:you|yourself)\b", re.I)
+_YOU_LEAD = re.compile(
+    r"^\s*(?:(?:and|just|so|please|now|then)\s+)*(?:you|yourself)\b"
+    r"(?:\s+(?:can|could|should|will|must|then|also|alone))*",
+    re.I,
+)
+# After a discussion, its first model writing the final plan is what the discussion does anyway.
+_FINAL = re.compile(
+    r"\b(?:finali[sz]e|final|summari[sz]e|sum (?:it )?up|decide|conclude|wrap (?:it )?up|"
+    r"tell me|write (?:up )?the plan)",
+    re.I,
+)
+_BUILD = re.compile(
+    r"\b(?:implement|build|fix|refactor|code|apply|carry out|migrate|do it|make the change)", re.I
+)
 AGREED = "AGREED"
 TALK_CHARS = 9000  # the discussion so far, its latest part
 TURN_CHARS = 3000  # each turn in it
@@ -89,9 +106,14 @@ def _match(query: str, groups: list[dict]) -> list[dict]:
     return model_list.find(query, groups)
 
 
-def _mention(part: str, groups: list[dict]) -> tuple[dict | None, str]:
+def _same(a: dict, b: dict) -> bool:
+    return (a.get("account"), a.get("model")) == (b.get("account"), b.get("model"))
+
+
+def _mention(part: str, groups: list[dict], own: dict | None = None) -> tuple[dict | None, str]:
     """The model a part of the message names: ({name, span, found}, the part without it), or
-    (None, part). `found` is the models it may be ([] when there's none of that name)."""
+    (None, part). `found` is the models it may be ([] when there's none of that name). A part
+    that starts with "you" ("then you implement it") is the chat's own model, `own`."""
     candidates = [(m.start(), m.group(1)) for m in [*_AT.finditer(part), *_LEAD.finditer(part)]]
     first = part.lstrip()
     candidates.append((len(part) - len(first), " ".join(first.split()[:3])))  # "Sonnet does it"
@@ -103,6 +125,9 @@ def _mention(part: str, groups: list[dict]) -> tuple[dict | None, str]:
             if found:
                 end = part.index(query, start) + len(query)
                 return {"name": query.lstrip("@"), "found": found}, _without(part, start, end)
+    you = _YOU_LEAD.match(part) if own is not None else None
+    if you is not None:  # a model named in the part wins ("you know what, ask Opus")
+        return {"name": own["name"], "found": [own]}, part[you.end() :].strip(" ,.:;")
     unknown = next((m for m in _UNKNOWN.finditer(part)), None)
     at = next((m for m in _AT.finditer(part)), None)
     if unknown is not None:
@@ -123,24 +148,32 @@ def _tidy(task: str) -> str:
     return (task[:1].upper() + task[1:])[:TASK_CHARS]
 
 
-def _discussion(part: str, groups: list[dict]) -> dict | None:
+def _discussion(part: str, groups: list[dict], own: dict | None = None) -> dict | None:
     """ "Let Opus and GPT discuss the plan (for 5 rounds)": a discussion step, with the models
-    in it (two or three), or None."""
+    in it (two or three), or None. With fewer than two named, "you" is the chat's own model
+    ("I want you to have a discussion with @opus"), in the place it was said."""
     if kind_of(part) != DISCUSS:
         return None
     words = part.replace(",", " , ").split()
     found: list[dict] = []
+    you_at = None  # where "you" would join
     i = 0
     while i < len(words):
+        if you_at is None and words[i].strip(".,;:!?@").lower() in _YOU_WORDS:
+            you_at = len(found)
         for n in range(min(3, len(words) - i), 0, -1):
             query = " ".join(words[i : i + n]).strip(".,;:!?@")
             match = _match(query, groups) if query.lower() not in _NOT_NAMES else []
-            if len(match) == 1 and match[0] not in found:
+            if len(match) == 1 and not any(_same(match[0], f) for f in found):
                 found.append(match[0])
                 i += n
                 break
         else:
             i += 1
+    if len(found) < 2 and own is not None and you_at is not None:
+        if not any(_same(own, f) for f in found):
+            found.insert(you_at, own)
+            part = _YOU.sub(own["name"], part)  # the others are "you" too, when it's theirs
     if len(found) < 2:
         return None
     rounds = _ROUNDS.search(part)
@@ -152,19 +185,22 @@ def _discussion(part: str, groups: list[dict]) -> dict | None:
             "rounds": max(1, min(MAX_ROUNDS, count)), "task": part}  # fmt: skip
 
 
-def parse(text: str, groups: list[dict]) -> list[dict] | None:
+def parse(text: str, groups: list[dict], own: dict | None = None) -> list[dict] | None:
     """The steps a message asks for, or None when it names fewer than two models. Each step:
     {model ({account, agent, model, name} or None when the card must ask), asked (the name as
     typed), choices (when it may be one of several), task, kind}. A part that names no model
-    joins the step before it."""
+    joins the step before it. `own`: the chat's own model, which "you" means."""
     parts = [p for p in _SPLIT.split(str(text or "")) if p and p.strip()]
     steps: list[dict] = []
     for part in parts:
-        talk = _discussion(part, groups)
+        talk = _discussion(part, groups, own)
         if talk is not None:
             steps.append(talk)
             continue
-        named, rest = _mention(part, groups)
+        named, rest = _mention(part, groups, own)
+        if named is not None and steps and _finishes(steps[-1], named["found"], rest):
+            steps[-1]["task"] = f"{steps[-1]['task']}, then {rest}".strip(", ")
+            continue
         if named is None:
             if steps:
                 steps[-1]["task"] = f"{steps[-1]['task']}, then {rest}".strip(", ")
@@ -189,6 +225,15 @@ def parse(text: str, groups: list[dict]) -> list[dict] | None:
         step["task"] = _tidy(step["task"]) or "Do your part of the goal"
         step["kind"] = DISCUSS if step.get("with") else kind_of(step["task"])
     return steps[:MAX_STEPS]
+
+
+def _finishes(before: dict, found: list[dict], rest: str) -> bool:
+    """ "..., then Gemini writes the final plan" after a discussion Gemini leads: what its
+    discussion ends with anyway, so it's part of that step, not a step that changes files."""
+    leader = before.get("with") or []
+    if not leader or len(found) != 1 or not _same(leader[0], found[0]):
+        return False
+    return not _BUILD.search(rest) and bool(_FINAL.search(rest) or kind_of(rest) in READ_ONLY)
 
 
 def _short(text: str, size: int) -> str:
