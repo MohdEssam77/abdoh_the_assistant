@@ -986,7 +986,8 @@ class Codoh:
         phone, or with codoh_steps_at_once) the first step right away. None: it isn't one."""
         groups = self._ready_groups()  # the chat's own account first, then the user's order
         groups.sort(key=lambda g: g["account"] != chat.data["account"])
-        found = runs.parse(text, groups)
+        own = self._model_entry(f"{chat.data['account']}:{chat.data.get('model') or ''}")
+        found = runs.parse(text, groups, own)  # "you" is this chat's model (story 212)
         if not found:
             return None
         if not Path(chat.data["folder"]).is_dir():

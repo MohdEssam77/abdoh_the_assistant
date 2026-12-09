@@ -300,6 +300,49 @@ def test_a_discussion_is_one_step_with_its_models():
     assert len(many[0]["with"]) == 3 and many[0]["rounds"] == steps.MAX_ROUNDS
 
 
+HAIKU = {"account": "claude", "agent": "claude", "model": "haiku", "name": "Haiku 5.5"}
+
+
+def test_you_is_the_chats_own_model():
+    """The owner wrote, in a Gemini chat, "I want you to have a discussion with @opus ... then
+    just you finalize": one model named, so it went to Gemini alone (story 212)."""
+    said = ("I want you to have a discussion with @opus about the laptop features, then just you "
+            "finalize and tell me the points you discussed")  # fmt: skip
+    assert steps.parse(said, GROUPS) is None  # nobody is "you" without the chat's model
+    found = steps.parse(said, GROUPS, HAIKU)
+    assert len(found) == 1 and found[0]["kind"] == "discuss"
+    assert [m["name"] for m in found[0]["with"]] == ["Haiku 5.5", "Opus 5.5"]  # you lead
+    assert found[0]["task"].startswith("I want Haiku 5.5 to have a discussion with @opus")
+    assert "then finalize and tell me the points" in found[0]["task"]
+    two = steps.parse("@opus plan it, then you implement it", GROUPS, HAIKU)
+    assert [(s["model"]["name"], s["kind"]) for s in two] == [
+        ("Opus 5.5", "plan"), ("Haiku 5.5", "change")]  # fmt: skip
+    # A model named wins over "you"; two named already discuss without "you".
+    named = steps.parse("You know, plan it with Opus, then build it with Sonnet", GROUPS, HAIKU)
+    assert [s["model"]["name"] for s in named] == ["Opus 5.5", "Sonnet 5.5"]
+    asked = steps.parse("Can you let Opus and GPT-6.2 discuss the fix?", GROUPS, HAIKU)
+    assert [m["name"] for m in asked[0]["with"]] == ["Opus 5.5", "GPT-6.2"]
+    assert steps.parse("Can you review this with @opus?", GROUPS, HAIKU) is None
+
+
+def test_the_leader_writing_the_final_plan_is_the_discussion_itself():
+    found = steps.parse("Let Opus and GPT-6.2 discuss the cache, then Opus writes the final "
+                        "plan, then implement it with Sonnet", GROUPS)  # fmt: skip
+    assert [s["kind"] for s in found] == ["discuss", "change"]
+    assert found[0]["task"].endswith("then writes the final plan")
+    built = steps.parse("Let Opus and GPT-6.2 discuss the cache, then Opus implements it", GROUPS)
+    assert [s["kind"] for s in built] == ["discuss", "change"]
+
+
+def test_you_in_a_chat_starts_its_discussion(tmp_path):
+    world = steps_world(tmp_path)
+    codoh, chat_id = world.codoh, world.chat(account="claude", model="sonnet")
+    sent = codoh.send(chat_id, "Have a discussion with GPT-6.2 about the fix, you lead it")
+    assert sent["ok"] and sent["steps"]
+    talkers = [m["name"] for m in card(codoh, chat_id)["steps"][0]["with"]]
+    assert talkers == ["GPT-6.2", "Sonnet 5.5"]
+
+
 def test_agreed_ends_a_turn():
     assert steps.agreed("Looks good to me.\n\nAGREED") == (True, "Looks good to me.")
     assert steps.agreed("I'd change one thing.\n**AGREED.**")[0]
