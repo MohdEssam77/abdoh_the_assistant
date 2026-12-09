@@ -553,6 +553,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-step-actions .btn .cx-ico svg { width: 14px; height: 14px; }
 @media (prefers-reduced-motion: reduce) { .cx-step-chev svg { transition: none; } }
 .cx-run-talkers { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cx-pill-paid { font-size: 11px; color: var(--warn); background: var(--warn-soft); border-radius: 999px; padding: 0 6px; }
 .cx-run-amp { color: var(--faint); font-weight: 600; }
 .cx-run-rounds { color: var(--faint); font-size: 12px; }
 .cx-agreed { margin-left: 40px; border: 1px solid var(--accent); border-radius: 14px; background: var(--panel); overflow: hidden; }

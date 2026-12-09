@@ -597,6 +597,12 @@
     poll(true);
   }
 
+  /* A model paid per use (OpenRouter) says so on its pill: "Gemini 4 Neon" from OpenRouter
+     looked like the Gemini plan's (story 213). */
+  function perUse(m) {
+    return m && m.account === "openrouter" ? el("small", { class: "cx-pill-paid", title: "Paid per use from your OpenRouter credit" }, "OpenRouter") : null;
+  }
+
   /* Before anything runs: each step's model, what it does and its task, then Run. Once it
      runs: where each step is. */
   function planCard(item) {
@@ -609,11 +615,11 @@
       const talkers = step.with || [];
       const picker = talkers.length ? el("span", { class: "cx-run-talkers" }, talkers.flatMap((m, i) => [i ? el("span", { class: "cx-run-amp" }, "&") : null,
         el("button", { class: "cx-pill", type: "button", disabled: !editable(step), title: `${m.name} (${agentName(m.agent)})`, onclick: (e) => stepModelMenu(e.currentTarget, n, step, i) },
-          el("span", { class: `cx-dot ${m.agent}` }), m.name, editable(step) ? icon("down", "small") : null)]))
+          el("span", { class: `cx-dot ${m.agent}` }), m.name, perUse(m), editable(step) ? icon("down", "small") : null)]))
         : el("button", { class: `cx-pill${model ? "" : " warn"}`, type: "button", disabled: !editable(step),
         title: model ? `${model.name} (${agentName(model.agent)})` : "Pick a model",
         onclick: (e) => stepModelMenu(e.currentTarget, n, step) },
-      model ? el("span", { class: `cx-dot ${model.agent}` }) : icon("alert"), model ? model.name : step.asked ? `${step.asked}?` : "Pick a model",
+      model ? el("span", { class: `cx-dot ${model.agent}` }) : icon("alert"), model ? model.name : step.asked ? `${step.asked}?` : "Pick a model", perUse(model),
       editable(step) ? icon("down", "small") : null);
       const kind = el("button", { class: "cx-pill quiet", type: "button", title: kindLine, disabled: !planned,
         onclick: (e) => kindMenu(e.currentTarget, n, step) }, icon(kindIcon), kindLabel, planned ? icon("down", "small") : null);
