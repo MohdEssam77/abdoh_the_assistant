@@ -20,6 +20,7 @@ import time
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlparse
 
 from abdoh import __version__
 
@@ -32,10 +33,46 @@ STATE = Path.home() / ".abdoh" / "update.json"
 DAY = 24 * 60 * 60
 
 
+ALLOWED_DOWNLOAD_HOSTS = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
 def version_tuple(text: str) -> tuple[int, ...]:
-    """'v0.3.1' -> (0, 3, 1). Text without a version gives ()."""
-    match = re.match(r"v?(\d+(?:\.\d+)*)", str(text).strip())
+    """'v0.3.1' -> (0, 3, 1). Text without a clean version gives ()."""
+    match = re.fullmatch(r"v?(\d+(?:\.\d+)*)", str(text).strip())
     return tuple(int(n) for n in match.group(1).split(".")) if match else ()
+
+
+def is_allowed_download(url: str) -> bool:
+    """Only HTTPS installer downloads from GitHub's release hosts."""
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    return (
+        parsed.scheme.lower() == "https"
+        and host in ALLOWED_DOWNLOAD_HOSTS
+        and parsed.path.lower().endswith(".exe")
+    )
+
+
+def _valid_sha256(digest: str) -> bool:
+    return bool(_SHA256.fullmatch(str(digest or "").strip().lower()))
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urlparse(newurl)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme.lower() != "https" or host not in ALLOWED_DOWNLOAD_HOSTS:
+            raise UpdateError(NOT_AN_INSTALLER)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _safe_open(request: urllib.request.Request, timeout: float = 60):
+    return urllib.request.build_opener(_SafeRedirectHandler).open(request, timeout=timeout)
 
 
 def is_newer(latest: str, current: str) -> bool:
@@ -120,12 +157,16 @@ NOT_AN_INSTALLER = "This release has no installer to download. Get it from the r
 BROKEN = "The download didn't match what GitHub says it should be. Try again."
 # The helper: wait for Abdoh to close, install quietly (the installer also closes Abdoh if it's
 # still running, and keeps your choices: start at sign-in, the desktop shortcut), start it again.
-HELPER = """@echo off
-rem Abdoh's update: wait for Abdoh to close, install the new version quietly, start it again.
-ping -n 4 127.0.0.1 >nul
-start "" /wait "{setup}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="{log}"
-if exist "{exe}" (start "" "{exe}" run --show) else (start "" "{fallback}" run --show)
-"""
+# Paths come from the environment so special characters in folder names can never inject commands.
+HELPER = (
+    "@echo off\n"
+    "rem Abdoh's update: wait for Abdoh to close, install quietly, start it again.\n"
+    "ping -n 4 127.0.0.1 >nul\n"
+    'start "" /wait "%ABDOH_UPDATE_SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- '
+    '/LOG="%ABDOH_UPDATE_LOG%"\n'
+    'if exist "%ABDOH_UPDATE_EXE%" (start "" "%ABDOH_UPDATE_EXE%" run --show) '
+    'else (start "" "%ABDOH_UPDATE_FALLBACK%" run --show)\n'
+)
 
 
 class UpdateError(RuntimeError):
@@ -135,8 +176,13 @@ class UpdateError(RuntimeError):
 def download(url: str, target: Path, size: int = 0, sha256: str = "",
              on_progress: Callable[[int], None] = lambda percent: None,
              opener=urllib.request.urlopen) -> Path:  # fmt: skip
-    """Download the installer to `target` (a .part file first), checking its size and SHA-256
-    when GitHub gave them. An installer already there and correct is kept."""
+    """Download the installer to `target` (a .part file first), verifying HTTPS GitHub host,
+    size and mandatory SHA-256. An installer already there and correct is kept."""
+    if not is_allowed_download(url):
+        raise UpdateError(NOT_AN_INSTALLER)
+    sha256 = str(sha256 or "").strip().lower()
+    if not _valid_sha256(sha256):
+        raise UpdateError(BROKEN)
     target = Path(target)
     if target.is_file() and _matches(target, size, sha256):
         on_progress(100)
@@ -146,7 +192,8 @@ def download(url: str, target: Path, size: int = 0, sha256: str = "",
     digest = hashlib.sha256()
     done, shown = 0, -1
     request = urllib.request.Request(url, headers={"User-Agent": "Abdoh-update"})
-    with opener(request, timeout=60) as response, open(part, "wb") as out:
+    open_fn = _safe_open if opener is urllib.request.urlopen else opener
+    with open_fn(request, timeout=60) as response, open(part, "wb") as out:
         total = size or int(response.headers.get("Content-Length") or 0)
         while chunk := response.read(CHUNK):
             out.write(chunk)
@@ -156,7 +203,7 @@ def download(url: str, target: Path, size: int = 0, sha256: str = "",
             if percent != shown:
                 shown = percent
                 on_progress(min(percent, 99))
-    if (size and done != size) or (sha256 and digest.hexdigest() != sha256.lower()):
+    if (size and done != size) or digest.hexdigest() != sha256:
         part.unlink(missing_ok=True)
         raise UpdateError(BROKEN)
     part.replace(target)
@@ -167,13 +214,27 @@ def download(url: str, target: Path, size: int = 0, sha256: str = "",
 def _matches(path: Path, size: int, sha256: str) -> bool:
     if size and path.stat().st_size != size:
         return False
-    if not sha256:
-        return bool(size)  # nothing to check it against: download it again
+    sha256 = str(sha256 or "").strip().lower()
+    if not _valid_sha256(sha256):
+        return False
     digest = hashlib.sha256()
     with open(path, "rb") as f:
         while chunk := f.read(CHUNK):
             digest.update(chunk)
-    return digest.hexdigest() == sha256.lower()
+    return digest.hexdigest() == sha256
+
+
+def helper_env(
+    setup: Path, folder: Path, exe: Path = INSTALLED, fallback: Path | None = None
+) -> dict[str, str]:
+    """Environment passed to install-update.cmd so paths are never interpolated into batch text."""
+    return {
+        **os.environ,
+        "ABDOH_UPDATE_SETUP": str(setup),
+        "ABDOH_UPDATE_LOG": str(Path(folder) / "install.log"),
+        "ABDOH_UPDATE_EXE": str(exe),
+        "ABDOH_UPDATE_FALLBACK": str(fallback or Path(sys.executable)),
+    }
 
 
 def helper_script(
@@ -182,23 +243,17 @@ def helper_script(
     """The .cmd that installs `setup` once Abdoh has closed, then starts Abdoh again."""
     script = Path(folder) / "install-update.cmd"
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(
-        HELPER.format(
-            setup=setup,
-            log=Path(folder) / "install.log",
-            exe=exe,
-            fallback=fallback or Path(sys.executable),
-        ),  # fmt: skip
-        encoding="utf-8",
-    )
+    script.write_text(HELPER, encoding="utf-8")
     return script
 
 
-def launch(script: Path, popen=subprocess.Popen) -> None:
+def launch(script: Path, popen=subprocess.Popen, env: dict[str, str] | None = None) -> None:
     """Start the helper so it outlives Abdoh (no window; out of Abdoh's job if it may)."""
     args = ["cmd.exe", "/c", str(script)]
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
              "stderr": subprocess.DEVNULL, "close_fds": True}  # fmt: skip
+    if env is not None:
+        quiet["env"] = env
     try:
         popen(args, creationflags=NO_WINDOW | NEW_GROUP | BREAKAWAY, **quiet)
     except OSError:  # Abdoh's job doesn't allow breaking away: it still runs on its own
@@ -237,11 +292,18 @@ class Updater:
             if not self.frozen:
                 return {"state": "failed", "error": FROM_SOURCE}
             download_url = str(release.get("download") or "")
-            if not download_url.endswith(".exe"):
+            if not is_allowed_download(download_url):
                 return {"state": "failed", "error": NOT_AN_INSTALLER}
-            self._say(state="downloading", version=release.get("version", ""), percent=0)
+            version = str(release.get("version") or "").strip().lstrip("v")
+            if not version_tuple(version):
+                return {"state": "failed", "error": BROKEN}
+            sha256 = str(release.get("sha256") or "").strip().lower()
+            if not _valid_sha256(sha256):
+                return {"state": "failed", "error": BROKEN}
+            self._say(state="downloading", version=version, percent=0)
+            cleaned = {**release, "version": version, "sha256": sha256}
             self._thread = threading.Thread(
-                target=self._run, args=(dict(release),), name="abdoh-update", daemon=True
+                target=self._run, args=(cleaned,), name="abdoh-update", daemon=True
             )
             self._thread.start()
             return dict(self.status)
@@ -257,7 +319,11 @@ class Updater:
                 on_progress=lambda p: self._say(state="downloading", version=version, percent=p),
             )
             log.info("Downloaded Abdoh %s (%s): installing it after Abdoh closes", version, setup)
-            self._start(helper_script(setup, self.folder))
+            script = helper_script(setup, self.folder)
+            if self._start is launch:
+                launch(script, env=helper_env(setup, self.folder))
+            else:
+                self._start(script)
         except UpdateError as e:
             log.warning("The update to %s failed: %s", version, e)
             self._say(state="failed", version=version, error=str(e))

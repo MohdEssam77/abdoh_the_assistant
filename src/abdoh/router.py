@@ -1268,7 +1268,12 @@ class Router:
                     yield sentence
                 yield from _drain(problems)
             elif lookups and not turn.ignored:
-                allowed = [a for a in allowed if a not in (RECALL, LOOK, LOGS, CODOH_STATE, WORK)]
+                # Untrusted mail/calendar content is about to enter the prompt: only keep
+                # mail/calendar actions (writes still confirm), board PDF export, and turn-flow
+                # markers so injected content cannot trigger Codoh, self-edits, settings, or
+                # desktop/file actions in the same turn.
+                safe_after_lookup = (MAIL, CALENDAR, BOARD_PDF, IGNORE, ANSWER, ASK_AGAIN)
+                allowed = [a for a in allowed if a in safe_after_lookup]
                 for n in range(1, LOOKUPS + 1):
                     chunks.close()
                     asked, lookups[:] = lookups[:LOOKUPS], []

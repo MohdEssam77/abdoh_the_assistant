@@ -143,7 +143,7 @@ def _check_slots(where: str, triggers: list[str], actions: list[tuple[str, str]]
         problem = _system_problem(kind, arg)
         if problem:
             raise CommandsFileError(f"{where}: {problem}")
-        if kind in ("keys", "close_app") and PLACEHOLDER.search(arg):
+        if kind in ("keys", "close_app", "open_app") and PLACEHOLDER.search(arg):
             raise CommandsFileError(f"{where}: '{kind}' actions can't use slots (that's unsafe).")
         if kind == "mode" and not arg.strip():
             raise CommandsFileError(f"{where}: mode needs a mode's name, or normal.")

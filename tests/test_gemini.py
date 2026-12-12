@@ -217,6 +217,30 @@ def test_the_plan_does_the_request_as_an_agent(tmp_path):
     assert fake.proc.returncode == -9
 
 
+def test_the_plan_blocks_grep_and_bash_outside_claude_folders(tmp_path):
+    folder = tmp_path / "work"
+    folder.mkdir()
+    asked = []
+
+    def prompt(server, params):
+        grep = {
+            "toolCallId": "g1",
+            "kind": "search",
+            "rawInput": {"path": str(tmp_path), "pattern": "x"},
+        }
+        asked.append(server.ask(5, grep))
+        asked.append(
+            server.ask(6, {"toolCallId": "b1", "kind": "execute", "rawInput": {"command": "dir"}})
+        )
+        server.say("Done.")
+
+    fake = FakeAgy(prompt)
+    plan = Plan(tmp_path, fake)
+    plan.cfg.claude.folders = [str(folder)]
+    assert "".join(plan.brain.stream("search")) == "Done."
+    assert [a["optionId"] for a in asked] == ["no", "no"]
+
+
 def test_the_plan_follows_abdohs_settings(tmp_path):
     asked = []
 

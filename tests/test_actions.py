@@ -196,3 +196,22 @@ def test_open_app_uses_the_computer_when_there_is_one():
     computer = Launcher()
     run_actions(Command("c", ["x"], [("open_app", "Spotify")]), computer=computer)
     assert computer.calls == [("launch", "Spotify")]
+
+
+def test_open_app_rejects_shell_metacharacters_and_uses_startfile(monkeypatch):
+    import os
+    import sys
+
+    from abdoh.commands.actions import open_app
+
+    if sys.platform != "win32":
+        pytest.skip("Windows-specific open_app path")
+    started = []
+    monkeypatch.setattr(os, "startfile", started.append)
+    monkeypatch.setattr("abdoh.commands.actions._windows_start_menu_shortcut", lambda name: None)
+    open_app("notepad")
+    assert started == ["notepad"]
+    for bad in ("notepad & calc", "a|b", "x^y", "%COMSPEC%"):
+        with pytest.raises(ActionError):
+            open_app(bad)
+    assert started == ["notepad"]

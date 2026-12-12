@@ -147,9 +147,15 @@ def page(body_html: str, pictures: bool) -> str:
 
 
 def _name(part) -> str:
-    name = part.get_filename() or ""
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(name)).strip(" .")
-    return name[:NAME_CHARS] or "attachment"
+    from abdoh.phone.files import clean_name
+
+    raw = str(part.get_filename() or "").strip()
+    if not raw:
+        return "attachment"
+    cleaned = clean_name(raw)
+    if cleaned == "file" and raw.lower() != "file":
+        return "attachment"
+    return cleaned[:NAME_CHARS]
 
 
 def _content(part) -> bytes:

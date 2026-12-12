@@ -17,6 +17,9 @@ log = logging.getLogger(__name__)
 
 FILE_CHARS = 15_000  # of one file's text, for the AI
 PDF_PAGES = 40
+MAX_ZIP_ENTRY_BYTES = 10_000_000  # cap per XML member to prevent ZIP decompression bombs
+MAX_ZIP_TOTAL_BYTES = 25_000_000  # cap across all XML members read from one archive
+MAX_ZIP_ENTRIES = 200
 TEXT_KINDS = {
     ".txt",
     ".csv",
@@ -116,34 +119,51 @@ def _unescape(text: str) -> str:
     return html.unescape(text)
 
 
+def _read_zip(z: zipfile.ZipFile, name: str, remaining: list[int]) -> str:
+    """Read one XML member with a hard decompressed byte budget (blocks ZIP bombs)."""
+    info = z.getinfo(name)
+    limit = min(MAX_ZIP_ENTRY_BYTES, remaining[0])
+    if info.file_size > limit:
+        raise NoText("That file is too large to read.")
+    with z.open(info) as f:
+        raw = f.read(limit + 1)
+    if len(raw) > limit:
+        raise NoText("That file is too large to read.")
+    remaining[0] -= len(raw)
+    return raw.decode("utf-8", "replace")
+
+
 def _word(data: bytes) -> str:
+    remaining = [MAX_ZIP_TOTAL_BYTES]
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        return _xml_text(z.read("word/document.xml").decode("utf-8", "replace"), "w:p", "w:t")
+        return _xml_text(_read_zip(z, "word/document.xml", remaining), "w:p", "w:t")
 
 
 def _slides(data: bytes) -> str:
+    remaining = [MAX_ZIP_TOTAL_BYTES]
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = [n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
         names.sort(key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1])[1]))
         out = []
-        for n, name in enumerate(names, 1):
-            text = _xml_text(z.read(name).decode("utf-8", "replace"), "a:p", "a:t")
+        for n, name in enumerate(names[:MAX_ZIP_ENTRIES], 1):
+            text = _xml_text(_read_zip(z, name, remaining), "a:p", "a:t")
             out.append(f"[slide {n}]\n{text.strip()}")
         return "\n".join(out)
 
 
 def _sheets(data: bytes) -> str:
+    remaining = [MAX_ZIP_TOTAL_BYTES]
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         shared = []
         if "xl/sharedStrings.xml" in z.namelist():
-            xml = z.read("xl/sharedStrings.xml").decode("utf-8", "replace")
+            xml = _read_zip(z, "xl/sharedStrings.xml", remaining)
             for item in re.findall(r"<si>(.*?)</si>", xml, re.S):
                 shared.append(_unescape("".join(re.findall(r"<t(?:\s[^>]*)?>([^<]*)</t>", item))))
         names = [n for n in z.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)]
         names.sort(key=lambda n: int(re.search(r"(\d+)\.xml", n)[1]))
         out = []
-        for n, name in enumerate(names, 1):
-            xml = z.read(name).decode("utf-8", "replace")
+        for n, name in enumerate(names[:MAX_ZIP_ENTRIES], 1):
+            xml = _read_zip(z, name, remaining)
             rows = []
             for row in re.findall(r"<row\b[^>]*>(.*?)</row>", xml, re.S):
                 cells = []

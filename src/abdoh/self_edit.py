@@ -157,6 +157,15 @@ class SelfEditor:
             raise SelfEditError(
                 "Running programs is off in your permissions, so I didn't save the run step."
             )
+        for k, value in steps:
+            if k == "open_url" and value and not value.lower().startswith(("http://", "https://")):
+                raise SelfEditError(
+                    "I can only save web links in commands and modes, so nothing was saved."
+                )
+            if k in APP_ACTIONS and value and _looks_like_a_path(value) and not self.cfg.allow_run:
+                raise SelfEditError(
+                    "Running programs by path is off in your permissions, so nothing was saved."
+                )
         if self.find_app is None:
             return
         for k, value in steps:

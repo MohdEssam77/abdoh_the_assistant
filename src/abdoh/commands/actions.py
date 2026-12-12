@@ -60,14 +60,11 @@ def open_app(name: str) -> None:
             elif lnk := _windows_start_menu_shortcut(name):
                 os.startfile(lnk)  # type: ignore[attr-defined]
             else:
-                # `start` resolves registered app names like "notepad" or "chrome". No console
-                # window flashing; never waiting forever (an unknown name shows Windows' dialog).
-                subprocess.run(
-                    ["cmd", "/c", "start", "", name],
-                    check=True,
-                    timeout=15,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+                # Resolve registered app names like "notepad" or "chrome" via ShellExecuteW
+                # without invoking cmd.exe (avoids shell metacharacter injection).
+                if not name.strip() or any(c in name for c in "&|<>^%\r\n"):
+                    raise ActionError(f"I couldn't open {name}.")
+                os.startfile(name)  # type: ignore[attr-defined]
         elif sys.platform == "darwin":
             args = ["open", str(path)] if path.exists() else ["open", "-a", name]
             subprocess.run(args, check=True)

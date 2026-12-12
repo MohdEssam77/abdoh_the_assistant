@@ -343,21 +343,9 @@ class GeminiPlanBrain(Brain):
         if self._agent is None:
             return
         name, data = tool_of(params.get("toolCall") or {}, self.folder())
-        yes = work.allowed(self.cfg, name) and self._inside(data.get("file_path"))
+        yes = work.allowed(self.cfg, name, data, base=self.folder())
         log.info("Gemini plan asked to use %s: %s", name, "allowed" if yes else "refused")
         self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
-
-    def _inside(self, path) -> bool:
-        """A file it asks about is in claude.folders (when there are some)."""
-        from pathlib import Path
-
-        if not path or not self.only:
-            return True
-        try:
-            found = Path(str(path)).expanduser().resolve()
-        except (OSError, ValueError):
-            return False
-        return any(found.is_relative_to(f.resolve()) for f in self.only)
 
     def _on_update(self, session_id: str, update: dict) -> None:
         from abdoh.codoh.agents.acp import text_of

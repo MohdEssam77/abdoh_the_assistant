@@ -71,3 +71,10 @@ def test_text_html_and_what_has_no_text():
         text_of_file("files.zip", b"...")
     with pytest.raises(NoText, match="couldn't be opened"):
         text_of_file("broken.pdf", b"not a pdf")
+
+
+def test_office_zip_bomb_is_rejected(monkeypatch):
+    monkeypatch.setattr("abdoh.google.files.MAX_ZIP_ENTRY_BYTES", 500)
+    huge = office({"word/document.xml": "<w:p><w:t>" + ("A" * 2000) + "</w:t></w:p>"})
+    with pytest.raises(NoText, match="too large"):
+        text_of_file("bomb.docx", huge)

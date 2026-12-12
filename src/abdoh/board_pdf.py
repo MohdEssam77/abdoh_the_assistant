@@ -113,6 +113,9 @@ def page(cards: list[str], title: str, when: datetime | None = None, web: Path =
     body = "\n".join(_safe(card) for card in cards)
     return (
         '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline' file:; "
+        'img-src data: file:; font-src file:;">'
         f'<title>{name}</title><link rel="stylesheet" href="{katex}">'
         f"<style>{PRINT_CSS}</style></head><body>"
         f"<header><h1>{name}</h1><small>Abdoh's board, {when:%d %B %Y, %H:%M}</small></header>"

@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import struct
+import sys
 import threading
 import time
 import urllib.error
@@ -120,7 +121,15 @@ class PushKeys:
                 return self._private
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
-                self._private = _private_from(unb64(data["private"]))
+                if "private_dpapi" in data:
+                    from abdoh.claude.chatgpt import _unprotect
+
+                    raw = _unprotect(unb64(data["private_dpapi"]))
+                else:
+                    raw = unb64(data["private"])
+                self._private = _private_from(raw)
+                if "private_dpapi" not in data and sys.platform == "win32":
+                    self._save(raw)  # migrate legacy plaintext key to DPAPI
             except FileNotFoundError:
                 self._private = None
             except (OSError, ValueError, KeyError, TypeError):
@@ -131,11 +140,20 @@ class PushKeys:
                 ec, curve = _curve()
                 self._private = ec.generate_private_key(curve)
                 raw = self._private.private_numbers().private_value.to_bytes(32, "big")
-                public = b64(_public_bytes(self._private))
-                write_atomic(self.path, json.dumps({"private": b64(raw), "public": public}) + "\n")
+                self._save(raw)
                 log.info("Made the keys for notifications on the phone")
             self._public = _public_bytes(self._private)
             return self._private
+
+    def _save(self, raw: bytes) -> None:
+        public = b64(_public_bytes(self._private))
+        if sys.platform == "win32":
+            from abdoh.claude.chatgpt import _protect
+
+            payload = {"private_dpapi": b64(_protect(raw)), "public": public}
+        else:
+            payload = {"private": b64(raw), "public": public}
+        write_atomic(self.path, json.dumps(payload) + "\n")
 
     @property
     def public(self) -> str:

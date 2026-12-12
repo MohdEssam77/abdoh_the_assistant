@@ -187,6 +187,39 @@ def test_an_attachment_is_saved_in_downloads_and_opened(tmp_path, monkeypatch):
     assert (tmp_path / result["name"]).read_bytes() == b"%PDF" and opened
 
 
+def test_dangerous_attachment_is_revealed_not_executed_and_reserved_name_sanitized(
+    tmp_path, monkeypatch
+):
+    import subprocess
+    import sys
+
+    from abdoh.claude import code
+    from abdoh.google import mailbox
+
+    class Box:
+        def attachment(self, mid, index):
+            return "invoice.exe", b"MZ"
+
+    monkeypatch.setattr(mailbox, "connected_mailbox", lambda cfg: Box())
+    monkeypatch.setattr(code, "user_folders", lambda: {"Downloads": tmp_path})
+    opened, revealed = [], []
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: revealed.append(args))
+    state = UiState()
+    state.feed("mail_view", {"key": "m1", "id": "1001", "subject": "x"})
+    api = AppApi(None, state, Config(app_dir=tmp_path), open_path=opened.append)
+    result = api.mail_attachment("m1", 0, "open")
+    assert result["ok"] and result["name"] == "invoice.exe"
+    if sys.platform == "win32":
+        assert opened == [] and revealed and revealed[0][0] == "explorer"
+    else:
+        assert opened == [str(tmp_path)]
+
+    mail = EmailMessage()
+    mail.set_content("Hi")
+    mail.add_attachment(b"x", maintype="text", subtype="plain", filename="CON.txt")
+    assert attachment(mail, 0)[0] == "_CON.txt"
+
+
 def test_tags_without_an_end_dont_hide_the_rest():
     cleaned = clean_html(
         "<title>Newsletter</title><embed src='x.swf'><p>One</p><script src='x.js'/>"

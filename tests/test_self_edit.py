@@ -189,8 +189,21 @@ def test_an_unknown_app_is_named_back(files):
     with pytest.raises(SelfEditError, match="I can't find an app called Spotfy"):
         save(editor(files), "command", {"name": "Music", "triggers": ["music"],
                                         "actions": [{"open_app": "Spotfy"}]})  # fmt: skip
-    save(editor(files), "command", {"name": "Notes", "triggers": ["notes"],
-                                    "actions": [{"open_app": "C:\\Tools\\notes.exe"}]})  # fmt: skip
+    notes = {
+        "name": "Notes",
+        "triggers": ["notes"],
+        "actions": [{"open_app": r"C:\Tools\notes.exe"}],
+    }
+    with pytest.raises(SelfEditError, match="Running programs by path is off"):
+        save(editor(files), "command", notes)
+    save(editor(files, allow_run=True), "command", notes)
+    local = {
+        "name": "Local",
+        "triggers": ["local"],
+        "actions": [{"open_url": "file:///C:/Windows/cmd.exe"}],
+    }
+    with pytest.raises(SelfEditError, match="web links"):
+        save(editor(files), "command", local)
 
 
 def test_run_steps_need_allow_run(files):

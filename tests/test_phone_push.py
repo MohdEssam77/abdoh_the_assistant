@@ -97,13 +97,26 @@ def make_push(tmp_path, status=201):
 
 
 def test_the_keys_are_made_once_and_kept(tmp_path):
+    import sys
+
     keys = PushKeys(tmp_path / "push_keys.json")
     assert not (tmp_path / "push_keys.json").exists()  # not until they're needed
     public = keys.public
     assert len(unb64(public)) == 65 and unb64(public)[0] == 4
     saved = json.loads((tmp_path / "push_keys.json").read_text())
-    assert saved["public"] == public and len(unb64(saved["private"])) == 32
+    assert saved["public"] == public
+    if sys.platform == "win32":
+        assert "private_dpapi" in saved and "private" not in saved
+    else:
+        assert len(unb64(saved["private"])) == 32
     assert PushKeys(tmp_path / "push_keys.json").public == public  # after a restart
+    # Legacy plaintext push_keys.json still loads cleanly (and migrates on Windows)
+    legacy = tmp_path / "legacy_push_keys.json"
+    legacy.write_text(json.dumps({"private": RFC["as_private"], "public": "ignored"}))
+    legacy_pub = PushKeys(legacy).public
+    assert len(unb64(legacy_pub)) == 65
+    if sys.platform == "win32":
+        assert "private_dpapi" in json.loads(legacy.read_text())
     (tmp_path / "push_keys.json").write_text("{broken")
     assert PushKeys(tmp_path / "push_keys.json").public != public  # unreadable: new ones
 

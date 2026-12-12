@@ -85,6 +85,45 @@ def test_approvals_follow_abdohs_settings(tmp_path):
     ]
 
 
+def test_approvals_enforce_claude_folders(tmp_path):
+    allowed_dir = tmp_path / "allowed"
+    allowed_dir.mkdir()
+    cfg = Config(app_dir=tmp_path)
+    cfg.claude.folders = [str(allowed_dir)]
+    asks = worker(
+        {
+            "type": "approval",
+            "id": "in",
+            "tool": "Read",
+            "input": {"file_path": str(allowed_dir / "a.txt")},
+        },
+        {
+            "type": "approval",
+            "id": "out",
+            "tool": "Read",
+            "input": {"file_path": str(tmp_path / "secret.txt")},
+        },
+        {
+            "type": "approval",
+            "id": "grep_out",
+            "tool": "Grep",
+            "input": {"path": str(tmp_path), "pattern": "x"},
+        },
+        {"type": "approval", "id": "bash", "tool": "Bash", "input": {"command": "dir"}},
+        {"type": "approval", "id": "web", "tool": "WebSearch", "input": {"query": "news"}},
+        {"type": "text", "delta": "Done."},
+        DONE,
+    )
+    work.run(cfg, asks, "task", "request")
+    assert [(i, ok) for i, ok, _ in FakeChat.made[-1].answers] == [
+        ("in", True),
+        ("out", False),
+        ("grep_out", False),
+        ("bash", False),
+        ("web", True),
+    ]
+
+
 def test_a_failed_task_says_why(tmp_path):
     failed = worker({"type": "done", "ok": False, "error": "Your Gemini key's limit is used up."})
     with pytest.raises(work.WorkError, match="limit is used up"):

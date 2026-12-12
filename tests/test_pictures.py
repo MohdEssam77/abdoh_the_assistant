@@ -45,6 +45,17 @@ OPENVERSE_FOUND = {
 }  # fmt: skip
 
 
+@pytest.fixture(autouse=True)
+def public_dns(monkeypatch):
+    """Offline tests resolve public mock hosts without hitting the network."""
+    import socket
+
+    def fake_resolve(host, port, type=0):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr("abdoh.pictures._resolve", fake_resolve)
+
+
 def network(commons=COMMONS_FOUND, openverse=OPENVERSE_FOUND, image=JPEG, mime="image/jpeg",
             status=200):  # fmt: skip
     asked = []
@@ -108,6 +119,36 @@ def test_a_link_claude_found(tmp_path):
     ]
     with pytest.raises(PictureError, match="secure"):
         Pictures(tmp_path, client).find("http://example.org/basil.jpg")
+
+
+def test_private_hosts_and_unsafe_redirects_are_blocked(tmp_path):
+    import socket
+
+    client, asked = network()
+    for bad in (
+        "https://127.0.0.1/pic.jpg",
+        "https://localhost/pic.jpg",
+        "https://169.254.169.254/latest/meta-data",
+        "https://192.168.1.5/pic.jpg",
+    ):
+        with pytest.raises(PictureError, match="public"):
+            Pictures(tmp_path, client).find(bad)
+    assert asked == []
+
+    # DNS resolving to loopback is rejected too
+    def to_loopback(host, port, type=0):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    with pytest.raises(PictureError, match="public"):
+        Pictures(tmp_path, client, resolve=to_loopback).find("https://rebind.example/a.jpg")
+
+    # Redirect from HTTPS to HTTP or loopback is blocked
+    def redirect_http(request: httpx.Request):
+        return httpx.Response(302, headers={"location": "http://127.0.0.1:47811/api/state"})
+
+    redir_client = httpx.Client(transport=httpx.MockTransport(redirect_http), follow_redirects=True)
+    with pytest.raises(PictureError, match="secure"):
+        Pictures(tmp_path, redir_client).find("https://example.org/redir.jpg")
 
 
 @pytest.mark.parametrize(

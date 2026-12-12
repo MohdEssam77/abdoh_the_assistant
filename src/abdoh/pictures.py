@@ -11,14 +11,16 @@ Each picture has a credit line: who made it and its license.
 import base64
 import hashlib
 import html
+import ipaddress
 import logging
 import re
 import shutil
+import socket
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from abdoh import __version__
 
@@ -26,7 +28,52 @@ log = logging.getLogger(__name__)
 
 FOLDER = "board"
 MAX_BYTES = 5_000_000
+MAX_REDIRECTS = 5
 KEEP_DAYS = 7
+_resolve = socket.getaddrinfo
+
+
+def _is_public_ip(raw: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(raw)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        ip.is_global
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def _check_public_https(url: str, resolve=None) -> None:
+    """Allow only public HTTPS destinations (prevents SSRF and HTTPS->HTTP downgrade)."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() != "https":
+        raise PictureError("I only open pictures from secure (https) links.")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise PictureError("I only open pictures from public web addresses.")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        if not _is_public_ip(host):
+            raise PictureError("I only open pictures from public web addresses.")
+        return
+    lookup = _resolve if resolve is None else resolve
+    try:
+        infos = lookup(host, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise PictureError("That picture didn't load.") from e
+    if not infos or not all(_is_public_ip(info[4][0]) for info in infos):
+        raise PictureError("I only open pictures from public web addresses.")
 TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OPENVERSE = "https://api.openverse.org/v1/images/"
@@ -136,18 +183,19 @@ def _plain(markup: str) -> str:
 class Pictures:
     """Finds and keeps pictures. `http` is an httpx.Client (a fake one in tests)."""
 
-    def __init__(self, folder: Path, http=None, ai=None):
+    def __init__(self, folder: Path, http=None, ai=None, resolve=None):
         self.folder = Path(folder)
         self._http = http
         # ai(description) -> (bytes, mime, credit): a picture made by AI (OpenRouter); raises
         # PictureError when it can't (no key, too little credit)
         self._ai = ai
+        self._resolve = resolve
 
     def _client(self):
         if self._http is None:
             import httpx
 
-            self._http = httpx.Client(timeout=20.0, follow_redirects=True, headers=HEADERS)
+            self._http = httpx.Client(timeout=20.0, follow_redirects=False, headers=HEADERS)
         return self._http
 
     def find(self, what: str) -> Picture:
@@ -254,21 +302,33 @@ class Pictures:
                 return Picture(kept, mime, credit, title)
         if not url.lower().startswith("https://"):
             raise PictureError("I only open pictures from secure (https) links.")
+        current = url
         try:
-            with self._client().stream("GET", url) as r:
-                if r.status_code != 200:
-                    raise PictureError(f"That picture didn't load ({r.status_code}).")
-                mime = r.headers.get("content-type", "").split(";")[0].strip().lower()
-                if mime not in TYPES:
-                    raise PictureError("That link isn't a picture.")
-                size = int(r.headers.get("content-length") or 0)
-                if size > MAX_BYTES:
-                    raise PictureError("That picture is too big.")
-                data = b""
-                for chunk in r.iter_bytes():
-                    data += chunk
-                    if len(data) > MAX_BYTES:
+            for _ in range(MAX_REDIRECTS + 1):
+                _check_public_https(current, self._resolve)
+                with self._client().stream("GET", current, follow_redirects=False) as r:
+                    if r.status_code in (301, 302, 303, 307, 308):
+                        location = r.headers.get("location")
+                        if not location:
+                            raise PictureError(f"That picture didn't load ({r.status_code}).")
+                        current = urljoin(current, location)
+                        continue
+                    if r.status_code != 200:
+                        raise PictureError(f"That picture didn't load ({r.status_code}).")
+                    mime = r.headers.get("content-type", "").split(";")[0].strip().lower()
+                    if mime not in TYPES:
+                        raise PictureError("That link isn't a picture.")
+                    size = int(r.headers.get("content-length") or 0)
+                    if size > MAX_BYTES:
                         raise PictureError("That picture is too big.")
+                    data = b""
+                    for chunk in r.iter_bytes():
+                        data += chunk
+                        if len(data) > MAX_BYTES:
+                            raise PictureError("That picture is too big.")
+                    break
+            else:
+                raise PictureError("That picture redirected too many times.")
         except PictureError:
             raise
         except Exception as e:

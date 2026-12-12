@@ -15,10 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def release(tag="v0.4.0", asset=True, **extra):
+    dl = f"https://github.com/x/y/releases/download/{tag}/{ASSET}"
     data = {
         "tag_name": tag,
         "html_url": f"https://github.com/x/y/releases/tag/{tag}",
-        "assets": [{"name": ASSET, "browser_download_url": f"https://dl/{tag}/{ASSET}"}]
+        "assets": [{"name": ASSET, "browser_download_url": dl}]
         if asset
         else [],
     }
@@ -29,6 +30,8 @@ def test_versions():
     assert version_tuple("v0.3.1") == (0, 3, 1)
     assert version_tuple("1.2") == (1, 2)
     assert version_tuple("nightly") == ()
+    assert version_tuple('v1.0.0" & calc & "') == ()
+    assert version_tuple("v1.0.0/../../evil") == ()
     assert is_newer("v0.4.0", "0.3.0")
     assert is_newer("0.3.10", "0.3.9")
     assert is_newer("1.0", "0.9.9")
@@ -41,7 +44,7 @@ def test_latest_release_with_the_installer():
     assert latest_release(lambda url: release()) == {
         "version": "0.4.0",
         "url": "https://github.com/x/y/releases/tag/v0.4.0",
-        "download": f"https://dl/v0.4.0/{ASSET}",
+        "download": f"https://github.com/x/y/releases/download/v0.4.0/{ASSET}",
         "size": 0,
     }
     data = release()
@@ -211,41 +214,49 @@ def opener(data):
 
 INSTALLER = b"MZ" + b"x" * 3_000_000  # a few chunks
 SHA = __import__("hashlib").sha256(INSTALLER).hexdigest()
+DL_URL = f"https://github.com/x/y/releases/download/v9.0.0/{ASSET}"
 
 
 def test_the_installer_is_downloaded_and_checked(tmp_path):
-    from abdoh.updates import download
+    from abdoh.updates import NOT_AN_INSTALLER, UpdateError, download
 
     shown = []
     target = tmp_path / "Abdoh-Setup-9.0.0.exe"
-    got = download("https://dl/x.exe", target, len(INSTALLER), SHA, shown.append, opener(INSTALLER))
+    got = download(DL_URL, target, len(INSTALLER), SHA, shown.append, opener(INSTALLER))
     assert got == target and target.read_bytes() == INSTALLER
     assert shown[-1] == 100 and shown == sorted(shown) and not (tmp_path / "x.part").exists()
     again = opener(INSTALLER)
-    download("https://dl/x.exe", target, len(INSTALLER), SHA, opener=again)
+    download(DL_URL, target, len(INSTALLER), SHA, opener=again)
     assert again.asked == []  # already here and right: not downloaded twice
+    for bad_url in ("http://github.com/x/y/a.exe", "file:///C:/a.exe", "https://evil.test/a.exe"):
+        with pytest.raises(UpdateError, match=NOT_AN_INSTALLER):
+            download(bad_url, target, len(INSTALLER), SHA, opener=again)
 
 
-@pytest.mark.parametrize("size, sha", [(5, SHA), (len(INSTALLER), "0" * 64)])
+@pytest.mark.parametrize("size, sha", [(5, SHA), (len(INSTALLER), "0" * 64), (len(INSTALLER), "")])
 def test_a_download_that_doesnt_match_is_thrown_away(tmp_path, size, sha):
     from abdoh.updates import BROKEN, UpdateError, download
 
     target = tmp_path / "Abdoh-Setup.exe"
     with pytest.raises(UpdateError, match=BROKEN):
-        download("https://dl/x.exe", target, size, sha, opener=opener(INSTALLER))
+        download(DL_URL, target, size, sha, opener=opener(INSTALLER))
     assert not target.exists() and list(tmp_path.iterdir()) == []
 
 
 def test_the_helper_installs_quietly_after_abdoh_closes_and_starts_it(tmp_path):
-    from abdoh.updates import helper_script
+    from abdoh.updates import helper_env, helper_script
 
-    script = helper_script(tmp_path / "Abdoh-Setup-9.0.0.exe", tmp_path, exe=tmp_path / "Abdoh.exe")
+    setup = tmp_path / "Abdoh-Setup-9.0.0.exe"
+    exe = tmp_path / "Abdoh.exe"
+    script = helper_script(setup, tmp_path, exe=exe)
     text = script.read_text(encoding="utf-8")
     lines = [line for line in text.splitlines() if line and not line.startswith(("@", "rem"))]
     assert lines[0].startswith("ping")  # Abdoh closes first
     assert "/wait" in lines[1] and "/VERYSILENT" in lines[1] and "/SUPPRESSMSGBOXES" in lines[1]
-    assert str(tmp_path / "Abdoh-Setup-9.0.0.exe") in lines[1] and "/LOG=" in lines[1]
-    assert str(tmp_path / "Abdoh.exe") in lines[2] and "run --show" in lines[2]  # then again
+    assert "%ABDOH_UPDATE_SETUP%" in lines[1] and "/LOG=" in lines[1]
+    assert "%ABDOH_UPDATE_EXE%" in lines[2] and "run --show" in lines[2]  # then again
+    env = helper_env(setup, tmp_path, exe=exe)
+    assert env["ABDOH_UPDATE_SETUP"] == str(setup) and env["ABDOH_UPDATE_EXE"] == str(exe)
 
 
 def test_the_helper_outlives_abdoh():
@@ -276,7 +287,7 @@ def test_installing_downloads_hands_over_and_closes(tmp_path):
 
     updater = Updater(statuses.append, lambda: ready.append(True), tmp_path, frozen=True,
                       fetch=fetch, start=started.append)  # fmt: skip
-    first = updater.install({"version": "9.0.0", "download": "https://dl/Abdoh-Setup.exe"})
+    first = updater.install({"version": "9.0.0", "download": DL_URL, "sha256": SHA})
     assert first["state"] == "downloading"
     updater._thread.join(5)
     assert [s["state"] for s in statuses][-1] == "installing" and ready == [True]
@@ -285,12 +296,26 @@ def test_installing_downloads_hands_over_and_closes(tmp_path):
 
 
 def test_installing_from_source_or_without_an_installer_says_why(tmp_path):
-    from abdoh.updates import FROM_SOURCE, NOT_AN_INSTALLER, Updater
+    from abdoh.updates import BROKEN, FROM_SOURCE, NOT_AN_INSTALLER, Updater
 
-    release = {"version": "9.0.0", "download": "https://dl/Abdoh-Setup.exe"}
+    release = {"version": "9.0.0", "download": DL_URL, "sha256": SHA}
     assert Updater(folder=tmp_path, frozen=False).install(release)["error"] == FROM_SOURCE
-    page = {"version": "9.0.0", "download": "https://github.com/x/y/releases/tag/v9.0.0"}
+    page = {
+        "version": "9.0.0",
+        "download": "https://github.com/x/y/releases/tag/v9.0.0",
+        "sha256": SHA,
+    }
     assert Updater(folder=tmp_path, frozen=True).install(page)["error"] == NOT_AN_INSTALLER
+    evil_host = {
+        "version": "9.0.0",
+        "download": "https://evil.example/Abdoh-Setup.exe",
+        "sha256": SHA,
+    }
+    assert Updater(folder=tmp_path, frozen=True).install(evil_host)["error"] == NOT_AN_INSTALLER
+    no_sha = {"version": "9.0.0", "download": DL_URL}
+    assert Updater(folder=tmp_path, frozen=True).install(no_sha)["error"] == BROKEN
+    bad_ver = {"version": '9.0.0" & calc', "download": DL_URL, "sha256": SHA}
+    assert Updater(folder=tmp_path, frozen=True).install(bad_ver)["error"] == BROKEN
 
 
 def test_a_failed_download_is_said_and_can_be_tried_again(tmp_path):
@@ -304,7 +329,7 @@ def test_a_failed_download_is_said_and_can_be_tried_again(tmp_path):
 
     statuses = []
     updater = Updater(statuses.append, folder=tmp_path, frozen=True, fetch=fetch)
-    release = {"version": "9.0.0", "download": "https://dl/Abdoh-Setup.exe"}
+    release = {"version": "9.0.0", "download": DL_URL, "sha256": SHA}
     updater.install(release)
     updater._thread.join(5)
     assert statuses[-1] == {"state": "failed", "version": "9.0.0", "error": BROKEN}
@@ -318,7 +343,7 @@ def test_the_window_installs_and_abdoh_closes(app_dir, monkeypatch):
 
     monkeypatch.setattr(module, "UPDATE_CLOSE_SECONDS", 0)
     bus = Bus()
-    latest = {"version": "9.0.0", "download": "https://dl/Abdoh-Setup.exe", "url": "https://page"}
+    latest = {"version": "9.0.0", "download": DL_URL, "sha256": SHA, "url": "https://page"}
     api = AppApi(bus, UiState(), load_config(app_dir), check_for_update=lambda force: latest)
     job = api._update_job()
     job.frozen = True

@@ -87,6 +87,27 @@ def test_only_the_chosen_folders_when_there_are_some(tmp_path, home):
         file_to_send(str(cv), config(tmp_path, allow_files=False), home, folders(home))
 
 
+def test_sensitive_files_and_dot_abdoh_never_go(tmp_path, home):
+    from abdoh.phone.files import SENSITIVE_FILE
+
+    dot_abdoh = home / ".abdoh"
+    dot_abdoh.mkdir()
+    (dot_abdoh / "update.json").write_text("{}")
+    ssh = home / ".ssh"
+    ssh.mkdir()
+    (ssh / "id_rsa").write_text("secret")
+    (home / "Documents" / ".env").write_text("KEY=1")
+    (home / "Documents" / "cert.pem").write_text("pem")
+    cfg = config(tmp_path)
+    with pytest.raises(FileProblem) as e1:
+        file_to_send(str(dot_abdoh / "update.json"), cfg, home, folders(home))
+    assert str(e1.value) == ABDOHS_OWN
+    for p in (ssh / "id_rsa", home / "Documents" / ".env", home / "Documents" / "cert.pem"):
+        with pytest.raises(FileProblem) as e:
+            file_to_send(str(p), cfg, home, folders(home))
+        assert str(e.value) == SENSITIVE_FILE
+
+
 # ----- from the phone -----
 
 

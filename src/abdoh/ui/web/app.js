@@ -895,7 +895,7 @@ function fileSize(bytes) {
 }
 function mailFrame(card) {
   const frame = el("iframe", { class: "mail-frame", title: card.subject || "Email", referrerpolicy: "no-referrer",
-    sandbox: "allow-same-origin allow-popups allow-popups-to-escape-sandbox" });
+    sandbox: "allow-same-origin" });
   const fit = () => {
     const doc = frame.contentDocument;
     if (!doc || !doc.documentElement) return;

@@ -26,8 +26,28 @@ NOT_ALLOWED = (
     "isn't in them."
 )
 ABDOHS_OWN = "That's one of Abdoh's own files, with your keys and settings: I won't send it."
+SENSITIVE_FILE = "I can't send private keys or credential files to your phone."
 TOO_BIG = "That file is too big to send to the phone (1 GB at most)."
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_SENSITIVE_DIRS = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".claude", ".codex", ".docker"})
+_SENSITIVE_NAMES = frozenset(
+    {
+        ".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+        "google_client.json", "credentials.json",
+        "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    }
+)
+_SENSITIVE_EXTS = frozenset({".pem", ".key", ".p12", ".pfx"})
+
+
+def _is_sensitive(path: Path) -> bool:
+    parts = {part.lower() for part in path.parts}
+    if parts & _SENSITIVE_DIRS:
+        return True
+    name = path.name.lower()
+    if name in _SENSITIVE_NAMES or name.startswith(".env."):
+        return True
+    return path.suffix.lower() in _SENSITIVE_EXTS
 
 
 class FileProblem(Exception):
@@ -77,8 +97,11 @@ def file_to_send(text: str, cfg, home: Path | None = None, folders: dict | None 
         raise FileProblem(NOT_FOUND)
     if not cfg.claude.allow_files or not any(_inside(path, r) for r in roots(cfg, home, folders)):
         raise FileProblem(NOT_ALLOWED)
-    if _inside(path, Path(cfg.app_dir)):
+    user_home = Path(home or Path.home())
+    if _inside(path, Path(cfg.app_dir)) or _inside(path, user_home / ".abdoh"):
         raise FileProblem(ABDOHS_OWN)
+    if _is_sensitive(path):
+        raise FileProblem(SENSITIVE_FILE)
     if path.stat().st_size > MAX_SEND:
         raise FileProblem(TOO_BIG)
     return path

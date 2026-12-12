@@ -42,6 +42,7 @@ class FakeEdge:
 def test_the_printable_page():
     html = page([CARD], "Chef <board>", WHEN)
     assert html.startswith("<!doctype html>") and "katex.min.css" in html
+    assert 'http-equiv="Content-Security-Policy"' in html
     assert "<h1>Chef &lt;board&gt;</h1>" in html and "25 November 2026, 12:03" in html
     assert CARD in html and "@page" in html
 

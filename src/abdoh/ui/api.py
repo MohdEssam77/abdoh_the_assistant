@@ -28,6 +28,26 @@ from abdoh.settings import save_settings as _save_settings
 log = logging.getLogger(__name__)
 
 MIC_VOLUME = 90  # what "turn my microphone up" sets it to
+DANGEROUS_ATTACHMENT_EXTENSIONS = frozenset(
+    {
+        ".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe",
+        ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".scr", ".msi", ".msp",
+        ".pif", ".reg", ".cpl", ".dll", ".jar", ".msc", ".vb", ".sct", ".inf",
+        ".url", ".application", ".appref-ms",
+    }
+)
+
+
+def _mark_from_internet(path: Path) -> None:
+    """Attach Windows Mark-of-the-Web (ZoneId=3) so SmartScreen and Protected View apply."""
+    if sys.platform != "win32":
+        return
+    try:
+        Path(f"{path}:Zone.Identifier").write_text(
+            "[ZoneTransfer]\r\nZoneId=3\r\n", encoding="ascii"
+        )
+    except OSError:
+        pass
 
 
 class UiState:
@@ -337,12 +357,13 @@ class AppApi:
             name, data = mailbox.attachment(shown["id"], int(index))
             path = free_path(user_folders()["Downloads"], name)
             path.write_bytes(data)
+            _mark_from_internet(path)
         except GoogleError as e:
             return {"ok": False, "error": str(e)}
         except (OSError, ValueError) as e:
             log.warning("Couldn't save an attachment: %s", e)
             return {"ok": False, "error": f"I couldn't save it in Downloads: {e}"}
-        if how == "open":
+        if how == "open" and path.suffix.lower() not in DANGEROUS_ATTACHMENT_EXTENSIONS:
             self._open_path(str(path))
         elif sys.platform == "win32":
             import subprocess

@@ -107,6 +107,7 @@ def test_slots_and_new_actions_are_valid():
         (["{a} and {a}"], [{"say": "{a}"}], "same slot twice"),
         (["search {query}", "search"], [{"say": "{query}"}], "every trigger needs"),
         (["run {thing}"], [{"run": "echo {thing}"}], "unsafe"),
+        (["open {app}"], [{"open_app": "{app}"}], "unsafe"),
         (["louder"], [{"media": "louder"}], "media must be one of"),
         (["egg"], [{"timer": "soon"}], "duration"),
     ],

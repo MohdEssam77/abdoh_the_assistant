@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 SECONDS = 300.0  # a task gets five minutes
 # Tools that only reach the web: allowed by claude.allow_web; everything else by allow_files.
 WEB_TOOLS = {"websearch", "webfetch", "web_search", "web_fetch", "fetch", "search_web"}
+SHELL_TOOLS = {"bash", "execute", "shell", "command", "terminal"}
+PATH_KEYS = ("file_path", "path", "directory", "dir", "cwd", "target_file", "source", "destination")
 TOO_LONG = "The task took too long, so I stopped it."
 FAILED = "{who} couldn't do the task."
 STOPPED = "Stopped."
@@ -81,11 +83,66 @@ def wanted(cfg: Config) -> bool:
     return bool(cfg.claude.allow_files or cfg.claude.allow_web)
 
 
-def allowed(cfg: Config, tool: str) -> bool:
-    """An approval the agent asks for, answered by Abdoh's settings."""
+def _paths_in(data: dict | None) -> list[str]:
+    if not isinstance(data, dict):
+        return []
+    found: list[str] = []
+    for key in PATH_KEYS:
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            found.append(val.strip())
+    for item in data.get("paths") or []:
+        if isinstance(item, str) and item.strip():
+            found.append(item.strip())
+    for loc in data.get("locations") or []:
+        if isinstance(loc, dict) and isinstance(loc.get("path"), str) and loc["path"].strip():
+            found.append(loc["path"].strip())
+    return found
+
+
+def inside_folders(
+    cfg: Config, tool: str, data: dict | None = None, base: Path | None = None
+) -> bool:
+    """Enforce claude.folders across file, search, and shell tools."""
+    name = str(tool or "").strip().lower()
+    if name in WEB_TOOLS:
+        return True
+    only = [Path(f).expanduser().resolve() for f in cfg.claude.folders if str(f).strip()]
+    if not only:
+        return True
+    if name in SHELL_TOOLS:
+        return False
+    paths = _paths_in(data)
+    if not paths:
+        if base is None:
+            return False
+        try:
+            resolved = Path(base).expanduser().resolve()
+        except (OSError, ValueError):
+            return False
+        return any(resolved.is_relative_to(folder) for folder in only)
+    for raw in paths:
+        try:
+            candidate = Path(raw).expanduser()
+            if not candidate.is_absolute() and base is not None:
+                candidate = Path(base) / candidate
+            resolved = candidate.resolve()
+        except (OSError, ValueError):
+            return False
+        if not any(resolved.is_relative_to(folder) for folder in only):
+            return False
+    return True
+
+
+def allowed(
+    cfg: Config, tool: str, data: dict | None = None, base: Path | None = None
+) -> bool:
+    """An approval the agent asks for, answered by Abdoh's settings (and claude.folders)."""
     if str(tool or "").strip().lower() in WEB_TOOLS:
         return bool(cfg.claude.allow_web)
-    return bool(cfg.claude.allow_files)
+    if not cfg.claude.allow_files:
+        return False
+    return inside_folders(cfg, tool, data, base=base)
 
 
 def worker_for(
@@ -215,7 +272,8 @@ def run(
     its last tool). Approvals are answered by Abdoh's settings. Raises WorkError."""
     events: queue.Queue = queue.Queue()
     stop = stop or threading.Event()
-    chat = worker.make(folder_for(cfg, home), events.put)
+    folder = folder_for(cfg, home)
+    chat = worker.make(folder, events.put)
     parts: list[str] = [""]  # what it said, a new part after each tool
     used: list[str] = []  # the tools it used, for the log
     end = clock() + seconds
@@ -239,7 +297,7 @@ def run(
                 used.append(str(event.get("name") or ""))
                 parts.append("")
             elif kind == "approval":
-                yes = allowed(cfg, event.get("tool", ""))
+                yes = allowed(cfg, event.get("tool", ""), event.get("input"), base=folder)
                 log.info("Work: %s asks for %s: %s", worker.who, event.get("tool"),
                          "allowed" if yes else "refused")  # fmt: skip
                 chat.answer(str(event.get("id")), yes, data=event.get("input"),

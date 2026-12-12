@@ -790,14 +790,16 @@ async function keepPhoto() {
 const SIRI_LINKS = { ask: "https://www.icloud.com/shortcuts/a9677389d8204000ba521c9a4476684c", share: "https://www.icloud.com/shortcuts/a73292ece7464196b0ea3ec571911436", look: "https://www.icloud.com/shortcuts/073fb24149dd49cbb0223e50f6f9f1fe" };
 const SIRI_TITLES = { ask: "Add to Siri", share: "Add to the share sheet", look: "Look at my screen" };
 const SHORTCUT_KEY = "abdoh.shortcut";
+let cachedShortcutKey = "";
 
 async function shortcutKey(fresh = false) {
   if (DEMO) return "q8Zr1VtM0cX7yKpLw2Hn5BdE9sJf3UaG4iTo6RvYbNk";
-  let key = localStorage.getItem(SHORTCUT_KEY) || "";
-  const made = key && !fresh ? (await api("GET", "/api/shortcut")).made : false;
+  try { localStorage.removeItem(SHORTCUT_KEY); } catch (error) { /* clear legacy storage */ }
+  let key = fresh ? "" : cachedShortcutKey;
+  const made = key ? (await api("GET", "/api/shortcut")).made : false;
   if (!made) {
     key = (await api("POST", "/api/shortcut")).key;
-    localStorage.setItem(SHORTCUT_KEY, key);
+    cachedShortcutKey = key;
   }
   return key;
 }
