@@ -44,6 +44,7 @@ from abdoh.google.gmail import (
     _short,
     without_quotes,
 )
+from abdoh.google.mailview import _head
 
 log = logging.getLogger(__name__)
 
@@ -723,14 +724,6 @@ def _quit(smtp) -> None:
 
 
 # ----- the messages -----
-
-
-def _head(mail, name: str) -> str:
-    try:
-        value = mail.get(name)
-    except Exception:  # a broken header is left out
-        return ""
-    return " ".join(str(value).split()) if value is not None else ""
 
 
 def text_of(mail) -> str:

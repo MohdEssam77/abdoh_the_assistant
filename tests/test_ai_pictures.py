@@ -124,6 +124,26 @@ def test_no_key():
         make_picture(None, FLUX, "a kitchen")
 
 
+def test_corrupt_image_response_is_refused():
+    def bad_json(request: httpx.Request):
+        if request.url.path == "/api/v1/images":
+            return httpx.Response(200, content=b"<html>proxy error</html>")
+        return httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(bad_json))
+    with pytest.raises(PictureRefused, match="couldn't be made"):
+        make_picture("sk-or-test", FLUX, "a cat", http)
+
+    def bad_b64(request: httpx.Request):
+        if request.url.path == "/api/v1/images":
+            return httpx.Response(200, json={"data": [{"b64_json": "!!!not-base64!!!"}]})
+        return httpx.Response(404)
+
+    http2 = httpx.Client(transport=httpx.MockTransport(bad_b64))
+    with pytest.raises(PictureRefused, match="couldn't be made"):
+        make_picture("sk-or-test", FLUX, "a cat", http2)
+
+
 def test_the_board_asks_once_and_keeps_it(tmp_path):
     from abdoh.pictures import PictureError, Pictures
 

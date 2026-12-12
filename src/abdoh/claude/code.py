@@ -554,9 +554,13 @@ class ClaudeCodeBrain(Brain):
 
     def _start(self) -> _Session:
         self._find_moved()
-        self.workdir.mkdir(parents=True, exist_ok=True)
-        prompt_file = self.workdir / "system-prompt.txt"
-        prompt_file.write_text(self.instructions(), "utf-8")
+        try:
+            self.workdir.mkdir(parents=True, exist_ok=True)
+            prompt_file = self.workdir / "system-prompt.txt"
+            prompt_file.write_text(self.instructions(), "utf-8")
+        except OSError as e:
+            log.error("Couldn't prepare Claude Code workdir (%s): %s", self.workdir, e)
+            raise BrainError(START_FAILED, kind=UNREACHABLE) from e
         stderr = tempfile.TemporaryFile()
         try:
             proc = self._popen(

@@ -298,8 +298,13 @@ def _get(http, path: str, key: str | None = None) -> dict:
 
 def image_models(http=None) -> list[dict]:
     """The models that make pictures: [{"id", "name", "free"}], by name (public list)."""
+    close = http is None
     http = http or _client()
-    data = _get(http, "/images/models").get("data") or []
+    try:
+        data = _get(http, "/images/models").get("data") or []
+    finally:
+        if close:
+            http.close()
     found = [{"id": m["id"], "name": m.get("name") or m["id"], "free": m["id"].endswith(":free")}
              for m in data if m.get("id")]  # fmt: skip
     return sorted(found, key=lambda m: m["name"].lower())
@@ -315,6 +320,7 @@ def picture_price(model: str, http=None) -> float | None:
     doesn't say. Kept once asked."""
     if model in _prices:
         return _prices[model]
+    close = http is None
     http = http or _client()
     price = None
     try:
@@ -333,8 +339,11 @@ def picture_price(model: str, http=None) -> float | None:
                 price = cost
         if endpoints and not first.get("pricing"):
             price = 0.0  # a free model
-    except (PictureRefused, ValueError, KeyError, IndexError) as e:
+    except Exception as e:
         log.info("No price for %s: %s", model, e)
+    finally:
+        if close:
+            http.close()
     _prices[model] = price
     return price
 
@@ -349,19 +358,24 @@ def credit_left(key: str, http=None, fresh: bool = False) -> float | None:
     fresh = fresh or _credit["key"] != key
     if not fresh and time.monotonic() - _credit["at"] < CREDIT_CACHE_SECONDS:
         return _credit["left"]
+    close = http is None
     http = http or _client()
     known = []
     try:
-        limit = (_get(http, "/key", key).get("data") or {}).get("limit_remaining")
-        if limit is not None:
-            known.append(float(limit))
-    except (PictureRefused, ValueError) as e:
-        log.info("Couldn't read the key's limit: %s", e)
-    try:  # needs a management key; a normal key gets 403
-        data = _get(http, "/credits", key).get("data") or {}
-        known.append(float(data["total_credits"]) - float(data["total_usage"]))
-    except (PictureRefused, ValueError, KeyError):
-        pass
+        try:
+            limit = (_get(http, "/key", key).get("data") or {}).get("limit_remaining")
+            if limit is not None:
+                known.append(float(limit))
+        except Exception as e:
+            log.info("Couldn't read the key's limit: %s", e)
+        try:  # needs a management key; a normal key gets 403
+            data = _get(http, "/credits", key).get("data") or {}
+            known.append(float(data["total_credits"]) - float(data["total_usage"]))
+        except Exception:
+            pass
+    finally:
+        if close:
+            http.close()
     left = min(known) if known else None
     _credit.update(at=time.monotonic(), left=left, key=key)
     return left
@@ -398,43 +412,57 @@ def make_picture(key: str | None, model: str, prompt: str, http=None) -> tuple[b
             "I can't make pictures with AI: that needs an OpenRouter key (Settings, AI card)."
         )
     model = model or DEFAULT_IMAGE_MODEL
+    close = http is None
     http = http or _client()
-    price = picture_price(model, http)
-    left = credit_left(key, http)
-    if price and left is not None and left < price:
-        raise PictureRefused(
-            f"Your OpenRouter credit is too low for a picture: about ${price:.2f} is needed and "
-            f"${max(left, 0):.2f} is left. Add credit at openrouter.ai."
-        )
-    body = {"model": model, "prompt": prompt, "n": 1, "response_format": "b64_json"}
-    if model in _one_k:
-        body["resolution"] = "1K"  # the size the price shown is for
-    headers = {"Authorization": f"Bearer {key}", **APP_HEADERS}
     try:
-        r = http.post(f"{API}/images", json=body, headers=headers, timeout=IMAGE_TIMEOUT_SECONDS)
-    except Exception as e:
-        log.info("The picture request failed: %s", e)
-        raise PictureRefused("I couldn't reach OpenRouter to make the picture.") from e
-    if r.status_code == 402:
-        _credit.update(at=time.monotonic(), left=0.0)
-        raise PictureRefused(
-            "Your OpenRouter credit has run out, so I can't make the picture. Add credit at "
-            "openrouter.ai."
-        )
-    if r.status_code == 403:
-        raise PictureRefused("Your OpenRouter key's spending limit is used up.")
-    if r.status_code == 401:
-        raise PictureRefused("OpenRouter rejected your key. Please set a new one in Settings.")
-    if r.status_code != 200:
-        log.info("OpenRouter said %s to a picture: %s", r.status_code, r.text[:300])
-        raise PictureRefused("The picture couldn't be made this time. Nothing was charged.")
-    answer = r.json()
-    item = (answer.get("data") or [{}])[0]
-    if not item.get("b64_json"):
-        raise PictureRefused("The picture couldn't be made this time.")
-    cost = float((answer.get("usage") or {}).get("cost") or price or 0)
-    _credit["at"] = -1e9  # spent: read it again next time
-    return base64.b64decode(item["b64_json"]), item.get("media_type") or "image/png", cost
+        price = picture_price(model, http)
+        left = credit_left(key, http)
+        if price and left is not None and left < price:
+            raise PictureRefused(
+                f"Your OpenRouter credit is too low for a picture: about ${price:.2f} is needed "
+                f"and ${max(left, 0):.2f} is left. Add credit at openrouter.ai."
+            )
+        body = {"model": model, "prompt": prompt, "n": 1, "response_format": "b64_json"}
+        if model in _one_k:
+            body["resolution"] = "1K"  # the size the price shown is for
+        headers = {"Authorization": f"Bearer {key}", **APP_HEADERS}
+        try:
+            r = http.post(
+                f"{API}/images", json=body, headers=headers, timeout=IMAGE_TIMEOUT_SECONDS
+            )
+        except Exception as e:
+            log.info("The picture request failed: %s", e)
+            raise PictureRefused("I couldn't reach OpenRouter to make the picture.") from e
+        if r.status_code == 402:
+            _credit.update(at=time.monotonic(), left=0.0)
+            raise PictureRefused(
+                "Your OpenRouter credit has run out, so I can't make the picture. Add credit at "
+                "openrouter.ai."
+            )
+        if r.status_code == 403:
+            raise PictureRefused("Your OpenRouter key's spending limit is used up.")
+        if r.status_code == 401:
+            raise PictureRefused("OpenRouter rejected your key. Please set a new one in Settings.")
+        if r.status_code != 200:
+            log.info("OpenRouter said %s to a picture: %s", r.status_code, r.text[:300])
+            raise PictureRefused("The picture couldn't be made this time. Nothing was charged.")
+        try:
+            answer = r.json()
+            item = (answer.get("data") or [{}])[0]
+            if not isinstance(item, dict) or not item.get("b64_json"):
+                raise PictureRefused("The picture couldn't be made this time.")
+            image_bytes = base64.b64decode(item["b64_json"], validate=True)
+            cost = float((answer.get("usage") or {}).get("cost") or price or 0)
+        except PictureRefused:
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            log.info("OpenRouter returned an unreadable picture response: %s", e)
+            raise PictureRefused("The picture couldn't be made this time.") from e
+        _credit["at"] = -1e9  # spent: read it again next time
+        return image_bytes, item.get("media_type") or "image/png", cost
+    finally:
+        if close:
+            http.close()
 
 
 def _client():

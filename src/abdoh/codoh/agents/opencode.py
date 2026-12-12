@@ -27,7 +27,7 @@ from abdoh import download
 from abdoh.claude.code import child_env
 from abdoh.codoh.agents.antigravity import AntigravityChat
 from abdoh.codoh.agents.codex import version_of
-from abdoh.codoh.agents.codex_setup import Asset
+from abdoh.codoh.agents.codex_setup import Asset, latest_release_asset
 
 log = logging.getLogger(__name__)
 
@@ -170,24 +170,17 @@ def installed(app_dir: Path) -> Path | None:
 
 def latest(open_url=urllib.request.urlopen) -> tuple[str, Asset]:
     """The newest release's version and its Windows package. Raises download.DownloadError."""
-    headers = {"User-Agent": "Abdoh-opencode-download", "Accept": "application/vnd.github+json"}
-    try:
-        with open_url(urllib.request.Request(RELEASE_API, headers=headers), timeout=30) as r:
-            release = json.loads(r.read().decode("utf-8"))
-    except (OSError, ValueError) as e:
-        raise download.DownloadError(NO_RELEASE) from e
-    tag = str(release.get("tag_name") or "")
-    name = package_name()
-    asset = next((a for a in release.get("assets") or [] if a.get("name") == name), None)
-    if not tag or asset is None:
-        raise download.DownloadError(NO_RELEASE)
-    digest = str(asset.get("digest") or "")
-    if not digest.startswith("sha256:"):
-        raise download.DownloadError(NO_CHECKSUM)
-    version = ".".join(str(n) for n in version_of(tag) or ()) or tag
-    files = ((name, int(asset.get("size") or 0), digest.removeprefix("sha256:")),)
-    return version, Asset(folder=f"{FOLDER}/download", repo="anomalyco/opencode", revision=tag,
-                          files=files, base=RELEASES.format(tag=tag))  # fmt: skip
+    return latest_release_asset(
+        api_url=RELEASE_API,
+        repo="anomalyco/opencode",
+        folder=FOLDER,
+        releases_url=RELEASES,
+        asset_name=package_name(),
+        user_agent="Abdoh-opencode-download",
+        no_release=NO_RELEASE,
+        no_checksum=NO_CHECKSUM,
+        open_url=open_url,
+    )
 
 
 def unpack(archive: Path, target: Path) -> Path:

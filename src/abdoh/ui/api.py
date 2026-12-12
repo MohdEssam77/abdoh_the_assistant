@@ -365,13 +365,18 @@ class AppApi:
             return {"ok": False, "error": f"I couldn't save it in Downloads: {e}"}
         if how == "open" and path.suffix.lower() not in DANGEROUS_ATTACHMENT_EXTENSIONS:
             self._open_path(str(path))
-        elif sys.platform == "win32":
+        else:
+            self._reveal_path(path)
+        return {"ok": True, "name": path.name}
+
+    def _reveal_path(self, path: Path) -> None:
+        """Show `path` selected in Explorer on Windows, or open its parent folder elsewhere."""
+        if sys.platform == "win32":
             import subprocess
 
             subprocess.Popen(["explorer", f"/select,{path}"])  # noqa: S603, S607
         else:
             self._open_path(str(path.parent))
-        return {"ok": True, "name": path.name}
 
     def stop_watch_for(self, watch_id: str) -> None:
         """Stop keeping an eye on something (story 191)."""
@@ -429,10 +434,6 @@ class AppApi:
     def open_commands_file(self) -> None:
         """Open commands.yaml in a text editor (e.g. to fix an error made by hand)."""
         self._bus.request("edit_commands")
-
-    # ----- your modes and your screens -----
-
-    # ----- roles ("act as my German teacher") -----
 
     # ----- memory (the Memory page) -----
 
@@ -952,12 +953,7 @@ class AppApi:
         path = self._phone_file(name)
         if path is None:
             return {"ok": False, "error": PHONE_FILE_GONE}
-        if sys.platform == "win32":
-            import subprocess
-
-            subprocess.Popen(["explorer", f"/select,{path}"])  # noqa: S603, S607
-        else:
-            self._open_path(str(path.parent))
+        self._reveal_path(path)
         return {"ok": True}
 
     def _ai_picture(self, path) -> Path | None:
@@ -985,12 +981,7 @@ class AppApi:
         found = self._ai_picture(path)
         if found is None:
             return {"ok": False, "error": AI_PICTURE_GONE}
-        if sys.platform == "win32":
-            import subprocess
-
-            subprocess.Popen(["explorer", f"/select,{found}"])  # noqa: S603, S607
-        else:
-            self._open_path(str(found.parent))
+        self._reveal_path(found)
         return {"ok": True}
 
     def open_folder(self, which) -> bool:

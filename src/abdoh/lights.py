@@ -303,7 +303,12 @@ class Wiz:
                     data, _ = sock.recvfrom(4096)
                 except (TimeoutError, OSError):
                     continue
-                answer = json.loads(data.decode("utf-8", "replace"))
+                try:
+                    answer = json.loads(data.decode("utf-8", "replace"))
+                    if not isinstance(answer, dict):
+                        continue
+                except ValueError:
+                    continue
                 error = answer.get("error")
                 if error:
                     code = error.get("code") if isinstance(error, dict) else None
@@ -324,11 +329,14 @@ class Wiz:
         found: dict[str, str] = {}
         try:
             for address in self._addresses():
+                sock = None
                 try:
                     sock = self._make_socket(broadcast=True, bind=address)
                     for _ in range(2):
                         sock.sendto(message, (BROADCAST, PORT))
                 except OSError:
+                    if sock is not None:
+                        sock.close()
                     log.debug("Couldn't look for lamps from %s", address, exc_info=True)
                     continue
                 sockets.append(sock)

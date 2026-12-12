@@ -457,7 +457,7 @@ const Board = (() => {
         const h = Math.abs(y0 - y1);
         const r = Math.min(4, width / 2, h);
         const up = v >= 0;
-        const tip = up ? y1 : y1;  // the data end is rounded, the baseline end square
+        const tip = y1;  // the data end is rounded, the baseline end square
         const d = up
           ? `M ${x} ${y0} V ${tip + r} Q ${x} ${tip} ${x + r} ${tip} H ${x + width - r} Q ${x + width} ${tip} ${x + width} ${tip + r} V ${y0} Z`
           : `M ${x} ${y0} V ${tip - r} Q ${x} ${tip} ${x + r} ${tip} H ${x + width - r} Q ${x + width} ${tip} ${x + width} ${tip - r} V ${y0} Z`;

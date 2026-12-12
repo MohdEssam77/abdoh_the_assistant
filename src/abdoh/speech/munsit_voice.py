@@ -106,8 +106,12 @@ def _stream(url: str, headers: dict, body: dict, timeout: float):
     import httpx  # comes with anthropic
 
     client = httpx.Client(timeout=timeout)
-    request = client.build_request("POST", url, headers=headers, json=body)
-    response = client.send(request, stream=True)
+    try:
+        request = client.build_request("POST", url, headers=headers, json=body)
+        response = client.send(request, stream=True)
+    except Exception:
+        client.close()
+        raise
 
     def close() -> None:
         response.close()

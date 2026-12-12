@@ -176,6 +176,8 @@ def test_forms_that_dont_work(tmp_path):
         save_form(tmp_path, io.BytesIO(body[:40]), len(body), "multipart/form-data; boundary=XyZ")
     with pytest.raises(FileProblem):  # too big
         save_form(tmp_path, io.BytesIO(b""), 10**9, "multipart/form-data; boundary=XyZ")
+    with pytest.raises(FileProblem):  # non-latin-1 boundary
+        save_form(tmp_path, io.BytesIO(body), len(body), "multipart/form-data; boundary=🔥")
     assert list(tmp_path.iterdir()) == []
 
 

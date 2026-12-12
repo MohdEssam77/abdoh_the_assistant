@@ -188,7 +188,10 @@ def save_form(
     body_path = folder / f".{secrets.token_hex(8)}.form"
     fields: dict[str, str] = {}
     files: list[Path] = []
-    delimiter = b"--" + str(boundary).encode("latin-1")
+    try:
+        delimiter = b"--" + str(boundary).encode("latin-1")
+    except UnicodeEncodeError as e:
+        raise FileProblem("That wasn't sent as a form.") from e
     try:
         left = length
         with open(body_path, "wb") as out:

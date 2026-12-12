@@ -517,6 +517,7 @@ def _handler(app: PhoneApp):
         protocol_version = "HTTP/1.1"
         server_version = "Abdoh"
         sys_version = ""
+        timeout = 60
 
         def log_message(self, fmt, *args) -> None:  # not on the console
             log.debug("Phone: " + fmt, *args)

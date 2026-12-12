@@ -28,12 +28,13 @@ def start_menu_shortcut() -> Path:
     return programs / "Abdoh.lnk"
 
 
-def make_icon(path: Path = ICON) -> Path:
+def make_icon(path: Path | None = None) -> Path:
     from abdoh.logo import tile
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tile(256).save(path, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
-    return path
+    target = ICON if path is None else Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tile(256).save(target, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
+    return target
 
 
 def create_shortcut(

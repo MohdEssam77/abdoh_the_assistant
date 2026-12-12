@@ -92,27 +92,52 @@ def on_path(which=shutil.which, run=subprocess.run) -> Path | None:
     return Path(found) if number and number >= MIN_VERSION else None
 
 
-def latest(open_url=urllib.request.urlopen) -> tuple[str, Asset]:
-    """The newest release's tag and its Windows package. Raises download.DownloadError."""
-    headers = {"User-Agent": "Abdoh-codex-download", "Accept": "application/vnd.github+json"}
-    request = urllib.request.Request(RELEASE_API, headers=headers)
+def latest_release_asset(
+    *,
+    api_url: str,
+    repo: str,
+    folder: str,
+    releases_url: str,
+    asset_name: str,
+    user_agent: str,
+    no_release: str,
+    no_checksum: str,
+    open_url=urllib.request.urlopen,
+) -> tuple[str, Asset]:
+    """Fetch a GitHub latest release's version and SHA-256-verified asset. Raises DownloadError."""
+    headers = {"User-Agent": user_agent, "Accept": "application/vnd.github+json"}
+    request = urllib.request.Request(api_url, headers=headers)
     try:
         with open_url(request, timeout=30) as response:
             release = json.loads(response.read().decode("utf-8"))
     except (OSError, ValueError) as e:
-        raise download.DownloadError(NO_RELEASE) from e
+        raise download.DownloadError(no_release) from e
     tag = str(release.get("tag_name") or "")
-    name = package_name()
-    asset = next((a for a in release.get("assets") or [] if a.get("name") == name), None)
+    asset = next((a for a in release.get("assets") or [] if a.get("name") == asset_name), None)
     if not tag or asset is None:
-        raise download.DownloadError(NO_RELEASE)
+        raise download.DownloadError(no_release)
     digest = str(asset.get("digest") or "")
     if not digest.startswith("sha256:"):
-        raise download.DownloadError(NO_CHECKSUM)
+        raise download.DownloadError(no_checksum)
     version = ".".join(str(n) for n in version_of(tag) or ()) or tag
-    files = ((name, int(asset.get("size") or 0), digest.removeprefix("sha256:")),)
-    return version, Asset(folder=f"{FOLDER}/download", repo="openai/codex", revision=tag,
-                          files=files, base=RELEASES.format(tag=tag))  # fmt: skip
+    files = ((asset_name, int(asset.get("size") or 0), digest.removeprefix("sha256:")),)
+    return version, Asset(folder=f"{folder}/download", repo=repo, revision=tag,
+                          files=files, base=releases_url.format(tag=tag))  # fmt: skip
+
+
+def latest(open_url=urllib.request.urlopen) -> tuple[str, Asset]:
+    """The newest release's tag and its Windows package. Raises download.DownloadError."""
+    return latest_release_asset(
+        api_url=RELEASE_API,
+        repo="openai/codex",
+        folder=FOLDER,
+        releases_url=RELEASES,
+        asset_name=package_name(),
+        user_agent="Abdoh-codex-download",
+        no_release=NO_RELEASE,
+        no_checksum=NO_CHECKSUM,
+        open_url=open_url,
+    )
 
 
 def unpack(archive: Path, target: Path) -> Path:

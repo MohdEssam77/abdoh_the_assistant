@@ -42,7 +42,6 @@ class _Cleaner(HTMLParser):
         self.inline = inline
         self.out: list[str] = []
         self.dropping = 0  # inside a dropped element (nested count)
-        self.dropped_tag: list[str] = []
 
     def handle_starttag(self, tag, attrs):
         if self.dropping:

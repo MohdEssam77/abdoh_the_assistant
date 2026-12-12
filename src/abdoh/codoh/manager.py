@@ -742,7 +742,13 @@ class Codoh:
         left = openrouter.known_credit(key)
         chat.credit_before = left
         if left is None:
-            threading.Thread(target=lambda: openrouter.credit_left(key), daemon=True).start()
+            def read_credit() -> None:
+                try:
+                    openrouter.credit_left(key)
+                except Exception:
+                    log.debug("Codoh: couldn't check OpenRouter credit", exc_info=True)
+
+            threading.Thread(target=read_credit, daemon=True).start()
             return ""
         if left <= 0:
             return NO_CREDIT
