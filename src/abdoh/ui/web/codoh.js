@@ -90,7 +90,8 @@
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
-    termChat: "", termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "", termTimer: null,
+    termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
+    termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
     attachments: [], queueTarget: null, dictating: false, dictateStart: 0, dictateTimer: null,
     stageView: store("abdoh.codoh.stageView") || "split", stageTab: new Map(),
@@ -1642,7 +1643,114 @@
       result.diff ? diffView(result.diff, 1200, path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
   }
 
-  /* ---------- integrated project terminal (Story 221) ---------- */
+  /* ---------- integrated project terminals (multi-tab) ---------- */
+
+  function termBuf(chatId = C.chatId, termId = C.termActiveId) {
+    const key = `${chatId || ""}:${termId || "t1"}`;
+    let buf = C.termBuffers.get(key);
+    if (!buf) {
+      buf = { seq: 0, lines: [], history: [], histIdx: -1, cwd: "", cwdFull: "", running: false };
+      C.termBuffers.set(key, buf);
+    }
+    return buf;
+  }
+
+  function renderTermTabs() {
+    const strip = $("#cx-term-tabs");
+    if (!strip) return;
+    const tabs = C.termTabs.length
+      ? C.termTabs
+      : [{ id: C.termActiveId || "t1", name: "Terminal 1", running: C.termRunning }];
+    const canClose = tabs.length > 1;
+    const nodes = tabs.map((t) => {
+      const active = t.id === C.termActiveId || (!C.termActiveId && t === tabs[0]);
+      const tab = el("div", { class: `cx-term-tab ${active ? "on" : ""}`.trim(), role: "tab", "aria-selected": active ? "true" : "false" },
+        el("button", {
+          class: "cx-term-tab-btn",
+          type: "button",
+          title: t.cwd_full ? `${t.name} — ${t.cwd_full}` : t.name,
+          onclick: () => selectTerminalTab(t.id),
+        },
+          t.running ? el("span", { class: "cx-term-dot", title: "Running" }) : null,
+          el("span", { class: "cx-term-tab-name" }, t.name)),
+        canClose ? el("button", {
+          class: "cx-term-tab-x",
+          type: "button",
+          title: `Close ${t.name}`,
+          "aria-label": `Close ${t.name}`,
+          onclick: (e) => { e.stopPropagation(); closeTerminalTab(t.id); },
+        }, icon("x", "small")) : null);
+      return tab;
+    });
+    strip.replaceChildren(...nodes);
+  }
+
+  function paintActiveTerminal() {
+    const buf = termBuf();
+    C.termSeq = buf.seq;
+    C.termLines = buf.lines;
+    C.termHistory = buf.history;
+    C.termHistIdx = buf.histIdx;
+    C.termCwd = buf.cwd;
+    C.termCwdFull = buf.cwdFull;
+    C.termRunning = buf.running;
+    const cwd = $("#cx-term-cwd");
+    if (cwd) {
+      cwd.textContent = C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "");
+      cwd.title = C.termCwdFull || (C.chat ? C.chat.folder : "");
+    }
+    const spin = $("#cx-term-spin");
+    if (spin) spin.hidden = !C.termRunning;
+    const stopBtn = $("#cx-term-stop");
+    if (stopBtn) stopBtn.hidden = !C.termRunning;
+    const out = $("#cx-term-out");
+    if (out) {
+      out.replaceChildren(...buf.lines.map(renderTerminalLine));
+      out.scrollTop = out.scrollHeight;
+    }
+    renderTermTabs();
+  }
+
+  function selectTerminalTab(termId) {
+    if (!termId || termId === C.termActiveId) return;
+    C.termActiveId = termId;
+    paintActiveTerminal();
+    syncTerminal(false);
+    const input = $("#cx-term-in");
+    if (input) input.focus();
+  }
+
+  async function newTerminalTab() {
+    if (!C.chatId) return;
+    const res = await call("codoh_term_new", C.chatId);
+    if (!res || !res.ok) {
+      if (res && res.error) toast(res.error, true);
+      return;
+    }
+    C.termTabs = res.terminals || C.termTabs;
+    if (res.terminal && res.terminal.id) {
+      C.termActiveId = res.terminal.id;
+      const buf = termBuf(C.chatId, C.termActiveId);
+      buf.cwd = res.terminal.cwd || "";
+      buf.cwdFull = res.terminal.cwd_full || "";
+    }
+    paintActiveTerminal();
+    syncTerminal(false);
+    const input = $("#cx-term-in");
+    if (input) input.focus();
+  }
+
+  async function closeTerminalTab(termId) {
+    if (!C.chatId || !termId) return;
+    const res = await call("codoh_term_close", C.chatId, termId);
+    C.termBuffers.delete(`${C.chatId}:${termId}`);
+    if (res && Array.isArray(res.terminals)) C.termTabs = res.terminals;
+    if (C.termActiveId === termId) {
+      C.termActiveId = (res && res.active_id) || (C.termTabs[0] ? C.termTabs[0].id : "");
+    }
+    paintActiveTerminal();
+    syncTerminal(false);
+  }
 
   function terminalPanel() {
     const grip = el("div", { class: "cx-term-grip", title: "Drag to resize terminal" });
@@ -1665,34 +1773,44 @@
     });
     const input = el("input", { id: "cx-term-in", type: "text", placeholder: "Run a command in this project (Enter)…", autocomplete: "off", spellcheck: "false", "aria-label": "Terminal command" });
     input.addEventListener("keydown", (e) => {
+      const buf = termBuf();
       if (e.key === "Enter") { e.preventDefault(); runTerminalCommand(input.value); input.value = ""; }
       else if (e.key === "ArrowUp") {
-        if (!C.termHistory.length) return;
+        if (!buf.history.length) return;
         e.preventDefault();
-        C.termHistIdx = Math.min(C.termHistory.length - 1, C.termHistIdx + 1);
-        input.value = C.termHistory[C.termHistory.length - 1 - C.termHistIdx] || "";
+        buf.histIdx = Math.min(buf.history.length - 1, buf.histIdx + 1);
+        C.termHistIdx = buf.histIdx;
+        input.value = buf.history[buf.history.length - 1 - buf.histIdx] || "";
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        C.termHistIdx = Math.max(-1, C.termHistIdx - 1);
-        input.value = C.termHistIdx === -1 ? "" : (C.termHistory[C.termHistory.length - 1 - C.termHistIdx] || "");
-      } else if (e.key === "c" && e.ctrlKey && C.termRunning) {
+        buf.histIdx = Math.max(-1, buf.histIdx - 1);
+        C.termHistIdx = buf.histIdx;
+        input.value = buf.histIdx === -1 ? "" : (buf.history[buf.history.length - 1 - buf.histIdx] || "");
+      } else if (e.key === "c" && e.ctrlKey && buf.running) {
         e.preventDefault();
         stopTerminal();
       }
     });
-    return el("section", { class: "cx-term", id: "cx-term", hidden: !C.termOpen, style: `height:${C.termHeight}px` },
+    const tabs = el("div", { class: "cx-term-tabs", id: "cx-term-tabs", role: "tablist", "aria-label": "Terminals" });
+    const panel = el("section", { class: "cx-term", id: "cx-term", hidden: !C.termOpen, style: `height:${C.termHeight}px` },
       grip,
       el("div", { class: "cx-term-head" },
-        icon("command", "small"), el("b", {}, "Terminal"),
+        icon("command", "small"),
+        tabs,
+        el("button", { class: "cx-icon-btn cx-term-add", id: "cx-term-new", type: "button", title: "New terminal", "aria-label": "New terminal", onclick: newTerminalTab }, icon("plus", "small")),
         el("span", { class: "cx-term-cwd mono", id: "cx-term-cwd", title: C.termCwdFull || (C.chat ? C.chat.folder : "") }, C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "")),
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(C.termLines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
       el("div", { class: "cx-term-out", id: "cx-term-out" }),
       el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input));
+    queueMicrotask(() => {
+      if (panel.isConnected) renderTermTabs();
+    });
+    return panel;
   }
 
   function toggleTerminal() {
@@ -1723,55 +1841,85 @@
   async function syncTerminal(reset = false) {
     clearTimeout(C.termTimer);
     if (!C.visible || !C.chatId || !C.termOpen) return;
-    if (reset || C.termChat !== C.chatId) {
+    if (C.termChat !== C.chatId) {
       C.termChat = C.chatId;
-      C.termSeq = 0;
-      C.termLines = [];
+      C.termTabs = [];
+      C.termActiveId = "";
+      const out = $("#cx-term-out");
+      if (out) out.replaceChildren();
+    } else if (reset && C.termActiveId) {
+      const buf = termBuf();
+      buf.seq = 0;
+      buf.lines = [];
       const out = $("#cx-term-out");
       if (out) out.replaceChildren();
     }
     const id = C.chatId;
+    const requestedTab = C.termActiveId;
+    const reqBuf = requestedTab ? termBuf(id, requestedTab) : null;
+    const since = reqBuf ? reqBuf.seq : 0;
     try {
-      const result = await call("codoh_term_poll", id, C.termSeq);
+      const result = await call("codoh_term_poll", id, since, requestedTab);
       if (!result || !result.ok || id !== C.chatId) return;
-      if (result.reset) {
-        C.termLines = [];
+      if (Array.isArray(result.terminals)) C.termTabs = result.terminals;
+      const actualId = result.term_id || result.id || requestedTab || "t1";
+      const switched = C.termActiveId !== actualId;
+      C.termActiveId = actualId;
+      const buf = termBuf(id, actualId);
+      if (result.reset || switched) {
+        if (result.reset) buf.lines = [];
         const out = $("#cx-term-out");
-        if (out) out.replaceChildren();
+        if (out) out.replaceChildren(...buf.lines.map(renderTerminalLine));
       }
-      C.termSeq = result.seq || 0;
-      C.termRunning = !!result.running;
-      C.termCwd = result.cwd || "";
-      C.termCwdFull = result.cwd_full || "";
+      buf.seq = result.seq || 0;
+      buf.running = !!result.running;
+      buf.cwd = result.cwd || "";
+      buf.cwdFull = result.cwd_full || "";
+      C.termSeq = buf.seq;
+      C.termLines = buf.lines;
+      C.termHistory = buf.history;
+      C.termHistIdx = buf.histIdx;
+      C.termRunning = buf.running;
+      C.termCwd = buf.cwd;
+      C.termCwdFull = buf.cwdFull;
       const cwd = $("#cx-term-cwd");
       if (cwd) { cwd.textContent = C.termCwd; cwd.title = C.termCwdFull; }
       const spin = $("#cx-term-spin");
       if (spin) spin.hidden = !C.termRunning;
       const stopBtn = $("#cx-term-stop");
       if (stopBtn) stopBtn.hidden = !C.termRunning;
+      renderTermTabs();
       const out = $("#cx-term-out");
       if (out && (result.lines || []).length) {
         const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 60;
+        const lastN = buf.lines.length ? buf.lines[buf.lines.length - 1].n : 0;
         for (const line of result.lines) {
-          C.termLines.push(line);
+          if (line.n && line.n <= lastN) continue;
+          buf.lines.push(line);
           out.append(renderTerminalLine(line));
         }
         if (atEnd) out.scrollTop = out.scrollHeight;
       }
     } catch (e) { /* next poll retries */ }
-    if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : 1800);
+    const anyRunning = C.termRunning || C.termTabs.some((t) => t.running);
+    if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : anyRunning ? 700 : 1800);
   }
 
   async function runTerminalCommand(cmd) {
     cmd = String(cmd || "").trim();
     if (!cmd || !C.chatId) return;
-    if (!C.termHistory.length || C.termHistory[C.termHistory.length - 1] !== cmd) C.termHistory.push(cmd);
-    if (C.termHistory.length > 100) C.termHistory.shift();
+    const buf = termBuf();
+    if (!buf.history.length || buf.history[buf.history.length - 1] !== cmd) buf.history.push(cmd);
+    if (buf.history.length > 100) buf.history.shift();
+    buf.histIdx = -1;
     C.termHistIdx = -1;
-    const result = await call("codoh_term_run", C.chatId, cmd);
+    const result = await call("codoh_term_run", C.chatId, cmd, C.termActiveId);
     if (result && !result.ok && result.error) { toast(result.error, true); return; }
+    if (result && result.term_id && !C.termActiveId) C.termActiveId = result.term_id;
     if (result && result.cleared) {
-      C.termLines = [];
+      buf.lines = [];
+      buf.seq = 0;
+      C.termLines = buf.lines;
       C.termSeq = 0;
       const out = $("#cx-term-out");
       if (out) out.replaceChildren();
@@ -1786,14 +1934,17 @@
 
   async function stopTerminal() {
     if (!C.chatId) return;
-    await call("codoh_term_stop", C.chatId);
+    await call("codoh_term_stop", C.chatId, C.termActiveId);
     syncTerminal(false);
   }
 
   async function clearTerminal() {
     if (!C.chatId) return;
-    await call("codoh_term_clear", C.chatId);
-    C.termLines = [];
+    await call("codoh_term_clear", C.chatId, C.termActiveId);
+    const buf = termBuf();
+    buf.lines = [];
+    buf.seq = 0;
+    C.termLines = buf.lines;
     C.termSeq = 0;
     const out = $("#cx-term-out");
     if (out) out.replaceChildren();

@@ -1204,17 +1204,30 @@ class AppApi:
             str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
         )
 
-    def codoh_term_run(self, chat_id, command) -> dict:
-        return self._codoh_manager().term_run(str(chat_id or ""), str(command or ""))
+    def codoh_term_list(self, chat_id) -> dict:
+        return self._codoh_manager().term_list(str(chat_id or ""))
 
-    def codoh_term_poll(self, chat_id, since=0) -> dict:
-        return self._codoh_manager().term_poll(str(chat_id or ""), int(since or 0))
+    def codoh_term_new(self, chat_id, name="") -> dict:
+        return self._codoh_manager().term_new(str(chat_id or ""), str(name or ""))
 
-    def codoh_term_stop(self, chat_id) -> dict:
-        return self._codoh_manager().term_stop(str(chat_id or ""))
+    def codoh_term_close(self, chat_id, term_id) -> dict:
+        return self._codoh_manager().term_close(str(chat_id or ""), str(term_id or ""))
 
-    def codoh_term_clear(self, chat_id) -> dict:
-        return self._codoh_manager().term_clear(str(chat_id or ""))
+    def codoh_term_run(self, chat_id, command, term_id="") -> dict:
+        return self._codoh_manager().term_run(
+            str(chat_id or ""), str(command or ""), str(term_id or "")
+        )
+
+    def codoh_term_poll(self, chat_id, since=0, term_id="") -> dict:
+        return self._codoh_manager().term_poll(
+            str(chat_id or ""), int(since or 0), str(term_id or "")
+        )
+
+    def codoh_term_stop(self, chat_id, term_id="") -> dict:
+        return self._codoh_manager().term_stop(str(chat_id or ""), str(term_id or ""))
+
+    def codoh_term_clear(self, chat_id, term_id="") -> dict:
+        return self._codoh_manager().term_clear(str(chat_id or ""), str(term_id or ""))
 
     def codoh_reveal(self, path) -> bool:
         """Show a project folder (or a file in it) in Explorer."""

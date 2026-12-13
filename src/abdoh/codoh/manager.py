@@ -600,35 +600,67 @@ class Codoh:
 
         return workspace.read_file_preview(Path(str(folder or "")), path, line=line, limit=limit)
 
-    def _terminal_for(self, chat_id: str):
+    def _terminal_folder(self, chat_id: str) -> Path | None:
         chat = self._chat(chat_id)
         if chat is None:
             return None
         folder = Path(chat.data["folder"])
-        if not folder.is_dir():
-            return None
-        return self.terminals.session(chat_id, folder)
+        return folder if folder.is_dir() else None
 
-    def term_run(self, chat_id: str, command: str) -> dict:
-        session = self._terminal_for(chat_id)
+    def _terminal_for(self, chat_id: str, term_id: str = ""):
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return None
+        return self.terminals.session(chat_id, folder, term_id=term_id)
+
+    def term_list(self, chat_id: str) -> dict:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {
+                "ok": False,
+                "error": "Open a chat in an existing folder first.",
+                "terminals": [],
+            }
+        tabs = self.terminals.list_sessions(chat_id, folder)
+        return {"ok": True, "terminals": tabs, "active_id": tabs[0]["id"] if tabs else ""}
+
+    def term_new(self, chat_id: str, name: str = "") -> dict:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        return self.terminals.new_session(chat_id, folder, name=name)
+
+    def term_close(self, chat_id: str, term_id: str) -> dict:
+        if not term_id:
+            return {"ok": False, "error": "Missing terminal id."}
+        return self.terminals.close_session(chat_id, term_id)
+
+    def term_run(self, chat_id: str, command: str, term_id: str = "") -> dict:
+        session = self._terminal_for(chat_id, term_id=term_id)
         if session is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
-        return session.run(command)
+        result = session.run(command)
+        result["term_id"] = session.id
+        return result
 
-    def term_poll(self, chat_id: str, since: int = 0) -> dict:
-        session = self._terminal_for(chat_id)
-        if session is None:
+    def term_poll(self, chat_id: str, since: int = 0, term_id: str = "") -> dict:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
             return {"ok": False, "error": "That chat isn't open."}
-        return session.poll(since)
+        session = self.terminals.session(chat_id, folder, term_id=term_id)
+        snap = session.poll(since)
+        snap["term_id"] = session.id
+        snap["terminals"] = self.terminals.list_sessions(chat_id, folder)
+        return snap
 
-    def term_stop(self, chat_id: str) -> dict:
-        session = self._terminal_for(chat_id)
+    def term_stop(self, chat_id: str, term_id: str = "") -> dict:
+        session = self._terminal_for(chat_id, term_id=term_id)
         if session is None:
             return {"ok": True, "stopped": False}
         return session.stop()
 
-    def term_clear(self, chat_id: str) -> dict:
-        session = self._terminal_for(chat_id)
+    def term_clear(self, chat_id: str, term_id: str = "") -> dict:
+        session = self._terminal_for(chat_id, term_id=term_id)
         if session is None:
             return {"ok": True}
         return session.clear()

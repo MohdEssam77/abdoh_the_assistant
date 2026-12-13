@@ -69,3 +69,47 @@ def test_terminal_manager_closes_sessions(tmp_path):
     s2 = mgr.session("chat-1", tmp_path)
     assert s2 is not s1
     mgr.close_all()
+
+
+def test_terminal_manager_multiple_tabs_independent_cwd_and_close(tmp_path):
+    sub_a = tmp_path / "alpha"
+    sub_b = tmp_path / "beta"
+    sub_a.mkdir()
+    sub_b.mkdir()
+
+    mgr = TerminalManager()
+    tabs = mgr.list_sessions("chat-1", tmp_path)
+    assert len(tabs) == 1 and tabs[0]["id"] == "t1" and tabs[0]["name"] == "Terminal 1"
+
+    created = mgr.new_session("chat-1", tmp_path)
+    assert created["ok"] is True
+    t2_id = created["terminal"]["id"]
+    assert t2_id == "t2"
+    assert len(created["terminals"]) == 2
+
+    s1 = mgr.session("chat-1", tmp_path, term_id="t1")
+    s2 = mgr.session("chat-1", tmp_path, term_id=t2_id)
+    assert s1 is not s2
+
+    assert s1.run("cd alpha")["ok"] is True
+    assert s2.run("cd beta")["ok"] is True
+    assert s1.cwd == sub_a.resolve()
+    assert s2.cwd == sub_b.resolve()
+    assert s1.poll(0)["id"] == "t1"
+    assert s2.poll(0)["id"] == "t2"
+
+    closed = mgr.close_session("chat-1", t2_id)
+    assert closed["ok"] is True and closed["closed"] is True
+    assert [t["id"] for t in closed["terminals"]] == ["t1"]
+    assert closed["active_id"] == "t1"
+
+    # Enforces tab cap cleanly
+    for _ in range(10):
+        res = mgr.new_session("chat-1", tmp_path)
+        if not res["ok"]:
+            assert "up to" in res["error"].lower()
+            break
+    else:
+        raise AssertionError("Expected MAX_TABS limit to trigger")
+
+    mgr.close_all()

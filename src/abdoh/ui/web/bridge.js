@@ -863,8 +863,27 @@ const Bridge = (() => {
           "  return { high, low, rain };",
         ],
       }),
-      codoh_term_run: async (chatId, command) => ({ ok: true, running: false, demoCommand: command }),
-      codoh_term_poll: async () => ({ ok: true, rev: 1, seq: 1, cwd: "weather-app", cwd_full: WEATHER, running: false, command: "", exit_code: 0, lines: [] }),
+      codoh_term_list: async () => {
+        codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+        return { ok: true, terminals: codoh.terms, active_id: codoh.terms[0].id };
+      },
+      codoh_term_new: async (chatId, name) => {
+        codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+        codoh.termN = (codoh.termN || 1) + 1;
+        const t = { id: `t${codoh.termN}`, name: name || `Terminal ${codoh.termN}`, cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 };
+        codoh.terms.push(t);
+        return { ok: true, terminal: t, terminals: codoh.terms };
+      },
+      codoh_term_close: async (chatId, termId) => {
+        codoh.terms = (codoh.terms || []).filter((t) => t.id !== termId);
+        return { ok: true, closed: true, terminals: codoh.terms, active_id: codoh.terms[0] ? codoh.terms[0].id : "" };
+      },
+      codoh_term_run: async (chatId, command, termId) => ({ ok: true, running: false, term_id: termId || "t1", demoCommand: command }),
+      codoh_term_poll: async (chatId, since, termId) => {
+        codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+        const active = codoh.terms.find((t) => t.id === termId) || codoh.terms[0];
+        return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: 1, cwd: active.cwd, cwd_full: active.cwd_full, running: false, command: "", exit_code: 0, lines: [], terminals: codoh.terms };
+      },
       codoh_term_stop: async () => ({ ok: true, stopped: false }),
       codoh_term_clear: async () => ({ ok: true }),
       codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),

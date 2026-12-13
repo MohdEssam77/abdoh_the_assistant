@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 MAX_LINES = 2000
 MAX_LINE_CHARS = 4000
+MAX_TABS = 8
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 _CD_ONLY = re.compile(r"^(?:cd|chdir|set-location|sl)(?:\s+(.*))?$", re.I)
 
@@ -46,7 +47,9 @@ def _shell_command(command: str) -> list[str]:
 class TerminalSession:
     """One interactive command runner scoped to a Codoh chat's project folder."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, term_id: str = "t1", name: str = "Terminal 1"):
+        self.id = str(term_id or "t1")
+        self.name = str(name or "Terminal 1")
         self.root = Path(folder).resolve()
         self.cwd = self.root
         self._lock = threading.RLock()
@@ -229,12 +232,25 @@ class TerminalSession:
             self.rev += 1
         return {"ok": True}
 
+    def summary(self) -> dict:
+        with self._lock:
+            return {
+                "id": self.id,
+                "name": self.name,
+                "cwd": self._cwd_label(),
+                "cwd_full": str(self.cwd),
+                "running": self.running,
+                "exit_code": self.exit_code,
+            }
+
     def poll(self, since: int = 0) -> dict:
         with self._lock:
             since = int(since or 0)
             lines = [item for item in self._lines if item["n"] > since]
             return {
                 "ok": True,
+                "id": self.id,
+                "name": self.name,
                 "rev": self.rev,
                 "seq": self._seq,
                 "cwd": self._cwd_label(),
@@ -251,33 +267,95 @@ class TerminalSession:
 
 
 class TerminalManager:
-    """Owns one TerminalSession per Codoh chat id."""
+    """Owns one or more concurrent TerminalSessions per Codoh chat id."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._sessions: dict[str, TerminalSession] = {}
+        self._sessions: dict[str, dict[str, TerminalSession]] = {}
+        self._counters: dict[str, int] = {}
 
-    def session(self, chat_id: str, folder: Path) -> TerminalSession:
+    def _ensure_chat(self, chat_id: str, folder: Path) -> dict[str, TerminalSession]:
+        resolved = Path(folder).resolve()
+        tabs = self._sessions.get(chat_id)
+        if tabs:
+            first = next(iter(tabs.values()))
+            if first.root != resolved:
+                stale = list(tabs.values())
+                self._sessions.pop(chat_id, None)
+                self._counters.pop(chat_id, None)
+                for s in stale:
+                    s.close()
+                tabs = None
+        if not tabs:
+            self._counters[chat_id] = 1
+            created = TerminalSession(resolved, term_id="t1", name="Terminal 1")
+            tabs = {"t1": created}
+            self._sessions[chat_id] = tabs
+        return tabs
+
+    def session(self, chat_id: str, folder: Path, term_id: str = "") -> TerminalSession:
         with self._lock:
-            existing = self._sessions.get(chat_id)
-            resolved = Path(folder).resolve()
-            if existing is not None and existing.root == resolved:
-                return existing
-            if existing is not None:
-                existing.close()
-            created = TerminalSession(resolved)
-            self._sessions[chat_id] = created
-            return created
+            tabs = self._ensure_chat(chat_id, folder)
+            if term_id and term_id in tabs:
+                return tabs[term_id]
+            return next(iter(tabs.values()))
+
+    def list_sessions(self, chat_id: str, folder: Path) -> list[dict]:
+        with self._lock:
+            tabs = self._ensure_chat(chat_id, folder)
+            return [s.summary() for s in tabs.values()]
+
+    def new_session(self, chat_id: str, folder: Path, name: str = "") -> dict:
+        with self._lock:
+            tabs = self._ensure_chat(chat_id, folder)
+            if len(tabs) >= MAX_TABS:
+                return {
+                    "ok": False,
+                    "error": f"You can open up to {MAX_TABS} terminals per chat.",
+                }
+            num = self._counters.get(chat_id, len(tabs)) + 1
+            self._counters[chat_id] = num
+            term_id = f"t{num}"
+            label = str(name or "").strip()[:30] or f"Terminal {num}"
+            created = TerminalSession(Path(folder).resolve(), term_id=term_id, name=label)
+            tabs[term_id] = created
+            return {
+                "ok": True,
+                "terminal": created.summary(),
+                "terminals": [s.summary() for s in tabs.values()],
+            }
+
+    def close_session(self, chat_id: str, term_id: str) -> dict:
+        removed: TerminalSession | None = None
+        with self._lock:
+            tabs = self._sessions.get(chat_id)
+            if tabs and term_id in tabs:
+                removed = tabs.pop(term_id)
+                if not tabs:
+                    self._sessions.pop(chat_id, None)
+                    self._counters.pop(chat_id, None)
+            remaining = [s.summary() for s in (self._sessions.get(chat_id) or {}).values()]
+        if removed is not None:
+            removed.close()
+        return {
+            "ok": True,
+            "closed": removed is not None,
+            "terminals": remaining,
+            "active_id": remaining[0]["id"] if remaining else "",
+        }
 
     def close(self, chat_id: str) -> None:
         with self._lock:
-            existing = self._sessions.pop(chat_id, None)
-        if existing is not None:
-            existing.close()
+            tabs = self._sessions.pop(chat_id, None)
+            self._counters.pop(chat_id, None)
+        if tabs:
+            for s in tabs.values():
+                s.close()
 
     def close_all(self) -> None:
         with self._lock:
-            sessions = list(self._sessions.values())
+            all_sessions = [s for tabs in self._sessions.values() for s in tabs.values()]
             self._sessions.clear()
-        for session in sessions:
+            self._counters.clear()
+        for session in all_sessions:
             session.close()

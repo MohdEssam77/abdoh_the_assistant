@@ -494,13 +494,39 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-term-grip { height: 5px; cursor: ns-resize; background: transparent; flex: none; }
 .cx-term-grip:hover { background: var(--accent); opacity: 0.45; }
 .cx-term-head {
-  display: flex; align-items: center; gap: 8px; padding: 4px 10px 5px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px; color: #94a3b8;
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px 5px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px; color: #94a3b8; min-width: 0;
 }
 .cx-term-head b { color: #e2e8f0; font-weight: 650; }
+.cx-term-tabs {
+  display: flex; align-items: center; gap: 3px; overflow-x: auto; scrollbar-width: none; max-width: 55%; min-width: 0;
+}
+.cx-term-tabs::-webkit-scrollbar { display: none; }
+.cx-term-tab {
+  display: inline-flex; align-items: center; gap: 2px; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid transparent; flex: none;
+}
+.cx-term-tab:hover { background: rgba(255, 255, 255, 0.09); }
+.cx-term-tab.on { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.14); }
+.cx-term-tab-btn {
+  display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent;
+  color: #94a3b8; font: inherit; font-size: 11.5px; font-weight: 550; padding: 2px 7px; cursor: pointer; white-space: nowrap;
+}
+.cx-term-tab.on .cx-term-tab-btn { color: #f1f5f9; font-weight: 650; }
+.cx-term-tab-x {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 2px;
+  border: 0; border-radius: 4px; background: transparent; color: #94a3b8; cursor: pointer; padding: 0;
+}
+.cx-term-tab-x:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.cx-term-tab-x .cx-ico.small svg { width: 11px; height: 11px; }
+.cx-term-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none;
+  animation: cx-pulse 1.2s ease-in-out infinite;
+}
+.cx-term-add { flex: none; }
 .cx-term-cwd {
   padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: #cbd5e1;
-  font-size: 11.5px; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cx-term-head .spacer { flex: 1; }
 .cx-term-head .cx-icon-btn { color: #94a3b8; width: 24px; height: 24px; }
