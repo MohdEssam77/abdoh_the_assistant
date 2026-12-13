@@ -825,9 +825,10 @@
     const section = el("section", { class: `cx-step ${item.state}${folded && !open ? " folded" : ""}`, "data-step": item.id });
     const head = el("button", { class: "cx-step-head", type: "button", "aria-expanded": String(!folded || open),
       onclick: () => {
-        if (!section.classList.contains("cx-step") || !folded) return;
+        const host = head.closest(".cx-step");
+        if (!host || !folded) return;
         if (C.openSteps.has(item.id)) C.openSteps.delete(item.id); else C.openSteps.add(item.id);
-        section.classList.toggle("folded", !C.openSteps.has(item.id));
+        host.classList.toggle("folded", !C.openSteps.has(item.id));
         head.setAttribute("aria-expanded", String(C.openSteps.has(item.id)));
       } },
     avatar(by.agent),
@@ -2230,10 +2231,6 @@
 
   /* ---------- T3 Code-inspired parallel multi-agent stage board (Story 223) ---------- */
 
-  function stageKey(item) {
-    return `stage-${item.stage != null ? item.stage : 0}-${item.started ? Math.floor(item.started / 5) : 0}`;
-  }
-
   function ensureStageBoard(thread, item) {
     const key = `${item.run_id || "r"}-stage-${item.stage != null ? item.stage : 0}`;
     let board = thread.querySelector(`.cx-stage-board[data-stage-key="${key}"]`);
@@ -2312,24 +2309,55 @@
       const title = $(".cx-title");
       if (renamed && title) title.textContent = C.chat.title;
     }
+    const paneState = new Map();
+    for (const pane of thread.querySelectorAll(".cx-stage-board .cx-step")) {
+      paneState.set(pane, {
+        top: pane.scrollTop,
+        atEnd: pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60,
+      });
+    }
     const touchedBoards = new Set();
+    const touchedPanes = new Set();
     for (const item of result.items) {
       const known = C.items.get(item.id);
       C.items.set(item.id, item);
       if (known && known.kind === "assistant" && item.kind === "assistant") {
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
-        if (body) { body.replaceChildren(markdown(item.text)); continue; }
+        if (body) {
+          body.replaceChildren(markdown(item.text));
+          const pane = node.closest(".cx-stage-board .cx-step");
+          if (pane) touchedPanes.add(pane);
+          continue;
+        }
       }
       const node = itemNode(item);
       if (known && C.nodes.get(item.id)) {
         const old = C.nodes.get(item.id);
+        if (item.kind === "step" && old.classList.contains("cx-step")) {
+          // Update the step header and trailing state in place so scrolling inside parallel panes
+          // and active text selection are never reset to the top on every status update.
+          const wasTabActive = old.classList.contains("tab-active");
+          old.className = node.className + (wasTabActive ? " tab-active" : "");
+          const oldHead = old.querySelector(":scope > .cx-step-head");
+          const newHead = node.querySelector(":scope > .cx-step-head");
+          if (oldHead && newHead) oldHead.replaceWith(newHead);
+          const body = old.querySelector(":scope > .cx-step-body");
+          if (body) {
+            while (body.nextSibling) body.nextSibling.remove();
+            const newBody = node.querySelector(":scope > .cx-step-body");
+            while (newBody && newBody.nextSibling) old.append(newBody.nextSibling);
+          }
+          const board = old.closest(".cx-stage-board");
+          if (board) touchedBoards.add(board);
+          continue;
+        }
         if (old.classList.contains("open") && node.querySelector(".cx-tool-head")) {
           node.querySelector(".cx-tool-head").click();
         }
-        const inside = item.kind === "step" && old.querySelector(".cx-step-body");
-        if (inside) node.querySelector(".cx-step-body").replaceChildren(...inside.childNodes);
         old.replaceWith(node);
+        const pane = node.closest(".cx-stage-board .cx-step");
+        if (pane) touchedPanes.add(pane);
         const board = node.closest(".cx-stage-board");
         if (board) touchedBoards.add(board);
       } else if (item.kind === "step" && item.parallel) {
@@ -2340,10 +2368,19 @@
         const step = item.section && C.nodes.get(item.section);
         const body = step && step.querySelector(".cx-step-body");
         (body || thread).append(node);
+        if (step && step.closest(".cx-stage-board")) touchedPanes.add(step);
       }
       C.nodes.set(item.id, node);
     }
     for (const board of touchedBoards) refreshStageBoard(board);
+    for (const pane of touchedPanes) {
+      const prev = paneState.get(pane);
+      if (prev && prev.atEnd && pane.scrollHeight > pane.clientHeight) {
+        pane.scrollTop = pane.scrollHeight;
+      } else if (prev) {
+        pane.scrollTop = prev.top;
+      }
+    }
     const start = $("#cx-start");
     if (!C.items.size && !start) thread.append(emptyThread());
     if (C.items.size && start) start.remove();

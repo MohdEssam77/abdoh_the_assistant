@@ -125,6 +125,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-title:hover { background: var(--hover); color: var(--text); }
 .cx-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .cx-thread { max-width: 840px; margin: 0 auto; padding: 26px 28px 28px; display: flex; flex-direction: column; gap: 12px; }
+.cx-thread:has(.cx-stage-board.split) { max-width: 1180px; }
 
 /* ----- empty states ----- */
 .cx-hero {
