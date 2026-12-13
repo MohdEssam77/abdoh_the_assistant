@@ -1252,6 +1252,111 @@ class AppApi:
             open_path=self._open_path,
         )
 
+    # ----- Abdoh's Private Browser & Routines (Epic 16) -----
+
+    def _browser_mgr(self):
+        return self._daemon.browser_manager()
+
+    def _routines_store(self):
+        return self._daemon.routines_store()
+
+    def browser_status(self) -> dict:
+        mgr = self._browser_mgr()
+        st = mgr.status()
+        st["enabled"] = bool(self._cfg.claude.allow_browser)
+        return st
+
+    def browser_open(self, url="", profile="general") -> dict:
+        mgr = self._browser_mgr()
+        if not self._cfg.claude.allow_browser:
+            self._cfg.claude.allow_browser = True
+            self._save_config()
+        try:
+            site = mgr.open_interactive(
+                url=str(url or "").strip(), profile=str(profile or "general")
+            )
+            st = mgr.status()
+            self._daemon.bus.emit("browser_status", st)
+            return {
+                "ok": True,
+                "status": st,
+                "site": site.to_dict() if site is not None else None,
+            }
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def browser_install(self) -> dict:
+        mgr = self._browser_mgr()
+        return mgr.install_chromium()
+
+    def browser_sites(self) -> list[dict]:
+        return [s.to_dict() for s in self._browser_mgr().vault.list_sites()]
+
+    def browser_set_trust(self, site_id, trust) -> dict:
+        try:
+            site = self._browser_mgr().vault.set_trust(str(site_id or ""), str(trust or ""))
+            if site is None:
+                return {"ok": False, "error": "Site not found"}
+            return {"ok": True, "site": site.to_dict()}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    def browser_clear_session(self, site_id) -> dict:
+        ok = self._browser_mgr().vault.clear_session(str(site_id or ""))
+        return {"ok": ok}
+
+    def browser_remove_site(self, site_id) -> dict:
+        ok = self._browser_mgr().vault.remove_site(str(site_id or ""))
+        return {"ok": ok}
+
+    def routines_list(self) -> list[dict]:
+        return [r.to_dict() for r in self._routines_store().list_routines()]
+
+    def routine_add(self, what, schedule="every 2h", sources=None, name="") -> dict:
+        what = str(what or "").strip()
+        if not what:
+            return {"ok": False, "error": "What to track is required"}
+        src_list = list(sources) if isinstance(sources, list) else []
+        r = self._routines_store().add(
+            what=what,
+            schedule=str(schedule or "every 2h"),
+            sources=[str(x) for x in src_list if str(x).strip()],
+            name=str(name or ""),
+        )
+        self._daemon.bus.emit("routines", self.routines_list())
+        return {"ok": True, "routine": r.to_dict()}
+
+    def routine_run(self, routine_id) -> dict:
+        rid = str(routine_id or "")
+        if self._routines_store().get(rid) is None:
+            return {"ok": False, "error": "Routine not found"}
+        threading.Thread(
+            target=self._daemon._run_single_routine, args=(rid,), daemon=True, name="abdoh-routine"
+        ).start()
+        return {"ok": True}
+
+    def routine_pause(self, routine_id) -> dict:
+        r = self._routines_store().set_status(str(routine_id or ""), "paused")
+        if r is None:
+            return {"ok": False, "error": "Routine not found"}
+        self._daemon.bus.emit("routines", self.routines_list())
+        return {"ok": True, "routine": r.to_dict()}
+
+    def routine_resume(self, routine_id) -> dict:
+        r = self._routines_store().set_status(str(routine_id or ""), "active")
+        if r is None:
+            return {"ok": False, "error": "Routine not found"}
+        self._daemon.bus.emit("routines", self.routines_list())
+        return {"ok": True, "routine": r.to_dict()}
+
+    def routine_delete(self, routine_id) -> dict:
+        ok = self._routines_store().delete(str(routine_id or ""))
+        self._daemon.bus.emit("routines", self.routines_list())
+        return {"ok": ok}
+
+    def browser_deadlines(self, days=14) -> list[dict]:
+        return self._routines_store().all_upcoming_deadlines(days=int(days or 14))
+
     # ----- Abdoh's log (Settings → Advanced → Log) -----
 
     def logs(self, problems=False, search="", limit=400) -> dict:

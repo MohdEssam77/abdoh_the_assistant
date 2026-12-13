@@ -112,6 +112,13 @@ KNOBS: tuple[Knob, ...] = (
     Knob("codoh_steps_at_once", "Run multi-agent steps without asking", "Conversation",
          "Start multi-agent Codoh plans immediately without waiting for you to click Run.",
          "bool"),
+    Knob("claude.allow_browser", "Abdoh's private browser", "Permissions",
+         "Let Abdoh read sites you signed into inside Abdoh's private browser.", "bool",
+         more_trust=True),
+    Knob("quiet_hours", "Quiet hours", "Conversation",
+         "Defer non-urgent routine alerts during these hours (e.g. 23:00-07:30).", "text"),
+    Knob("routines_to_phone", "Routine alerts on phone", "Phone",
+         "Send routine alerts to your paired phone when you are away from the laptop.", "bool"),
     Knob("wake_word_threshold", "Sensitivity", "Wake word and hotkey",
          "How sure Abdoh must be it heard its name: lower reacts more easily, higher wakes up "
          "by mistake less.", "number", low=0.3, high=0.8, step=0.05),
