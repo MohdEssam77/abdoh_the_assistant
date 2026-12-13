@@ -33,6 +33,10 @@ reminders.json
 /board/
 /chatgpt/
 /codoh/
+/browser/
+/routines/
+routines.yaml
+watching.json
 video/
 
 # Planning notes, kept on this computer only
