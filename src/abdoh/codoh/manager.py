@@ -548,32 +548,127 @@ class Codoh:
 
     # ----- folders -----
 
+    def _folder_git(self, folder: Path) -> dict | None:
+        info = self._git.info(folder)
+        if info is not None:
+            return info
+        finder = getattr(self._git, "find_repos", None)
+        if not callable(finder):
+            return None
+        repos = finder(folder)
+        if not repos:
+            return None
+        branch = repos[0]["branch"] if len(repos) == 1 else f"{len(repos)} repos"
+        return {
+            "branch": branch,
+            "changed": sum(int(r.get("changed", 0)) for r in repos),
+            "repos": len(repos),
+        }
+
+    def _repo_dir(self, folder: Path, repo: str) -> Path | None:
+        rel = str(repo or "").strip()
+        if not rel:
+            return folder
+        check = getattr(self._git, "inside", git.inside)
+        target = check(folder, rel)
+        return target if target is not None and target.is_dir() else None
+
     def open_folder(self, path: str) -> dict:
         folder = Path(str(path or "")).expanduser()
         if not str(path or "").strip() or not folder.is_dir():
             return {"ok": False, "error": "That folder doesn't exist."}
         entry = self.store.add_folder(folder.resolve())
-        return {"ok": True, "folder": entry, "git": self._git.info(folder)}
+        return {"ok": True, "folder": entry, "git": self._folder_git(folder)}
 
     def folder_info(self, path: str) -> dict:
         folder = Path(path)
-        return {"ok": folder.is_dir(), "git": self._git.info(folder) if folder.is_dir() else None}
+        return {
+            "ok": folder.is_dir(),
+            "git": self._folder_git(folder) if folder.is_dir() else None,
+        }
 
     def forget_folder(self, path: str) -> dict:
         self.store.forget_folder(path)
         return {"ok": True}
 
-    def changes(self, path: str) -> dict:
-        found = self._git.changes(Path(path))
+    def changes(self, path: str, repo: str = "") -> dict:
+        root = Path(path)
+        if not root.is_dir():
+            return {
+                "ok": False,
+                "error": "That folder doesn't exist.",
+                "repos": [],
+                "active_repo": "",
+            }
+        finder = getattr(self._git, "find_repos", None)
+        repos = finder(root) if callable(finder) else []
+        rel = str(repo or "").strip().replace("\\", "/").strip("/")
+        if rel:
+            target = self._repo_dir(root, rel)
+            if target is None:
+                return {
+                    "ok": False,
+                    "error": "That repository path is outside this project folder.",
+                    "repos": repos,
+                    "active_repo": "",
+                }
+            active_rel = target.relative_to(root.resolve()).as_posix()
+            if active_rel == ".":
+                active_rel = ""
+        else:
+            has_root = any(r["rel"] == "" for r in repos)
+            if has_root or not repos:
+                target = root
+                active_rel = ""
+            else:
+                picked = next((r for r in repos if r.get("changed", 0) > 0), repos[0])
+                active_rel = picked["rel"]
+                target = root / active_rel
+
+        found = self._git.changes(target)
         if found is None:
             return {
                 "ok": False,
-                "error": "This folder isn't a git repository (or git isn't installed).",
+                "error": "No git repositories found in this folder (or git isn't installed).",
+                "repos": repos,
+                "active_repo": active_rel,
             }
-        return {"ok": True, "files": found, "git": self._git.info(Path(path))}
+        repo_git = self._git.info(target)
+        if repos:
+            if len(repos) == 1:
+                summary_git = {
+                    "branch": repos[0]["branch"],
+                    "changed": repos[0]["changed"],
+                    "repos": 1,
+                }
+            else:
+                has_root = any(r["rel"] == "" for r in repos)
+                summary_git = {
+                    "branch": repos[0]["branch"] if has_root else f"{len(repos)} repos",
+                    "changed": sum(int(r.get("changed", 0)) for r in repos),
+                    "repos": len(repos),
+                }
+        else:
+            summary_git = repo_git
+        return {
+            "ok": True,
+            "files": found,
+            "git": summary_git,
+            "repo_git": repo_git,
+            "repos": repos,
+            "active_repo": active_rel,
+        }
 
-    def diff(self, path: str, file: str) -> dict:
-        return {"ok": True, "diff": self._git.diff(Path(path), file)}
+    def diff(self, path: str, file: str, repo: str = "") -> dict:
+        root = Path(path)
+        target = self._repo_dir(root, repo)
+        if target is None:
+            return {
+                "ok": False,
+                "diff": "",
+                "error": "That repository path is outside this project folder.",
+            }
+        return {"ok": True, "diff": self._git.diff(target, file)}
 
     def _git_statuses(self, folder: Path) -> dict[str, str]:
         found = self._git.changes(folder)

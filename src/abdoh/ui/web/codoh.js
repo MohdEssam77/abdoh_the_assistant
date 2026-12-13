@@ -88,6 +88,7 @@
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), scrollPos: new Map(),
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
+    changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
     termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
@@ -1403,6 +1404,7 @@
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
+        el("div", { class: "cx-repo-tree", id: "cx-changes-repos", hidden: true }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
         el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })));
   }
@@ -1618,14 +1620,146 @@
     if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: "center" }));
   }
 
-  async function loadChanges() {
+  function drawRepoTree() {
+    const box = $("#cx-changes-repos");
+    if (!box) return;
+    const repos = C.repos || [];
+    const show = repos.length > 1 || (repos.length === 1 && !!repos[0].rel);
+    box.hidden = !show;
+    if (!show) { box.replaceChildren(); return; }
+
+    // Build a nested folder tree from relative repo paths (e.g. "apps/web", "apps/api").
+    const rootNode = { kind: "dir", path: "", name: "", children: new Map(), repo: null, changed: 0 };
+    for (const r of repos) {
+      if (!r.rel) {
+        rootNode.repo = r;
+        continue;
+      }
+      const parts = r.rel.split("/").filter(Boolean);
+      let cur = rootNode;
+      let acc = "";
+      parts.forEach((part, idx) => {
+        acc = acc ? `${acc}/${part}` : part;
+        const isLeaf = idx === parts.length - 1;
+        let child = cur.children.get(part);
+        if (!child) {
+          child = { kind: isLeaf ? "repo" : "dir", path: acc, name: part, children: new Map(), repo: null, changed: 0 };
+          cur.children.set(part, child);
+        }
+        if (isLeaf) {
+          child.kind = "repo";
+          child.repo = r;
+        }
+        cur = child;
+      });
+    }
+    const tally = (node) => {
+      let total = node.repo ? Number(node.repo.changed || 0) : 0;
+      for (const child of node.children.values()) total += tally(child);
+      node.changed = total;
+      return total;
+    };
+    tally(rootNode);
+
+    const frag = document.createDocumentFragment();
+    const repoRow = (r, depth) => {
+      const on = (C.activeRepo || "") === (r.rel || "");
+      const changed = Number(r.changed || 0);
+      return el("button", {
+        class: `cx-repo-row${on ? " on" : ""}`,
+        type: "button",
+        style: `padding-left:${8 + depth * 14}px`,
+        title: r.rel ? `${r.rel} (${r.branch})` : `${r.name} (${r.branch})`,
+        onclick: () => loadChanges(r.rel),
+      },
+      icon("folder", "small"),
+      el("span", { class: "cx-repo-name" }, r.name),
+      el("span", { class: "cx-repo-branch mono" }, r.branch),
+      el("span", { class: `cx-repo-count${changed ? " warn" : ""}` }, String(changed)));
+    };
+
+    const walk = (node, depth) => {
+      const sorted = [...node.children.values()].sort((a, b) => {
+        if ((a.kind === "dir") !== (b.kind === "dir")) return a.kind === "dir" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      for (const child of sorted) {
+        if (child.repo && !child.children.size) {
+          frag.append(repoRow(child.repo, depth));
+          continue;
+        }
+        const open = !C.repoTreeClosed.has(child.path);
+        const dirRow = el("button", {
+          class: `cx-repo-dir${open ? " open" : ""}`,
+          type: "button",
+          style: `padding-left:${6 + depth * 14}px`,
+          onclick: () => {
+            if (C.repoTreeClosed.has(child.path)) C.repoTreeClosed.delete(child.path);
+            else C.repoTreeClosed.add(child.path);
+            drawRepoTree();
+          },
+        },
+        icon("chev", "small cx-tree-chev"),
+        icon("folder", "small"),
+        el("span", { class: "cx-repo-name" }, child.name),
+        child.changed ? el("span", { class: "cx-repo-count warn" }, String(child.changed)) : null);
+        frag.append(dirRow);
+        if (open) {
+          if (child.repo) frag.append(repoRow(child.repo, depth + 1));
+          walk(child, depth + 1);
+        }
+      }
+    };
+
+    if (rootNode.repo) frag.append(repoRow(rootNode.repo, 0));
+    walk(rootNode, 0);
+
+    const active = repos.find((r) => (r.rel || "") === (C.activeRepo || ""));
+    const head = el("button", {
+      class: `cx-repo-head${C.reposCollapsed ? "" : " open"}`,
+      type: "button",
+      onclick: () => { C.reposCollapsed = !C.reposCollapsed; drawRepoTree(); },
+    },
+    icon("chev", "small cx-tree-chev"),
+    el("b", {}, `Repositories (${repos.length})`),
+    active ? el("span", { class: "cx-repo-active mono" }, active.rel || active.name) : null);
+
+    const body = el("div", { class: "cx-repo-list", hidden: C.reposCollapsed }, frag);
+    box.replaceChildren(head, body);
+  }
+
+  async function loadChanges(repo = null) {
     if (!C.chat) return;
     const list = $("#cx-changes-list");
-    const result = await call("codoh_changes", C.chat.folder);
+    if (C.changesFolder !== C.chat.folder) {
+      C.changesFolder = C.chat.folder;
+      C.repos = [];
+      C.activeRepo = "";
+      C.repoTreeClosed.clear();
+      C.reposCollapsed = false;
+    }
+    const targetRepo = repo === null ? C.activeRepo : String(repo || "");
+    const result = await call("codoh_changes", C.chat.folder, targetRepo);
     if (!result || !list) return;
-    if (!result.ok) { list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error)); $("#cx-changes-diff").replaceChildren(); return; }
-    C.git[C.chat.folder] = result.git;
-    if (!result.files.length) { list.replaceChildren(el("p", { class: "cx-side-empty" }, "Nothing changed since the last commit.")); $("#cx-changes-diff").replaceChildren(); return; }
+    if (Array.isArray(result.repos)) C.repos = result.repos;
+    if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
+    drawRepoTree();
+    if (!result.ok) {
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error));
+      $("#cx-changes-diff").replaceChildren();
+      return;
+    }
+    if (result.git) {
+      C.git[C.chat.folder] = result.git;
+      const slot = $("#cx-git-chips");
+      if (slot) slot.replaceWith(gitChips(result.git));
+    }
+    if (!result.files.length) {
+      const label = C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit.";
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, label));
+      $("#cx-changes-diff").replaceChildren();
+      return;
+    }
     list.replaceChildren(...result.files.map((f) => el("button", { class: "cx-file", type: "button", onclick: (e) => showDiff(f.path, e.currentTarget) },
       el("span", { class: `cx-state ${f.state}` }, f.state[0].toUpperCase()),
       el("span", { class: "cx-file-name", title: f.path }, f.path),
@@ -1635,12 +1769,14 @@
 
   async function showDiff(path, button) {
     $$(".cx-file").forEach((b) => b.classList.toggle("on", b === button));
-    const result = await call("codoh_diff", C.chat.folder, path);
+    const repo = C.activeRepo || "";
+    const result = await call("codoh_diff", C.chat.folder, path, repo);
     const box = $("#cx-changes-diff");
     if (!result || !box) return;
+    const fullRel = repo ? `${repo}/${path}` : path;
     box.replaceChildren(
-      el("div", { class: "cx-diff-name mono" }, fileLink(path, 0)),
-      result.diff ? diffView(result.diff, 1200, path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      el("div", { class: "cx-diff-name mono" }, fileLink(fullRel, 0)),
+      result.diff ? diffView(result.diff, 1200, fullRel) : el("p", { class: "cx-side-empty" }, "No difference to show."));
   }
 
   /* ---------- integrated project terminals (multi-tab) ---------- */

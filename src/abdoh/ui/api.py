@@ -1187,11 +1187,11 @@ class AppApi:
     def codoh_delete(self, chat_id) -> dict:
         return self._codoh_manager().delete(str(chat_id))
 
-    def codoh_changes(self, folder) -> dict:
-        return self._codoh_manager().changes(str(folder))
+    def codoh_changes(self, folder, repo="") -> dict:
+        return self._codoh_manager().changes(str(folder), str(repo or ""))
 
-    def codoh_diff(self, folder, path) -> dict:
-        return self._codoh_manager().diff(str(folder), str(path))
+    def codoh_diff(self, folder, path, repo="") -> dict:
+        return self._codoh_manager().diff(str(folder), str(path), str(repo or ""))
 
     def codoh_tree(self, folder, rel="") -> dict:
         return self._codoh_manager().tree(str(folder or ""), str(rel or ""))

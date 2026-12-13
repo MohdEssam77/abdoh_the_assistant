@@ -551,6 +551,48 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-term-form input::placeholder { color: #64748b; }
 .cx-git-chips { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 
+.cx-repo-tree {
+  flex: none; border-bottom: 1px solid var(--border); background: var(--panel-2);
+  display: flex; flex-direction: column;
+}
+.cx-repo-tree[hidden] { display: none; }
+.cx-repo-head {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px;
+  text-align: left; cursor: pointer;
+}
+.cx-repo-head:hover { color: var(--text); }
+.cx-repo-head b { color: var(--text); font-weight: 650; }
+.cx-repo-head .cx-tree-chev svg { transition: transform 0.14s; }
+.cx-repo-head.open .cx-tree-chev svg { transform: rotate(90deg); }
+.cx-repo-active {
+  margin-left: auto; font-size: 11px; color: var(--accent-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%;
+}
+.cx-repo-list { max-height: 160px; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 1px; }
+.cx-repo-list[hidden] { display: none; }
+.cx-repo-dir, .cx-repo-row {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 8px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text);
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.cx-repo-dir:hover, .cx-repo-row:hover { background: var(--hover); }
+.cx-repo-dir { color: var(--muted); font-weight: 550; }
+.cx-repo-dir .cx-tree-chev svg { transition: transform 0.14s; }
+.cx-repo-dir.open .cx-tree-chev svg { transform: rotate(90deg); }
+.cx-repo-row.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.cx-repo-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-repo-branch {
+  font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0 6px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cx-repo-row.on .cx-repo-branch { border-color: var(--accent); color: var(--accent-text); }
+.cx-repo-count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center;
+  font-size: 11px; font-weight: 700; background: var(--panel); color: var(--faint); flex: none;
+}
+.cx-repo-count.warn { background: var(--warn-soft); color: var(--warn); }
+
 .cx-changes-list { max-height: 38%; overflow-y: auto; padding: 6px; border-bottom: 1px solid var(--border); }
 .cx-file {
   width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent;

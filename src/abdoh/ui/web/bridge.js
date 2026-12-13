@@ -817,10 +817,14 @@ const Bridge = (() => {
       codoh_steps_at_once: async () => ({ ok: true }),
       codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); return { ok: true }; },
       codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
-      codoh_changes: async () => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 }, files: [
-        { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
-        { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
-      ] }),
+      codoh_changes: async (folder, repo = "") => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 },
+        repo_git: { branch: "fix/forecast-nan", changed: 2 },
+        repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 2 }],
+        active_repo: repo || "",
+        files: [
+          { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
+          { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
+        ] }),
       codoh_diff: async (folder, path) => ({ ok: true, diff: path.endsWith("test.ts")
         ? "--- /dev/null\n+++ b/src/forecast.test.ts\n@@ -0,0 +1,8 @@\n+import { dailySummary } from \"./forecast\";\n+\n+describe(\"dailySummary\", () => {\n+  it(\"copes with a day without data\", () => {\n+    expect(dailySummary([])).toEqual({ high: null, low: null, rain: 0 });\n+  });\n+});\n+"
         : PATCH }),
