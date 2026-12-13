@@ -947,8 +947,67 @@ const Bridge = (() => {
       phone_forget_where: async (id) => { demoPhone.phones = demoPhone.phones.map((p) => (p.id === id ? { ...p, located: undefined } : p)); return { ok: true, phones: demoPhone.phones }; },
       phone_remove: async (id) => { demoPhone.phones = demoPhone.phones.filter((p) => p.id !== id); return { ok: true, phones: demoPhone.phones }; },
       open_power_settings: async () => {},
+      // Abdoh's Private Browser & Routines (?demo)
+      browser_status: async () => ({ enabled: true, interactive_open: false, busy: false, channel: "msedge", sites: demoBrowser.sites.length }),
+      browser_open: async (url) => {
+        if (url && !demoBrowser.sites.some((s) => s.url.includes(url))) {
+          demoBrowser.sites.push({ id: `s-${Date.now()}`, name: url.replace(/^https?:\/\//, "").split("/")[0], url: url.startsWith("http") ? url : `https://${url}`, trust: "read_only", login_status: "ok" });
+        }
+        return { ok: true, status: { enabled: true, interactive_open: true, busy: false, channel: "msedge", sites: demoBrowser.sites.length } };
+      },
+      browser_sites: async () => demoBrowser.sites.map((s) => ({ ...s })),
+      browser_set_trust: async (id, trust) => {
+        demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, trust } : s));
+        return { ok: true };
+      },
+      browser_clear_session: async (id) => {
+        demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, login_status: "needs_login" } : s));
+        return { ok: true };
+      },
+      browser_remove_site: async (id) => {
+        demoBrowser.sites = demoBrowser.sites.filter((s) => s.id !== id);
+        return { ok: true };
+      },
+      routines_list: async () => demoBrowser.routines.map((r) => ({ ...r })),
+      routine_add: async (what, schedule, sources, name) => {
+        const r = { id: `r-${Date.now()}`, name: name || what, what, mode: "ongoing", schedule: schedule || "every 2h", sources: sources || [], status: "active", last_summary: "Scheduled" };
+        demoBrowser.routines.push(r);
+        return { ok: true, routine: r };
+      },
+      routine_run: async () => ({ ok: true }),
+      routine_pause: async (id) => {
+        demoBrowser.routines = demoBrowser.routines.map((r) => (r.id === id ? { ...r, status: "paused" } : r));
+        return { ok: true };
+      },
+      routine_resume: async (id) => {
+        demoBrowser.routines = demoBrowser.routines.map((r) => (r.id === id ? { ...r, status: "active" } : r));
+        return { ok: true };
+      },
+      routine_delete: async (id) => {
+        demoBrowser.routines = demoBrowser.routines.filter((r) => r.id !== id);
+        return { ok: true };
+      },
+      browser_deadlines: async () => demoBrowser.deadlines.map((d) => ({ ...d })),
     };
   }
+
+  /* The demo's Browser & Routines page (Epic 16). */
+  const demoBrowser = {
+    sites: [
+      { id: "cms-sic", name: "Saarland CMS (SIC)", url: "https://cms.sic.saarland/", trust: "read_only", login_status: "ok" },
+      { id: "cms-cispa", name: "CISPA CMS", url: "https://cms.cispa.saarland/", trust: "read_only", login_status: "ok" },
+      { id: "moodle", name: "University Moodle", url: "https://moodle.uni-saarland.de/", trust: "ask_first", login_status: "needs_login" },
+    ],
+    routines: [
+      { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines" },
+      { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
+    ],
+    deadlines: [
+      { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d1", course: "Machine Learning", title: "Exercise Sheet 5", due_at: new Date(Date.now() + 18 * 3600e3).toISOString(), hours_left: 18, url: "https://cms.sic.saarland/ml/sheet5" },
+      { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d2", course: "Algorithms & Data Structures", title: "Programming Assignment 3", due_at: new Date(Date.now() + 42 * 3600e3).toISOString(), hours_left: 42, url: "https://cms.sic.saarland/ads/pa3" },
+      { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d3", course: "Systems Security", title: "Lab Report 2", due_at: new Date(Date.now() + 110 * 3600e3).toISOString(), hours_left: 110, url: "https://cms.cispa.saarland/syssec/lab2" },
+    ],
+  };
 
   /* The demo's Settings → Email: ?mail=off. */
   const demoMail = { connected: params.get("mail") !== "off", address: "sam.example@gmail.com" };
@@ -1006,6 +1065,10 @@ const Bridge = (() => {
         health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
         chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
       connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
+      browser_status: async () => ({ enabled: false, interactive_open: false, busy: false, channel: "msedge", sites: 0 }),
+      browser_sites: async () => [],
+      routines_list: async () => [],
+      browser_deadlines: async () => [],
       stop_watching: none,
     };
   }
