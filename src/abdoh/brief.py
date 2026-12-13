@@ -76,13 +76,22 @@ class Brief:
         except OSError:
             log.warning("Couldn't keep the day of the morning brief", exc_info=True)
 
-    def note(self, reminders: list[str], mail: bool, calendar: bool, today: date) -> str:
+    def note(
+        self,
+        reminders: list[str],
+        mail: bool,
+        calendar: bool,
+        today: date,
+        deadlines: list[str] | None = None,
+    ) -> str:
         """What Claude is told before the first request of the day."""
         parts = [CALENDAR.format(day=today.isoformat())] if calendar else []
         if reminders:
             parts.append("- Reminders due today: " + "; ".join(reminders))
         else:
             parts.append("- Reminders due today: none")
+        if deadlines:
+            parts.append("- Upcoming tracked deadlines: " + "; ".join(deadlines))
         if mail:
             parts.append(MAIL)
         if not (mail or calendar):

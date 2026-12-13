@@ -318,6 +318,9 @@ class Daemon:
         router.on_watch_for = self._watch_for
         self._browser = None
         router.on_browser = self._browser_action
+        self._routines = None
+        self._notifier = None
+        router.on_routine = self._routine_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
@@ -815,7 +818,11 @@ class Daemon:
             self.bus.emit("status", "Thinking...")
 
     def say_later(
-        self, text: str, still: Callable[[], bool] | None = None, sound: str = ""
+        self,
+        text: str,
+        still: Callable[[], bool] | None = None,
+        sound: str = "",
+        board: str = "",
     ) -> None:
         """Say this once Abdoh is free: not talking, not hearing you, not waiting for your
         answer (Codoh's notices, where the board's PDF went). Never over another reply.
@@ -823,6 +830,8 @@ class Daemon:
         It's shown in the conversation too."""
         if not text:
             return
+        if board:
+            self.bus.emit("board", {"id": int(time.time() * 1000), "text": board})
         if text.startswith("Codoh "):
             if not sound:
                 sound = "notice"
@@ -1362,10 +1371,12 @@ class Daemon:
         if event.get("link"):
             self.bus.emit("history", f"Abdoh: {event['title']}: {event['link']}")
 
-    def to_phones(self, text: str, title: str, tag: str = "alarm") -> None:
+    def to_phones(
+        self, text: str, title: str, tag: str = "alarm", force: bool = False
+    ) -> None:
         """Something Abdoh says by itself (a reminder, an event soon) also rings on the
         owner's phones: a notification, or the open app rings. Never for a phone request."""
-        if not self.cfg.reminders_to_phone or self.phone is None:
+        if (not force and not self.cfg.reminders_to_phone) or self.phone is None:
             return
         self.bus.emit("phone_reminder", {"text": text, "title": title, "tag": tag})
 
@@ -1753,6 +1764,7 @@ class Daemon:
                 log.exception("Couldn't check the reminders")
         self._brief_by_itself()
         self.watching.tick()
+        self._tick_routines(slept=slept)
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -1774,6 +1786,138 @@ class Daemon:
         if head.strip().lower() == "stop":
             return self.watching.stop(rest.strip())
         return self.watching.add(head.strip(), rest.strip())
+
+    def routines_store(self):
+        """Return Abdoh's lazy-initialized stateful RoutinesStore (Epic 16)."""
+        if self._routines is None:
+            from abdoh.routines import RoutinesStore
+
+            self._routines = RoutinesStore(self.cfg.app_dir)
+        return self._routines
+
+    def notifier(self):
+        """Return Abdoh's presence-aware Notifier (Epic 16)."""
+        if self._notifier is None:
+            from abdoh.notify import Notifier
+
+            presence = getattr(self, "presence", None)
+            is_away = (lambda: presence.away()) if presence is not None else (lambda: False)
+            self._notifier = Notifier(
+                is_away=is_away,
+                say_later=self.say_later,
+                to_phones=self.to_phones,
+                emit_card=lambda card: self.bus.emit("routine_alert", card),
+                quiet_hours=lambda: self.cfg.quiet_hours,
+                allow_phone=lambda: self.cfg.routines_to_phone,
+            )
+        return self._notifier
+
+    def _routine_action(self, arg: str) -> str:
+        """Handle ACTION routine: add | list | pause | resume | stop | run."""
+        parts = [p.strip() for p in arg.split("|")]
+        cmd = parts[0].lower() if parts else ""
+        store = self.routines_store()
+
+        if cmd == "list":
+            items = store.list_routines()
+            if not items:
+                return "You don't have any routines set up yet."
+            lines = [f"{r.name} ({r.schedule}, {r.status})" for r in items]
+            return "Your routines: " + "; ".join(lines) + "."
+
+        if cmd == "add":
+            what = parts[1] if len(parts) > 1 else ""
+            schedule = parts[2] if len(parts) > 2 and parts[2] else "every 2h"
+            sources = (
+                [s.strip() for s in parts[3].split(",") if s.strip()] if len(parts) > 3 else []
+            )
+            if not what:
+                return "Tell me what you want this routine to track."
+            r = store.add(what=what, schedule=schedule, sources=sources)
+            self.bus.emit("routines", [x.to_dict() for x in store.list_routines()])
+            return f"Added routine '{r.name}' ({r.schedule})."
+
+        target = parts[1] if len(parts) > 1 else ""
+        found = store.find(target)
+        if found is None:
+            return f"I couldn't find a routine matching '{target}'."
+
+        if cmd == "pause":
+            store.set_status(found.id, "paused")
+            self.bus.emit("routines", [x.to_dict() for x in store.list_routines()])
+            return f"Paused routine '{found.name}'."
+        if cmd == "resume":
+            store.set_status(found.id, "active")
+            self.bus.emit("routines", [x.to_dict() for x in store.list_routines()])
+            return f"Resumed routine '{found.name}'."
+        if cmd in ("stop", "delete", "remove"):
+            store.delete(found.id)
+            self.bus.emit("routines", [x.to_dict() for x in store.list_routines()])
+            return f"Removed routine '{found.name}'."
+        if cmd == "run":
+            threading.Thread(
+                target=self._run_single_routine, args=(found.id,), daemon=True, name="abdoh-routine"
+            ).start()
+            return f"Running '{found.name}' now."
+        return "Unknown routine command."
+
+    def _check_routine(self, routine, state):
+        """Run one read-only routine check against its declared browser sources."""
+        from abdoh.routines import RoutineCheckResult
+
+        browser_sources = [
+            s.split(":", 1)[1].strip() for s in routine.sources if s.startswith("browser:")
+        ]
+        if not browser_sources:
+            return RoutineCheckResult(ok=True, summary="Checked")
+
+        mgr = self.browser_manager()
+        site = mgr.vault.find_by_name_or_url(browser_sources[0])
+        if site is None:
+            return RoutineCheckResult(ok=False, summary=f"Site '{browser_sources[0]}' not found")
+        if site.trust == "blocked":
+            return RoutineCheckResult(ok=False, summary=f"{site.name} is blocked")
+
+        from abdoh.browser.recipes import SiteRecipe, run_recipe
+
+        recipe = SiteRecipe.from_site(site)
+        res = run_recipe(mgr, site, recipe, last_hash=state.last_hash)
+        if res.needs_login:
+            return RoutineCheckResult(ok=False, needs_login=True, site_url=site.url)
+        if res.unchanged:
+            return RoutineCheckResult(ok=True, summary="No changes", content_hash=res.content_hash)
+        return RoutineCheckResult(
+            ok=res.ok,
+            summary=f"Updated ({len(res.diff)} chars changed)" if res.diff else "Checked",
+            content_hash=res.content_hash,
+        )
+
+    def _run_single_routine(self, routine_id: str) -> None:
+        store = self.routines_store()
+        alerts = store.run_routine(routine_id, self._check_routine)
+        for alert in alerts:
+            self.notifier().deliver(alert)
+        self.bus.emit("routines", [x.to_dict() for x in store.list_routines()])
+
+    def _tick_routines(self, slept: bool = False) -> None:
+        if self._routines is None and not (self.cfg.app_dir / "routines.yaml").exists():
+            return
+        store = self.routines_store()
+        if not store.due_routines():
+            return
+        threading.Thread(
+            target=lambda: (
+                store.run_due(
+                    self._check_routine,
+                    self.notifier().deliver,
+                    slept=slept,
+                    quiet_hours=self.cfg.quiet_hours,
+                ),
+                self.bus.emit("routines", [x.to_dict() for x in store.list_routines()]),
+            ),
+            daemon=True,
+            name="abdoh-routines-tick",
+        ).start()
 
     def _check_watch(self, watch) -> str:
         """One check, in a conversation of its own, with a few minutes to do it."""
