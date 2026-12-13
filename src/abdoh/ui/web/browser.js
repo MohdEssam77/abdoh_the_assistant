@@ -271,6 +271,9 @@
         Abdoh.on("browser_status", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
         Abdoh.on("routines", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
       }
+      if (new URLSearchParams(location.search).get("page") === "browser") {
+        setTimeout(() => document.querySelector('.nav button[data-page="browser"]')?.click(), 150);
+      }
     }
   }
 
