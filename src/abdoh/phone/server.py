@@ -309,11 +309,28 @@ class PhoneApp:
             if len(body) > MAX_VOICE:
                 raise PhoneError("That recording is too long: a minute at most.")
             speak = query.get("speak") == "1"
+            camera = str(query.get("camera") or "")
+            handsfree = query.get("handsfree") == "1"
             if query.get("over") == "1":  # said over Abdoh's answer on a call (story 146)
-                return answer({"ok": True, **self.hub.hear_over(body, speak, phone["id"])})
+                return answer(
+                    {
+                        "ok": True,
+                        **self.hub.hear_over(
+                            body, speak, phone["id"], camera=camera, handsfree=handsfree
+                        ),
+                    }
+                )
             files = [f for f in str(query.get("files") or "").split(",") if f]
-            heard = self.hub.hear(body, speak, phone["id"], files=files,
-                                  camera=str(query.get("camera") or ""))  # fmt: skip
+            in_call = query.get("call") == "1"
+            heard = self.hub.hear(
+                body,
+                speak,
+                phone["id"],
+                files=files,
+                camera=camera,
+                in_call=in_call,
+                handsfree=handsfree,
+            )
             return answer({"ok": True, "text": heard})
         if route == "/api/stop":
             self.hub.stop()
@@ -675,7 +692,8 @@ class PhoneService:
                             set_clipboard=set_clipboard, live=live, push=self.push,
                             alarms=alarms, cancel_alarm=cancel_alarm,
                             lamps=lamps, commands=commands,
-                            camera_to=lambda: cfg.app_dir / CAMERA_FOLDER)  # fmt: skip
+                            camera_to=lambda: cfg.app_dir / CAMERA_FOLDER,
+                            theme=getattr(cfg, "theme", "system"))  # fmt: skip
         # The phone may use the mouse and keyboard: as the settings say now (they change)
         allowed = remote_allowed or (lambda: False)
         self.remote = Remote(live, bus, allowed) if live is not None else None

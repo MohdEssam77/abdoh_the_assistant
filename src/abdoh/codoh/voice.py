@@ -339,9 +339,18 @@ def notice(event: str, chat_title: str, item: dict | None = None, text: str = ""
         )  # fmt: skip
         return f"Codoh wants to {what}. Allow it?"
     if event == "done":
-        first = re.split(r"(?<=[.!?])\s", " ".join(str(text or "").split()), maxsplit=1)[0]
-        first = re.sub(r"[*`_#]", "", first)[:220]
-        return f"Codoh is done: {first}" if first else "Codoh is done."
+        cleaned = re.sub(r"[*`_#]", "", " ".join(str(text or "").split())).strip()
+        sentences = re.split(r"(?<=[.!?])\s+", cleaned) if cleaned else []
+        summary = sentences[0] if sentences else ""
+        # If the first sentence is a 1-2 word opener ("Done.", "All set."), include the next too.
+        if (
+            len(sentences) > 1
+            and len(summary.split()) <= 2
+            and len(summary) + 1 + len(sentences[1]) <= 220
+        ):
+            summary = f"{summary} {sentences[1]}"
+        summary = summary[:220]
+        return f"Codoh is done: {summary}" if summary else "Codoh is done."
     if event == "error":
         return f"Codoh stopped: {text}"
     return ""

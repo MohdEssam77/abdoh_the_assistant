@@ -671,7 +671,7 @@ class ClaudeCodeBrain(Brain):
             shot.write_bytes(image_png)
             self._screenshot_unread = True
             prompt += (
-                f"\n\nThe screenshot is the file {SCREENSHOT} in the current folder. "
+                f"\n\nThe attached image is the file {SCREENSHOT} in the current folder. "
                 "Read it with the Read tool."
             )
         said = False

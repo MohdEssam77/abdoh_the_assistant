@@ -39,6 +39,9 @@ AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 # Who turns Arabic into text: Whisper on this computer, or Munsit (CNTXT AI) in the cloud.
 ARABIC_SPEECH = ("whisper", "munsit")
+THEMES = ("system", "light", "dark")
+WAKE_MEDIA_ACTIONS = ("nothing", "duck", "pause")
+WAKE_CALL_ACTIONS = ("nothing", "duck")
 # 2: `languages` replaced `language`. 3: Claude got more actions. (Both Abdoh 0.4.)
 # 6: Abdoh became Xanthos (new wake words and wake word model). 7: Claude can switch lamps.
 # 8: Xanthos became Krekos (new wake words and wake word model again).
@@ -164,6 +167,7 @@ class Config:
     confirm_actions: str = "sound"  # sound: a short sound after "open Spotify"; words: say it
     follow_up_seconds: float = 6.0  # after a reply, keep listening this long (0 = off)
     codoh_steps_at_once: bool = False  # Codoh runs a task's steps without the plan card first
+    codoh_notify: bool = True  # Abdoh speaks up when Codoh needs you or finishes while away
     mail_send_without_asking: bool = False  # Gmail (story 178): send without reading it back first
     # A reminder set here also comes to your paired phones as a notification (story 185).
     reminders_to_phone: bool = True
@@ -186,6 +190,10 @@ class Config:
     voice_interrupt_sensitivity: str = "medium"  # low | medium | high
     duck_others: bool = True  # other apps go quieter while Abdoh listens and answers
     duck_percent: int = 30  # ... to this share of their volume
+    # What happens to music/videos on wake: nothing | duck | pause (pauses playing media & resumes)
+    wake_media_action: str = "pause"
+    # What happens to live calls on wake: nothing | duck (live calls are never paused)
+    wake_call_action: str = "duck"
     allow_power: bool = True  # Abdoh may put the computer to sleep, shut it down, restart it
     memory: bool = True  # Abdoh remembers things about you (memory.yaml); off: nothing is sent
     # Your conversations are kept this many days (conversations/), for "what did we discuss
@@ -203,6 +211,7 @@ class Config:
     mic_device: str = ""  # a microphone's name; "" = the system's default microphone
     allow_run: bool = False
     check_updates: bool = True  # look for a new version once a day
+    theme: str = "system"  # system | light | dark: Abdoh's window and phone theme
     setup_done: bool = False  # the first-start setup was finished (or skipped)
     # Abdoh from your phone (abdoh/phone): a page for paired phones, on 127.0.0.1 only; Tailscale
     # shares it with your phone (Settings → Phone).
@@ -425,6 +434,18 @@ def load_config(app_dir: Path | None = None) -> Config:
     if cfg.arabic_speech not in ARABIC_SPEECH:
         log.warning("Unknown arabic_speech %r; using 'whisper'", cfg.arabic_speech)
         cfg.arabic_speech = "whisper"
+    if cfg.theme not in THEMES:
+        log.warning("Unknown theme %r; using 'system'", cfg.theme)
+        cfg.theme = "system"
+    if "wake_media_action" not in raw and raw.get("duck_others") is False:
+        cfg.wake_media_action = "nothing"
+        cfg.wake_call_action = "nothing"
+    if cfg.wake_media_action not in WAKE_MEDIA_ACTIONS:
+        log.warning("Unknown wake_media_action %r; using 'pause'", cfg.wake_media_action)
+        cfg.wake_media_action = "pause"
+    if cfg.wake_call_action not in WAKE_CALL_ACTIONS:
+        log.warning("Unknown wake_call_action %r; using 'duck'", cfg.wake_call_action)
+        cfg.wake_call_action = "duck"
     if not cfg.languages:
         cfg.languages = ["en"]
     return cfg

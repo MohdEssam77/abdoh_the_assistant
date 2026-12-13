@@ -1,0 +1,372 @@
+"""Project folder browsing and safe file preview for Codoh (Stories 220 & 221).
+
+All paths are strictly contained inside the project folder via ``git.inside`` so
+a link or tree request can never read files outside the workspace.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from abdoh.codoh import git as codoh_git
+
+IGNORE_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "dist",
+        "build",
+        ".next",
+        ".nuxt",
+        ".dart_tool",
+        ".gradle",
+        "target",
+        ".tox",
+        ".eggs",
+    }
+)
+
+MAX_ENTRIES = 500
+MAX_SCAN_FILES = 6000
+MAX_PREVIEW_BYTES = 512 * 1024
+MAX_PREVIEW_LINES = 500
+
+_LANG_BY_EXT = {
+    ".py": "py",
+    ".pyw": "py",
+    ".js": "js",
+    ".mjs": "js",
+    ".cjs": "js",
+    ".jsx": "js",
+    ".ts": "ts",
+    ".tsx": "ts",
+    ".json": "json",
+    ".css": "css",
+    ".scss": "css",
+    ".html": "html",
+    ".htm": "html",
+    ".xml": "html",
+    ".svg": "html",
+    ".md": "md",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "toml",
+    ".sh": "sh",
+    ".bash": "sh",
+    ".ps1": "ps1",
+    ".go": "go",
+    ".rs": "rs",
+    ".java": "java",
+    ".kt": "kt",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".hpp": "cpp",
+    ".cs": "cs",
+    ".rb": "rb",
+    ".sql": "sql",
+    ".dart": "dart",
+}
+
+
+def lang_for(path: Path) -> str:
+    return _LANG_BY_EXT.get(path.suffix.lower(), "")
+
+
+def resolve_inside(folder: Path, path: str) -> Path | None:
+    """Resolve `path` strictly inside `folder`, stripping common git diff a/ b/ prefixes
+    only when the raw path doesn't exist inside `folder`."""
+    raw = str(path or "").strip().strip('"').strip("'")
+    if raw.lower().startswith("file:///"):
+        raw = raw[8:]
+    elif raw.lower().startswith("file://"):
+        raw = raw[7:]
+    if not raw:
+        return None
+    target = codoh_git.inside(folder, raw)
+    if target is not None and target.exists():
+        return target
+    if raw.startswith(("a/", "b/", "a\\", "b\\")):
+        trimmed = codoh_git.inside(folder, raw[2:])
+        if trimmed is not None and trimmed.exists():
+            return trimmed
+    return target
+
+
+def list_dir(
+    folder: Path,
+    rel: str = "",
+    statuses: dict[str, str] | None = None,
+    show_ignored: bool = False,
+) -> dict:
+    """List one directory inside `folder`: directories first, then files."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    target = root_resolved if not str(rel or "").strip() else codoh_git.inside(root_resolved, rel)
+    if target is None:
+        return {"ok": False, "error": "That path is outside this project folder."}
+    if not target.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+
+    statuses = statuses or {}
+    dirs: list[dict] = []
+    files: list[dict] = []
+    try:
+        with os.scandir(target) as it:
+            for entry in it:
+                name = entry.name
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir and not show_ignored and name in IGNORE_DIRS:
+                    continue
+                entry_path = Path(entry.path)
+                try:
+                    rel_posix = entry_path.resolve().relative_to(root_resolved).as_posix()
+                except (ValueError, OSError):
+                    continue
+                if is_dir:
+                    prefix = rel_posix + "/"
+                    dir_state = (
+                        "changed"
+                        if any(k.startswith(prefix) for k in statuses)
+                        else ""
+                    )
+                    dirs.append(
+                        {
+                            "name": name,
+                            "path": rel_posix,
+                            "kind": "dir",
+                            "state": dir_state,
+                        }
+                    )
+                else:
+                    try:
+                        size = entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        size = 0
+                    files.append(
+                        {
+                            "name": name,
+                            "path": rel_posix,
+                            "kind": "file",
+                            "size": size,
+                            "state": statuses.get(rel_posix, ""),
+                        }
+                    )
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't read that folder: {e.strerror or e}"}
+
+    dirs.sort(key=lambda x: x["name"].lower())
+    files.sort(key=lambda x: x["name"].lower())
+    combined = dirs + files
+    truncated = len(combined) > MAX_ENTRIES
+    rel_out = "" if target == root_resolved else target.relative_to(root_resolved).as_posix()
+    return {
+        "ok": True,
+        "path": rel_out,
+        "entries": combined[:MAX_ENTRIES],
+        "truncated": truncated,
+    }
+
+
+def find_files(
+    folder: Path,
+    query: str,
+    limit: int = 80,
+    statuses: dict[str, str] | None = None,
+) -> dict:
+    """Case-insensitive substring search for project files inside `folder`."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    q = " ".join(str(query or "").strip().lower().split())
+    limit = max(1, min(int(limit or 80), 200))
+    statuses = statuses or {}
+
+    matches: list[tuple[int, str, dict]] = []
+    scanned = 0
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        dirnames[:] = sorted(
+            [d for d in dirnames if d not in IGNORE_DIRS],
+            key=str.lower,
+        )
+        base = Path(dirpath)
+        for name in sorted(filenames, key=str.lower):
+            scanned += 1
+            if scanned > MAX_SCAN_FILES:
+                break
+            full = base / name
+            try:
+                rel_posix = full.relative_to(root_resolved).as_posix()
+            except ValueError:
+                continue
+            low_name = name.lower()
+            low_path = rel_posix.lower()
+            if not q:
+                rank = 1
+            elif low_name.startswith(q):
+                rank = 0
+            elif q in low_name:
+                rank = 1
+            elif all(part in low_path for part in q.split()):
+                rank = 2
+            else:
+                continue
+            matches.append(
+                (
+                    rank,
+                    low_path,
+                    {
+                        "name": name,
+                        "path": rel_posix,
+                        "kind": "file",
+                        "state": statuses.get(rel_posix, ""),
+                    },
+                )
+            )
+        if scanned > MAX_SCAN_FILES:
+            break
+
+    matches.sort(key=lambda item: (item[0], len(item[1]), item[1]))
+    return {
+        "ok": True,
+        "query": q,
+        "files": [item[2] for item in matches[:limit]],
+        "truncated": len(matches) > limit or scanned > MAX_SCAN_FILES,
+    }
+
+
+def read_file_preview(
+    folder: Path,
+    path: str,
+    line: int = 1,
+    limit: int = 300,
+) -> dict:
+    """Safely read a text file inside `folder`, centered on `line` if large."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    target = resolve_inside(root_resolved, path)
+    if target is None:
+        return {"ok": False, "error": "That file is outside this project folder."}
+    if not target.is_file():
+        return {"ok": False, "error": "That file wasn't found in this project."}
+
+    rel_posix = target.relative_to(root_resolved).as_posix()
+    try:
+        size = target.stat().st_size
+        with target.open("rb") as fh:
+            raw = fh.read(MAX_PREVIEW_BYTES + 1)
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
+
+    if b"\x00" in raw[:4096]:
+        return {
+            "ok": True,
+            "path": rel_posix,
+            "name": target.name,
+            "lang": lang_for(target),
+            "binary": True,
+            "size": size,
+            "truncated": False,
+            "start": 1,
+            "end": 0,
+            "total": 0,
+            "focus": 0,
+            "lines": [],
+        }
+
+    byte_truncated = len(raw) > MAX_PREVIEW_BYTES
+    if byte_truncated:
+        raw = raw[:MAX_PREVIEW_BYTES]
+    text = raw.decode("utf-8", errors="replace")
+    all_lines = text.splitlines()
+    total = len(all_lines)
+    limit = max(20, min(int(limit or 300), MAX_PREVIEW_LINES))
+    focus = max(1, min(int(line or 1), total)) if total else 0
+
+    if total <= limit:
+        start = 1
+        end = total
+    else:
+        half = limit // 2
+        start = max(1, (focus or 1) - half)
+        end = min(total, start + limit - 1)
+        if end - start + 1 < limit:
+            start = max(1, end - limit + 1)
+
+    window = all_lines[start - 1 : end] if total else []
+    return {
+        "ok": True,
+        "path": rel_posix,
+        "name": target.name,
+        "lang": lang_for(target),
+        "binary": False,
+        "size": size,
+        "truncated": byte_truncated or start > 1 or end < total,
+        "start": start,
+        "end": end,
+        "total": total,
+        "focus": focus,
+        "lines": window,
+    }
+
+
+def open_in_editor(
+    folder: Path,
+    path: str = "",
+    line: int = 0,
+    open_path=None,
+) -> dict:
+    """Open `folder` (or a specific `path` inside it, optionally at `line`) in VS Code / Cursor,
+    falling back to the OS file explorer."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    target = root_resolved
+    is_file = False
+    if str(path or "").strip():
+        resolved = resolve_inside(root_resolved, path)
+        if resolved is None or not resolved.exists():
+            return {"ok": False, "error": "That file wasn't found in this project."}
+        target = resolved
+        is_file = target.is_file()
+
+    line_no = int(line or 0)
+    for name in ("code", "cursor"):
+        exe = shutil.which(name)
+        if not exe:
+            continue
+        cmd = [exe]
+        if is_file and line_no > 0:
+            cmd.extend(["--goto", f"{target}:{line_no}"])
+        else:
+            cmd.append(str(target))
+        try:
+            subprocess.Popen(  # noqa: S603 - the user's own editor, their own workspace
+                cmd,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return {"ok": True, "editor": "VS Code" if name == "code" else "Cursor"}
+        except OSError:
+            continue
+
+    if open_path is not None:
+        open_path(target if target.is_dir() else target.parent)
+    return {"ok": True, "editor": "Explorer"}

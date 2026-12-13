@@ -28,7 +28,7 @@
   position: relative;
   overflow: hidden;
 }
-.codoh.changes-open { grid-template-columns: 268px minmax(0, 1fr) min(440px, 40vw); }
+.codoh.changes-open, .codoh.inspector-open { grid-template-columns: 268px minmax(0, 1fr) min(480px, 42vw); }
 .cx-ico { display: inline-grid; place-items: center; flex: none; }
 .cx-ico svg { width: 16px; height: 16px; }
 .cx-ico.small svg { width: 13px; height: 13px; }
@@ -123,7 +123,7 @@ button.cx-chip.quiet { cursor: pointer; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; padding: 4px 8px; border-radius: 8px;
 }
 .cx-title:hover { background: var(--hover); color: var(--text); }
-.cx-scroll { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: smooth; }
+.cx-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .cx-thread { max-width: 840px; margin: 0 auto; padding: 26px 28px 28px; display: flex; flex-direction: column; gap: 12px; }
 
 /* ----- empty states ----- */
@@ -233,8 +233,19 @@ button.cx-chip.quiet { cursor: pointer; }
   width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; background: transparent;
   color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; min-width: 0;
 }
-.cx-tool-head:disabled { cursor: default; }
-.cx-tool-head:not(:disabled):hover { background: var(--hover); }
+.cx-tool-head.disabled { cursor: default; }
+.cx-tool-head:not(.disabled):hover { background: var(--hover); }
+.cx-file-link {
+  display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--accent-soft); color: var(--accent-text);
+  font: 600 0.88em ui-monospace, "Cascadia Code", Consolas, monospace; cursor: pointer;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: baseline;
+  text-decoration: none;
+}
+.cx-file-link:hover { border-color: var(--accent); filter: brightness(1.06); }
+.cx-file-link .cx-line-no { opacity: 0.78; font-weight: 500; }
+.cx-dl .n.jump { cursor: pointer; }
+.cx-dl .n.jump:hover { color: var(--accent-text); text-decoration: underline; }
 .cx-tool-head .kind { color: var(--faint); }
 .cx-tool[data-kind="edit"] .kind, .cx-tool[data-kind="write"] .kind { color: #4f8bff; }
 .cx-tool[data-kind="command"] .kind { color: #a855f7; }
@@ -425,10 +436,95 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-menu-text b { display: block; font-weight: 600; font-size: 13px; }
 .cx-menu-text small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
 
-/* ----- the changes panel ----- */
+/* ----- the inspector panel (Files, Preview, Changes) ----- */
 .cx-changes { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); overflow: hidden; }
-.codoh:not(.changes-open) .cx-changes { visibility: hidden; }
-.cx-changes-head { display: flex; align-items: center; gap: 6px; padding: 12px 10px 10px 16px; border-bottom: 1px solid var(--border); }
+.codoh:not(.changes-open):not(.inspector-open) .cx-changes { visibility: hidden; }
+.cx-changes-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 10px; border-bottom: 1px solid var(--border); }
+.cx-insp-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); }
+.cx-insp-tab {
+  border: 0; border-radius: 7px; padding: 4px 10px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap;
+}
+.cx-insp-tab:hover { color: var(--text); }
+.cx-insp-tab.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.cx-insp-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.cx-insp-pane[hidden] { display: none; }
+.cx-tree-search { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.cx-tree-search input {
+  width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.cx-tree-search input:focus { border-color: var(--accent); }
+.cx-tree-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
+.cx-tree-row {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text); font: 12.5px/1.35 inherit; text-align: left; cursor: pointer;
+}
+.cx-tree-row:hover { background: var(--hover); }
+.cx-tree-row.on { background: var(--accent-soft); color: var(--accent-text); }
+.cx-tree-row .cx-tree-chev { width: 14px; color: var(--faint); transition: transform 0.12s; flex: none; }
+.cx-tree-row.open .cx-tree-chev { transform: rotate(90deg); }
+.cx-tree-row .cx-tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-tree-row .cx-tree-dir { color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+.cx-tree-row .cx-tree-add { opacity: 0; width: 22px; height: 22px; }
+.cx-tree-row:hover .cx-tree-add, .cx-tree-row:focus-within .cx-tree-add { opacity: 1; }
+.cx-tree-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--info); }
+.cx-tree-dot.new, .cx-tree-dot.added { background: var(--cx-add-text); }
+.cx-tree-dot.deleted { background: var(--cx-del-text); }
+
+/* ----- file preview pane ----- */
+.cx-prev-bar {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border);
+  background: var(--panel-2); min-width: 0;
+}
+.cx-prev-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); direction: rtl; text-align: left; }
+.cx-prev-body { flex: 1; min-height: 0; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text); font: 12px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; }
+.cx-prev-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); white-space: pre; padding-right: 14px; }
+.cx-prev-row .n { color: #64748b; text-align: right; padding: 0 10px 0 6px; user-select: none; font-size: 11px; }
+.cx-prev-row.focus { background: rgba(79, 139, 255, 0.24); }
+.cx-prev-row.focus .n { color: #93c5fd; font-weight: 700; }
+.cx-prev-note { padding: 6px 12px; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ----- integrated terminal drawer ----- */
+.cx-term {
+  display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--cx-code-bg);
+  color: var(--cx-code-text); min-height: 120px; max-height: 60vh; flex: none;
+}
+.cx-term[hidden] { display: none; }
+.cx-term-grip { height: 5px; cursor: ns-resize; background: transparent; flex: none; }
+.cx-term-grip:hover { background: var(--accent); opacity: 0.45; }
+.cx-term-head {
+  display: flex; align-items: center; gap: 8px; padding: 4px 10px 5px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px; color: #94a3b8;
+}
+.cx-term-head b { color: #e2e8f0; font-weight: 650; }
+.cx-term-cwd {
+  padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: #cbd5e1;
+  font-size: 11.5px; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cx-term-head .spacer { flex: 1; }
+.cx-term-head .cx-icon-btn { color: #94a3b8; width: 24px; height: 24px; }
+.cx-term-head .cx-icon-btn:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.cx-term-out {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px;
+  font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+.cx-term-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cx-term-line.cmd { color: #93c5fd; font-weight: 600; margin-top: 4px; }
+.cx-term-line.err { color: #f87171; }
+.cx-term-line.meta { color: #64748b; font-style: italic; }
+.cx-term-form {
+  display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.02);
+}
+.cx-term-prompt { color: #a78bfa; font: 700 13px ui-monospace, Consolas, monospace; user-select: none; }
+.cx-term-form input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #f1f5f9;
+  font: 12.5px ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+.cx-term-form input::placeholder { color: #64748b; }
+.cx-git-chips { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+
 .cx-changes-list { max-height: 38%; overflow-y: auto; padding: 6px; border-bottom: 1px solid var(--border); }
 .cx-file {
   width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent;
@@ -445,15 +541,17 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-changes-diff .cx-diff { max-height: none; overflow: visible; }
 .cx-diff-name { position: sticky; top: 0; padding: 8px 12px; font-size: 12px; background: var(--panel-2); border-bottom: 1px solid var(--border); color: var(--muted); }
 
-/* The changes panel takes room: the header and the composer say less. */
-.codoh.changes-open .cx-hint, .codoh.changes-open .cx-title { display: none; }
-.codoh.changes-open .cx-pill .cx-ico:not(.small) { display: none; }
+/* The inspector panel takes room: the header and the composer say less. */
+.codoh.changes-open .cx-hint, .codoh.changes-open .cx-title,
+.codoh.inspector-open .cx-hint, .codoh.inspector-open .cx-title { display: none; }
+.codoh.changes-open .cx-pill .cx-ico:not(.small),
+.codoh.inspector-open .cx-pill .cx-ico:not(.small) { display: none; }
 .cx-working.waiting .cx-orb { background: var(--warn); animation: cx-pulse 1.2s ease-in-out infinite; }
 .cx-working.waiting .cx-shimmer { animation: none; color: var(--warn); background: none; }
 
 /* ----- small windows: the chats list and the changes slide over ----- */
 @media (max-width: 1100px) {
-  .codoh, .codoh.changes-open { grid-template-columns: minmax(0, 1fr); }
+  .codoh, .codoh.changes-open, .codoh.inspector-open { grid-template-columns: minmax(0, 1fr); }
   .cx-side {
     position: absolute; z-index: 20; top: 0; bottom: 0; left: 0; width: 280px; transform: translateX(-102%);
     transition: transform 0.18s ease-out; box-shadow: var(--shadow);
@@ -462,8 +560,8 @@ button.cx-chip.quiet { cursor: pointer; }
   .codoh:not(:has(.cx-head)) .cx-side { position: relative; transform: none; box-shadow: none; }
   .codoh:not(:has(.cx-head)) { grid-template-columns: 240px minmax(0, 1fr); }
   .cx-side-toggle { display: inline-grid; }
-  .cx-changes { position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: min(440px, 92%); box-shadow: var(--shadow); }
-  .codoh:not(.changes-open) .cx-changes { display: none; }
+  .cx-changes { position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: min(460px, 92%); box-shadow: var(--shadow); }
+  .codoh:not(.changes-open):not(.inspector-open) .cx-changes { display: none; }
   .cx-hint { display: none; }
   .cx-title { max-width: 26%; }
 }
@@ -562,3 +660,76 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-agreed.open-points .cx-agreed-head { background: var(--warn-soft); }
 .cx-agreed-head small { margin-left: auto; color: var(--muted); font-size: 12px; }
 .cx-agreed > .cx-ai-body { padding: 4px 16px 12px; }
+
+/* ----- Story 222: dictation, attachments, targeted queue ----- */
+.cx-box.drop-over { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.cx-atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
+.cx-atts[hidden] { display: none; }
+.cx-att {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 12px; max-width: 240px;
+}
+.cx-att span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-att small { color: var(--faint); font-size: 11px; flex: none; }
+.cx-att button { width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 0; }
+.cx-att button:hover { background: var(--hover); color: var(--text); }
+.cx-msg-atts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.cx-msg-att {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14); font-size: 11.5px; color: inherit;
+}
+.cx-mic {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.cx-mic:hover { color: var(--text); border-color: var(--border-strong); }
+.cx-mic.recording { background: var(--danger); border-color: var(--danger); color: #fff; animation: cx-pulse-soft 1.4s ease-in-out infinite; }
+@keyframes cx-pulse-soft { 50% { opacity: 0.78; } }
+.cx-pill.queue-target { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.cx-queue-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--muted); padding: 0 4px; }
+.cx-queue-target {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-text); font-size: 11.5px; font-weight: 650; flex: none;
+}
+
+/* ----- Story 223: T3 Code-inspired parallel multi-agent stage board ----- */
+.cx-stage-board {
+  border: 1px solid var(--border-strong); border-radius: 16px; background: var(--panel); overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.cx-stage-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px;
+  border-bottom: 1px solid var(--border); background: var(--panel-2);
+}
+.cx-stage-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.cx-agent-pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px;
+  cursor: pointer; max-width: 280px; min-width: 0; text-align: left;
+}
+.cx-agent-pill:hover { border-color: var(--border-strong); }
+.cx-agent-pill.active { border-color: var(--accent); background: var(--accent-soft); }
+.cx-agent-pill.done { opacity: 0.9; }
+.cx-agent-pill.failed { border-color: rgba(210, 59, 59, 0.45); }
+.cx-agent-pill b { font-weight: 650; white-space: nowrap; }
+.cx-agent-pill small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-stage-view { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); flex: none; }
+.cx-stage-view button {
+  display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 7px; padding: 4px 8px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.cx-stage-view button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.cx-stage-panes { display: grid; gap: 1px; background: var(--border); }
+.cx-stage-board.split .cx-stage-panes { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.cx-stage-board.tabs .cx-stage-panes { grid-template-columns: minmax(0, 1fr); }
+.cx-stage-board .cx-step {
+  background: var(--bg); padding: 12px 14px; gap: 10px; min-width: 0; max-height: 540px; overflow-y: auto;
+}
+.cx-stage-board .cx-step-head { border-top: 0; padding-top: 0; }
+.cx-stage-board .cx-step-task, .cx-stage-board .cx-tool, .cx-stage-board .cx-ask,
+.cx-stage-board .cx-error, .cx-stage-board .cx-step-actions { margin-left: 0; }
+.cx-stage-board.tabs .cx-step:not(.tab-active) { display: none; }
+.cx-stage-tag {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 2px 7px; border-radius: 999px; background: var(--info-soft); color: var(--info);
+}

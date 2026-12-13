@@ -1,10 +1,9 @@
-"""Other apps go quieter for the whole conversation: the browser, Spotify, a film.
+"""Other apps go quieter (or pause) for the whole conversation: the browser, Spotify, a film.
 
-From the moment Abdoh starts listening (or speaking) until the conversation is over, each other
-app that plays sound drops to a share of its own volume in the Windows volume mixer. While they
-are down, the mixer is checked about once a second, so an app that starts playing later (the
-next song, a video you just started) goes down too. Abdoh's own voice and sounds (this process)
-stay as they are. Afterwards each app gets its volume back, unless you changed it meanwhile.
+From the moment Abdoh starts listening (or speaking) until the conversation is over, playing
+media can stay as is, drop to a share of its volume in the Windows volume mixer, or pause and
+resume afterwards. Live calls (Teams, Zoom, Discord, WhatsApp, or any app actively using the
+microphone) are never paused and have their own option: stay as is, or drop in volume.
 """
 
 import logging
@@ -17,11 +16,51 @@ log = logging.getLogger(__name__)
 
 FOLLOW_SECONDS = 1.0  # how often the mixer is checked while the others are down
 
+# Known voice/video call programs (lowercase, without .exe): live calls are never paused.
+CALL_PROGRAMS = frozenset({
+    "teams",
+    "ms-teams",
+    "msteams",
+    "zoom",
+    "zoommeetings",
+    "discord",
+    "whatsapp",
+    "skype",
+    "slack",
+    "telegram",
+    "webex",
+    "cisco-webex",
+    "signal",
+    "viber",
+    "phoneexperiencehost",
+    "facetime",
+})
+
+
+def is_call_session(session, capture_pids: set[int] | None = None, own_pid: int = 0) -> bool:
+    """Whether `session` belongs to a live voice/video call rather than pausable media."""
+    if session.pid == own_pid:
+        return False
+    prog = str(getattr(session, "program", "") or "").lower().removesuffix(".exe")
+    if prog in CALL_PROGRAMS:
+        return True
+    if capture_pids and session.pid in capture_pids:
+        return True
+    return False
+
+
+def _default_toggle_media() -> None:
+    from abdoh.computer import press_media_key
+
+    press_media_key("play_pause")
+
 
 class Ducker:
     """`sessions()` lists the mixer (winaudio.app_sessions), `set_volume(id, percent)` changes
     one app (winaudio.set_session_volume). Safe to call from any thread. With `follow`, a
     background thread lowers apps that start playing while the others are down."""
+
+    supports_actions = True
 
     def __init__(
         self,
@@ -29,62 +68,126 @@ class Ducker:
         set_volume=None,
         own_pid: int | None = None,
         follow_seconds: float | None = FOLLOW_SECONDS,
+        capture_pids=None,
+        toggle_media=None,
     ):
         self._sessions = sessions or winaudio.app_sessions
         self._set = set_volume or (lambda sid, percent: winaudio.set_session_volume(sid, percent))
+        self._capture_pids = capture_pids or winaudio.active_capture_pids
+        self._toggle_media = toggle_media or _default_toggle_media
         self._own = os.getpid() if own_pid is None else own_pid
         self._follow_seconds = follow_seconds
         self._lock = threading.Lock()
         self._lowered: list[tuple[str, int, int]] | None = None  # (id, before, after)
         self._percent = 100.0
+        self._media_action = "duck"
+        self._call_action = "duck"
+        self._paused_media = False
         self._released = threading.Event()
 
     @property
     def ducked(self) -> bool:
         return self._lowered is not None
 
-    def duck(self, percent: float) -> int:
-        """Lower every other app that is playing to `percent` of its volume, and keep doing so
-        for apps that start later, until release(). Returns how many were lowered now; does
-        nothing if they already are down."""
+    @property
+    def paused_media(self) -> bool:
+        return self._paused_media
+
+    def _safe_capture_pids(self) -> set[int]:
+        try:
+            return {int(p) for p in (self._capture_pids() or ()) if p != self._own}
+        except Exception:
+            log.debug("Couldn't read active capture sessions", exc_info=True)
+            return set()
+
+    def duck(
+        self,
+        percent: float,
+        *,
+        media_action: str = "duck",
+        call_action: str = "duck",
+    ) -> int:
+        """Handle other playing apps for the conversation until release().
+
+        `media_action`: "nothing" | "duck" | "pause" for music/video players.
+        `call_action`: "nothing" | "duck" for live calls (never paused).
+        Returns how many sessions were lowered (or 1 if media was paused); does nothing if
+        already active.
+        """
         with self._lock:
             if self._lowered is not None:
                 return 0
-            self._lowered, self._percent = [], percent
+            self._lowered = []
+            self._percent = percent
+            self._media_action = media_action
+            self._call_action = call_action
+            self._paused_media = False
             sessions = self._sessions()
-            lowered = self._lower(sessions)
+            caps = self._safe_capture_pids()
+            lowered, paused = self._apply(sessions, caps)
             # Only the apps that make sound (a dozen silent, nameless ones were listed each time)
             playing = [s for s in sessions if s.pid != self._own and s.playing and s.program]
-            log.info(
-                "Lowered %d app(s) for the conversation%s",
-                lowered,
-                "".join(f"; {s.program}: {_state(s)}" for s in playing),
-            )
-            if self._follow_seconds:
+            if paused:
+                log.info(
+                    "Paused playing media for the conversation%s",
+                    "".join(f"; {s.program}: {_state(s)}" for s in playing),
+                )
+            if lowered or not paused:
+                log.info(
+                    "Lowered %d app(s) for the conversation%s",
+                    lowered,
+                    "".join(f"; {s.program}: {_state(s)}" for s in playing),
+                )
+            if self._follow_seconds and (media_action == "duck" or call_action == "duck"):
                 self._released = threading.Event()
                 threading.Thread(
                     target=self._follow, args=(self._released,), name="abdoh-duck", daemon=True
                 ).start()
-            return lowered
+            return lowered + (1 if paused else 0)
 
     def refresh(self) -> int:
-        """While the others are down: lower any app that started playing since. Returns how
-        many were lowered."""
+        """While active: lower any app that started playing since. Returns how many were lowered."""
         with self._lock:
             if self._lowered is None:
                 return 0
-            lowered = self._lower(self._sessions())
+            lowered = self._lower(self._sessions(), self._safe_capture_pids())
             if lowered:
                 log.info("Lowered %d more app(s) that started playing", lowered)
             return lowered
 
-    def _lower(self, sessions) -> int:
+    def _apply(self, sessions, caps: set[int]) -> tuple[int, bool]:
+        lowered = self._lower(sessions, caps)
+        paused = False
+        if self._media_action == "pause":
+            media = [
+                s
+                for s in sessions
+                if s.playing
+                and s.pid != self._own
+                and not s.muted
+                and s.volume > 0
+                and not is_call_session(s, caps, self._own)
+            ]
+            if media:
+                try:
+                    self._toggle_media()
+                    self._paused_media = True
+                    paused = True
+                except Exception:
+                    log.debug("Couldn't pause playing media", exc_info=True)
+        return lowered, paused
+
+    def _lower(self, sessions, caps: set[int] | None = None) -> int:
         done = {session_id for session_id, _, _ in self._lowered}
         count = 0
         for session in sessions:
             if session.id in done or not session.playing or session.pid == self._own:
                 continue
             if session.muted or session.volume <= 0:
+                continue
+            call = is_call_session(session, caps, self._own)
+            action = self._call_action if call else self._media_action
+            if action != "duck":
                 continue
             after = max(1, round(session.volume * self._percent / 100))
             if after >= session.volume:
@@ -104,21 +207,28 @@ class Ducker:
             except Exception:
                 log.debug("Couldn't check the volume mixer", exc_info=True)
 
-    def release(self) -> None:
-        """Give each lowered app its volume back, unless you changed it meanwhile."""
+    def release(self, resume_media: bool = True) -> None:
+        """Give each lowered app its volume back (unless changed meanwhile) and resume media
+        we paused (unless the user asked Abdoh to pause/control media during the turn)."""
         with self._lock:
             self._released.set()
             lowered, self._lowered = self._lowered, None
-            if not lowered:
-                return
-            now = {session.id: session.volume for session in self._sessions()}
-            for session_id, before, after in lowered:
-                if session_id in now and abs(now[session_id] - after) <= 1:
-                    try:
-                        self._set(session_id, before)
-                    except Exception:
-                        log.debug("Couldn't restore an app's volume", exc_info=True)
-            log.info("Gave %d app(s) their volume back", len(lowered))
+            paused, self._paused_media = self._paused_media, False
+            if lowered:
+                now = {session.id: session.volume for session in self._sessions()}
+                for session_id, before, after in lowered:
+                    if session_id in now and abs(now[session_id] - after) <= 1:
+                        try:
+                            self._set(session_id, before)
+                        except Exception:
+                            log.debug("Couldn't restore an app's volume", exc_info=True)
+                log.info("Gave %d app(s) their volume back", len(lowered))
+            if paused and resume_media:
+                try:
+                    self._toggle_media()
+                    log.info("Resumed media paused for the conversation")
+                except Exception:
+                    log.debug("Couldn't resume media", exc_info=True)
 
 
 def _state(session) -> str:

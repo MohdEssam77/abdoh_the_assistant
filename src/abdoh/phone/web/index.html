@@ -122,11 +122,15 @@
   </div>
 </section>
 
-<!-- A call (story 145): back and forth by voice, hands-free, until you hang up. -->
+<!-- A call (story 145): back and forth by voice, hands-free or public tap-to-talk. -->
 <section class="call" id="call" hidden aria-label="Call with Abdoh">
   <div class="call-head">
     <b>Abdoh</b>
     <span id="call-time">0:00</span>
+    <div class="call-mode-wrap" role="group" aria-label="Call listening mode">
+      <button class="call-mode-btn" id="call-mode-smart" type="button" data-call-mode="smart" aria-pressed="true">Hands-free</button>
+      <button class="call-mode-btn" id="call-mode-ptt" type="button" data-call-mode="ptt" aria-pressed="false">Tap to talk</button>
+    </div>
   </div>
   <button class="orb" id="orb" type="button" aria-label="Talk now">
     <i class="ring outer"></i><i class="ring"></i>
@@ -134,6 +138,7 @@
   </button>
   <p class="call-state" id="call-state" aria-live="polite">Listening…</p>
   <p class="call-hint" id="call-hint"></p>
+  <button class="call-noisy-btn" id="call-noisy-switch" type="button" hidden>Noisy place? Switch to Tap to talk</button>
   <div class="captions">
     <p class="said you" id="call-you"></p>
     <p class="said abdoh" id="call-abdoh"></p>
@@ -156,8 +161,11 @@
 
 <div class="sheet-back" id="controls" hidden>
   <div class="sheet" role="dialog" aria-label="Controls">
-    <div class="grip"></div>
-    <h2 class="sheet-title">On your computer</h2>
+    <div class="sheet-head">
+      <div class="grip"></div>
+      <h2 class="sheet-title">On your computer</h2>
+      <button class="sheet-close" id="controls-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
     <div class="control-group">
       <small>Music</small>
       <div class="keys">
@@ -206,7 +214,6 @@
     <button class="sheet-button" id="clipboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M9 10h6M9 14h4"/></svg>Clipboard</button>
     <button class="sheet-button" id="see-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>See the screen</button>
     <button class="sheet-button" id="lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>Lock the computer</button>
-    <button class="sheet-button" id="controls-close">Close</button>
   </div>
 </div>
 
@@ -271,9 +278,10 @@
 
 <!-- Abdoh's own everyday settings (story 157): the same as on the computer. -->
 <section class="codoh-view settings-view" id="settings-view" hidden aria-label="Abdoh's settings">
-  <header class="board-top">
+  <header class="board-top sheet-drag-head" id="settings-head">
+    <div class="view-grip" aria-hidden="true"></div>
     <span class="codoh-title"><b>Abdoh's settings</b><small>The same as on your computer · changes count at once</small></span>
-    <button class="viewer-button" id="settings-close" type="button">Close</button>
+    <button class="sheet-close" id="settings-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </header>
   <div class="codoh-body" id="settings-body"></div>
 </section>
@@ -290,14 +298,16 @@
 <!-- The computer's clipboard, both ways (story 149). -->
 <div class="sheet-back" id="clip" hidden>
   <div class="sheet" role="dialog" aria-label="Clipboard">
-    <div class="grip"></div>
-    <h2 class="sheet-title">The computer's clipboard</h2>
+    <div class="sheet-head">
+      <div class="grip"></div>
+      <h2 class="sheet-title">The computer's clipboard</h2>
+      <button class="sheet-close" id="clip-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
     <textarea class="clip-text" id="clip-text" rows="6" placeholder="Nothing copied on the computer. Paste here to send it there." aria-label="Clipboard text"></textarea>
     <div class="clip-buttons">
       <button class="sheet-button" id="clip-copy">Copy to this phone</button>
       <button class="sheet-button primary" id="clip-send">Send to the computer</button>
     </div>
-    <button class="sheet-button" id="clip-close">Close</button>
   </div>
 </div>
 
@@ -372,7 +382,11 @@
 
 <div class="sheet-back" id="menu" hidden>
   <div class="sheet" role="dialog" aria-label="Menu">
-    <div class="grip"></div>
+    <div class="sheet-head">
+      <div class="grip"></div>
+      <h2 class="sheet-title">Menu</h2>
+      <button class="sheet-close" id="menu-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
     <button class="sheet-button codoh-open" id="open-codoh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>Codoh, the coding page</button>
     <button class="sheet-button" id="open-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>Abdoh's settings</button>
     <button class="sheet-button" id="open-camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Camera</button>
@@ -395,7 +409,6 @@
       <span><b>Your computer</b><small id="where"></small></span>
     </div>
     <button class="sheet-button danger" id="unpair">Unpair this phone</button>
-    <button class="sheet-button" id="menu-close">Close</button>
   </div>
 </div>
 

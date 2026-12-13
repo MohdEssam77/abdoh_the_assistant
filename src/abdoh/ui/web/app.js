@@ -749,6 +749,13 @@ async function saveSettings(changes, quiet = false) {
   }
   App.settings = result.settings;
   App.restart = result.restart || [];
+  if (result.settings && result.settings.theme) {
+    const params = new URLSearchParams(location.search);
+    if (!params.get("theme")) {
+      store("abdoh.theme", result.settings.theme);
+      applyTheme(result.settings.theme);
+    }
+  }
   for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged();
   if (!quiet) toast("Saved");
   return true;
@@ -764,6 +771,8 @@ function registerPage(name, page) {
 
 function showPage(name) {
   if (!$(`#page-${name}`)) name = "home";
+  const already = App.current === name && $(`#page-${name}`).classList.contains("active");
+  if (already) return;
   const previous = App.pages[App.current];
   if (App.current !== name && previous && previous.hide) previous.hide();
   App.current = name;
@@ -989,6 +998,23 @@ function addHistory(line) {
   scrollChat();
 }
 
+function replaceHistory(line) {
+  const match = /^You: ([\s\S]*)$/.exec(line || "");
+  if (!match) return addHistory(line);
+  const inner = $("#chat-inner");
+  const messages = $$(".msg:not(#typing)", inner);
+  const last = messages[messages.length - 1];
+  if (last && last.classList.contains("you") && !last.querySelector(".from-phone")) {
+    const bubble = last.querySelector(".bubble");
+    if (bubble) {
+      bubble.textContent = match[1];
+      scrollChat();
+      return;
+    }
+  }
+  addHistory(line);
+}
+
 /* Abdoh changed one of its own settings (you asked it, here or on the phone, or the phone's
    Settings): the page shows the new value, and when you asked here, goes to it and lights it. */
 async function settingChanged(info) {
@@ -996,17 +1022,33 @@ async function settingChanged(info) {
   if (result) {
     App.settings = result.settings;
     App.restart = result.restart || [];
+    if (result.settings && result.settings.theme) {
+      const params = new URLSearchParams(location.search);
+      if (!params.get("theme")) {
+        store("abdoh.theme", result.settings.theme);
+        applyTheme(result.settings.theme);
+      }
+    }
     for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged();
   }
   if (!info || !info.show) return;
   showPage(info.page || "settings");
   setTimeout(() => {
     const cards = [...document.querySelectorAll(".page.active .card, .page.active details")];
-    const card = cards.find((c) => (c.querySelector("h2") || {}).textContent === info.section);
+    const titleOf = (c) => {
+      const h2 = c.querySelector("h2");
+      if (!h2) return "";
+      const text = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+      return text || h2.textContent.trim();
+    };
+    const card = cards.find((c) => titleOf(c) === info.section);
     const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === info.label);
     const target = row || card;
     if (!target) return;
+    if (card && card.tagName === "DETAILS") card.open = true;
     if (target.tagName === "DETAILS") target.open = true;
+    const ancestor = target.closest("details");
+    if (ancestor) ancestor.open = true;
     target.scrollIntoView({ block: "center", behavior: "smooth" });
     target.classList.add("lit");
     setTimeout(() => target.classList.remove("lit"), 2600);
@@ -1166,6 +1208,7 @@ const HANDLERS = {
   status: setStatus,
   activity: setActivity,
   history: addHistory,
+  history_replace: replaceHistory,
   jobs: renderJobs,
   watching: renderWatching,
   chat_card: addChatCard,
@@ -1326,7 +1369,9 @@ async function start() {
   App.demo = !!boot.demo;
   $("#version").textContent = App.version ? `Abdoh ${App.version}` : "";
   const params = new URLSearchParams(location.search);
-  applyTheme(params.get("theme") || store("abdoh.theme"));
+  const initialTheme = params.get("theme") || (App.settings && App.settings.theme) || store("abdoh.theme") || "system";
+  applyTheme(initialTheme);
+  if (!params.get("theme") && App.settings && App.settings.theme) store("abdoh.theme", App.settings.theme);
   const state = boot.state || {};
   (state.history || []).forEach(addHistory);
   watchShown = state.watching || [];
@@ -1355,6 +1400,11 @@ async function start() {
   loadLamps(); // for the lamp pickers in commands and modes
   for (const page of Object.values(App.pages)) if (page.boot) page.boot(boot);
   showPage(params.get("page") || store("abdoh.page") || "home");
+  const reportFocus = () => call("window_focused", !document.hidden && document.hasFocus());
+  window.addEventListener("focus", reportFocus);
+  window.addEventListener("blur", reportFocus);
+  document.addEventListener("visibilitychange", reportFocus);
+  reportFocus();
   poll();
   setTimeout(() => checkUpdate(false), 5000);
   setTimeout(() => { if ($("#banner").hidden) checkMicVolume(); }, 2500);

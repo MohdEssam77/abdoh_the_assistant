@@ -265,7 +265,7 @@ class CodexChat:
 
     # ----- what the user does -----
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, images: list[dict] | None = None) -> None:
         """A message from the user: starts Codex if needed; the reply comes as events.
         Raises RuntimeError when Codex can't start."""
         with self._lock:
@@ -278,15 +278,18 @@ class CodexChat:
             self._started_at = self.last_used = time.monotonic()
             server = self._server
         threading.Thread(
-            target=self._run_turn, args=(server, text), name="abdoh-codex-turn", daemon=True
+            target=self._run_turn,
+            args=(server, text, list(images or [])),
+            name="abdoh-codex-turn",
+            daemon=True,
         ).start()
 
-    def _run_turn(self, server: AppServer, text: str) -> None:
+    def _run_turn(self, server: AppServer, text: str, images: list[dict] | None = None) -> None:
         try:
             self._prepare(server)
             if self._stopping:
                 raise _Stopped
-            result = server.request("turn/start", self._turn_params(text))
+            result = server.request("turn/start", self._turn_params(text, images))
             self._turn = str(((result or {}).get("turn") or {}).get("id") or self._turn)
             if self._stopping:
                 self._interrupt(server)
@@ -298,9 +301,15 @@ class CodexChat:
             log.warning("Codoh: Codex couldn't start the turn: %s", e)
             self._finish({"status": "failed", "error": {"message": DIED if e.gone else str(e)}})
 
-    def _turn_params(self, text: str) -> dict:
+    def _turn_params(self, text: str, images: list[dict] | None = None) -> dict:
         policy, _, sandbox = self._policy()
-        params = {"threadId": self.session_id, "input": [{"type": "text", "text": text}],
+        inputs: list[dict] = []
+        for img in images or []:
+            path = str(img.get("path") or "")
+            if path:
+                inputs.append({"type": "localImage", "path": path})
+        inputs.append({"type": "text", "text": text})
+        params = {"threadId": self.session_id, "input": inputs,
                   "approvalPolicy": policy, "sandboxPolicy": dict(sandbox)}  # fmt: skip
         if self.model:
             params["model"] = self.model

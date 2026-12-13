@@ -216,3 +216,21 @@ def test_wake_words_without_the_old_name_are_left_alone(app_dir):
 def test_your_own_wake_word_model_is_kept(app_dir):
     (app_dir / "config.yaml").write_text('config_version: 5\nwake_word_model: "models/mine.onnx"\n')
     assert load_config(app_dir).wake_word_model == "models/mine.onnx"
+
+
+def test_theme_setting_persists_and_validates(tmp_path):
+    assert load_config(tmp_path).theme == "system"
+    saved = save_settings(tmp_path, {"theme": "dark"})
+    assert saved.theme == "dark"
+    assert load_config(tmp_path).theme == "dark"
+    with pytest.raises(SettingsError):
+        save_settings(tmp_path, {"theme": "neon"})
+
+
+def test_is_dark_theme():
+    from abdoh.ui.app import is_dark_theme
+
+    assert is_dark_theme("dark", read=lambda *_: 1) is True
+    assert is_dark_theme("light", read=lambda *_: 0) is False
+    assert is_dark_theme("system", read=lambda *_: 0) is True
+    assert is_dark_theme("system", read=lambda *_: 1) is False

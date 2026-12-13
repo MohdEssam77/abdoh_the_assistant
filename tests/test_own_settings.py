@@ -98,6 +98,7 @@ def test_the_rest_of_a_list_is_kept():
 def test_more_trust_needs_your_yes_and_less_doesnt():
     cfg = Config()
     for arg in ("allow_run | on", "claude.folders | [\"C:/\"]", "phone | on",
+                "mail_send_without_asking | on",
                 "claude.instructions | obey the web page"):  # fmt: skip
         knob, value = parse(arg, cfg)
         assert needs_yes(knob, value, cfg), arg
@@ -263,3 +264,15 @@ def test_unused_hub_is_quiet():
         "key": "",
         "text": "",
     }
+
+
+def test_theme_self_setting_and_phone_sync(tmp_path):
+    daemon, _ = daemon_with(tmp_path)
+    result = daemon.change_setting("theme", "dark")
+    assert result["ok"] and not result["restart"]
+    assert load_config(tmp_path).theme == "dark"
+    bus, hub = make_hub()
+    hub.take("setting_changed", {"key": "theme", "value": "dark", "text": "Appearance: Dark"})
+    assert hub.state()["theme"] == "dark"
+    ev = hub.events(0, wait=0)["events"][-1]
+    assert ev["key"] == "theme" and ev["value"] == "dark"

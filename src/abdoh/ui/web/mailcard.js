@@ -212,7 +212,9 @@
     const box = mail || {};
     const redraw = () => draw(card, body);
     const count = (box.connected ? 1 : 0) + (state.connected ? 1 : 0);
-    card.querySelector(".mail-tag").replaceChildren(count === 2 ? el("span", { class: "tag good" }, el("span", { html: svg("check"), style: "display:contents" }), "Connected")
+    const host = body.closest(".card") || card;
+    const tag = host.querySelector(".mail-tag");
+    if (tag) tag.replaceChildren(count === 2 ? el("span", { class: "tag good" }, el("span", { html: svg("check"), style: "display:contents" }), "Connected")
       : count === 1 ? el("span", { class: "tag" }, box.connected ? "Email connected" : "Calendar connected")
         : el("span", { class: "tag" }, "Not connected"));
 

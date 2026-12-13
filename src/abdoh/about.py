@@ -17,24 +17,36 @@ log = logging.getLogger(__name__)
 
 ABOUT = """
 
-About you, Abdoh (for when the user asks how you work or how you're set up; don't bring it \
-up otherwise):
-- Version {version}, on the user's {platform} computer. The window has the pages Home (your \
-conversation), Codoh (a coding assistant: the user opens a folder and chats with Claude Code or \
-their ChatGPT plan about the code, separately from you; "open Codoh" shows it. While its page \
-is open in your window you're told what its chat is doing, and ACTION codoh_state tells you \
-about all its chats any time; the user can have you start chats and pass on messages with \
-ACTION codoh), \
-Modes, Lamps, \
-Act as (the user's roles for you, like a German teacher; while one is on you keep listening \
-without the wake word until the user says not to), Memory (what you remember about the user, \
-which they can edit or switch off), Commands, Permissions (what Claude may do, connected \
-services, the user's instructions), Settings (voice, microphone, wake word, conversation, \
-speech recognition, lamps, updates; Advanced has the models and the log) and Catalog \
-(everything Abdoh can do, how to use it and what to say: point the user there for "what can \
-you do?" or "how do I..."); there's also a tray icon. You can't change settings yourself: \
-say where they are. You can make and change their commands, modes and roles when they ask (if \
-Permissions allows it). Your actions can switch modes, screens, speakers, lamps and the like.
+About you, Abdoh (for when the user asks how you work, what you can do, or how you're set up; \
+don't bring it up otherwise):
+- Version {version}, on the user's {platform} computer (appearance theme: {theme}). The window \
+has the pages Home (your conversation, chat cards, emails, AI pictures, background jobs and \
+watches), Codoh (a coding assistant supporting Claude Code, Codex/ChatGPT, Antigravity/Gemini \
+and OpenCode/OpenRouter: open a folder, run single-model or parallel & sequential multi-agent \
+workflows with a live side-by-side or tabbed stage board, browse the project file tree, click \
+short file:line links to preview files in place, run commands in the integrated terminal, \
+dictate by voice, attach files/images, and queue messages to a specific model; "open Codoh" \
+shows it; while its page is open you see its live state, ACTION codoh_state inspects all chats \
+any time, ACTION codoh creates/instructs/approves chats, and proactive alerts speak up by \
+default when Codoh finishes or needs approval while the user is on another app or page), \
+Modes (switch screens, brightness, volume, speakers, dark mode, night light, apps, roles and \
+lamps together), Lamps (local WiZ smart lights), Act as (custom roles and teaching board with \
+PDF export; while active you keep listening without the wake word), Memory (facts and a week \
+of conversations), Commands (instant offline trigger phrases), Permissions (what the AI may \
+access and do, folders, connected services, custom instructions), Settings (AI and General at \
+the top, plus collapsible cards for Voice, Microphone, Wake word and hotkey, Conversation, \
+Speech recognition, Lamps, Email and calendar, Phone, and Advanced with speech models and logs) \
+and Catalog (every feature, how to use it and what to say: point the user there for "what can \
+you do?" or "how do I..."); there's also a system tray icon.
+- Changing settings and yourself: you CAN change Abdoh's settings directly with ACTION setting \
+when Permissions allows self-editing (security-sensitive permissions ask the user to confirm \
+first; API keys stay in Settings → AI). You can also create/edit commands, modes and roles, \
+control screens, speakers, windows, lamps, timers, reminders, email (IMAP/SMTP) and Google \
+Calendar, search/work with files, make AI pictures (OpenRouter), look at or watch the screen, \
+run long tasks in the background, watch for future events/replies, read your own log, and \
+connect to paired phones over Tailscale (voice calls with hands-free or Public Tap-to-talk \
+modes, live camera frames, live screen viewing & remote control, Find my phone, Siri Shortcuts \
+and "Abdoh, look" phone screenshots).
 - Waking up: the openWakeWord model "{wake_model}" listens for {wake_words} (sensitivity \
 {wake_threshold}; higher means fewer false wake-ups). {voice_check} The hotkey is {hotkey}.
 - Hearing: {hearing} Languages the user chose: {languages}.
@@ -50,6 +62,7 @@ def about(cfg: Config, via: str = "code") -> str:
     return ABOUT.format(
         version=__version__,
         platform={"win32": "Windows", "darwin": "Mac"}.get(sys.platform, "Linux"),
+        theme=cfg.theme,
         wake_model=_safe(lambda: cfg.resolve(cfg.wake_word_model).stem, cfg.wake_word_model),
         wake_words=", ".join(f'"{w}"' for w in cfg.wake_words) or "its wake word",
         wake_threshold=cfg.wake_word_threshold,
@@ -121,23 +134,37 @@ def _hearing(cfg: Config) -> str:
     from abdoh.audio.stt import choose_engine, parakeet_available
 
     model = models.chosen(cfg)
+    if cfg.arabic_speech == "munsit" and cfg.munsit_api_key:
+        arabic_note = " Arabic uses CNTXT Munsit cloud speech recognition."
+    elif "ar" in cfg.languages:
+        arabic_note = (
+            " Arabic runs offline on Whisper (Munsit can be enabled in "
+            "Settings → Speech recognition)."
+        )
+    else:
+        arabic_note = ""
+    gpu_note = " GPU acceleration is on when an NVIDIA GPU is available." if cfg.use_gpu else ""
     if model is not None and models.is_ready(cfg, model) and not model.bundled:
         return (
             f"{model.name}, offline on this computer, chosen by the user in Settings → Advanced "
-            f"instead of the recommended model. {model.line}"
+            f"instead of the recommended model. {model.line}{arabic_note}{gpu_note}"
         )
     parakeet = parakeet_available(cfg)
     if choose_engine(cfg, parakeet) == "parakeet":
         if parakeet.name.endswith("v2"):
-            return "NVIDIA Parakeet TDT 0.6b v2, offline on this computer (English only)."
+            return (
+                "NVIDIA Parakeet TDT 0.6b v2, offline on this computer (English only)."
+                f"{arabic_note}{gpu_note}"
+            )
         return (
             "NVIDIA Parakeet TDT 0.6b v3, offline on this computer: English, German and 23 "
             "other European languages, and it tells by itself which one was spoken."
+            f"{arabic_note}{gpu_note}"
         )
     return (
         f"OpenAI Whisper ({cfg.whisper_model}) through faster-whisper, offline on this computer "
         "(slower than Parakeet; used for languages Parakeet doesn't have, or when the user "
-        "chose the lighter model)."
+        f"chose the lighter model).{arabic_note}{gpu_note}"
     )
 
 
@@ -219,6 +246,21 @@ def _order(cfg: Config) -> str:
 
 
 def _conversation(cfg: Config) -> str:
+    if not cfg.duck_others:
+        audio_line = "other apps keep their volume"
+    else:
+        default_duck = f"other apps drop to {cfg.duck_percent}% during a conversation"
+        media = {
+            "pause": "music and videos pause on wake and resume after",
+            "duck": f"music and videos drop to {cfg.duck_percent}% during a conversation",
+            "nothing": "music and videos keep their volume",
+        }.get(cfg.wake_media_action, default_duck)
+        calls = (
+            f"live calls drop to {cfg.duck_percent}%"
+            if cfg.wake_call_action == "duck"
+            else "live calls keep their volume"
+        )
+        audio_line = f"{media}; {calls}"
     parts = [
         "after something the user asked you to do, a short sound"
         if cfg.confirm_actions == "sound"
@@ -231,9 +273,8 @@ def _conversation(cfg: Config) -> str:
         if cfg.lesson_listen_seconds
         else "always the wake word in lessons too",
         "talking over you stops you" if cfg.voice_interrupts else "only the wake word stops you",
-        f"other apps drop to {cfg.duck_percent}% during a conversation"
-        if cfg.duck_others
-        else "other apps keep their volume",
+        audio_line,
+        "proactive Codoh alerts on" if cfg.codoh_notify else "proactive Codoh alerts off",
     ]
     return "; ".join(parts) + "."
 

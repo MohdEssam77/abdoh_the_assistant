@@ -6,6 +6,7 @@ only shows events and forwards requests; AppApi (abdoh.ui.api) is the page's onl
 
 import hashlib
 import logging
+import os
 import shutil
 import sys
 import threading
@@ -82,6 +83,58 @@ def windows_dark_mode(read=_registry_value) -> bool:
     return read("HKEY_CURRENT_USER", key, "AppsUseLightTheme") == 0
 
 
+def is_dark_theme(theme: str = "system", read=_registry_value) -> bool:
+    """Whether Abdoh's window should use dark surfaces/titlebar for `theme`."""
+    if theme == "dark":
+        return True
+    if theme == "light":
+        return False
+    return windows_dark_mode(read)
+
+
+def own_window_focused() -> bool | None:
+    """Whether Abdoh's own process owns the foreground window on Windows (None elsewhere)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = ctypes.c_ulong(0)
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value) == os.getpid()
+    except Exception:
+        return None
+
+
+def apply_window_theme(window, dark: bool) -> None:
+    """Ask Windows DWM to paint the native titlebar dark or light (no-op off Windows)."""
+    if sys.platform != "win32" or window is None:
+        return
+    try:
+        import ctypes
+
+        native = getattr(window, "native", None)
+        hwnd = getattr(native, "Handle", None)
+        if hwnd is not None and hasattr(hwnd, "ToInt64"):
+            hwnd = hwnd.ToInt64()
+        elif isinstance(hwnd, int):
+            pass
+        else:
+            hwnd = ctypes.windll.user32.FindWindowW(None, "Abdoh")
+        if not hwnd:
+            return
+        value = ctypes.c_int(1 if dark else 0)
+        dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 20H1+/Win11); 19 = older Win10 builds
+        if dwm(ctypes.c_void_p(hwnd), 20, ctypes.byref(value), ctypes.sizeof(value)) != 0:
+            dwm(ctypes.c_void_p(hwnd), 19, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        log.debug("Couldn't update the window titlebar theme", exc_info=True)
+
+
 IDENTIFY_HTML = """<!doctype html><html><body style="margin:0;height:100vh;display:flex;
 flex-direction:column;align-items:center;justify-content:center;background:#0d9668;color:#fff;
 font-family:Segoe UI,system-ui,sans-serif;border-radius:16px;overflow:hidden">
@@ -110,6 +163,7 @@ class WebWindow:
         self._quitting = threading.Event()
         self.restart_requested = False  # the page's Restart button
         self.api = AppApi(bus, self.state, cfg, window=self)
+        self._theme = getattr(cfg, "theme", "system") or "system"
         self.window = webview.create_window(
             "Abdoh",
             url=str(INDEX),
@@ -119,9 +173,13 @@ class WebWindow:
             min_size=(760, 540),
             hidden=start_hidden,
             text_select=True,
-            background_color="#0f1115" if windows_dark_mode() else "#f4f5f7",
+            background_color="#0f1115" if is_dark_theme(self._theme) else "#f4f5f7",
         )
         self.window.events.closing += self._on_closing
+        if hasattr(self.window.events, "shown"):
+            self.window.events.shown += lambda: apply_window_theme(
+                self.window, is_dark_theme(self._theme)
+            )
         # Open (not hidden in the tray, not minimized)? Abdoh keeps listening in a lesson only
         # while you can see the board.
         self._open = None
@@ -149,6 +207,10 @@ class WebWindow:
             return True
         self.hide()
         return False
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = str(theme or "system")
+        apply_window_theme(self.window, is_dark_theme(self._theme))
 
     def show(self) -> None:
         """Bring the window up. Only a minimized one is restored: a maximized window stays
@@ -187,6 +249,17 @@ class WebWindow:
         kind = dialogs.FOLDER if dialogs else self._webview.FOLDER_DIALOG
         chosen = self.window.create_file_dialog(kind)
         return str(chosen[0]) if chosen else None
+
+    def pick_files(self, directory: str = "", allow_multiple: bool = True) -> list[str]:
+        """One or more files chosen in Windows' file picker."""
+        dialogs = getattr(self._webview, "FileDialog", None)
+        kind = dialogs.OPEN if dialogs else self._webview.OPEN_DIALOG
+        chosen = self.window.create_file_dialog(
+            kind,
+            directory=str(directory or ""),
+            allow_multiple=bool(allow_multiple),
+        )
+        return [str(p) for p in (chosen or []) if p]
 
     def identify(self, displays: list[dict], seconds: float = 3.0) -> None:
         """A big number in the middle of each screen that's on, for a few seconds."""
@@ -227,6 +300,9 @@ class WebWindow:
                 self.tray.show_mode(str(value or ""))
             elif kind == "remote_control" and self.tray and value and value.get("on"):
                 self.tray.notify(REMOTE_NOTICE.format(phone=value.get("phone") or "Your phone"))
+            elif kind == "codoh_notice" and self.tray and value:
+                if own_window_focused() is not True:
+                    self.tray.notify(str(value))
         except Exception:  # the page must still get the event
             log.exception("Couldn't update the tray icon")
         if kind == "show":
@@ -241,6 +317,13 @@ class WebWindow:
             self._quitting.set()
             self.window.destroy()
         else:
+            if (
+                kind == "setting_changed"
+                and isinstance(value, dict)
+                and value.get("key") == "theme"
+                and value.get("value")
+            ):
+                self.set_theme(str(value["value"]))
             self.state.feed(kind, value)
 
     def _pump(self) -> None:

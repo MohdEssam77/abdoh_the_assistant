@@ -14,6 +14,7 @@ Events for the manager (`on_event(dict)`):
   done {ok, error, limit, resets_at, stopped, cost, seconds}
 """
 
+import base64
 import json
 import logging
 import subprocess
@@ -202,7 +203,7 @@ class ClaudeChat:
 
     # ----- what the user does -----
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, images: list[dict] | None = None) -> None:
         """A message from the user: starts the process if needed. Raises RuntimeError."""
         with self._lock:
             if not self.alive():
@@ -211,7 +212,28 @@ class ClaudeChat:
             self._stopping = False
             self._started_at = time.monotonic()
             self.last_used = time.monotonic()
-            message = {"type": "user", "message": {"role": "user", "content": text}}
+            content: str | list[dict] = text
+            if images:
+                blocks: list[dict] = []
+                for img in images:
+                    try:
+                        raw = Path(img["path"]).read_bytes()
+                    except OSError:
+                        continue
+                    blocks.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": img.get("mime") or "image/png",
+                                "data": base64.standard_b64encode(raw).decode("ascii"),
+                            },
+                        }
+                    )
+                if blocks:
+                    blocks.append({"type": "text", "text": text})
+                    content = blocks
+            message = {"type": "user", "message": {"role": "user", "content": content}}
             try:
                 self._write(message)
             except (OSError, ValueError) as e:

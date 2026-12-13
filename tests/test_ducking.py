@@ -254,3 +254,116 @@ def test_the_log_names_only_the_apps_making_sound(caplog):
         ducker.duck(30)
     line = next(r.getMessage() for r in caplog.records if "for the conversation" in r.getMessage())
     assert line == "Lowered 1 app(s) for the conversation; brave: 100%"
+
+
+# ----- Story 216: pause media vs duck vs nothing, and separate live-call option -----
+
+
+def test_pause_media_pauses_playing_player_and_resumes():
+    toggles = []
+    mixer = Mixer(app("s", "spotify", 80, pid=2))
+    ducker = Ducker(
+        mixer.list,
+        mixer.set,
+        own_pid=OWN,
+        follow_seconds=None,
+        capture_pids=lambda: set(),
+        toggle_media=lambda: toggles.append("toggle"),
+    )
+    assert ducker.duck(30, media_action="pause", call_action="duck") == 1
+    assert toggles == ["toggle"]
+    assert mixer.volume("s") == 80  # paused, not volume-lowered
+    ducker.release(resume_media=True)
+    assert toggles == ["toggle", "toggle"]
+
+
+def test_pause_media_does_not_toggle_when_nothing_is_playing():
+    toggles = []
+    mixer = Mixer(app("s", "spotify", 80, playing=False, pid=2))
+    ducker = Ducker(
+        mixer.list,
+        mixer.set,
+        own_pid=OWN,
+        follow_seconds=None,
+        capture_pids=lambda: set(),
+        toggle_media=lambda: toggles.append("toggle"),
+    )
+    assert ducker.duck(30, media_action="pause", call_action="duck") == 0
+    assert toggles == []
+    ducker.release()
+    assert toggles == []
+
+
+def test_pause_media_stays_paused_when_user_controlled_media():
+    toggles = []
+    mixer = Mixer(app("s", "spotify", 80, pid=2))
+    ducker = Ducker(
+        mixer.list,
+        mixer.set,
+        own_pid=OWN,
+        follow_seconds=None,
+        capture_pids=lambda: set(),
+        toggle_media=lambda: toggles.append("toggle"),
+    )
+    ducker.duck(30, media_action="pause", call_action="duck")
+    ducker.release(resume_media=False)
+    assert toggles == ["toggle"]  # did not resume what the user asked to pause
+
+
+def test_live_calls_are_never_paused_and_use_call_action():
+    toggles = []
+    # Browser on a Google Meet call (active mic capture pid=5) + Zoom app (pid=6)
+    mixer = Mixer(app("meet", "chrome", 100, pid=5), app("z", "zoom", 90, pid=6))
+    ducker = Ducker(
+        mixer.list,
+        mixer.set,
+        own_pid=OWN,
+        follow_seconds=None,
+        capture_pids=lambda: {5},
+        toggle_media=lambda: toggles.append("toggle"),
+    )
+    # call_action="duck": ducks calls, never pauses them
+    assert ducker.duck(30, media_action="pause", call_action="duck") == 2
+    assert toggles == []
+    assert (mixer.volume("meet"), mixer.volume("z")) == (30, 27)
+    ducker.release()
+    assert (mixer.volume("meet"), mixer.volume("z")) == (100, 90)
+
+    # call_action="nothing": leaves live calls untouched
+    assert ducker.duck(30, media_action="pause", call_action="nothing") == 0
+    assert toggles == []
+    assert (mixer.volume("meet"), mixer.volume("z")) == (100, 90)
+    ducker.release()
+
+
+def test_mixed_media_and_call_handles_each_independently():
+    toggles = []
+    mixer = Mixer(app("sp", "spotify", 80, pid=2), app("tm", "teams", 100, pid=3))
+    ducker = Ducker(
+        mixer.list,
+        mixer.set,
+        own_pid=OWN,
+        follow_seconds=None,
+        capture_pids=lambda: set(),
+        toggle_media=lambda: toggles.append("toggle"),
+    )
+    ducker.duck(25, media_action="pause", call_action="duck")
+    assert toggles == ["toggle"]  # Spotify paused
+    assert mixer.volume("sp") == 80
+    assert mixer.volume("tm") == 25  # Teams ducked
+    ducker.release()
+    assert toggles == ["toggle", "toggle"]
+    assert mixer.volume("tm") == 100
+
+
+def test_wake_media_and_call_settings_roundtrip(tmp_path):
+    from abdoh.config import load_config
+    from abdoh.settings import save_settings
+
+    saved = save_settings(tmp_path, {"wake_media_action": "nothing", "wake_call_action": "nothing"})
+    assert saved.wake_media_action == "nothing"
+    assert saved.wake_call_action == "nothing"
+    assert saved.duck_others is False
+    saved2 = save_settings(tmp_path, {"wake_media_action": "pause"})
+    assert saved2.duck_others is True
+    assert load_config(tmp_path).wake_media_action == "pause"

@@ -17,8 +17,8 @@ const Bridge = (() => {
       wake_words: ["abdoh", "hey abdoh", "ya abdoh"], wake_word_aliases: ["abdo", "abdul"],
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
       whisper_model: "small", languages: ["en"], speech_engine: "auto", arabic_speech: "whisper", has_munsit_key: false, match_threshold: 85,
-      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, use_gpu: true, reminders_to_phone: true, calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
-      allow_run: false, allow_power: true, phone_control: false, check_updates: true, setup_done: true, log_file: "~/.abdoh/abdoh.log",
+      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, use_gpu: true, reminders_to_phone: true, calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
+      allow_run: false, allow_power: true, phone_control: false, check_updates: true, theme: "system", codoh_notify: true, setup_done: true, log_file: "~/.abdoh/abdoh.log",
       has_api_key: false,
       claude: {
         backend: "auto", code_path: "", code_model: "", model: "claude-opus-5-5", max_tokens: 4000,
@@ -449,7 +449,7 @@ const Bridge = (() => {
     return {
       demo: true,
       boot: async () => ({
-        version: "0.17.0", platform: "win32", demo: true, settings,
+        version: "0.18.0", platform: "win32", demo: true, settings,
         state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async () => queue.splice(0),
@@ -813,6 +813,7 @@ const Bridge = (() => {
         touch(codoh.chats[id], card);
         return { ok: true };
       },
+      window_focused: async () => {},
       codoh_steps_at_once: async () => ({ ok: true }),
       codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); return { ok: true }; },
       codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
@@ -823,6 +824,56 @@ const Bridge = (() => {
       codoh_diff: async (folder, path) => ({ ok: true, diff: path.endsWith("test.ts")
         ? "--- /dev/null\n+++ b/src/forecast.test.ts\n@@ -0,0 +1,8 @@\n+import { dailySummary } from \"./forecast\";\n+\n+describe(\"dailySummary\", () => {\n+  it(\"copes with a day without data\", () => {\n+    expect(dailySummary([])).toEqual({ high: null, low: null, rain: 0 });\n+  });\n+});\n+"
         : PATCH }),
+      codoh_tree: async (folder, rel = "") => {
+        if (!rel) return { ok: true, path: "", entries: [
+          { name: "src", path: "src", kind: "dir", state: "changed" },
+          { name: "package.json", path: "package.json", kind: "file", size: 612, state: "" },
+          { name: "README.md", path: "README.md", kind: "file", size: 1240, state: "" },
+        ] };
+        if (rel === "src") return { ok: true, path: "src", entries: [
+          { name: "forecast.ts", path: "src/forecast.ts", kind: "file", size: 1120, state: "changed" },
+          { name: "forecast.test.ts", path: "src/forecast.test.ts", kind: "file", size: 420, state: "new" },
+        ] };
+        return { ok: true, path: rel, entries: [] };
+      },
+      codoh_find_files: async (folder, query = "") => ({
+        ok: true, query,
+        files: [
+          { name: "forecast.ts", path: "src/forecast.ts", kind: "file", state: "changed" },
+          { name: "forecast.test.ts", path: "src/forecast.test.ts", kind: "file", state: "new" },
+          { name: "package.json", path: "package.json", kind: "file", state: "" },
+          { name: "README.md", path: "README.md", kind: "file", state: "" },
+        ].filter((f) => !query || f.path.toLowerCase().includes(query.toLowerCase())),
+      }),
+      codoh_read_file: async (folder, path, line = 1) => ({
+        ok: true, path, name: path.split("/").pop(), lang: path.endsWith(".ts") ? "ts" : "md",
+        binary: false, size: 512, truncated: false, start: 1, end: 12, total: 12, focus: line || 1,
+        lines: [
+          "export interface Hour { temperature: number; rain: number; }",
+          "export interface Day { high: number | null; low: number | null; rain: number; }",
+          "",
+          "export function dailySummary(hours: Hour[]): Day {",
+          "  const temps = hours.map((h) => h.temperature);",
+          "  if (!temps.length) {",
+          "    return { high: null, low: null, rain: 0 };",
+          "  }",
+          "  const high = Math.max(...temps);",
+          "  const low = Math.min(...temps);",
+          "  const rain = hours.filter((h) => h.rain > 0.2).length;",
+          "  return { high, low, rain };",
+        ],
+      }),
+      codoh_term_run: async (chatId, command) => ({ ok: true, running: false, demoCommand: command }),
+      codoh_term_poll: async () => ({ ok: true, rev: 1, seq: 1, cwd: "weather-app", cwd_full: WEATHER, running: false, command: "", exit_code: 0, lines: [] }),
+      codoh_term_stop: async () => ({ ok: true, stopped: false }),
+      codoh_term_clear: async () => ({ ok: true }),
+      codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
+      codoh_attach_project_file: async (chatId, rel) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: rel.split("/").pop(), rel, path: rel, kind: "file", size: 1024 } }),
+      codoh_attach_data: async (chatId, name, data, mime) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: name || "pasted.png", rel: "", path: name || "pasted.png", kind: (mime || "").startsWith("image/") ? "image" : "file", size: Math.round((data || "").length * 0.75) } }),
+      codoh_queue_remove: async () => ({ ok: true }),
+      codoh_queue_clear: async () => ({ ok: true }),
+      codoh_dictate_start: async () => ({ ok: true }),
+      codoh_dictate_stop: async (cancel) => ({ ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }),
       codoh_reveal: async () => true,
       codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
       page_shown: async () => null,

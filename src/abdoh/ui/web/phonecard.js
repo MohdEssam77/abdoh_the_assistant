@@ -132,9 +132,11 @@
 
   async function draw(card, body) {
     const state = (await call("phone_state")) || {};
-    if (!card.isConnected && body.dataset.drawn) return;  // the page was redrawn meanwhile
+    const host = body.closest(".card") || card;
+    if (!host.isConnected && body.dataset.drawn) return;  // the page was redrawn meanwhile
     body.dataset.drawn = "1";
-    card.querySelector(".phone-tag").replaceChildren(stateTag(state));
+    const tag = host.querySelector(".phone-tag");
+    if (tag) tag.replaceChildren(stateTag(state));
     const redraw = () => draw(card, body);
     const onOff = row("Use Abdoh from your phone", "Talk and type to Abdoh from your phone, and hear its answers there.",
       toggle(state.on, async (on, input) => {
@@ -162,9 +164,9 @@
           el("button", { class: "btn small", onclick: () => call("open_power_settings") }, "Power settings")));
     } else parts.push(phonesPart(state, redraw));
     body.replaceChildren(...parts.filter(Boolean));
-    clearTimeout(card.poll);
+    clearTimeout(host.poll);
     if (state.on && !ready(state)) {  // waiting for Tailscale: look again by itself
-      card.poll = setTimeout(() => { if (card.isConnected && App.current === "settings" && !httpsLink) redraw(); }, POLL_MS);
+      host.poll = setTimeout(() => { if (host.isConnected && App.current === "settings" && !httpsLink) redraw(); }, POLL_MS);
     }
   }
 

@@ -767,13 +767,25 @@ select.input.compact { width: 280px; max-width: 46vw; }
 /* Settings: teaching Abdoh your voice */
 .voice-check { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 1 380px; max-width: 380px; }
 .meter.download { width: 220px; flex: none; }
-details.card.advanced > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; }
-details.card.advanced > summary::-webkit-details-marker { display: none; }
-details.card.advanced > summary .label { flex: 1; min-width: 0; }
-details.card.advanced > summary h2 { font-size: 15.5px; font-weight: 650; }
-details.card.advanced > summary small { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; }
-details.card.advanced > summary .chev svg { width: 18px; height: 18px; color: var(--muted); transition: transform 0.15s; }
-details.card.advanced[open] > summary .chev svg { transform: rotate(180deg); }
+details.card.advanced > summary,
+details.card.collapsible > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; }
+details.card.advanced > summary::-webkit-details-marker,
+details.card.collapsible > summary::-webkit-details-marker { display: none; }
+details.card.advanced > summary .label,
+details.card.collapsible > summary .label { flex: 1; min-width: 0; }
+details.card.advanced > summary h2,
+details.card.collapsible > summary h2 { font-size: 15.5px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 9px; }
+details.card.collapsible > summary h2 svg { width: 18px; height: 18px; color: var(--accent-text); flex: none; }
+details.card.advanced > summary small,
+details.card.collapsible > summary small { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; line-height: 1.4; }
+details.card.advanced > summary .chev svg,
+details.card.collapsible > summary .chev svg { width: 18px; height: 18px; color: var(--muted); transition: transform 0.15s; flex: none; }
+details.card.advanced[open] > summary .chev svg,
+details.card.collapsible[open] > summary .chev svg { transform: rotate(180deg); }
+details.card.collapsible[open] > summary { padding-bottom: 10px; }
+details.card.collapsible > summary + .row { border-top: 0; padding-top: 6px; }
+details.card.collapsible > summary + .claude-body,
+details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .advanced-group { margin: 20px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .advanced-lead { margin: 0 0 10px; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .model-list { display: flex; flex-direction: column; gap: 8px; }

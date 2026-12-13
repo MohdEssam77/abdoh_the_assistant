@@ -21,6 +21,7 @@ max_record_seconds: 10
 confirm_actions: "sound"         # after "open Spotify": sound = a short sound, words = say what it did
 follow_up_seconds: 6             # after Claude answers, keep listening this long (no wake word); 0 = off
 codoh_steps_at_once: false       # Codoh: a message for several models runs its steps without showing the plan first
+codoh_notify: true               # Codoh: Abdoh speaks up by default when Codoh finishes or needs you while you're in another app or page
 mail_send_without_asking: false  # Gmail: Abdoh sends email without reading it back and asking first
 memory: true                     # Abdoh remembers things about you (the Memory page); false = nothing is kept or sent
 keep_conversations: true         # keep your conversations on this computer, to ask about them later; false = nothing new is kept
@@ -34,6 +35,8 @@ voice_interrupts: true           # or just start talking: Abdoh goes quiet and l
 voice_interrupt_sensitivity: medium  # low | medium | high: how easily your voice stops Abdoh
 duck_others: true                # other apps (music, videos) go quieter while Abdoh listens
 duck_percent: 30                 # ... to this share of their own volume
+wake_media_action: "pause"       # when Abdoh wakes while music/video plays: nothing | duck | pause
+wake_call_action: "duck"         # when Abdoh wakes during a live call: nothing | duck
 allow_power: true                # Abdoh may put the computer to sleep, shut it down or restart it
 tts_engine: "piper"              # piper: natural voices (downloaded per language); windows: the Windows voice
 piper_voice_en: "en_US-lessac-medium"   # Piper voice for English (Settings lists the choices)
@@ -44,6 +47,7 @@ tts_voice: ""                    # Windows voice (also stands in for Piper while
 mic_device: ""                   # a microphone's name (pick one in the app); "" = Windows' default
 allow_run: false                 # let your commands run programs (the "run" action)
 check_updates: true              # look for a new version of Abdoh once a day
+theme: "system"                  # system | light | dark: Abdoh's own app theme
 setup_done: false                # the first-start setup was finished or skipped
 phone: false                     # use Abdoh from your phone (Settings → Phone, with Tailscale)
 phone_port: 47811                # the phone page's port on this computer (127.0.0.1 only)

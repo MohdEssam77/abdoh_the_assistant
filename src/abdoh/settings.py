@@ -17,6 +17,9 @@ from abdoh.config import (
     CLAUDE_ACTIONS,
     CLAUDE_BACKENDS,
     SPEECH_ENGINES,
+    THEMES,
+    WAKE_CALL_ACTIONS,
+    WAKE_MEDIA_ACTIONS,
     ClaudeConfig,
     Config,
     load_config,
@@ -83,6 +86,10 @@ _CHOICES = {
     "tts_engine": ("piper", "windows"),
     "piper_voice_en": ENGLISH_VOICES,
     "piper_voice_de": GERMAN_VOICES,
+    "theme": THEMES,
+    "wake_media_action": WAKE_MEDIA_ACTIONS,
+    "wake_call_action": WAKE_CALL_ACTIONS,
+    "claude.effort": ("", "low", "medium", "high", "max"),
 }
 _LIST_CHOICES = {"claude.actions": CLAUDE_ACTIONS}
 _NULLABLE: set[str] = set()
@@ -115,6 +122,11 @@ LABELS = {
     "speech_model": "Speech recognition model",
     "voice_interrupt_sensitivity": "How easily your voice stops Abdoh",
     "duck_percent": "Other sounds while Abdoh listens",
+    "wake_media_action": "Music and videos on wake",
+    "wake_call_action": "Live calls on wake",
+    "codoh_notify": "Proactive Codoh alerts",
+    "codoh_steps_at_once": "Run multi-agent steps without asking",
+    "mail_send_without_asking": "Send emails without asking first",
     "allow_run": "Run programs and commands on this computer",
     "allow_power": "Sleep, shut down and restart the computer",
     "claude.allow_web": "Search the web",
@@ -131,9 +143,17 @@ LABELS = {
     "claude.folders": "Folders Claude may use",
     "claude.instructions": "Your instructions",
     "claude.backend": "How Abdoh connects to Claude",
+    "claude.fallback": "Switch AI automatically on limits",
+    "claude.order": "AI account order",
+    "claude.code_model": "Claude Code model",
+    "claude.chatgpt_model": "ChatGPT model",
+    "claude.gemini_model": "Gemini plan model",
+    "claude.gemini_key_model": "Gemini API model",
+    "claude.openrouter_model": "OpenRouter model",
     "phone": "Use Abdoh from your phone",
     "phone_port": "The phone page's port",
     "phone_control": "The phone may use the mouse and keyboard",
+    "theme": "Appearance",
 }
 
 
@@ -187,6 +207,18 @@ def save_settings(app_dir: Path, changes: dict) -> Config:
             values[key] = _checked(key, value, getattr(defaults, key))
         else:
             raise SettingsError(f"Unknown setting: {key}")
+    if "wake_media_action" in changes or "wake_call_action" in changes:
+        if "duck_others" not in changes:
+            values["duck_others"] = (
+                values["wake_media_action"] != "nothing" or values["wake_call_action"] != "nothing"
+            )
+    elif "duck_others" in changes:
+        if not values["duck_others"]:
+            values["wake_media_action"] = "nothing"
+            values["wake_call_action"] = "nothing"
+        elif values["wake_media_action"] == "nothing" and values["wake_call_action"] == "nothing":
+            values["wake_media_action"] = "duck"
+            values["wake_call_action"] = "duck"
     text = render_config(values, _template(app_dir))
     written = yaml.safe_load(text) or {}
     if any(written.get(k) != v for k, v in values.items()):  # it must read back the same

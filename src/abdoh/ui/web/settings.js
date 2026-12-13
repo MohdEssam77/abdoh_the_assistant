@@ -24,6 +24,33 @@
   /* Shared with other pages (e.g. the first-start setup). */
   window.Settings = { micCard, voiceCard, startMeter, stopMeter };
 
+  /* Open/closed state of each collapsible Settings card within the session.
+     AI and General stay open by default at the top; secondary cards start collapsed. */
+  const cardOpen = {};
+
+  function makeCollapsible(node, key, defaultOpen = false, fallbackSub = "") {
+    if (!node || node.tagName === "DETAILS") return node;
+    const box = el("details", { class: "card collapsible", id: node.id || null, "data-section": key });
+    const isOpen = Object.prototype.hasOwnProperty.call(cardOpen, key) ? cardOpen[key] : defaultOpen;
+    box.open = isOpen;
+    const h2 = node.querySelector(":scope > h2");
+    const lead = node.querySelector(":scope > p.lead");
+    const label = el("div", { class: "label" });
+    if (h2) label.append(h2);
+    const sub = el("small", {});
+    if (lead) {
+      while (lead.firstChild) sub.append(lead.firstChild);
+      lead.remove();
+    } else if (fallbackSub) {
+      sub.textContent = fallbackSub;
+    }
+    if (sub.childNodes.length) label.append(sub);
+    box.append(el("summary", {}, label, el("span", { class: "chev", html: svg("down") })));
+    while (node.firstChild) box.append(node.firstChild);
+    box.addEventListener("toggle", () => { cardOpen[key] = box.open; });
+    return box;
+  }
+
   function card(title, lead, ...rows) {
     return el("div", { class: "card" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, lead) : null, rows);
   }
@@ -459,8 +486,33 @@
       settings.voice_interrupts && !App.hearing ? row("How easily your voice stops Abdoh", "Higher reacts sooner; lower is for loud rooms, or when Abdoh stops by itself.",
         select([["low", "Low"], ["medium", "Medium (recommended)"], ["high", "High"]], settings.voice_interrupt_sensitivity,
           (value) => saveSettings({ voice_interrupt_sensitivity: value }), "How easily your voice stops Abdoh")) : null,
-      row("Lower other sounds while I talk to Abdoh", `Music and videos drop to ${settings.duck_percent}% of their volume while Abdoh listens and answers, then come back. Abdoh's own voice stays as it is.`,
-        toggle(settings.duck_others, (on, input) => save({ duck_others: on }, input, on), "Lower other sounds while I talk to Abdoh")),
+      row("Music and videos when Abdoh wakes",
+        "What happens to playing music or videos while Abdoh listens and answers. Pause stops the player if media is playing and resumes when done.",
+        select([
+          ["pause", "Pause playback"],
+          ["duck", `Lower volume (${settings.duck_percent}%)`],
+          ["nothing", "Keep as is"],
+        ], settings.wake_media_action || (settings.duck_others ? "duck" : "nothing"),
+          (value) => saveSettings({ wake_media_action: value }).then(() => render()),
+          "Music and videos when Abdoh wakes")),
+      row("Live calls when Abdoh wakes",
+        "Live calls are never paused: choose whether to lower their volume or leave them untouched.",
+        select([
+          ["duck", `Lower volume (${settings.duck_percent}%)`],
+          ["nothing", "Keep as is"],
+        ], settings.wake_call_action || (settings.duck_others ? "duck" : "nothing"),
+          (value) => saveSettings({ wake_call_action: value }).then(() => render()),
+          "Live calls when Abdoh wakes")),
+      (settings.wake_media_action === "duck" || settings.wake_call_action === "duck") ? (() => {
+        const duckRange = el("input", { type: "range", min: 0, max: 90, step: 5, value: settings.duck_percent ?? 30, "aria-label": "Lowered volume percent" });
+        const duckText = el("small", {}, `Other sounds drop to ${settings.duck_percent ?? 30}% of their volume.`);
+        duckRange.addEventListener("input", () => { duckText.textContent = `Other sounds drop to ${duckRange.value}% of their volume.`; });
+        duckRange.addEventListener("change", () => saveSettings({ duck_percent: Number(duckRange.value) }));
+        return row("Lowered volume limit", duckText, duckRange);
+      })() : null,
+      row("Proactive Codoh alerts",
+        "When Codoh is working and you switch to another app or page, Abdoh speaks up automatically when Codoh finishes or needs your approval.",
+        toggle(settings.codoh_notify !== false, (on, input) => save({ codoh_notify: on }, input, on), "Proactive Codoh alerts")),
       row("Interrupt with the wake word", "Say “Hey Abdoh” while Abdoh is talking to stop it and say something new.",
         toggle(settings.wake_word_interrupts, (on, input) => save({ wake_word_interrupts: on }, input, on), "Interrupt with the wake word")));
   }
@@ -780,7 +832,8 @@
     const old = $("#voice-card");
     if (!old) return;
     if (!(drawnMunsit && drawnMunsit.ok) && App.settings.has_munsit_key) drawnMunsit = await call("munsit_voices");
-    old.replaceWith(voiceCard(drawnVoices, drawnMunsit));
+    old.replaceWith(makeCollapsible(voiceCard(drawnVoices, drawnMunsit), "voice", false,
+      "Voices for each language, speaking speed, and voice replies."));
   }
 
   /* The speech card and Advanced drawn again in place (not the whole page): after a model's
@@ -790,7 +843,11 @@
     const old = $("#advanced-card");
     if (models && old) old.replaceWith(advancedCard(models));
     const speech = $("#speech-card");
-    if (speech) { const card = speechCard(models); card.id = "speech-card"; speech.replaceWith(card); }
+    if (speech) {
+      const next = speechCard(models);
+      next.id = "speech-card";
+      speech.replaceWith(makeCollapsible(next, "speech", false));
+    }
   }
 
   /* ---------- updates: found, downloaded and installed right here ---------- */
@@ -843,10 +900,37 @@
 
   /* ---------- general ---------- */
 
+  function themePicker(current) {
+    const choices = [["system", "Same as Windows"], ["light", "Light"], ["dark", "Dark"]];
+    const group = el("div", { class: "seg", role: "group", id: "theme-picker", "aria-label": "Appearance" });
+    const buttons = choices.map(([value, label]) => {
+      const btn = el("button", {
+        class: value === current ? "seg-btn on" : "seg-btn",
+        type: "button",
+        "data-theme-choice": value,
+        "aria-pressed": value === current ? "true" : "false",
+        onclick: async () => {
+          buttons.forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("on", on);
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+          store("abdoh.theme", value);
+          applyTheme(value);
+          await saveSettings({ theme: value });
+        },
+      }, label);
+      return btn;
+    });
+    group.append(...buttons);
+    return group;
+  }
+
   function generalCard(login) {
     const settings = App.settings;
-    const theme = store("abdoh.theme") || "system";
-    return card("General", null,
+    const theme = settings.theme || store("abdoh.theme") || "system";
+    const box = card("General", "Appearance, startup, updates, and your Abdoh files.",
+      row("Appearance", "Switch Abdoh between light, dark, or matching Windows.", themePicker(theme)),
       row("Start Abdoh when I sign in", "Abdoh starts in the tray when you sign in to Windows.",
         toggle(login && login.on, async (on, input) => {
           input.disabled = true;
@@ -858,16 +942,14 @@
           } else toast(on ? "Abdoh will start when you sign in." : "Abdoh won't start by itself.");
         }, "Start at sign-in")),
       updateRow(settings),
-      row("Appearance", null, select([["system", "Same as Windows"], ["light", "Light"], ["dark", "Dark"]], theme, (value) => {
-        store("abdoh.theme", value);
-        applyTheme(value);
-      }, "Appearance")),
       row("Your files", "Settings, commands and logs.",
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("open_folder", "data") }, "Open data folder"),
           el("button", { class: "btn small", onclick: () => call("open_folder", "logs") }, "Open logs"))),
       row("First-start setup", "Check the microphone and the voice, and connect your AI, step by step.",
         el("button", { class: "btn small", onclick: () => window.Setup && window.Setup.open() }, "Run setup again")));
+    box.id = "general-card";
+    return box;
   }
 
   /* ---------- the page ---------- */
@@ -877,16 +959,25 @@
       App.settings.has_munsit_key ? call("munsit_voices") : null]);
     const speech = speechCard(models);
     speech.id = "speech-card";
-    const extra = (window.SettingsExtras || []).map((make) => make()).filter(Boolean);
+    const extra = (window.SettingsExtras || []).map((make, i) => {
+      const made = make();
+      return made ? makeCollapsible(made, `ai-${i}`, true) : null;
+    }).filter(Boolean);
     const scroller = $("#settings-content").closest(".scroll");
     const top = scroller ? scroller.scrollTop : 0;  // drawn again: stays where you were
     $("#settings-content").replaceChildren(...[
       el("div", { class: "page-head" }, el("h1", {}, "Settings")),
       restartBanner(),
       ...extra,
-      voiceCard(voices, munsit), micCard(mics), wakeCard(), conversationCard(), speech, lampsCard(),
-      window.MailCard ? window.MailCard() : null,
-      window.PhoneCard ? window.PhoneCard() : null, generalCard(login),
+      makeCollapsible(generalCard(login), "general", true),
+      makeCollapsible(voiceCard(voices, munsit), "voice", false, "Voices for each language, speaking speed, and voice replies."),
+      makeCollapsible(micCard(mics), "mic", false),
+      makeCollapsible(wakeCard(), "wake", false),
+      makeCollapsible(conversationCard(), "conversation", false),
+      makeCollapsible(speech, "speech", false),
+      makeCollapsible(lampsCard(), "lamps", false),
+      window.MailCard ? makeCollapsible(window.MailCard(), "mail", false) : null,
+      window.PhoneCard ? makeCollapsible(window.PhoneCard(), "phone", false) : null,
       advancedCard(models),
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),
     ].filter(Boolean));
@@ -905,7 +996,9 @@
     const short = (title) => title.replace(/ and hotkey$/, "").replace(/^Speech recognition$/, "Speech");
     const chips = sections.map((section, i) => {
       section.id = section.id || `settings-${i}`;
-      const title = short(section.querySelector("h2").textContent.trim());
+      const h2 = section.querySelector("h2");
+      const rawTitle = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() || h2.textContent.trim();
+      const title = short(rawTitle);
       return el("button", { class: "jump-chip", type: "button", "data-target": section.id,
         onclick: () => {
           if (section.tagName === "DETAILS") section.open = true;
@@ -958,11 +1051,19 @@
       if (kind === "devices" && $("#mic-card")) {  // a microphone was plugged in or out
         const mics = await call("microphones");
         const old = $("#mic-card");
-        if (old) old.replaceWith(micCard(mics));
+        if (old) old.replaceWith(makeCollapsible(micCard(mics), "mic", false));
       }
     },
     settingsChanged() {
       if (App.current !== "settings") return;
+      const picker = $("#theme-picker");
+      if (picker && App.settings && App.settings.theme) {
+        picker.querySelectorAll("[data-theme-choice]").forEach((b) => {
+          const on = b.dataset.themeChoice === App.settings.theme;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+      }
       /* The restart banner comes and goes at the top: what you're looking at stays put. */
       const scroller = $("#settings-content").closest(".scroll");
       const height = scroller ? scroller.scrollHeight : 0;

@@ -43,12 +43,25 @@ def relative(path: str, folder: Path | None) -> str:
     """A path as the user knows it: relative to the project folder when it's inside it."""
     if not path:
         return ""
+    raw = str(path).strip()
     if folder is None:
-        return str(path)
+        return raw
     try:
-        return Path(path).resolve().relative_to(Path(folder).resolve()).as_posix()
+        candidate = Path(raw)
+        root = Path(folder).resolve()
+        resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+        return resolved.relative_to(root).as_posix()
     except (ValueError, OSError):
-        return str(path)
+        return raw
+
+
+_FIRST_NEW_LINE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", re.M)
+
+
+def first_line(diff: str) -> int | None:
+    """First changed line number in the new file from a unified diff, or None."""
+    match = _FIRST_NEW_LINE.search(diff or "")
+    return int(match.group(1)) if match else None
 
 
 def unified(old: str, new: str, name: str) -> str:
@@ -129,7 +142,15 @@ def card(tool: str, data: dict, folder: Path | None = None) -> dict:
         detail = json.dumps(data)[:300] if data else ""
     if data.get("diff") and kind in CHANGES:  # an agent that gives the change as a diff (Codex)
         diff = str(data["diff"])
-    return {
+    line: int | None = None
+    if kind == "read" and data.get("offset"):
+        try:
+            line = max(1, int(data["offset"]))
+        except (TypeError, ValueError):
+            line = None
+    elif kind in CHANGES and diff:
+        line = first_line(diff)
+    out = {
         "tool": tool,
         "kind": kind,
         "title": title,
@@ -139,6 +160,11 @@ def card(tool: str, data: dict, folder: Path | None = None) -> dict:
         "ok": True,
         "status": "running",
     }
+    if name and kind in ("read", "edit", "write"):
+        out["path"] = name
+        if line is not None:
+            out["line"] = line
+    return out
 
 
 def finish(item: dict, ok: bool, output: str = "", result=None, folder: Path | None = None):
@@ -150,7 +176,7 @@ def finish(item: dict, ok: bool, output: str = "", result=None, folder: Path | N
         text = "…\n" + text[-OUTPUT_CHARS:]
     item["output"] = text
     if isinstance(result, dict):
-        name = item.get("title") or ""
+        name = item.get("path") or item.get("title") or ""
         patch = result.get("structuredPatch")
         if result.get("diff"):  # the whole change, as the agent gave it (Codex)
             item["diff"] = str(result["diff"])
@@ -163,6 +189,10 @@ def finish(item: dict, ok: bool, output: str = "", result=None, folder: Path | N
             joined = "\n".join(p for p in parts if p.strip())
             if joined:
                 item["output"] = joined[-OUTPUT_CHARS:]
+    if item.get("diff") and not item.get("line"):
+        line = first_line(item["diff"])
+        if line is not None:
+            item["line"] = line
     return item
 
 

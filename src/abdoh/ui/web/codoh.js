@@ -73,14 +73,27 @@
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
     side: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
     ask: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.4A8.5 8.5 0 1 1 21 12z"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.4M12 17h.01"/>',
+    file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+    trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
+    clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+    columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+    tabs: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
 
   const C = {
     state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
     rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
-    timer: null, visible: false, git: {}, changesOpen: false, sideOpen: false, filter: "",
-    renderAt: new Map(), menu: null, openSteps: new Set(),
+    timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
+    renderAt: new Map(), menu: null, openSteps: new Set(), scrollPos: new Map(),
+    treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
+    preview: null,
+    termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
+    termChat: "", termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "", termTimer: null,
+    termHistory: [], termHistIdx: -1, termLines: [],
+    attachments: [], queueTarget: null, dictating: false, dictateStart: 0, dictateTimer: null,
+    stageView: store("abdoh.codoh.stageView") || "split", stageTab: new Map(),
   };
 
   /* ---------- small things ---------- */
@@ -167,24 +180,105 @@
       el("pre", {}, el("code", {}, highlight(code, lang))));
   }
 
-  function inline(text) {
+  /* ---------- short clickable file:line links ---------- */
+
+  const GENERIC_NAMES = new Set(["index.js", "index.ts", "index.tsx", "index.jsx", "index.html", "index.css",
+    "__init__.py", "main.py", "app.py", "app.js", "app.ts", "app.tsx", "mod.rs", "lib.rs", "page.tsx", "page.js",
+    "layout.tsx", "route.ts", "styles.css", "package.json", "readme.md"]);
+  const FILE_EXT_RE = /\.(py|pyw|js|mjs|cjs|jsx|ts|tsx|json|css|scss|less|html|htm|md|mdx|yaml|yml|toml|ini|cfg|env|sh|bash|ps1|bat|cmd|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|rb|php|sql|dart|swift|vue|svelte|xml|svg|txt|log|lock|gradle)$/i;
+
+  function toRelPath(raw) {
+    let p = String(raw || "").trim().replace(/^['"`]|['"`]$/g, "");
+    if (/^file:\/\/\//i.test(p)) p = decodeURIComponent(p.slice(8));
+    else if (/^file:\/\//i.test(p)) p = decodeURIComponent(p.slice(7));
+    p = p.replace(/\\/g, "/");
+    if (C.chat && C.chat.folder) {
+      const root = String(C.chat.folder).replace(/\\/g, "/").replace(/\/+$/, "");
+      if (p.toLowerCase().startsWith(`${root.toLowerCase()}/`)) p = p.slice(root.length + 1);
+    }
+    p = p.replace(/^\.\//, "");
+    return p;
+  }
+
+  function parseFileRef(raw) {
+    let s = String(raw || "").trim().replace(/^['"`(]|['"`.,;)]$/g, "");
+    if (!s || /^https?:\/\//i.test(s)) return null;
+    let line = 0;
+    const hash = s.match(/#L(\d+)(?:-L?\d+)?$/i);
+    if (hash) { line = Number(hash[1]); s = s.slice(0, hash.index); }
+    else {
+      const col = s.match(/:(\d+)(?::\d+)?(?:-\d+)?$/);
+      if (col) { line = Number(col[1]); s = s.slice(0, col.index); }
+    }
+    const rel = toRelPath(s);
+    if (!rel || rel.endsWith("/") || rel.includes("..")) return null;
+    const isAbsInProject = C.chat && C.chat.folder && String(raw).replace(/\\/g, "/").toLowerCase()
+      .startsWith(`${String(C.chat.folder).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`);
+    if (!isAbsInProject && !FILE_EXT_RE.test(rel)) return null;
+    if (!isAbsInProject && !rel.includes("/") && !line && !/^(README|LICENSE|Makefile|Dockerfile|package\.json|pyproject\.toml|Cargo\.toml)/i.test(rel)) return null;
+    return { path: rel, line };
+  }
+
+  function shortFileLabel(path, line = 0) {
+    const rel = toRelPath(path);
+    const parts = rel.split("/").filter(Boolean);
+    const base = parts[parts.length - 1] || rel;
+    const display = parts.length > 1 && GENERIC_NAMES.has(base.toLowerCase()) ? `${parts[parts.length - 2]}/${base}` : base;
+    return { display, rel, line: Number(line || 0) };
+  }
+
+  function fileLink(path, line = 0, labelOverride = "") {
+    const info = shortFileLabel(path, line);
+    const tip = info.line ? `${info.rel}:${info.line}` : info.rel;
+    const text = labelOverride || info.display;
+    const showLine = info.line && !labelOverride.includes(`:${info.line}`);
+    return el("button", {
+      class: "cx-file-link", type: "button", title: `Open ${tip}`,
+      onclick: (e) => { e.stopPropagation(); openFilePreview(info.rel, info.line || 1); },
+    }, text, showLine ? el("span", { class: "cx-line-no" }, `:${info.line}`) : null);
+  }
+
+  function linkifyPlain(text) {
     const out = document.createDocumentFragment();
-    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*|\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\))/g;
+    const re = /(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?)/g;
     let at = 0;
     for (const m of text.matchAll(re)) {
+      const ref = parseFileRef(m[0]);
+      if (!ref) continue;
       if (m.index > at) out.append(text.slice(at, m.index));
+      out.append(fileLink(ref.path, ref.line));
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) out.append(text.slice(at));
+    return out;
+  }
+
+  function inline(text) {
+    const out = document.createDocumentFragment();
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
+    let at = 0;
+    for (const m of text.matchAll(re)) {
+      if (m.index > at) out.append(linkifyPlain(text.slice(at, m.index)));
       const t = m[0];
-      if (t.startsWith("`")) out.append(el("code", { class: "cx-inline" }, t.slice(1, -1)));
-      else if (t.startsWith("**") || t.startsWith("__")) out.append(el("strong", {}, inline(t.slice(2, -2))));
+      if (t.startsWith("`")) {
+        const inner = t.slice(1, -1);
+        const ref = parseFileRef(inner);
+        out.append(ref ? fileLink(ref.path, ref.line) : el("code", { class: "cx-inline" }, inner));
+      } else if (t.startsWith("**") || t.startsWith("__")) out.append(el("strong", {}, inline(t.slice(2, -2))));
       else if (t.startsWith("*")) out.append(el("em", {}, t.slice(1, -1)));
       else {
         const label = t.slice(1, t.indexOf("]"));
-        const url = m[2];
-        out.append(el("a", { href: "#", title: url, onclick: (e) => { e.preventDefault(); call("open_link", url); } }, label));
+        const target = m[2] || "";
+        if (/^https?:\/\//i.test(target)) {
+          out.append(el("a", { href: "#", title: target, onclick: (e) => { e.preventDefault(); call("open_link", target); } }, label));
+        } else {
+          const ref = parseFileRef(target);
+          out.append(ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "") : el("span", {}, label));
+        }
       }
       at = m.index + t.length;
     }
-    if (at < text.length) out.append(text.slice(at));
+    if (at < text.length) out.append(linkifyPlain(text.slice(at)));
     return out;
   }
 
@@ -254,7 +348,7 @@
 
   /* ---------- diffs ---------- */
 
-  function diffView(text, max = 400) {
+  function diffView(text, max = 400, filePath = "") {
     const box = el("div", { class: "cx-diff" });
     let oldNo = 0, newNo = 0, shown = 0;
     for (const line of String(text || "").split("\n")) {
@@ -270,7 +364,10 @@
       const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
       const a = kind === "add" ? "" : oldNo ? oldNo++ : "";
       const b = kind === "del" ? "" : newNo ? newNo++ : "";
-      box.append(el("div", { class: `cx-dl ${kind}` }, el("span", { class: "n" }, a), el("span", { class: "n" }, b),
+      const bCell = filePath && b
+        ? el("span", { class: "n jump", title: `Open ${toRelPath(filePath)}:${b}`, onclick: () => openFilePreview(toRelPath(filePath), b) }, b)
+        : el("span", { class: "n" }, b);
+      box.append(el("div", { class: `cx-dl ${kind}` }, el("span", { class: "n" }, a), bCell,
         el("span", {}, line.slice(kind === "ctx" && line[0] !== " " ? 0 : 1) || " ")));
     }
     return box;
@@ -298,11 +395,19 @@
       : state === "waiting" ? el("span", { class: "cx-wait-dot", title: "Waiting for you" })
         : state === "failed" ? icon("x", "bad") : state === "stopped" ? icon("stop", "faint") : icon("check", "good");
     const hasMore = !!(item.diff || item.output || (kind === "todo" && item.detail));
-    const head = el("button", { class: "cx-tool-head", type: "button", "aria-expanded": "false" },
+    const fileTarget = ["read", "edit", "write"].includes(kind) ? (item.path || item.title || "") : "";
+    const diffLine = item.line || Number((String(item.diff || "").match(/^@@ -\d+(?:,\d+)? \+(\d+)/m) || [])[1] || 0);
+    const titleNode = fileTarget
+      ? fileLink(fileTarget, diffLine)
+      : el("span", { class: kind === "command" ? "cx-tool-title mono" : "cx-tool-title" }, item.title || item.tool);
+    const headAttrs = hasMore
+      ? { class: "cx-tool-head", role: "button", tabindex: "0", "aria-expanded": "false" }
+      : { class: "cx-tool-head disabled" };
+    const head = el("div", headAttrs,
       icon(kind, "kind"),
       el("span", { class: "cx-tool-verb" }, (state === "running" || state === "waiting" ? RUNNING : DOING)[kind] || "Used"),
-      el("span", { class: kind === "command" ? "cx-tool-title mono" : "cx-tool-title" }, item.title || item.tool),
-      item.detail && kind !== "todo" ? el("span", { class: "cx-tool-detail" }, item.detail) : null,
+      titleNode,
+      item.detail && kind !== "todo" && !(kind === "read" && diffLine) ? el("span", { class: "cx-tool-detail" }, item.detail) : null,
       el("span", { class: "spacer" }),
       item.diff ? plusMinus(added, removed) : null,
       mark,
@@ -310,17 +415,19 @@
     const node = el("div", { class: `cx-tool ${state}`, "data-kind": kind }, head);
     if (hasMore) {
       const body = el("div", { class: "cx-tool-body", hidden: true });
-      head.addEventListener("click", () => {
+      const toggle = () => {
         if (!body.childNodes.length) fillTool(body, item);
         body.hidden = !body.hidden;
         node.classList.toggle("open", !body.hidden);
         head.setAttribute("aria-expanded", String(!body.hidden));
-      });
+      };
+      head.addEventListener("click", (e) => { if (!e.target.closest(".cx-file-link")) toggle(); });
+      head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
       node.append(body);
       if (C.items.get(item.id) && C.nodes.get(item.id) && C.nodes.get(item.id).classList.contains("open")) {
         fillTool(body, item); body.hidden = false; node.classList.add("open");
       }
-    } else head.disabled = true;
+    }
     return node;
   }
 
@@ -333,7 +440,7 @@
         el("span", { class: t.status === "completed" ? "cx-check on" : t.status === "in_progress" ? "cx-check half" : "cx-check" }), t.text))));
       return;
     }
-    if (item.diff) body.append(diffView(item.diff));
+    if (item.diff) body.append(diffView(item.diff, 400, item.path || item.title || ""));
     if (item.output && !(item.diff && item.kind_of !== "command")) {
       body.append(el("div", { class: "cx-output" },
         el("button", { class: "cx-icon-btn", title: "Copy", onclick: () => copy(item.output) }, icon("copy")),
@@ -420,17 +527,21 @@
   function askNode(item) {
     if (item.tool === "AskUserQuestion") return questionNode(item);
     const kind = item.kind_of || "command";
-    const what = kind === "command" ? "run a command" : kind === "write" ? `create ${item.title}` : kind === "edit" ? `change ${item.title}` : `use ${item.tool}`;
+    const fileAsk = (kind === "write" || kind === "edit") && (item.path || item.title);
+    const whoText = `${agentName((item.by || C.chat || {}).agent)} wants to `;
+    const headTitle = fileAsk
+      ? el("b", {}, whoText, kind === "write" ? "create " : "change ", fileLink(item.path || item.title, item.line || 0))
+      : el("b", {}, `${whoText}${kind === "command" ? "run a command" : `use ${item.tool}`}`);
     const waiting = item.state === "waiting";
     const node = el("div", { class: `cx-ask ${item.state}` },
       el("div", { class: "cx-ask-head" }, icon(kind === "command" ? "command" : "edit", "kind"),
-        el("b", {}, `${agentName((item.by || C.chat || {}).agent)} wants to ${what}`),
+        headTitle,
         el("span", { class: "spacer" }),
         waiting ? el("span", { class: "cx-tag warn" }, "Needs you") : el("span", { class: `cx-tag ${item.state === "denied" ? "bad" : item.state === "expired" ? "" : "good"}` },
           { allowed: "Allowed", always: "Allowed for this chat", denied: "Denied", expired: "Not answered" }[item.state] || item.state)));
     if (item.description && item.description !== item.title) node.append(el("p", { class: "cx-ask-why" }, item.description));
     if (kind === "command") node.append(el("div", { class: "cx-ask-cmd mono" }, el("span", { class: "prompt" }, "›"), item.title));
-    else if (item.diff) node.append(diffView(item.diff, waiting ? 160 : 24));
+    else if (item.diff) node.append(diffView(item.diff, waiting ? 160 : 24, item.path || item.title || ""));
     if (waiting) {
       const label = (item.suggestions || []).map((s) => s.label).find(Boolean)
         || (kind === "command" ? "Allow commands like this" : "Allow changes in this chat");
@@ -466,7 +577,13 @@
   function itemNode(item) {
     switch (item.kind) {
       case "user":
-        return el("div", { class: "cx-msg user" }, el("div", { class: "cx-bubble" }, userText(item.text)));
+        return el("div", { class: "cx-msg user" },
+          el("div", { class: "cx-bubble" },
+            userText(item.text),
+            (item.attachments || []).length
+              ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("span", { class: "cx-msg-att", title: a.rel || a.name },
+                icon("file", "small"), a.name)))
+              : null));
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
@@ -544,6 +661,7 @@
     plan: ["Plan", "Reads only, then plans", "map"],
     review: ["Review", "Reads only, then checks", "search"],
     discuss: ["Discuss", "Reads only, then gives its view", "ask"],
+    combine: ["Combine", "Combines the previous agents' work", "diff"],
     change: ["Change", "Makes the changes, as the chat's mode allows", "pencil"],
   };
   const STEP_STATE = { done: "Done", running: "Working", failed: "Failed", stopped: "Stopped", skipped: "Skipped", moved: "Moved on", waiting: "" };
@@ -635,18 +753,25 @@
         task.addEventListener("change", () => { if (task.value.trim() && task.value.trim() !== step.task) editStep(n, { task: task.value }); });
         requestAnimationFrame(fit);
       }
+      const stageTag = step.parallel ? el("span", { class: "cx-stage-tag", title: "Runs at the same time as its parallel partner(s)" }, "Parallel") : null;
+      const parallelToggle = planned && n > 0 && !talkers.length
+        ? el("button", { class: "cx-pill quiet", type: "button", title: step.parallel ? "Run after the step above instead" : "Run in parallel with the step above",
+          onclick: () => editStep(n, { parallel: !step.parallel }) }, step.parallel ? "Parallel" : "After prev")
+        : null;
       const mark = step.state === "done" ? icon("check", "good") : step.state === "failed" ? icon("x", "bad")
         : step.state === "running" ? el("span", { class: "cx-orb small" }) : el("span", { class: "cx-run-n" }, String(n + 1));
       return el("li", { class: `cx-run-step ${step.state}` }, el("span", { class: "cx-run-mark" }, mark),
         el("div", { class: "cx-run-main" },
-          el("div", { class: "cx-run-line" }, picker, kind, rounds,
+          el("div", { class: "cx-run-line" }, picker, kind, !planned ? stageTag : parallelToggle, rounds,
             STEP_STATE[step.state] && !planned ? el("small", {}, STEP_STATE[step.state]) : null,
             el("span", { class: "spacer" }),
             planned && run.steps.length > 2 ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove this step", onclick: () => editStep(n, { remove: true }) }, icon("x")) : null),
           task));
     });
+    const hasParallel = run.steps.some((s) => s.parallel);
     const node = el("div", { class: `cx-run ${run.state}` },
-      el("div", { class: "cx-run-head" }, icon("list"), el("b", {}, `${run.steps.length} steps, one after another`),
+      el("div", { class: "cx-run-head" }, icon("list"),
+        el("b", {}, hasParallel ? `${run.steps.length} agents · parallel & sequential` : `${run.steps.length} steps, one after another`),
         el("span", { class: `cx-chip quiet state-${run.state}` }, RUN_STATE[run.state] || run.state)),
       el("ol", { class: "cx-run-steps" }, rows));
     if (planned) {
@@ -671,12 +796,12 @@
     const run = currentRun();
     const now = run && run.steps[run.current] && run.steps[run.current].item === item.id;
     const choosing = now && ["failed", "stopped"].includes(run.state);
-    const folded = item.state === "done" || item.state === "skipped" || item.state === "moved";
     const open = C.openSteps.has(item.id);
     const [kindLabel] = KINDS[item.kind_of] || KINDS.change;
     const turn = item.state === "running" && item.speaker ? (item.speaker === "final" ? "Writing the agreed plan" : `${item.speaker}'s turn`) : "";
-    const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : turn || STEP_STATE[item.state] || "";
+    const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : item.worker_status || turn || STEP_STATE[item.state] || "";
     const round = item.rounds && item.state !== "done" ? ` · round ${item.round} of ${item.rounds}` : "";
+    const folded = !item.parallel && (item.state === "done" || item.state === "skipped" || item.state === "moved");
     const section = el("section", { class: `cx-step ${item.state}${folded && !open ? " folded" : ""}`, "data-step": item.id });
     const head = el("button", { class: "cx-step-head", type: "button", "aria-expanded": String(!folded || open),
       onclick: () => {
@@ -716,10 +841,13 @@
   function render() {
     const page = root();
     if (!page) return;
-    page.replaceChildren(side(), main(), changesPanel(),
+    page.replaceChildren(side(), main(), inspectorPanel(),
       el("div", { class: "cx-scrim", onclick: () => { C.sideOpen = false; page.classList.remove("side-open"); } }));
     page.classList.toggle("side-open", C.sideOpen);
     page.classList.toggle("changes-open", C.changesOpen && !!C.chat);
+    page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
+    if (C.chat && C.changesOpen) renderInspectorTab();
+    if (C.chat && C.termOpen) syncTerminal(true);
   }
 
   function side() {
@@ -810,6 +938,14 @@
       state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: ${meanwhile}.`) : null);
   }
 
+  function gitChips(git) {
+    return el("span", { class: "cx-git-chips", id: "cx-git-chips" },
+      git ? el("span", { class: "cx-chip quiet", title: "Git branch" }, icon("branch"), git.branch) : null,
+      git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen && C.inspectorTab === "changes" ? " on" : ""}`,
+        id: "cx-chip-changes", type: "button", title: "What changed", onclick: () => toggleInspector("changes") },
+      icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null);
+  }
+
   function chatView() {
     const chat = C.chat;
     const git = C.git[chat.folder];
@@ -818,9 +954,11 @@
       el("button", { class: "cx-icon-btn cx-side-toggle", type: "button", title: "Chats", onclick: () => { C.sideOpen = !C.sideOpen; root().classList.toggle("side-open", C.sideOpen); } }, icon("side")),
       el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
         icon("folder"), chat.folder.split(/[\\/]/).pop()),
-      git ? el("span", { class: "cx-chip quiet", title: "Git branch" }, icon("branch"), git.branch) : null,
-      git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen ? " on" : ""}`, type: "button", title: "What changed", onclick: toggleChanges },
-        icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null,
+      el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
+        icon("file"), "Files"),
+      el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
+        icon("command"), "Terminal"),
+      gitChips(git),
       el("span", { class: "spacer" }),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "More", onclick: (e) => popover(e.currentTarget, [{ options: [
@@ -831,7 +969,8 @@
       ] }], "down") }, icon("dots")));
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
-    return [head, scroll, el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
+    scroll.addEventListener("scroll", saveScroll, { passive: true });
+    return [head, scroll, terminalPanel(), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
   }
 
   function emptyThread() {
@@ -843,6 +982,113 @@
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
 
+  function formatSize(bytes) {
+    if (!bytes) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function renderAttachments() {
+    const strip = $("#cx-attachments");
+    if (!strip) return;
+    strip.hidden = !C.attachments.length;
+    strip.replaceChildren(...C.attachments.map((att, idx) => el("span", { class: "cx-att", title: att.rel || att.name },
+      icon("file", "small"),
+      el("span", {}, att.name),
+      att.size ? el("small", {}, formatSize(att.size)) : null,
+      el("button", { type: "button", title: "Remove attachment", onclick: () => { C.attachments.splice(idx, 1); renderAttachments(); updateSend(); } }, icon("x", "small")))));
+  }
+
+  async function pickAttachments() {
+    if (!C.chatId) return;
+    const res = await call("codoh_pick_files", C.chatId);
+    if (!res || res.cancelled) return;
+    if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return; }
+    for (const att of res.attachments || []) {
+      if (C.attachments.length < 8) C.attachments.push(att);
+    }
+    renderAttachments();
+    updateSend();
+  }
+
+  async function uploadBrowserFiles(fileList) {
+    if (!C.chatId || !fileList || !fileList.length) return;
+    for (const file of [...fileList]) {
+      if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); break; }
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(file);
+      });
+      if (!dataUrl) continue;
+      const res = await call("codoh_attach_data", C.chatId, file.name || "pasted", dataUrl, file.type || "");
+      if (res && res.ok && res.attachment) C.attachments.push(res.attachment);
+      else if (res && res.error) toast(res.error, true);
+    }
+    renderAttachments();
+    updateSend();
+  }
+
+  async function toggleDictation() {
+    if (C.dictating) {
+      await finishDictation(false);
+      return;
+    }
+    const res = await call("codoh_dictate_start");
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't start voice recording.", true); return; }
+    C.dictating = true;
+    C.dictateStart = Date.now();
+    clearInterval(C.dictateTimer);
+    C.dictateTimer = setInterval(updateDictateButton, 250);
+    updateDictateButton();
+  }
+
+  async function finishDictation(cancel = false) {
+    if (!C.dictating) return;
+    C.dictating = false;
+    clearInterval(C.dictateTimer);
+    updateDictateButton();
+    const res = await call("codoh_dictate_stop", cancel);
+    if (cancel) return;
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
+    const text = String(res.text || "").trim();
+    if (!text) { toast("Didn't catch any speech."); return; }
+    const box = $("#cx-input");
+    if (!box) return;
+    const start = box.selectionStart != null ? box.selectionStart : box.value.length;
+    const end = box.selectionEnd != null ? box.selectionEnd : box.value.length;
+    const before = box.value.slice(0, start);
+    const after = box.value.slice(end);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    const trail = after && !/^\s/.test(after) ? " " : "";
+    box.value = `${before}${lead}${text}${trail}${after}`;
+    const caret = before.length + lead.length + text.length;
+    box.setSelectionRange(caret, caret);
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    box.focus();
+    updateSend();
+  }
+
+  function updateDictateButton() {
+    const btn = $("#cx-mic");
+    const cancelBtn = $("#cx-mic-cancel");
+    if (!btn) return;
+    btn.classList.toggle("recording", C.dictating);
+    if (cancelBtn) cancelBtn.hidden = !C.dictating;
+    if (C.dictating) {
+      const s = Math.max(0, Math.floor((Date.now() - C.dictateStart) / 1000));
+      const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      btn.title = "Stop recording and insert text";
+      btn.replaceChildren(icon("stop", "small"), clock);
+    } else {
+      btn.title = "Voice input (speech to text)";
+      btn.replaceChildren(icon("mic", "small"));
+    }
+  }
+
   function composer() {
     const chat = C.chat;
     const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for another model)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
@@ -850,41 +1096,66 @@
     box.addEventListener("input", () => { resize(); updateSend(); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("blur", () => setTimeout(() => closeMentions(), 120));
+    box.addEventListener("paste", (e) => {
+      const files = [...((e.clipboardData && e.clipboardData.items) || [])]
+        .filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);
+      if (files.length) { e.preventDefault(); uploadBrowserFiles(files); }
+    });
     box.addEventListener("keydown", (e) => {
       if (C.mention && mentionKey(e, box)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(box.value); }  // while it works: queued
+      if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
     });
     const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
     const effort = EFFORTS.find((e) => e[0] === (chat.effort || "")) || EFFORTS[0];
-    return el("footer", { class: "cx-composer" },
-      el("div", { class: "cx-box" },
-        el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
-        box,
-        el("div", { class: "cx-bar" },
-          el("button", { class: "cx-pill", type: "button", title: `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`, onclick: modelMenu },
-            el("span", { class: `cx-dot ${chat.agent}` }), modelName(chat), icon("down", "small")),
-          el("button", { class: `cx-pill mode-${chat.mode}`, type: "button", title: mode[2], onclick: modeMenu },
-            icon(mode[3]), mode[1], icon("down", "small")),
-          el("button", { class: "cx-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
-            icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
-          el("span", { class: "spacer" }),
-          el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
-          el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() ? stop() : send(box.value)) }, icon("send")))));
+    const target = C.queueTarget;
+    const modelPill = el("button", {
+      class: `cx-pill${target ? " queue-target" : ""}`, id: "cx-model-pill", type: "button",
+      title: target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`,
+      onclick: modelMenu,
+    }, el("span", { class: `cx-dot ${target ? target.agent : chat.agent}` }),
+    target ? `Next → ${target.name}` : modelName(chat), icon("down", "small"));
+    const wrap = el("div", { class: "cx-box" },
+      el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
+      el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
+      box,
+      el("div", { class: "cx-bar" },
+        modelPill,
+        el("button", { class: `cx-pill mode-${chat.mode}`, type: "button", title: mode[2], onclick: modeMenu },
+          icon(mode[3]), mode[1], icon("down", "small")),
+        el("button", { class: "cx-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
+          icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
+        el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
+        el("span", { class: "spacer" }),
+        el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
+        el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
+        el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
+        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value)) }, icon("send"))));
+    wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
+    wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
+    wrap.addEventListener("drop", (e) => {
+      e.preventDefault();
+      wrap.classList.remove("drop-over");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
+    });
+    const footer = el("footer", { class: "cx-composer" }, wrap);
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); });
+    return footer;
   }
 
   function updateSend() {
     const button = $("#cx-send");
     const box = $("#cx-input");
     if (!button || !box) return;
-    const typed = Boolean(box.value.trim());
+    const typed = Boolean(box.value.trim() || C.attachments.length);
     const stopping = C.running && !typed;  // typed while it works: send it after (queued)
     button.classList.toggle("stop", stopping);
-    button.title = stopping ? "Stop (Esc)" : C.running ? "Send when this is done (Enter)" : "Send (Enter)";
+    button.title = stopping ? "Stop (Esc)" : C.running ? "Queue for next turn (Enter)" : "Send (Enter)";
     button.replaceChildren(icon(stopping ? "stop" : "send"));
     button.disabled = !C.running && !typed;
     const hint = $("#cx-hint");
-    if (hint) hint.textContent = C.running ? (typed ? "Enter to send it next · Esc to stop" : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+    if (hint) hint.textContent = C.running ? (typed ? `Enter to queue${C.queueTarget ? ` for ${C.queueTarget.name}` : ""} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
   }
 
   /* ---------- @ a model: the list above the message box ---------- */
@@ -1024,12 +1295,30 @@
     const anchor = e.currentTarget;
     const chat = C.chat;
     if (!C.models) C.models = await call("codoh_models");
-    const pick = (account, id) => configure({ model: `${account}:${id === "default" && account === "claude" ? "" : id}` });
+    const pick = (account, id, name, agent) => {
+      const modelId = id === "default" && account === "claude" ? "" : id;
+      if (C.running) {
+        C.queueTarget = { account, model: modelId, name: name || id, agent: agent || account };
+        const pill = $("#cx-model-pill");
+        if (pill) {
+          pill.classList.add("queue-target");
+          pill.title = `Next queued message goes to ${C.queueTarget.name}`;
+          pill.replaceChildren(el("span", { class: `cx-dot ${C.queueTarget.agent}` }), `Next → ${C.queueTarget.name}`, icon("down", "small"));
+        }
+        updateSend();
+        return;
+      }
+      C.queueTarget = null;
+      configure({ model: `${account}:${modelId}` });
+    };
     const sections = groups().map((g) => {
       const list = g.models || [];
-      const current = chat.account === g.account ? (chat.model || (g.account === "claude" ? "default" : (list[0] || {}).id)) : null;
+      const activeAccount = C.running && C.queueTarget ? C.queueTarget.account : chat.account;
+      const activeModel = C.running && C.queueTarget ? C.queueTarget.model : chat.model;
+      const current = activeAccount === g.account ? (activeModel || (g.account === "claude" ? "default" : (list[0] || {}).id)) : null;
       const options = g.ready ? list.map((m, i) => ({
-        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id, run: () => pick(g.account, m.id),
+        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id,
+        run: () => pick(g.account, m.id, m.name, m.agent || g.agent),
         line: g.account === "openrouter" ? [m.line, `in ${AGENT[m.agent] || m.agent}`].filter(Boolean).join(" · ")
           : m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""),
       })) : [];
@@ -1037,6 +1326,12 @@
       const plan = g.account === "openrouter" ? " · your key, paid from your credit" : g.plan ? ` · ${g.plan}` : " · your plan";
       return { title: `${g.name}${plan}`, options, empty, search: g.search ? "Search OpenRouter's models" : "" };
     });
+    if (C.running && C.queueTarget) {
+      sections.unshift({
+        title: "Queued message target",
+        options: [{ label: `Use current chat model (${modelName(chat)})`, dot: chat.agent, run: () => { C.queueTarget = null; configured(); } }],
+      });
+    }
     if (chat.account === "openrouter") {  // "run Qwen in Codex"
       const runners = [["opencode", "OpenCode"], ["codex", "Codex"], ...(String(chat.model).startsWith("anthropic/") ? [["claude", "Claude Code"]] : [])];
       sections.push({ title: "Runs in", options: runners.map(([agent, name]) => ({
@@ -1083,23 +1378,243 @@
     refreshState();
   }
 
-  /* ---------- the changes panel (git) ---------- */
+  /* ---------- the right inspector panel (Files, Preview, Changes) ---------- */
 
-  function changesPanel() {
+  function inspectorPanel() {
+    const tab = (id, label) => el("button", {
+      class: `cx-insp-tab${C.inspectorTab === id ? " on" : ""}`, "data-tab": id, type: "button",
+      onclick: () => openInspector(id),
+    }, label);
+    const search = el("input", { id: "cx-tree-search", type: "search", placeholder: "Find files in project…", value: C.treeFilter, "aria-label": "Find files" });
+    search.addEventListener("input", () => {
+      C.treeFilter = search.value;
+      clearTimeout(C.treeSearchTimer);
+      C.treeSearchTimer = setTimeout(() => loadTreeSearch(), 140);
+    });
     return el("aside", { class: "cx-changes", id: "cx-changes" },
-      el("div", { class: "cx-changes-head" }, el("b", {}, "Changes"), el("span", { class: "spacer" }),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: loadChanges }, icon("refresh")),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Close", onclick: toggleChanges }, icon("x"))),
-      el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
-      el("div", { class: "cx-changes-diff", id: "cx-changes-diff" }));
+      el("div", { class: "cx-changes-head" },
+        el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes")),
+        el("span", { class: "spacer" }),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: refreshInspector }, icon("refresh")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Close", onclick: closeInspector }, icon("x"))),
+      el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
+        el("div", { class: "cx-tree-search" }, search),
+        el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
+      el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
+      el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
+        el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
+        el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })));
   }
 
-  function toggleChanges() {
-    C.changesOpen = !C.changesOpen;
-    root().classList.toggle("changes-open", C.changesOpen);
-    const chip = $$(".cx-chip").find((c) => /changed|No changes/.test(c.textContent));
-    if (chip) chip.classList.toggle("on", C.changesOpen);
-    if (C.changesOpen) loadChanges();
+  function syncInspectorChips() {
+    const page = root();
+    if (page) {
+      page.classList.toggle("changes-open", C.changesOpen && !!C.chat);
+      page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
+    }
+    const filesChip = $("#cx-chip-files");
+    if (filesChip) filesChip.classList.toggle("on", C.changesOpen && C.inspectorTab === "files");
+    const changesChip = $("#cx-chip-changes");
+    if (changesChip) changesChip.classList.toggle("on", C.changesOpen && C.inspectorTab === "changes");
+    $$(".cx-insp-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === C.inspectorTab));
+    for (const id of ["files", "preview", "changes"]) {
+      const pane = $(`#cx-pane-${id}`);
+      if (pane) pane.hidden = C.inspectorTab !== id;
+    }
+  }
+
+  function openInspector(tab) {
+    C.inspectorTab = tab;
+    C.changesOpen = true;
+    syncInspectorChips();
+    renderInspectorTab();
+  }
+
+  function closeInspector() {
+    C.changesOpen = false;
+    syncInspectorChips();
+  }
+
+  function toggleInspector(tab) {
+    if (C.changesOpen && C.inspectorTab === tab) closeInspector();
+    else openInspector(tab);
+  }
+
+  function refreshInspector() {
+    if (C.inspectorTab === "files") { C.treeCache.clear(); loadTree(""); }
+    else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1);
+    else if (C.inspectorTab === "changes") loadChanges();
+  }
+
+  function renderInspectorTab() {
+    syncInspectorChips();
+    if (C.inspectorTab === "files") {
+      if (C.treeFilter.trim()) loadTreeSearch();
+      else loadTree("");
+    } else if (C.inspectorTab === "preview") {
+      drawPreview();
+    } else if (C.inspectorTab === "changes") {
+      loadChanges();
+    }
+  }
+
+  async function loadTree(rel = "") {
+    if (!C.chat) return;
+    if (C.treeFolder !== C.chat.folder) {
+      C.treeFolder = C.chat.folder;
+      C.treeOpen.clear();
+      C.treeCache.clear();
+      C.treeFilter = "";
+      const input = $("#cx-tree-search");
+      if (input) input.value = "";
+    }
+    if (!C.treeCache.has(rel)) {
+      const result = await call("codoh_tree", C.chat.folder, rel);
+      if (!result || !result.ok) {
+        const list = $("#cx-tree-list");
+        if (list && !rel) list.replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't read folder."));
+        return;
+      }
+      C.treeCache.set(rel, result.entries || []);
+    }
+    drawTree();
+  }
+
+  async function loadTreeSearch() {
+    if (!C.chat) return;
+    const q = C.treeFilter.trim();
+    if (!q) { C.treeResults = null; loadTree(""); return; }
+    const result = await call("codoh_find_files", C.chat.folder, q);
+    if (!result || !result.ok) return;
+    C.treeResults = result.files || [];
+    drawTree();
+  }
+
+  function drawTree() {
+    const list = $("#cx-tree-list");
+    if (!list || !C.chat) return;
+    if (C.treeFilter.trim() && C.treeResults) {
+      if (!C.treeResults.length) {
+        list.replaceChildren(el("p", { class: "cx-side-empty" }, "No files match that filter."));
+        return;
+      }
+      list.replaceChildren(...C.treeResults.map((entry) => {
+        const dir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
+        return el("div", { class: `cx-tree-row${C.preview && C.preview.path === entry.path ? " on" : ""}`, onclick: () => openFilePreview(entry.path, 1) },
+          icon("file", "small"),
+          el("span", { class: "cx-tree-name", title: entry.path }, entry.name),
+          dir ? el("span", { class: "cx-tree-dir", title: dir }, dir) : null,
+          entry.state ? el("span", { class: `cx-tree-dot ${entry.state}`, title: entry.state }) : null,
+          el("button", { class: "cx-icon-btn cx-tree-add", type: "button", title: "Attach file to message",
+            onclick: (e) => { e.stopPropagation(); attachProjectFile(entry.path); } }, icon("plus", "small")));
+      }));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    const walk = (rel, depth) => {
+      const entries = C.treeCache.get(rel);
+      if (!entries) return;
+      for (const entry of entries) {
+        const isDir = entry.kind === "dir";
+        const isOpen = isDir && C.treeOpen.has(entry.path);
+        const pad = `${6 + depth * 14}px`;
+        const row = el("div", {
+          class: `cx-tree-row${isOpen ? " open" : ""}${!isDir && C.preview && C.preview.path === entry.path ? " on" : ""}`,
+          style: `padding-left:${pad}`,
+          onclick: async () => {
+            if (isDir) {
+              if (C.treeOpen.has(entry.path)) C.treeOpen.delete(entry.path);
+              else { C.treeOpen.add(entry.path); await loadTree(entry.path); }
+              drawTree();
+            } else openFilePreview(entry.path, 1);
+          },
+        },
+        isDir ? icon("chev", "small cx-tree-chev") : el("span", { class: "cx-tree-chev" }),
+        icon(isDir ? "folder" : "file", "small"),
+        el("span", { class: "cx-tree-name", title: entry.path }, entry.name),
+        entry.state ? el("span", { class: `cx-tree-dot ${entry.state}`, title: entry.state }) : null,
+        !isDir ? el("button", { class: "cx-icon-btn cx-tree-add", type: "button", title: "Attach file to message",
+          onclick: (e) => { e.stopPropagation(); attachProjectFile(entry.path); } }, icon("plus", "small")) : null);
+        frag.append(row);
+        if (isOpen) walk(entry.path, depth + 1);
+      }
+    };
+    walk("", 0);
+    if (!frag.childNodes.length) frag.append(el("p", { class: "cx-side-empty" }, "Empty folder."));
+    list.replaceChildren(frag);
+  }
+
+  async function attachProjectFile(relPath) {
+    if (!C.chatId) return;
+    if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); return; }
+    const res = await call("codoh_attach_project_file", C.chatId, relPath);
+    if (!res || !res.ok || !res.attachment) { toast((res && res.error) || "Couldn't attach file.", true); return; }
+    if (!C.attachments.some((a) => a.path === res.attachment.path)) C.attachments.push(res.attachment);
+    renderAttachments();
+    updateSend();
+    toast(`Attached ${res.attachment.name}`);
+  }
+
+  async function openFilePreview(relPath, line = 1, limit = 300) {
+    if (!C.chat) return;
+    const rel = toRelPath(relPath);
+    C.inspectorTab = "preview";
+    C.changesOpen = true;
+    syncInspectorChips();
+    const pane = $("#cx-pane-preview");
+    if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+    const result = await call("codoh_read_file", C.chat.folder, rel, Number(line || 1), limit);
+    if (!result || !result.ok) {
+      C.preview = { path: rel, error: (result && result.error) || "Couldn't open that file." };
+      drawPreview();
+      return;
+    }
+    C.preview = result;
+    drawPreview();
+  }
+
+  function drawPreview() {
+    const pane = $("#cx-pane-preview");
+    if (!pane) return;
+    const p = C.preview;
+    if (!p) {
+      pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Click any file link or file in the tree to preview it here."));
+      return;
+    }
+    if (p.error) {
+      pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
+      return;
+    }
+    const bar = el("div", { class: "cx-prev-bar" },
+      el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
+        onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
+        onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
+        onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
+    if (p.binary) {
+      pane.replaceChildren(bar, el("p", { class: "cx-side-empty" }, `Binary file (${Math.round((p.size || 0) / 1024)} KB) — cannot preview as text.`));
+      return;
+    }
+    const body = el("div", { class: "cx-prev-body" });
+    let focusRow = null;
+    (p.lines || []).forEach((text, i) => {
+      const no = (p.start || 1) + i;
+      const isFocus = p.focus && no === p.focus;
+      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}` },
+        el("span", { class: "n" }, String(no)),
+        el("span", {}, highlight(text || " ", p.lang || "")));
+      if (isFocus) focusRow = row;
+      body.append(row);
+    });
+    const note = p.truncated
+      ? el("div", { class: "cx-prev-note" },
+        el("span", {}, `Showing lines ${p.start}–${p.end} of ${p.total}`),
+        p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500) }, "Show more") : null)
+      : null;
+    pane.replaceChildren(bar, body, note);
+    if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: "center" }));
   }
 
   async function loadChanges() {
@@ -1122,7 +1637,166 @@
     const result = await call("codoh_diff", C.chat.folder, path);
     const box = $("#cx-changes-diff");
     if (!result || !box) return;
-    box.replaceChildren(el("div", { class: "cx-diff-name mono" }, path), result.diff ? diffView(result.diff, 1200) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+    box.replaceChildren(
+      el("div", { class: "cx-diff-name mono" }, fileLink(path, 0)),
+      result.diff ? diffView(result.diff, 1200, path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+  }
+
+  /* ---------- integrated project terminal (Story 221) ---------- */
+
+  function terminalPanel() {
+    const grip = el("div", { class: "cx-term-grip", title: "Drag to resize terminal" });
+    grip.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startH = C.termHeight;
+      const panel = $("#cx-term");
+      const move = (ev) => {
+        C.termHeight = Math.max(120, Math.min(520, startH + (startY - ev.clientY)));
+        if (panel) panel.style.height = `${C.termHeight}px`;
+      };
+      const up = () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        store("abdoh.codoh.termH", String(Math.round(C.termHeight)));
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+    const input = el("input", { id: "cx-term-in", type: "text", placeholder: "Run a command in this project (Enter)…", autocomplete: "off", spellcheck: "false", "aria-label": "Terminal command" });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); runTerminalCommand(input.value); input.value = ""; }
+      else if (e.key === "ArrowUp") {
+        if (!C.termHistory.length) return;
+        e.preventDefault();
+        C.termHistIdx = Math.min(C.termHistory.length - 1, C.termHistIdx + 1);
+        input.value = C.termHistory[C.termHistory.length - 1 - C.termHistIdx] || "";
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        C.termHistIdx = Math.max(-1, C.termHistIdx - 1);
+        input.value = C.termHistIdx === -1 ? "" : (C.termHistory[C.termHistory.length - 1 - C.termHistIdx] || "");
+      } else if (e.key === "c" && e.ctrlKey && C.termRunning) {
+        e.preventDefault();
+        stopTerminal();
+      }
+    });
+    return el("section", { class: "cx-term", id: "cx-term", hidden: !C.termOpen, style: `height:${C.termHeight}px` },
+      grip,
+      el("div", { class: "cx-term-head" },
+        icon("command", "small"), el("b", {}, "Terminal"),
+        el("span", { class: "cx-term-cwd mono", id: "cx-term-cwd", title: C.termCwdFull || (C.chat ? C.chat.folder : "") }, C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "")),
+        el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
+        el("span", { class: "spacer" }),
+        el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(C.termLines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
+      el("div", { class: "cx-term-out", id: "cx-term-out" }),
+      el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input));
+  }
+
+  function toggleTerminal() {
+    C.termOpen = !C.termOpen;
+    store("abdoh.codoh.termOpen", C.termOpen ? "1" : "0");
+    const panel = $("#cx-term");
+    if (panel) panel.hidden = !C.termOpen;
+    const chip = $("#cx-chip-term");
+    if (chip) chip.classList.toggle("on", C.termOpen);
+    if (C.termOpen) {
+      syncTerminal(true);
+      const input = $("#cx-term-in");
+      if (input) input.focus();
+    } else clearTimeout(C.termTimer);
+  }
+
+  function renderTerminalLine(line) {
+    const frag = document.createDocumentFragment();
+    const py = line.text.match(/^(.*File\s+")([^"]+)("\s*,\s*line\s+(\d+))(.*)$/);
+    if (py) {
+      frag.append(py[1], fileLink(py[2], Number(py[4])), py[3].slice(1), py[5]);
+    } else {
+      frag.append(linkifyPlain(line.text));
+    }
+    return el("div", { class: `cx-term-line ${line.kind || "out"}` }, frag);
+  }
+
+  async function syncTerminal(reset = false) {
+    clearTimeout(C.termTimer);
+    if (!C.visible || !C.chatId || !C.termOpen) return;
+    if (reset || C.termChat !== C.chatId) {
+      C.termChat = C.chatId;
+      C.termSeq = 0;
+      C.termLines = [];
+      const out = $("#cx-term-out");
+      if (out) out.replaceChildren();
+    }
+    const id = C.chatId;
+    try {
+      const result = await call("codoh_term_poll", id, C.termSeq);
+      if (!result || !result.ok || id !== C.chatId) return;
+      if (result.reset) {
+        C.termLines = [];
+        const out = $("#cx-term-out");
+        if (out) out.replaceChildren();
+      }
+      C.termSeq = result.seq || 0;
+      C.termRunning = !!result.running;
+      C.termCwd = result.cwd || "";
+      C.termCwdFull = result.cwd_full || "";
+      const cwd = $("#cx-term-cwd");
+      if (cwd) { cwd.textContent = C.termCwd; cwd.title = C.termCwdFull; }
+      const spin = $("#cx-term-spin");
+      if (spin) spin.hidden = !C.termRunning;
+      const stopBtn = $("#cx-term-stop");
+      if (stopBtn) stopBtn.hidden = !C.termRunning;
+      const out = $("#cx-term-out");
+      if (out && (result.lines || []).length) {
+        const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 60;
+        for (const line of result.lines) {
+          C.termLines.push(line);
+          out.append(renderTerminalLine(line));
+        }
+        if (atEnd) out.scrollTop = out.scrollHeight;
+      }
+    } catch (e) { /* next poll retries */ }
+    if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : 1800);
+  }
+
+  async function runTerminalCommand(cmd) {
+    cmd = String(cmd || "").trim();
+    if (!cmd || !C.chatId) return;
+    if (!C.termHistory.length || C.termHistory[C.termHistory.length - 1] !== cmd) C.termHistory.push(cmd);
+    if (C.termHistory.length > 100) C.termHistory.shift();
+    C.termHistIdx = -1;
+    const result = await call("codoh_term_run", C.chatId, cmd);
+    if (result && !result.ok && result.error) { toast(result.error, true); return; }
+    if (result && result.cleared) {
+      C.termLines = [];
+      C.termSeq = 0;
+      const out = $("#cx-term-out");
+      if (out) out.replaceChildren();
+    }
+    if (result && result.demoCommand) {
+      const out = $("#cx-term-out");
+      if (out) out.append(renderTerminalLine({ kind: "cmd", text: `$ ${result.demoCommand}` }), renderTerminalLine({ kind: "meta", text: "(Demo mode terminal)" }));
+      return;
+    }
+    syncTerminal(false);
+  }
+
+  async function stopTerminal() {
+    if (!C.chatId) return;
+    await call("codoh_term_stop", C.chatId);
+    syncTerminal(false);
+  }
+
+  async function clearTerminal() {
+    if (!C.chatId) return;
+    await call("codoh_term_clear", C.chatId);
+    C.termLines = [];
+    C.termSeq = 0;
+    const out = $("#cx-term-out");
+    if (out) out.replaceChildren();
   }
 
   /* ---------- talking to Python ---------- */
@@ -1174,9 +1848,23 @@
     await newChat(result.folder.path);
   }
 
-  async function openEditor(folder) {
-    const result = await call("codoh_open_editor", folder);
+  async function openEditor(folder, path = "", line = 0) {
+    const result = await call("codoh_open_editor", folder, path, line);
     if (result && result.ok) toast(result.editor === "Explorer" ? "VS Code isn't installed: opened the folder." : `Opened in ${result.editor}.`);
+  }
+
+  function saveScroll() {
+    const s = $("#cx-scroll");
+    if (!s || !C.chatId) return;
+    C.scrollPos.set(C.chatId, { top: s.scrollTop, atBottom: nearBottom() });
+  }
+
+  function restoreScroll() {
+    const s = $("#cx-scroll");
+    if (!s || !C.chatId) return;
+    const saved = C.scrollPos.get(C.chatId);
+    if (!saved || saved.atBottom) s.scrollTop = s.scrollHeight;
+    else s.scrollTop = saved.top;
   }
 
   async function newChat(folder) {
@@ -1193,18 +1881,29 @@
     openChat(result.chat.id);
   }
 
-  async function openChat(id) {
+  async function openChat(id, { force = false } = {}) {
+    if (!force && id === C.chatId && C.chat && C.chat.id === id && $("#cx-thread")) {
+      schedule();
+      poll(true);
+      return;
+    }
+    saveScroll();
+    const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
     store("abdoh.codoh.chat", id);
     C.rev = 0;
     C.items = new Map();
     C.nodes = new Map();
+    C.attachments = [];
+    C.queueTarget = null;
     C.sideOpen = false;
     const result = await call("codoh_chat", id, 0);
     if (!result || !result.ok) { C.chat = null; C.chatId = ""; render(); return; }
     C.chat = result.chat;
+    if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
     render();
     apply(result, true);
+    restoreScroll();
     folderGit(C.chat.folder);
     const input = $("#cx-input");
     if (input) input.focus();
@@ -1215,16 +1914,82 @@
     const info = await call("codoh_folder", folder);
     if (!info || !C.chat || C.chat.folder !== folder) return;
     C.git[folder] = info.git;
-    const head = $(".cx-head");
-    if (head) {
-      const fresh = chatView()[0];
-      head.replaceWith(fresh);
-    }
+    const slot = $("#cx-git-chips");
+    if (slot) slot.replaceWith(gitChips(info.git));
   }
 
   function nearBottom() {
     const s = $("#cx-scroll");
     return !s || s.scrollHeight - s.scrollTop - s.clientHeight < 160;
+  }
+
+  /* ---------- T3 Code-inspired parallel multi-agent stage board (Story 223) ---------- */
+
+  function stageKey(item) {
+    return `stage-${item.stage != null ? item.stage : 0}-${item.started ? Math.floor(item.started / 5) : 0}`;
+  }
+
+  function ensureStageBoard(thread, item) {
+    const key = `stage-${item.stage != null ? item.stage : 0}`;
+    let board = thread.querySelector(`.cx-stage-board[data-stage-key="${key}"]`);
+    if (!board) {
+      board = el("div", { class: `cx-stage-board ${C.stageView}`, "data-stage-key": key },
+        el("div", { class: "cx-stage-bar" },
+          el("div", { class: "cx-stage-pills" }),
+          el("div", { class: "cx-stage-view" },
+            el("button", { type: "button", class: C.stageView === "split" ? "on" : "", title: "Watch all agents side by side",
+              onclick: () => setStageView("split") }, icon("columns", "small"), "Side-by-side"),
+            el("button", { type: "button", class: C.stageView === "tabs" ? "on" : "", title: "Focus one agent at a time",
+              onclick: () => setStageView("tabs") }, icon("tabs", "small"), "Tabs"))),
+        el("div", { class: "cx-stage-panes" }));
+      thread.append(board);
+    }
+    return board;
+  }
+
+  function setStageView(mode) {
+    C.stageView = mode === "tabs" ? "tabs" : "split";
+    store("abdoh.codoh.stageView", C.stageView);
+    $$(".cx-stage-board").forEach((board) => {
+      board.classList.toggle("split", C.stageView === "split");
+      board.classList.toggle("tabs", C.stageView === "tabs");
+      const btns = board.querySelectorAll(".cx-stage-view button");
+      if (btns[0]) btns[0].classList.toggle("on", C.stageView === "split");
+      if (btns[1]) btns[1].classList.toggle("on", C.stageView === "tabs");
+    });
+  }
+
+  function refreshStageBoard(board) {
+    if (!board) return;
+    const key = board.dataset.stageKey;
+    const panes = [...board.querySelectorAll(":scope > .cx-stage-panes > .cx-step")];
+    if (!panes.length) return;
+    let activeId = C.stageTab.get(key);
+    if (!activeId || !panes.some((p) => p.dataset.step === activeId)) {
+      activeId = panes[0].dataset.step;
+      C.stageTab.set(key, activeId);
+    }
+    panes.forEach((p) => p.classList.toggle("tab-active", p.dataset.step === activeId));
+    const pills = board.querySelector(".cx-stage-pills");
+    if (!pills) return;
+    pills.replaceChildren(...panes.map((pane) => {
+      const it = C.items.get(pane.dataset.step) || {};
+      const by = it.by || {};
+      const state = it.state || "running";
+      const live = state === "done" ? `Done · ${duration(it.seconds)}` : it.worker_status || STEP_STATE[state] || "Working";
+      return el("button", {
+        type: "button",
+        class: `cx-agent-pill ${state}${pane.dataset.step === activeId ? " active" : ""}`,
+        title: it.task || "",
+        onclick: () => {
+          C.stageTab.set(key, pane.dataset.step);
+          refreshStageBoard(board);
+          if (C.stageView === "split") pane.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+        },
+      }, el("span", { class: `cx-dot ${by.agent || "claude"}${state === "running" ? " running" : ""}` }),
+      el("b", {}, it.name || modelName(by)),
+      el("small", {}, live));
+    }));
   }
 
   function apply(result, first = false) {
@@ -1242,6 +2007,7 @@
       const title = $(".cx-title");
       if (renamed && title) title.textContent = C.chat.title;
     }
+    const touchedBoards = new Set();
     for (const item of result.items) {
       const known = C.items.get(item.id);
       C.items.set(item.id, item);
@@ -1259,6 +2025,12 @@
         const inside = item.kind === "step" && old.querySelector(".cx-step-body");
         if (inside) node.querySelector(".cx-step-body").replaceChildren(...inside.childNodes);
         old.replaceWith(node);
+        const board = node.closest(".cx-stage-board");
+        if (board) touchedBoards.add(board);
+      } else if (item.kind === "step" && item.parallel) {
+        const board = ensureStageBoard(thread, item);
+        board.querySelector(".cx-stage-panes").append(node);
+        touchedBoards.add(board);
       } else {
         const step = item.section && C.nodes.get(item.section);
         const body = step && step.querySelector(".cx-step-body");
@@ -1266,26 +2038,56 @@
       }
       C.nodes.set(item.id, node);
     }
+    for (const board of touchedBoards) refreshStageBoard(board);
     const start = $("#cx-start");
     if (!C.items.size && !start) thread.append(emptyThread());
     if (C.items.size && start) start.remove();
     working(thread);
-    queueStrip(result.queued || []);
+    queueStrip(result.queue_items || result.queued || []);
     if (wasRunning !== C.running) {
+      if (!C.running && C.queueTarget) {
+        C.queueTarget = null;
+        const footer = $(".cx-composer");
+        const val = $("#cx-input") ? $("#cx-input").value : "";
+        if (footer) footer.replaceWith(composer());
+        if ($("#cx-input")) $("#cx-input").value = val;
+      }
       updateSend();
-      if (!C.running) { refreshState(); folderGit(C.chat.folder); if (C.changesOpen) loadChanges(); }
+      if (!C.running) {
+        refreshState();
+        folderGit(C.chat.folder);
+        C.treeCache.clear();
+        if (C.changesOpen) refreshInspector();
+      }
     }
     if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
   }
 
-  /* Messages sent while Codoh works: they wait here, and join the conversation when sent. */
+  /* Messages sent while Codoh works: they wait here, with their chosen target model & cancel. */
   function queueStrip(queued) {
     const strip = $("#cx-queue");
     if (!strip) return;
-    strip.hidden = !queued.length;
-    strip.replaceChildren(...queued.map((text) => el("div", { class: "cx-queue-item" },
-      icon("send", "kind"), el("span", { class: "cx-queue-text" }, text),
-      el("small", {}, "Next, when this is done"))));
+    const items = (queued || []).map((q) => (typeof q === "string" ? { id: "", text: q, target: null, attachments: [] } : q));
+    strip.hidden = !items.length;
+    if (!items.length) { strip.replaceChildren(); return; }
+    const nodes = [];
+    if (items.length > 1) {
+      nodes.push(el("div", { class: "cx-queue-head" },
+        el("span", {}, `${items.length} queued messages`),
+        el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear all")));
+    }
+    for (const q of items) {
+      nodes.push(el("div", { class: "cx-queue-item" },
+        icon("send", "kind"),
+        q.target ? el("span", { class: "cx-queue-target", title: `Queued for ${q.target.name}` },
+          el("span", { class: `cx-dot ${q.target.agent || q.target.account}` }), q.target.name) : null,
+        el("span", { class: "cx-queue-text" }, q.text),
+        (q.attachments || []).length ? el("small", {}, `+${q.attachments.length} file${q.attachments.length === 1 ? "" : "s"}`) : null,
+        el("small", {}, q.target ? "Queued" : "Next"),
+        q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove from queue",
+          onclick: async () => { await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null));
+    }
+    strip.replaceChildren(...nodes);
   }
 
   function working(thread) {
@@ -1320,12 +2122,16 @@
 
   async function send(text) {
     text = String(text || "").trim();
-    if (!text || !C.chatId) return;
+    if ((!text && !C.attachments.length) || !C.chatId) return;
     const input = $("#cx-input");
-    const result = await call("codoh_send", C.chatId, text);
+    const attachments = [...C.attachments];
+    const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
+    const result = await call("codoh_send", C.chatId, text, attachments, target);
     if (!result) return;
     if (!result.ok && (result.choices || []).length) { whichModel(result, text); return; }
     if (!result.ok) { toast(result.error, true); poll(true); return; }
+    C.attachments = [];
+    renderAttachments();
     if (result.chat) {  // "@opus" alone: the chat goes on with it
       C.chat = { ...C.chat, ...result.chat };
       if (input) { input.value = ""; input.style.height = "auto"; }
@@ -1391,20 +2197,46 @@
     C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
     const known = C.chatId && (C.state.chats || []).some((c) => c.id === C.chatId);
-    if (known) await openChat(C.chatId);
-    else { C.chat = null; render(); }
+    if (known && C.chat && C.chat.id === C.chatId && $("#cx-thread")) {
+      const sideNode = $(".cx-side");
+      if (sideNode) sideNode.replaceWith(side());
+      restoreScroll();
+      poll(true);
+      if (C.termOpen) syncTerminal(false);
+    } else if (known) {
+      await openChat(C.chatId, { force: true });
+    } else {
+      C.chat = null;
+      render();
+    }
     watchSetup();
     setTimeout(async () => { const fresh = await call("codoh_models"); if (fresh) C.models = fresh; }, 4000);
   }
 
   function hide() {
+    saveScroll();
+    if (C.dictating) finishDictation(true);
     C.visible = false;
     clearTimeout(C.timer);
     clearTimeout(C.setupTimer);
+    clearTimeout(C.termTimer);
     closeMenu();
   }
 
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
-  window.Codoh = { open: (id) => { showPage("codoh"); refreshState(); if (id) openChat(id); } };
+  window.Codoh = {
+    open: (id) => {
+      if (id) {
+        C.chatId = id;
+        store("abdoh.codoh.chat", id);
+      }
+      if (App.current === "codoh") {
+        refreshState();
+        if (id) openChat(id);
+      } else {
+        showPage("codoh");
+      }
+    },
+  };
 })();

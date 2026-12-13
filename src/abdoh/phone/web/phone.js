@@ -18,6 +18,7 @@ for (const proto of [Element.prototype, DocumentFragment.prototype]) {
 const KEY = "abdoh.key";
 const SPEAK = "abdoh.speak";
 const LOCATE = "abdoh.locate";
+const THEME = "abdoh.theme";
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 const WAIT_MS = 35000; // the computer answers within 25 s, even with nothing new
@@ -108,10 +109,23 @@ function deviceName() {
   return "Phone";
 }
 
+function applyPhoneTheme(theme) {
+  if (params.get("theme")) return; // URL override (screenshots / demo)
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem(THEME, theme || "system"); } catch (error) { /* private mode */ }
+  const dark = theme === "dark" || (theme !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const colour = dark ? "#0f1115" : "#f4f5f7";
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", colour);
+}
+
 async function start() {
+  if (params.get("theme")) document.documentElement.dataset.theme = params.get("theme");
+  else {
+    try { applyPhoneTheme(localStorage.getItem(THEME) || "system"); } catch (error) { /* private mode */ }
+  }
   if (DEMO) {
     await loadScript("demo.js");
-    if (params.get("theme")) document.documentElement.dataset.theme = params.get("theme");
   }
   fitToScreen();
   S.key = DEMO ? window.AbdohDemo.key() : localStorage.getItem(KEY);
@@ -254,6 +268,7 @@ async function load() {
   media.slice(next).forEach((m) => addMedia(m));
   setAi(state.ai || {});
   setMode(state.mode || "");
+  if (state.theme) applyPhoneTheme(state.theme);
   S.status = state.status || "";
   online(true);
   scrollDown(true);
@@ -298,6 +313,7 @@ function rest(ms) {
 function take(event) {
   switch (event.type) {
     case "history": addLine(event.line, true); break;
+    case "history_replace": replaceLine(event.line); break;
     case "clear": $("#messages").replaceChildren(); S.live = null; S.steps = null; updateEmpty(); break;
     case "status": S.status = event.text || ""; S.activity = ""; render(); break;
     case "activity":
@@ -313,7 +329,10 @@ function take(event) {
     case "file": if (event.for === S.me) { addMedia(event); scrollDown(true); boardPdfCame(event); } break;
     case "board": takeBoard(event.card || null); break;
     case "codoh": takeCodoh(event); break;
-    case "setting": if (prefs.open) showSettings(); break;
+    case "setting":
+      if (event.key === "theme" && event.value) applyPhoneTheme(event.value);
+      if (prefs.open) showSettings();
+      break;
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
     case "ring": if (event.for === S.me) ringPhone(event); break;
@@ -710,7 +729,9 @@ async function startCamera() {
   }
   if (!camera.on) return stream.getTracks().forEach((track) => track.stop()); // closed meanwhile
   camera.stream = stream;
-  $("#camera-video").srcObject = stream;
+  const video = $("#camera-video");
+  video.srcObject = stream;
+  video.play().catch(() => {});
   $("#camera").classList.toggle("selfie", camera.facing === "user");
 }
 
@@ -739,9 +760,16 @@ function flipCamera() {
 }
 
 /* What the camera sees now, as a JPEG (1280 px at most), or null. */
-function cameraBlob() {
+async function cameraBlob() {
   const video = $("#camera-video");
-  if (!camera.stream || !video.videoWidth) return Promise.resolve(null);
+  if (!camera.stream) return null;
+  if (!video.videoWidth) {
+    // Camera just opened: wait briefly for the first decoded frame so the first question sees it
+    for (let i = 0; i < 16 && camera.on && camera.stream && !video.videoWidth; i += 1) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  if (!camera.stream || !video.videoWidth) return null;
   const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
   const canvas = el("canvas", { width: Math.round(video.videoWidth * scale), height: Math.round(video.videoHeight * scale) });
   canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -2441,6 +2469,22 @@ function stepsDone() {
   showSteps();
 }
 
+function replaceLine(line) {
+  const match = /^You: ([\s\S]*)$/.exec(line || "");
+  if (!match) return addLine(line, true);
+  const items = [...document.querySelectorAll("#messages > .msg:not(#typing)")];
+  const last = items[items.length - 1];
+  if (last && last.classList.contains("you") && last.querySelector(".from")) {
+    const text = last.querySelector(".text");
+    if (text) {
+      text.textContent = match[1];
+      scrollDown();
+      return;
+    }
+  }
+  addLine(line, true);
+}
+
 function addLine(line, fresh = false) {
   const match = LINE.exec(line || "");
   if (!match) return note(line);
@@ -2746,13 +2790,15 @@ const rec = { on: false, stream: null, source: null, node: null, chunks: [], rat
 const MAX_RECORD_MS = 60000;
 const NO_MIC = { shown: true, message: "The microphone can't be used here. Open Abdoh from your Home Screen (or over https)." };
 
-/* The microphone (null in the demo). Throws a message for people. */
-async function openMic() {
+/* The microphone (null in the demo). Throws a message for people.
+   On calls (`forCall`), disable browser autoGainControl so distant strangers in public aren't
+   boosted during quiet pauses while echoCancellation + noiseSuppression stay on. */
+async function openMic({ forCall = false } = {}) {
   if (DEMO) return null;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw NO_MIC;
   try {
     return await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: !forCall } });
   } catch (error) {
     throw { shown: true, message: error && error.name === "NotAllowedError"
       ? "Abdoh may not use the microphone. Allow it for Abdoh (Settings → Safari → Microphone on an iPhone), then try again."
@@ -2840,7 +2886,7 @@ function toPcm16k(chunks, rate) {
 
 /* What you said, sent: returns what Abdoh heard ("" if nothing). On a call (`inCall`), the
    call says what went wrong: errors are thrown. */
-async function sendVoice(pcm, { speak = S.speak, inCall = false } = {}) {
+async function sendVoice(pcm, { speak = S.speak, inCall = false, handsfree = false } = {}) {
   const file = !inCall && S.attached && S.attached.id ? S.attached : null;
   if (file) {
     S.attached = null;
@@ -2868,7 +2914,8 @@ async function sendVoice(pcm, { speak = S.speak, inCall = false } = {}) {
   let data;
   try {
     const shot = await cameraShot(); // the camera is open: what it sees goes along
-    const query = [speak ? "speak=1" : "", file ? `files=${encodeURIComponent(file.id)}` : "",
+    const query = [speak ? "speak=1" : "", inCall ? "call=1" : "", handsfree ? "handsfree=1" : "",
+      file ? `files=${encodeURIComponent(file.id)}` : "",
       shot ? `camera=${encodeURIComponent(shot)}` : ""].filter(Boolean).join("&");
     data = await api("POST", `/api/voice${query ? `?${query}` : ""}`, pcm, { timeout: 60000 });
   } catch (error) {
@@ -2895,47 +2942,58 @@ async function sendVoice(pcm, { speak = S.speak, inCall = false } = {}) {
    on; "wait", and it stops; anything else, and it stops and answers that. Fooled three times
    in a call (a noisy street), it stops listening over itself: tap the circle instead. */
 
+const CALL_MODE_KEY = "abdoh.callMode";
 const CALL = {
   frame: 2048,
   preRollMs: 350, // kept from just before you started: the first word isn't cut off
-  startMs: 120, // this much sound above the room's hum: you're talking
+  startMs: 150, // close-mic voice above ambient room hum: you're talking
   endMs: 1200, // then this long quiet: your turn is over
-  minSpeechMs: 300, // less: a knock or a cough, not words
+  minSpeechMs: 420, // less: a knock, cough or distant scrap, not words
   maxTurnMs: 45000,
   graceMs: 450, // after Abdoh's voice (or the microphone opening): its echo dies away
   quietEndMs: 5 * 60000, // nobody talked this long: the call ends
-  overLevel: 0.03, // over Abdoh's answer: louder than this (and 4 times the room)...
-  overMs: 300, // ... for this long (short gaps between words allowed): you're talking over it
+  minRms: 0.024, // minimum voice-band RMS (higher than ambient hum)
+  snr: 3.8, // speech must stand clearly above the room floor
+  overLevel: 0.055, // over Abdoh's spoken answer: louder close-mic speech required
+  overSnr: 5.0,
+  overMs: 380, // ... for this long: you're talking over Abdoh
+  noisyFloor: 0.022, // ambient floor above this suggests switching to Tap to talk
   duck: 0.15, // Abdoh's voice while you talk over it
-  fooledMax: 3, // talking over Abdoh turned out to be nothing this often: tap the circle instead
+  fooledMax: 2, // talking over Abdoh turned out to be noise this often: turn off hands-free barge-in
 };
-const OVER = ["thinking", "speaking"]; // Abdoh's turn: you may talk over it
+// Turn-lock while thinking: NEVER let nearby bystanders abort your question while Abdoh thinks!
+// Voice barge-in only runs while Abdoh is actually speaking; tapping the orb works anytime.
+const OVER = ["speaking"];
 const ANSWERING = ["sending", "thinking", "speaking", "over", "checking"]; // its answer is said
+function savedCallMode() {
+  try { return localStorage.getItem(CALL_MODE_KEY) === "ptt" ? "ptt" : "smart"; } catch (e) { return "smart"; }
+}
 const call = {
-  on: false, state: "", muted: false, stream: null, source: null, node: null, rate: 48000,
-  ear: newEar(), pre: [], chunks: [], level: 0, fooled: 0, overOff: false,
+  on: false, state: "", mode: savedCallMode(), muted: false, stream: null, source: null, hp: null, lp: null, node: null, rate: 48000,
+  ear: newEar(), pre: [], chunks: [], level: 0, fooled: 0, overOff: false, noisy: false,
   armed: 0, idle: 0, started: 0, timer: null, demo: null, lock: null, you: "", abdoh: "", hint: "",
 };
 
 /* The call's ear: how loud the room is (`floor`), and your turn so far. */
-function newEar(floor = 0.004) {
+function newEar(floor = 0.006) {
   return { floor, talking: false, loudMs: 0, speechMs: 0, quietMs: 0, totalMs: 0 };
 }
 
-/* One block from the microphone (its loudness and length): "start" when you started talking,
-   "end" when you've stopped, "drop" when it was only a knock or a cough, else null. `over`:
-   while Abdoh answers, it takes more (louder, longer) to count as you. */
+/* One block from the voice-band filtered microphone: "start" when you started talking,
+   "end" when you've stopped, "drop" when it was only a knock or distant noise, else null. */
 function earStep(ear, rms, ms, over = false) {
-  const loud = over ? Math.max(CALL.overLevel, ear.floor * 4) : Math.max(0.015, ear.floor * 3);
+  const loud = over ? Math.max(CALL.overLevel, ear.floor * CALL.overSnr) : Math.max(CALL.minRms, ear.floor * CALL.snr);
   if (!ear.talking) {
-    ear.floor += (rms - ear.floor) * (rms < ear.floor ? 0.1 : 0.004); // follows the room's hum
-    ear.loudMs = rms > loud ? ear.loudMs + ms : over ? Math.max(0, ear.loudMs - ms / 2) : 0;
+    // Track room noise floor when ambient, freeze upward drift during speech onset
+    const rate = rms < ear.floor ? 0.08 : rms > loud ? 0.002 : 0.025;
+    ear.floor += (rms - ear.floor) * rate;
+    ear.loudMs = rms > loud ? ear.loudMs + ms : over ? Math.max(0, ear.loudMs - ms / 2) : Math.max(0, ear.loudMs - ms);
     if (ear.loudMs < (over ? CALL.overMs : CALL.startMs)) return null;
     Object.assign(ear, { talking: true, speechMs: ear.loudMs, quietMs: 0, totalMs: ear.loudMs });
     return "start";
   }
   ear.totalMs += ms;
-  if (rms > loud * 0.55) {
+  if (rms > loud * 0.58) {
     ear.quietMs = 0;
     ear.speechMs += ms;
   } else ear.quietMs += ms;
@@ -2943,6 +3001,25 @@ function earStep(ear, rms, ms, over = false) {
   ear.talking = false;
   ear.loudMs = 0;
   return ear.speechMs < CALL.minSpeechMs ? "drop" : "end";
+}
+
+function setCallMode(mode) {
+  call.mode = mode === "ptt" ? "ptt" : "smart";
+  try { localStorage.setItem(CALL_MODE_KEY, call.mode); } catch (e) { /* private mode */ }
+  call.noisy = false;
+  if (call.on) {
+    if (call.mode === "ptt") {
+      if (["listening", "hearing", "over"].includes(call.state)) {
+        duck(false);
+        call.chunks = [];
+        call.pre = [];
+        call.state = player.playing || player.queue.length ? "speaking" : "ptt-ready";
+      }
+    } else if (call.state === "ptt-ready" || call.state === "ptt-recording") {
+      listen(200);
+    }
+    showCall();
+  }
 }
 
 async function startCall() {
@@ -2954,11 +3031,11 @@ async function startCall() {
   $("#menu").hidden = true;
   let stream;
   try {
-    stream = await openMic();
+    stream = await openMic({ forCall: true });
   } catch (error) {
     return failed(error);
   }
-  Object.assign(call, { on: true, muted: false, stream, started: Date.now(), ear: newEar(), fooled: 0, overOff: false,
+  Object.assign(call, { on: true, muted: false, stream, started: Date.now(), ear: newEar(), fooled: 0, overOff: false, noisy: false,
     you: "", abdoh: "", hint: "" });
   S.cut = S.asked; // a reply still coming from before the call isn't said in it
   if (stream) {
@@ -2967,7 +3044,20 @@ async function startCall() {
     call.source = ctx.createMediaStreamSource(stream);
     call.node = ctx.createScriptProcessor(CALL.frame, 1, 1);
     call.node.onaudioprocess = (e) => hearFrame(e.inputBuffer.getChannelData(0));
-    call.source.connect(call.node);
+    // Voice-band filter (180 Hz – 3400 Hz) strips street rumble, wind and hiss before VAD & STT
+    if (ctx.createBiquadFilter) {
+      call.hp = ctx.createBiquadFilter();
+      call.hp.type = "highpass";
+      call.hp.frequency.value = 180;
+      call.lp = ctx.createBiquadFilter();
+      call.lp.type = "lowpass";
+      call.lp.frequency.value = 3400;
+      call.source.connect(call.hp);
+      call.hp.connect(call.lp);
+      call.lp.connect(call.node);
+    } else {
+      call.source.connect(call.node);
+    }
     call.node.connect(ctx.destination); // silent: it only runs while connected
     for (const track of stream.getTracks()) {
       track.addEventListener("ended", () => endCall("The call ended: the microphone stopped."));
@@ -2980,10 +3070,16 @@ async function startCall() {
   listen();
 }
 
-/* Your turn: wait for you to talk (once Abdoh's echo has died away). */
+/* Your turn: wait for you to talk (hands-free) or wait for your tap (Public Tap-to-talk). */
 function listen(grace = CALL.graceMs) {
   if (!call.on) return;
   clearTimeout(call.demo);
+  if (call.mode === "ptt") {
+    Object.assign(call, { state: "ptt-ready", ear: newEar(call.ear.floor), pre: [], chunks: [] });
+    call.idle = Date.now();
+    showCall();
+    return;
+  }
   Object.assign(call, { state: "listening", ear: newEar(call.ear.floor), pre: [], chunks: [] });
   call.armed = Date.now() + grace;
   call.idle = Date.now();
@@ -2999,6 +3095,14 @@ function hearFrame(data) {
   for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
   const rms = Math.sqrt(sum / Math.ceil(data.length / 4));
   call.level = call.muted ? 0 : Math.min(1, rms * 6);
+  if (call.mode === "ptt") {
+    if (call.state === "ptt-recording" && !call.muted) {
+      call.chunks.push(new Float32Array(data));
+      const ms = (call.chunks.length * data.length / call.rate) * 1000;
+      if (ms >= CALL.maxTurnMs) finishPtt();
+    }
+    return;
+  }
   const over = OVER.includes(call.state) && !call.overOff;
   if (call.muted || !(over || ["listening", "hearing", "over"].includes(call.state))) return;
   const ear = call.ear;
@@ -3006,6 +3110,7 @@ function hearFrame(data) {
     if (call.state === "listening") ear.floor += (rms - ear.floor) * 0.2;
     return;
   }
+  if (ear.floor >= CALL.noisyFloor && !call.noisy) call.noisy = true;
   const ms = (data.length / call.rate) * 1000;
   const heard = earStep(ear, rms, ms, over || call.state === "over");
   if (call.state === "listening" || over) {
@@ -3025,8 +3130,20 @@ function hearFrame(data) {
   else sendTurn(chunks);
 }
 
+function finishPtt() {
+  if (!call.on || call.state !== "ptt-recording") return;
+  const chunks = call.chunks;
+  call.chunks = [];
+  const ms = (chunks.length * CALL.frame / call.rate) * 1000;
+  if (!DEMO && ms < 250) {
+    call.hint = "Hold or speak a bit longer, then tap to send.";
+    return listen(0);
+  }
+  sendTurn(chunks);
+}
+
 /* What you said over Abdoh's answer: your computer decides what it was (hub.hear_over), while
-   Abdoh goes on quietly. */
+   Abdoh goes on quietly. Includes the open phone camera picture too! */
 async function sendOver(chunks) {
   Object.assign(call, { state: "checking", chunks: [] });
   showCall();
@@ -3034,7 +3151,9 @@ async function sendOver(chunks) {
   const pcm = DEMO ? new ArrayBuffer(32000) : toPcm16k(chunks, call.rate);
   let got;
   try {
-    got = await api("POST", "/api/voice?speak=1&over=1", pcm, { timeout: 60000 });
+    const shot = await cameraShot();
+    const query = `speak=1&over=1&handsfree=1${shot ? `&camera=${encodeURIComponent(shot)}` : ""}`;
+    got = await api("POST", `/api/voice?${query}`, pcm, { timeout: 60000 });
   } catch (error) {
     if (error instanceof Unpaired) {
       endCall();
@@ -3071,7 +3190,10 @@ function backToAnswer() {
 
 function fooled() {
   call.fooled += 1;
-  if (call.fooled >= CALL.fooledMax) call.overOff = true; // a noisy place: tap the circle instead
+  if (call.fooled >= CALL.fooledMax) {
+    call.overOff = true; // a noisy place: stop auto barge-in and offer Tap to talk
+    call.noisy = true;
+  }
 }
 
 /* What you said goes to your computer; the reply comes as events ("say", then "done"). */
@@ -3082,7 +3204,7 @@ async function sendTurn(chunks) {
   const pcm = DEMO ? new ArrayBuffer(32000) : toPcm16k(chunks, call.rate);
   let heard;
   try {
-    heard = await sendVoice(pcm, { speak: true, inCall: true });
+    heard = await sendVoice(pcm, { speak: true, inCall: true, handsfree: call.mode === "smart" });
   } catch (error) {
     if (error instanceof Unpaired) {
       endCall();
@@ -3097,7 +3219,7 @@ async function sendTurn(chunks) {
     return;
   }
   if (!heard) {
-    call.hint = "Abdoh didn't catch that. Say it again?";
+    if (call.mode === "ptt") call.hint = "Abdoh didn't catch that. Tap to try again.";
     return listen(0);
   }
   call.you = heard;
@@ -3123,11 +3245,25 @@ function turnOver() {
   if (S.answered >= S.asked && !player.playing && !player.queue.length) listen();
 }
 
-/* The circle: stop Abdoh and talk (what you already said over it is kept), or unmute. */
+/* The circle: in Tap-to-talk mode starts/stops recording; otherwise stops Abdoh to cut in, or unmutes. */
 function tapOrb() {
   if (!call.on) return;
   if (call.muted) return toggleMute();
-  if (![...OVER, "over"].includes(call.state)) return;
+  if (call.mode === "ptt") {
+    if (call.state === "ptt-recording") return finishPtt();
+    if (["thinking", "speaking", "over"].includes(call.state)) {
+      S.cut = S.asked;
+      silence();
+      api("POST", "/api/stop").catch(() => {});
+      call.abdoh = "";
+    }
+    call.chunks = [];
+    call.hint = "";
+    call.state = "ptt-recording";
+    showCall();
+    return;
+  }
+  if (!["thinking", "speaking", "over"].includes(call.state)) return;
   S.cut = S.asked;
   silence();
   api("POST", "/api/stop").catch(() => {});
@@ -3141,7 +3277,7 @@ function toggleMute() {
   if (!call.on) return;
   call.muted = !call.muted;
   if (call.stream) call.stream.getAudioTracks().forEach((track) => { track.enabled = !call.muted; });
-  if (["listening", "hearing"].includes(call.state)) listen(0); // what you were saying is dropped
+  if (["listening", "hearing", "ptt-recording"].includes(call.state)) listen(0); // what you were saying is dropped
   else if (call.state === "over") backToAnswer();
   showCall();
 }
@@ -3154,9 +3290,11 @@ function endCall(why = "") {
   clearInterval(call.timer);
   clearTimeout(call.demo);
   if (call.node) { call.node.disconnect(); call.node.onaudioprocess = null; }
+  if (call.lp) call.lp.disconnect();
+  if (call.hp) call.hp.disconnect();
   if (call.source) call.source.disconnect();
   if (call.stream) call.stream.getTracks().forEach((track) => track.stop()); // the microphone is free
-  call.node = call.source = call.stream = null;
+  call.node = call.lp = call.hp = call.source = call.stream = null;
   call.state = "";
   keepAwake(false);
   silence();
@@ -3182,36 +3320,40 @@ async function keepAwake(on) {
 }
 
 const CALL_STATE = { listening: "Listening…", hearing: "Listening…", sending: "Thinking…", speaking: "Answering",
-  over: "Listening…", checking: "One moment…", muted: "Muted" };
+  over: "Listening…", checking: "One moment…", muted: "Muted", "ptt-ready": "Tap to talk", "ptt-recording": "Listening…" };
 const CALL_HINT = { listening: "Talk whenever you like", hearing: "Pause when you're done", over: "Pause when you're done",
-  thinking: "Talk or tap the circle to cut in", speaking: "Talk or tap the circle to cut in", muted: "Abdoh can't hear you" };
-const NOISY_HINT = "It's noisy here: tap the circle to cut in";
+  thinking: "Tap the circle to cancel", speaking: "Talk or tap the circle to cut in", muted: "Abdoh can't hear you",
+  "ptt-ready": "Public mode: ignores people around you", "ptt-recording": "Tap the circle again to send" };
+const NOISY_HINT = "Noisy place: tap the circle to cut in";
 
 function showCall() {
   if (!call.on) return;
   const now = Date.now();
-  if (call.state === "listening" && now - call.idle > CALL.quietEndMs) return endCall("The call ended after five quiet minutes.");
-  const state = call.muted && ["listening", "hearing"].includes(call.state) ? "muted" : call.state;
+  if ((call.state === "listening" || call.state === "ptt-ready") && now - call.idle > CALL.quietEndMs) return endCall("The call ended after five quiet minutes.");
+  const state = call.muted && ["listening", "hearing", "ptt-ready", "ptt-recording"].includes(call.state) ? "muted" : call.state;
   $("#call").dataset.state = state;
   $("#call-time").textContent = clock(Math.floor((now - call.started) / 1000));
   let level = 0;
-  if (state === "hearing" || state === "over") level = DEMO ? 0.45 + 0.35 * Math.sin(now / 140) : call.level;
+  if (state === "hearing" || state === "over" || state === "ptt-recording") level = DEMO ? 0.45 + 0.35 * Math.sin(now / 140) : call.level;
   else if (state === "listening") level = DEMO ? 0.04 : call.level;
   $("#orb").style.setProperty("--level", level.toFixed(3));
   const offline = S.online === false;
   const thinking = S.activity ? `${S.activity}…`.replace(/\.+…$/, "…") : "Thinking…";
   $("#call-state").textContent = offline ? "Can't reach your computer" : state === "thinking" ? thinking : CALL_STATE[state] || "";
-  const hint = call.overOff && OVER.includes(state) ? NOISY_HINT : CALL_HINT[state];
+  const hint = call.overOff && state === "speaking" ? NOISY_HINT : CALL_HINT[state];
   $("#call-hint").textContent = offline ? "Trying again…" : call.hint || hint || "";
+  $("#call-noisy-switch").hidden = !(call.mode === "smart" && call.noisy);
+  $("#call-mode-smart").setAttribute("aria-pressed", call.mode === "smart" ? "true" : "false");
+  $("#call-mode-ptt").setAttribute("aria-pressed", call.mode === "ptt" ? "true" : "false");
   $("#call-you").textContent = call.you ? `“${call.you}”` : "";
   $("#call-abdoh").textContent = call.abdoh;
-  $("#call-bar-state").textContent = $("#call-state").textContent;
+  $("#call-bar-state").textContent = camera.on ? `${$("#call-state").textContent} · Camera` : $("#call-state").textContent;
   $("#call-bar-time").textContent = `On a call · ${$("#call-time").textContent}`;
   $("#call-bar-mute").setAttribute("aria-pressed", call.muted ? "true" : "false");
   $("#call-bar").dataset.state = state;
   $("#call-mute").setAttribute("aria-pressed", call.muted ? "true" : "false");
   $("#call-mute-label").textContent = call.muted ? "Unmute" : "Mute";
-  $("#orb").setAttribute("aria-label", call.muted ? "Unmute" : ["thinking", "speaking"].includes(state) ? "Talk now" : "Abdoh is listening");
+  $("#orb").setAttribute("aria-label", call.muted ? "Unmute" : state === "ptt-recording" ? "Send" : state === "ptt-ready" ? "Tap to talk" : ["thinking", "speaking"].includes(state) ? "Talk now" : "Abdoh is listening");
 }
 
 /* The demo has no microphone: "you" talk a moment after Abdoh starts listening. */
@@ -3259,6 +3401,9 @@ function setupComposer() {
   $("#orb").addEventListener("click", tapOrb);
   $("#call-mute").addEventListener("click", toggleMute);
   $("#hang-up").addEventListener("click", () => endCall());
+  $("#call-mode-smart").addEventListener("click", () => setCallMode("smart"));
+  $("#call-mode-ptt").addEventListener("click", () => setCallMode("ptt"));
+  $("#call-noisy-switch").addEventListener("click", () => setCallMode("ptt"));
   for (const button of document.querySelectorAll("[data-answer]")) {
     button.addEventListener("click", () => send(button.dataset.answer === "yes" ? "Yes" : "No", { withFile: false }));
   }
@@ -3415,8 +3560,81 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) sendPlace(true);
 });
 
+/* Swipe down from the top header (or body at scrollTop === 0) to close a sheet or dialog. */
+function enableSwipeClose(panel, handle, scrollEl, onClose) {
+  if (!panel || !handle) return;
+  let startY = 0;
+  let startX = 0;
+  let startT = 0;
+  let dy = 0;
+  let active = false;
+  let fromHandle = false;
+  const reset = () => {
+    panel.classList.remove("dragging");
+    panel.style.transform = "";
+    active = false;
+    dy = 0;
+  };
+  const onStart = (e) => {
+    const pt = e.touches ? e.touches[0] : e;
+    if (e.target && e.target.closest("button, input, select, textarea, a")) return;
+    fromHandle = handle.contains(e.target);
+    if (!fromHandle && scrollEl && scrollEl.scrollTop > 2) return;
+    startY = pt.clientY;
+    startX = pt.clientX;
+    startT = Date.now();
+    dy = 0;
+    active = true;
+  };
+  const onMove = (e) => {
+    if (!active) return;
+    const pt = e.touches ? e.touches[0] : e;
+    const deltaY = pt.clientY - startY;
+    const deltaX = pt.clientX - startX;
+    if (dy === 0 && (deltaY <= 4 || Math.abs(deltaX) > Math.abs(deltaY))) {
+      if (Math.abs(deltaX) > 10 || deltaY < -4) active = false;
+      return;
+    }
+    if (!fromHandle && scrollEl && scrollEl.scrollTop > 2) { active = false; return; }
+    dy = Math.max(0, deltaY);
+    panel.classList.add("dragging");
+    panel.style.transform = `translateY(${dy}px)`;
+    if (e.cancelable) e.preventDefault();
+  };
+  const onEnd = () => {
+    if (!active) return;
+    const elapsed = Math.max(1, Date.now() - startT);
+    const fast = dy > 35 && dy / elapsed > 0.55;
+    const shouldClose = dy > 85 || fast;
+    reset();
+    if (shouldClose) onClose();
+  };
+  panel.addEventListener("touchstart", onStart, { passive: true });
+  panel.addEventListener("touchmove", onMove, { passive: false });
+  panel.addEventListener("touchend", onEnd, { passive: true });
+  panel.addEventListener("touchcancel", reset, { passive: true });
+  handle.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch") onStart(e); });
+  window.addEventListener("pointermove", (e) => { if (active && e.pointerType !== "touch") onMove(e); });
+  window.addEventListener("pointerup", (e) => { if (active && e.pointerType !== "touch") onEnd(); });
+}
+
+function setupSwipeDismiss() {
+  enableSwipeClose($("#menu .sheet"), $("#menu .sheet-head"), $("#menu .sheet"), () => { $("#menu").hidden = true; });
+  enableSwipeClose($("#controls .sheet"), $("#controls .sheet-head"), $("#controls .sheet"), () => { $("#controls").hidden = true; });
+  enableSwipeClose($("#clip .sheet"), $("#clip .sheet-head"), $("#clip .sheet"), () => { $("#clip").hidden = true; });
+  enableSwipeClose($("#settings-view"), $("#settings-head"), $("#settings-body"), closeSettings);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("#menu").hidden) $("#menu").hidden = true;
+    else if (!$("#controls").hidden) $("#controls").hidden = true;
+    else if (!$("#clip").hidden) $("#clip").hidden = true;
+    else if (prefs.open) closeSettings();
+  });
+}
+
 setupComposer();
 setupControls();
 setupRemote();
 setupMenu();
+setupSwipeDismiss();
 start();

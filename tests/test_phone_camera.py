@@ -135,3 +135,85 @@ def test_the_camera_through_the_page(tmp_path):
     assert call(app, "POST", "/api/camera", None, jpeg())[0].status == 401
     response, data = call(app, "POST", "/api/camera", key, b"not a picture")
     assert response.status == 400
+
+
+# ----- Story 219: camera during call barge-in & noisy call isolation -----
+
+
+def test_hear_over_preserves_phone_camera_frame(tmp_path):
+    """Saying a question while Abdoh is answering on a call with the phone camera open
+    must forward the phone camera frame (never fall back to the laptop screen)."""
+    bus, hub, phones, app = make_app(
+        tmp_path,
+        hear=lambda audio: "what can you see on the camera now?",
+        camera_to=lambda: tmp_path / "cam",
+    )
+    key = paired(app, phones)
+    resp, cam = call(app, "POST", "/api/camera", key, jpeg())
+    assert resp.status == 200 and cam["ok"]
+    resp, data = call(
+        app,
+        "POST",
+        f"/api/voice?speak=1&over=1&handsfree=1&camera={cam['id']}",
+        key,
+        b"\x00\x05" * 1600,
+    )
+    assert resp.status == 200 and data["kind"] == "request"
+    # First request on bus is stop_speaking, second is the phone request with camera!
+    reqs = [bus.next_request(0), bus.next_request(0)]
+    phone_req = next(val for kind, val in reqs if kind == "phone")
+    assert phone_req["camera"].endswith(".jpg")
+    assert phone_req.get("handsfree") is True
+
+
+def test_router_does_not_capture_laptop_screen_when_phone_camera_attached(tmp_path):
+    """When a phone camera picture is attached, ACTION look must NOT grab the laptop screen."""
+    router = camera_router(tmp_path)
+    captured = []
+    router._capture = lambda: (captured.append("laptop"), b"")[1]
+    picture = tmp_path / "camera.jpg"
+    picture.write_bytes(jpeg((10, 200, 10), (320, 240)))
+    router.phone, router.phone_camera = True, str(picture)
+    router.brain = FakeBrain(["ACTION look: screen\nI see green pavement."])
+    reply = "".join(router.handle("what can you see on the camera?"))
+    assert "green pavement" in reply
+    assert captured == []  # laptop screen was never captured
+
+
+def test_handsfree_call_filters_quiet_noise_and_fillers(tmp_path):
+    """Quiet street hiss and tiny filler words ("um", "uh") are dropped on hands-free calls
+    so bystanders don't trigger Whisper hallucinations or apology loops."""
+    heard_inputs = []
+
+    def fake_hear(audio):
+        heard_inputs.append(len(audio))
+        return "um"
+
+    bus, hub, phones, app = make_app(tmp_path, hear=fake_hear)
+    key = paired(app, phones)
+    # Near-silent audio (peak 10 < 260) rejected BEFORE transcriber even runs
+    resp, data = call(app, "POST", "/api/voice?speak=1&call=1&handsfree=1", key, b"\x05\x00" * 1600)
+    assert resp.status == 200 and data["text"] == ""
+    assert heard_inputs == []
+    assert bus.next_request(0) is None
+    # Louder audio that transcribes to "um" is dropped before Claude
+    loud_pcm = (2000).to_bytes(2, "little", signed=True) * 1600
+    resp, data = call(app, "POST", "/api/voice?speak=1&call=1&handsfree=1", key, loud_pcm)
+    assert resp.status == 200 and data["text"] == ""
+    assert len(heard_inputs) == 1
+    assert bus.next_request(0) is None
+
+
+def test_phone_html_has_top_x_close_and_no_bottom_close_buttons():
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parents[1] / "src/abdoh/phone/web/index.html").read_text(
+        encoding="utf-8"
+    )
+    assert 'id="menu-close"' in html and 'class="sheet-close"' in html
+    assert 'id="controls-close"' in html
+    assert 'id="settings-close"' in html
+    assert '<button class="sheet-button" id="menu-close">' not in html
+    assert '<button class="sheet-button" id="controls-close">' not in html
+    assert '<button class="sheet-button" id="clip-close">' not in html
+    assert 'id="call-mode-ptt"' in html

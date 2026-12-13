@@ -76,7 +76,7 @@ START = [
     },
     {
         "title": "Connect your AI",
-        "line": "With your Claude plan (Claude Code), an API key, OpenRouter or your ChatGPT plan, Abdoh answers everything else.",
+        "line": "Use your Claude plan, ChatGPT plan, Gemini plan, Anthropic/Gemini API keys, or OpenRouter.",
         "page": "settings",
     },
     {
@@ -189,19 +189,43 @@ FEATURES: list[dict] = [
     {
         "id": "voice",
         "section": "talk",
-        "title": "Voices and languages",
+        "title": "Voices, Arabic and GPU speech",
         "icon": "speaker",
-        "line": "Natural voices made on this computer, in the language you speak.",
-        "what": "Abdoh speaks with natural voices (Piper, or Kokoro for English) and answers in "
-        "the language you used. Add your languages in Settings; a voice for a new language "
-        "downloads the first time.",
-        "say": ["Wie spät ist es?", "Speak slower"],
+        "line": "Natural offline voices in your language, optional Munsit Arabic, and NVIDIA GPU speed.",
+        "what": "Abdoh speaks with natural offline voices (Piper, or Kokoro for English) and answers "
+        "in the language you used. Add your languages in Settings; Arabic runs offline on Whisper "
+        "or with higher accuracy via CNTXT Munsit, and NVIDIA GPUs automatically speed up local "
+        "speech recognition.",
+        "say": ["Wie spät ist es?", "Speak slower", "I speak Arabic too"],
         "steps": [
             "Settings → Voice: pick a voice and a speed.",
-            "Settings → Speech recognition: your languages.",
+            "Settings → Speech recognition: pick your languages, Munsit for Arabic, and GPU.",
         ],
         "where": {"page": "settings", "label": "Settings → Voice"},
         "tips": ["Voice replies off (the switch on Home): read answers instead of hearing them."],
+    },
+    {
+        "id": "wake-media",
+        "section": "talk",
+        "title": "Music, videos and calls on wake",
+        "icon": "wave",
+        "line": "Pause music or videos when Abdoh wakes up, lower their volume, or leave them alone.",
+        "what": "Choose what happens to playing music or videos when you say the wake word: pause "
+        "playback cleanly (and resume automatically when the turn finishes), lower the volume to a "
+        "chosen percentage, or keep it unchanged. Live calls are handled separately and are never "
+        "paused — only lowered or left as is.",
+        "say": [
+            "Pause music when you wake up",
+            "Lower volume instead of pausing when you wake up",
+        ],
+        "steps": [
+            "Settings → Conversation → Music and videos on wake.",
+            "Settings → Conversation → Live calls on wake.",
+        ],
+        "where": {"page": "settings", "label": "Settings → Conversation"},
+        "tips": [
+            "If you ask Abdoh to stop or change music during the turn, it won't auto-resume the old track."
+        ],
     },
     # ----- getting things done -----
     {
@@ -305,16 +329,16 @@ FEATURES: list[dict] = [
     {
         "id": "plans",
         "section": "claude",
-        "title": "Your plans: Claude, keys, ChatGPT",
+        "title": "Your plans: Claude, ChatGPT, Gemini, keys",
         "icon": "key",
-        "line": "Claude Code with your Claude plan, an API key, OpenRouter, or your ChatGPT plan.",
-        "what": "Sign in with your Claude account (through Claude Code), or add an Anthropic or "
-        "OpenRouter key, or continue with your ChatGPT plan. Abdoh never sees your passwords; "
-        "keys and tokens stay on this computer.",
+        "line": "Connect Claude Code, ChatGPT, Gemini (Antigravity), OpenRouter, or API keys.",
+        "what": "Sign in with your Claude plan (Claude Code), ChatGPT plan (and Codex), or Gemini "
+        "plan (Antigravity), or add Anthropic, Gemini, or OpenRouter API keys. Abdoh never sees "
+        "your passwords; keys and tokens stay locally on this computer.",
         "say": [],
-        "steps": ["Settings → AI.", "Pick one, or several: “Use” decides which answers."],
+        "steps": ["Settings → AI.", "Connect one or several, and set the order you prefer."],
         "where": {"page": "settings", "label": "Settings → AI"},
-        "tips": ["Test shows which one answered."],
+        "tips": ["Press Test in Settings → AI to see which account answers."],
     },
     {
         "id": "fallback",
@@ -335,7 +359,35 @@ FEATURES: list[dict] = [
         "where": {"page": "settings", "label": "Settings → AI → Which one answers"},
         "needs": "two_ais",
         "setting": "claude.fallback",
-        "tips": ["Only your Claude account has file tools and Gmail; those wait for it."],
+        "tips": [
+            "Files, web search, email and calendar work across your connected AI accounts too."
+        ],
+    },
+    {
+        "id": "email-calendar",
+        "section": "claude",
+        "title": "Email and Google Calendar",
+        "icon": "calendar",
+        "line": "Read, search and reply to email and check your Google Calendar with any AI.",
+        "what": "Connect any email account with an app password (IMAP/SMTP) and connect Google "
+        "Calendar in Settings → Email and calendar. Every AI account can read your inbox, display "
+        "rich emails in chat, draft or send replies (asking first by default), check your schedule, "
+        "and give you event heads-ups and morning briefs.",
+        "say": [
+            "Do I have any unread emails from today?",
+            "Show me the email from TAP",
+            "What's on my calendar tomorrow?",
+            "Add a dentist appointment Friday at 3 PM",
+        ],
+        "steps": [
+            "Settings → Email and calendar → connect your inbox with an app password.",
+            "Settings → Email and calendar → Connect with Google for Calendar.",
+        ],
+        "where": {"page": "settings", "label": "Settings → Email and calendar"},
+        "needs": "claude",
+        "tips": [
+            "Sending emails always asks you first unless you turn on “Send emails without asking”."
+        ],
     },
     {
         "id": "pictures",
@@ -622,20 +674,30 @@ FEATURES: list[dict] = [
     {
         "id": "self-edit",
         "section": "memory",
-        "title": "Abdoh changes its own commands",
+        "title": "Abdoh changes its own settings and commands",
         "icon": "pencil",
-        "line": "“Make a command called good evening that locks the screen”: done.",
-        "what": "Ask Abdoh to make or change your commands, modes and roles. It asks for what's "
-        "missing, says what it changed, and “undo that” puts it back.",
-        "say": ["Add Spotify to work mode", "Make the German teacher speak slower", "Undo that"],
-        "steps": ["Just ask."],
+        "line": "“Talk faster”, “switch to dark mode”, “add Spotify to work mode”: done.",
+        "what": "Ask Abdoh to change its own settings (voice speed, theme, languages, wake-word "
+        "media pausing, proactive Codoh alerts, and more) or to create and edit your commands, "
+        "modes and roles. Security-sensitive permissions always ask you to confirm first, and "
+        "“undo that” puts command/mode/role edits back.",
+        "say": [
+            "Talk a bit faster",
+            "Switch to dark mode",
+            "Add Spotify to work mode",
+            "Make the German teacher speak slower",
+            "Undo that",
+        ],
+        "steps": ["Just ask, from your laptop or your phone."],
         "where": {
             "page": "permissions",
-            "label": "Permissions → Change its own commands, modes and roles",
+            "label": "Permissions → Change its own commands, modes, roles and settings",
         },
         "needs": "claude",
         "setting": "claude.allow_self_edit",
-        "tips": [],
+        "tips": [
+            "API keys stay private in Settings → AI and can never be read or changed by voice."
+        ],
     },
     # ----- Codoh -----
     {
@@ -643,33 +705,80 @@ FEATURES: list[dict] = [
         "section": "codoh",
         "title": "Codoh, your coding assistant",
         "icon": "code",
-        "line": "Open a folder and let Claude or ChatGPT read, change and run your code.",
-        "what": "A coding chat for one folder, on your own plans: the model reads and searches "
-        "the code, changes files and runs commands there. Every step shows as a card, changes with "
-        "their diff, and it asks before anything risky. Switch models mid-chat; the Changes "
-        "panel shows what changed in git.",
+        "line": "Open a folder and code with Claude, ChatGPT (Codex), Gemini (Antigravity) or OpenRouter.",
+        "what": "A full coding workspace for any folder on your own plans: models read, search, "
+        "edit and run commands with clear tool cards, inline diffs, and approvals before risky "
+        "steps. Switch models anytime with @Model, and Abdoh proactively speaks up when Codoh "
+        "finishes or needs your OK while you are in another app.",
         "say": [
             "Abdoh, open Codoh",
             "Make a new chat in my portfolio folder and tell Codoh to add a dark mode",
             "Tell Codoh to run the tests too",
             "Yes, allow it",
             "What is Codoh doing?",
-            "What's left for Codoh to do?",
         ],
         "steps": [
-            "Open Codoh (the </> page).",
-            "Open a folder.",
-            "Ask: “find and fix the bug in …”, “write tests for …”.",
-            "Allow or deny changes as they come.",
+            "Open Codoh (the </> page) and pick a project folder.",
+            "Ask it to build, fix, review or test your code.",
+            "Allow or deny risky edits and commands as they appear.",
         ],
         "where": {"page": "codoh", "label": "Codoh"},
-        "needs": "claude_code",
+        "needs": "tools",
         "tips": [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
-            "Codoh's chats are separate from Abdoh's: none of Abdoh's instructions go to them.",
-            "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, also minimized.",
-            "Abdoh says when Codoh needs you and when it's done, unless you're looking at it.",
-            "Send another message while it works: it goes as soon as the reply ends.",
+            "Proactive Codoh alerts are on by default (Settings → Conversation → Proactive Codoh alerts).",
+            "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
+        ],
+    },
+    {
+        "id": "codoh-agents",
+        "section": "codoh",
+        "title": "Multi-agent parallel & chained workflows",
+        "icon": "layers",
+        "line": "Run two or more agents side by side or in stages: plan, verify, combine and implement.",
+        "what": "Just describe how you want models to collaborate — different models or multiple "
+        "instances of the same model — like “use Opus for the backend and GPT for the frontend, "
+        "then combine them with Sonnet” or “plan with Opus, verify with Gemini, then implement "
+        "with Sonnet”. Watch parallel agents live side-by-side or in tabs with real-time status.",
+        "say": [
+            "Use Opus for the backend and GPT for the frontend, then combine with Sonnet",
+            "Plan with Opus, verify with GPT, then implement with Sonnet",
+            "Have two Sonnet agents work in parallel: one on auth and one on billing",
+        ],
+        "steps": [
+            "Describe the agents and their tasks in one message in Codoh.",
+            "Review or tweak the plan card (models, tasks, parallel vs sequential), then click Run.",
+            "Toggle Side-by-side or Tabs on the live stage board to watch every agent at once.",
+        ],
+        "where": {"page": "codoh", "label": "Codoh"},
+        "needs": "tools",
+        "tips": [
+            "Check “Next time, run steps without asking” to start multi-agent runs immediately.",
+            "You can also let two or three models discuss a design until they reach AGREED.",
+        ],
+    },
+    {
+        "id": "codoh-workspace",
+        "section": "codoh",
+        "title": "Files, terminal, links, voice & queue in Codoh",
+        "icon": "folder",
+        "line": "Project folder tree, integrated terminal, short file:line links, voice input, attachments and queue.",
+        "what": "Browse and filter your project's folder tree, click short file:line links anywhere "
+        "to preview the exact line in place or open it in VS Code, and run commands directly in the "
+        "built-in project terminal. Dictate prompts with the mic button, attach or paste files and "
+        "images, and queue follow-up messages targeted to a specific model while Codoh works.",
+        "say": [],
+        "steps": [
+            "Click Files or Terminal in the Codoh header to open the file tree or bottom terminal.",
+            "Click any short file:line chip to preview and highlight that line in place.",
+            "Use the paperclip (or paste/drop) to attach files, or the mic button for speech-to-text.",
+            "While Codoh is busy, pick a model in the composer to queue your next message to it.",
+        ],
+        "where": {"page": "codoh", "label": "Codoh"},
+        "needs": "tools",
+        "tips": [
+            "Clicking + on a file in the tree or preview attaches it directly to your message.",
+            "Queued messages show their target model and can be removed individually or cleared.",
         ],
     },
     # ----- Abdoh itself -----
@@ -703,18 +812,33 @@ FEATURES: list[dict] = [
     {
         "id": "about",
         "section": "abdoh",
-        "title": "It knows about itself",
+        "title": "It knows everything about itself",
         "icon": "info",
-        "line": "“Which speech model do you use?”, “what commands do I have?”",
-        "what": "Claude knows Abdoh's version, models, voices, settings, your modes, commands and "
-        "lamps. It can't change settings itself, but says where they are, and this Catalog has "
-        "the rest.",
+        "line": "“Which speech model do you use?”, “what can you do?”, “change my theme to dark”.",
+        "what": "Abdoh knows its version, AI accounts, speech models, voices, theme, Codoh "
+        "workspace, modes, commands, lamps and settings. Ask how anything works or ask it to "
+        "change a setting directly, and browse this Catalog for examples.",
         "say": ["Which speech model do you use?", "What commands do I have?", "What can you do?"],
         "steps": ["Just ask."],
         "where": {"page": "catalog", "label": "Catalog"},
         "needs": "claude",
         "tips": [],
         "try": "What can you do?",
+    },
+    {
+        "id": "appearance",
+        "section": "abdoh",
+        "title": "Theme and clean collapsible Settings",
+        "icon": "monitor",
+        "line": "Switch between Light, Dark, or Windows theme, with focused collapsible Settings cards.",
+        "what": "Pick Same as Windows, Light, or Dark under Settings → General (or ask Abdoh by "
+        "voice). The theme updates the desktop window, titlebar, and paired phone app live. "
+        "Settings keeps AI and General open at the top while secondary sections stay neatly "
+        "collapsed until you expand them.",
+        "say": ["Switch to dark mode", "Use light theme for Abdoh"],
+        "steps": ["Settings → General → Appearance."],
+        "where": {"page": "settings", "label": "Settings → General"},
+        "tips": ["Clicking any feature link in the Catalog automatically opens its Settings card."],
     },
     {
         "id": "models",
@@ -796,15 +920,34 @@ FEATURES: list[dict] = [
             "The computer must be on and awake: plugged in, let it never sleep.",
             "Remove a phone in Settings → Phone, or “Unpair this phone” in its menu.",
             "“Speak replies” in the phone's menu: off, the answers are only shown.",
-            "For a conversation, tap the phone button: Abdoh listens, answers and listens again.",
-            "On a call, just talk to cut in: “okay” lets Abdoh go on, “wait” stops it.",
+            "On a call, switch between Hands-free (with voice-band noise isolation) and Tap to talk for noisy public places.",
+            "Menu → Camera during a call always sends what your phone camera sees — never falls back to the laptop screen.",
+            "Swipe down from the top or tap × on any phone menu, controls or settings sheet to close it.",
             "The paperclip sends a photo or a file to the computer with your next message.",
             "Menu → Codoh: your coding chats, live; answer and instruct them from the phone.",
             "Menu → Notifications: answers, questions and timers come when the app is closed.",
-            "Menu → Camera: each thing you ask takes the camera's picture along.",
-            "Menu → Add to Siri: “Hey Siri, Ask Abdoh”, and “Send to Abdoh” in the share sheet.",
+            "Menu → Add to Siri: “Hey Siri, Ask Abdoh”, “Send to Abdoh”, and “Abdoh, look” for your phone screen.",
             "Tap and type on the screen: allow it in Permissions, then Control in the live view.",
+            "Say “where is my phone?” or “ring my phone” on your laptop to find a paired phone.",
         ],
+    },
+    {
+        "id": "find-phone",
+        "section": "abdoh",
+        "title": "Find my phone & look at phone screen",
+        "icon": "phone",
+        "line": "Ring or locate a paired phone from your laptop, or ask Abdoh about your phone screen.",
+        "what": "Lost your phone around the house? Ask Abdoh to ring it or tell you where it was "
+        "last seen. On iPhone, add the “Look at my screen” Shortcut (great on Back Tap) to ask "
+        "Abdoh questions about whatever is currently on your phone screen.",
+        "say": ["Where is my phone?", "Ring my phone"],
+        "steps": [
+            "Pair your phone in Settings → Phone.",
+            "On iPhone, open Menu → Look at my screen to install the Shortcut.",
+        ],
+        "where": {"page": "settings", "label": "Settings → Phone"},
+        "setting": "phone",
+        "tips": ["You can forget a phone's last saved location anytime in Settings → Phone."],
     },
 ]
 

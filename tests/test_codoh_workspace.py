@@ -1,0 +1,107 @@
+"""Tests for Codoh project file tree, file preview, short hyperlinks, and scroll fix
+(Stories 220 & 221)."""
+
+from pathlib import Path
+
+from abdoh.codoh import cards, workspace
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "abdoh"
+
+
+def test_list_dir_sorts_dirs_first_skips_ignored_and_marks_git_status(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "pkg.js").write_text("x", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "README.md").write_text("# hi\n", encoding="utf-8")
+    (tmp_path / "alpha.txt").write_text("a", encoding="utf-8")
+
+    res = workspace.list_dir(tmp_path, "", statuses={"src/app.py": "changed"})
+    assert res["ok"] is True
+    names = [e["name"] for e in res["entries"]]
+    assert names == ["src", "alpha.txt", "README.md"]
+    assert res["entries"][0]["kind"] == "dir"
+    assert res["entries"][0]["state"] == "changed"
+
+    sub = workspace.list_dir(tmp_path, "src", statuses={"src/app.py": "changed"})
+    assert sub["ok"] is True
+    assert sub["entries"][0]["path"] == "src/app.py"
+    assert sub["entries"][0]["state"] == "changed"
+
+
+def test_workspace_rejects_path_traversal(tmp_path):
+    outside = tmp_path.parent / "secret.txt"
+    outside.write_text("nope", encoding="utf-8")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+
+    assert workspace.list_dir(proj, "..")["ok"] is False
+    assert workspace.read_file_preview(proj, "../secret.txt")["ok"] is False
+    assert workspace.read_file_preview(proj, str(outside))["ok"] is False
+    assert workspace.open_in_editor(proj, "../secret.txt")["ok"] is False
+
+
+def test_find_files_matches_case_insensitively_and_skips_ignored(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "Daemon.py").write_text("pass\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_daemon.py").write_text("pass\n", encoding="utf-8")
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "daemon_ignored.py").write_text("pass\n", encoding="utf-8")
+
+    found = workspace.find_files(tmp_path, "daemon")
+    assert found["ok"] is True
+    paths = [f["path"] for f in found["files"]]
+    assert "src/Daemon.py" in paths
+    assert "tests/test_daemon.py" in paths
+    assert not any(".venv" in p for p in paths)
+
+
+def test_read_file_preview_centers_on_line_and_detects_binary(tmp_path):
+    big = tmp_path / "big.py"
+    big.write_text("\n".join(f"line_{i} = {i}" for i in range(1, 501)), encoding="utf-8")
+
+    preview = workspace.read_file_preview(tmp_path, "big.py", line=250, limit=40)
+    assert preview["ok"] is True
+    assert preview["binary"] is False
+    assert preview["lang"] == "py"
+    assert preview["focus"] == 250
+    assert preview["start"] <= 250 <= preview["end"]
+    assert len(preview["lines"]) == 40
+    assert preview["truncated"] is True
+
+    binary = tmp_path / "img.bin"
+    binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00")
+    bin_prev = workspace.read_file_preview(tmp_path, "img.bin")
+    assert bin_prev["ok"] is True and bin_prev["binary"] is True
+
+
+def test_cards_store_relative_path_and_line_number(tmp_path):
+    target = tmp_path / "src" / "app.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("a = 1\nb = 2\n", encoding="utf-8")
+
+    read_card = cards.card("Read", {"file_path": str(target), "offset": 42}, tmp_path)
+    assert read_card["path"] == "src/app.py"
+    assert read_card["title"] == "src/app.py"
+    assert read_card["line"] == 42
+
+    edit_card = cards.card(
+        "Edit", {"file_path": str(target), "old_string": "a", "new_string": "b"}, tmp_path
+    )
+    hunk = {
+        "oldStart": 10,
+        "oldLines": 1,
+        "newStart": 12,
+        "newLines": 1,
+        "lines": ["-a", "+b"],
+    }
+    cards.finish(edit_card, True, result={"structuredPatch": [hunk]}, folder=tmp_path)
+    assert edit_card["path"] == "src/app.py"
+    assert edit_card["line"] == 12
+
+
+def test_codoh_scroll_is_not_smooth_animated():
+    css = (SRC / "ui" / "web" / "codoh.css").read_text(encoding="utf-8")
+    assert "scroll-behavior: smooth" not in css

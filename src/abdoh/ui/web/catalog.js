@@ -71,6 +71,8 @@
       setTimeout(() => {
         const target = $(where.anchor);
         if (!target) return;
+        const ancestor = target.closest("details");
+        if (ancestor) ancestor.open = true;
         if (target.tagName === "DETAILS") target.open = true;
         target.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 350);

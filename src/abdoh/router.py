@@ -124,8 +124,10 @@ WATCH_WHEN = {
 FROM_PHONE = "(From the phone) "
 # A phone request with the phone's camera open (story 164): its picture goes with the prompt.
 CAMERA_NOTE = (
-    "(They're showing you their phone's camera: {path}. The picture with this message is what it "
-    "sees right now; answer about it.) "
+    "(They're showing you their phone's camera: {path}. The picture attached to this message is "
+    "what their phone camera sees right now — answer directly from this phone camera image; "
+    "do NOT take a screenshot of the computer screen or open a laptop camera app unless they "
+    "explicitly ask about their computer screen.) "
 )
 # "Abdoh, look" (story 180): a screenshot of the phone, from the Back Tap Shortcut.
 SCREEN_NOTE = (
@@ -161,7 +163,13 @@ OVER_REPLY = (
     "in the room, or your own voice coming back through the microphone. If it isn't meant for "
     "you, or is just your own words, write only the line ACTION ignore: not for me.)\n"
 )
-# What you say right after a reply, without the wake word, may be meant for someone else.
+# Heard on a hands-free phone call (possibly in public): may be an overheard bystander.
+PHONE_CALL_ASIDE = (
+    "(Heard during a hands-free phone call, possibly in a public or noisy place. If this is "
+    "clearly random background chatter from someone else nearby, garbled noise, or not addressed "
+    "to you at all, write only the line ACTION ignore: not for me, and nothing else. Otherwise "
+    "answer normally.)\n"
+)
 ASIDE = (
     "(Said right after your last reply, without your name. It may be meant for someone else "
     "in the room. If it isn't meant for you, write only the line ACTION ignore: not for me, "
@@ -722,10 +730,10 @@ class Router:
         # "Remember that" is Claude's to understand: what it just did becomes a command
         # (ACTION save_steps), something you told it goes to memory, or it asks which.
         if self.phone and (self.phone_files or self.phone_camera) and self.brain is not None:
-            # it came with a file from the phone: "translate this" is about the file, not the
-            # screen, and no shortcut knows the file
-            prompt = self._unclear_note() + self._with_context(original)
-            return self._ask(prompt, original)
+            # it came with a file or camera picture from the phone: answer about it directly
+            note = _aside_note(aside) if aside else ""
+            prompt = self._unclear_note() + note + self._with_context(original)
+            return self._ask(prompt, original, aside=bool(aside))
         reply = self._route_local(request, original)
         if reply is not None:
             return reply
@@ -1186,8 +1194,8 @@ class Router:
                 problems.append(str(e))
 
         allowed = list(self.cfg.claude.actions)
-        if self.cfg.claude.allow_screen and not screen:
-            allowed.append(LOOK)  # at most once: the follow-up can't ask again
+        if self.cfg.claude.allow_screen and not screen and not self.phone_camera:
+            allowed.append(LOOK)  # at most once: never replace an attached phone camera frame
         if aside:
             allowed.append(IGNORE)
         if answer:

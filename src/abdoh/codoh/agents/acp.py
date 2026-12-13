@@ -59,9 +59,9 @@ def text_of(content) -> str:
     return ""
 
 
-def image_block(png: bytes) -> dict:
-    return {"type": "image", "mimeType": "image/png",
-            "data": base64.standard_b64encode(png).decode("ascii")}  # fmt: skip
+def image_block(data: bytes, mime: str = "image/png") -> dict:
+    return {"type": "image", "mimeType": mime or "image/png",
+            "data": base64.standard_b64encode(data).decode("ascii")}  # fmt: skip
 
 
 def _raw(call: dict) -> dict:

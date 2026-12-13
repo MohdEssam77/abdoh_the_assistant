@@ -139,3 +139,13 @@ def test_the_daemon_tells_claude_the_mode():
     daemon.modes = type("Modes", (), {"current": "Work"})()
     daemon.voice_enabled = False
     assert daemon._state_line() == f"mode on: Work; voice replies off (the user reads); {pictures}"
+
+
+def test_about_knows_self_settings_and_new_features(tmp_path):
+    text = about(Config(app_dir=tmp_path, theme="dark", wake_media_action="pause"))
+    assert "You can't change settings yourself" not in text
+    assert "ACTION setting" in text
+    assert "appearance theme: dark" in text
+    assert "music and videos pause on wake" in text
+    assert "proactive Codoh alerts on" in text
+    assert "integrated terminal" in text

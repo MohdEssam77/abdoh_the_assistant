@@ -261,3 +261,43 @@ def test_away_notices_reach_every_phone_with_notifications():
     assert push.sent == [("p1", "Codoh is done.", "c1"), ("p2", "Codoh is done.", "c1")]
     events = [e for e in hub.events(0, wait=0)["events"] if e["type"] == "codoh"]
     assert [e["for"] for e in events] == ["p1", "p2"]  # the app shows it, if it's open
+
+
+# ----- Story 217: proactive Codoh alerts when user switches away from the app -----
+
+
+def test_unfocused_window_triggers_proactive_codoh_notice_by_default(tmp_path):
+    """Abdoh's window is open behind another app (focused=False): Codoh speaks up by default
+    when it needs approval or finishes, without the user asking Abdoh to watch it."""
+    world, codoh, chat_id, said, phoned = watched(tmp_path, [False])
+    codoh.window_focused = lambda: False  # user switched to Chrome/VS Code
+    codoh.send(chat_id, "run the tests")
+    approval(world.engines[0])
+    assert said == ["Codoh wants to run a command: Run the tests. Allow it?"]
+    codoh.answer(chat_id, items(codoh, chat_id, "approval")[-1]["id"], "allow")
+    finish(world.engines[0], "Done. Added the tests and all 12 pass.")
+    assert said[-1] == "Codoh is done: Done. Added the tests and all 12 pass."
+    assert phoned == []  # user is at the laptop, just in another app
+
+
+def test_codoh_notify_off_stays_quiet_when_unfocused(tmp_path):
+    world, codoh, chat_id, said, phoned = watched(tmp_path, [False])
+    codoh.cfg.codoh_notify = False
+    codoh.window_focused = lambda: False
+    codoh.send(chat_id, "run the tests")
+    finish(world.engines[0], "All tests pass.")
+    assert said == []
+
+
+def test_daemon_tracks_window_focus_for_codoh(tmp_path):
+    from test_own_settings import daemon_with
+
+    daemon, _ = daemon_with(tmp_path)
+    daemon.handle_request("window_open", True)
+    daemon.handle_request("window_focused", True)
+    assert daemon._is_window_focused() is True
+    daemon.handle_request("window_focused", False)
+    assert daemon._is_window_focused() is False
+    daemon.handle_request("window_focused", True)
+    daemon._foreground_check = lambda: False  # OS says another app is foreground
+    assert daemon._is_window_focused() is False

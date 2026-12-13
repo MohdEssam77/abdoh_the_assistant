@@ -80,6 +80,10 @@ INTERRUPTION_WAIT_SECONDS = 1.0
 # A word or two said this soon after your request, before any of the answer: you were still
 # saying what you wanted ("... in Berlin"), not someone else in the room.
 CONTINUE_SECONDS = 3.0
+# Continuation merges at most once and only onto short incomplete utterances: a long video or
+# background conversation must never snowball into endlessly growing bubbles.
+MAX_CONTINUE_CHARS = 140
+MAX_CONTINUE_MERGES = 1
 # Shown (never said) after "stop listening".
 STOPPED_LISTENING = "Paused listening. Say “Abdoh, start listening” when you need me."
 # Why Abdoh can't hear you over its own voice (shown in the settings).
@@ -220,7 +224,11 @@ class Daemon:
         self._floor.set()
         self._request = ""  # the request being answered
         self._answered = False  # ... and part of its answer was said
+        self._merged_count = 0  # how many times this unanswered request was extended
+        self._turn_uncertain_wake = False  # woke faintly: don't let ambient chatter snowball
+        self._replace_you = False  # next _handle_text replaces the pending You bubble in-place
         self._next_request: str | None = None  # said over a reply: handle it next
+        self._media_touched = False  # user asked Abdoh to control media: don't auto-resume it
         self._via_voice = False  # this request interrupted a reply
         self._via_speech = False  # ... was heard while Abdoh keeps listening (no wake word)
         self._hear_vad = None  # the speech detector for that (its own state)
@@ -230,6 +238,8 @@ class Daemon:
         # A lesson (see keeps_listening): the window is open, the board shows something, and
         # when you last talked with Abdoh.
         self._window_open = False
+        self._window_focused: bool | None = None
+        self._foreground_check: Callable[[], bool | None] | None = None
         self._board_shown = False
         self._last_exchange = float("-inf")
         self._listening_now = False  # ... so Abdoh keeps listening right now (as last told)
@@ -465,6 +475,8 @@ class Daemon:
     def _did(self, kind: str, arg: str) -> None:
         """An action of Claude's answer was done ("Opened Spotify"): a step on the phone, and
         after opening something, a picture of the screen a moment later."""
+        if kind in ("media", "play_youtube"):
+            self._media_touched = True
         if not self._phone_turn:
             return
         from abdoh.doing import action_step
@@ -597,9 +609,18 @@ class Daemon:
         log.info("Changed a setting: %s", text)
         if show:
             self.bus.emit("show")
-        self.bus.emit("setting_changed", {"key": knob.key, "label": knob.label,
-                                          "section": knob.section, "page": knob.page,
-                                          "text": text, "show": bool(show)})  # fmt: skip
+        self.bus.emit(
+            "setting_changed",
+            {
+                "key": knob.key,
+                "label": knob.label,
+                "section": knob.section,
+                "page": knob.page,
+                "text": text,
+                "value": value,
+                "show": bool(show),
+            },
+        )
         return {"ok": True, "text": text, "restart": knob.restart}
 
     def _send_file(self, arg: str) -> str:
@@ -730,6 +751,10 @@ class Daemon:
         It's shown in the conversation too."""
         if not text:
             return
+        if text.startswith("Codoh "):
+            if not sound:
+                sound = "notice"
+            self.bus.emit("codoh_notice", text)
         log.info("Abdoh will say when free: %s", text)
         self._later.append((text, still, time.monotonic(), sound))
         self._later_event.set()
@@ -847,9 +872,12 @@ class Daemon:
         old_model = self.cfg.speech_model
         if getattr(self, "_heads_up", None) is not None:
             self._heads_up.again()  # the minutes, or the calendar, may have changed
+        old_theme = self.cfg.theme
         for f in fields(Config):
             if f.name not in ("app_dir", "claude"):
                 setattr(self.cfg, f.name, getattr(new, f.name))
+        if self.cfg.theme != old_theme and self.phone is not None:
+            self.phone.hub.set_theme(self.cfg.theme)
         for f in fields(ClaudeConfig):
             setattr(self.cfg.claude, f.name, getattr(new.claude, f.name))
         self._use_brain(make_brain(self.cfg))  # permissions, folders, API key
@@ -1325,21 +1353,37 @@ class Daemon:
         return False
 
     def _duck(self) -> None:
-        """Other apps go quieter: you're about to talk to Abdoh."""
+        """Other apps go quieter or pause: you're about to talk to Abdoh."""
         if self.ducker is None or not self.cfg.duck_others:
             return
+        media_action = getattr(self.cfg, "wake_media_action", "duck")
+        call_action = getattr(self.cfg, "wake_call_action", "duck")
+        if media_action == "nothing" and call_action == "nothing":
+            return
         try:
-            self.ducker.duck(self.cfg.duck_percent)
+            if getattr(self.ducker, "supports_actions", False):
+                self.ducker.duck(
+                    self.cfg.duck_percent,
+                    media_action=media_action,
+                    call_action=call_action,
+                )
+            else:
+                self.ducker.duck(self.cfg.duck_percent)
         except Exception:
-            log.exception("Couldn't lower the other apps")
+            log.exception("Couldn't lower or pause the other apps")
 
     def _unduck(self) -> None:
         if self.ducker is None:
             return
+        resume = not self._media_touched
+        self._media_touched = False
         try:
-            self.ducker.release()
+            if getattr(self.ducker, "supports_actions", False):
+                self.ducker.release(resume_media=resume)
+            else:
+                self.ducker.release()
         except Exception:
-            log.exception("Couldn't give the other apps their volume back")
+            log.exception("Couldn't restore the other apps")
 
     def _unduck_unless_listening(self) -> None:
         """The others get their volume back, unless a spoken conversation is still going on
@@ -1448,14 +1492,18 @@ class Daemon:
         # over, and the next reply can follow straight on, with no idle moment to reset it.
         self._watching = False
         self._spoke = self._answered = False
+        self._media_touched = False
         self._request = text
+        self._turn_uncertain_wake = bool(isinstance(woken, tuple) and woken[0] < CLEAR_WAKE)
+        replace_you, self._replace_you = self._replace_you, False
         self._turn_board = {}
         self._last_exchange = time.monotonic()  # you're talking with Abdoh
         if not phone:
             self._brief_first()
         you = "You (phone)" if phone else "You"
         log.info("%s: %s", you, text)
-        self.bus.emit("history", f"{you}: {text}")
+        event_kind = "history_replace" if replace_you and not phone else "history"
+        self.bus.emit(event_kind, f"{you}: {text}")
         self.bus.emit("status", "Thinking...")
         started = time.perf_counter()
         watcher = self._watch_reply() if voice else None
@@ -1884,9 +1932,39 @@ class Daemon:
             if not self._answered and self.voice_enabled and not self._interrupted.is_set():
                 self.earcons.start_ticking("thinking")
             return ""
+        # While still thinking (no answer yet), never let an uncertain wake, an already-long
+        # transcript, or a second continuation abort Claude and snowball into growing bubbles.
+        if kind == "request" and not self._answered:
+            too_long = len(self._request) > MAX_CONTINUE_CHARS
+            if (
+                self._turn_uncertain_wake
+                or self._merged_count >= MAX_CONTINUE_MERGES
+                or too_long
+            ):
+                log.info(
+                    "Ignoring speech while thinking (uncertain=%s, merges=%d, len=%d)",
+                    self._turn_uncertain_wake,
+                    self._merged_count,
+                    len(self._request),
+                )
+                if paused:
+                    self.speaker.resume()
+                watch.rearm()
+                self._floor.set()
+                self.bus.emit("status", "Thinking...")
+                if self.voice_enabled and not self._interrupted.is_set():
+                    self.earcons.start_ticking("thinking")
+                return ""
         # You said you're done (or something new): the reply ends here. If none of its answer
-        # was said yet, you were still asking: what you added belongs to the same request.
-        earlier = "" if self._answered else self._request
+        # was said yet and you continued briefly within CONTINUE_SECONDS, merge once cleanly.
+        merging = (
+            kind == "request"
+            and not self._answered
+            and began - self._last_exchange < CONTINUE_SECONDS
+            and self._merged_count < MAX_CONTINUE_MERGES
+            and len(self._request) <= MAX_CONTINUE_CHARS
+        )
+        earlier = self._request if merging else ""
         self.stop_speaking()
         self._floor.set()
         if kind == "stop_listening":
@@ -1895,6 +1973,12 @@ class Daemon:
         if kind == "stop":
             return ""
         self._via_voice = True
+        if merging:
+            self._merged_count += 1
+            self._replace_you = True
+        else:
+            self._merged_count = 0
+            self._replace_you = False
         return f"{earlier} {text}".strip()
 
     def _own_words(self, text: str) -> bool:
@@ -1926,8 +2010,12 @@ class Daemon:
         elif kind == "phone":  # the phone page (phone/hub.py): {"text", "spoken"?, "files"?}
             text = str((value or {}).get("text") or "").strip()
             if text:
+                from abdoh.router import PHONE_CALL_ASIDE
+
+                aside = PHONE_CALL_ASIDE if value.get("handsfree") else False
                 try:
-                    self.handle_text(text, phone=str(value.get("phone") or "") or True,
+                    self.handle_text(text, aside=aside,
+                                     phone=str(value.get("phone") or "") or True,
                                      spoken=bool(value.get("spoken")),
                                      files=value.get("files"),
                                      camera=str(value.get("camera") or ""),
@@ -1977,6 +2065,10 @@ class Daemon:
             self._switch_role(str(value or ""))
         elif kind == "window_open":  # the window was shown, or hidden (or minimized)
             self._window_open = bool(value)
+            if not value:
+                self._window_focused = False
+        elif kind == "window_focused":  # focused vs switched to another app on the laptop
+            self._window_focused = bool(value)
         elif kind == "say":  # the window: a few words to say (where the PDF went)
             self.say_later(str(value))  # after the reply that's being said
         elif kind == "board_pdf_done":  # the window answered "save the board"
@@ -2500,6 +2592,21 @@ class Daemon:
         on = bool(acting is not None and acting.keeps_listening and self.cfg.lesson_listen_seconds)
         self.bus.emit("listening", {"on": on, "now": now})
 
+    def _is_window_focused(self) -> bool:
+        """Whether Abdoh's window is open AND actively in front (not behind another app)."""
+        if not self._window_open:
+            return False
+        if self._window_focused is False:
+            return False
+        if self._foreground_check is not None:
+            try:
+                fg = self._foreground_check()
+                if fg is not None:
+                    return bool(fg)
+            except Exception:
+                log.debug("Couldn't check foreground window", exc_info=True)
+        return self._window_focused is not False
+
     def _codoh(self):
         """The app's Codoh; Abdoh says what its chats need, and when they're done (a chat typed
         on the page when the user isn't looking at it)."""
@@ -2511,6 +2618,7 @@ class Daemon:
             "phone_codoh", {"chat": chat, "text": text, "away": away}
         )
         codoh.window_open = lambda: bool(getattr(self, "_window_open", False))
+        codoh.window_focused = self._is_window_focused
         if getattr(self, "_presence", None) is None:
             from abdoh.away import Presence
 
@@ -2972,6 +3080,36 @@ class Daemon:
             request["loudest"] = max(request["loudest"], peak(block))
             return block
 
+        if request["kind"] == "dictate":
+            self.bus.emit("status", "Dictating for Codoh...")
+            try:
+                mic.clear()
+                chunks, size = [], 0
+                limit = BYTES_PER_SECOND * 120
+                stop_req = request["stop"]
+                while (
+                    size < limit
+                    and not stop_req.is_set()
+                    and not self.stop_event.is_set()
+                ):
+                    block = mic.read()
+                    chunks.append(block)
+                    size += len(block)
+                audio = b"" if request.get("cancel") else b"".join(chunks)
+            except MicrophoneError:
+                raise
+            except Exception:
+                log.exception("Couldn't record dictation for Codoh")
+            finally:
+                request["audio"] = audio
+                self._capture = None
+                request["done"].set()
+                mic.clear()
+                if self.engine is not None:
+                    self.engine.reset()
+                self._status_idle()
+            return
+
         self.bus.emit("status", "Learning your voice...")
         try:
             mic.clear()
@@ -3002,6 +3140,45 @@ class Daemon:
             if self.engine is not None:
                 self.engine.reset()
             self._status_idle()
+
+    def start_dictation(self) -> dict:
+        """Start recording raw mic audio for Codoh dictation without triggering wake/router/TTS."""
+        if self._capture is not None:
+            return {"ok": False, "error": "The microphone is already busy."}
+        req = {
+            "kind": "dictate",
+            "stop": threading.Event(),
+            "cancel": False,
+            "done": threading.Event(),
+            "audio": b"",
+        }
+        self._dictation = req
+        self._capture = req
+        return {"ok": True}
+
+    def stop_dictation(self, cancel: bool = False) -> dict:
+        """Stop an active Codoh dictation recording and return the transcribed text."""
+        req = getattr(self, "_dictation", None)
+        if req is None:
+            return {"ok": False, "error": "Not recording right now."}
+        self._dictation = None
+        req["cancel"] = bool(cancel)
+        req["stop"].set()
+        if not req["done"].wait(timeout=6.0):
+            if self._capture is req:
+                self._capture = None
+            return {"ok": False, "error": "Microphone didn't finish in time."}
+        if cancel:
+            return {"ok": True, "text": ""}
+        audio = req.get("audio") or b""
+        if len(audio) < BYTES_PER_SECOND // 4:
+            return {"ok": True, "text": ""}
+        try:
+            text = (self.transcriber.transcribe(audio) or "").strip()
+        except Exception:
+            log.exception("Codoh dictation transcription failed")
+            return {"ok": False, "error": "Couldn't transcribe that recording."}
+        return {"ok": True, "text": text}
 
     def train_voice(self) -> dict:
         """Train your voice check from the recordings, save it and use it right away."""
@@ -3062,10 +3239,15 @@ class Daemon:
         """Answer a spoken request, then whatever you said over that answer, and so on (what
         was heard over a reply may be someone else, or Abdoh's own voice: Claude may stay
         quiet)."""
+        self._merged_count = 0
+        self._replace_you = False
         while text and not self.stop_event.is_set():
             self.handle_text(text, voice=True, aside=aside, woken=woken)
-            woken = False
-            aside = OVER_REPLY
+            # If this was a single continuation of an unanswered wake turn, keep `woken` so
+            # Claude still knows it may be ambient speech and can ACTION ignore.
+            if self._answered or not self._replace_you:
+                woken = False
+                aside = OVER_REPLY
             text, self._next_request = self._next_request, None
             if text and self.paused and not self._wants_listening(text):
                 log.info("Paused; ignoring %r", text)  # "stop listening" came first
@@ -3171,6 +3353,9 @@ class Daemon:
                 target=daemon.load_speech, name="abdoh-speech-model", daemon=True
             ).start()
         try:
+            from abdoh.ui.app import own_window_focused
+
+            daemon._foreground_check = own_window_focused
             daemon._codoh()  # the page's Codoh speaks up through Abdoh from the start
         except Exception:
             log.exception("Couldn't connect Codoh to Abdoh's voice")

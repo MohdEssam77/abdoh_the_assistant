@@ -456,6 +456,40 @@ def app_sessions() -> list[AppSession]:
         return []
 
 
+def active_capture_pids() -> set[int]:
+    """PIDs of other apps currently using a microphone (live calls, voice chats). Windows only."""
+    if sys.platform != "win32":
+        return set()
+    try:
+        import comtypes
+
+        try:
+            comtypes.CoInitialize()
+        except OSError:
+            pass
+        com = _com()
+        devices = comtypes.CoCreateInstance(com["clsid"], com["enumerator"], comtypes.CLSCTX_ALL)
+        inputs = devices.EnumAudioEndpoints(CAPTURE, ACTIVE)
+        pids: set[int] = set()
+        for d in range(inputs.GetCount()):
+            manager = inputs.Item(d).Activate(com["sessions"]._iid_, comtypes.CLSCTX_ALL, None)
+            found = manager.QueryInterface(com["sessions"]).GetSessionEnumerator()
+            for i in range(found.GetCount()):
+                try:
+                    raw = found.GetSession(i)
+                    control = raw.QueryInterface(com["session"])
+                    if control.GetState() == ACTIVE_SESSION:
+                        pid = control.GetProcessId()
+                        if pid:
+                            pids.add(int(pid))
+                except Exception:
+                    continue
+        return pids
+    except Exception:
+        log.debug("Couldn't inspect active microphone sessions", exc_info=True)
+        return set()
+
+
 def set_session_volume(session_id: str, percent: float | None = None, muted=None) -> bool:
     """Change one app's volume (0 to 100) or mute, found by its session id. False if it's gone."""
     if sys.platform != "win32":

@@ -197,11 +197,11 @@ class Chat:
         self.lock = threading.RLock()
         self.voice = False  # the latest message came from Abdoh: it says what happens next
         self.phone = False  # ... from the phone: its notices go there (ABDOH_EPIC_11.md)
-        # Messages sent while a reply runs, sent when it ends: (text, by voice, by phone, the
-        # model it @mentions or None, what goes to the model).
-        # Shown beside the conversation, and part of it once sent.
-        self.queue: list[tuple[str, bool, bool]] = []
+        # Messages sent while a reply runs, sent when it ends (each is a dict with id, text,
+        # raw, by_voice, by_phone, match, attachments).
+        self.queue: list[dict] = []
         self.section = ""  # the step running now (its header item): its items go under it
+        self.workers: dict[str, dict] = {}  # section_id -> parallel worker state (Story 223)
         run = self.run
         if run is not None and run.get("state") == "running":  # cut by a restart
             run["state"] = "stopped"
@@ -313,9 +313,11 @@ class Codoh:
         from abdoh.codoh.agents.claude import ClaudeChat
         from abdoh.codoh.agents.claude import probe as probe_claude
         from abdoh.codoh.agents.codex import CodexChat
+        from abdoh.codoh.terminal import TerminalManager
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
+        self.terminals = TerminalManager()
         self._find_code = find_code or find_claude_code
         self._make_claude = make_claude or ClaudeChat
         self._make_codex = make_codex or CodexChat
@@ -342,8 +344,9 @@ class Codoh:
         self.on_notice = None
         # A chat the phone sent to: (chat id, what to tell) goes to the phone instead.
         self.on_phone_notice = None
-        # Abdoh's window is open (not minimized or hidden): set by the daemon.
+        # Abdoh's window is open (not minimized or hidden) and focused: set by the daemon.
         self.window_open = lambda: False
+        self.window_focused = lambda: True
         # The owner isn't at the computer (abdoh/away.py): what Codoh needs goes to the phones
         # too, for every chat. Set by the daemon.
         self.away = lambda: False
@@ -572,6 +575,64 @@ class Codoh:
     def diff(self, path: str, file: str) -> dict:
         return {"ok": True, "diff": self._git.diff(Path(path), file)}
 
+    def _git_statuses(self, folder: Path) -> dict[str, str]:
+        found = self._git.changes(folder)
+        if not found:
+            return {}
+        return {entry["path"]: entry["state"] for entry in found}
+
+    def tree(self, folder: str, rel: str = "") -> dict:
+        from abdoh.codoh import workspace
+
+        root = Path(str(folder or ""))
+        statuses = self._git_statuses(root) if root.is_dir() else {}
+        return workspace.list_dir(root, rel, statuses=statuses)
+
+    def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
+        from abdoh.codoh import workspace
+
+        root = Path(str(folder or ""))
+        statuses = self._git_statuses(root) if root.is_dir() else {}
+        return workspace.find_files(root, query, limit=limit, statuses=statuses)
+
+    def read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
+        from abdoh.codoh import workspace
+
+        return workspace.read_file_preview(Path(str(folder or "")), path, line=line, limit=limit)
+
+    def _terminal_for(self, chat_id: str):
+        chat = self._chat(chat_id)
+        if chat is None:
+            return None
+        folder = Path(chat.data["folder"])
+        if not folder.is_dir():
+            return None
+        return self.terminals.session(chat_id, folder)
+
+    def term_run(self, chat_id: str, command: str) -> dict:
+        session = self._terminal_for(chat_id)
+        if session is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        return session.run(command)
+
+    def term_poll(self, chat_id: str, since: int = 0) -> dict:
+        session = self._terminal_for(chat_id)
+        if session is None:
+            return {"ok": False, "error": "That chat isn't open."}
+        return session.poll(since)
+
+    def term_stop(self, chat_id: str) -> dict:
+        session = self._terminal_for(chat_id)
+        if session is None:
+            return {"ok": True, "stopped": False}
+        return session.stop()
+
+    def term_clear(self, chat_id: str) -> dict:
+        session = self._terminal_for(chat_id)
+        if session is None:
+            return {"ok": True}
+        return session.clear()
+
     # ----- chats -----
 
     def new_chat(self, folder: str, account: str = "", model: str = "", mode: str = "") -> dict:
@@ -627,7 +688,19 @@ class Codoh:
                 "running": chat.running,
                 "status": chat.status,
                 "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
-                "queued": [text for text, *_ in chat.queue],
+                "queued": [q["text"] for q in chat.queue],
+                "queue_items": [
+                    {
+                        "id": q["id"],
+                        "text": q["text"],
+                        "target": q.get("match"),
+                        "attachments": [
+                            {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
+                            for a in q.get("attachments") or []
+                        ],
+                    }
+                    for q in chat.queue
+                ],
             }
 
     def rename(self, chat_id: str, title: str) -> dict:
@@ -641,11 +714,94 @@ class Codoh:
         return {"ok": True}
 
     def delete(self, chat_id: str) -> dict:
+        from abdoh.codoh import attachments as codoh_attachments
+
         with self._lock:
             chat = self._chats.pop(chat_id, None)
-        if chat is not None and chat.proc is not None:
-            chat.proc.close()
+        if chat is not None:
+            if chat.proc is not None:
+                chat.proc.close()
+            for worker in list(chat.workers.values()):
+                if worker.get("proc") is not None:
+                    worker["proc"].close()
+            chat.workers.clear()
+        self.terminals.close(chat_id)
+        codoh_attachments.cleanup_chat(self.store.root, chat_id)
         self.store.delete(chat_id)
+        return {"ok": True}
+
+    def attach_paths(self, chat_id: str, paths: list[str]) -> dict:
+        from abdoh.codoh import attachments as codoh_attachments
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        folder = Path(chat.data["folder"])
+        added: list[dict] = []
+        errors: list[str] = []
+        for raw in paths or []:
+            try:
+                added.append(
+                    codoh_attachments.from_local_path(self.store.root, chat_id, folder, str(raw))
+                )
+            except ValueError as e:
+                errors.append(str(e))
+        if not added and errors:
+            return {"ok": False, "error": errors[0]}
+        return {"ok": True, "attachments": added, "errors": errors}
+
+    def attach_project_file(self, chat_id: str, rel_path: str) -> dict:
+        from abdoh.codoh import attachments as codoh_attachments
+        from abdoh.codoh import workspace
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        folder = Path(chat.data["folder"])
+        target = workspace.resolve_inside(folder, str(rel_path or ""))
+        if target is None or not target.is_file():
+            return {"ok": False, "error": "That file wasn't found in this project."}
+        try:
+            item = codoh_attachments.from_local_path(
+                self.store.root, chat_id, folder, str(target)
+            )
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "attachment": item}
+
+    def attach_data(self, chat_id: str, name: str, data_b64: str, mime: str = "") -> dict:
+        from abdoh.codoh import attachments as codoh_attachments
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        try:
+            item = codoh_attachments.save_base64(
+                self.store.root, chat_id, str(name or ""), str(data_b64 or ""), str(mime or "")
+            )
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "attachment": item}
+
+    def queue_remove(self, chat_id: str, item_id: str) -> dict:
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            before = len(chat.queue)
+            chat.queue = [q for q in chat.queue if q["id"] != item_id]
+            if len(chat.queue) != before:
+                chat.bump()
+        return {"ok": True}
+
+    def queue_clear(self, chat_id: str) -> dict:
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            if chat.queue:
+                chat.queue.clear()
+                chat.bump()
         return {"ok": True}
 
     def _save(self, chat: Chat) -> None:
@@ -777,27 +933,110 @@ class Codoh:
 
         threading.Thread(target=run, name="abdoh-codoh-cost", daemon=True).start()
 
-    def send(self, chat_id: str, text: str, by_voice: bool = False, by_phone: bool = False) -> dict:
+    def _spawn_worker_agent(self, chat: Chat, model: dict, mode: str, on_event):
+        """Create an independent agent process for one parallel worker (no shared session)."""
+        from abdoh.codoh.agents import opencode
+
+        folder = Path(chat.data["folder"])
+        account = model["account"]
+        kind = model.get("agent") or agent_for(account, model.get("model", ""))
+        settings = {
+            "model": model.get("model", ""),
+            "mode": mode,
+            "effort": chat.data.get("effort", ""),
+            "session_id": "",
+        }
+        if account == "openrouter":
+            key = self.cfg.openrouter_api_key
+            if not key:
+                raise RuntimeError(opencode.NO_KEY)
+            if kind == "claude" and self.claude_exe():
+                return self._make_claude(
+                    self.claude_exe(),
+                    folder,
+                    on_event,
+                    extra_env=opencode.claude_env(key),
+                    **settings,
+                )
+            if kind == "codex" and self.codex.exe() is not None:
+                return self._make_codex(
+                    self.codex.exe(),
+                    folder,
+                    on_event,
+                    extra_env=opencode.codex_env(self.cfg.app_dir, key),
+                    **settings,
+                )
+            exe = self.opencode.exe()
+            if exe is None:
+                status = self.opencode.setup()
+                why = OPENCODE_WHY.get(
+                    status["state"], status.get("error") or OPENCODE_WHY["missing"]
+                )
+                raise RuntimeError(why.format(percent=round(100 * status.get("progress", 0))))
+            return self._make_opencode(
+                exe, folder, on_event, key=key, app_dir=self.cfg.app_dir, **settings
+            )
+        if kind == "claude":
+            exe = self.claude_exe()
+            if not exe:
+                raise RuntimeError(NO_CLAUDE)
+            return self._make_claude(exe, folder, on_event, **settings)
+        setup, why, make = {
+            "gemini": (self.agy, GEMINI_WHY, self._make_agy),
+        }.get(account, (self.codex, CODEX_WHY, self._make_codex))
+        ready = self.accounts()[account]
+        exe = setup.exe()
+        if not ready["ready"] or exe is None:
+            raise RuntimeError(ready["why"] or why["missing"])
+        return make(exe, folder, on_event, **settings)
+
+    def send(
+        self,
+        chat_id: str,
+        text: str,
+        by_voice: bool = False,
+        by_phone: bool = False,
+        attachments: list[dict] | None = None,
+        target: str = "",
+    ) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
         says when the chat needs the user and when it's done), or from the phone (`by_phone`:
-        the phone is told instead)."""
+        the phone is told instead). `attachments`: attached files/images; `target`: optional
+        `account:model` for model-targeted queueing while the chat is busy."""
+        from abdoh.codoh import attachments as codoh_attachments
+
         text = str(text or "").strip()
+        attached = codoh_attachments.normalize(attachments)
         chat = self._chat(chat_id)
-        if chat is None or not text:
+        if chat is None or (not text and not attached):
             return {"ok": False, "error": "Nothing to send."}
+        if not text and attached:
+            text = "Please inspect the attached file(s)."
         with chat.lock:
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
-                planned = self._plan(chat, text, by_voice, by_phone)
+                planned = self._plan(chat, text, by_voice, by_phone, attachments=attached)
                 if planned is not None:
                     return planned
             match, rest, refused = self._mention(chat, text)
             if refused is not None:
                 return refused
+            if match is None and target:
+                match = self._model_entry(str(target))
             if chat.running:  # it goes next, when this reply ends (and then it's its own)
-                if match is not None and not rest:
+                if match is not None and not rest and not attached:
                     return {"ok": False, "error": BUSY}
-                chat.queue.append((text, by_voice, by_phone, match, rest))
+                chat.queue.append(
+                    {
+                        "id": new_id(),
+                        "text": text,
+                        "raw": rest,
+                        "by_voice": by_voice,
+                        "by_phone": by_phone,
+                        "match": match,
+                        "attachments": attached,
+                    }
+                )
                 chat.bump()
                 log.info("Codoh: a message queued in %s", Path(chat.data["folder"]).name)
                 return {"ok": True, "queued": True}
@@ -807,15 +1046,21 @@ class Codoh:
             said = text
             if match is not None:  # "@sonnet add the tests": that model does it
                 self._use(chat, match)
-                if not rest:  # only "@opus": the chat goes on with it
+                if not rest and not attached:  # only "@opus": the chat goes on with it
                     self._save(chat)
                     return {"ok": True, "chat": chat.summary()}
             text = rest
             account = chat.data["account"]
-            target = self._next_account(account) if self._resting(account) else None
-            if target is not None:
-                self._move(chat, target, "", note=self._moved_text(account, target))
-            chat.add("user", text=said)
+            next_acc = self._next_account(account) if self._resting(account) else None
+            if next_acc is not None:
+                self._move(chat, next_acc, "", note=self._moved_text(account, next_acc))
+            user_fields = {"text": said}
+            if attached:
+                user_fields["attachments"] = [
+                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
+                    for a in attached
+                ]
+            chat.add("user", **user_fields)
             if chat.data.get("title") in (None, "", NEW_CHAT):
                 chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
             self._save(chat)
@@ -824,7 +1069,7 @@ class Codoh:
                 Path(chat.data["folder"]).name,
                 chat.data.get("model") or chat.data["agent"],
             )
-            return self._run(chat, text)
+            return self._run(chat, text, attachments=attached)
 
     def _mention(self, chat: Chat, text: str) -> tuple[dict | None, str, dict | None]:
         """ "@sonnet add the tests": (that model, "add the tests", None). Without a mention:
@@ -863,12 +1108,22 @@ class Codoh:
                      if i.get("kind") == "assistant" and i.get("by")), None)  # fmt: skip
         data["handoff"] = summary(before, who(made) if made else "an earlier one")
 
-    def _run(self, chat: Chat, text: str, join: bool = True) -> dict:
+    def _run(
+        self,
+        chat: Chat,
+        text: str,
+        join: bool = True,
+        attachments: list[dict] | None = None,
+    ) -> dict:
         """Hand the message to the agent (with the summary first after a move; not for a
         step: its handoff has what it needs)."""
+        from abdoh.codoh import attachments as codoh_attachments
+
         if join:
             self._joins(chat)
         handoff = chat.data.pop("handoff", "") if join else ""
+        prompt, images = codoh_attachments.prepare_prompt(text, attachments)
+        full = handoff + prompt if handoff else prompt
         try:
             refused = self._credit_first(chat)
             if refused:
@@ -877,7 +1132,10 @@ class Codoh:
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
-            agent.send(handoff + text if handoff else text)
+            if images:
+                agent.send(full, images=images)
+            else:
+                agent.send(full)
         except RuntimeError as e:
             chat.running = False
             chat.status = ""
@@ -935,10 +1193,20 @@ class Codoh:
 
     def stop(self, chat_id: str) -> dict:
         chat = self._chat(chat_id)
-        if chat is not None and chat.running and chat.proc is not None:
-            chat.status = "Stopping"
-            chat.bump()
-            chat.proc.interrupt()
+        if chat is None or not chat.running:
+            return {"ok": True}
+        with chat.lock:
+            workers = list(chat.workers.values())
+            proc = chat.proc
+            if workers or proc is not None:
+                chat.status = "Stopping"
+                chat.bump()
+        for worker in workers:
+            wproc = worker.get("proc")
+            if wproc is not None:
+                wproc.interrupt()
+        if proc is not None and not workers:
+            proc.interrupt()
         return {"ok": True}
 
     def answer(self, chat_id: str, item_id: str, decision: str, answers=None) -> dict:
@@ -962,9 +1230,18 @@ class Codoh:
             item["state"] = "allowed" if allow else "denied"
             if decision == "always":
                 item["state"] = "always"
-            chat.status = "Working" if allow else "Thinking"
+            worker = chat.workers.get(item.get("section") or "")
+            if worker is not None:
+                header = chat.by_id.get(item.get("section") or "")
+                if header is not None:
+                    header["worker_status"] = "Working" if allow else "Thinking"
+                    chat.bump(header)
+                self._refresh_workers_status(chat)
+                agent = worker.get("proc")
+            else:
+                chat.status = "Working" if allow else "Thinking"
+                agent = chat.proc
             chat.bump(item)
-            agent = chat.proc
         if agent is not None:
             agent.answer(
                 item["request_id"],
@@ -987,7 +1264,14 @@ class Codoh:
 
     # ----- one task, several agents (codoh/steps.py) -----
 
-    def _plan(self, chat: Chat, text: str, by_voice: bool, by_phone: bool) -> dict | None:
+    def _plan(
+        self,
+        chat: Chat,
+        text: str,
+        by_voice: bool,
+        by_phone: bool,
+        attachments: list[dict] | None = None,
+    ) -> dict | None:
         """A message for several models becomes steps: their plan card, or (by voice, from the
         phone, or with codoh_steps_at_once) the first step right away. None: it isn't one."""
         groups = self._ready_groups()  # the chat's own account first, then the user's order
@@ -999,11 +1283,17 @@ class Codoh:
         if not Path(chat.data["folder"]).is_dir():
             return {"ok": False, "error": FOLDER_GONE}
         chat.voice, chat.phone = by_voice, by_phone
-        chat.add("user", text=text)
+        user_fields = {"text": text}
+        if attachments:
+            user_fields["attachments"] = [
+                {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attachments
+            ]
+        chat.add("user", **user_fields)
         if chat.data.get("title") in (None, "", NEW_CHAT):
             chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
         run = {"goal": text, "state": "planned", "current": 0,
                "mode": chat.data.get("mode", DEFAULT_MODE), "started": 0.0,
+               "attachments": list(attachments or []),
                "steps": [{**step, "state": "waiting", "answer": "", "error": "", "item": "",
                           "seconds": 0.0, "started": 0.0} for step in found]}  # fmt: skip
         card = chat.add("steps", run=run)
@@ -1057,6 +1347,20 @@ class Codoh:
                 step["task"] = task
             if changes.get("kind") in runs.KINDS:
                 step["kind"] = changes["kind"]
+            if "parallel" in changes and run["state"] == "planned" and n > 0:
+                if changes["parallel"]:
+                    step["stage"] = steps[n - 1].get("stage", n - 1)
+                else:
+                    step["stage"] = steps[n - 1].get("stage", n - 1) + 1
+                    for later in steps[n + 1 :]:
+                        if later.get("stage", 0) >= step["stage"]:
+                            later["stage"] = later.get("stage", 0) + 1
+                counts_by_stage: dict[int, int] = {}
+                for s in steps:
+                    st = int(s.get("stage", 0))
+                    counts_by_stage[st] = counts_by_stage.get(st, 0) + 1
+                for s in steps:
+                    s["parallel"] = counts_by_stage.get(int(s.get("stage", 0)), 1) > 1
             if changes.get("remove"):
                 if run["state"] != "planned" or len(steps) <= 2:
                     return {"ok": False, "error": ONE_STEP}
@@ -1076,7 +1380,7 @@ class Codoh:
             if run is None:
                 return {"ok": False, "error": STEPS_GONE}
             state = run["state"]
-            if action in ("stop", "skip") and chat.running and chat.section:
+            if action in ("stop", "skip") and chat.running and (chat.section or chat.workers):
                 if action == "skip":
                     run["skip"] = True  # the step stops, and the next one begins
                 return self.stop(chat_id)
@@ -1120,13 +1424,377 @@ class Codoh:
         run["started"] = self._now()
         return self._go(chat, run, 0)
 
+    @staticmethod
+    def _stage_indices(run: dict, start_n: int) -> list[int]:
+        """All waiting steps sharing the stage of `start_n` (or just `[start_n]` for sequential
+        or retried steps)."""
+        steps = run["steps"]
+        step = steps[start_n]
+        if step.get("with") or not step.get("parallel") or "stage" not in step:
+            return [start_n]
+        target_stage = step["stage"]
+        peers = [
+            i
+            for i, s in enumerate(steps)
+            if s.get("stage") == target_stage and s.get("state") in ("waiting", "failed", "stopped")
+        ]
+        return peers if len(peers) >= 2 else [start_n]
+
     def _go(self, chat: Chat, run: dict, n: int) -> dict:
-        """Step `n` starts (again)."""
+        """Step `n` (or its whole parallel stage) starts."""
+        indices = self._stage_indices(run, n)
+        if len(indices) >= 2:
+            return self._start_parallel_stage(chat, run, indices)
         text = self._step_begin(chat, run, n)
         if text is None:
             step = run["steps"][n]
             return {"ok": False, "error": step.get("error") or NOT_READY}
-        return self._run(chat, text, join=False)
+        return self._run(chat, text, join=False, attachments=run.get("attachments"))
+
+    def _start_parallel_stage(self, chat: Chat, run: dict, indices: list[int]) -> dict:
+        """Launch 2+ steps concurrently as independent agent workers in the same stage."""
+        from abdoh.codoh import attachments as codoh_attachments
+
+        folder = Path(chat.data["folder"])
+        if not folder.is_dir():
+            run["current"] = indices[0]
+            self._step_failed(chat, run, FOLDER_GONE)
+            return {"ok": False, "error": FOLDER_GONE}
+
+        now = self._now()
+        stage_id = int(run["steps"][indices[0]].get("stage", 0))
+        changes = self._changes_text(folder) if stage_id > 0 else ""
+        run["current"], run["state"] = indices[0], "running"
+        chat.section = ""
+        chat.running = True
+        chat.started = now
+        chat.status = f"{len(indices)} agents working"
+
+        to_launch: list[tuple[str, dict, str, list[dict]]] = []
+        errors: list[tuple[int, str]] = []
+        ready_accounts = self.accounts()
+
+        for idx in indices:
+            step = run["steps"][idx]
+            model = step["model"]
+            name = runs.step_name(step)
+            header = chat.add(
+                "step",
+                n=idx + 1,
+                of=len(run["steps"]),
+                kind_of=step["kind"],
+                task=step["task"],
+                state="running",
+                started=now,
+                seconds=0.0,
+                summary="",
+                error="",
+                name=name,
+                stage=stage_id,
+                parallel=True,
+                worker_status="Starting",
+                round=0,
+                rounds=0,
+                by={"agent": model["agent"], "account": model["account"], "model": model["model"]},
+            )
+            step.update(state="running", item=header["id"], started=now, answer="", error="")
+            ready = ready_accounts.get(model["account"]) or {}
+            if not ready.get("ready"):
+                msg = ready.get("why") or NOT_READY
+                step.update(state="failed", error=msg)
+                header.update(state="failed", error=msg, worker_status="Failed")
+                errors.append((idx, msg))
+                continue
+            mode = "plan" if step["kind"] in runs.READ_ONLY else run["mode"]
+            prompt_raw = runs.handoff(run["goal"], run["steps"], idx, changes)
+            prompt_text, images = codoh_attachments.prepare_prompt(
+                prompt_raw, run.get("attachments")
+            )
+            sec_id = header["id"]
+            on_ev = lambda ev, sec=sec_id: self._on_worker_event(chat, sec, ev)  # noqa: E731
+            try:
+                proc = self._spawn_worker_agent(chat, model, mode, on_ev)
+            except RuntimeError as e:
+                step.update(state="failed", error=str(e))
+                header.update(state="failed", error=str(e), worker_status="Failed")
+                errors.append((idx, str(e)))
+                continue
+            worker = {
+                "n": idx,
+                "section": sec_id,
+                "proc": proc,
+                "writing": None,
+                "tools": {},
+                "mode": mode,
+                "model": model,
+                "by": {
+                    "agent": model["agent"],
+                    "account": model["account"],
+                    "model": model["model"],
+                },
+                "started": now,
+            }
+            chat.workers[sec_id] = worker
+            to_launch.append((sec_id, worker, prompt_text, images))
+
+        self._bump_card(chat)
+        self._save(chat)
+
+        if not to_launch:
+            first_idx, first_err = errors[0] if errors else (indices[0], NOT_READY)
+            run["current"] = first_idx
+            self._step_failed(chat, run, first_err)
+            return {"ok": False, "error": first_err}
+
+        for sec_id, worker, prompt_text, images in to_launch:
+            try:
+                header = chat.by_id.get(sec_id)
+                if header is not None:
+                    header["worker_status"] = "Thinking"
+                    chat.bump(header)
+                if images:
+                    worker["proc"].send(prompt_text, images=images)
+                else:
+                    worker["proc"].send(prompt_text)
+            except RuntimeError as e:
+                self._on_worker_event(chat, sec_id, {"type": "done", "ok": False, "error": str(e)})
+        self._refresh_workers_status(chat)
+        log.info("Codoh: started %d parallel agents in stage %d", len(to_launch), stage_id + 1)
+        return {"ok": True, "rev": chat.rev}
+
+    def _refresh_workers_status(self, chat: Chat) -> None:
+        if not chat.workers:
+            return
+        waiting = any(
+            i.get("kind") == "approval"
+            and i.get("state") == "waiting"
+            and i.get("section") in chat.workers
+            for i in chat.items
+        )
+        if waiting:
+            chat.status = "Waiting for you"
+        else:
+            count = len(chat.workers)
+            chat.status = (
+                f"{count} agents working" if count > 1 else "1 agent finishing"
+            )
+        chat.bump()
+
+    def _on_worker_event(self, chat: Chat, section_id: str, event: dict) -> None:
+        kind = event.get("type")
+        allowed = None
+        refused = None
+        proc_for_reply = None
+        proc_to_close = None
+        said = ""
+        advance_to: int | None = None
+        with chat.lock:
+            worker = chat.workers.get(section_id)
+            run = chat.run
+            if worker is None or run is None:
+                return
+            header = chat.by_id.get(section_id) or {}
+            by = worker["by"]
+            if kind == "ready" or kind == "session":
+                return
+            if kind == "note":
+                chat.add("note", text=str(event.get("text") or ""), section=section_id)
+                return
+            if kind == "status":
+                header["worker_status"] = (
+                    event.get("text") or header.get("worker_status") or "Working"
+                )
+                chat.bump(header)
+                return
+            if kind == "text":
+                item = chat.by_id.get(worker["writing"] or "")
+                if item is None:
+                    item = chat.add("assistant", text="", section=section_id, by=by)
+                    worker["writing"] = item["id"]
+                item["text"] += event.get("delta", "")
+                header["worker_status"] = "Writing"
+                chat.bump(item)
+                chat.bump(header)
+                return
+            if kind == "tool":
+                worker["writing"] = None
+                found = cards.card(
+                    event.get("name", ""), event.get("input") or {}, Path(chat.data["folder"])
+                )
+                found["kind_of"] = found.pop("kind")
+                item = chat.add("tool", section=section_id, by=by, **found)
+                worker["tools"][event.get("id", "")] = item["id"]
+                doing = DOING.get(item["kind_of"], "Working")
+                header["worker_status"] = f"{doing} {item['title']}".strip()[:60]
+                chat.bump(header)
+                return
+            if kind == "tool_result":
+                item = chat.by_id.get(worker["tools"].get(event.get("id", ""), ""))
+                if item is not None:
+                    kind_of = item.pop("kind_of", "")
+                    item["kind"] = kind_of
+                    cards.finish(
+                        item,
+                        event.get("ok", True),
+                        event.get("output", ""),
+                        event.get("result"),
+                        Path(chat.data["folder"]),
+                    )
+                    item["kind_of"], item["kind"] = item["kind"], "tool"
+                    chat.bump(item)
+                header["worker_status"] = "Thinking"
+                chat.bump(header)
+                return
+            if kind == "approval" and event.get("tool") == "ExitPlanMode":
+                plan = str((event.get("input") or {}).get("plan") or "").strip()
+                if plan:
+                    chat.add("assistant", text=plan, section=section_id, by=by)
+                worker["writing"] = None
+                refused = (event.get("id", ""), EXIT_PLAN)
+                proc_for_reply = worker["proc"]
+            elif kind == "approval" and self._mode_allows(worker["mode"], event.get("tool", "")):
+                allowed = (event.get("id", ""), event.get("input") or {})
+                proc_for_reply = worker["proc"]
+            elif kind == "approval":
+                worker["writing"] = None
+                if event.get("tool") == QUESTION:
+                    found = {"kind": "question", "title": "", "detail": "", "diff": ""}
+                else:
+                    found = cards.card(
+                        event.get("tool", ""), event.get("input") or {}, Path(chat.data["folder"])
+                    )
+                item = chat.add(
+                    "approval",
+                    section=section_id,
+                    by=by,
+                    request_id=event.get("id", ""),
+                    tool=event.get("tool", ""),
+                    kind_of=found["kind"],
+                    title=found["title"],
+                    detail=found["detail"],
+                    diff=found["diff"],
+                    description=event.get("description", ""),
+                    input=event.get("input") or {},
+                    suggestions=event.get("suggestions") or [],
+                    state="waiting",
+                )
+                tool = chat.by_id.get(worker["tools"].get(event.get("tool_use_id", ""), ""))
+                if tool is not None:
+                    tool["status"] = "waiting"
+                    chat.bump(tool)
+                header["worker_status"] = "Waiting for you"
+                chat.bump(header)
+                chat.bump(item)
+                self._refresh_workers_status(chat)
+                if self._speaks_up(chat):
+                    from abdoh.codoh.voice import notice
+
+                    question = item.get("tool") == QUESTION
+                    said = notice("question" if question else "approval", "", item)
+                    self._tell(said, still=lambda: item.get("state") == "waiting", chat=chat)
+                return
+            if kind == "done":
+                n = worker["n"]
+                step = run["steps"][n]
+                for item in chat.items:
+                    if item.get("section") != section_id:
+                        continue
+                    if item.get("kind") == "approval" and item.get("state") == "waiting":
+                        item["state"] = "expired"
+                        chat.bump(item)
+                    if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
+                        item["status"] = "stopped" if event.get("stopped") else "done"
+                        chat.bump(item)
+                step["seconds"] = round(self._now() - (step.get("started") or self._now()), 1)
+                section_items = [i for i in chat.items if i.get("section") == section_id]
+                answer = next(
+                    (
+                        i["text"]
+                        for i in reversed(section_items)
+                        if i.get("kind") == "assistant" and str(i.get("text", "")).strip()
+                    ),
+                    "",
+                )
+                if event.get("stopped"):
+                    step.update(state="stopped", answer=answer)
+                    header.update(state="stopped", seconds=step["seconds"], worker_status="Stopped")
+                elif event.get("error") or event.get("limit"):
+                    err = event.get("error") or LIMIT_STAYS
+                    step.update(state="failed", error=err, answer=answer)
+                    header.update(
+                        state="failed", error=err, seconds=step["seconds"], worker_status="Failed"
+                    )
+                else:
+                    step.update(state="done", answer=answer)
+                    header.update(
+                        state="done",
+                        seconds=step["seconds"],
+                        summary=runs.folded(step, section_items),
+                        worker_status="Done",
+                    )
+                chat.workers.pop(section_id, None)
+                proc_to_close = worker.get("proc")
+                self._bump_card(chat, header)
+
+                if chat.workers:
+                    self._refresh_workers_status(chat)
+                    self._save(chat)
+                else:
+                    # Entire parallel stage finished!
+                    stage_id = step.get("stage")
+                    stage_steps = [
+                        (i, s) for i, s in enumerate(run["steps"]) if s.get("stage") == stage_id
+                    ]
+                    if any(s["state"] == "stopped" for _, s in stage_steps):
+                        chat.running, chat.status, chat.section = False, "", ""
+                        run["state"] = "stopped"
+                        self._next_queued(chat, stopped=True)
+                        self._restore_mode(chat, run)
+                        chat.add("note", text="Stopped.")
+                        self._bump_card(chat)
+                        self._save(chat)
+                    elif any(s["state"] == "failed" for _, s in stage_steps):
+                        failed_i, failed_s = next(
+                            (i, s) for i, s in stage_steps if s["state"] == "failed"
+                        )
+                        run["current"] = failed_i
+                        chat.running, chat.status, chat.section = False, "", ""
+                        run["state"] = "failed"
+                        self._restore_mode(chat, run)
+                        self._bump_card(chat)
+                        self._save(chat)
+                        if self._speaks_up(chat):
+                            said = self._done_notice(chat, {"error": failed_s.get("error")})
+                    else:
+                        after = next(
+                            (
+                                i
+                                for i, s in enumerate(run["steps"])
+                                if s.get("state") == "waiting"
+                            ),
+                            None,
+                        )
+                        if after is None:
+                            chat.running, chat.status = False, ""
+                            self._finish_run(chat, run)
+                            if self._speaks_up(chat):
+                                said = self._done_notice(chat, {})
+                        else:
+                            advance_to = after
+        if allowed is not None and proc_for_reply is not None:
+            proc_for_reply.answer(allowed[0], True, data=allowed[1])
+        if refused is not None and proc_for_reply is not None:
+            proc_for_reply.answer(refused[0], False, note=refused[1])
+        if proc_to_close is not None:
+            try:
+                proc_to_close.close()
+            except Exception:
+                pass
+        if said and kind == "done":
+            self._tell(said, chat=chat)
+        if advance_to is not None:
+            with chat.lock:
+                self._go(chat, chat.run, advance_to)
 
     @staticmethod
     def _next_step(run: dict, n: int) -> int | None:
@@ -1232,7 +1900,8 @@ class Codoh:
         step["talk"].append({"name": speaker["name"], "text": rest, "agreed": yes})
         step["in_row"] = step.get("in_row", 0) + 1 if yes else 0
         while chat.queue:  # the user wrote in: it goes into the next turn, as theirs
-            typed, *_ = chat.queue.pop(0)
+            entry = chat.queue.pop(0)
+            typed = entry["text"]
             chat.add("user", text=typed)
             step["talk"].append({"name": "The user", "text": typed, "user": True})
             step["in_row"] = 0
@@ -1354,8 +2023,9 @@ class Codoh:
         header.update(state="done", seconds=step["seconds"], summary=runs.folded(step, section))
         return self._after_step(chat, run, n, header)
 
-    def _after_step(self, chat: Chat, run: dict, n: int, header: dict) -> str | None:
-        """A step is done: the next one begins (its handoff), or the run ends (None)."""
+    def _after_step(self, chat: Chat, run: dict, n: int, header: dict):
+        """A step is done: the next one begins (its handoff, or launches a parallel stage),
+        or the run ends (None)."""
         from abdoh.claude import health
 
         health.worked(HEALTH.get(chat.data["account"], ""))
@@ -1363,6 +2033,10 @@ class Codoh:
         after = self._next_step(run, n)
         if after is None:
             self._finish_run(chat, run)
+            return None
+        indices = self._stage_indices(run, after)
+        if len(indices) >= 2:
+            self._start_parallel_stage(chat, run, indices)
             return None
         return self._step_begin(chat, run, after)
 
@@ -1713,7 +2387,12 @@ class Codoh:
                 before = chat.run["current"]
                 resend = self._step_done(chat, event)
                 run = chat.run
-                if resend is None and self._speaks_up(chat) and run["state"] in ("done", "failed"):
+                if (
+                    resend is None
+                    and not chat.workers
+                    and self._speaks_up(chat)
+                    and run["state"] in ("done", "failed")
+                ):
                     step = run["steps"][run["current"]]
                     failed = {"error": step.get("error")} if run["state"] == "failed" else {}
                     said = self._done_notice(chat, failed)
@@ -1736,7 +2415,11 @@ class Codoh:
             self._tell(said, chat=chat)
         if resend is not None:
             with chat.lock:
-                self._run(chat, resend, join=not chat.section)
+                if isinstance(resend, tuple):
+                    resend_text, resend_att = resend
+                else:
+                    resend_text, resend_att = resend, None
+                self._run(chat, resend_text, join=not chat.section, attachments=resend_att)
 
     def _done(self, chat: Chat, event: dict) -> str | None:
         """The reply ended. Returns the message to send again when the chat moved to another
@@ -1781,18 +2464,23 @@ class Codoh:
         return self._next_account(account)
 
     def seen(self, chat_id: str) -> bool:
-        """The user is looking at this chat: on the Codoh page, in Abdoh's open window."""
+        """The user is actively looking at this chat: on the Codoh page, in Abdoh's open and
+        focused foreground window."""
         try:
-            window = bool(self.window_open())
+            window = bool(self.window_open()) and bool(self.window_focused())
         except Exception:
             window = False
         return window and self.page_open and self.viewing == chat_id
 
     def _speaks_up(self, chat: Chat) -> bool:
-        """Abdoh says when this chat needs the user or is done: always when the voice sent its
-        latest message or the user is away, else when they aren't looking at it (the card
-        shows it then)."""
-        return chat.voice or chat.phone or not self.seen(chat.data.get("id", "")) or self._away()
+        """Abdoh speaks up when this chat needs the user or is done: always when voice/phone
+        started it or the user is away, and by default (codoh_notify) whenever the user isn't
+        actively focused on this Codoh chat."""
+        if chat.voice or chat.phone or self._away():
+            return True
+        if not getattr(self.cfg, "codoh_notify", True):
+            return False
+        return not self.seen(chat.data.get("id", ""))
 
     def _away(self) -> bool:
         try:
@@ -1801,24 +2489,30 @@ class Codoh:
             log.debug("Couldn't tell if the user is away", exc_info=True)
             return False
 
-    def _next_queued(self, chat: Chat, stopped: bool) -> str | None:
+    def _next_queued(self, chat: Chat, stopped: bool):
         """A reply ended: the next queued message, to send now (None if there's none). Stopped:
         the queue is dropped (you stopped to change course)."""
         if not chat.queue:
             return None
         if stopped:
-            for text, *_ in chat.queue:
-                chat.add("note", text=f"Not sent: {text}")
+            for entry in chat.queue:
+                chat.add("note", text=f"Not sent: {entry['text']}")
             chat.queue.clear()
             self._save(chat)
             return None
-        said, by_voice, by_phone, match, text = chat.queue.pop(0)
-        if match is not None:  # "@opus and the docs": it goes on with Opus
-            self._use(chat, match)
-        chat.add("user", text=said)
+        entry = chat.queue.pop(0)
+        if entry.get("match") is not None:  # "@opus and the docs" or targeted queue item
+            self._use(chat, entry["match"])
+        attached = entry.get("attachments") or []
+        user_fields = {"text": entry["text"]}
+        if attached:
+            user_fields["attachments"] = [
+                {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
+            ]
+        chat.add("user", **user_fields)
         self._save(chat)
-        chat.voice, chat.phone = by_voice, by_phone
-        return text
+        chat.voice, chat.phone = entry.get("by_voice", False), entry.get("by_phone", False)
+        return (entry["raw"], attached) if attached else entry["raw"]
 
     def _done_notice(self, chat: Chat, event: dict) -> str:
         from abdoh.codoh.voice import notice
@@ -1875,3 +2569,8 @@ class Codoh:
         for chat in chats:
             if chat.proc is not None:
                 chat.proc.close()
+            for worker in list(chat.workers.values()):
+                if worker.get("proc") is not None:
+                    worker["proc"].close()
+            chat.workers.clear()
+        self.terminals.close_all()

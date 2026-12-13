@@ -132,6 +132,11 @@ class UiState:
                 self._voice_download = value or None
             elif kind == "history":
                 self._history.append(value)
+            elif kind == "history_replace":
+                if self._history and str(self._history[-1]).startswith("You: "):
+                    self._history[-1] = value
+                else:
+                    self._history.append(value)
             elif kind == "chat_card":  # what the AI shows in the chat (story 188): kept in
                 # the day's conversation where it came, and replaced while it grows
                 mark = f"{CARD_MARK}{value['id']}\x00"
@@ -757,6 +762,12 @@ class AppApi:
             cfg = _save_settings(self._cfg.app_dir, changes)
         except SettingsError as e:
             return {"ok": False, "error": str(e)}
+        if (
+            self._window is not None
+            and hasattr(self._window, "set_theme")
+            and "theme" in (changes or {})
+        ):
+            self._window.set_theme(cfg.theme)
         self._bus.request("settings_changed")
         return {"ok": True, "settings": settings_view(cfg), "restart": self._restart_needed(cfg)}
 
@@ -1090,8 +1101,48 @@ class AppApi:
     def codoh_chat(self, chat_id, since=0) -> dict:
         return self._codoh_manager().chat(str(chat_id), int(since or 0))
 
-    def codoh_send(self, chat_id, text) -> dict:
-        return self._codoh_manager().send(str(chat_id), str(text or ""))
+    def codoh_send(self, chat_id, text, attachments=None, target="") -> dict:
+        return self._codoh_manager().send(
+            str(chat_id),
+            str(text or ""),
+            attachments=list(attachments or []),
+            target=str(target or ""),
+        )
+
+    def codoh_pick_files(self, chat_id) -> dict:
+        """Open Windows' multi-file picker and attach chosen files to this Codoh chat."""
+        if self._window is None or not hasattr(self._window, "pick_files"):
+            return {"ok": False, "error": "File picker isn't available here."}
+        chat = self._codoh_manager().chat(str(chat_id or ""), look=False)
+        folder = (chat.get("chat") or {}).get("folder", "") if chat.get("ok") else ""
+        chosen = self._window.pick_files(directory=folder, allow_multiple=True)
+        if not chosen:
+            return {"ok": False, "cancelled": True}
+        return self._codoh_manager().attach_paths(str(chat_id or ""), chosen)
+
+    def codoh_attach_project_file(self, chat_id, rel_path) -> dict:
+        return self._codoh_manager().attach_project_file(str(chat_id or ""), str(rel_path or ""))
+
+    def codoh_attach_data(self, chat_id, name, data_b64, mime="") -> dict:
+        return self._codoh_manager().attach_data(
+            str(chat_id or ""), str(name or ""), str(data_b64 or ""), str(mime or "")
+        )
+
+    def codoh_queue_remove(self, chat_id, item_id) -> dict:
+        return self._codoh_manager().queue_remove(str(chat_id or ""), str(item_id or ""))
+
+    def codoh_queue_clear(self, chat_id) -> dict:
+        return self._codoh_manager().queue_clear(str(chat_id or ""))
+
+    def codoh_dictate_start(self) -> dict:
+        if self._daemon is None or not hasattr(self._daemon, "start_dictation"):
+            return {"ok": False, "error": "Voice dictation isn't available right now."}
+        return self._daemon.start_dictation()
+
+    def codoh_dictate_stop(self, cancel=False) -> dict:
+        if self._daemon is None or not hasattr(self._daemon, "stop_dictation"):
+            return {"ok": False, "error": "Voice dictation isn't available right now."}
+        return self._daemon.stop_dictation(cancel=bool(cancel))
 
     def codoh_stop(self, chat_id) -> dict:
         return self._codoh_manager().stop(str(chat_id))
@@ -1123,6 +1174,10 @@ class AppApi:
         elif self._codoh is not None:
             self._codoh.page_open = False
 
+    def window_focused(self, focused) -> None:
+        """Whether Abdoh's window currently has focus (for proactive Codoh alerts)."""
+        self._bus.request("window_focused", bool(focused))
+
     def codoh_configure(self, chat_id, changes) -> dict:
         return self._codoh_manager().configure(str(chat_id), dict(changes or {}))
 
@@ -1138,6 +1193,29 @@ class AppApi:
     def codoh_diff(self, folder, path) -> dict:
         return self._codoh_manager().diff(str(folder), str(path))
 
+    def codoh_tree(self, folder, rel="") -> dict:
+        return self._codoh_manager().tree(str(folder or ""), str(rel or ""))
+
+    def codoh_find_files(self, folder, query="") -> dict:
+        return self._codoh_manager().find_files(str(folder or ""), str(query or ""))
+
+    def codoh_read_file(self, folder, path, line=1, limit=300) -> dict:
+        return self._codoh_manager().read_file(
+            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
+        )
+
+    def codoh_term_run(self, chat_id, command) -> dict:
+        return self._codoh_manager().term_run(str(chat_id or ""), str(command or ""))
+
+    def codoh_term_poll(self, chat_id, since=0) -> dict:
+        return self._codoh_manager().term_poll(str(chat_id or ""), int(since or 0))
+
+    def codoh_term_stop(self, chat_id) -> dict:
+        return self._codoh_manager().term_stop(str(chat_id or ""))
+
+    def codoh_term_clear(self, chat_id) -> dict:
+        return self._codoh_manager().term_clear(str(chat_id or ""))
+
     def codoh_reveal(self, path) -> bool:
         """Show a project folder (or a file in it) in Explorer."""
         target = Path(str(path or ""))
@@ -1146,27 +1224,17 @@ class AppApi:
         self._open_path(target if target.is_dir() else target.parent)
         return True
 
-    def codoh_open_editor(self, folder) -> dict:
-        """Open the project in VS Code (or Cursor) when installed, else in Explorer."""
-        import shutil
-        import subprocess
+    def codoh_open_editor(self, folder, path="", line=0) -> dict:
+        """Open the project (or a specific file/line inside it) in VS Code or Cursor, else
+        Explorer."""
+        from abdoh.codoh import workspace
 
-        target = Path(str(folder or ""))
-        if not target.is_dir():
-            return {"ok": False, "error": "That folder doesn't exist."}
-        for name in ("code", "cursor"):
-            exe = shutil.which(name)
-            if exe:
-                try:
-                    subprocess.Popen(  # noqa: S603 - the user's own editor, their own folder
-                        [exe, str(target)],
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                    return {"ok": True, "editor": "VS Code" if name == "code" else "Cursor"}
-                except OSError:
-                    continue
-        self._open_path(target)
-        return {"ok": True, "editor": "Explorer"}
+        return workspace.open_in_editor(
+            Path(str(folder or "")),
+            str(path or ""),
+            int(line or 0),
+            open_path=self._open_path,
+        )
 
     # ----- Abdoh's log (Settings → Advanced → Log) -----
 

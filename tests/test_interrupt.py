@@ -349,3 +349,96 @@ def test_a_new_microphone_means_learning_the_room_again():
     assert watch.forgotten == 0
     daemon._new_mic(SimpleNamespace(name="Headset"))
     assert watch.forgotten == 1
+
+
+# ----- Story 215: never snowball into endless growing bubbles -----
+
+
+def test_repeated_video_pauses_while_thinking_never_snowball():
+    """Simulates a video playing with ~1s pauses while Claude thinks: at most one short
+    continuation merges (replacing the bubble in place), then Claude finishes cleanly."""
+    router = Router()
+    watch = FakeWatch()
+    watch.shots = 4
+    daemon = make_daemon(
+        router,
+        ["part two of the video", "part three keeps talking", "part four forever"],
+        watch,
+    )
+    thinking = threading.Event()
+
+    def slow():
+        thinking.set()
+        for _ in range(40):
+            if daemon._interrupted.is_set():
+                return
+            time.sleep(0.005)
+        yield "Done thinking."
+
+    router.replies = [slow, slow, "Should not run"]
+    watch.fire = thinking.is_set
+    daemon._handle_spoken("part one")
+    # At most 1 continuation merge — never 3 or 4 growing bubbles
+    assert len(router.requests) == 2
+    assert router.requests[0] == "part one"
+    assert router.requests[1] == "part one part two of the video"
+    events = daemon.bus.pending_events()
+    history_lines = [(k, v) for k, v in events if k in ("history", "history_replace")]
+    assert ("history", "You: part one") in history_lines
+    assert ("history_replace", "You: part one part two of the video") in history_lines
+    assert sum(1 for k, v in history_lines if k == "history" and v.startswith("You:")) == 1
+
+
+def test_uncertain_wake_does_not_accumulate_while_thinking():
+    """A faint/accidental wake from ambient video lets Claude finish/ignore without
+    snowballing additional spoken sentences onto it."""
+    router = Router()
+    watch = FakeWatch()
+    watch.shots = 3
+    daemon = make_daemon(router, ["more video chatter here", "even more chatter"], watch)
+    thinking = threading.Event()
+
+    def slow():
+        thinking.set()
+        for _ in range(30):
+            if daemon._interrupted.is_set():
+                return
+            time.sleep(0.005)
+        return
+        yield  # pragma: no cover
+
+    router.replies = [slow]
+    watch.fire = thinking.is_set
+    daemon._handle_spoken("random video sentence", woken=(0.45, None))
+    assert router.requests == ["random video sentence"]
+
+
+def test_long_unanswered_transcript_does_not_accumulate():
+    router = Router()
+    watch = FakeWatch()
+    watch.shots = 2
+    long_text = " ".join(["talking"] * 30)  # > MAX_CONTINUE_CHARS
+    daemon = make_daemon(router, ["even more talking here"], watch)
+    thinking = threading.Event()
+
+    def slow():
+        thinking.set()
+        for _ in range(30):
+            if daemon._interrupted.is_set():
+                return
+            time.sleep(0.005)
+        yield "Okay."
+
+    router.replies = [slow]
+    watch.fire = thinking.is_set
+    daemon._handle_spoken(long_text)
+    assert router.requests == [long_text]
+
+
+def test_ui_state_replaces_last_you_bubble_on_history_replace():
+    from abdoh.ui.api import UiState
+
+    state = UiState()
+    state.feed("history", "You: What's the weather")
+    state.feed("history_replace", "You: What's the weather in Paris")
+    assert state.snapshot()["history"] == ["You: What's the weather in Paris"]

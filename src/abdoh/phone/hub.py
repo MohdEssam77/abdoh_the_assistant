@@ -76,11 +76,10 @@ SAID_KEPT = 12
 # phone does: the reply goes on, it stops, the call ends, or it stops and this is asked instead.
 OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
-    {"history", "status", "activity", "claude", "mode", "phone_say", "phone_aside",
-     "phone_question", "phone_call", "phone_done", "phone_step", "phone_image", "phone_note",
-     "phone_file",
-     "board", "board_picture", "phone_codoh", "phone_live", "setting_changed", "phone_alarm",
-     "phone_remote", "phone_reminder", "phone_notify"}
+    {"history", "history_replace", "status", "activity", "claude", "mode", "phone_say",
+     "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step", "phone_image",
+     "phone_note", "phone_file", "board", "board_picture", "phone_codoh", "phone_live",
+     "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify"}
 )  # fmt: skip
 
 
@@ -180,6 +179,7 @@ class PhoneHub:
         lamps: Callable[[], object] | None = None,
         commands: Callable[[], list] | None = None,
         camera_to: Callable[[], Path] | None = None,
+        theme: str = "system",
         today=date.today,
         clock=time.monotonic,
     ):
@@ -220,6 +220,7 @@ class PhoneHub:
         self._status = ""
         self._ai: dict = {}
         self._mode = ""
+        self._theme = str(theme or "system")
         self._speak = False  # the phone whose request is being answered speaks replies
         self._asker = ""  # ... and its id: the events of that answer are for it
         # Requests waiting for their turn: (their text, phone, speak). Each one's turn starts
@@ -287,6 +288,18 @@ class PhoneHub:
                 elif line.startswith("Abdoh: ") and self._in_turn:
                     self._answer = line[7:]
             self._add({"type": "history", "line": line})
+        elif kind == "history_replace":
+            line = str(value or "")
+            if not line.strip():
+                return
+            self._new_day()
+            with self._cond:
+                if self._history and self._history[-1].startswith("You: "):
+                    self._history[-1] = line
+                else:
+                    self._history.append(line)
+                    self._lines += 1
+            self._add({"type": "history_replace", "line": line})
         elif kind == "status":
             self._status = str(value or "")
             self._add({"type": "status", "text": self._status})
@@ -371,8 +384,13 @@ class PhoneHub:
                                         "open": "codoh", "chat": chat}, "high")  # fmt: skip
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
-            self._add({"type": "setting", "key": str(value.get("key") or ""),
-                       "text": str(value.get("text") or "")})  # fmt: skip
+            key = str(value.get("key") or "")
+            if key == "theme" and value.get("value"):
+                self._theme = str(value["value"])
+            event = {"type": "setting", "key": key, "text": str(value.get("text") or "")}
+            if value.get("value") is not None:
+                event["value"] = value["value"]
+            self._add(event)
         elif kind == "phone_alarm":  # {"text", "for"}: a timer or reminder of that phone's
             value = value if isinstance(value, dict) else {}
             text, phone = str(value.get("text") or ""), str(value.get("for") or "")
@@ -538,6 +556,13 @@ class PhoneHub:
 
     # ----- what the page reads -----
 
+    def set_theme(self, theme: str) -> None:
+        theme = str(theme or "system")
+        if theme == self._theme:
+            return
+        self._theme = theme
+        self._add({"type": "setting", "key": "theme", "value": theme, "text": ""})
+
     def state(self) -> dict:
         self.prune_camera()
         with self._cond:
@@ -556,6 +581,7 @@ class PhoneHub:
                 "status": self._status,
                 "ai": dict(self._ai),
                 "mode": self._mode,
+                "theme": self._theme,
             }
 
     def events(
@@ -640,6 +666,7 @@ class PhoneHub:
         waiter: dict | None = None,
         camera: str = "",
         screen: bool = False,
+        handsfree: bool = False,
     ) -> str:
         """A request from the phone (`phone`: its id; its reply is spoken there). `spoken`: it
         was said, not typed (the week's conversations keep which). `files`: the ids of files
@@ -672,6 +699,8 @@ class PhoneHub:
             request["camera"] = str(picture)
             if screen:
                 request["screen"] = True
+        if handsfree:
+            request["handsfree"] = True
         self.bus.request("phone", request)
         return text
 
@@ -849,12 +878,28 @@ class PhoneHub:
         phone: str = "",
         files: list[str] | None = None,
         camera: str = "",
+        in_call: bool = False,
+        handsfree: bool = False,
     ) -> str:
         """A spoken request from the phone: what was heard ("" if nothing), then asked (with
         the files it sent first, and the camera's picture, like a typed one)."""
+        if in_call and handsfree and _too_quiet_for_call(audio):
+            log.info("Ignored quiet background audio during hands-free phone call")
+            return ""
         text = self._transcribe(audio)
+        if in_call and handsfree and _call_noise_text(text):
+            log.info("Ignored short filler/noise on hands-free phone call: %r", text)
+            return ""
         if text:
-            return self.ask(text, speak, phone, spoken=True, files=files, camera=camera)
+            return self.ask(
+                text,
+                speak,
+                phone,
+                spoken=True,
+                files=files,
+                camera=camera,
+                handsfree=handsfree,
+            )
         return text
 
     # ----- "Abdoh, look": the phone's screen (story 180) -----
@@ -946,7 +991,14 @@ class PhoneHub:
         with self._audio_lock:
             self._cameras = {k: p for k, p in self._cameras.items() if p not in old}
 
-    def hear_over(self, audio: bytes, speak: bool = False, phone: str = "") -> dict:
+    def hear_over(
+        self,
+        audio: bytes,
+        speak: bool = False,
+        phone: str = "",
+        camera: str = "",
+        handsfree: bool = False,
+    ) -> dict:
         """What you said over Abdoh's answer on a call (story 146): {"text", "kind", "heard"}.
         "kind": "go_on" (no words, "okay", a word or two, or Abdoh's own voice coming back
         through the phone's microphone: the answer goes on), "stop" ("wait": it stops),
@@ -966,7 +1018,7 @@ class PhoneHub:
         if kind != "go_on":
             self.stop()
         if kind == "request":
-            self.ask(text, speak, phone, spoken=True)
+            self.ask(text, speak, phone, spoken=True, camera=camera, handsfree=handsfree)
         return {"text": text, "kind": kind, "heard": heard}
 
     def _transcribe(self, audio: bytes) -> str:
@@ -1156,6 +1208,38 @@ class PhoneHub:
                 del self._audio[old]
             found = self._audio.get(key)
         return found[0] if found else None
+
+
+def _too_quiet_for_call(audio: bytes) -> bool:
+    """True when hands-free phone call audio is too quiet to be close-mic speech (prevents
+    STT hallucinations from street hiss or distant bystanders)."""
+    if not audio or len(audio) < 640:
+        return True
+    import array
+    import math
+
+    samples = array.array("h")
+    samples.frombytes(audio[: len(audio) - (len(audio) % 2)])
+    if not samples:
+        return True
+    peak = max(abs(s) for s in samples)
+    if peak < 260:
+        return True
+    rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+    return rms < 90.0
+
+
+def _call_noise_text(text: str) -> bool:
+    """True for single-word fillers or tiny scraps on a hands-free call ("um", "uh", "hmm")
+    that shouldn't interrupt or force a "sorry I didn't catch that" reply."""
+    from abdoh.local_skills import interruption_kind
+
+    clean = " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
+    if not clean:
+        return True
+    if clean in {"um", "uh", "uhh", "umm", "hmm", "hm", "ah", "oh", "er", "erm", "the", "a"}:
+        return True
+    return interruption_kind(text) == "nothing"
 
 
 def _picture(path: Path) -> bool:

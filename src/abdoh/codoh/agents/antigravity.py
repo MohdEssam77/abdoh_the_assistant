@@ -26,6 +26,7 @@ from abdoh.codoh.agents.acp import (
     config_option,
     current_model,
     diffs_of,
+    image_block,
     modes_of,
     needs_sign_in,
     output_of,
@@ -210,7 +211,7 @@ class AntigravityChat:
 
     # ----- what the user does -----
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, images: list[dict] | None = None) -> None:
         """A message from the user: starts the agent if needed; the reply comes as events.
         Raises RuntimeError when it can't start."""
         with self._lock:
@@ -223,17 +224,29 @@ class AntigravityChat:
             self._started_at = self.last_used = time.monotonic()
             agent = self._agent
         threading.Thread(
-            target=self._run_turn, args=(agent, text), name="abdoh-agy-turn", daemon=True
+            target=self._run_turn,
+            args=(agent, text, list(images or [])),
+            name="abdoh-agy-turn",
+            daemon=True,
         ).start()
 
-    def _run_turn(self, agent: AcpAgent, text: str) -> None:
+    def _run_turn(self, agent: AcpAgent, text: str, images: list[dict] | None = None) -> None:
         try:
             self._prepare(agent)
             if self._stopping:
                 self._finish("cancelled")
                 return
             self._apply(agent)
-            reason = agent.prompt(self.session_id, [{"type": "text", "text": text}])
+            blocks: list[dict] = []
+            if images and agent.takes_images():
+                for img in images:
+                    try:
+                        raw = Path(img["path"]).read_bytes()
+                    except OSError:
+                        continue
+                    blocks.append(image_block(raw, img.get("mime") or "image/png"))
+            blocks.append({"type": "text", "text": text})
+            reason = agent.prompt(self.session_id, blocks)
             self._finish(reason)
         except AppServerError as e:
             if self.busy:
