@@ -128,6 +128,7 @@ class ClaudeConfig:
     allow_screen: bool = True  # Claude may look at the screen you're using when you ask about it
     allow_self_edit: bool = True  # Claude may change your commands, modes and roles when you ask
     allow_logs: bool = True  # Claude may read Abdoh's log to explain what happened (ACTION logs)
+    allow_browser: bool = False  # Abdoh's own private browser (Epic 16; enabled on first open)
     actions: list[str] = field(default_factory=lambda: list(CLAUDE_ACTIONS))  # it may do these
     folders: list[str] = field(default_factory=list)  # where it may work with files; [] = home
     instructions: str = ""  # your own instructions, sent with every request
@@ -171,6 +172,9 @@ class Config:
     mail_send_without_asking: bool = False  # Gmail (story 178): send without reading it back first
     # A reminder set here also comes to your paired phones as a notification (story 185).
     reminders_to_phone: bool = True
+    # Proactive routine alerts (Epic 16): quiet hours defer non-urgent alerts until morning.
+    quiet_hours: str = "23:00-07:30"
+    routines_to_phone: bool = True
     # Abdoh speaks up this many minutes before a calendar event (0: never; story 186).
     calendar_heads_up_minutes: int = 10
     # A brief of the day (story 190): the first time you talk to Abdoh after this time ("08:00";

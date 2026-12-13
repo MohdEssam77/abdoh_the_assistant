@@ -102,6 +102,10 @@ BACKGROUND = "background"
 # Things Abdoh keeps an eye on (abdoh/watching.py, story 191): checked every so often, and the
 # user is told once when the answer turns to yes (ACTION watch_for: <what> | <how often>).
 WATCH_FOR = "watch_for"
+# Abdoh's own private browser (abdoh/browser/, Epic 16): open interactively or run a task.
+BROWSER = "browser"
+# Stateful recurring routines (abdoh/routines.py, Epic 16): add, list, pause, resume, stop, run.
+ROUTINE = "routine"
 # An app Abdoh was asked to open was already open, so it asked first (story 193): the AI says
 # what to do with it, only in the reply to that question.
 ALREADY_OPEN = "already_open"

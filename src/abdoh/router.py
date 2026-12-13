@@ -22,6 +22,7 @@ from abdoh.claude.reply import (
     ASK_AGAIN,
     BACKGROUND,
     BOARD_PDF,
+    BROWSER,
     CALENDAR,
     CODOH,
     CODOH_STATE,
@@ -36,6 +37,7 @@ from abdoh.claude.reply import (
     MEMORY_ACTIONS,
     RECALL,
     ROLE,
+    ROUTINE,
     SAVE_ITEM,
     SAVE_PICTURE,
     SAVE_STEPS,
@@ -401,6 +403,8 @@ class Router:
         self.on_background: Callable[[str], None] | None = None
         self.on_stop_jobs: Callable[[str], str] | None = None
         self.on_watch_for: Callable[[str], str] | None = None  # story 191
+        self.on_browser: Callable[[str], str] | None = None  # Epic 16
+        self.on_routine: Callable[[str], str] | None = None  # Epic 16
         self._turn_now: ClaudeTurn | None = None
         self._requests = 0  # counts requests: a reply cut off by a newer one acts no more
         self._background_notes: list[str] = []
@@ -1063,6 +1067,20 @@ class Router:
                         problems.append(said)
                     turn.actions.append((WATCH_FOR, arg))
                 return
+            if kind == BROWSER:
+                if self.on_browser is not None:
+                    said = self.on_browser(arg.strip())
+                    if said:
+                        problems.append(said)
+                    turn.actions.append((BROWSER, arg))
+                return
+            if kind == ROUTINE:
+                if self.on_routine is not None:
+                    said = self.on_routine(arg.strip())
+                    if said:
+                        problems.append(said)
+                    turn.actions.append((ROUTINE, arg))
+                return
             if kind == WATCH:
                 if self._watch_action(arg):
                     turn.actions.append((WATCH, arg))
@@ -1222,6 +1240,10 @@ class Router:
             allowed.append(ALREADY_OPEN)  # the answer about apps that were already open
         if self.on_watch_for is not None:
             allowed.append(WATCH_FOR)  # things Abdoh keeps an eye on
+        if self.on_browser is not None:
+            allowed.append(BROWSER)  # Abdoh's own private browser (Epic 16)
+        if self.on_routine is not None:
+            allowed.append(ROUTINE)  # stateful recurring routines (Epic 16)
         mail, calendar = self._google_offered(brain)
         if mail:
             allowed.append(MAIL)

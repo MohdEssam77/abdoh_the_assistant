@@ -316,6 +316,8 @@ class Daemon:
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
         router.on_watch_for = self._watch_for
+        self._browser = None
+        router.on_browser = self._browser_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
@@ -371,6 +373,76 @@ class Daemon:
         if brain is not None:
             brain.close()
         self._phone_off()
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception:
+                log.debug("Couldn't close browser manager cleanly", exc_info=True)
+
+    def browser_manager(self):
+        """Return Abdoh's lazy-initialized private BrowserManager (Epic 16)."""
+        if self._browser is None:
+            from abdoh.browser.engine import BrowserManager
+
+            self._browser = BrowserManager(self.cfg.app_dir)
+        return self._browser
+
+    def _browser_action(self, arg: str) -> str:
+        """Handle ACTION browser: open [| <url>] or ACTION browser: <task>."""
+        raw = arg.strip()
+        lower = raw.lower()
+        mgr = self.browser_manager()
+
+        if lower == "open" or lower.startswith("open |"):
+            target = raw.split("|", 1)[1].strip() if "|" in raw else ""
+            if target and not target.startswith(("http://", "https://")) and "." not in target:
+                site = mgr.vault.find_by_name_or_url(target)
+                if site is not None:
+                    target = site.url
+            if not self.cfg.claude.allow_browser:
+                self.cfg.claude.allow_browser = True
+                try:
+                    self._save_config()
+                except Exception:
+                    log.debug("Couldn't persist allow_browser=True", exc_info=True)
+            try:
+                mgr.open_interactive(url=target)
+                self.bus.emit("browser_status", mgr.status())
+                return ""
+            except Exception as e:
+                return f"Couldn't open Abdoh's browser: {e}"
+
+        if not self.cfg.claude.allow_browser:
+            return (
+                "Abdoh's private browser isn't enabled yet. Open the Browser page or say "
+                "'open your browser' to set it up."
+            )
+
+        brain = self.router.brain
+        if brain is None:
+            return "No AI is connected right now to browse that site."
+
+        site = mgr.vault.find_by_name_or_url(raw)
+        if site is None:
+            sites = mgr.vault.list_sites()
+            if len(sites) == 1:
+                site = sites[0]
+            else:
+                return (
+                    "I don't know which site to check in Abdoh's browser. Open it from the "
+                    "Browser page and sign in first."
+                )
+        if site.trust == "blocked":
+            return f"{site.name} is blocked in Abdoh's browser settings."
+
+        from abdoh.browser.agent import BrowserAgent
+
+        agent = BrowserAgent(mgr, brain)
+        res = agent.run(site, raw, read_only=True)
+        if res.needs_login:
+            self.bus.emit("browser_status", mgr.status())
+            return f"{site.name} needs you to sign in again. Open Abdoh's browser to log in."
+        return res.answer or f"Checked {site.name}, but nothing came back."
 
     def _use_brain(self, brain) -> None:
         """Switch to a brain made from the settings as they are now. If nothing about Claude
