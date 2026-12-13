@@ -795,6 +795,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   background: var(--bg); padding: 12px 14px; gap: 10px; min-width: 0; max-height: 540px; overflow-y: auto;
 }
 .cx-stage-board .cx-step-head { border-top: 0; padding-top: 0; }
+.cx-pane-controls {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.cx-pill.small {
+  padding: 2px 8px; font-size: 11.5px; min-height: 24px; gap: 5px;
+}
+.cx-pill.small:disabled { opacity: 0.65; cursor: default; }
 .cx-stage-board .cx-step-task, .cx-stage-board .cx-tool, .cx-stage-board .cx-ask,
 .cx-stage-board .cx-error, .cx-stage-board .cx-step-actions { margin-left: 0; }
 .cx-stage-board.tabs .cx-step:not(.tab-active) { display: none; }

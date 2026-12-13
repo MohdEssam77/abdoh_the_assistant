@@ -1063,7 +1063,9 @@ class Codoh:
 
         threading.Thread(target=run, name="abdoh-codoh-cost", daemon=True).start()
 
-    def _spawn_worker_agent(self, chat: Chat, model: dict, mode: str, on_event):
+    def _spawn_worker_agent(
+        self, chat: Chat, model: dict, mode: str, on_event, effort: str | None = None
+    ):
         """Create an independent agent process for one parallel worker (no shared session)."""
         from abdoh.codoh.agents import opencode
 
@@ -1073,7 +1075,7 @@ class Codoh:
         settings = {
             "model": model.get("model", ""),
             "mode": mode,
-            "effort": chat.data.get("effort", ""),
+            "effort": chat.data.get("effort", "") if effort is None else effort,
             "session_id": "",
         }
         if account == "openrouter":
@@ -1675,6 +1677,15 @@ class Codoh:
             step = run["steps"][idx]
             model = step["model"]
             name = runs.step_name(step)
+            mode = (
+                step.get("mode")
+                or (
+                    run["mode"]
+                    if run.get("mode_override")
+                    else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
+                )
+            )
+            effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
             header = chat.add(
                 "step",
                 n=idx + 1,
@@ -1690,6 +1701,8 @@ class Codoh:
                 run_id=chat.data.get("run") or "",
                 stage=stage_id,
                 parallel=True,
+                mode=mode,
+                effort=effort,
                 worker_status="Starting",
                 round=0,
                 rounds=0,
@@ -1703,7 +1716,6 @@ class Codoh:
                 header.update(state="failed", error=msg, worker_status="Failed")
                 errors.append((idx, msg))
                 continue
-            mode = "plan" if step["kind"] in runs.READ_ONLY else run["mode"]
             prompt_raw = runs.handoff(run["goal"], run["steps"], idx, changes)
             prompt_text, images = codoh_attachments.prepare_prompt(
                 prompt_raw, run.get("attachments")
@@ -1711,7 +1723,7 @@ class Codoh:
             sec_id = header["id"]
             on_ev = lambda ev, sec=sec_id: self._on_worker_event(chat, sec, ev)  # noqa: E731
             try:
-                proc = self._spawn_worker_agent(chat, model, mode, on_ev)
+                proc = self._spawn_worker_agent(chat, model, mode, on_ev, effort=effort)
             except RuntimeError as e:
                 step.update(state="failed", error=str(e))
                 header.update(state="failed", error=str(e), worker_status="Failed")
@@ -1724,6 +1736,7 @@ class Codoh:
                 "writing": None,
                 "tools": {},
                 "mode": mode,
+                "effort": effort,
                 "model": model,
                 "by": {
                     "agent": model["agent"],
@@ -2010,9 +2023,19 @@ class Codoh:
         chat.section = ""  # the header isn't under the step before
         talkers = step.get("with") or []
         name = " & ".join(t["name"] for t in talkers) if talkers else model["name"]
+        mode = (
+            step.get("mode")
+            or (
+                run["mode"]
+                if run.get("mode_override")
+                else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
+            )
+        )
+        effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
         header = chat.add("step", n=n + 1, of=len(run["steps"]), kind_of=step["kind"],
                           task=step["task"], state="running", started=now, seconds=0.0,
-                          summary="", error="", name=name, round=1 if talkers else 0,
+                          summary="", error="", name=name, mode=mode, effort=effort,
+                          round=1 if talkers else 0,
                           rounds=step.get("rounds", 0) if talkers else 0,
                           by={"agent": model["agent"], "account": model["account"],
                               "model": model["model"]})  # fmt: skip
@@ -2028,11 +2051,12 @@ class Codoh:
             self._step_failed(chat, run, ready.get("why") or NOT_READY)
             return None
         self._switch_to(chat, model)
-        mode = "plan" if step["kind"] in runs.READ_ONLY else run["mode"]
         if chat.data.get("mode") != mode:
             chat.data["mode"] = mode
             if chat.proc is not None:
                 chat.proc.set_mode(mode)
+        if chat.proc is not None and "effort" in step:
+            chat.proc.set_effort(effort)
         changes = self._changes_text(Path(chat.data["folder"])) if n else ""
         self._bump_card(chat)
         self._save(chat)
@@ -2056,10 +2080,16 @@ class Codoh:
             self._step_failed(chat, run, ready.get("why") or NOT_READY)
             return None
         self._switch_to(chat, model)
-        if chat.data.get("mode") != "plan":
-            chat.data["mode"] = "plan"  # a discussion only reads
+        turn_mode = (
+            step.get("mode")
+            or (run["mode"] if run.get("mode_override") else "plan")
+        )
+        if chat.data.get("mode") != turn_mode:
+            chat.data["mode"] = turn_mode
             if chat.proc is not None:
-                chat.proc.set_mode("plan")
+                chat.proc.set_mode(turn_mode)
+        if chat.proc is not None and "effort" in step:
+            chat.proc.set_effort(step["effort"])
         step["turn_from"] = len(chat.items)
         header = chat.by_id.get(step.get("item", ""))
         if header is not None:
@@ -2358,46 +2388,213 @@ class Codoh:
 
     # ----- settings of a chat -----
 
+    def _approve_waiting(
+        self, chat: Chat, new_mode: str, section: str = ""
+    ) -> list[tuple[object, str, dict]]:
+        """Auto-approve waiting approval cards now permitted by `new_mode` (returns
+        `(proc, request_id, input)` tuples to answer outside `chat.lock`)."""
+        to_answer: list[tuple[object, str, dict]] = []
+        for item in chat.items:
+            if item.get("kind") != "approval" or item.get("state") != "waiting":
+                continue
+            item_sec = item.get("section") or ""
+            if section and item_sec != section:
+                continue
+            if not self._mode_allows(new_mode, item.get("tool", "")):
+                continue
+            item["state"] = "allowed"
+            chat.bump(item)
+            worker = chat.workers.get(item_sec)
+            if worker is not None:
+                header = chat.by_id.get(item_sec)
+                if header is not None:
+                    header["worker_status"] = "Working"
+                    chat.bump(header)
+                if worker.get("proc") is not None:
+                    to_answer.append(
+                        (worker["proc"], item["request_id"], dict(item.get("input") or {}))
+                    )
+            elif chat.proc is not None:
+                chat.status = "Working"
+                to_answer.append((chat.proc, item["request_id"], dict(item.get("input") or {})))
+        if to_answer and chat.workers:
+            self._refresh_workers_status(chat)
+        return to_answer
+
+    def _find_target_worker(
+        self, chat: Chat, section: str = "", agent_name: str = ""
+    ) -> tuple[dict | None, dict | None, dict | None]:
+        """Locate `(worker, step, header)` for a specific parallel pane `section` or
+        `agent_name` inside the chat's active run."""
+        run = chat.run
+        if section:
+            worker = chat.workers.get(section)
+            header = chat.by_id.get(section)
+            step = None
+            if run is not None:
+                step = next((s for s in run["steps"] if s.get("item") == section), None)
+            return worker, step, header
+        if agent_name:
+            for sec_id, w in chat.workers.items():
+                if runs.names_match(agent_name, runs.model_names(w["model"])):
+                    step = (
+                        run["steps"][w["n"]]
+                        if run is not None and 0 <= w["n"] < len(run["steps"])
+                        else None
+                    )
+                    return w, step, chat.by_id.get(sec_id)
+            if run is not None and run["state"] in ("planned", "running", "failed", "stopped"):
+                found = runs.find(run, agent_name)
+                if found is not None:
+                    n, _ = found
+                    step = run["steps"][n]
+                    sec_id = step.get("item") or ""
+                    return chat.workers.get(sec_id), step, chat.by_id.get(sec_id)
+        return None, None, None
+
     def configure(self, chat_id: str, changes: dict) -> dict:
-        """Change a chat's model ("claude:opus", "chatgpt:gpt-6.2": account and model), mode
-        or effort."""
+        """Change a chat's (or one parallel worker/step's) model, mode, or effort — works
+        even mid-chat while agents are running."""
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False, "error": "That chat is gone."}
         changes = changes or {}
+        auto_answers: list[tuple[object, str, dict]] = []
         with chat.lock:
             data = chat.data
-            if "model" in changes:
-                account, _, model = str(changes["model"] or "").partition(":")
-                if account not in ACCOUNTS:
-                    account, model = data["account"], str(changes["model"] or "")
-                runner = agent_for(account, model)
-                if account != data["account"] or runner != data["agent"]:
-                    if chat.running:
-                        return {"ok": False, "error": BUSY}
-                    ready = self.accounts()[account]
-                    if not ready["ready"]:
-                        return {"ok": False, "error": ready["why"]}
-                    self._move(chat, account, model)
-                elif model != data.get("model", ""):
-                    data["model"] = model
+            section = str(changes.get("section") or "").strip()
+            agent_name = str(changes.get("agent_name") or "").strip()
+            if section or agent_name:
+                worker, step, header = self._find_target_worker(chat, section, agent_name)
+                if worker is None and step is None and header is None:
+                    return {
+                        "ok": False,
+                        "error": f"{agent_name or 'That agent'} isn't active in this chat.",
+                    }
+                new_mode = changes.get("mode") if changes.get("mode") in MODES else None
+                has_effort = "effort" in changes and (
+                    changes["effort"] in EFFORTS or changes["effort"] == ""
+                )
+                new_effort = changes["effort"] if has_effort else None
+                if new_mode is not None:
+                    if step is not None:
+                        step["mode"] = new_mode
+                    if worker is not None:
+                        worker["mode"] = new_mode
+                        if worker.get("proc") is not None:
+                            worker["proc"].set_mode(new_mode)
+                    elif header is not None and chat.section == header.get("id"):
+                        data["mode"] = new_mode
+                        if chat.proc is not None:
+                            chat.proc.set_mode(new_mode)
+                    if header is not None:
+                        header["mode"] = new_mode
+                        chat.bump(header)
+                    target_sec = (header or {}).get("id", section)
+                    auto_answers.extend(self._approve_waiting(chat, new_mode, target_sec))
+                if new_effort is not None:
+                    if step is not None:
+                        step["effort"] = new_effort
+                    if worker is not None:
+                        worker["effort"] = new_effort
+                        if worker.get("proc") is not None:
+                            worker["proc"].set_effort(new_effort)
+                    elif header is not None and chat.section == header.get("id"):
+                        data["effort"] = new_effort
+                        if chat.proc is not None:
+                            chat.proc.set_effort(new_effort)
+                    if header is not None:
+                        header["effort"] = new_effort
+                        chat.bump(header)
+                if chat.run is not None:
+                    self._bump_card(chat)
+                chat.bump()
+                self._save(chat)
+                summary = chat.summary()
+            else:
+                if "model" in changes:
+                    account, _, model = str(changes["model"] or "").partition(":")
+                    if account not in ACCOUNTS:
+                        account, model = data["account"], str(changes["model"] or "")
+                    runner = agent_for(account, model)
+                    if account != data["account"] or runner != data["agent"]:
+                        if chat.running:
+                            return {"ok": False, "error": BUSY}
+                        ready = self.accounts()[account]
+                        if not ready["ready"]:
+                            return {"ok": False, "error": ready["why"]}
+                        self._move(chat, account, model)
+                    elif model != data.get("model", ""):
+                        data["model"] = model
+                        if chat.proc is not None:
+                            chat.proc.set_model(model)
+                if changes.get("agent") and changes["agent"] != data["agent"]:
+                    refused = self._runner(chat, str(changes["agent"]))
+                    if refused:
+                        return {"ok": False, "error": refused}
+                run = chat.run
+                active_run = run is not None and run["state"] in (
+                    "planned",
+                    "running",
+                    "failed",
+                    "stopped",
+                )
+                if changes.get("mode") in MODES:
+                    new_mode = changes["mode"]
+                    data["mode"] = new_mode
                     if chat.proc is not None:
-                        chat.proc.set_model(model)
-            if changes.get("agent") and changes["agent"] != data["agent"]:
-                refused = self._runner(chat, str(changes["agent"]))
-                if refused:
-                    return {"ok": False, "error": refused}
-            if changes.get("mode") in MODES:
-                data["mode"] = changes["mode"]
-                if chat.proc is not None:
-                    chat.proc.set_mode(data["mode"])
-            if "effort" in changes and (changes["effort"] in EFFORTS or changes["effort"] == ""):
-                data["effort"] = changes["effort"]
-                if chat.proc is not None:
-                    chat.proc.set_effort(data["effort"])
-            chat.bump()
-            self._save(chat)
-            return {"ok": True, "chat": chat.summary()}
+                        chat.proc.set_mode(new_mode)
+                    if active_run:
+                        run["mode"] = new_mode
+                        run["mode_override"] = True
+                        for sec_id, w in chat.workers.items():
+                            w["mode"] = new_mode
+                            if w.get("proc") is not None:
+                                w["proc"].set_mode(new_mode)
+                            w_header = chat.by_id.get(sec_id)
+                            if w_header is not None:
+                                w_header["mode"] = new_mode
+                                chat.bump(w_header)
+                            if 0 <= w["n"] < len(run["steps"]):
+                                run["steps"][w["n"]]["mode"] = new_mode
+                        if chat.section:
+                            cur_header = chat.by_id.get(chat.section)
+                            if cur_header is not None:
+                                cur_header["mode"] = new_mode
+                                chat.bump(cur_header)
+                    auto_answers.extend(self._approve_waiting(chat, new_mode))
+                if "effort" in changes and (
+                    changes["effort"] in EFFORTS or changes["effort"] == ""
+                ):
+                    new_effort = changes["effort"]
+                    data["effort"] = new_effort
+                    if chat.proc is not None:
+                        chat.proc.set_effort(new_effort)
+                    if active_run:
+                        for sec_id, w in chat.workers.items():
+                            w["effort"] = new_effort
+                            if w.get("proc") is not None:
+                                w["proc"].set_effort(new_effort)
+                            w_header = chat.by_id.get(sec_id)
+                            if w_header is not None:
+                                w_header["effort"] = new_effort
+                                chat.bump(w_header)
+                            if 0 <= w["n"] < len(run["steps"]):
+                                run["steps"][w["n"]]["effort"] = new_effort
+                        if chat.section:
+                            cur_header = chat.by_id.get(chat.section)
+                            if cur_header is not None:
+                                cur_header["effort"] = new_effort
+                                chat.bump(cur_header)
+                chat.bump()
+                self._save(chat)
+                summary = chat.summary()
+        for proc, req_id, payload in auto_answers:
+            try:
+                proc.answer(req_id, True, data=payload)
+            except Exception:
+                log.debug("Codoh: couldn't auto-approve after mode change", exc_info=True)
+        return {"ok": True, "chat": summary}
 
     def _runner(self, chat: Chat, agent: str) -> str:
         """Another agent runs the chat's OpenRouter model ("run Qwen in Codex"). Returns why

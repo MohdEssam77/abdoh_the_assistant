@@ -284,7 +284,8 @@ ACTION codoh: send | <the message for the chat open in Codoh>
 ACTION codoh: open | <folder>
 ACTION codoh: create | <the full path of a new folder> | <what Codoh should do>
 ACTION codoh: set | <a model (opus, sonnet, haiku, chatgpt, gemini), a mode (ask first, \
-auto-edit, plan only, full access) or an effort (low to max)>
+auto-edit, plan only, full access) or an effort (low to max); works even mid-chat, and you can \
+target one running agent with set | <agent> | <mode or effort>>
 ACTION codoh: allow (or always, or deny: what Codoh waits for them to allow)
 ACTION codoh: answer | <their answer to Codoh's question>
 ACTION codoh: stop

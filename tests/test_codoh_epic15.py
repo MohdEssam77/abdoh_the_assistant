@@ -483,3 +483,60 @@ def test_at_the_same_time_runs_parallel_even_across_plan_and_review_and_when_que
     assert [s["stage"] for s in run["steps"]] == [0, 0, 1]
     assert [s["parallel"] for s in run["steps"]] == [True, True, False]
 
+
+def test_parallel_worker_mode_and_effort_mid_chat_ui_and_voice(tmp_path):
+    from abdoh.codoh import voice
+
+    world = steps_world(tmp_path)
+    codoh = world.codoh
+    chat_id = world.chat()
+    codoh.viewing = chat_id
+
+    prompt = (
+        "Use Opus 5.5 to analyze backend risks, and at the same time use GPT-6.2 to review "
+        "UI code, then combine both reports using Sonnet 5.5"
+    )
+    assert codoh.send(chat_id, prompt)["ok"]
+    assert codoh.steps_action(chat_id, "run")["ok"]
+
+    opus_eng, gpt_eng = world.engines[0], world.engines[1]
+    step_items = items(codoh, chat_id, "step")
+    opus_sec, gpt_sec = step_items[0]["id"], step_items[1]["id"]
+    assert step_items[0]["mode"] == "plan" and step_items[1]["mode"] == "plan"
+
+    # Both workers ask for command approval while in plan mode
+    opus_eng.on_event(
+        {"type": "approval", "id": "req-opus", "tool": "Bash", "input": {"command": "dir"}}
+    )
+    gpt_eng.on_event(
+        {"type": "approval", "id": "req-gpt", "tool": "Bash", "input": {"command": "dir"}}
+    )
+
+    # 1. Per-pane UI change on ONLY Opus -> sets Opus to full + high effort and auto-approves
+    #    ONLY Opus's waiting approval (GPT stays in plan mode waiting!)
+    assert codoh.configure(chat_id, {"section": opus_sec, "mode": "full", "effort": "high"})["ok"]
+    assert ("mode", "full") in opus_eng.changes
+    assert ("effort", "high") in opus_eng.changes
+    assert ("mode", "full") not in gpt_eng.changes
+    assert len(opus_eng.answers) == 1 and opus_eng.answers[0][:2] == ("req-opus", True)
+    assert gpt_eng.answers == []
+
+    # 2. Abdoh voice command targeting one active agent ("set | GPT-6.2 | max effort")
+    res = voice.act(codoh, "set | GPT-6.2 | max effort")
+    assert res.said == ""
+    assert ("effort", "max") in gpt_eng.changes
+    updated = {s["id"]: s for s in items(codoh, chat_id, "step")}
+    assert updated[opus_sec]["mode"] == "full" and updated[opus_sec]["effort"] == "high"
+    assert updated[gpt_sec]["mode"] == "plan" and updated[gpt_sec]["effort"] == "max"
+
+    # 3. Abdoh voice chat-wide mid-chat command ("set | full access") -> switches GPT too,
+    #    auto-approves GPT's waiting approval, and carries full access into subsequent steps!
+    res = voice.act(codoh, "set | full access")
+    assert res.said == ""
+    assert ("mode", "full") in gpt_eng.changes
+    assert len(gpt_eng.answers) == 1 and gpt_eng.answers[0][:2] == ("req-gpt", True)
+
+    finish(opus_eng, "Opus done.")
+    finish(gpt_eng, "GPT done.")
+    assert len(world.engines) == 3
+    assert world.engines[2].settings["mode"] == "full"

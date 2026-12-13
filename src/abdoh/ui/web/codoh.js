@@ -838,6 +838,49 @@
     el("small", { class: "cx-step-state" }, item.state === "running" ? el("span", { class: "cx-orb small" }) : null, status),
     folded ? icon("chev", "cx-step-chev") : null);
     section.append(head);
+    if (item.parallel) {
+      const curMode = item.mode || (C.chat && C.chat.mode) || "plan";
+      const curEffort = item.effort !== undefined ? item.effort : ((C.chat && C.chat.effort) || "");
+      const modeInfo = MODES.find((m) => m[0] === curMode) || MODES[0];
+      const effInfo = EFFORTS.find((e) => e[0] === curEffort) || EFFORTS[0];
+      const who = item.name || modelName(by);
+      const locked = item.state === "done" || item.state === "skipped";
+      const modeBtn = el("button", {
+        class: `cx-pill small mode-${curMode}`,
+        type: "button",
+        disabled: locked,
+        title: `How ${who} may act: ${modeInfo[2]}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          popover(e.currentTarget, [{
+            title: `How ${who} may act`,
+            options: MODES.map(([value, label, line, ic]) => ({
+              label, line, icon: ic, selected: curMode === value, danger: value === "full",
+              run: () => configure({ section: item.id, mode: value }),
+            })),
+          }], "down");
+        },
+      }, icon(modeInfo[3], "small"), modeInfo[1], !locked ? icon("down", "small") : null);
+      const effBtn = el("button", {
+        class: "cx-pill small",
+        type: "button",
+        disabled: locked,
+        title: `How hard ${who} thinks`,
+        onclick: (e) => {
+          e.stopPropagation();
+          popover(e.currentTarget, [{
+            title: `How hard ${who} thinks`,
+            options: EFFORTS.map(([value, label]) => ({
+              label,
+              line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
+              selected: curEffort === value,
+              run: () => configure({ section: item.id, effort: value }),
+            })),
+          }], "down");
+        },
+      }, icon("gauge", "small"), effInfo[0] ? effInfo[1] : "Effort", !locked ? icon("down", "small") : null);
+      section.append(el("div", { class: "cx-pane-controls" }, modeBtn, effBtn));
+    }
     section.append(el("p", { class: "cx-step-task" }, item.task), el("div", { class: "cx-step-body" }));
     if (item.error) section.append(el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "This step didn't work"), el("p", {}, item.error))));
     if (choosing) {
@@ -1143,9 +1186,9 @@
       box,
       el("div", { class: "cx-bar" },
         modelPill,
-        el("button", { class: `cx-pill mode-${chat.mode}`, type: "button", title: mode[2], onclick: modeMenu },
+        el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
           icon(mode[3]), mode[1], icon("down", "small")),
-        el("button", { class: "cx-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
+        el("button", { class: "cx-pill", id: "cx-effort-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
           icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
         el("span", { class: "spacer" }),
@@ -1383,6 +1426,10 @@
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
     C.chat = result.chat;
+    if (changes && (changes.section || changes.agent_name)) {
+      poll(true);
+      return;
+    }
     configured();
   }
 
@@ -2305,9 +2352,27 @@
     C.rev = result.rev;
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
+      const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
+      const effortChanged = C.chat && (result.chat.effort || "") !== (C.chat.effort || "");
       C.chat = { ...C.chat, ...result.chat };
       const title = $(".cx-title");
       if (renamed && title) title.textContent = C.chat.title;
+      if (modeChanged) {
+        const modePill = $("#cx-mode-pill");
+        const modeInfo = MODES.find((m) => m[0] === C.chat.mode) || MODES[0];
+        if (modePill) {
+          modePill.className = `cx-pill mode-${C.chat.mode}`;
+          modePill.title = modeInfo[2];
+          modePill.replaceChildren(icon(modeInfo[3]), modeInfo[1], icon("down", "small"));
+        }
+      }
+      if (effortChanged) {
+        const effPill = $("#cx-effort-pill");
+        const effInfo = EFFORTS.find((e) => e[0] === (C.chat.effort || "")) || EFFORTS[0];
+        if (effPill) {
+          effPill.replaceChildren(icon("gauge"), effInfo[0] ? effInfo[1] : "Effort", icon("down", "small"));
+        }
+      }
     }
     const paneState = new Map();
     for (const pane of thread.querySelectorAll(".cx-stage-board .cx-step")) {
@@ -2342,6 +2407,10 @@
           const oldHead = old.querySelector(":scope > .cx-step-head");
           const newHead = node.querySelector(":scope > .cx-step-head");
           if (oldHead && newHead) oldHead.replaceWith(newHead);
+          const oldCtrl = old.querySelector(":scope > .cx-pane-controls");
+          const newCtrl = node.querySelector(":scope > .cx-pane-controls");
+          if (oldCtrl && newCtrl) oldCtrl.replaceWith(newCtrl);
+          else if (!oldCtrl && newCtrl && newHead) newHead.after(newCtrl);
           const body = old.querySelector(":scope > .cx-step-body");
           if (body) {
             while (body.nextSibling) body.nextSibling.remove();
