@@ -775,6 +775,7 @@ details.card.advanced > summary .label,
 details.card.collapsible > summary .label { flex: 1; min-width: 0; }
 details.card.advanced > summary h2,
 details.card.collapsible > summary h2 { font-size: 15.5px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 9px; }
+details.card.advanced > summary h2 svg,
 details.card.collapsible > summary h2 svg { width: 18px; height: 18px; color: var(--accent-text); flex: none; }
 details.card.advanced > summary small,
 details.card.collapsible > summary small { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; line-height: 1.4; }

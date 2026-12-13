@@ -27,6 +27,17 @@
   /* Open/closed state of each collapsible Settings card within the session.
      AI and General stay open by default at the top; secondary cards start collapsed. */
   const cardOpen = {};
+  const CARD_ICONS = {
+    general: "sliders",
+    voice: "volume",
+    mic: "mic",
+    wake: "wake",
+    conversation: "say",
+    speech: "captions",
+    lamps: "lamp",
+    mail: "mail",
+    phone: "phone",
+  };
 
   function makeCollapsible(node, key, defaultOpen = false, fallbackSub = "") {
     if (!node || node.tagName === "DETAILS") return node;
@@ -34,6 +45,10 @@
     const isOpen = Object.prototype.hasOwnProperty.call(cardOpen, key) ? cardOpen[key] : defaultOpen;
     box.open = isOpen;
     const h2 = node.querySelector(":scope > h2");
+    const iconName = CARD_ICONS[key];
+    if (h2 && iconName && !h2.querySelector("svg")) {
+      h2.prepend(el("span", { html: svg(iconName), style: "display:contents" }));
+    }
     const lead = node.querySelector(":scope > p.lead");
     const label = el("div", { class: "label" });
     if (h2) label.append(h2);
@@ -637,7 +652,7 @@
     const unfit = App.settings.speech_model && !models.chosen_fits;
     box.append(...[
       el("summary", {},
-        el("div", { class: "label" }, el("h2", {}, "Advanced"),
+        el("div", { class: "label" }, el("h2", {}, el("span", { html: svg("wrench"), style: "display:contents" }), "Advanced"),
           el("small", {}, "The speech and voice models, and Abdoh's log. The recommended models work well for most people.")),
         el("span", { class: "chev", html: svg("down") })),
       el("div", { class: "advanced-group" }, "Speech recognition"),

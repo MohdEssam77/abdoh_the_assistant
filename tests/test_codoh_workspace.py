@@ -105,3 +105,16 @@ def test_cards_store_relative_path_and_line_number(tmp_path):
 def test_codoh_scroll_is_not_smooth_animated():
     css = (SRC / "ui" / "web" / "codoh.css").read_text(encoding="utf-8")
     assert "scroll-behavior: smooth" not in css
+
+
+def test_settings_cards_have_icons():
+    import re
+
+    app_js = (SRC / "ui" / "web" / "app.js").read_text(encoding="utf-8")
+    settings_js = (SRC / "ui" / "web" / "settings.js").read_text(encoding="utf-8")
+    paths_block = app_js.split("const PATHS = {", 1)[1].split("};", 1)[0]
+    defined_icons = set(re.findall(r"^\s*([a-z0-9_]+)\s*:", paths_block, re.M))
+    card_icons_block = settings_js.split("const CARD_ICONS = {", 1)[1].split("};", 1)[0]
+    used_icons = set(re.findall(r":\s*\"([a-z0-9_]+)\"", card_icons_block))
+    used_icons.add("wrench")
+    assert used_icons <= defined_icons
