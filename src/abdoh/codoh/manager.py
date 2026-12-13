@@ -350,6 +350,9 @@ class Codoh:
         # The owner isn't at the computer (abdoh/away.py): what Codoh needs goes to the phones
         # too, for every chat. Set by the daemon.
         self.away = lambda: False
+        # Optional AI orchestrator planner callback (prompt: str -> raw JSON str), wired from
+        # Abdoh's active AI brain so messy natural/dictated prompts are understood accurately.
+        self.plan_with_ai = None
         global _ACTIVE
         _ACTIVE = self
 
@@ -1139,10 +1142,34 @@ class Codoh:
             return {"ok": False, "error": "Nothing to send."}
         if not text and attached:
             text = "Please inspect the attached file(s)."
+        # Run AI orchestration planner OUTSIDE chat.lock so UI polling stays responsive
+        ai_decision: tuple[str, list[dict] | None] | None = None
+        planner = self.plan_with_ai
+        if planner is not None and not chat.running:
+            with chat.lock:
+                groups = self._ready_groups()
+                groups.sort(key=lambda g: g["account"] != chat.data["account"])
+                own = self._model_entry(f"{chat.data['account']}:{chat.data.get('model') or ''}")
+                should_plan = runs.needs_planner(text, groups)
+            if should_plan:
+                try:
+                    raw_plan = planner(runs.planner_prompt(text, groups, own))
+                    mode, parsed_steps = runs.parse_planner_json(raw_plan, groups, own)
+                    if mode in ("single", "steps"):
+                        ai_decision = (mode, parsed_steps)
+                except Exception:
+                    log.debug("Codoh AI planner fell back to local parser", exc_info=True)
         with chat.lock:
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
-                planned = self._plan(chat, text, by_voice, by_phone, attachments=attached)
+                planned = self._plan(
+                    chat,
+                    text,
+                    by_voice,
+                    by_phone,
+                    attachments=attached,
+                    ai_decision=ai_decision,
+                )
                 if planned is not None:
                     return planned
             match, rest, refused = self._mention(chat, text)
@@ -1398,13 +1425,19 @@ class Codoh:
         by_voice: bool,
         by_phone: bool,
         attachments: list[dict] | None = None,
+        ai_decision: tuple[str, list[dict] | None] | None = None,
     ) -> dict | None:
         """A message for several models becomes steps: their plan card, or (by voice, from the
         phone, or with codoh_steps_at_once) the first step right away. None: it isn't one."""
-        groups = self._ready_groups()  # the chat's own account first, then the user's order
-        groups.sort(key=lambda g: g["account"] != chat.data["account"])
-        own = self._model_entry(f"{chat.data['account']}:{chat.data.get('model') or ''}")
-        found = runs.parse(text, groups, own)  # "you" is this chat's model (story 212)
+        if ai_decision is not None:
+            mode, found = ai_decision
+            if mode == "single":
+                return None
+        else:
+            groups = self._ready_groups()  # the chat's own account first, then the user's order
+            groups.sort(key=lambda g: g["account"] != chat.data["account"])
+            own = self._model_entry(f"{chat.data['account']}:{chat.data.get('model') or ''}")
+            found = runs.parse(text, groups, own)  # "you" is this chat's model (story 212)
         if not found:
             return None
         if not Path(chat.data["folder"]).is_dir():
@@ -1474,7 +1507,39 @@ class Codoh:
                 step["task"] = task
             if changes.get("kind") in runs.KINDS:
                 step["kind"] = changes["kind"]
-            if "parallel" in changes and run["state"] == "planned" and n > 0:
+            if changes.get("parallel_first") and run["state"] == "planned":
+                talkers = list(step.get("with") or [])
+                if len(talkers) >= 2 and len(steps) + len(talkers) <= runs.MAX_STEPS:
+                    base_stage = int(step.get("stage", n))
+                    for later in steps[n:]:
+                        later["stage"] = int(later.get("stage", base_stage)) + 1
+                    prep = [
+                        {
+                            "model": dict(m),
+                            "asked": "",
+                            "choices": [],
+                            "task": step["task"],
+                            "kind": runs.PLAN,
+                            "stage": base_stage,
+                            "parallel": True,
+                            "state": "waiting",
+                            "item": "",
+                            "answer": "",
+                            "error": "",
+                            "started": 0.0,
+                            "seconds": 0.0,
+                        }
+                        for m in talkers
+                    ]
+                    step["parallel"] = False
+                    step["rounds"] = min(int(step.get("rounds") or runs.ROUNDS), 2)
+                    steps[n:n] = prep
+            if (
+                "parallel" in changes
+                and run["state"] == "planned"
+                and n > 0
+                and not step.get("with")
+            ):
                 if changes["parallel"]:
                     step["stage"] = steps[n - 1].get("stage", n - 1)
                 else:
@@ -1523,6 +1588,11 @@ class Codoh:
                 self._bump_card(chat)
                 self._save(chat)
                 return {"ok": True, "rev": chat.rev}
+            if action == "single" and state == "planned":
+                run["state"] = "cancelled"
+                self._bump_card(chat)
+                self._save(chat)
+                return self._run(chat, run["goal"], attachments=run.get("attachments"))
             if state not in ("failed", "stopped"):
                 return {"ok": False, "error": STEPS_GONE}
             n = run["current"]
@@ -1617,6 +1687,7 @@ class Codoh:
                 summary="",
                 error="",
                 name=name,
+                run_id=chat.data.get("run") or "",
                 stage=stage_id,
                 parallel=True,
                 worker_status="Starting",
@@ -2411,6 +2482,7 @@ class Codoh:
     def _on_event(self, chat: Chat, event: dict) -> None:
         kind = event.get("type")
         resend = None
+        queued_send = None
         allowed = None  # an approval the chat's mode answers: (request id, input)
         refused = None  # ... or a step's plan, asked to stop there: (request id, note)
         said = ""  # what Abdoh says about a chat the voice started
@@ -2529,8 +2601,16 @@ class Codoh:
                 self._cost_after(chat)
                 resend = self._done(chat, event)
                 if resend is None:
-                    resend = self._next_queued(chat, stopped=bool(event.get("stopped")))
-                    if resend is not None:
+                    if (
+                        not event.get("stopped")
+                        and chat.queue
+                        and chat.queue[0].get("match") is None
+                    ):
+                        queued_send = chat.queue.pop(0)
+                        chat.bump()
+                    else:
+                        resend = self._next_queued(chat, stopped=bool(event.get("stopped")))
+                    if queued_send is not None or resend is not None:
                         said = ""  # not done: the next message goes now
                     elif self._speaks_up(chat) and not event.get("stopped"):
                         said = self._done_notice(chat, event)
@@ -2540,7 +2620,15 @@ class Codoh:
             chat.proc.answer(refused[0], False, note=refused[1])
         if said and kind == "done":
             self._tell(said, chat=chat)
-        if resend is not None:
+        if queued_send is not None:
+            self.send(
+                chat.data["id"],
+                queued_send["text"],
+                by_voice=queued_send.get("by_voice", False),
+                by_phone=queued_send.get("by_phone", False),
+                attachments=queued_send.get("attachments"),
+            )
+        elif resend is not None:
             with chat.lock:
                 if isinstance(resend, tuple):
                     resend_text, resend_att = resend

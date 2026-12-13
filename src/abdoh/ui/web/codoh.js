@@ -128,7 +128,9 @@
 
   /* Loosely, as Python's agents/models.py: "Opus 5.5", "opus" and "claude-opus-5-5" are alike. */
   function norm(text) {
-    let t = String(text || "").toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
+    let raw = String(text || "");
+    if (raw.includes(": ")) raw = raw.split(": ").slice(1).join(": ");
+    let t = raw.toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
     if (t.startsWith("claude") && t.length > 6) t = t.slice(6);
     return t;
   }
@@ -756,6 +758,11 @@
         requestAnimationFrame(fit);
       }
       const stageTag = step.parallel ? el("span", { class: "cx-stage-tag", title: "Runs at the same time as its parallel partner(s)" }, "Parallel") : null;
+      const parallelFirstBtn = planned && talkers.length >= 2 && !run.steps.some((s) => s.parallel)
+        ? el("button", { class: "cx-pill quiet", type: "button",
+          title: "Let both agents inspect the project and draft their own plans in parallel first, then discuss",
+          onclick: () => editStep(n, { parallel_first: true }) }, icon("columns", "small"), "Plan in parallel first")
+        : null;
       const parallelToggle = planned && n > 0 && !talkers.length
         ? el("button", { class: "cx-pill quiet", type: "button", title: step.parallel ? "Run after the step above instead" : "Run in parallel with the step above",
           onclick: () => editStep(n, { parallel: !step.parallel }) }, step.parallel ? "Parallel" : "After prev")
@@ -764,16 +771,25 @@
         : step.state === "running" ? el("span", { class: "cx-orb small" }) : el("span", { class: "cx-run-n" }, String(n + 1));
       return el("li", { class: `cx-run-step ${step.state}` }, el("span", { class: "cx-run-mark" }, mark),
         el("div", { class: "cx-run-main" },
-          el("div", { class: "cx-run-line" }, picker, kind, !planned ? stageTag : parallelToggle, rounds,
+          el("div", { class: "cx-run-line" }, picker, kind, !planned ? stageTag : (parallelFirstBtn || parallelToggle), rounds,
             STEP_STATE[step.state] && !planned ? el("small", {}, STEP_STATE[step.state]) : null,
             el("span", { class: "spacer" }),
             planned && run.steps.length > 2 ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove this step", onclick: () => editStep(n, { remove: true }) }, icon("x")) : null),
           task));
     });
     const hasParallel = run.steps.some((s) => s.parallel);
+    const soloDiscuss = run.steps.length === 1 && (run.steps[0].with || []).length >= 2;
+    const planTitle = soloDiscuss
+      ? `Discussion between ${run.steps[0].with.length} agents`
+      : hasParallel
+        ? `${run.steps.length} steps · parallel + follow-up`
+        : `${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}, one after another`;
+    const runLabel = soloDiscuss
+      ? "Start discussion"
+      : `Run ${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}`;
     const node = el("div", { class: `cx-run ${run.state}` },
       el("div", { class: "cx-run-head" }, icon("list"),
-        el("b", {}, hasParallel ? `${run.steps.length} agents · parallel & sequential` : `${run.steps.length} steps, one after another`),
+        el("b", {}, planTitle),
         el("span", { class: `cx-chip quiet state-${run.state}` }, RUN_STATE[run.state] || run.state)),
       el("ol", { class: "cx-run-steps" }, rows));
     if (planned) {
@@ -785,8 +801,10 @@
       node.append(el("div", { class: "cx-run-foot" },
         el("label", { class: "cx-run-check" }, atOnce, "Next time, run steps without asking"),
         el("span", { class: "spacer" }),
+        el("button", { class: "btn small", type: "button", title: "Don't split: send the whole prompt directly to the current model",
+          onclick: () => stepAction("single") }, "Send as one message"),
         el("button", { class: "btn small", type: "button", onclick: () => stepAction("cancel") }, "Cancel"),
-        el("button", { class: "btn small primary", type: "button", onclick: () => stepAction("run") }, icon("send"), `Run ${run.steps.length} steps`)));
+        el("button", { class: "btn small primary", type: "button", onclick: () => stepAction("run") }, icon("send"), runLabel)));
     }
     return node;
   }
@@ -2217,7 +2235,7 @@
   }
 
   function ensureStageBoard(thread, item) {
-    const key = `stage-${item.stage != null ? item.stage : 0}`;
+    const key = `${item.run_id || "r"}-stage-${item.stage != null ? item.stage : 0}`;
     let board = thread.querySelector(`.cx-stage-board[data-stage-key="${key}"]`);
     if (!board) {
       board = el("div", { class: `cx-stage-board ${C.stageView}`, "data-stage-key": key },

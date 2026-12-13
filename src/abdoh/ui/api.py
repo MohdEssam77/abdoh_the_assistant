@@ -1015,9 +1015,12 @@ class AppApi:
 
     def _codoh_manager(self):
         if self._codoh is None:
-            from abdoh.codoh.manager import shared
+            if self._daemon is not None and hasattr(self._daemon, "_codoh"):
+                self._codoh = self._daemon._codoh()
+            else:
+                from abdoh.codoh.manager import shared
 
-            self._codoh = shared(self._cfg)  # the same Codoh Abdoh's voice uses
+                self._codoh = shared(self._cfg)  # the same Codoh Abdoh's voice uses
         return self._codoh
 
     def codoh_state(self) -> dict:

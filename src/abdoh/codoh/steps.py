@@ -9,6 +9,7 @@ Each step gets a handoff: the whole goal, what the steps before it answered (the
 full, older ones shortened), what changed in the folder so far, and its own task.
 """
 
+import json
 import re
 
 from abdoh.codoh.agents import models as model_list
@@ -45,7 +46,19 @@ MAX_STEPS = 6
 ROUNDS, MAX_ROUNDS, MAX_TALKERS = 3, 6, 3
 _ROUNDS = re.compile(r"\b(\d+|one|two|three|four|five|six)\s+rounds?\b", re.I)
 _NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
-_NOT_NAMES = {"and", "the", "it", "plan", "let", "have", "with", "to", "a", "on", "how", "for"}
+_NOT_NAMES = {
+    "and", "the", "it", "plan", "let", "have", "with", "to", "a", "on", "how", "for",
+    "openai", "google", "anthropic", "meta", "amazon", "microsoft", "apple", "nvidia", "cohere",
+}
+_DISCUSS_WORD = re.compile(
+    r"\b(?:discuss|discussion|debate|argue|talk\s+(?:it\s+)?(?:over|through))\b", re.I
+)
+_PLANNER_CUE = re.compile(
+    r"@\w|\b(?:discuss|discussion|debate|in\s+parallel|at\s+the\s+same\s+time|side\s+by\s+side|"
+    r"simultaneously|combine|two\s+\w+\s+agents?|three\s+\w+\s+agents?|multiple\s+agents?|"
+    r"multi[- ]?agent|different\s+models?|another\s+model)\b",
+    re.I,
+)
 # "You" is the chat's own model (story 212): "have a discussion with @opus, then you finalize".
 _YOU_WORDS = {"you", "yourself"}
 _YOU = re.compile(r"\b(?:you|yourself)\b", re.I)
@@ -83,7 +96,7 @@ _ACCOUNT_SAID = re.compile(_ON_ACCOUNT.pattern.replace("^[\\s(,-]*", "\\(?\\b", 
 AGREED = "AGREED"
 TALK_CHARS = 9000  # the discussion so far, its latest part
 TURN_CHARS = 3000  # each turn in it
-TASK_CHARS = 600
+TASK_CHARS = 4000
 
 # The handoff (shortened parts end with …).
 ANSWER_CHARS = 6000  # the step just before: in full, up to this
@@ -130,8 +143,14 @@ _PARALLEL_CUE = re.compile(
     r"side\s+by\s+side|both)\b",
     re.I,
 )
+_EXPLICIT_PARALLEL = re.compile(
+    r"\b(?:in\s+parallel|at\s+the\s+same\s+time|simultaneously|concurrently|"
+    r"meanwhile|side\s+by\s+side)\b",
+    re.I,
+)
 _PARALLEL_JOIN = re.compile(
-    r"\s+(?:while|meanwhile|at\s+the\s+same\s+time(?:\s+as)?|in\s+parallel\s+with)\s+"
+    r"\s*(?:,\s*)?(?:and\s+)?\b(?:while|meanwhile|at\s+the\s+same\s+time(?:\s+as)?|"
+    r"in\s+parallel\s+with)\b\s*"
     r"|\s*,\s+(?:and\s+)?(?=(?:use|using|with|have|let|ask|get|@)\b)"
     r"|\s+\band\s+(?=(?:use|using|with|have|let|ask|get|@)\b)",
     re.I,
@@ -156,7 +175,7 @@ def kind_of(task: str) -> str:
 
 def _match(query: str, groups: list[dict]) -> list[dict]:
     query = query.lstrip("@").strip()
-    if len(model_list.norm(query)) < 2:
+    if query.lower() in _NOT_NAMES or len(model_list.norm(query)) < 2:
         return []
     return model_list.find(query, groups)
 
@@ -225,7 +244,8 @@ def _without(text: str, start: int, end: int) -> str:
 
 
 def _tidy(task: str) -> str:
-    task = re.sub(r"^(?:and|to|please)\s+", "", task.strip(), flags=re.I).strip(" ,.:;")
+    task = re.sub(r"^(?:and|to|please)\s+", "", task.strip(), flags=re.I)
+    task = re.sub(r"(?:,\s*)?\band\s*$", "", task.strip(" ,.:;-—–"), flags=re.I).strip(" ,.:;-—–")
     return (task[:1].upper() + task[1:])[:TASK_CHARS]
 
 
@@ -233,7 +253,8 @@ def _discussion(part: str, groups: list[dict], own: dict | None = None) -> dict 
     """ "Let Opus and GPT discuss the plan (for 5 rounds)": a discussion step, with the models
     in it (two or three), or None. With fewer than two named, "you" is the chat's own model
     ("I want you to have a discussion with @opus"), in the place it was said."""
-    if kind_of(_ACCOUNT_SAID.sub(" ", part)) != DISCUSS:
+    cleaned = _ACCOUNT_SAID.sub(" ", part)
+    if kind_of(cleaned) != DISCUSS and not _DISCUSS_WORD.search(cleaned):
         return None
     words = part.replace(",", " , ").split()
     found: list[dict] = []
@@ -256,8 +277,10 @@ def _discussion(part: str, groups: list[dict], own: dict | None = None) -> dict 
                 break
         else:
             i += 1
-    if len(found) < 2 and own is not None and you_at is not None:
-        if not any(_same(own, f) for f in found):
+    if len(found) < 2 and own is not None:
+        if you_at is None and len(found) == 1 and re.search(r"\bwith\b", part, re.I):
+            you_at = 0
+        if you_at is not None and not any(_same(own, f) for f in found):
             found.insert(you_at, own)
             part = _YOU.sub(own["name"], part)  # the others are "you" too, when it's theirs
     if len(found) < 2:
@@ -271,12 +294,18 @@ def _discussion(part: str, groups: list[dict], own: dict | None = None) -> dict 
             "rounds": max(1, min(MAX_ROUNDS, count)), "task": part}  # fmt: skip
 
 
-def _step_from_named(named: dict, rest: str) -> dict:
+def _step_from_named(named: dict, rest: str, own: dict | None = None) -> dict:
     found = named["found"]
+    if len(found) == 1:
+        model, choices = found[0], []
+    elif own is not None and any(_same(m, own) for m in found):
+        model, choices = dict(own), []
+    else:
+        model, choices = None, found
     return {
-        "model": found[0] if len(found) == 1 else None,
+        "model": model,
         "asked": named["name"],
-        "choices": found if len(found) > 1 else [],
+        "choices": choices,
         "task": rest,
     }
 
@@ -399,7 +428,7 @@ def _split_segment(part: str, groups: list[dict], own: dict | None) -> list[tupl
     Handles parallel pairs ("use Opus for X and GPT for Y"), same-model parallel workers,
     broadcast parallel prompts, and comma-chained sequential prompts ("plan with Opus,
     verify with GPT")."""
-    explicit_parallel = bool(_PARALLEL_PREFIX.match(part))
+    explicit_parallel = bool(_PARALLEL_PREFIX.match(part) or _EXPLICIT_PARALLEL.search(part))
     cleaned = _PARALLEL_PREFIX.sub("", part).strip()
 
     same_multi = _same_model_parallel(cleaned, groups, own)
@@ -425,7 +454,7 @@ def _split_segment(part: str, groups: list[dict], own: dict | None) -> list[tupl
             if named is None:
                 parsed = []
                 break
-            parsed.append((_step_from_named(named, rest), rest))
+            parsed.append((_step_from_named(named, rest, own), rest))
         if len(parsed) >= 2:
             # Decide whether these clauses run in parallel or sequentially:
             # Comma-chained dependent steps like "plan with Opus, verify the plan with GPT"
@@ -490,7 +519,7 @@ def parse(text: str, groups: list[dict], own: dict | None = None) -> list[dict] 
             )
             continue
         stage += 1
-        step_dict = _step_from_named(named, rest)
+        step_dict = _step_from_named(named, rest, own)
         step_dict["stage"] = stage
         steps.append(step_dict)
     named = [s for s in steps if not s.get("plain")]
@@ -611,6 +640,10 @@ The whole goal, as the user said it:
 {earlier}{so_far}
 Your turn: {what} If you have nothing left to change, end with a line that says only {agreed}."""
 FIRST_TURN = "propose how to do it, as a concrete plan."
+FIRST_TURN_WITH_EARLIER = (
+    "compare the independent proposals from the earlier parallel steps above, "
+    "say what you agree with, what you would change or combine, and propose a unified plan."
+)
 NEXT_TURN = "say what you agree with, what you would change, and why."
 REVISE = "revise your plan with what was said: keep what's right, change what isn't."
 FINAL = """(The discussion with {others} is over: {why}.) Read it, then write the plan you \
@@ -659,10 +692,17 @@ def turn_text(goal: str, steps: list[dict], n: int, speaker: int, changes: str =
         return FINAL.format(others=others, why=why, agreed=AGREED, topic=step.get("task", ""),
                             so_far=so_far)  # fmt: skip
     said = [t for t in talk if not t.get("user")]
-    what = FIRST_TURN if not said else REVISE if speaker == 0 else NEXT_TURN
     earlier = handoff(goal, steps, n, changes).split("\nYour step")[0].split(goal.strip(), 1)[-1]
+    has_earlier = bool(earlier.strip())
+    what = (
+        (FIRST_TURN_WITH_EARLIER if has_earlier else FIRST_TURN)
+        if not said
+        else REVISE
+        if speaker == 0
+        else NEXT_TURN
+    )
     return TURN.format(others=others, topic=step.get("task", ""), goal=goal.strip(),
-                       earlier=earlier.strip("\n") + "\n" if earlier.strip() else "",
+                       earlier=earlier.strip("\n") + "\n" if has_earlier else "",
                        so_far=so_far, what=what, agreed=AGREED).replace("{me}", me)  # fmt: skip
 
 
@@ -823,3 +863,295 @@ def step_notice(run: dict, n: int) -> str:
         verb = "are" if now.get("with") else "is"
         text += f" Now {step_name(now)} {verb} {DOING.get(now.get('kind'), 'working')}."
     return text
+
+
+# ----- AI orchestrator planner (replaces brittle regex guessing on natural prompts) -----
+
+PLANNER_PROMPT = """You are Codoh's orchestration router. Read the user's message and decide \
+whether it is a normal single-model message OR a genuine multi-agent / multi-model task \
+(discussion between models, parallel workers, or sequential steps across models).
+
+Current chat model ("you"): {own}
+
+Available ready models (use these exact "account:model" ids):
+{models}
+
+Rules:
+1. Return ONLY valid JSON — no explanation, no markdown outside the JSON object.
+2. If the user is NOT explicitly asking multiple models/agents to collaborate (for example, \
+they only mentioned "OpenAI", "Claude", "ChatGPT", "Gemini", etc. as a product/topic example \
+in their prose, or only addressed one model), return:
+   {{"mode": "single"}}
+3. When the user asks two or more models to brainstorm, research, explore the codebase, \
+design, or plan AND discuss an idea (for example, "brainstorm ... discuss this with <model> \
+and tell me the plan"), DO NOT make them wait on each other from the start:
+   - Stage 0 (parallel — same "stage": 0): emit ONE "plan" step per model (e.g. current model \
+AND the other model(s)) so BOTH inspect the project and draft their own independent proposals \
+at the exact same time. Keep ALL of the user's ideas, constraints, and context in each task.
+   - Stage 1 ("stage": 1): emit ONE "discuss" step with "models": ["<modelA>", "<modelB>"] \
+and "rounds": 2 so they critique and merge their Stage 0 proposals into the agreed final plan.
+4. Only use a single sequential "discuss" step (without a parallel Stage 0) for a short, \
+quick debate that does not benefit from independent research/planning first.
+5. If the user assigns different tasks or stages to models (sequentially or in parallel, \
+including two agents of the same model), return:
+   {{"mode": "steps", "steps": [
+     {{"kind": "plan|review|discuss|combine|change", "stage": 0, "models": ["account:model"], \
+"task": "clear complete task preserving user context"}}
+   ]}}
+   - Steps that can run at the same time MUST share the same integer "stage" (0, 1, ...).
+   - Steps that depend on earlier work use the next "stage".
+   - Do NOT summarize away or drop details from the user's prompt.
+   - If the user asks for an unknown model name not in the list, put that name string as the \
+model entry so Codoh can ask the user to pick one.
+   - At most {max_steps} steps total.
+
+User message:
+\"\"\"
+{text}
+\"\"\""""
+
+
+def needs_planner(text: str, groups: list[dict]) -> bool:
+    """Fast local pre-filter (<1ms): True only when the message mentions a ready model name,
+    an @mention, or explicit multi-agent cues so plain prompts pay zero extra latency."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    # Single clean "@Model rest..." with no other cues or model names goes straight through
+    if raw.startswith("@"):
+        found, rest, _ = model_list.mention(raw, groups)
+        if (
+            found is not None
+            and not _PLANNER_CUE.search(rest)
+            and not _has_model_word(rest, groups)
+        ):
+            return False
+    if _PLANNER_CUE.search(raw):
+        return True
+    return _has_model_word(raw, groups)
+
+
+def _has_model_word(text: str, groups: list[dict]) -> bool:
+    """Whether `text` contains a token matching a ready model family/name (excluding bare
+    provider names like OpenAI/Google)."""
+    low = str(text or "").lower()
+    tokens = set(re.findall(r"[a-z][a-z0-9.-]{2,}", low)) - _NOT_NAMES
+    if not tokens:
+        return False
+    model_words: set[str] = set()
+    for g in groups:
+        for m in g.get("models") or []:
+            for field in (m.get("name", ""), m.get("id", "")):
+                cleaned = str(field or "").lower().rsplit("/", 1)[-1]
+                if ": " in cleaned:
+                    cleaned = cleaned.split(": ", 1)[1]
+                for w in re.findall(r"[a-z][a-z0-9.-]{2,}", cleaned):
+                    if w not in _NOT_NAMES and w not in ("default", "pro", "high", "low", "mini",
+                                                         "flash", "auto", "latest", "medium"):
+                        model_words.add(w)
+    return bool(tokens & model_words)
+
+
+def planner_prompt(text: str, groups: list[dict], own: dict | None = None) -> str:
+    """Build the compact prompt sent to Abdoh's AI to decide single vs multi-agent steps."""
+    own_label = (
+        f"{own['account']}:{own['model']} ({own['name']})" if own is not None else "(unknown)"
+    )
+    lines: list[str] = []
+    for g in groups:
+        models = g.get("models") or []
+        cap = 15 if g.get("account") == "openrouter" else 30
+        for m in models[:cap]:
+            mid = m.get("id", "")
+            if mid == "default" and g["account"] == "claude":
+                mid = ""
+            lines.append(f"- {g['account']}:{mid} — {m.get('name') or mid}")
+    return PLANNER_PROMPT.format(
+        own=own_label,
+        models="\n".join(lines) or "(none)",
+        max_steps=MAX_STEPS,
+        text=str(text or "").strip()[:6000],
+    )
+
+
+def _resolve_planner_model(
+    spec: str, groups: list[dict], own: dict | None
+) -> tuple[dict | None, str, list[dict]]:
+    """Resolve a planner model spec ('claude:opus', 'you', or 'Opus 5.5') into
+    (model, asked, choices)."""
+    s = str(spec or "").strip()
+    if not s:
+        return None, "", []
+    if s.lower() in ("you", "self", "current", "default") and own is not None:
+        return dict(own), own.get("name", ""), []
+    if ":" in s:
+        acc, _, mod = s.partition(":")
+        acc, mod = acc.strip().lower(), mod.strip()
+        for g in groups:
+            if g.get("account") != acc:
+                continue
+            if not mod:
+                if own is not None and own.get("account") == acc:
+                    return dict(own), own.get("name", ""), []
+                first = (g.get("models") or [None])[0]
+                if first is not None:
+                    mid = "" if first["id"] == "default" and acc == "claude" else first["id"]
+                    return (
+                        {
+                            "account": acc,
+                            "agent": first.get("agent") or g["agent"],
+                            "model": mid,
+                            "name": first.get("name") or first["id"],
+                        },
+                        first.get("name") or acc,
+                        [],
+                    )
+            for m in g.get("models") or []:
+                mid = "" if m["id"] == "default" and acc == "claude" else m["id"]
+                if mod in (m["id"], mid) or model_list.norm(mod) == model_list.norm(m["id"]):
+                    return (
+                        {
+                            "account": acc,
+                            "agent": m.get("agent") or g["agent"],
+                            "model": mid,
+                            "name": m.get("name") or m["id"],
+                        },
+                        m.get("name") or m["id"],
+                        [],
+                    )
+    found = _match(s, groups)
+    if len(found) == 1:
+        return dict(found[0]), s, []
+    if len(found) > 1:
+        pick = _one(found, own)
+        if pick is not None:
+            return dict(pick), s, []
+        return None, s, found
+    return None, s, []
+
+
+def parse_planner_json(
+    raw: str, groups: list[dict], own: dict | None = None
+) -> tuple[str, list[dict] | None]:
+    """Parse Abdoh AI's JSON response into ('single', None), ('steps', [...]), or
+    ('error', None)."""
+    text = str(raw or "").strip()
+    if not text:
+        return "error", None
+    fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", text, re.I)
+    if fenced:
+        text = fenced.group(1)
+    else:
+        start, end = text.find("{"), text.rfind("}")
+        if start != -1 and end > start:
+            text = text[start : end + 1]
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return "error", None
+    if not isinstance(data, dict):
+        return "error", None
+    mode = str(data.get("mode") or "").strip().lower()
+    if mode == "single":
+        return "single", None
+    if mode != "steps" or not isinstance(data.get("steps"), list):
+        return "error", None
+
+    built: list[dict] = []
+    for idx, raw_step in enumerate(data["steps"][:MAX_STEPS]):
+        if not isinstance(raw_step, dict):
+            continue
+        kind = str(raw_step.get("kind") or CHANGE).strip().lower()
+        if kind not in KINDS:
+            kind = kind_of(str(raw_step.get("task") or ""))
+        task = str(raw_step.get("task") or "").strip()[:TASK_CHARS]
+        if not task:
+            continue
+        stage = raw_step.get("stage", idx)
+        try:
+            stage = max(0, int(stage))
+        except (TypeError, ValueError):
+            stage = idx
+        raw_models = raw_step.get("models")
+        if isinstance(raw_models, str):
+            raw_models = [raw_models]
+        elif not isinstance(raw_models, list):
+            single_m = raw_step.get("model")
+            raw_models = [single_m] if single_m else []
+
+        resolved: list[tuple[dict | None, str, list[dict]]] = [
+            _resolve_planner_model(m, groups, own) for m in raw_models if m
+        ]
+        if kind == DISCUSS and len(resolved) >= 2:
+            talkers: list[dict] = []
+            for model, _, _ in resolved:
+                if model is not None and not any(_same(model, t) for t in talkers):
+                    talkers.append(model)
+            if len(talkers) >= 2:
+                try:
+                    rounds = max(1, min(MAX_ROUNDS, int(raw_step.get("rounds") or ROUNDS)))
+                except (TypeError, ValueError):
+                    rounds = ROUNDS
+                built.append(
+                    {
+                        "model": talkers[0],
+                        "with": talkers[:MAX_TALKERS],
+                        "asked": "",
+                        "choices": [],
+                        "rounds": rounds,
+                        "task": task,
+                        "kind": DISCUSS,
+                        "stage": stage,
+                        "parallel": False,
+                    }
+                )
+                continue
+        if resolved:
+            model, asked, choices = resolved[0]
+        else:
+            model, asked, choices = (dict(own) if own else None), "", []
+        built.append(
+            {
+                "model": model,
+                "asked": asked,
+                "choices": choices,
+                "task": task,
+                "kind": kind,
+                "stage": stage,
+                "parallel": False,
+            }
+        )
+
+    if not built:
+        return "single", None
+    if len(built) == 1 and not built[0].get("with"):
+        # Only one non-discussion step: treat as a normal single message
+        return "single", None
+
+    # Normalize stage numbers densely from 0 and mark parallel stages + same-model labels
+    stage_order: list[int] = []
+    for s in built:
+        if s["stage"] not in stage_order:
+            stage_order.append(s["stage"])
+    stage_map = {old: i for i, old in enumerate(stage_order)}
+    counts_by_stage: dict[int, int] = {}
+    for s in built:
+        s["stage"] = stage_map[s["stage"]]
+        counts_by_stage[s["stage"]] = counts_by_stage.get(s["stage"], 0) + 1
+    for st_idx, cnt in counts_by_stage.items():
+        if cnt < 2:
+            continue
+        stage_steps = [s for s in built if s["stage"] == st_idx]
+        name_counts: dict[str, int] = {}
+        for s in stage_steps:
+            s["parallel"] = True
+            mname = (s.get("model") or {}).get("name") or s.get("asked") or ""
+            if mname:
+                name_counts[mname] = name_counts.get(mname, 0) + 1
+        seen_names: dict[str, int] = {}
+        for s in stage_steps:
+            mname = (s.get("model") or {}).get("name") or s.get("asked") or ""
+            if mname and name_counts.get(mname, 0) > 1:
+                seen_names[mname] = seen_names.get(mname, 0) + 1
+                s["label"] = f"{mname} #{seen_names[mname]}"
+    return "steps", built
