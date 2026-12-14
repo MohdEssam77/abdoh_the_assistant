@@ -2894,6 +2894,15 @@ class Codoh:
             return False
         return not self.seen(chat.data.get("id", ""))
 
+    def _at_laptop(self) -> bool:
+        """The user has Abdoh's window open and in front on the computer, and used it lately:
+        Codoh's news isn't sent to the phone then."""
+        try:
+            window = bool(self.window_open()) and bool(self.window_focused())
+        except Exception:
+            window = False
+        return window and not self._away()
+
     def _away(self) -> bool:
         try:
             return bool(self.away())
@@ -2939,6 +2948,9 @@ class Codoh:
         still true then (Codoh still waits for that OK). A chat the phone sent to: the phone
         is told instead, and nothing is said here."""
         phone = self.on_phone_notice
+        if chat is not None and chat.phone and phone is not None and text and self._at_laptop():
+            log.info("Codoh: the user is at the computer, so it isn't sent to the phone")
+            phone = None  # Abdoh's window is in front of them: said here, not on the phone
         if chat is not None and chat.phone and phone is not None and text:
             log.info("Codoh: telling the phone: %s", text)
             try:
