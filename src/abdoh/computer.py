@@ -34,6 +34,8 @@ OWN_NAMES = {
     "abdoh app", "abdohs app", "the assistant", "assistant",
 }  # fmt: skip
 SIZE_ACTIONS = ("minimize", "maximize", "restore", "hide")
+WINDOW_WAIT_SECONDS = 10.0  # an app just opened: how long its window may take to show up
+SETTLE_SECONDS = 2.5  # ...and to start (the Camera's picture is black at first)
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -332,6 +334,8 @@ class Computer:
         self._open_url = open_url
         self._start_app = start_app
         self._find_video = find_video
+        self._opened: dict[str, float] = {}  # an app's name -> when Abdoh opened it
+        self.sleep = time.sleep
 
     def open_url(self, url: str) -> None:
         if not self._open_url(url):
@@ -357,7 +361,9 @@ class Computer:
             return ""
         if not force and self._already_open(name):
             return ""
-        return self.apps.open(name)
+        said = self.apps.open(name)
+        self._opened[name.strip().lower()] = time.monotonic()
+        return said
 
     def launch(self, target: str, force: bool = False) -> None:
         """For your own commands: an installed app by name (Store apps too), or a path or
@@ -718,6 +724,29 @@ class Computer:
             parts.append("all minimized")
         return ", ".join(parts) or "open"
 
+    def _window_soon(self, system, app: str) -> list:
+        """An app that isn't open yet: it was just opened (open_app comes a moment before), or
+        it's opened now. Its window, once it shows (and has started: the Camera's picture is
+        black at first); [] if it never does."""
+        key = app.strip().lower()
+        opened = self._opened.get(key)
+        if opened is None or time.monotonic() - opened > WINDOW_WAIT_SECONDS * 2:
+            if not self.apps.find(app):
+                return []
+            log.info("%s isn't open: opening it first", app.strip())
+            self.apps.open(app)
+            opened = self._opened[key] = time.monotonic()
+        windows = []
+        for _ in range(int(WINDOW_WAIT_SECONDS / 0.25)):
+            if windows or time.monotonic() - opened >= WINDOW_WAIT_SECONDS:
+                break
+            self.sleep(0.25)
+            windows = system.app_windows(app, own=True)
+        settle = SETTLE_SECONDS - (time.monotonic() - opened)
+        if windows and settle > 0:
+            self.sleep(settle)
+        return windows
+
     def is_open(self, name: str) -> bool:
         if self.own_window is not None and self.is_abdoh(name):
             return True  # in the tray too
@@ -735,6 +764,8 @@ class Computer:
                     windows = system.app_windows("Abdoh", own=True)
                     if windows:
                         break
+            if not windows and not self.is_abdoh(app):
+                windows = self._window_soon(system, app)
             if not windows:
                 raise ActionError(f"{app.strip().capitalize()} isn't open.")
             handle = windows[0][0]

@@ -203,3 +203,59 @@ def test_a_different_choice_for_each_app(tmp_path):
     assert "Chrome (on screen" in r.handle("start work")
     assert text_of(r.handle("a new Chrome window, and make Notion big")) == "Done."
     assert started == ["Chrome"] and windows.moved == [(2, "maximized")]
+
+
+# ----- moving an app that's just opening (the Camera, "look at me") -----
+
+
+def slow_to_open(tmp_path, windows, after=2):
+    """Chrome's window shows up only after `after` checks; the clock is the waits."""
+    found, started = computer(tmp_path, windows)
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == after and started:
+            windows.apps["chrome"] = [(7, ON_WIDE, "")]
+
+    found.sleep = sleep
+    return found, started, waits
+
+
+def test_a_window_moved_right_after_its_app_opened_waits_for_it(tmp_path):
+    windows = Windows()
+    found, started, waits = slow_to_open(tmp_path, windows)
+    found.open_app("Chrome")
+    found.move_window("Chrome", "1", "maximized")
+    assert started == ["Chrome"]  # not opened twice
+    assert windows.moved == [(7, "maximized")]
+    assert waits[:2] == [0.25, 0.25] and waits[-1] > 2  # then it gets a moment to start
+
+
+def test_a_window_moved_while_its_app_is_closed_opens_it(tmp_path):
+    windows = Windows()
+    found, started, _ = slow_to_open(tmp_path, windows)
+    found.move_window("Chrome", "1", "maximized")
+    assert started == ["Chrome"] and windows.moved == [(7, "maximized")]
+
+
+def test_an_app_that_isnt_installed_still_isnt_open(tmp_path):
+    import pytest
+
+    from abdoh.computer import ActionError
+
+    found, started, waits = slow_to_open(tmp_path, Windows())
+    with pytest.raises(ActionError, match="isn't open"):
+        found.move_window("Spotify", "1", "maximized")
+    assert started == [] and waits == []
+
+
+def test_a_window_that_never_shows_up_is_given_up_on(tmp_path):
+    import pytest
+
+    from abdoh.computer import ActionError
+
+    found, started, waits = slow_to_open(tmp_path, Windows(), after=10_000)
+    with pytest.raises(ActionError, match="isn't open"):
+        found.move_window("Chrome", "1", "maximized")
+    assert started == ["Chrome"] and len(waits) == 40
