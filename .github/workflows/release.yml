@@ -71,6 +71,18 @@ jobs:
             if (-not (Test-Path "dist\Abdoh\_internal\piper_tts\$file")) { throw "Missing from the build: piper_tts\$file" }
           }
 
+      # Abdoh's own browser (epic 16): Playwright's driver must be in the build, and start the
+      # runner's Edge and read a page.
+      - name: Check the built app's browser
+        shell: pwsh
+        run: |
+          # The runner's own home folder: Edge can't start in a made-up one ("Unable to get local app data path").
+          $check = Join-Path $env:RUNNER_TEMP "abdoh-check"
+          $env:ABDOH_HOME = "$check\app"
+          $p = Start-Process -FilePath "dist\Abdoh\Abdoh.exe" -ArgumentList 'browser-check' -Wait -PassThru
+          Get-Content "$env:USERPROFILE\.abdoh\abdoh.log" -Tail 20 -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "The built app's browser didn't work (exit $($p.ExitCode))" }
+
       # Krekos and Xanthos (names it had for a while) look for their own installer's name when they check
       # for updates: the same installer goes up under those names too.
       - name: Copy the installer for the old names

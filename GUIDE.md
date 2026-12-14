@@ -1833,6 +1833,10 @@ signed in, open Claude Code and sign in with your Claude account (`claude auth s
 current login). If Claude Code isn't found, set `claude.code_path`. With an API key instead,
 check the key in `.env` and that `claude.model` is a model your key can use.
 
+**Abdoh's browser doesn't open.** Run `python -m abdoh browser-check` (in the installed app:
+`Abdoh.exe browser-check`, then see the log): it starts the browser on a test page and says
+whether it works. Without Edge or Chrome, press **Install Chromium** on the Browser page.
+
 **Edit commands opens nothing on Windows.** If no app is associated with `.yaml` files, Abdoh
 opens Notepad.
 
@@ -1863,12 +1867,13 @@ Developer scripts:
 
 ## Known issues
 
-- **Abdoh's browser is tried headless, not yet in the running app's window.** The engine was
-  run against a local test page with the installed Edge (reading, links, downloads, the
-  read-only and password refusals, other sites blocked); signing in to a real CMS or Moodle, the
-  window and the routines over days are tested with fakes. A read-only site may send no form
-  and no background POST at all: a site that loads its content that way may show less to a
-  routine than to you (make it **ask first**, or use its calendar feed).
+- **Abdoh's browser is tried live for a day, not yet over days.** The owner used it from source
+  with the real CMS, the university webmail and Amazon: signing in in the window, watching,
+  downloads, site settings by voice, and signing in again by itself (webmail, CMS); routines
+  over days are tested with fakes. A read-only site may send no form and no background POST at
+  all: a site that loads its content that way may show less to a routine than to you (make it
+  **ask first**, or use its calendar feed). A site's own redirect to another address is followed
+  (Playwright doesn't route redirects), though nothing is sent there.
 
 - **Epic 14 is tried with fakes and one live check.** The background work and a watch check
   were run against the real Claude Code; the heads-up, the brief and emails in the chat are
