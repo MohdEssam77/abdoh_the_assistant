@@ -964,6 +964,10 @@ const Bridge = (() => {
         demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, login_status: "needs_login" } : s));
         return { ok: true };
       },
+      browser_rename_site: async (id, name) => {
+        demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, name } : s));
+        return { ok: true };
+      },
       browser_remove_site: async (id) => {
         demoBrowser.sites = demoBrowser.sites.filter((s) => s.id !== id);
         return { ok: true };

@@ -1309,6 +1309,9 @@ class AppApi:
             else {"ok": False, "error": "No such site."}
         )
 
+    def browser_rename_site(self, site_id, name) -> dict:
+        return self._daemon.rename_site(str(site_id or ""), str(name or ""))
+
     def browser_clear_session(self, site_id) -> dict:
         return {"ok": self._browser().clear_session(str(site_id or ""))}
 

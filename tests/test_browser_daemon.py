@@ -164,3 +164,32 @@ def test_a_site_you_sign_in_to_is_watched_until_you_say_stop(tmp_path):
     assert store.list_routines() == [] and vault.get(site.id).watch == "off"
     open_and_close()
     assert store.list_routines() == []  # stopped for good
+
+
+def test_a_site_found_by_searching_and_signed_in_to_is_watched_too(tmp_path):
+    moodle = "https://moodle.uni-saarland.de/my/"
+    daemon, backend, _, events, said, _ = make(tmp_path, {moodle: PageSnapshot(url=moodle)})
+    daemon.open_browser("")  # an empty window: they search for it there
+    tab = [("nav", "https://www.bing.com/search?q=moodle+uds"),
+           ("nav", "https://moodle.uni-saarland.de/login/index.php"),
+           ("post", "https://moodle.uni-saarland.de/login/index.php"),
+           ("nav", moodle)]  # fmt: skip
+    backend.user_closes_window(daemon._browser.vault.profile_dir("general"), [tab])
+    assert until(lambda: any(kind == "routines" for kind, _ in events))
+    [r] = daemon.routines_store().list_routines()
+    assert r.name == "Watch Moodle" and "keep an eye on Moodle" in said[-1]
+
+
+def test_renaming_a_site_renames_its_watch(tmp_path):
+    daemon, _, site, *_ = make(tmp_path)
+    store = daemon.routines_store()
+    daemon._watch_site(site)
+    old = store.add("Anything new on cms.sic.saarland: new posts", name="Watch cms.sic.saarland",
+                    sources=[f"browser:{site.id}"])  # fmt: skip
+    mine = store.add("ML deadlines", sources=[f"browser:{site.id}"])
+    assert daemon._browser_action("rename | the cms | Uni CMS") == ""
+    assert daemon._browser.vault.get(site.id).name == "Uni CMS"
+    names = {r.id: r.name for r in store.list_routines()}
+    assert names[old.id] == "Watch Uni CMS" and names[mine.id] == "ML deadlines"
+    assert store.get(old.id).what.startswith("Anything new on Uni CMS:")
+    assert "Give the site a name" in daemon.rename_site(site.id, " ")["error"]

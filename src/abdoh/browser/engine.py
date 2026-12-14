@@ -46,6 +46,7 @@ from abdoh.browser.policy import (
     normalize_origin,
     origin_allowed,
     redact_snapshot,
+    signed_in_pages,
 )
 from abdoh.browser.vault import Site, SiteVault
 
@@ -55,6 +56,7 @@ PUMP_SECONDS = 0.5  # how often the worker lets Playwright deliver events while 
 SESSION_IDLE_SECONDS = 15 * 60  # a session nobody used for this long is closed
 NAV_TIMEOUT_MS = 30_000
 MAX_ELEMENTS = 120
+MAX_TAB_STEPS = 200  # where one tab of the user's window went, the latest
 
 # Numbers the page's links, buttons and fields (data-abdoh-id, so an action can find them again),
 # and reads its text. Password values never leave the page.
@@ -116,7 +118,9 @@ class PageSnapshot:
 class BrowserBackend:
     """What the rest of Abdoh needs from a browser (PlaywrightBackend; a fake in tests)."""
 
-    on_interactive_closed: Callable[[Path], None] | None = None  # called on the worker thread
+    # The user closed the window on a profile; what its tabs went through ("nav"/"post", url),
+    # for signed_in_pages. Called on the worker thread.
+    on_interactive_closed: Callable[[Path, list], None] | None = None
 
     def available(self) -> dict:
         raise NotImplementedError
@@ -210,6 +214,7 @@ class _Context:
     headless: bool
     profile_dir: Path
     sessions: set[str] = field(default_factory=set)
+    visits: dict[int, list[tuple[str, str]]] = field(default_factory=dict)  # the user's tabs
 
 
 @dataclass
@@ -238,7 +243,7 @@ class PlaywrightBackend(BrowserBackend):
         self._contexts: dict[str, _Context] = {}  # profile dir -> its open browser
         self._sessions: dict[str, _Session] = {}
         self._user_downloads: list[Any] = []  # from the window, to save to Downloads
-        self._closed_windows: list[Path] = []
+        self._closed_windows: list[tuple[Path, list]] = []
         self._closed = False
         self.on_interactive_closed = None
 
@@ -307,11 +312,11 @@ class PlaywrightBackend(BrowserBackend):
             except Exception:
                 log.warning("Couldn't save a download from Abdoh's browser", exc_info=True)
         while self._closed_windows:
-            profile_dir = self._closed_windows.pop(0)
+            profile_dir, tabs = self._closed_windows.pop(0)
             callback = self.on_interactive_closed
             if callback is not None:
                 try:
-                    callback(profile_dir)
+                    callback(profile_dir, tabs)
                 except Exception:
                     log.warning("Couldn't handle Abdoh's browser window closing", exc_info=True)
 
@@ -403,9 +408,9 @@ class PlaywrightBackend(BrowserBackend):
             ctx = self._launch(Path(key), headless=False)
             self._contexts[key] = _Context(ctx, headless=False, profile_dir=Path(key))
             ctx.on("close", lambda _ctx: self._window_closed(key))
-            ctx.on("page", self._watch_downloads)
+            ctx.on("page", lambda page: self._watch_page(key, page))
             for page in ctx.pages:
-                self._watch_downloads(page)
+                self._watch_page(key, page)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             if url:
                 try:
@@ -417,8 +422,35 @@ class PlaywrightBackend(BrowserBackend):
 
         return self._call(work, timeout=90.0)
 
-    def _watch_downloads(self, page) -> None:
+    def _watch_page(self, key: str, page) -> None:
+        """A tab of the user's window: its downloads go to their Downloads, and where it goes is
+        noted (a site they sign in to there becomes one of theirs when the window closes)."""
         page.on("download", self._user_downloads.append)
+        tab = id(page)
+
+        def note(kind: str, url: str) -> None:
+            c = self._contexts.get(key)
+            if c is None or any(s.page is page for s in self._sessions.values()):
+                return  # the window is gone, or it's a tab Abdoh reads in
+            steps = c.visits.setdefault(tab, [])
+            if not steps or steps[-1] != (kind, url):
+                steps.append((kind, url))
+                del steps[:-MAX_TAB_STEPS]
+
+        def navigated(frame) -> None:
+            if frame.parent_frame is None:
+                note("nav", frame.url)
+
+        def requested(request) -> None:  # a form sent (a sign-in, most often)
+            try:
+                main = request.frame.parent_frame is None
+            except Exception:  # a service worker's request: no page
+                return
+            if main and request.method == "POST" and request.is_navigation_request():
+                note("post", request.url)
+
+        page.on("framenavigated", navigated)
+        page.on("request", requested)
 
     def _window_closed(self, key: str) -> None:
         c = self._contexts.get(key)
@@ -427,7 +459,7 @@ class PlaywrightBackend(BrowserBackend):
             for sid in list(c.sessions):
                 self._sessions.pop(sid, None)
             log.info("Abdoh's browser window was closed")
-            self._closed_windows.append(Path(key))
+            self._closed_windows.append((Path(key), list(c.visits.values())))
 
     def close_interactive(self, profile_dir: Path | None = None) -> None:
         if self._thread is None or not self._thread.is_alive():
@@ -776,11 +808,11 @@ class BrowserManager:
     """The sites (SiteVault), the browser (BrowserBackend), and where downloads go.
 
     `on_change(kind, value)`: tell the window ("browser_status" when a window opens or closes).
-    `on_window_closed(profile)`: the user closed Abdoh's window on that profile (a thread of its
-    own: it may use the browser)."""
+    `on_window_closed(profile, site ids)`: the user closed Abdoh's window on that profile, having
+    signed in to those sites there (a thread of its own: it may use the browser)."""
 
     def __init__(self, app_dir: Path, backend: BrowserBackend | None = None,
-                 on_window_closed: Callable[[str], None] | None = None,
+                 on_window_closed: Callable[[str, list[str]], None] | None = None,
                  on_change: Callable[[str, Any], None] | None = None):  # fmt: skip
         self.app_dir = Path(app_dir)
         self.vault = SiteVault(self.app_dir)
@@ -830,11 +862,23 @@ class BrowserManager:
         self.on_change("browser_status", self.status())
         return {**res, "site": site.to_dict() if site else None}
 
-    def _window_closed(self, profile_dir: Path) -> None:
+    def _window_closed(self, profile_dir: Path, tabs: list | None = None) -> None:
+        """The user closed the window. A site they signed in to there (searched for it, signed
+        in) becomes one of theirs, if it wasn't; `on_window_closed(profile, those sites' ids)`."""
+        name = Path(profile_dir).name
+        signed_in: list[str] = []
+        for url in signed_in_pages(tabs or []):
+            try:
+                site = self.vault.get(url) or self.vault.register(url, profile=name)
+            except ValueError:
+                continue
+            if site.profile == name and site.trust != "blocked" and site.id not in signed_in:
+                signed_in.append(site.id)
+        if signed_in:
+            log.info("Signed in to %s in Abdoh's window", ", ".join(signed_in))
         self.on_change("browser_status", self.status())
         if self.on_window_closed is not None:
-            name = Path(profile_dir).name
-            threading.Thread(target=self.on_window_closed, args=(name,), daemon=True,
+            threading.Thread(target=self.on_window_closed, args=(name, signed_in), daemon=True,
                              name="abdoh-browser-closed").start()  # fmt: skip
 
     def clear_session(self, site_id: str) -> bool:

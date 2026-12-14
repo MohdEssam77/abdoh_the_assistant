@@ -433,10 +433,12 @@ class Daemon:
                 self._opened_sites.add(res["site"]["id"])
         return res
 
-    def _browser_window_closed(self, profile: str) -> None:
+    def _browser_window_closed(self, profile: str, signed_in: list[str] = ()) -> None:
         """The user closed Abdoh's window (maybe after signing in). Its sites that have routines,
-        needed a sign-in, or were opened this time are read once: their routines go on, and a
-        site they opened that reads fine gets a routine keeping an eye on it."""
+        needed a sign-in, were opened this time or signed in to (found by searching, say) are
+        read once: their routines go on, and a site of theirs that reads fine and has no routine
+        gets one keeping an eye on it."""
+        self._opened_sites.update(signed_in)
         mgr = self.browser_manager()
         store = self.routines_store()
         used = {src for r in store.list_routines() for src in r.sources}
@@ -475,8 +477,34 @@ class Daemon:
         self.say_later(f"I'll keep an eye on {site.name} and tell you what's new. If you don't "
                        f"want that, say “stop watching {site.name}”.")  # fmt: skip
 
+    def rename_site(self, site_id: str, name: str) -> dict:
+        """A name the user gives a site ("Uni CMS"); its "Watch <site>" routine follows."""
+        vault = self.browser_manager().vault
+        old = vault.get(site_id)
+        if old is None or old.id != site_id:
+            return {"ok": False, "error": "No such site."}
+        try:
+            site = vault.rename(site_id, name)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        from urllib.parse import urlparse
+
+        host = urlparse(old.url).hostname or ""
+        store = self.routines_store()
+        for r in store.list_routines():
+            if f"browser:{site_id}" not in r.sources:
+                continue
+            for was in {old.name, host}:
+                if r.name == f"Watch {was}":
+                    what = r.what.replace(f"on {was}:", f"on {site.name}:", 1)
+                    store.rename(r.id, f"Watch {site.name}", what)
+        self._routines_changed()
+        log.info("Renamed the site %s to %s", old.name, site.name)
+        return {"ok": True, "site": site.to_dict()}
+
     def _browser_action(self, arg: str) -> str:
-        """ACTION browser: open [| <site or address>] / approve / cancel, or ACTION browser:
+        """ACTION browser: open [| <site or address>] / approve / cancel / rename | <site> |
+        <name>, or ACTION browser:
         <what to do> (done in the background; Abdoh says the answer when it has it)."""
         raw = " ".join(str(arg or "").split())
         head, _, rest = raw.partition("|")
@@ -490,6 +518,12 @@ class Daemon:
             return self.approve_browser_action(True).get("error", "")
         if head.lower() in ("cancel", "deny", "no"):
             return self.approve_browser_action(False).get("error", "")
+        if head.lower() == "rename":  # rename | <site> | <new name>
+            which, _, name = rest.partition("|")
+            site = mgr.vault.find(which.strip())
+            if site is None or not name.strip():
+                return "Which site, and what should I call it?"
+            return self.rename_site(site.id, name.strip()).get("error", "")
         if not self.cfg.claude.allow_browser:
             return ("Abdoh's browser is off. Open it once (the Browser page, or say “open your "
                     "browser”) to turn it on.")  # fmt: skip
@@ -508,7 +542,7 @@ class Daemon:
         from abdoh.browser.agent import BrowserAgent
 
         agent = BrowserAgent(mgr, brain)
-        job = self.jobs.add(f"{site.name}: {raw}", self.phone_now(), [agent.stop])
+        job = self.jobs.add(raw, self.phone_now(), [agent.stop])  # it names the site
         job.named = True
         threading.Thread(target=lambda: self._browser_task_ended(job, site, agent.run(site, raw)),
                          daemon=True, name="abdoh-browser-task").start()  # fmt: skip

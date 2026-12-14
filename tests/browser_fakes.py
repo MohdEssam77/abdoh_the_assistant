@@ -44,10 +44,11 @@ class FakeBackend(BrowserBackend):
         else:
             self.interactive.discard(self._key(profile_dir))
 
-    def user_closes_window(self, profile_dir: Path) -> None:
+    def user_closes_window(self, profile_dir: Path, tabs: list | None = None) -> None:
+        """`tabs`: what each tab went through, [("nav" or "post", url), ...]."""
         self.interactive.discard(self._key(profile_dir))
         if self.on_interactive_closed is not None:
-            self.on_interactive_closed(Path(profile_dir))
+            self.on_interactive_closed(Path(profile_dir), tabs or [])
 
     def is_interactive_open(self, profile_dir: Path) -> bool:
         return self._key(profile_dir) in self.interactive

@@ -96,7 +96,7 @@
         ${state.sites.length ? `<div class="browser-site-grid">${state.sites.map((s) => `
           <div class="card browser-site-card">
             <div class="browser-site-top">
-              <div><div class="browser-site-name">${esc(s.name)}</div><div class="browser-site-url">${esc(s.url)}</div></div>
+              <div><button class="browser-site-name br-rename" data-id="${esc(s.id)}" data-name="${esc(s.name)}" title="Rename">${esc(s.name)}<span class="browser-rename-hint" aria-hidden="true">✎</span></button><div class="browser-site-url">${esc(s.url)}</div></div>
               ${siteBadge(s.login_status)}
             </div>
             <div class="browser-site-actions">
@@ -205,6 +205,32 @@
       refresh();
     });
     on(".br-remove", async (b) => { await call("browser_remove_site", b.dataset.id); refresh(); });
+    on(".br-rename", (b) => {  // the name becomes a box: Enter (or leaving it) keeps, Esc doesn't
+      const box = document.createElement("input");
+      box.className = "browser-site-rename";
+      box.value = b.dataset.name;
+      box.maxLength = 40;
+      box.setAttribute("aria-label", "The site's name");
+      b.replaceWith(box);
+      box.focus();
+      box.select();
+      let done = false;
+      const keep = async () => {
+        if (done) return;
+        done = true;
+        const name = box.value.trim();
+        if (name && name !== b.dataset.name) {
+          const res = await call("browser_rename_site", b.dataset.id, name);
+          if (res && !res.ok) toast(res.error || "Couldn't rename it.", true);
+        }
+        refresh();
+      };
+      box.onkeydown = (e) => {
+        if (e.key === "Enter") keep();
+        else if (e.key === "Escape") { done = true; refresh(); }
+      };
+      box.onblur = keep;
+    });
     on("#br-add", async () => {
       const what = root.querySelector("#br-what").value.trim();
       if (!what) { toast("Say what to keep track of.", true); return; }

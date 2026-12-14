@@ -97,11 +97,31 @@ def test_the_window_closing_is_told_on_a_thread_of_its_own(tmp_path):
     backend = FakeBackend()
     done = threading.Event()
     told = []
-    mgr = BrowserManager(tmp_path, backend=backend,
-                         on_window_closed=lambda p: (told.append(p), done.set()))  # fmt: skip
+    closed = lambda profile, ids: (told.append((profile, ids)), done.set())  # noqa: E731
+    mgr = BrowserManager(tmp_path, backend=backend, on_window_closed=closed)
     mgr.open_interactive(CMS)
     backend.user_closes_window(tmp_path / "browser" / "profiles" / "general")
-    assert done.wait(5) and told == ["general"]
+    assert done.wait(5) and told == [("general", [])]
+
+
+def test_a_site_found_by_searching_and_signed_in_to_becomes_one_of_yours(tmp_path):
+    backend = FakeBackend()
+    done = threading.Event()
+    told = []
+    closed = lambda profile, ids: (told.append(ids), done.set())  # noqa: E731
+    mgr = BrowserManager(tmp_path, backend=backend, on_window_closed=closed)
+    mgr.open_interactive()  # an empty window
+    tab = [("nav", "https://www.google.com/search?q=cms+saarland"),
+           ("nav", "https://cms.sic.saarland/"),
+           ("nav", "https://idp.uni-saarland.de/idp/profile/SAML2/Redirect/SSO"),
+           ("post", "https://cms.sic.saarland/Shibboleth.sso/SAML2/POST"),
+           ("nav", "https://cms.sic.saarland/dashboard?ticket=ST-1")]  # fmt: skip
+    just_looking = [("nav", "https://www.youtube.com/"), ("nav", "https://www.youtube.com/x")]
+    backend.user_closes_window(tmp_path / "browser" / "profiles" / "general", [tab, just_looking])
+    assert done.wait(5)
+    [site] = mgr.vault.list_sites()  # not Google, not the sign-in service, not YouTube
+    assert (site.name, site.url) == ("CMS", "https://cms.sic.saarland/dashboard")
+    assert told == [[site.id]]
 
 
 def test_closing_abdoh_closes_the_browser(tmp_path):
@@ -187,9 +207,9 @@ def test_downloads_from_the_window_go_to_downloads_with_free_names(tmp_path, mon
 
     backend = PlaywrightBackend(tmp_path / "chromium")
     closed = []
-    backend.on_interactive_closed = closed.append
+    backend.on_interactive_closed = lambda profile, tabs: closed.append(profile)
     backend._user_downloads.append(Download())
-    backend._closed_windows.append(tmp_path / "general")
+    backend._closed_windows.append((tmp_path / "general", []))
     backend._after_events()
     assert saved == ["sheet (2).pdf"]
     assert closed == [tmp_path / "general"]

@@ -534,6 +534,16 @@ class RoutinesStore:
             self._save()
             return r
 
+    def rename(self, routine_id: str, name: str, what: str = "") -> Routine | None:
+        with self._lock:
+            r = self.get(routine_id)
+            if r is None:
+                return None
+            r.name = name.strip()[:64] or r.name
+            r.what = what.strip() or r.what
+            self._save()
+            return r
+
     def wake_for(self, sources: set[str]) -> list[Routine]:
         """These sources (`browser:<site>`) can be read again (the user signed in, or closed
         Abdoh's window): their routines go on, with a check in a moment. The ones that had

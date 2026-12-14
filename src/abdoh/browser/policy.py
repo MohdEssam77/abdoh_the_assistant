@@ -97,18 +97,55 @@ def detect_login_wall(
     combined = f"{title}\n{text[:4000]}"
     if _CAPTCHA_RE.search(combined) or _CAPTCHA_TITLE_RE.search(title or ""):
         return "captcha"
-    parsed = urlparse(str(url or "").strip())
-    host = (parsed.hostname or "").lower()
-    path = parsed.path or ""
-    if host and any(host.startswith(h) or host == h for h in _SSO_HOST_HINTS):
-        return "needs_login"
-    if _SSO_PATH_RE.search(path):
+    if is_login_url(url):
         return "needs_login"
     if has_password_input:
         return "needs_login"
     if title and _LOGIN_TITLE_RE.search(title):
         return "needs_login"
     return None
+
+
+def is_login_url(url: str) -> bool:
+    """A sign-in page or service (idp.uni-saarland.de, /login, accounts.google.com, SAML)."""
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if host and any(host.startswith(h) or host == h for h in _SSO_HOST_HINTS):
+        return True
+    return bool(_SSO_PATH_RE.search(parsed.path or ""))
+
+
+# Where people search, not sites of their own.
+_SEARCH_HOST_RE = re.compile(
+    r"^(?:www\.)?(?:google|bing|duckduckgo|ecosia|startpage|yandex|baidu|msn)\.[a-z.]{2,7}$"
+    r"|^(?:search\.(?:yahoo|brave)\.com|ntp\.msn\.com)$"
+)
+
+
+def signed_in_pages(tabs: list[list[tuple[str, str]]]) -> list[str]:
+    """The sites the user signed in to in Abdoh's window, from what each tab went through:
+    ("nav", url) for a page, ("post", url) for a form sent, in order. After a sign-in page or
+    a sent form, the first ordinary page reached is a site they signed in to (back from the
+    university's sign-in service on the CMS, say). One address per site, without its query
+    (that may hold a one-time ticket); search engines and sign-in services aren't sites."""
+    found: dict[str, str] = {}
+    for steps in tabs:
+        signing_in = False
+        for kind, url in steps:
+            parsed = urlparse(str(url or ""))
+            if parsed.scheme not in ("http", "https"):
+                continue
+            if kind == "post" or is_login_url(url):
+                signing_in = True
+                continue
+            if not signing_in:
+                continue
+            signing_in = False
+            origin = normalize_origin(url)
+            host = (parsed.hostname or "").lower()
+            if origin and origin not in found and not _SEARCH_HOST_RE.match(host):
+                found[origin] = f"{origin}{parsed.path or '/'}"
+    return list(found.values())
 
 
 def check_request(

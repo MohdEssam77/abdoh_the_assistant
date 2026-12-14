@@ -10,8 +10,9 @@ from abdoh.browser.policy import (
     normalize_origin,
     origin_allowed,
     redact_snapshot,
+    signed_in_pages,
 )
-from abdoh.browser.vault import SiteVault
+from abdoh.browser.vault import SiteVault, nice_name
 
 
 def test_origin_normalization_and_allowlist():
@@ -152,3 +153,36 @@ def test_site_vault_crud_profiles_and_encrypted_state_roundtrip(tmp_path):
 
     with pytest.raises(ValueError):
         vault2.set_trust(site.id, "unsafe_tier")
+
+
+def test_where_the_user_signed_in_and_where_they_only_looked():
+    via_idp = [("nav", "https://cms.sic.saarland/"),
+               ("nav", "https://idp.uni-saarland.de/idp/profile/SAML2/Redirect/SSO"),
+               ("nav", "https://cms.sic.saarland/dashboard?ticket=ST-1")]  # fmt: skip
+    form_on_the_page = [("nav", "https://moodle.example.de/"),
+                        ("post", "https://moodle.example.de/"),
+                        ("nav", "https://moodle.example.de/my/")]  # fmt: skip
+    google = [("nav", "https://accounts.google.com/signin"), ("nav", "https://www.google.com/")]
+    browsing = [("nav", "https://www.youtube.com/"), ("nav", "chrome-error://chromewebdata/")]
+    assert signed_in_pages([via_idp, form_on_the_page, google, browsing]) == [
+        "https://cms.sic.saarland/dashboard",  # no one-time ticket kept
+        "https://moodle.example.de/my/",
+    ]
+
+
+def test_sites_get_readable_names_and_can_be_renamed(tmp_path):
+    assert [nice_name(u) for u in ("https://cms.sic.saarland", "moodle.uni-saarland.de",
+                                   "https://www.github.com/x", "https://lsf.uni-saarland.de",
+                                   "http://127.0.0.1:8000/")] == [
+        "CMS", "Moodle", "Github", "LSF", "127.0.0.1"]  # fmt: skip
+    vault = SiteVault(tmp_path)
+    cms = vault.register("https://cms.sic.saarland/")
+    other = vault.register("https://cms.example.org/")  # "CMS" is taken: its address instead
+    assert (cms.id, cms.name, other.name) == ("cms-sic-saarland", "CMS", "cms.example.org")
+    assert vault.rename(cms.id, "  Uni   CMS ").name == "Uni CMS"
+    assert vault.find("what's new on uni cms").id == cms.id
+    with pytest.raises(ValueError):
+        vault.rename(other.id, "uni cms")
+    with pytest.raises(ValueError):
+        vault.rename(other.id, "   ")
+    assert SiteVault(tmp_path).get(cms.id).name == "Uni CMS"  # kept

@@ -39,6 +39,25 @@ _COMMON_WORDS = {
 }  # fmt: skip
 
 
+_SUBDOMAIN_WORDS = {"www", "m", "web", "app", "apps", "my", "portal", "online", "home", "en", "de"}
+MAX_NAME = 40
+
+
+def nice_name(url: str) -> str:
+    """A site's name from its address: cms.sic.saarland -> CMS, moodle.uni-saarland.de ->
+    Moodle, www.github.com -> Github (the user can rename it)."""
+    host = (urlparse(url if "://" in str(url) else f"https://{url}").hostname or "").lower()
+    if not host:
+        return "Site"
+    if re.fullmatch(r"[\d.]+|[\da-f:]+", host):
+        return host  # an address by number
+    labels = [part for part in host.split(".") if part]
+    while len(labels) > 2 and labels[0] in _SUBDOMAIN_WORDS:
+        labels = labels[1:]
+    word = labels[0].replace("-", " ").replace("_", " ").strip() or host
+    return word.upper() if len(word) <= 3 else word.title()
+
+
 def _slug(text: str, fallback: str = "site") -> str:
     cleaned = _SAFE_SLUG.sub("-", str(text or "").lower()).strip("-_")
     return (cleaned[:48] or fallback).strip("-_") or fallback
@@ -262,6 +281,10 @@ class SiteVault:
                 self._save()
                 return Site.from_dict(site.to_dict())
             site_id = _slug(name or host)
+            if not name:  # a readable name; the host when another site has it already
+                name = nice_name(full_url)
+                if any(s.name.lower() == name.lower() for s in self._sites.values()):
+                    name = host
             base_id = site_id
             n = 2
             while site_id in self._sites:
@@ -306,6 +329,22 @@ class SiteVault:
                 return None
             site.login_status = status
             site.last_seen = time.time()
+            self._save()
+            return Site.from_dict(site.to_dict())
+
+    def rename(self, site_id: str, name: str) -> Site | None:
+        """A name the user gives it ("Uni CMS"). Raises ValueError when it's empty or taken."""
+        name = " ".join(str(name or "").split())[:MAX_NAME]
+        if not name:
+            raise ValueError("Give the site a name.")
+        with self._lock:
+            site = self._sites.get(site_id)
+            if site is None:
+                return None
+            others = (s.name.lower() for s in self._sites.values() if s.id != site_id)
+            if name.lower() in others:
+                raise ValueError(f"Another site is called {name} already.")
+            site.name = name
             self._save()
             return Site.from_dict(site.to_dict())
 
