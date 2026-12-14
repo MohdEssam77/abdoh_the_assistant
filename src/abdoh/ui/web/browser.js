@@ -172,33 +172,38 @@
   }
 
   async function refresh() {
-    if (!window.Abdoh || !Abdoh.api) return;
-    const api = Abdoh.api;
-    if (!api.browser_status) return;
+    root = document.getElementById("browser-content");
+    if (!root || typeof call !== "function") return;
     try {
       const [status, sites, routines, deadlines, approval] = await Promise.all([
-        api.browser_status(),
-        api.browser_sites ? api.browser_sites() : [],
-        api.routines_list ? api.routines_list() : [],
-        api.browser_deadlines ? api.browser_deadlines(14) : [],
-        api.browser_pending_approval ? api.browser_pending_approval() : null,
+        call("browser_status"),
+        call("browser_sites"),
+        call("routines_list"),
+        call("browser_deadlines", 14),
+        call("browser_pending_approval"),
       ]);
-      state = { status, sites: sites || [], routines: routines || [], deadlines: deadlines || [], approval: approval || null, loading: false };
+      state = {
+        status: status || {},
+        sites: sites || [],
+        routines: routines || [],
+        deadlines: deadlines || [],
+        approval: approval || null,
+        loading: false,
+      };
       render();
     } catch (e) {
-      if (Abdoh.toast) Abdoh.toast(`Couldn't load Browser page: ${e}`, "error");
+      if (typeof toast === "function") toast(`Couldn't load Browser page: ${e}`, "error");
     }
   }
 
   async function openBrowser(url) {
-    const api = Abdoh.api;
-    if (!api || !api.browser_open) return;
-    const res = await api.browser_open(url || "");
+    if (typeof call !== "function") return;
+    const res = await call("browser_open", url || "");
     if (res && res.ok) {
-      if (Abdoh.toast) Abdoh.toast("Opened Abdoh's browser.");
+      if (typeof toast === "function") toast("Opened Abdoh's browser.");
       refresh();
-    } else if (res && res.error && Abdoh.toast) {
-      Abdoh.toast(res.error, "error");
+    } else if (res && res.error && typeof toast === "function") {
+      toast(res.error, "error");
     }
   }
 
@@ -218,16 +223,16 @@
     const approveYes = root.querySelector("#br-approve-yes");
     if (approveYes) {
       approveYes.onclick = async () => {
-        const res = await Abdoh.api.browser_approve(true);
-        if (Abdoh.toast) Abdoh.toast(res && res.summary ? res.summary : "Action approved.");
+        const res = await call("browser_approve", true);
+        if (typeof toast === "function") toast(res && res.summary ? res.summary : "Action approved.");
         refresh();
       };
     }
     const approveNo = root.querySelector("#br-approve-no");
     if (approveNo) {
       approveNo.onclick = async () => {
-        await Abdoh.api.browser_approve(false);
-        if (Abdoh.toast) Abdoh.toast("Action cancelled.");
+        await call("browser_approve", false);
+        if (typeof toast === "function") toast("Action cancelled.");
         refresh();
       };
     }
@@ -245,14 +250,14 @@
     });
     root.querySelectorAll(".br-trust").forEach((sel) => {
       sel.onchange = async () => {
-        await Abdoh.api.browser_set_trust(sel.dataset.id, sel.value);
+        await call("browser_set_trust", sel.dataset.id, sel.value);
         refresh();
       };
     });
     root.querySelectorAll(".br-clear-site").forEach((btn) => {
       btn.onclick = async () => {
-        await Abdoh.api.browser_clear_session(btn.dataset.id);
-        if (Abdoh.toast) Abdoh.toast("Session cleared.");
+        await call("browser_clear_session", btn.dataset.id);
+        if (typeof toast === "function") toast("Session cleared.");
         refresh();
       };
     });
@@ -265,26 +270,26 @@
         if (!what) return;
         const firstSite = state.sites[0];
         const sources = firstSite ? [`browser:${firstSite.id}`] : [];
-        await Abdoh.api.routine_add(what, sched, sources, what.slice(0, 48));
-        if (Abdoh.toast) Abdoh.toast("Routine added.");
+        await call("routine_add", what, sched, sources, what.slice(0, 48));
+        if (typeof toast === "function") toast("Routine added.");
         refresh();
       };
     }
 
     root.querySelectorAll(".br-run-routine").forEach((btn) => {
       btn.onclick = async () => {
-        await Abdoh.api.routine_run(btn.dataset.id);
-        if (Abdoh.toast) Abdoh.toast("Running routine…");
+        await call("routine_run", btn.dataset.id);
+        if (typeof toast === "function") toast("Running routine…");
       };
     });
     root.querySelectorAll(".br-pause-routine").forEach((btn) => {
-      btn.onclick = async () => { await Abdoh.api.routine_pause(btn.dataset.id); refresh(); };
+      btn.onclick = async () => { await call("routine_pause", btn.dataset.id); refresh(); };
     });
     root.querySelectorAll(".br-resume-routine").forEach((btn) => {
-      btn.onclick = async () => { await Abdoh.api.routine_resume(btn.dataset.id); refresh(); };
+      btn.onclick = async () => { await call("routine_resume", btn.dataset.id); refresh(); };
     });
     root.querySelectorAll(".br-del-routine").forEach((btn) => {
-      btn.onclick = async () => { await Abdoh.api.routine_delete(btn.dataset.id); refresh(); };
+      btn.onclick = async () => { await call("routine_delete", btn.dataset.id); refresh(); };
     });
   }
 
@@ -293,16 +298,11 @@
     const quickBtn = document.getElementById("browser-quick-btn");
     if (quickBtn) quickBtn.onclick = () => openBrowser("");
 
-    if (window.Abdoh) {
-      if (Abdoh.onPage) Abdoh.onPage("browser", refresh);
-      if (Abdoh.on) {
-        Abdoh.on("browser_status", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
-        Abdoh.on("routines", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
-        Abdoh.on("browser_approval", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
-      }
-      if (new URLSearchParams(location.search).get("page") === "browser") {
-        setTimeout(() => document.querySelector('.nav button[data-page="browser"]')?.click(), 150);
-      }
+    if (typeof registerPage === "function") {
+      registerPage("browser", { show: refresh });
+    }
+    if (new URLSearchParams(location.search).get("page") === "browser") {
+      setTimeout(() => { if (typeof showPage === "function") showPage("browser"); }, 150);
     }
   }
 
