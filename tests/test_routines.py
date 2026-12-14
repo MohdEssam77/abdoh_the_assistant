@@ -1,160 +1,233 @@
-"""Tests for stateful routines engine (Epic 16, Story 228)."""
+"""Routines: standing orders that remember what they saw (ABDOH_EPIC_16.md, story 228)."""
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from abdoh.routines import (
     RoutineCheckResult,
     RoutinesStore,
     TrackedItem,
+    ask_with_lookups,
     compute_next_at,
+    extract_prompt,
     in_quiet_hours,
+    item_key,
     parse_due_date,
+    parse_items,
+    valid_quiet_hours,
 )
 
 TZ = timezone(timedelta(hours=2))
 
 
-def test_parse_due_date_iso_and_german():
-    now = datetime(2026, 5, 10, 12, 0, tzinfo=TZ)
+def local(*args) -> datetime:
+    """A wall-clock time on this computer (whatever its time zone): what Abdoh reads dates as."""
+    return datetime(*args).astimezone()
 
-    iso = parse_due_date("2026-05-15T23:59:00+02:00", now=now)
-    assert iso is not None and iso.day == 15 and iso.hour == 23
 
-    de_full = parse_due_date("20.05.2026 14:00", now=now)
-    assert de_full is not None and de_full.year == 2026 and de_full.day == 20 and de_full.hour == 14
+NOW = local(2026, 5, 10, 12, 0)
 
-    de_short = parse_due_date("18.05.", now=now)
+
+def test_german_dates_are_day_then_month():
+    assert parse_due_date("05.06.2026 14:00", now=NOW) == local(2026, 6, 5, 14, 0)
+    assert parse_due_date("05.06.", now=NOW) == local(2026, 6, 5, 23, 59)
+    assert parse_due_date("Fr, 05.06. um 9:30 Uhr", now=NOW).hour == 9
+    assert parse_due_date("15.01.", now=NOW).year == 2027  # past: the next one
+    assert parse_due_date("08.05.", now=NOW).year == 2026  # two days ago: still this one
+    assert parse_due_date("2026-05-15", now=NOW) == local(2026, 5, 15, 23, 59)
+    assert parse_due_date("2026-05-15T10:00:00Z", now=NOW) == datetime(2026, 5, 15, 10, 0,
+                                                                       tzinfo=UTC)  # fmt: skip
+    assert parse_due_date("31.02.2026", now=NOW) is None
+    assert parse_due_date("soon", now=NOW) is None
+
+
+def test_a_deadline_across_the_summer_time_change_keeps_its_hour():
+    # Read in March (winter time) a deadline in April (summer time): 14:00 there, not 15:00
+    due = parse_due_date("05.04. 14:00", now=local(2026, 3, 20, 12, 0))
+    assert due == local(2026, 4, 5, 14, 0) and due.hour == 14
+    # "daily 08:00" the night the clocks change still comes at 08:00
+    sunday = datetime.fromtimestamp(
+        compute_next_at("daily 08:00", local(2026, 3, 28, 12).timestamp())
+    )
+    assert (sunday.day, sunday.hour) == (29, 8)
+
+
+def test_quiet_hours():
+    assert in_quiet_hours(datetime(2026, 5, 10, 23, 30, tzinfo=TZ), "23:00-07:30")
+    assert in_quiet_hours(datetime(2026, 5, 11, 6, 15, tzinfo=TZ), "23:00-07:30")
+    assert not in_quiet_hours(datetime(2026, 5, 11, 14, 0, tzinfo=TZ), "23:00-07:30")
+    assert not in_quiet_hours(NOW, "")
+    assert valid_quiet_hours("") and valid_quiet_hours("22:00-06:00")
+    assert not valid_quiet_hours("late") and not valid_quiet_hours("25:00-07:00")
+
+
+def test_schedules():
+    ref = NOW.timestamp()
+    assert compute_next_at("every 2h", ref) - ref == 7200
+    assert compute_next_at("every 5m", ref) - ref == 15 * 60  # at most every 15 minutes
+    daily = datetime.fromtimestamp(compute_next_at("daily 08:00", ref)).astimezone()
+    assert (daily.hour, daily.minute) == (8, 0) and daily.timestamp() > ref
+    friday = datetime(2026, 5, 15, 20, 0).astimezone().timestamp()
+    monday = datetime.fromtimestamp(compute_next_at("weekdays 19:00", friday))
+    assert monday.weekday() == 0
+
+
+def item(title="Sheet 1", due=None, course="ML"):
+    return TrackedItem(id=item_key(course, title), title=title, course=course,
+                       due_at=due.isoformat() if due else "")  # fmt: skip
+
+
+def check(*items):
+    return lambda _r, _s: RoutineCheckResult(ok=True, items=list(items))
+
+
+def test_the_first_check_learns_then_news_comes_once(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS deadlines", sources=["browser:cms"])
+    far = NOW + timedelta(days=10)
+    assert store.run_routine(r.id, check(item("Sheet 1", far)), now=NOW) == []  # learned
+    assert "Tracking 1 item" in store.get(r.id).last_summary
+    later = NOW + timedelta(hours=2)
+    alerts = store.run_routine(r.id, check(item("Sheet 1", far), item("Sheet 2", far)), now=later)
+    assert [a.kind for a in alerts] == ["new"]
     assert (
-        de_short is not None
-        and de_short.year == 2026
-        and de_short.month == 5
-        and de_short.day == 18
+        store.run_routine(r.id, check(item("Sheet 1", far), item("Sheet 2", far)), now=later) == []
     )
 
-    # Past short date rolls over to next year
-    de_next = parse_due_date("15.01.", now=now)
-    assert de_next is not None and de_next.year == 2027 and de_next.month == 1
+
+def test_lead_times_and_a_moved_deadline(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS deadlines")
+    due = NOW + timedelta(hours=36)
+    first = store.run_routine(r.id, check(item(due=due)), now=NOW)
+    assert [a.kind for a in first] == ["due_48h"]  # even on the first check
+    # The page didn't change (no items read): the 6-hour alert still comes, once
+    unchanged = lambda _r, _s: RoutineCheckResult(ok=True, content_hash="same")  # noqa: E731
+    at = due - timedelta(hours=5)
+    assert [a.kind for a in store.run_routine(r.id, unchanged, now=at)] == ["due_6h"]
+    assert store.run_routine(r.id, unchanged, now=at + timedelta(minutes=30)) == []
+    # The same deadline written differently isn't a move; a real one is (and re-arms)
+    same = (due.astimezone(UTC)).isoformat()
+    assert store.run_routine(r.id, check(item(due=datetime.fromisoformat(same))), now=at) == []
+    moved = due + timedelta(days=3)
+    kinds = [a.kind for a in store.run_routine(r.id, check(item(due=moved)), now=at)]
+    assert kinds == ["moved"]
+    soon = at + timedelta(days=2)
+    assert [a.kind for a in store.run_routine(r.id, unchanged, now=soon)] == ["due_48h"]
 
 
-def test_in_quiet_hours_midnight_wrap():
-    late = datetime(2026, 5, 10, 23, 30, tzinfo=TZ)
-    early = datetime(2026, 5, 11, 6, 15, tzinfo=TZ)
-    day = datetime(2026, 5, 11, 14, 0, tzinfo=TZ)
-
-    assert in_quiet_hours(late, "23:00-07:30") is True
-    assert in_quiet_hours(early, "23:00-07:30") is True
-    assert in_quiet_hours(day, "23:00-07:30") is False
-    assert in_quiet_hours(late, "") is False
-
-
-def test_compute_next_at_interval_and_clock():
-    ref = datetime(2026, 5, 10, 10, 0, tzinfo=TZ).timestamp()
-    nxt_2h = compute_next_at("every 2h", now_ts=ref)
-    assert abs((nxt_2h - ref) - 7200) < 2
-
-    nxt_daily = compute_next_at("daily 08:00", now_ts=ref)
-    assert nxt_daily > ref
+def test_an_item_missing_once_isnt_new_when_it_comes_back(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS")
+    far = NOW + timedelta(days=10)
+    store.run_routine(r.id, check(item("A", far), item("B", far)), now=NOW)
+    assert store.run_routine(r.id, check(item("A", far)), now=NOW + timedelta(hours=2)) == []
+    assert store.run_routine(r.id, check(item("A", far), item("B", far)),
+                             now=NOW + timedelta(hours=4)) == []  # fmt: skip
+    deadlines = store.all_upcoming_deadlines(now=NOW)
+    assert [d["title"] for d in deadlines] == ["A", "B"]
+    # Long past due: forgotten
+    store.run_routine(r.id, check(), now=far + timedelta(days=15))
+    assert store.load_state(r.id).known_items == []
 
 
-def test_watching_json_migration(tmp_path):
-    legacy = [
-        {"id": "w1", "what": "RTX 5070 under 500", "every": 3600, "next_at": 1000.0, "added": 500.0}
-    ]
-    (tmp_path / "watching.json").write_text(json.dumps(legacy), "utf-8")
+def test_a_failed_check_is_tried_again_and_a_waiting_one_soon(tmp_path):
+    clock = [NOW.timestamp()]
+    store = RoutinesStore(tmp_path, now=lambda: clock[0])
+    r = store.add("CMS")
 
-    store = RoutinesStore(tmp_path)
-    routines = store.list_routines()
-    assert len(routines) == 1
-    assert routines[0].id == "w1"
-    assert routines[0].mode == "once"
-    assert (tmp_path / "routines.yaml").exists()
+    def boom(_r, _s):
+        raise OSError("no network")
 
-
-def test_routine_new_moved_and_lead_time_deduplication(tmp_path):
-    now = datetime(2026, 5, 10, 12, 0, tzinfo=TZ)
-    store = RoutinesStore(tmp_path, now=lambda: now.timestamp())
-    r = store.add("Check CMS courses", schedule="every 2h", sources=["browser:cms"])
-
-    # Run 1: new item due in 36h -> triggers "new" + "48h"
-    due_36h = (now + timedelta(hours=36)).isoformat()
-    alerts1 = store.run_routine(
-        r.id,
-        lambda _r, _s: RoutineCheckResult(
-            ok=True,
-            items=[TrackedItem(id="sheet-1", course="ML", title="Sheet 1", due_at=due_36h)],
-        ),
-        now=now,
-    )
-    kinds1 = {a.kind for a in alerts1}
-    assert "new" in kinds1 and "due_48h" in kinds1
-
-    # Run 2: same item 1h later -> 0 duplicate alerts
-    alerts2 = store.run_routine(
-        r.id,
-        lambda _r, _s: RoutineCheckResult(
-            ok=True,
-            items=[TrackedItem(id="sheet-1", course="ML", title="Sheet 1", due_at=due_36h)],
-        ),
-        now=now + timedelta(hours=1),
-    )
-    assert alerts2 == []
-
-    # Run 3: deadline moved closer (4h from now) -> triggers "moved" + "due_6h"
-    later = now + timedelta(hours=2)
-    due_4h = (later + timedelta(hours=4)).isoformat()
-    alerts3 = store.run_routine(
-        r.id,
-        lambda _r, _s: RoutineCheckResult(
-            ok=True,
-            items=[TrackedItem(id="sheet-1", course="ML", title="Sheet 1", due_at=due_4h)],
-        ),
-        now=later,
-    )
-    kinds3 = {a.kind for a in alerts3}
-    assert "moved" in kinds3 and "due_6h" in kinds3
-
-    # Upcoming deadlines list includes sheet-1
-    deadlines = store.all_upcoming_deadlines(now=later)
-    assert len(deadlines) == 1
-    assert deadlines[0]["title"] == "Sheet 1"
+    store.run_routine(r.id, boom, now=NOW)
+    assert store.get(r.id).status == "error"
+    clock[0] += 3 * 3600
+    assert [x.id for x in store.due_routines()] == [r.id]  # not stuck
+    store.run_routine(r.id, lambda _r, _s: RoutineCheckResult(deferred=True), now=NOW)
+    assert store.get(r.id).next_at - NOW.timestamp() == 600
+    store.run_routine(r.id, check(), now=NOW)
+    assert store.get(r.id).status == "active"
 
 
-def test_needs_login_pauses_and_sleep_catchup_digests(tmp_path):
-    now = datetime(2026, 5, 10, 12, 0, tzinfo=TZ)
-    store = RoutinesStore(tmp_path, now=lambda: now.timestamp() - 10)
-    r1 = store.add("CMS", schedule="every 2h", sources=["browser:cms"])
-    r2 = store.add("Moodle", schedule="every 2h", sources=["browser:moodle"])
-    # Force both due
-    r1.next_at = now.timestamp() - 5
-    r2.next_at = now.timestamp() - 5
-    store._save()
+def test_a_sign_in_pauses_once_and_signing_in_wakes_it(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS", sources=["browser:cms"])
 
-    delivered = []
+    def walled(_r, _s):
+        return RoutineCheckResult(ok=False, needs_login=True, site_url="https://cms/")
 
-    def check(r, _s):
-        if r.id == r1.id:
-            return RoutineCheckResult(
-                ok=False, needs_login=True, site_url="https://cms.sic.saarland/"
-            )
-        return RoutineCheckResult(
-            ok=True,
-            items=[
-                TrackedItem(
-                    id="hw-2",
-                    course="Algo",
-                    title="HW 2",
-                    due_at=(now + timedelta(days=3)).isoformat(),
-                )
-            ],
-        )
+    alerts = store.run_routine(r.id, walled, now=NOW)
+    assert [(a.kind, a.urgency) for a in alerts] == [("needs_login", "urgent")]
+    assert store.get(r.id).status == "needs_login"
+    assert store.due_routines(NOW.timestamp() + 10 * 3600) == []  # no repeats
+    assert store.wake_for({"browser:other"}) == []
+    assert [x.id for x in store.wake_for({"browser:cms"})] == [r.id]
+    assert store.get(r.id).status == "active" and store.due_routines(NOW.timestamp() + 10)
 
-    store.run_due(check, delivered.append, now=now, slept=True, quiet_hours="23:00-07:30")
-    # Consolidated into a single catch-up digest
-    assert len(delivered) == 1
-    assert delivered[0].kind == "digest"
-    assert store.get(r1.id).status == "needs_login"
-    # Running due again does NOT re-run r1 (paused for login)
-    assert all(r.id != r1.id for r in store.due_routines(now.timestamp()))
+
+def test_after_sleep_one_digest_and_a_digest_routine_sums_up(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    a = store.add("CMS")
+    b = store.add("Moodle", mode="digest")
+    soon = NOW + timedelta(hours=30)
+    for r in (a, b):
+        r.next_at = NOW.timestamp() - 5
+    told = []
+    store.run_due(check(item("X", soon), item("Y", soon)), told.append, now=NOW, slept=True)
+    assert len(told) == 1 and told[0].kind == "digest"
+    assert "asleep" in told[0].title and told[0].message.count("- ") == 4  # flattened
+
+
+def test_a_routine_deleted_while_checked_leaves_nothing(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS")
+
+    def check_then_gone(routine, _s):
+        store.delete(routine.id)
+        return RoutineCheckResult(ok=True, items=[item()])
+
+    assert store.run_routine(r.id, check_then_gone, now=NOW) == []
+    assert not (tmp_path / "routines" / "state" / f"{r.id}.json").exists()
+
+
+def test_kept_across_a_restart_and_the_ai_knows(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS deadlines", schedule="daily 08:00", sources=["browser:cms"])
+    store.run_routine(r.id, check(item("Sheet 4", NOW + timedelta(days=2))), now=NOW)
+    again = RoutinesStore(tmp_path)
+    assert again.get(r.id).schedule == "daily 08:00"
+    note = again.note(now=NOW)
+    assert "CMS deadlines (daily 08:00)" in note and "ML: Sheet 4 due Tue 12.05. 12:00" in note
+    assert again.find("the cms routine").id == r.id
+
+
+def test_the_ais_answer_becomes_items_with_stable_ids():
+    answer = 'Here:\n{"items": [{"course": "ML", "title": "Sheet  5", "due_at": "05.06. 14:00"}, ' \
+             '{"title": ""}], "summary": "One new sheet."}'  # fmt: skip
+    items, summary, found = parse_items(answer, NOW)
+    assert summary == "One new sheet." and not found
+    assert [i.title for i in items] == ["Sheet 5"]
+    assert datetime.fromisoformat(items[0].due_at) == local(2026, 6, 5, 14, 0)
+    assert items[0].id == item_key("ML", "sheet 5")
+    assert parse_items("no json", NOW)[0] is None
+
+
+def test_the_prompt_has_the_date_and_the_german_rule():
+    prompt = extract_prompt("CMS deadlines", "CMS", "<untrusted_page_content>…", [item()], NOW)
+    assert "Sunday 2026-05-10 12:00" in prompt and "(time zone " in prompt and "UTC" in prompt
+    assert "05.06. is 5 June" in prompt and "- ML: Sheet 1" in prompt
+
+
+def test_a_check_looks_only_where_its_sources_allow():
+    asked, looked = [], []
+    answers = iter(["ACTION mail: search exam\nACTION calendar: list today\nACTION mail: send x",
+                    '{"found": true, "summary": "The exam office wrote."}'])  # fmt: skip
+
+    def ask(prompt):
+        asked.append(prompt)
+        return next(answers)
+
+    answer = ask_with_lookups(ask, lambda k, a: looked.append((k, a)) or "found", "Q", {"mail"})
+    assert looked == [("mail", "search exam")]  # no calendar, and never a send
+    assert parse_items(answer)[2] is True

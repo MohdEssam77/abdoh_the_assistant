@@ -1,4 +1,4 @@
-"""Tests for presence-aware notification delivery and Morning Brief deadlines (Story 229)."""
+"""How a routine's news reaches the user, and deadlines in the Morning Brief (story 229)."""
 
 from __future__ import annotations
 
@@ -9,58 +9,77 @@ from abdoh.notify import Notifier
 from abdoh.routines import RoutineAlert
 
 TZ = timezone(timedelta(hours=2))
+DAY = datetime(2026, 5, 10, 14, 0, tzinfo=TZ)
+NIGHT = datetime(2026, 5, 10, 23, 45, tzinfo=TZ)
+MORNING = datetime(2026, 5, 11, 8, 0, tzinfo=TZ)
+
+NEW = RoutineAlert("r1", "CMS", "new", "New: Sheet 3", "New in CMS: ML: Sheet 3.")
+SIGN_IN = RoutineAlert("r1", "CMS", "needs_login", "Sign in again: CMS", "I paused “CMS”.",
+                       "urgent", "https://cms.sic.saarland/")  # fmt: skip
 
 
-def test_notifier_routes_laptop_vs_phone_and_quiet_hours():
-    spoken = []
-    pushed = []
-    cards = []
-    away_flag = [False]
+class Out:
+    """Where the notifier's words went."""
 
-    notifier = Notifier(
-        is_away=lambda: away_flag[0],
-        say_later=lambda text, sound="", board="": spoken.append((text, sound, board)),
-        to_phones=lambda text, title, tag="", force=False: pushed.append((text, title, tag, force)),
-        emit_card=cards.append,
-        quiet_hours=lambda: "23:00-07:30",
-        allow_phone=lambda: True,
-    )
+    def __init__(self, away=False, voice=True, phone=True):
+        self.away, self.voice, self.phone = away, voice, phone
+        self.spoken, self.pushed, self.cards = [], [], []
 
-    day = datetime(2026, 5, 10, 14, 0, tzinfo=TZ)
-    night = datetime(2026, 5, 10, 23, 45, tzinfo=TZ)
+    def notifier(self, folder=None):
+        return Notifier(
+            is_away=lambda: self.away,
+            say_later=lambda text, sound="": self.spoken.append((text, sound)),
+            to_phones=lambda text, title, tag="", force=False: self.pushed.append((title, force)),
+            show_card=self.cards.append,
+            quiet_hours=lambda: "23:00-07:30",
+            allow_phone=lambda: self.phone,
+            voice_on=lambda: self.voice,
+            folder=folder,
+        )
 
-    normal = RoutineAlert(
-        routine_id="r1",
-        routine_name="CMS",
-        kind="new",
-        title="New: Sheet 3",
-        message="New item in CMS: Sheet 3.",
-        urgency="normal",
-    )
-    urgent = RoutineAlert(
-        routine_id="r1",
-        routine_name="CMS",
-        kind="needs_login",
-        title="Sign in required: CMS",
-        message="CMS was paused because the site needs sign-in again.",
-        urgency="urgent",
-        site_url="https://cms.sic.saarland/",
-    )
 
-    # 1. Active at laptop during day -> say_later with board
-    assert notifier.deliver(normal, now=day) == "laptop"
-    assert len(spoken) == 1 and spoken[0][1] == "notice" and "Sheet 3" in spoken[0][2]
-    assert len(pushed) == 0
+def test_at_the_laptop_abdoh_says_it():
+    out = Out()
+    assert out.notifier().deliver(NEW, now=DAY) == "laptop"
+    assert out.spoken == [("New in CMS: ML: Sheet 3.", "notice")]
+    assert out.pushed == [] and out.cards == []  # say_later shows it in the chat already
 
-    # 2. Normal alert during quiet hours -> deferred
-    assert notifier.deliver(normal, now=night) == "quiet"
-    assert len(spoken) == 1
 
-    # 3. Urgent alert during quiet hours while away -> phone push with force=True
-    away_flag[0] = True
-    assert notifier.deliver(urgent, now=night) == "phone"
-    assert len(pushed) == 1 and pushed[0][3] is True
-    assert "Sign in again" in cards[-1]["board"]
+def test_away_it_goes_to_the_phone_and_waits_in_the_chat():
+    out = Out(away=True)
+    assert out.notifier().deliver(NEW, now=DAY) == "phone"
+    assert out.pushed == [("New: Sheet 3", True)]  # past the phone's own quiet setting
+    assert "**New: Sheet 3**" in out.cards[0]["text"] and out.spoken == []
+    out = Out(away=True, phone=False)
+    out.notifier().deliver(NEW, now=DAY)
+    assert out.pushed == [] and out.cards  # routines_to_phone off: only the chat
+
+
+def test_with_the_voice_off_the_phone_hears_it_too():
+    out = Out(voice=False)
+    assert out.notifier().deliver(NEW, now=DAY) == "laptop"
+    assert out.pushed == [("New: Sheet 3", True)]
+
+
+def test_quiet_hours_keep_it_for_the_morning_even_across_a_restart(tmp_path):
+    out = Out()
+    night = out.notifier(tmp_path)
+    assert night.deliver(NEW, now=NIGHT) == "later"
+    assert night.deliver(NEW, now=NIGHT) == "later"
+    assert out.spoken == [] and night.flush(now=NIGHT) == ""  # still quiet
+    morning = out.notifier(tmp_path)  # Abdoh restarted overnight
+    assert morning.waiting() == 2
+    assert morning.flush(now=MORNING) == "laptop"
+    assert out.spoken == [("2 updates from your routines overnight", "notice")]
+    assert out.cards[0]["kind"] == "digest" and out.cards[0]["text"].count("- New in CMS") == 2
+    assert morning.waiting() == 0 and out.notifier(tmp_path).waiting() == 0
+
+
+def test_an_urgent_one_comes_at_night_with_how_to_fix_it():
+    out = Out()
+    assert out.notifier().deliver(SIGN_IN, now=NIGHT) == "laptop"
+    assert out.spoken == [("I paused “CMS”.", "notice")]
+    assert "press **Sign in again**" in out.cards[0]["text"]
 
 
 def test_brief_includes_upcoming_deadlines(tmp_path):
