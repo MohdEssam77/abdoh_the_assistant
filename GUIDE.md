@@ -1180,10 +1180,10 @@ closes" are kept (encrypted) between windows. When you sign in in Abdoh's window
 save the password: say **Save**. Then a check that lands on the site's sign-in page signs in by
 itself: Edge fills the form in, and Abdoh's own code (never the AI) presses Sign in; the
 password stays in Edge. A site that still shows its pages signed out (the CMS's course list,
-with **Login** in a menu) works too: Abdoh learns what its pages look like signed in (a **Log
-out** somewhere), so when one shows a way to sign in instead, it goes to the site's sign-in
-(the AI only points at the button when the code can't find it), ticks **Remember me** and signs
-in. It stops and asks you when the site wants a code (two-factor) or a CAPTCHA, and after a
+with **Login** in a menu) works too: once you signed in to it in Abdoh's window (or Abdoh saw
+it signed in, with a **Log out** somewhere), a page showing only a way to sign in means you're
+signed out, so Abdoh goes to the site's sign-in (the AI only points at the button when the code
+can't find it), ticks **Remember me** and signs in. It stops and asks you when the site wants a code (two-factor) or a CAPTCHA, and after a
 password that didn't work it doesn't try again for 6 hours (your account might lock). A watched
 site that signs you out when unused is from then on read in the background often enough to stay
 signed in: every 10 minutes at first, more often if it still signs you out (never more than

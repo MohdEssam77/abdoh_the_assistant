@@ -365,7 +365,7 @@ def cms(tmp_path):
     mgr = BrowserManager(tmp_path, backend=backend)
     site = mgr.vault.register(COURSES, name="CMS")
     assert mgr.read_pages(site)["ok"]  # signed in: what that looks like is learned
-    assert mgr.vault.get(site.id).sign_out_seen
+    assert mgr.vault.get(site.id).account
     backend.pages[COURSES] = SIGNED_OUT
     backend.signed_in[COURSES] = SIGNED_IN
     return backend, mgr, mgr.vault.get(site.id)
@@ -402,11 +402,21 @@ def test_still_signed_out_it_wants_you(tmp_path):
     assert res["needs_login"] and mgr.vault.get(site.id).login_status == "needs_login"
 
 
-def test_a_public_page_with_a_login_link_isnt_taken_for_signed_out(tmp_path):
+def test_a_login_link_is_signed_out_only_where_you_have_an_account(tmp_path):
     backend = FakeBackend({COURSES: SIGNED_OUT})
     mgr = BrowserManager(tmp_path, backend=backend)
     site = mgr.vault.register(COURSES, name="CMS")
-    assert mgr.read_pages(site)["ok"] and backend.sign_ins == []  # never seen signed in here
+    assert mgr.read_pages(site)["ok"] and backend.sign_ins == []  # no account here, it seems
+    # The user signs in there in Abdoh's window (then signs out again before closing it): they
+    # have an account, so the page with only a way in is signed out
+    backend.user_closes_window(mgr.vault.profile_dir("general"),
+                               [[("nav", COURSES), ("post", "https://cms.sic.saarland/system/"
+                                 "users/login"), ("nav", COURSES)]])  # fmt: skip
+    assert mgr.vault.get(site.id).account
+    backend.way_in[COURSES] = None
+    backend.signed_in[COURSES] = SIGNED_IN
+    res = mgr.read_pages(mgr.vault.get(site.id))
+    assert res["ok"] and res["pages"][0].text == "Your courses: ML26"
 
 
 class CmsPage:

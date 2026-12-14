@@ -1120,7 +1120,8 @@ class BrowserSession:
         self.sid = sid
         self.read_only = read_only
         self.last: PageSnapshot | None = None
-        self.sign_out_seen = site.sign_out_seen
+        now = manager.vault.get(site.id)  # (signed in in the window since `site` was read)
+        self.account = site.account or bool(now and now.account)
         self.ai_may_help = False  # a background read: the AI may point at a site's Log in
 
     def _seen(self, snap: PageSnapshot) -> PageSnapshot:
@@ -1129,16 +1130,16 @@ class BrowserSession:
             vault.set_login_status(self.site.id, "needs_login")
         elif not snap.error and snap.url.startswith("http"):
             vault.set_login_status(self.site.id, "ok")
-            if snap.sign_out and not self.sign_out_seen:  # what signed in looks like here
-                vault.set_sign_out_seen(self.site.id)
-                self.sign_out_seen = True
+            if snap.sign_out and not self.account:  # signed in: what that looks like here
+                vault.set_account(self.site.id)
+                self.account = True
         self.last = snap
         return snap
 
     def _signed_out(self, snap: PageSnapshot) -> bool:
         """The page came, but signed out: it shows a way to sign in and none to sign out, on a
-        site whose pages showed one when signed in (the CMS's course list, signed out)."""
-        return (self.sign_out_seen and not snap.login_wall and not snap.error and snap.sign_in
+        site the user has an account on (the CMS's course list, signed out)."""
+        return (self.account and not snap.login_wall and not snap.error and snap.sign_in
                 and not snap.sign_out)  # fmt: skip
 
     def _sign_in_again(self, url: str) -> PageSnapshot:
@@ -1263,6 +1264,7 @@ class BrowserManager:
                 continue
             if site.profile == name and site.trust != "blocked" and site.id not in signed_in:
                 signed_in.append(site.id)
+                self.vault.set_account(site.id)
         if signed_in:
             log.info("Signed in to %s in Abdoh's window", ", ".join(signed_in))
         self.on_change("browser_status", self.status())
