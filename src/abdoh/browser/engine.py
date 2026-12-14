@@ -57,6 +57,12 @@ SESSION_IDLE_SECONDS = 15 * 60  # a session nobody used for this long is closed
 NAV_TIMEOUT_MS = 30_000
 MAX_ELEMENTS = 120
 MAX_TAB_STEPS = 200  # where one tab of the user's window went, the latest
+COOKIE_SECONDS = 15.0  # how often the window's sign-ins are noted (and after each page)
+
+
+def _session_only(cookies: list) -> list:
+    """The cookies that would die with the browser (no expiry): the profile keeps the rest."""
+    return [c for c in cookies or [] if float(c.get("expires", -1) or -1) < 0]
 
 # Numbers the page's links, buttons and fields (data-abdoh-id, so an action can find them again),
 # and reads its text. Password values never leave the page.
@@ -121,6 +127,11 @@ class BrowserBackend:
     # The user closed the window on a profile; what its tabs went through ("nav"/"post", url),
     # for signed_in_pages. Called on the worker thread.
     on_interactive_closed: Callable[[Path, list], None] | None = None
+    # Sign-ins that last "until the browser closes" (session cookies) kept between windows, so a
+    # background read after the window closed is still signed in: load(profile_dir) -> cookies,
+    # save(profile_dir, cookies). Set by BrowserManager (kept encrypted in the vault).
+    load_session_cookies: Callable[[Path], list] | None = None
+    save_session_cookies: Callable[[Path, list], None] | None = None
 
     def available(self) -> dict:
         raise NotImplementedError
@@ -205,7 +216,13 @@ def _unique(folder: Path, name: str) -> Path:
 
 
 def user_downloads() -> Path:
-    return Path.home() / "Downloads"
+    """The user's Downloads folder, wherever Windows keeps it."""
+    try:
+        from abdoh.claude.code import user_folders
+
+        return user_folders()["Downloads"]
+    except Exception:
+        return Path.home() / "Downloads"
 
 
 @dataclass
@@ -215,6 +232,9 @@ class _Context:
     profile_dir: Path
     sessions: set[str] = field(default_factory=set)
     visits: dict[int, list[tuple[str, str]]] = field(default_factory=dict)  # the user's tabs
+    session_cookies: list | None = None  # the window's, as last seen (it can't be asked on close)
+    cookies_seen: float = 0.0
+    navigated: bool = False  # since session_cookies were last taken
 
 
 @dataclass
@@ -296,6 +316,13 @@ class PlaywrightBackend(BrowserBackend):
             except Exception:
                 log.debug("Couldn't let the browser's events through", exc_info=True)
         now = time.monotonic()
+        for c in list(self._contexts.values()):  # the window's sign-ins, for when it closes
+            if not c.headless and (c.navigated or now - c.cookies_seen > COOKIE_SECONDS):
+                c.navigated, c.cookies_seen = False, now
+                try:
+                    c.session_cookies = _session_only(c.ctx.cookies())
+                except Exception:
+                    log.debug("Couldn't read the window's cookies", exc_info=True)
         for sid, s in list(self._sessions.items()):
             if now - s.used > SESSION_IDLE_SECONDS:
                 log.info("Closed a browser session nobody used for a while")
@@ -350,7 +377,24 @@ class PlaywrightBackend(BrowserBackend):
             kwargs["no_viewport"] = True
             kwargs["ignore_default_args"] = ["--enable-automation"]
             kwargs["args"] = ["--disable-blink-features=AutomationControlled"]
-        return self._playwright().chromium.launch_persistent_context(str(profile_dir), **kwargs)
+        ctx = self._playwright().chromium.launch_persistent_context(str(profile_dir), **kwargs)
+        load = self.load_session_cookies
+        try:
+            kept = load(Path(profile_dir)) if load is not None else []
+            if kept:
+                ctx.add_cookies(kept)  # still signed in where that lasts "until it closes"
+        except Exception:
+            log.warning("Couldn't bring back the sign-ins of Abdoh's browser", exc_info=True)
+        return ctx
+
+    def _keep_session_cookies(self, c: _Context, cookies: list | None) -> None:
+        save = self.save_session_cookies
+        if save is None or cookies is None:
+            return
+        try:
+            save(c.profile_dir, cookies)
+        except Exception:
+            log.warning("Couldn't keep the sign-ins of Abdoh's browser", exc_info=True)
 
     def _close_context(self, key: str) -> None:
         c = self._contexts.pop(key, None)
@@ -358,6 +402,10 @@ class PlaywrightBackend(BrowserBackend):
             return
         for sid in list(c.sessions):
             self._sessions.pop(sid, None)
+        try:  # what a read refreshed (or the window's, when Abdoh closes it)
+            self._keep_session_cookies(c, _session_only(c.ctx.cookies()))
+        except Exception:
+            self._keep_session_cookies(c, c.session_cookies)
         try:
             c.ctx.close()
         except Exception:
@@ -432,6 +480,7 @@ class PlaywrightBackend(BrowserBackend):
             c = self._contexts.get(key)
             if c is None or any(s.page is page for s in self._sessions.values()):
                 return  # the window is gone, or it's a tab Abdoh reads in
+            c.navigated = True
             steps = c.visits.setdefault(tab, [])
             if not steps or steps[-1] != (kind, url):
                 steps.append((kind, url))
@@ -459,6 +508,7 @@ class PlaywrightBackend(BrowserBackend):
             for sid in list(c.sessions):
                 self._sessions.pop(sid, None)
             log.info("Abdoh's browser window was closed")
+            self._keep_session_cookies(c, c.session_cookies)
             self._closed_windows.append((Path(key), list(c.visits.values())))
 
     def close_interactive(self, profile_dir: Path | None = None) -> None:
@@ -816,9 +866,11 @@ class BrowserManager:
                  on_change: Callable[[str, Any], None] | None = None):  # fmt: skip
         self.app_dir = Path(app_dir)
         self.vault = SiteVault(self.app_dir)
-        self.downloads_dir = self.app_dir / "browser" / "downloads"
+        self.downloads_dir = user_downloads()  # what a task downloads goes where theirs do
         self.backend = backend or PlaywrightBackend(self.app_dir / "browser" / "chromium")
         self.backend.on_interactive_closed = self._window_closed
+        self.backend.load_session_cookies = self._load_cookies
+        self.backend.save_session_cookies = self._save_cookies
         self.on_window_closed = on_window_closed
         self.on_change = on_change or (lambda kind, value: None)
         self._active: dict[str, str] = {}  # what Abdoh reads now, by session
@@ -861,6 +913,14 @@ class BrowserManager:
         res = self.backend.open_interactive(pdir, url=target)
         self.on_change("browser_status", self.status())
         return {**res, "site": site.to_dict() if site else None}
+
+    def _load_cookies(self, profile_dir: Path) -> list:
+        state = self.vault.load_encrypted_state(Path(profile_dir).name) or {}
+        cookies = state.get("cookies")
+        return cookies if isinstance(cookies, list) else []
+
+    def _save_cookies(self, profile_dir: Path, cookies: list) -> None:
+        self.vault.save_encrypted_state(Path(profile_dir).name, {"cookies": cookies})
 
     def _window_closed(self, profile_dir: Path, tabs: list | None = None) -> None:
         """The user closed the window. A site they signed in to there (searched for it, signed

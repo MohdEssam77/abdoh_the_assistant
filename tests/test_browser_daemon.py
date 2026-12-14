@@ -193,3 +193,31 @@ def test_renaming_a_site_renames_its_watch(tmp_path):
     assert names[old.id] == "Watch Uni CMS" and names[mine.id] == "ML deadlines"
     assert store.get(old.id).what.startswith("Anything new on Uni CMS:")
     assert "Give the site a name" in daemon.rename_site(site.id, " ")["error"]
+
+
+def test_the_site_settings_by_voice(tmp_path):
+    daemon, _, site, events, *_ = make(tmp_path)
+    vault = daemon._browser.vault
+    assert daemon._browser_action("trust | CMS | ask first") == ""
+    assert vault.get(site.id).trust == "ask_first"
+    assert daemon._browser_action("trust | the cms | Read-only") == ""
+    assert vault.get(site.id).trust == "read_only"
+    assert "read only, ask first or blocked" in daemon._browser_action("trust | cms | maybe")
+    assert ("browser_sites", None) in events  # the Browser page shows it at once
+    r = daemon.routines_store().add("CMS deadlines", sources=[f"browser:{site.id}"])
+    assert daemon._browser_action("remove | cms") == ""
+    assert vault.list_sites() == [] and daemon.routines_store().get(r.id).status == "paused"
+
+
+def test_a_download_is_told_where_it_really_is(tmp_path):
+    from abdoh.browser.engine import user_downloads
+
+    daemon, backend, site, _, _, done = make(tmp_path)
+    backend.files[(CMS, 1)] = "Exercise_Sheet_01.pdf"
+    backend.pages[CMS] = PageSnapshot(url=CMS, elements=[{"id": 1, "tag": "a", "label": "Sheet 1"}])
+    daemon.router.brain = FakeBrain(['{"action": "download", "id": 1}',
+                                     '{"action": "done", "summary": "Got it."}'])  # fmt: skip
+    daemon._browser_action("download the first sheet from the CMS")
+    assert until(lambda: done)
+    assert done == [("Got it. Saved in your Downloads folder: Exercise_Sheet_01.pdf.", False)]
+    assert daemon._browser.downloads_dir == user_downloads()

@@ -17,6 +17,7 @@ class FakeBackend(BrowserBackend):
     def __init__(self, pages: dict[str, PageSnapshot] | None = None):
         self.pages = dict(pages or {})
         self.links: dict[tuple[str, int], str] = {}
+        self.files: dict[tuple[str, int], str] = {}  # (page, element) -> the file it downloads
         self.interactive: set[str] = set()
         self.sessions: dict[str, dict] = {}
         self.opened: list[tuple[Path, str]] = []
@@ -61,7 +62,8 @@ class FakeBackend(BrowserBackend):
         if key not in self.interactive and not any(s["key"] == key for s in self.sessions.values()):
             self.launches += 1
         sid = f"s{len(self.sessions) + self.launches}-{len(self.acts)}"
-        self.sessions[sid] = {"key": key, "url": "", "read_only": read_only, "elements": []}
+        self.sessions[sid] = {"key": key, "url": "", "read_only": read_only, "elements": [],
+                              "download_dir": download_dir}  # fmt: skip
         return sid
 
     def _page(self, url: str) -> PageSnapshot:
@@ -82,6 +84,10 @@ class FakeBackend(BrowserBackend):
         verdict, why = action_verdict(action, element, s["read_only"])
         if verdict == "blocked" or (verdict == "approval" and not action.get("approved")):
             return replace(self._page(s["url"]), error=why or "Not allowed")
+        file = self.files.get((s["url"], action.get("id")))
+        if action.get("action") == "download" and file:  # nothing written: just where it went
+            saved = str(Path(s["download_dir"] or ".") / file)
+            return replace(self._page(s["url"]), downloads=[saved])
         target = self.links.get((s["url"], action.get("id")))
         return self.goto(sid, target) if target else self._page(s["url"])
 

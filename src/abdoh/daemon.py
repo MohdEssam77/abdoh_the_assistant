@@ -504,7 +504,8 @@ class Daemon:
 
     def _browser_action(self, arg: str) -> str:
         """ACTION browser: open [| <site or address>] / approve / cancel / rename | <site> |
-        <name>, or ACTION browser:
+        <name> / trust | <site> | <read only, ask first, blocked> / sign out | <site> / remove |
+        <site>, or ACTION browser:
         <what to do> (done in the background; Abdoh says the answer when it has it)."""
         raw = " ".join(str(arg or "").split())
         head, _, rest = raw.partition("|")
@@ -524,6 +525,25 @@ class Daemon:
             if site is None or not name.strip():
                 return "Which site, and what should I call it?"
             return self.rename_site(site.id, name.strip()).get("error", "")
+        verb = " ".join(head.lower().replace("-", " ").split())
+        if verb in ("trust", "sign out", "remove"):  # the site cards' settings, by voice
+            which, _, value = rest.partition("|")
+            site = mgr.vault.find(which.strip())
+            if site is None:
+                return "Which of your sites?"
+            if verb == "trust":
+                words = " ".join(value.lower().replace("-", " ").replace("_", " ").split())
+                tier = self.TRUST_WORDS.get(words)
+                if tier is None:
+                    return f"Should {site.name} be read only, ask first or blocked?"
+                mgr.vault.set_trust(site.id, tier)
+            elif verb == "sign out":
+                mgr.clear_session(site.id)
+            else:
+                self.remove_site(site.id)
+            self.bus.emit("browser_sites", None)
+            log.info("Abdoh's browser: %s %s %s", verb, site.name, value.strip())
+            return ""
         if not self.cfg.claude.allow_browser:
             return ("Abdoh's browser is off. Open it once (the Browser page, or say “open your "
                     "browser”) to turn it on.")  # fmt: skip
@@ -547,6 +567,21 @@ class Daemon:
         threading.Thread(target=lambda: self._browser_task_ended(job, site, agent.run(site, raw)),
                          daemon=True, name="abdoh-browser-task").start()  # fmt: skip
         return ""
+
+    TRUST_WORDS = {"read only": "read_only", "readonly": "read_only", "read": "read_only",
+                   "ask first": "ask_first", "ask": "ask_first", "blocked": "blocked",
+                   "block": "blocked"}  # fmt: skip
+
+    def remove_site(self, site_id: str) -> bool:
+        """Forget a site; its routines pause (they can't read it any more)."""
+        if not self.browser_manager().vault.remove(site_id):
+            return False
+        store = self.routines_store()
+        for r in store.list_routines():
+            if f"browser:{site_id}" in r.sources:
+                store.set_status(r.id, "paused")
+        self._routines_changed()
+        return True
 
     def _browser_task_ended(self, job, site, res: dict) -> None:
         """A browser task finished, or waits for the user's OK."""
@@ -574,6 +609,14 @@ class Daemon:
             answer = res.get("summary") or "I found nothing to say about it."
         else:
             answer = res.get("error") or "It didn't work."
+        files = [Path(p) for p in res.get("downloads") or []]
+        if files:  # where they really are (the AI's words may not say)
+            from abdoh.browser.engine import user_downloads
+
+            names = ", ".join(f.name for f in files)
+            where = files[0].parent
+            place = "your Downloads folder" if where == user_downloads() else str(where)
+            answer = f"{answer} Saved in {place}: {names}."
         self.jobs.finish(job, "done" if ok else "failed")
         self._job_done(job, answer, not ok)
 

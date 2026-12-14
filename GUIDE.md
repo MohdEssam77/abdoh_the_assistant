@@ -1151,8 +1151,9 @@ the profile's cookies; **Remove** forgets the site and pauses its routines.
 
 **Ask it to do things there.** "What's due on the CMS?", "download the ML sheet 4 PDF from
 Moodle": the AI does it in the background, in a tab of its own, and Abdoh tells you the answer
-(files go to `browser/downloads/`, the window's own downloads to your Downloads folder). It
-never types into a password field, never solves a CAPTCHA, and stays on the site's own
+(a file it downloads goes to your Downloads folder, and Abdoh tells you its name). A site's
+setting, signing out and removing it work by voice too ("make the CMS ask first", "sign me out
+of Moodle in your browser"). It never types into a password field, never solves a CAPTCHA, and stays on the site's own
 addresses. On an **ask first** site, before anything that would change something ("Submit
 solution"), it stops and asks: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".

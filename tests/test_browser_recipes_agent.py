@@ -1,6 +1,7 @@
 """Learn once, check cheaply, and the browser agent (ABDOH_EPIC_16.md, stories 227 and 231)."""
 
 import json
+from pathlib import Path
 
 from browser_fakes import FakeBackend, FakeBrain
 
@@ -199,4 +200,16 @@ def test_a_stopped_task_stops(tmp_path):
     _, mgr, site = agent_site(tmp_path)
     agent = BrowserAgent(mgr, FakeBrain([]))
     agent.stop()
-    assert agent.run(site, "anything") == {"ok": False, "error": "Stopped."}
+    assert agent.run(site, "anything") == {"ok": False, "error": "Stopped.", "downloads": []}
+
+
+def test_every_file_a_task_downloads_is_reported_where_it_really_is(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    backend.files[(HOME, 1)] = "Sheet_01.pdf"
+    backend.files[(HOME, 2)] = "Sheet_02.pdf"
+    brain = FakeBrain(['{"action": "download", "id": 1}', '{"action": "download", "id": 2}',
+                       '{"action": "done", "summary": "Both sheets are saved."}'])  # fmt: skip
+    res = BrowserAgent(mgr, brain).run(site, "Download the first two sheets")
+    assert [Path(p).name for p in res["downloads"]] == ["Sheet_01.pdf", "Sheet_02.pdf"]
+    assert f"Saved Sheet_01.pdf in {mgr.downloads_dir}." in brain.prompts[1]
+    assert "no other tools" in brain.prompts[0]

@@ -1316,14 +1316,7 @@ class AppApi:
         return {"ok": self._browser().clear_session(str(site_id or ""))}
 
     def browser_remove_site(self, site_id) -> dict:
-        site_id = str(site_id or "")
-        ok = self._browser().vault.remove(site_id)
-        if ok:  # its routines can't read it any more
-            for r in self._routines().list_routines():
-                if f"browser:{site_id}" in r.sources:
-                    self._routines().set_status(r.id, "paused")
-            self._daemon._routines_changed()
-        return {"ok": ok}
+        return {"ok": self._daemon.remove_site(str(site_id or ""))}
 
     def routines_list(self) -> list[dict]:
         return [r.to_dict() for r in self._routines().list_routines()]

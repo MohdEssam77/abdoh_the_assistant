@@ -268,7 +268,7 @@
     } else if (kind === "browser_approval") {
       if (value) toast(`Abdoh's browser waits for your OK: ${value.summary}`);
       if (shown) refresh();
-    } else if ((kind === "routines" || kind === "routine_alert") && shown) {
+    } else if ((kind === "routines" || kind === "routine_alert" || kind === "browser_sites") && shown) {
       refresh();
     }
   }
