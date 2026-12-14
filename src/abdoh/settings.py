@@ -97,6 +97,9 @@ LABELS = {
     "claude.background_after_seconds": "Go on in the background after",
     "claude.background_minutes": "Longest background work",
     "reminders_to_phone": "Reminders on my phone too",
+    "routines_to_phone": "Routine alerts on my phone when I'm away",
+    "quiet_hours": "Quiet hours",
+    "claude.allow_browser": "Use Abdoh's own browser",
     "calendar_heads_up_minutes": "Tell me before events",
     "morning_brief": "Brief of the day",
     "morning_brief_spoken": "Brief me at that time",
@@ -264,6 +267,12 @@ def _checked(key: str, value, default):
             if at is None:
                 raise SettingsError(f"{label} must be a time like 08:00, or empty for off.")
             value = at.strftime("%H:%M")
+        if key == "quiet_hours":
+            from abdoh.routines import valid_quiet_hours
+
+            value = value.replace(" ", "")
+            if not valid_quiet_hours(value):
+                raise SettingsError(f"{label} must look like 23:00-07:30, or be empty for none.")
         choices = _CHOICES.get(key)
         if choices and value not in choices:
             raise SettingsError(f"{label} must be one of: {', '.join(choices)}.")

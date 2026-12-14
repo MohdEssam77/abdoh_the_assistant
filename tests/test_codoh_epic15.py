@@ -279,3 +279,264 @@ def test_parallel_workers_run_simultaneously_route_approvals_and_advance_to_comb
     run = items(codoh, chat_id, "steps")[-1]["run"]
     assert run["state"] == "done"
     assert [s["state"] for s in run["steps"]] == ["done", "done", "done"]
+
+
+# ----- AI orchestrator planner & steps splitting bug fixes -----
+
+
+def test_openrouter_provider_prefix_and_bare_company_name_do_not_falsely_split():
+    from abdoh.codoh.agents import models as model_list
+
+    assert model_list.norm("OpenAI: GPT-5") == "gpt5"
+    assert model_list.norm("Anthropic: Claude Opus 5.5") == "opus55"
+
+    groups_with_openrouter = [
+        *GROUPS,
+        {
+            "account": "openrouter",
+            "agent": "opencode",
+            "ready": True,
+            "models": [
+                {"id": "openai/gpt-5", "name": "OpenAI: GPT-5"},
+                {"id": "google/gemini-3-pro", "name": "Google: Gemini 3 Pro"},
+            ],
+        },
+    ]
+    own = {"account": "chatgpt", "agent": "codex", "model": "gpt-6.2", "name": "GPT-6.2"}
+    prompt = (
+        "Abdoh having its own browser where I can log into my university accounts. "
+        + ("Keep checking my assignments and wake up automatically. " * 14)
+        + "So basically similar to what Dot is doing in OpenAI. "
+        "Just tell me how we can do it. I want you to discuss this point and the idea "
+        "and how we can build this in the best way ever with Opus 5.5. "
+        "So have a discussion and tell me the plan in simple words."
+    )
+    parsed = steps.parse(prompt, groups_with_openrouter, own=own)
+    assert parsed is not None
+    assert len(parsed) == 1
+    assert parsed[0]["kind"] == steps.DISCUSS
+    assert [m["name"] for m in parsed[0]["with"]] == ["GPT-6.2", "Opus 5.5"]
+    assert "in OpenAI" in parsed[0]["task"]
+    assert len(parsed[0]["task"]) > 600  # no longer truncated at 600 chars
+
+
+def test_ai_planner_pre_filter_and_json_parser():
+    own = {"account": "claude", "agent": "claude", "model": "opus", "name": "Opus 5.5"}
+
+    assert steps.needs_planner("Fix the login bug in auth.py", GROUPS) is False
+    assert steps.needs_planner("@GPT-6.2 fix the typo in README", GROUPS) is False
+    assert (
+        steps.needs_planner("Brainstorm this idea and discuss it with GPT-6.2", GROUPS) is True
+    )
+    assert (
+        steps.needs_planner("Plan with Opus 5.5 and implement with GPT-6.2", GROUPS) is True
+    )
+
+    mode, parsed = steps.parse_planner_json('{"mode": "single"}', GROUPS, own)
+    assert mode == "single" and parsed is None
+
+    raw_multi = """```json
+    {
+      "mode": "steps",
+      "steps": [
+        {"model": "Opus 5.5", "kind": "plan", "stage": 0, "task": "Design backend API"},
+        {"model": "GPT-6.2", "kind": "plan", "stage": 0, "task": "Design frontend UI"},
+        {"model": "Sonnet 5.5", "kind": "combine", "stage": 1, "task": "Merge both plans"}
+      ]
+    }
+    ```"""
+    mode, parsed = steps.parse_planner_json(raw_multi, GROUPS, own)
+    assert mode == "steps" and parsed is not None and len(parsed) == 3
+    assert parsed[0]["parallel"] is True and parsed[1]["parallel"] is True
+    assert parsed[2]["parallel"] is False and parsed[2]["stage"] == 1
+    assert parsed[0]["model"]["name"] == "Opus 5.5"
+    assert parsed[1]["model"]["name"] == "GPT-6.2"
+    assert parsed[2]["model"]["name"] == "Sonnet 5.5"
+
+    # Malformed JSON triggers clean fallback signal
+    assert steps.parse_planner_json("not valid json at all", GROUPS, own) == ("error", None)
+
+
+def test_codoh_send_uses_ai_planner_and_single_escape_hatch(tmp_path):
+    world = steps_world(tmp_path)
+    codoh = world.codoh
+    chat_id = world.chat()
+
+    # 1. AI planner says "single" -> bypasses regex splitting and sends as one normal prompt
+    calls = []
+
+    def say_single(prompt):
+        calls.append(prompt)
+        return '{"mode": "single"}'
+
+    codoh.plan_with_ai = say_single
+    msg = "Explain what Dot in OpenAI does and compare it to Opus 5.5"
+    assert codoh.send(chat_id, msg)["ok"]
+    assert len(calls) == 1
+    assert items(codoh, chat_id, "steps") == []
+    assert len(world.engines) == 1
+    finish(world.engines[0], "Here is the comparison.")
+
+    # 2. AI planner proposes steps -> user clicks "Send as one message" ("single")
+    codoh.plan_with_ai = lambda _p: (
+        '{"mode":"steps","steps":['
+        '{"model":"Opus 5.5","kind":"plan","stage":0,"task":"Plan it"},'
+        '{"model":"GPT-6.2","kind":"do","stage":1,"task":"Build it"}]}'
+    )
+    assert codoh.send(chat_id, "Plan with Opus 5.5 then build with GPT-6.2")["ok"]
+    assert len(items(codoh, chat_id, "steps")) == 1
+    assert items(codoh, chat_id, "steps")[0]["run"]["state"] == "planned"
+
+    assert codoh.steps_action(chat_id, "single")["ok"]
+    assert items(codoh, chat_id, "steps")[0]["run"]["state"] == "cancelled"
+    assert world.engines[0].sent[-1] == "Plan with Opus 5.5 then build with GPT-6.2"
+
+
+def test_discuss_parallel_first_runs_both_agents_concurrently_then_discusses(tmp_path):
+    world = steps_world(tmp_path)
+    codoh = world.codoh
+    chat_id = world.chat()
+
+    assert codoh.send(chat_id, "Discuss how to design a browser runner with GPT-6.2")["ok"]
+    card = items(codoh, chat_id, "steps")[0]
+    assert len(card["run"]["steps"]) == 1
+    assert card["run"]["steps"][0]["kind"] == steps.DISCUSS
+
+    # Expand with "Plan in parallel first"
+    assert codoh.steps_edit(chat_id, 0, {"parallel_first": True})["ok"]
+    run = items(codoh, chat_id, "steps")[0]["run"]
+    assert len(run["steps"]) == 3
+    assert [s["stage"] for s in run["steps"]] == [0, 0, 1]
+    assert [s["parallel"] for s in run["steps"]] == [True, True, False]
+    assert run["steps"][2]["kind"] == steps.DISCUSS
+
+    # Start -> both Stage 0 agents launch in parallel right away
+    assert codoh.steps_action(chat_id, "run")["ok"]
+    assert len(world.engines) == 2
+    assert "2 agents working" in codoh.chat(chat_id)["status"]
+    step_items = items(codoh, chat_id, "step")
+    assert len(step_items) == 2
+    assert all(s["parallel"] and s["run_id"] for s in step_items)
+
+    finish(world.engines[0], "Opus proposal: Playwright persistent profile.")
+    finish(world.engines[1], "GPT proposal: CDP browser + scheduler daemon.")
+
+    # Stage 1 discussion starts with BOTH parallel proposals included
+    assert len(world.engines) == 3
+    discuss_prompt = world.engines[2].sent[-1]
+    assert "Playwright persistent profile" in discuss_prompt
+    assert "CDP browser + scheduler daemon" in discuss_prompt
+    assert "compare the independent proposals" in discuss_prompt
+
+
+def test_at_the_same_time_runs_parallel_even_across_plan_and_review_and_when_queued(tmp_path):
+    world = steps_world(tmp_path)
+    codoh = world.codoh
+    chat_id = world.chat()
+
+    # Verify explicit "and at the same time" makes Stage 0 parallel even when Step 1 is
+    # plan ("analyze") and Step 2 is review ("review"), and prefers chat's own variant
+    groups_multi_gem = [
+        {
+            "account": "gemini",
+            "agent": "gemini",
+            "ready": True,
+            "models": [
+                {"id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)"},
+                {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+            ],
+        },
+        *GROUPS,
+    ]
+    own = {
+        "account": "gemini",
+        "agent": "gemini",
+        "model": "gemini-4-neon-xhigh",
+        "name": "Gemini 4 Neon (XHigh)",
+    }
+    prompt = (
+        "Use Gemini 4 Neon to analyze the architecture of this repo and list the 3 biggest "
+        "risks, and at the same time use Opus 5.5 to review the UI code and suggest the 3 "
+        "biggest UX improvements — do not edit any files — then combine both reports using "
+        "Sonnet 5.5."
+    )
+    parsed = steps.parse(prompt, groups_multi_gem, own=own)
+    assert parsed is not None and len(parsed) == 3
+    assert [s["stage"] for s in parsed] == [0, 0, 1]
+    assert [s["parallel"] for s in parsed] == [True, True, False]
+    assert parsed[0]["model"]["name"] == "Gemini 4 Neon (XHigh)"
+    assert not parsed[0]["task"].endswith("and")
+
+    # Queuing a multi-agent prompt while busy must STILL produce a plan card when dequeued!
+    assert codoh.send(chat_id, "Quick first turn")["ok"]
+    first_eng = world.engines[0]
+    queued_prompt = (
+        "Use Opus 5.5 to analyze backend risks, and at the same time use GPT-6.2 to review "
+        "UI code, then combine both reports using Sonnet 5.5"
+    )
+    assert codoh.send(chat_id, queued_prompt) == {"ok": True, "queued": True}
+    finish(first_eng, "First turn finished.")
+    plan_cards = items(codoh, chat_id, "steps")
+    assert len(plan_cards) == 1
+    run = plan_cards[0]["run"]
+    assert run["state"] == "planned"
+    assert [s["stage"] for s in run["steps"]] == [0, 0, 1]
+    assert [s["parallel"] for s in run["steps"]] == [True, True, False]
+
+
+def test_parallel_worker_mode_and_effort_mid_chat_ui_and_voice(tmp_path):
+    from abdoh.codoh import voice
+
+    world = steps_world(tmp_path)
+    codoh = world.codoh
+    chat_id = world.chat()
+    codoh.viewing = chat_id
+
+    prompt = (
+        "Use Opus 5.5 to analyze backend risks, and at the same time use GPT-6.2 to review "
+        "UI code, then combine both reports using Sonnet 5.5"
+    )
+    assert codoh.send(chat_id, prompt)["ok"]
+    assert codoh.steps_action(chat_id, "run")["ok"]
+
+    opus_eng, gpt_eng = world.engines[0], world.engines[1]
+    step_items = items(codoh, chat_id, "step")
+    opus_sec, gpt_sec = step_items[0]["id"], step_items[1]["id"]
+    assert step_items[0]["mode"] == "plan" and step_items[1]["mode"] == "plan"
+
+    # Both workers ask for command approval while in plan mode
+    opus_eng.on_event(
+        {"type": "approval", "id": "req-opus", "tool": "Bash", "input": {"command": "dir"}}
+    )
+    gpt_eng.on_event(
+        {"type": "approval", "id": "req-gpt", "tool": "Bash", "input": {"command": "dir"}}
+    )
+
+    # 1. Per-pane UI change on ONLY Opus -> sets Opus to full + high effort and auto-approves
+    #    ONLY Opus's waiting approval (GPT stays in plan mode waiting!)
+    assert codoh.configure(chat_id, {"section": opus_sec, "mode": "full", "effort": "high"})["ok"]
+    assert ("mode", "full") in opus_eng.changes
+    assert ("effort", "high") in opus_eng.changes
+    assert ("mode", "full") not in gpt_eng.changes
+    assert len(opus_eng.answers) == 1 and opus_eng.answers[0][:2] == ("req-opus", True)
+    assert gpt_eng.answers == []
+
+    # 2. Abdoh voice command targeting one active agent ("set | GPT-6.2 | max effort")
+    res = voice.act(codoh, "set | GPT-6.2 | max effort")
+    assert res.said == ""
+    assert ("effort", "max") in gpt_eng.changes
+    updated = {s["id"]: s for s in items(codoh, chat_id, "step")}
+    assert updated[opus_sec]["mode"] == "full" and updated[opus_sec]["effort"] == "high"
+    assert updated[gpt_sec]["mode"] == "plan" and updated[gpt_sec]["effort"] == "max"
+
+    # 3. Abdoh voice chat-wide mid-chat command ("set | full access") -> switches GPT too,
+    #    auto-approves GPT's waiting approval, and carries full access into subsequent steps!
+    res = voice.act(codoh, "set | full access")
+    assert res.said == ""
+    assert ("mode", "full") in gpt_eng.changes
+    assert len(gpt_eng.answers) == 1 and gpt_eng.answers[0][:2] == ("req-gpt", True)
+
+    finish(opus_eng, "Opus done.")
+    finish(gpt_eng, "GPT done.")
+    assert len(world.engines) == 3
+    assert world.engines[2].settings["mode"] == "full"

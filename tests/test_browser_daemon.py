@@ -1,0 +1,279 @@
+"""How Abdoh uses its browser and its routines (ABDOH_EPIC_16.md): the ACTIONs, a task in the
+background waiting for the user's OK, a routine's check, and signing in again."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timedelta
+
+import yaml
+from browser_fakes import FakeBackend, FakeBrain
+from fakes import FakeTranscriber, FakeWakeWord
+
+from abdoh.browser.engine import BrowserManager, PageSnapshot
+from abdoh.commands.registry import CommandRegistry
+from abdoh.config import Config
+from abdoh.daemon import Daemon
+from abdoh.events import Bus
+from abdoh.router import Router
+from abdoh.routines import RoutineCheckResult
+from abdoh.speech.tts import FakeSpeaker
+
+CMS = "https://cms.sic.saarland/"
+ML = "https://cms.sic.saarland/ml26"
+NOW = datetime(2026, 5, 10, 12, 0).astimezone()
+
+
+def until(test, seconds: float = 5.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if test():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def make(tmp_path, pages=None, allow=True):
+    cfg = Config(app_dir=tmp_path)
+    cfg.claude.allow_browser = allow
+    router = Router(cfg, CommandRegistry(tmp_path / "none.yaml"))
+    bus = Bus()
+    daemon = Daemon(cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]),
+                    bus=bus)  # fmt: skip
+    backend = FakeBackend(pages)
+    daemon._browser = BrowserManager(tmp_path, backend=backend,
+                                     on_window_closed=daemon._browser_window_closed,
+                                     on_change=bus.emit)  # fmt: skip
+    events, said, done = [], [], []
+    bus.listen(lambda kind, value: events.append((kind, value)))
+    daemon.say_later = lambda text, still=None, sound="": said.append(text)
+    daemon._job_done = lambda job, answer, failed: done.append((answer, failed))
+    site = daemon._browser.vault.register(CMS, name="CMS")
+    return daemon, backend, site, events, said, done
+
+
+def test_open_your_browser_opens_the_site_and_turns_it_on(tmp_path):
+    daemon, backend, site, *_ = make(tmp_path, allow=False)
+    assert daemon._browser_action("open | the cms") == ""
+    assert backend.opened[-1][1] == CMS
+    assert daemon.cfg.claude.allow_browser
+    saved = yaml.safe_load((tmp_path / "config.yaml").read_text("utf-8"))
+    assert saved["claude"]["allow_browser"] is True
+
+
+def test_a_task_runs_in_the_background_and_waits_for_the_ok(tmp_path):
+    submit = {"id": 1, "tag": "button", "label": "Submit solution"}
+    pages = {ML: PageSnapshot(url=ML, title="ML26", text="Sheet 3", elements=[submit])}
+    daemon, backend, site, events, said, done = make(tmp_path, pages)
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    goto = json.dumps({"action": "goto", "url": ML})
+    daemon.router.brain = FakeBrain([goto, '{"action": "click", "id": 1}'])
+    assert daemon._browser_action("submit my ML solution on the CMS") == ""
+    assert until(lambda: daemon.browser_waiting() is not None)
+    assert daemon.browser_waiting()["summary"].startswith("click “Submit solution”")
+    assert any(kind == "browser_approval" and value for kind, value in events)
+    assert "I need your OK" in said[-1] and "Waiting for your OK" in str(daemon.jobs.items())
+    assert "waits for the user's OK" in daemon._routines_note()
+    assert backend.acts == []
+    daemon.router.brain.replies = ['{"action": "done", "summary": "Submitted."}']
+    assert daemon._browser_action("yes") == ""
+    assert until(lambda: done)
+    assert done == [("Submitted.", False)]
+    assert backend.acts[0]["approved"] is True and daemon.browser_waiting() is None
+
+
+def test_no_task_while_the_browser_is_off(tmp_path):
+    daemon, *_ = make(tmp_path, allow=False)
+    daemon.router.brain = FakeBrain([])
+    assert "browser is off" in daemon._browser_action("what's due on the CMS")
+    assert "Nothing" in daemon._browser_action("yes")
+
+
+def test_routines_by_voice(tmp_path):
+    daemon, _, site, *_ = make(tmp_path)
+    assert (
+        daemon._routine_action("add | keep checking my CMS courses for deadlines | every 3h") == ""
+    )
+    r = daemon.routines_store().list_routines()[0]
+    assert r.sources == [f"browser:{site.id}"] and r.schedule == "every 3h"
+    assert "don't know the site nope" in daemon._routine_action("add | x | every 2h | browser:nope")
+    assert "CMS courses" in daemon._routine_action("list")
+    assert daemon._routine_action("pause | the cms one") == ""
+    assert daemon.routines_store().get(r.id).status == "paused"
+    assert daemon._routine_action("stop | cms") == ""
+    assert daemon.routines_store().list_routines() == []
+
+
+def test_a_site_routine_asks_the_ai_only_when_the_page_changed(tmp_path):
+    daemon, backend, site, *_ = make(tmp_path, {CMS: PageSnapshot(url=CMS, text="Sheet 1")})
+    brain = daemon.router.brain = FakeBrain([
+        '{"items": [{"course": "ML", "title": "Sheet 1", "due_at": "2026-05-20T23:59"}]}',
+        '{"items": [{"course": "ML", "title": "Sheet 1", "due_at": "2026-05-20T23:59"}, '
+        '{"course": "ML", "title": "Sheet 2", "due_at": "2026-05-27T23:59"}]}',
+    ])  # fmt: skip
+    store = daemon.routines_store()
+    r = store.add("CMS deadlines", sources=[f"browser:{site.id}"])
+    assert store.run_routine(r.id, daemon._check_routine, now=NOW) == []  # learned
+    assert len(brain.prompts) == 1 and "<untrusted_page_content" in brain.prompts[0]
+    assert store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=2)) == []
+    assert len(brain.prompts) == 1  # the same page: no AI
+    backend.pages[CMS] = PageSnapshot(url=CMS, text="Sheet 1\nSheet 2")
+    alerts = store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=4))
+    assert [a.title for a in alerts] == ["New: ML: Sheet 2"] and len(brain.prompts) == 2
+    assert "- ML: Sheet 1" in brain.prompts[1]  # it knows what it knows
+
+
+def test_signing_in_and_closing_the_window_wakes_the_routine(tmp_path):
+    walled = PageSnapshot(url="https://idp.example/", login_wall="needs_login")
+    daemon, backend, site, *_ = make(tmp_path, {CMS: walled})
+    store = daemon.routines_store()
+    r = store.add("CMS deadlines", sources=[f"browser:{site.id}"])
+    store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert store.get(r.id).status == "needs_login"
+    daemon.open_browser(CMS)  # Sign in again
+    assert store.run_routine(r.id, lambda *_: RoutineCheckResult(deferred=True), now=NOW) == []
+    backend.pages[CMS] = PageSnapshot(url=CMS, text="Your courses")  # signed in
+    backend.user_closes_window(daemon._browser.vault.profile_dir(site.profile))
+    assert until(lambda: store.get(r.id).status == "active")
+    assert store.due_routines(time.time() + 10)
+    assert len(store.list_routines()) == 1  # it had one: no second
+
+
+def test_a_site_you_sign_in_to_is_watched_until_you_say_stop(tmp_path):
+    walled = PageSnapshot(url="https://idp.example/", login_wall="needs_login")
+    daemon, backend, site, events, said, _ = make(tmp_path, {CMS: walled})
+    store, vault = daemon.routines_store(), daemon._browser.vault
+
+    def open_and_close():
+        before = sum(kind == "routines" for kind, _ in events)
+        daemon.open_browser(CMS)
+        backend.user_closes_window(vault.profile_dir(site.profile))
+        assert until(lambda: sum(kind == "routines" for kind, _ in events) > before)
+
+    open_and_close()  # closed without signing in
+    assert store.list_routines() == [] and said == []
+    backend.pages[CMS] = PageSnapshot(url=CMS, text="Your courses")
+    open_and_close()  # signed in
+    [r] = store.list_routines()
+    assert r.name == "Watch CMS" and r.sources == [f"browser:{site.id}"]
+    assert "keep an eye on CMS" in said[-1] and vault.get(site.id).watch == "on"
+    open_and_close()
+    assert len(store.list_routines()) == 1 and len(said) == 1  # once
+    assert daemon._routine_action("stop | watching CMS") == ""
+    assert store.list_routines() == [] and vault.get(site.id).watch == "off"
+    open_and_close()
+    assert store.list_routines() == []  # stopped for good
+
+
+def test_a_site_found_by_searching_and_signed_in_to_is_watched_too(tmp_path):
+    moodle = "https://moodle.uni-saarland.de/my/"
+    daemon, backend, _, events, said, _ = make(tmp_path, {moodle: PageSnapshot(url=moodle)})
+    daemon.open_browser("")  # an empty window: they search for it there
+    tab = [("nav", "https://www.bing.com/search?q=moodle+uds"),
+           ("nav", "https://moodle.uni-saarland.de/login/index.php"),
+           ("post", "https://moodle.uni-saarland.de/login/index.php"),
+           ("nav", moodle)]  # fmt: skip
+    backend.user_closes_window(daemon._browser.vault.profile_dir("general"), [tab])
+    assert until(lambda: any(kind == "routines" for kind, _ in events))
+    [r] = daemon.routines_store().list_routines()
+    assert r.name == "Watch Moodle" and "keep an eye on Moodle" in said[-1]
+
+
+def test_renaming_a_site_renames_its_watch(tmp_path):
+    daemon, _, site, *_ = make(tmp_path)
+    store = daemon.routines_store()
+    daemon._watch_site(site)
+    old = store.add("Anything new on cms.sic.saarland: new posts", name="Watch cms.sic.saarland",
+                    sources=[f"browser:{site.id}"])  # fmt: skip
+    mine = store.add("ML deadlines", sources=[f"browser:{site.id}"])
+    assert daemon._browser_action("rename | the cms | Uni CMS") == ""
+    assert daemon._browser.vault.get(site.id).name == "Uni CMS"
+    names = {r.id: r.name for r in store.list_routines()}
+    assert names[old.id] == "Watch Uni CMS" and names[mine.id] == "ML deadlines"
+    assert store.get(old.id).what.startswith("Anything new on Uni CMS:")
+    assert "Give the site a name" in daemon.rename_site(site.id, " ")["error"]
+
+
+def test_the_site_settings_by_voice(tmp_path):
+    daemon, _, site, events, *_ = make(tmp_path)
+    vault = daemon._browser.vault
+    assert daemon._browser_action("trust | CMS | ask first") == ""
+    assert vault.get(site.id).trust == "ask_first"
+    assert daemon._browser_action("trust | the cms | Read-only") == ""
+    assert vault.get(site.id).trust == "read_only"
+    assert "read only, ask first or blocked" in daemon._browser_action("trust | cms | maybe")
+    assert ("browser_sites", None) in events  # the Browser page shows it at once
+    r = daemon.routines_store().add("CMS deadlines", sources=[f"browser:{site.id}"])
+    assert daemon._browser_action("remove | cms") == ""
+    assert vault.list_sites() == [] and daemon.routines_store().get(r.id).status == "paused"
+
+
+def test_a_download_is_told_where_it_really_is(tmp_path):
+    from abdoh.browser.engine import user_downloads
+
+    daemon, backend, site, _, _, done = make(tmp_path)
+    backend.files[(CMS, 1)] = "Exercise_Sheet_01.pdf"
+    backend.pages[CMS] = PageSnapshot(url=CMS, elements=[{"id": 1, "tag": "a", "label": "Sheet 1"}])
+    daemon.router.brain = FakeBrain(['{"action": "download", "id": 1}',
+                                     '{"action": "done", "summary": "Got it."}'])  # fmt: skip
+    daemon._browser_action("download the first sheet from the CMS")
+    assert until(lambda: done)
+    assert done == [("Got it. Saved in your Downloads folder: Exercise_Sheet_01.pdf.", False)]
+    assert daemon._browser.downloads_dir == user_downloads()
+
+
+def test_after_a_task_abdoh_says_the_answer_once(tmp_path):
+    daemon, backend, site, _, said, done = make(tmp_path)
+    backend.files[(CMS, 1)] = "Exercise_Set_1.pdf"
+    backend.pages[CMS] = PageSnapshot(url=CMS, elements=[{"id": 1, "tag": "a", "label": "Sheet 1"}])
+    finished = json.dumps({"action": "done", "summary": "Saved Exercise_Set_1.pdf."})
+    daemon.router.brain = FakeBrain(['{"action": "download", "id": 1}', finished])
+    daemon._browser_action("On cms.sic.saarland, open the course and download the first sheet")
+    assert until(lambda: done)
+    assert done == [("Saved Exercise_Set_1.pdf.", False)]  # the file named once
+    job = daemon.jobs.add("On cms.sic.saarland, open the course and download the first sheet")
+    job.named = job.answer_only = True
+    Daemon._job_done(daemon, job, "Saved Exercise_Set_1.pdf.", False)
+    assert said[-1] == "Saved Exercise_Set_1.pdf."  # not "Done with On cms.sic.saarland, ..."
+
+
+def test_a_watched_site_that_signs_you_out_is_read_often_enough(tmp_path):
+    daemon, backend, site, *_ = make(tmp_path, {CMS: PageSnapshot(url=CMS, text="Inbox")})
+    vault = daemon._browser.vault
+    store = daemon.routines_store()
+    store.add("Anything new", sources=[f"browser:{site.id}"])
+    vault.set_login_status(site.id, "ok")
+    now = time.time()
+    daemon._keep_sites_signed_in(now + 3600)
+    assert backend.visits == []  # it never signed anyone out: nothing to do
+    vault._sites[site.id].keep_alive = 10
+    daemon._keep_sites_signed_in(now + 5 * 60)
+    assert backend.visits == []  # read 5 minutes ago
+    daemon._keep_sites_signed_in(now + 11 * 60)
+    assert until(lambda: backend.visits == [CMS])
+    daemon._keep_alive_thread.join(5)
+    assert vault.get(site.id).last_ok >= now  # read signed in: the next one in 10 minutes
+    for r in store.list_routines():  # not watched any more: not kept awake either
+        store.delete(r.id)
+    daemon._keep_sites_signed_in(now + 3600)
+    assert backend.visits == [CMS]
+
+
+def test_the_ai_only_points_at_what_opens_the_sign_in(tmp_path):
+    daemon, backend, site, *_ = make(tmp_path)
+    elements = [{"id": 1, "tag": "a", "label": "Course list"},
+                {"id": 4, "tag": "button", "label": "Konto"},
+                {"id": 5, "tag": "input", "input_type": "password", "label": ""}]  # fmt: skip
+    snap = PageSnapshot(url=CMS, title="Courses", elements=elements, sign_in=True)
+    daemon.router.brain = FakeBrain(["4"])
+    assert daemon._find_sign_in(site, snap) == 4
+    prompt = daemon.router.brain.prompts[0]
+    assert "4: button “Konto”" in prompt and "5:" not in prompt  # links and buttons only
+    assert "untrusted" in prompt.lower()
+    daemon.router.brain = FakeBrain(["0, none of them"])
+    assert daemon._find_sign_in(site, snap) is None
+    daemon.router.brain = FakeBrain(["9"])  # not on the page
+    assert daemon._find_sign_in(site, snap) is None
+    daemon._browser = None  # the browser it makes itself asks it
+    assert daemon.browser_manager().find_sign_in == daemon._find_sign_in

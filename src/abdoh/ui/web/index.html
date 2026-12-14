@@ -26,6 +26,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>
       <span>Codoh</span>
     </button>
+    <button data-page="browser" title="Abdoh's private browser and routines">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+      <span>Browser</span>
+    </button>
     <button data-page="modes" title="Modes" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>
       <span>Modes</span>
@@ -91,6 +95,10 @@
         <span class="mode-chip-name" id="watch-chip-name">Watching your screen</span>
         <button class="mode-chip-end" id="watch-chip-end" title="Stop watching your screen" aria-label="Stop watching your screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
+      <button class="btn small browser-quick-btn" id="browser-quick-btn" title="Open Abdoh's private browser">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+        <span>Browser</span>
+      </button>
       <label class="switch-row" title="Listen for the wake word (the hotkey always works)"><span>Wake word</span><input type="checkbox" class="switch" id="listen-toggle" checked></label>
       <label class="switch-row" title="Speak replies out loud"><span>Voice replies</span><input type="checkbox" class="switch" id="voice-toggle" checked></label>
     </header>
@@ -138,6 +146,10 @@
 
   <section class="page" id="page-codoh" aria-label="Codoh">
     <div class="codoh" id="codoh"></div>
+  </section>
+
+  <section class="page" id="page-browser" aria-label="Browser">
+    <div class="scroll"><div class="content" id="browser-content"></div></div>
   </section>
 
   <section class="page" id="page-commands" aria-label="Commands">
@@ -317,6 +329,7 @@
 <script src="settings.js"></script>
 <script src="setup.js"></script>
 <script src="codoh.js"></script>
+<script src="browser.js"></script>
 <script src="catalog.js"></script>
 </body>
 </html>

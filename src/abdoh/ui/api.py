@@ -284,6 +284,7 @@ class AppApi:
         self._displays = displays  # abdoh.displays.Displays (a fake backend in tests)
         self._lamps = lamps  # abdoh.lights.Lamps (a fake network in tests)
         self._codoh = codoh  # abdoh.codoh.manager.Codoh, made when the page first asks
+        self._installing = False  # Chromium for Abdoh's browser is being downloaded
         # What Abdoh started with, to tell which saved changes still need a restart. (The
         # daemon updates the shared Config in place when settings change.)
         self._started = {key: copy.deepcopy(getattr(cfg, key)) for key in RESTART_KEYS}
@@ -1015,9 +1016,12 @@ class AppApi:
 
     def _codoh_manager(self):
         if self._codoh is None:
-            from abdoh.codoh.manager import shared
+            if self._daemon is not None and hasattr(self._daemon, "_codoh"):
+                self._codoh = self._daemon._codoh()
+            else:
+                from abdoh.codoh.manager import shared
 
-            self._codoh = shared(self._cfg)  # the same Codoh Abdoh's voice uses
+                self._codoh = shared(self._cfg)  # the same Codoh Abdoh's voice uses
         return self._codoh
 
     def codoh_state(self) -> dict:
@@ -1187,11 +1191,11 @@ class AppApi:
     def codoh_delete(self, chat_id) -> dict:
         return self._codoh_manager().delete(str(chat_id))
 
-    def codoh_changes(self, folder) -> dict:
-        return self._codoh_manager().changes(str(folder))
+    def codoh_changes(self, folder, repo="") -> dict:
+        return self._codoh_manager().changes(str(folder), str(repo or ""))
 
-    def codoh_diff(self, folder, path) -> dict:
-        return self._codoh_manager().diff(str(folder), str(path))
+    def codoh_diff(self, folder, path, repo="") -> dict:
+        return self._codoh_manager().diff(str(folder), str(path), str(repo or ""))
 
     def codoh_tree(self, folder, rel="") -> dict:
         return self._codoh_manager().tree(str(folder or ""), str(rel or ""))
@@ -1204,17 +1208,30 @@ class AppApi:
             str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
         )
 
-    def codoh_term_run(self, chat_id, command) -> dict:
-        return self._codoh_manager().term_run(str(chat_id or ""), str(command or ""))
+    def codoh_term_list(self, chat_id) -> dict:
+        return self._codoh_manager().term_list(str(chat_id or ""))
 
-    def codoh_term_poll(self, chat_id, since=0) -> dict:
-        return self._codoh_manager().term_poll(str(chat_id or ""), int(since or 0))
+    def codoh_term_new(self, chat_id, name="") -> dict:
+        return self._codoh_manager().term_new(str(chat_id or ""), str(name or ""))
 
-    def codoh_term_stop(self, chat_id) -> dict:
-        return self._codoh_manager().term_stop(str(chat_id or ""))
+    def codoh_term_close(self, chat_id, term_id) -> dict:
+        return self._codoh_manager().term_close(str(chat_id or ""), str(term_id or ""))
 
-    def codoh_term_clear(self, chat_id) -> dict:
-        return self._codoh_manager().term_clear(str(chat_id or ""))
+    def codoh_term_run(self, chat_id, command, term_id="") -> dict:
+        return self._codoh_manager().term_run(
+            str(chat_id or ""), str(command or ""), str(term_id or "")
+        )
+
+    def codoh_term_poll(self, chat_id, since=0, term_id="") -> dict:
+        return self._codoh_manager().term_poll(
+            str(chat_id or ""), int(since or 0), str(term_id or "")
+        )
+
+    def codoh_term_stop(self, chat_id, term_id="") -> dict:
+        return self._codoh_manager().term_stop(str(chat_id or ""), str(term_id or ""))
+
+    def codoh_term_clear(self, chat_id, term_id="") -> dict:
+        return self._codoh_manager().term_clear(str(chat_id or ""), str(term_id or ""))
 
     def codoh_reveal(self, path) -> bool:
         """Show a project folder (or a file in it) in Explorer."""
@@ -1235,6 +1252,121 @@ class AppApi:
             int(line or 0),
             open_path=self._open_path,
         )
+
+    # ----- Abdoh's own browser and the routines (ABDOH_EPIC_16.md) -----
+
+    def _browser(self):
+        return self._daemon.browser_manager()
+
+    def _routines(self):
+        return self._daemon.routines_store()
+
+    def browser_status(self) -> dict:
+        st = self._browser().status()
+        st["enabled"] = bool(self._config().claude.allow_browser)
+        st["installing"] = self._installing
+        return st
+
+    def browser_open(self, url="") -> dict:
+        """Open Abdoh's window (at `url`); the first time also turns the browser on."""
+        res = self._daemon.open_browser(str(url or "").strip())
+        out = {k: v for k, v in res.items() if k in ("ok", "error", "needs_download", "site")}
+        out["status"] = self.browser_status()
+        return out
+
+    def browser_install(self) -> dict:
+        """Download Chromium (only needed without Edge or Chrome); progress comes as
+        browser_install events."""
+        if self._installing:
+            return {"ok": True, "started": False}
+        self._installing = True
+
+        def run() -> None:
+            try:
+                res = self._browser().backend.install_chromium(
+                    lambda line: self._bus.emit("browser_install", {"line": line[-160:]})
+                )
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+            self._installing = False
+            self._bus.emit("browser_install", {"done": True, **res})
+            self._bus.emit("browser_status", self.browser_status())
+
+        threading.Thread(target=run, daemon=True, name="abdoh-browser-install").start()
+        return {"ok": True, "started": True}
+
+    def browser_sites(self) -> list[dict]:
+        return [s.to_dict() for s in self._browser().vault.list_sites()]
+
+    def browser_set_trust(self, site_id, trust) -> dict:
+        try:
+            site = self._browser().vault.set_trust(str(site_id or ""), str(trust or ""))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return (
+            {"ok": True, "site": site.to_dict()}
+            if site
+            else {"ok": False, "error": "No such site."}
+        )
+
+    def browser_rename_site(self, site_id, name) -> dict:
+        return self._daemon.rename_site(str(site_id or ""), str(name or ""))
+
+    def browser_clear_session(self, site_id) -> dict:
+        return {"ok": self._browser().clear_session(str(site_id or ""))}
+
+    def browser_remove_site(self, site_id) -> dict:
+        return {"ok": self._daemon.remove_site(str(site_id or ""))}
+
+    def routines_list(self) -> list[dict]:
+        return [r.to_dict() for r in self._routines().list_routines()]
+
+    def routine_add(self, what, schedule="every 2h", sources=None, name="") -> dict:
+        what = " ".join(str(what or "").split())
+        if not what:
+            return {"ok": False, "error": "Say what the routine should keep track of."}
+        sources = [str(s).strip() for s in sources or [] if str(s).strip()]
+        vault = self._browser().vault
+        if any(s.startswith("browser:") and vault.get(s[8:]) is None for s in sources):
+            return {"ok": False, "error": "That site isn't in Abdoh's browser any more."}
+        r = self._routines().add(what=what, schedule=str(schedule or "every 2h"),
+                                 sources=sources, name=str(name or ""))  # fmt: skip
+        self._daemon._routines_changed()
+        return {"ok": True, "routine": r.to_dict()}
+
+    def routine_run(self, routine_id) -> dict:
+        rid = str(routine_id or "")
+        if self._routines().get(rid) is None:
+            return {"ok": False, "error": "No such routine."}
+        self._daemon.run_routine_now(rid)
+        return {"ok": True}
+
+    def _routine_status(self, routine_id, status: str) -> dict:
+        r = self._routines().set_status(str(routine_id or ""), status)
+        if r is None:
+            return {"ok": False, "error": "No such routine."}
+        self._daemon._routines_changed()
+        return {"ok": True, "routine": r.to_dict()}
+
+    def routine_pause(self, routine_id) -> dict:
+        return self._routine_status(routine_id, "paused")
+
+    def routine_resume(self, routine_id) -> dict:
+        return self._routine_status(routine_id, "active")
+
+    def routine_delete(self, routine_id) -> dict:
+        ok = self._daemon.delete_routine(str(routine_id or ""))
+        self._daemon._routines_changed()
+        return {"ok": ok}
+
+    def browser_deadlines(self, days=14) -> list[dict]:
+        return self._routines().all_upcoming_deadlines(days=int(days or 14))
+
+    def browser_pending_approval(self) -> dict | None:
+        return self._daemon.browser_waiting()
+
+    def browser_approve(self, approve=True) -> dict:
+        return self._daemon.approve_browser_action(bool(approve))
 
     # ----- Abdoh's log (Settings → Advanced → Log) -----
 

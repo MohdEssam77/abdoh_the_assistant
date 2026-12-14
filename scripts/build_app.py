@@ -32,6 +32,7 @@ COLLECT = [
     # 1.9 moved them from piper to piper_tts (0.16.0 and 0.16.1 shipped without them: espeak
     # ended the app the first time it spoke).
     "piper_tts",
+    "playwright",  # Abdoh's private browser driver (uses installed Edge/Chrome on Windows)
 ]
 # lameenc: MP3 for Munsit (imported only when Arabic goes there); pypdf: email attachments
 HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc", "pypdf"]

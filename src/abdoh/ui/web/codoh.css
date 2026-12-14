@@ -125,6 +125,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-title:hover { background: var(--hover); color: var(--text); }
 .cx-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .cx-thread { max-width: 840px; margin: 0 auto; padding: 26px 28px 28px; display: flex; flex-direction: column; gap: 12px; }
+.cx-thread:has(.cx-stage-board.split) { max-width: 1180px; }
 
 /* ----- empty states ----- */
 .cx-hero {
@@ -494,13 +495,39 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-term-grip { height: 5px; cursor: ns-resize; background: transparent; flex: none; }
 .cx-term-grip:hover { background: var(--accent); opacity: 0.45; }
 .cx-term-head {
-  display: flex; align-items: center; gap: 8px; padding: 4px 10px 5px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px; color: #94a3b8;
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px 5px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08); font-size: 12px; color: #94a3b8; min-width: 0;
 }
 .cx-term-head b { color: #e2e8f0; font-weight: 650; }
+.cx-term-tabs {
+  display: flex; align-items: center; gap: 3px; overflow-x: auto; scrollbar-width: none; max-width: 55%; min-width: 0;
+}
+.cx-term-tabs::-webkit-scrollbar { display: none; }
+.cx-term-tab {
+  display: inline-flex; align-items: center; gap: 2px; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid transparent; flex: none;
+}
+.cx-term-tab:hover { background: rgba(255, 255, 255, 0.09); }
+.cx-term-tab.on { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.14); }
+.cx-term-tab-btn {
+  display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent;
+  color: #94a3b8; font: inherit; font-size: 11.5px; font-weight: 550; padding: 2px 7px; cursor: pointer; white-space: nowrap;
+}
+.cx-term-tab.on .cx-term-tab-btn { color: #f1f5f9; font-weight: 650; }
+.cx-term-tab-x {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 2px;
+  border: 0; border-radius: 4px; background: transparent; color: #94a3b8; cursor: pointer; padding: 0;
+}
+.cx-term-tab-x:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.cx-term-tab-x .cx-ico.small svg { width: 11px; height: 11px; }
+.cx-term-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none;
+  animation: cx-pulse 1.2s ease-in-out infinite;
+}
+.cx-term-add { flex: none; }
 .cx-term-cwd {
   padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: #cbd5e1;
-  font-size: 11.5px; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cx-term-head .spacer { flex: 1; }
 .cx-term-head .cx-icon-btn { color: #94a3b8; width: 24px; height: 24px; }
@@ -524,6 +551,48 @@ button.cx-chip.quiet { cursor: pointer; }
 }
 .cx-term-form input::placeholder { color: #64748b; }
 .cx-git-chips { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+
+.cx-repo-tree {
+  flex: none; border-bottom: 1px solid var(--border); background: var(--panel-2);
+  display: flex; flex-direction: column;
+}
+.cx-repo-tree[hidden] { display: none; }
+.cx-repo-head {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px;
+  text-align: left; cursor: pointer;
+}
+.cx-repo-head:hover { color: var(--text); }
+.cx-repo-head b { color: var(--text); font-weight: 650; }
+.cx-repo-head .cx-tree-chev svg { transition: transform 0.14s; }
+.cx-repo-head.open .cx-tree-chev svg { transform: rotate(90deg); }
+.cx-repo-active {
+  margin-left: auto; font-size: 11px; color: var(--accent-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%;
+}
+.cx-repo-list { max-height: 160px; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 1px; }
+.cx-repo-list[hidden] { display: none; }
+.cx-repo-dir, .cx-repo-row {
+  width: 100%; display: flex; align-items: center; gap: 6px; padding: 4px 8px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text);
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.cx-repo-dir:hover, .cx-repo-row:hover { background: var(--hover); }
+.cx-repo-dir { color: var(--muted); font-weight: 550; }
+.cx-repo-dir .cx-tree-chev svg { transition: transform 0.14s; }
+.cx-repo-dir.open .cx-tree-chev svg { transform: rotate(90deg); }
+.cx-repo-row.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.cx-repo-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-repo-branch {
+  font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0 6px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cx-repo-row.on .cx-repo-branch { border-color: var(--accent); color: var(--accent-text); }
+.cx-repo-count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center;
+  font-size: 11px; font-weight: 700; background: var(--panel); color: var(--faint); flex: none;
+}
+.cx-repo-count.warn { background: var(--warn-soft); color: var(--warn); }
 
 .cx-changes-list { max-height: 38%; overflow-y: auto; padding: 6px; border-bottom: 1px solid var(--border); }
 .cx-file {
@@ -726,6 +795,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   background: var(--bg); padding: 12px 14px; gap: 10px; min-width: 0; max-height: 540px; overflow-y: auto;
 }
 .cx-stage-board .cx-step-head { border-top: 0; padding-top: 0; }
+.cx-pane-controls {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.cx-pill.small {
+  padding: 2px 8px; font-size: 11.5px; min-height: 24px; gap: 5px;
+}
+.cx-pill.small:disabled { opacity: 0.65; cursor: default; }
 .cx-stage-board .cx-step-task, .cx-stage-board .cx-tool, .cx-stage-board .cx-ask,
 .cx-stage-board .cx-error, .cx-stage-board .cx-step-actions { margin-left: 0; }
 .cx-stage-board.tabs .cx-step:not(.tab-active) { display: none; }

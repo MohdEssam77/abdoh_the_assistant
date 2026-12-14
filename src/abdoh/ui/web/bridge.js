@@ -817,10 +817,14 @@ const Bridge = (() => {
       codoh_steps_at_once: async () => ({ ok: true }),
       codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); return { ok: true }; },
       codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
-      codoh_changes: async () => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 }, files: [
-        { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
-        { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
-      ] }),
+      codoh_changes: async (folder, repo = "") => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 },
+        repo_git: { branch: "fix/forecast-nan", changed: 2 },
+        repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 2 }],
+        active_repo: repo || "",
+        files: [
+          { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
+          { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
+        ] }),
       codoh_diff: async (folder, path) => ({ ok: true, diff: path.endsWith("test.ts")
         ? "--- /dev/null\n+++ b/src/forecast.test.ts\n@@ -0,0 +1,8 @@\n+import { dailySummary } from \"./forecast\";\n+\n+describe(\"dailySummary\", () => {\n+  it(\"copes with a day without data\", () => {\n+    expect(dailySummary([])).toEqual({ high: null, low: null, rain: 0 });\n+  });\n+});\n+"
         : PATCH }),
@@ -863,8 +867,27 @@ const Bridge = (() => {
           "  return { high, low, rain };",
         ],
       }),
-      codoh_term_run: async (chatId, command) => ({ ok: true, running: false, demoCommand: command }),
-      codoh_term_poll: async () => ({ ok: true, rev: 1, seq: 1, cwd: "weather-app", cwd_full: WEATHER, running: false, command: "", exit_code: 0, lines: [] }),
+      codoh_term_list: async () => {
+        codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+        return { ok: true, terminals: codoh.terms, active_id: codoh.terms[0].id };
+      },
+      codoh_term_new: async (chatId, name) => {
+        codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+        codoh.termN = (codoh.termN || 1) + 1;
+        const t = { id: `t${codoh.termN}`, name: name || `Terminal ${codoh.termN}`, cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 };
+        codoh.terms.push(t);
+        return { ok: true, terminal: t, terminals: codoh.terms };
+      },
+      codoh_term_close: async (chatId, termId) => {
+        codoh.terms = (codoh.terms || []).filter((t) => t.id !== termId);
+        return { ok: true, closed: true, terminals: codoh.terms, active_id: codoh.terms[0] ? codoh.terms[0].id : "" };
+      },
+      codoh_term_run: async (chatId, command, termId) => ({ ok: true, running: false, term_id: termId || "t1", demoCommand: command }),
+      codoh_term_poll: async (chatId, since, termId) => {
+        codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+        const active = codoh.terms.find((t) => t.id === termId) || codoh.terms[0];
+        return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: 1, cwd: active.cwd, cwd_full: active.cwd_full, running: false, command: "", exit_code: 0, lines: [], terminals: codoh.terms };
+      },
       codoh_term_stop: async () => ({ ok: true, stopped: false }),
       codoh_term_clear: async () => ({ ok: true }),
       codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
@@ -924,8 +947,74 @@ const Bridge = (() => {
       phone_forget_where: async (id) => { demoPhone.phones = demoPhone.phones.map((p) => (p.id === id ? { ...p, located: undefined } : p)); return { ok: true, phones: demoPhone.phones }; },
       phone_remove: async (id) => { demoPhone.phones = demoPhone.phones.filter((p) => p.id !== id); return { ok: true, phones: demoPhone.phones }; },
       open_power_settings: async () => {},
+      // Abdoh's Private Browser & Routines (?demo)
+      browser_status: async () => ({ enabled: true, interactive_open: false, busy: false, channel: "msedge", sites: demoBrowser.sites.length }),
+      browser_open: async (url) => {
+        if (url && !demoBrowser.sites.some((s) => s.url.includes(url))) {
+          demoBrowser.sites.push({ id: `s-${Date.now()}`, name: url.replace(/^https?:\/\//, "").split("/")[0], url: url.startsWith("http") ? url : `https://${url}`, trust: "read_only", login_status: "ok" });
+        }
+        return { ok: true, status: { enabled: true, interactive_open: true, busy: false, channel: "msedge", sites: demoBrowser.sites.length } };
+      },
+      browser_sites: async () => demoBrowser.sites.map((s) => ({ ...s })),
+      browser_set_trust: async (id, trust) => {
+        demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, trust } : s));
+        return { ok: true };
+      },
+      browser_clear_session: async (id) => {
+        demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, login_status: "needs_login" } : s));
+        return { ok: true };
+      },
+      browser_rename_site: async (id, name) => {
+        demoBrowser.sites = demoBrowser.sites.map((s) => (s.id === id ? { ...s, name } : s));
+        return { ok: true };
+      },
+      browser_remove_site: async (id) => {
+        demoBrowser.sites = demoBrowser.sites.filter((s) => s.id !== id);
+        return { ok: true };
+      },
+      routines_list: async () => demoBrowser.routines.map((r) => ({ ...r })),
+      routine_add: async (what, schedule, sources, name) => {
+        const r = { id: `r-${Date.now()}`, name: name || what, what, mode: "ongoing", schedule: schedule || "every 2h", sources: sources || [], status: "active", last_summary: "Scheduled" };
+        demoBrowser.routines.push(r);
+        return { ok: true, routine: r };
+      },
+      routine_run: async () => ({ ok: true }),
+      routine_pause: async (id) => {
+        demoBrowser.routines = demoBrowser.routines.map((r) => (r.id === id ? { ...r, status: "paused" } : r));
+        return { ok: true };
+      },
+      routine_resume: async (id) => {
+        demoBrowser.routines = demoBrowser.routines.map((r) => (r.id === id ? { ...r, status: "active" } : r));
+        return { ok: true };
+      },
+      routine_delete: async (id) => {
+        demoBrowser.routines = demoBrowser.routines.filter((r) => r.id !== id);
+        return { ok: true };
+      },
+      browser_deadlines: async () => demoBrowser.deadlines.map((d) => ({ ...d })),
+      browser_pending_approval: async () => null,
+      browser_approve: async () => ({ ok: true }),
+      browser_install: async () => ({ ok: true, started: false }),
     };
   }
+
+  /* The demo's Browser & Routines page (Epic 16). */
+  const demoBrowser = {
+    sites: [
+      { id: "cms-sic", name: "Saarland CMS (SIC)", url: "https://cms.sic.saarland/", trust: "read_only", login_status: "ok" },
+      { id: "cms-cispa", name: "CISPA CMS", url: "https://cms.cispa.saarland/", trust: "read_only", login_status: "ok" },
+      { id: "moodle", name: "University Moodle", url: "https://moodle.uni-saarland.de/", trust: "ask_first", login_status: "needs_login" },
+    ],
+    routines: [
+      { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines" },
+      { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
+    ],
+    deadlines: [
+      { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d1", course: "Machine Learning", title: "Exercise Sheet 5", due_at: new Date(Date.now() + 18 * 3600e3).toISOString(), hours_left: 18, url: "https://cms.sic.saarland/ml/sheet5" },
+      { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d2", course: "Algorithms & Data Structures", title: "Programming Assignment 3", due_at: new Date(Date.now() + 42 * 3600e3).toISOString(), hours_left: 42, url: "https://cms.sic.saarland/ads/pa3" },
+      { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d3", course: "Systems Security", title: "Lab Report 2", due_at: new Date(Date.now() + 110 * 3600e3).toISOString(), hours_left: 110, url: "https://cms.cispa.saarland/syssec/lab2" },
+    ],
+  };
 
   /* The demo's Settings → Email: ?mail=off. */
   const demoMail = { connected: params.get("mail") !== "off", address: "sam.example@gmail.com" };
@@ -983,6 +1072,10 @@ const Bridge = (() => {
         health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
         chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
       connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
+      browser_status: async () => ({ enabled: false, interactive_open: false, busy: false, channel: "msedge", sites: 0 }),
+      browser_sites: async () => [],
+      routines_list: async () => [],
+      browser_deadlines: async () => [],
       stop_watching: none,
     };
   }

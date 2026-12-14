@@ -14,8 +14,10 @@ PAY_PER_USE = ("openrouter",)  # accounts that cost per use; the others are plan
 
 def norm(text: str) -> str:
     """'claude-opus-5-5' -> 'opus55'; 'GPT 6.2' -> 'gpt62'; 'anthropic/claude-sonnet' ->
-    'sonnet'."""
+    'sonnet'; 'OpenAI: GPT-5' -> 'gpt5'."""
     text = str(text or "").lower().rsplit("/", 1)[-1]
+    if ": " in text:  # OpenRouter display names ("OpenAI: GPT-5", "Google: Gemini 2.5 Pro")
+        text = text.split(": ", 1)[1]
     text = _NOT_ALNUM.sub("", text)
     if text.startswith("claude") and len(text) > 6:
         text = text[6:]

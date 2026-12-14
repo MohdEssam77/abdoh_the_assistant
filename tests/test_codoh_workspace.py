@@ -105,3 +105,93 @@ def test_cards_store_relative_path_and_line_number(tmp_path):
 def test_codoh_scroll_is_not_smooth_animated():
     css = (SRC / "ui" / "web" / "codoh.css").read_text(encoding="utf-8")
     assert "scroll-behavior: smooth" not in css
+
+
+def test_find_repos_and_subfolder_changes_in_non_git_parent(tmp_path):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from abdoh.codoh import git as codoh_git
+    from abdoh.codoh.manager import Codoh
+    from abdoh.config import Config
+
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+
+    def git_cmd(cwd, *args):
+        subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    workspace_root = tmp_path / "multi-workspace"
+    repo_a = workspace_root / "frontend"
+    repo_b = workspace_root / "services" / "backend"
+    non_git = workspace_root / "notes"
+    repo_a.mkdir(parents=True)
+    repo_b.mkdir(parents=True)
+    non_git.mkdir(parents=True)
+    (non_git / "todo.txt").write_text("hi\n", encoding="utf-8")
+
+    for repo in (repo_a, repo_b):
+        git_cmd(repo, "init")
+        git_cmd(repo, "config", "user.email", "test@example.com")
+        git_cmd(repo, "config", "user.name", "Test")
+
+    (repo_a / "index.ts").write_text("console.log('a');\n", encoding="utf-8")
+    git_cmd(repo_a, "add", ".")
+    git_cmd(repo_a, "commit", "-m", "init a")
+
+    (repo_b / "server.py").write_text("print('v1')\n", encoding="utf-8")
+    git_cmd(repo_b, "add", ".")
+    git_cmd(repo_b, "commit", "-m", "init b")
+    (repo_b / "server.py").write_text("print('v2')\n", encoding="utf-8")
+
+    repos = codoh_git.find_repos(workspace_root)
+    assert [r["rel"] for r in repos] == ["frontend", "services/backend"]
+    assert repos[0]["changed"] == 0
+    assert repos[1]["changed"] == 1
+
+    cfg = Config(app_dir=tmp_path / "app")
+    codoh = Codoh(cfg)
+    info = codoh.folder_info(str(workspace_root))
+    assert info["ok"] is True
+    assert info["git"]["repos"] == 2
+    assert info["git"]["changed"] == 1
+
+    # Default changes() auto-selects the subfolder repo with pending changes
+    ch = codoh.changes(str(workspace_root))
+    assert ch["ok"] is True
+    assert ch["active_repo"] == "services/backend"
+    assert len(ch["repos"]) == 2
+    assert [f["path"] for f in ch["files"]] == ["server.py"]
+
+    d = codoh.diff(str(workspace_root), "server.py", repo="services/backend")
+    assert d["ok"] is True and "+print('v2')" in d["diff"]
+
+    # Explicit clean sub-repo selection works too
+    ch_a = codoh.changes(str(workspace_root), repo="frontend")
+    assert ch_a["ok"] is True and ch_a["active_repo"] == "frontend" and ch_a["files"] == []
+
+    # Path traversal in repo parameter is strictly rejected
+    bad = codoh.changes(str(workspace_root), repo="../outside")
+    assert bad["ok"] is False
+    bad_diff = codoh.diff(str(workspace_root), "server.py", repo="../outside")
+    assert bad_diff["ok"] is False
+
+
+def test_settings_cards_have_icons():
+    import re
+
+    app_js = (SRC / "ui" / "web" / "app.js").read_text(encoding="utf-8")
+    settings_js = (SRC / "ui" / "web" / "settings.js").read_text(encoding="utf-8")
+    paths_block = app_js.split("const PATHS = {", 1)[1].split("};", 1)[0]
+    defined_icons = set(re.findall(r"^\s*([a-z0-9_]+)\s*:", paths_block, re.M))
+    card_icons_block = settings_js.split("const CARD_ICONS = {", 1)[1].split("};", 1)[0]
+    used_icons = set(re.findall(r":\s*\"([a-z0-9_]+)\"", card_icons_block))
+    used_icons.add("wrench")
+    assert used_icons <= defined_icons

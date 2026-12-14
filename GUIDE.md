@@ -1133,6 +1133,62 @@ phone), and stops watching it. Up to 10 at once, kept in `watching.json`; they'r
 the chat with **Stop**, or say "what are you keeping an eye on?" and "stop watching the GPU
 price". A check changes nothing and sends nothing; each uses a little of your AI plan.
 
+### Abdoh's own browser, and routines
+
+**Abdoh's own browser.** The **Browser** page (or "open your browser", or the **Browser** button
+on Home) opens a window of your installed Edge (or Chrome) with a profile of its own, in
+`browser/profiles/` next to the settings: never your own browser's profile, cookies or
+passwords. Sign in to your university's CMS, Moodle or any site there once, then close the
+window. Abdoh then keeps an eye on each site you opened or signed in to there (also one you
+found by searching in the window) and can read: a routine "Watch CMS" (see below), said once;
+"stop watching CMS" (or **Delete**) stops it for good, even when you open the site again. A site
+gets a short name from its address (cms.sic.saarland is "CMS"); click the name on its card to
+change it, or say "call the CMS Uni CMS". Opening it the first time turns on `claude.allow_browser`. No Edge or Chrome:
+**Install Chromium** on the Browser page downloads one (about 150 MB). Each site you open
+becomes a card with its trust: **read-only** (the default: Abdoh reads, never sends a form),
+**ask first** (it may submit, after your OK) or **blocked**. **Sign out** (press twice) clears
+the profile's cookies; **Remove** forgets the site and pauses its routines.
+
+**Ask it to do things there.** "What's due on the CMS?", "download the ML sheet 4 PDF from
+Moodle": the AI does it in the background, in a tab of its own, and Abdoh tells you the answer
+(a file it downloads goes to your Downloads folder, and Abdoh tells you its name). A site's
+setting, signing out and removing it work by voice too ("make the CMS ask first", "sign me out
+of Moodle in your browser"). It never types into a password field, never solves a CAPTCHA, and stays on the site's own
+addresses. On an **ask first** site, before anything that would change something ("Submit
+solution"), it stops and asks: a card with a picture of the page on the Browser page, a
+notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".
+
+**Routines.** "Keep checking my CMS courses for new sheets and deadlines, every 3 hours": a
+routine remembers what it saw and tells you only what's new: a new item, a deadline that moved,
+a deadline 48 hours and again 6 hours away, each once; what one check finds comes as one message
+("New in Watch CMS: Theory: Sheet 8, Sheet 9 and Script."). The first check only learns what's there.
+A check reads the pages it learned and asks the AI only when they changed; a calendar feed
+(`.ics`) needs no AI at all. With your mail or calendar as the source ("every morning, check if
+the exam office wrote"), it looks there instead. At the laptop Abdoh says it when it's free;
+away, it goes to your phone (`routines_to_phone`) and waits in the chat. During `quiet_hours`
+(23:00-07:30) normal news waits and comes as one summary in the morning; urgent news (due within
+3 hours, a deadline moved to today, a sign-in needed) comes at once. After the laptop slept, what
+the routines found comes as one summary. When a site wants you to sign in again, the routine
+pauses and tells you once: press **Sign in again**, sign in, close the window, and it goes on.
+While the window is open on a site's profile, its checks wait. Routines are listed on the Browser
+page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
+routine". "What are my deadlines?" is answered from what they last saw. Kept in
+`routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
+
+**Sites that sign you out by themselves** (webmail, say). Sign-ins that last "until the browser
+closes" are kept (encrypted) between windows. When you sign in in Abdoh's window, Edge offers to
+save the password: say **Save**. Then a check that lands on the site's sign-in page signs in by
+itself: Edge fills the form in, and Abdoh's own code (never the AI) presses Sign in; the
+password stays in Edge. A site that still shows its pages signed out (the CMS's course list,
+with **Login** in a menu) works too: once you signed in to it in Abdoh's window (or Abdoh saw
+it signed in, with a **Log out** somewhere), a page showing only a way to sign in means you're
+signed out, so Abdoh goes to the site's sign-in (the AI only points at the button when the code
+can't find it), ticks **Remember me** and signs in. It stops and asks you when the site wants a code (two-factor) or a CAPTCHA, and after a
+password that didn't work it doesn't try again for 6 hours (your account might lock). A watched
+site that signs you out when unused is from then on read in the background often enough to stay
+signed in: every 10 minutes at first, more often if it still signs you out (never more than
+every 5); its card says "Kept signed in".
+
 ### Email and calendar
 
 Settings → **Email and calendar** has two parts.
@@ -1681,6 +1737,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `mic_device` | `""` | A microphone's name; empty means Windows' default microphone (also used while the chosen one isn't connected) |
 | `allow_run` | `false` | Allow `run:` actions |
 | `phone_control` | `false` | The phone may use the mouse and keyboard (Control in its live view) |
+| `quiet_hours` | `"23:00-07:30"` | Routines keep normal news until then (urgent news comes at once); `""` = none |
+| `routines_to_phone` | `true` | Away from the laptop, routine news goes to your phone |
 | `check_updates` | `true` | Look for a new version once a day |
 | `setup_done` | `false` | The first-start setup was finished or skipped |
 | `claude.backend` | `auto` | `auto` (Claude Code if installed, else API key, else OpenRouter, else your ChatGPT plan), `code`, `api`, `openrouter`, `chatgpt`, or `off` |
@@ -1690,6 +1748,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.openrouter_model` | `openrouter/auto` | Model when using OpenRouter (any id from openrouter.ai/models) |
 | `claude.chatgpt_model` | (empty) | Model when using your ChatGPT plan (one it lists in Settings); empty = its first |
 | `claude.allow_logs` | `true` | Claude may read Abdoh's log when you ask what happened |
+| `claude.allow_browser` | `false` | Abdoh's own browser (turned on the first time you open it) |
 | `claude.background_after_seconds` | `45` | A reply with no new words this long goes on in the background (0 = never by itself) |
 | `claude.background_minutes` | `30` | The longest work in the background may take |
 | `claude.order` | `[code, chatgpt, gemini, api, openrouter, gemini_key]` | Automatic's order of your AI accounts |
@@ -1803,6 +1862,13 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- **Abdoh's browser is tried headless, not yet in the running app's window.** The engine was
+  run against a local test page with the installed Edge (reading, links, downloads, the
+  read-only and password refusals, other sites blocked); signing in to a real CMS or Moodle, the
+  window and the routines over days are tested with fakes. A read-only site may send no form
+  and no background POST at all: a site that loads its content that way may show less to a
+  routine than to you (make it **ask first**, or use its calendar feed).
 
 - **Epic 14 is tried with fakes and one live check.** The background work and a watch check
   were run against the real Claude Code; the heads-up, the brief and emails in the chat are

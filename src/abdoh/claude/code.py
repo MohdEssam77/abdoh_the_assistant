@@ -587,8 +587,13 @@ class ClaudeCodeBrain(Brain):
         """The open conversation, or a new one. Marks it busy. While it's busy (work that went
         on in the background asks again), a separate one answers, closed when it's done."""
         if getattr(self._apart, "seconds", None):  # a check of its own (story 191)
+            kept = getattr(self._apart, "session", None)
+            if kept is not None and not kept.busy and kept.alive():
+                kept.busy = True  # the same conversation, for the next step of the same work
+                return kept
             extra = self._start()
             extra.busy = extra.extra = True
+            self._apart.session = extra
             return extra
         with self._lock:
             session = self._session
@@ -739,7 +744,12 @@ class ClaudeCodeBrain(Brain):
                 self._asking = None
             if session.timer is not None:
                 session.timer.cancel()
-            if session.detached or session.extra:  # not the conversation that's kept
+            if finished and session is getattr(self._apart, "session", None):
+                session.busy = False  # apart(): kept for the next question, closed after
+                session.turns += 1
+            elif session.detached or session.extra:  # not the conversation that's kept
+                if session is getattr(self._apart, "session", None):
+                    self._apart.session = None
                 session.close()
             elif finished or (stopped and self._interrupt(session)):
                 self._rest(session)
@@ -764,13 +774,18 @@ class ClaudeCodeBrain(Brain):
     @contextmanager
     def apart(self, seconds: float):
         """Questions this thread asks inside it go to a conversation of their own (closed
-        after), with `seconds` to answer: checks Abdoh makes by itself (story 191) stay out of
-        the user's conversation."""
+        after), with `seconds` for each answer: checks Abdoh makes by itself (story 191) stay
+        out of the user's conversation. All the questions inside go to that one conversation
+        (one process: the steps of a browser task don't each start Claude Code)."""
         self._apart.seconds = seconds
+        self._apart.session = None
         try:
             yield
         finally:
+            session, self._apart.session = getattr(self._apart, "session", None), None
             self._apart.seconds = None
+            if session is not None:
+                session.close()
 
     def detach(self, seconds: float):
         """The reply being worked on goes on in the background (ABDOH_EPIC_14.md, story 187):

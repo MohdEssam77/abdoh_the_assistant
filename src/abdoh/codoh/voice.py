@@ -123,6 +123,8 @@ def act(codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False
         if verb == "send":
             return _send(codoh, "|".join(parts[1:]).strip(), by_phone=by_phone)
         if verb == "set":
+            if len(parts) >= 3:
+                return _set(codoh, " ".join(parts[2:]), agent_hint=parts[1])
             return _set(codoh, " ".join(parts[1:]))
         if verb in ("allow", "always", "deny"):
             return _decide(codoh, verb)
@@ -233,7 +235,7 @@ def _to(codoh, name: str, message: str, by_phone: bool = False) -> Result:
     return Result("" if sent.get("ok") else sent.get("error", ""), chat=chat, show=True)
 
 
-def _set(codoh, words: str) -> Result:
+def _set(codoh, words: str, agent_hint: str = "") -> Result:
     chat = current(codoh)
     if not chat:
         return Result(NO_CHAT)
@@ -243,12 +245,35 @@ def _set(codoh, words: str) -> Result:
         if any(re.search(rf"\b{re.escape(n.replace('-', ' '))}\b", said) for n in names):
             changes["mode"] = mode
             break
-    for effort in EFFORTS:
-        if re.search(rf"\b{effort}\b( effort)?", said) and "mode" not in changes:
-            changes["effort"] = effort
-    model = _model(codoh, said)
-    if model:
-        changes["model"] = model
+    if re.search(r"\b(?:default|normal|reset)\s+effort\b", said):
+        changes["effort"] = ""
+    else:
+        for effort in EFFORTS:
+            if re.search(rf"\b{effort}\b( effort)?", said):
+                changes["effort"] = effort
+                break
+    target_agent = str(agent_hint or "").strip()
+    if not target_agent and ("mode" in changes or "effort" in changes):
+        # "set opus to high effort" / "switch gemini to full access" mid-run targets that worker
+        found_chat = codoh._chat(chat)
+        run = found_chat.run if found_chat is not None else None
+        if run is not None and run.get("state") in ("planned", "running", "failed", "stopped"):
+            from abdoh.codoh import steps as runs
+
+            for token in re.findall(r"[a-z][a-z0-9.+-]*", said):
+                if token in ("set", "switch", "mode", "effort", "to", "for", "on", "full",
+                             "access", "plan", "only", "ask", "first", "auto", "edit",
+                             "low", "medium", "high", "xhigh", "max", "default"):
+                    continue
+                if runs.find(run, token) is not None:
+                    target_agent = token
+                    break
+    if target_agent and ("mode" in changes or "effort" in changes):
+        changes["agent_name"] = target_agent
+    else:
+        model = _model(codoh, f"{agent_hint} {said}".strip())
+        if model:
+            changes["model"] = model
     if not changes:
         return Result(f"Codoh has no model, mode or effort called {words}.")
     done = codoh.configure(chat, changes)
@@ -268,6 +293,8 @@ def _model(codoh, said: str) -> str:
     for m in getattr(codoh, "_chatgpt_list", []) or []:
         if str(m.get("id", "")).lower() in said:
             return f"chatgpt:{m['id']}"
+    if re.search(r"\b(gemini|antigravity)\b", said):
+        return "gemini:"
     if re.search(r"\b(chat ?gpt|openai|codex)\b", said):
         return "chatgpt:"
     if re.search(r"\bclaude\b", said):

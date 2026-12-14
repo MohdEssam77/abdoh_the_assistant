@@ -302,6 +302,54 @@ FEATURES: list[dict] = [
         "where": {"page": "commands", "label": "Commands"},
         "tips": ["Ask for the same thing twice and Abdoh offers to make it a command."],
     },
+    {
+        "id": "browser",
+        "section": "do",
+        "title": "Abdoh's private browser",
+        "icon": "globe",
+        "line": "A separate browser where you sign into portals once so Abdoh can read them.",
+        "what": "Abdoh has its own isolated browser profile (never touching your personal Chrome "
+        "or Edge). Sign into university portals like Saarland CMS once—handling passwords, SSO, "
+        "and 2FA yourself—and Abdoh can read logged-in pages and track updates safely.",
+        "say": [
+            "Open your browser",
+            "Open CMS in your browser",
+            "Check my CMS courses",
+        ],
+        "steps": [
+            "Open the Browser page (or click Open Browser on Home).",
+            "Sign into your portal once in Abdoh's browser window.",
+            "Ask Abdoh to check it or set up a recurring routine.",
+        ],
+        "where": {"page": "browser", "label": "Browser"},
+        "setting": "claude.allow_browser",
+        "tips": [
+            "Background checks are strictly read-only and domain-locked.",
+            "Avoid signing into primary banking or password managers.",
+        ],
+    },
+    {
+        "id": "routines",
+        "section": "do",
+        "title": "Stateful recurring routines",
+        "icon": "clock",
+        "line": "Track courses, assignments, and deadlines automatically with smart alerts.",
+        "what": "Turn standing orders into stateful routines that remember what they already saw "
+        "and alert you only on new items, moved deadlines, or 48h/6h before due—speaking aloud "
+        "at your laptop or pushing to your phone when you're away.",
+        "say": [
+            "Keep checking my CMS courses for new assignments every 2 hours",
+            "List my routines",
+            "Pause the CMS routine",
+        ],
+        "steps": [
+            "Open Browser → Routines & Upcoming Deadlines, or ask Abdoh by voice.",
+            "Set a schedule like every 2h or daily 08:00.",
+            "Quiet hours defer non-urgent alerts until morning.",
+        ],
+        "where": {"page": "browser", "label": "Browser → Routines"},
+        "tips": ["Missed checks while your laptop sleeps are combined into one catch-up digest."],
+    },
     # ----- Claude -----
     {
         "id": "claude",

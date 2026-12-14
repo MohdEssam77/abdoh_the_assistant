@@ -88,9 +88,11 @@
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), scrollPos: new Map(),
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
+    changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
-    termChat: "", termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "", termTimer: null,
+    termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
+    termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
     attachments: [], queueTarget: null, dictating: false, dictateStart: 0, dictateTimer: null,
     stageView: store("abdoh.codoh.stageView") || "split", stageTab: new Map(),
@@ -126,7 +128,9 @@
 
   /* Loosely, as Python's agents/models.py: "Opus 5.5", "opus" and "claude-opus-5-5" are alike. */
   function norm(text) {
-    let t = String(text || "").toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
+    let raw = String(text || "");
+    if (raw.includes(": ")) raw = raw.split(": ").slice(1).join(": ");
+    let t = raw.toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
     if (t.startsWith("claude") && t.length > 6) t = t.slice(6);
     return t;
   }
@@ -754,6 +758,11 @@
         requestAnimationFrame(fit);
       }
       const stageTag = step.parallel ? el("span", { class: "cx-stage-tag", title: "Runs at the same time as its parallel partner(s)" }, "Parallel") : null;
+      const parallelFirstBtn = planned && talkers.length >= 2 && !run.steps.some((s) => s.parallel)
+        ? el("button", { class: "cx-pill quiet", type: "button",
+          title: "Let both agents inspect the project and draft their own plans in parallel first, then discuss",
+          onclick: () => editStep(n, { parallel_first: true }) }, icon("columns", "small"), "Plan in parallel first")
+        : null;
       const parallelToggle = planned && n > 0 && !talkers.length
         ? el("button", { class: "cx-pill quiet", type: "button", title: step.parallel ? "Run after the step above instead" : "Run in parallel with the step above",
           onclick: () => editStep(n, { parallel: !step.parallel }) }, step.parallel ? "Parallel" : "After prev")
@@ -762,16 +771,25 @@
         : step.state === "running" ? el("span", { class: "cx-orb small" }) : el("span", { class: "cx-run-n" }, String(n + 1));
       return el("li", { class: `cx-run-step ${step.state}` }, el("span", { class: "cx-run-mark" }, mark),
         el("div", { class: "cx-run-main" },
-          el("div", { class: "cx-run-line" }, picker, kind, !planned ? stageTag : parallelToggle, rounds,
+          el("div", { class: "cx-run-line" }, picker, kind, !planned ? stageTag : (parallelFirstBtn || parallelToggle), rounds,
             STEP_STATE[step.state] && !planned ? el("small", {}, STEP_STATE[step.state]) : null,
             el("span", { class: "spacer" }),
             planned && run.steps.length > 2 ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove this step", onclick: () => editStep(n, { remove: true }) }, icon("x")) : null),
           task));
     });
     const hasParallel = run.steps.some((s) => s.parallel);
+    const soloDiscuss = run.steps.length === 1 && (run.steps[0].with || []).length >= 2;
+    const planTitle = soloDiscuss
+      ? `Discussion between ${run.steps[0].with.length} agents`
+      : hasParallel
+        ? `${run.steps.length} steps · parallel + follow-up`
+        : `${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}, one after another`;
+    const runLabel = soloDiscuss
+      ? "Start discussion"
+      : `Run ${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}`;
     const node = el("div", { class: `cx-run ${run.state}` },
       el("div", { class: "cx-run-head" }, icon("list"),
-        el("b", {}, hasParallel ? `${run.steps.length} agents · parallel & sequential` : `${run.steps.length} steps, one after another`),
+        el("b", {}, planTitle),
         el("span", { class: `cx-chip quiet state-${run.state}` }, RUN_STATE[run.state] || run.state)),
       el("ol", { class: "cx-run-steps" }, rows));
     if (planned) {
@@ -783,8 +801,10 @@
       node.append(el("div", { class: "cx-run-foot" },
         el("label", { class: "cx-run-check" }, atOnce, "Next time, run steps without asking"),
         el("span", { class: "spacer" }),
+        el("button", { class: "btn small", type: "button", title: "Don't split: send the whole prompt directly to the current model",
+          onclick: () => stepAction("single") }, "Send as one message"),
         el("button", { class: "btn small", type: "button", onclick: () => stepAction("cancel") }, "Cancel"),
-        el("button", { class: "btn small primary", type: "button", onclick: () => stepAction("run") }, icon("send"), `Run ${run.steps.length} steps`)));
+        el("button", { class: "btn small primary", type: "button", onclick: () => stepAction("run") }, icon("send"), runLabel)));
     }
     return node;
   }
@@ -805,9 +825,10 @@
     const section = el("section", { class: `cx-step ${item.state}${folded && !open ? " folded" : ""}`, "data-step": item.id });
     const head = el("button", { class: "cx-step-head", type: "button", "aria-expanded": String(!folded || open),
       onclick: () => {
-        if (!section.classList.contains("cx-step") || !folded) return;
+        const host = head.closest(".cx-step");
+        if (!host || !folded) return;
         if (C.openSteps.has(item.id)) C.openSteps.delete(item.id); else C.openSteps.add(item.id);
-        section.classList.toggle("folded", !C.openSteps.has(item.id));
+        host.classList.toggle("folded", !C.openSteps.has(item.id));
         head.setAttribute("aria-expanded", String(C.openSteps.has(item.id)));
       } },
     avatar(by.agent),
@@ -817,6 +838,49 @@
     el("small", { class: "cx-step-state" }, item.state === "running" ? el("span", { class: "cx-orb small" }) : null, status),
     folded ? icon("chev", "cx-step-chev") : null);
     section.append(head);
+    if (item.parallel) {
+      const curMode = item.mode || (C.chat && C.chat.mode) || "plan";
+      const curEffort = item.effort !== undefined ? item.effort : ((C.chat && C.chat.effort) || "");
+      const modeInfo = MODES.find((m) => m[0] === curMode) || MODES[0];
+      const effInfo = EFFORTS.find((e) => e[0] === curEffort) || EFFORTS[0];
+      const who = item.name || modelName(by);
+      const locked = item.state === "done" || item.state === "skipped";
+      const modeBtn = el("button", {
+        class: `cx-pill small mode-${curMode}`,
+        type: "button",
+        disabled: locked,
+        title: `How ${who} may act: ${modeInfo[2]}`,
+        onclick: (e) => {
+          e.stopPropagation();
+          popover(e.currentTarget, [{
+            title: `How ${who} may act`,
+            options: MODES.map(([value, label, line, ic]) => ({
+              label, line, icon: ic, selected: curMode === value, danger: value === "full",
+              run: () => configure({ section: item.id, mode: value }),
+            })),
+          }], "down");
+        },
+      }, icon(modeInfo[3], "small"), modeInfo[1], !locked ? icon("down", "small") : null);
+      const effBtn = el("button", {
+        class: "cx-pill small",
+        type: "button",
+        disabled: locked,
+        title: `How hard ${who} thinks`,
+        onclick: (e) => {
+          e.stopPropagation();
+          popover(e.currentTarget, [{
+            title: `How hard ${who} thinks`,
+            options: EFFORTS.map(([value, label]) => ({
+              label,
+              line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
+              selected: curEffort === value,
+              run: () => configure({ section: item.id, effort: value }),
+            })),
+          }], "down");
+        },
+      }, icon("gauge", "small"), effInfo[0] ? effInfo[1] : "Effort", !locked ? icon("down", "small") : null);
+      section.append(el("div", { class: "cx-pane-controls" }, modeBtn, effBtn));
+    }
     section.append(el("p", { class: "cx-step-task" }, item.task), el("div", { class: "cx-step-body" }));
     if (item.error) section.append(el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "This step didn't work"), el("p", {}, item.error))));
     if (choosing) {
@@ -1122,9 +1186,9 @@
       box,
       el("div", { class: "cx-bar" },
         modelPill,
-        el("button", { class: `cx-pill mode-${chat.mode}`, type: "button", title: mode[2], onclick: modeMenu },
+        el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
           icon(mode[3]), mode[1], icon("down", "small")),
-        el("button", { class: "cx-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
+        el("button", { class: "cx-pill", id: "cx-effort-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
           icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
         el("span", { class: "spacer" }),
@@ -1362,6 +1426,10 @@
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
     C.chat = result.chat;
+    if (changes && (changes.section || changes.agent_name)) {
+      poll(true);
+      return;
+    }
     configured();
   }
 
@@ -1402,6 +1470,7 @@
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
+        el("div", { class: "cx-repo-tree", id: "cx-changes-repos", hidden: true }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
         el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })));
   }
@@ -1617,14 +1686,146 @@
     if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: "center" }));
   }
 
-  async function loadChanges() {
+  function drawRepoTree() {
+    const box = $("#cx-changes-repos");
+    if (!box) return;
+    const repos = C.repos || [];
+    const show = repos.length > 1 || (repos.length === 1 && !!repos[0].rel);
+    box.hidden = !show;
+    if (!show) { box.replaceChildren(); return; }
+
+    // Build a nested folder tree from relative repo paths (e.g. "apps/web", "apps/api").
+    const rootNode = { kind: "dir", path: "", name: "", children: new Map(), repo: null, changed: 0 };
+    for (const r of repos) {
+      if (!r.rel) {
+        rootNode.repo = r;
+        continue;
+      }
+      const parts = r.rel.split("/").filter(Boolean);
+      let cur = rootNode;
+      let acc = "";
+      parts.forEach((part, idx) => {
+        acc = acc ? `${acc}/${part}` : part;
+        const isLeaf = idx === parts.length - 1;
+        let child = cur.children.get(part);
+        if (!child) {
+          child = { kind: isLeaf ? "repo" : "dir", path: acc, name: part, children: new Map(), repo: null, changed: 0 };
+          cur.children.set(part, child);
+        }
+        if (isLeaf) {
+          child.kind = "repo";
+          child.repo = r;
+        }
+        cur = child;
+      });
+    }
+    const tally = (node) => {
+      let total = node.repo ? Number(node.repo.changed || 0) : 0;
+      for (const child of node.children.values()) total += tally(child);
+      node.changed = total;
+      return total;
+    };
+    tally(rootNode);
+
+    const frag = document.createDocumentFragment();
+    const repoRow = (r, depth) => {
+      const on = (C.activeRepo || "") === (r.rel || "");
+      const changed = Number(r.changed || 0);
+      return el("button", {
+        class: `cx-repo-row${on ? " on" : ""}`,
+        type: "button",
+        style: `padding-left:${8 + depth * 14}px`,
+        title: r.rel ? `${r.rel} (${r.branch})` : `${r.name} (${r.branch})`,
+        onclick: () => loadChanges(r.rel),
+      },
+      icon("folder", "small"),
+      el("span", { class: "cx-repo-name" }, r.name),
+      el("span", { class: "cx-repo-branch mono" }, r.branch),
+      el("span", { class: `cx-repo-count${changed ? " warn" : ""}` }, String(changed)));
+    };
+
+    const walk = (node, depth) => {
+      const sorted = [...node.children.values()].sort((a, b) => {
+        if ((a.kind === "dir") !== (b.kind === "dir")) return a.kind === "dir" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      for (const child of sorted) {
+        if (child.repo && !child.children.size) {
+          frag.append(repoRow(child.repo, depth));
+          continue;
+        }
+        const open = !C.repoTreeClosed.has(child.path);
+        const dirRow = el("button", {
+          class: `cx-repo-dir${open ? " open" : ""}`,
+          type: "button",
+          style: `padding-left:${6 + depth * 14}px`,
+          onclick: () => {
+            if (C.repoTreeClosed.has(child.path)) C.repoTreeClosed.delete(child.path);
+            else C.repoTreeClosed.add(child.path);
+            drawRepoTree();
+          },
+        },
+        icon("chev", "small cx-tree-chev"),
+        icon("folder", "small"),
+        el("span", { class: "cx-repo-name" }, child.name),
+        child.changed ? el("span", { class: "cx-repo-count warn" }, String(child.changed)) : null);
+        frag.append(dirRow);
+        if (open) {
+          if (child.repo) frag.append(repoRow(child.repo, depth + 1));
+          walk(child, depth + 1);
+        }
+      }
+    };
+
+    if (rootNode.repo) frag.append(repoRow(rootNode.repo, 0));
+    walk(rootNode, 0);
+
+    const active = repos.find((r) => (r.rel || "") === (C.activeRepo || ""));
+    const head = el("button", {
+      class: `cx-repo-head${C.reposCollapsed ? "" : " open"}`,
+      type: "button",
+      onclick: () => { C.reposCollapsed = !C.reposCollapsed; drawRepoTree(); },
+    },
+    icon("chev", "small cx-tree-chev"),
+    el("b", {}, `Repositories (${repos.length})`),
+    active ? el("span", { class: "cx-repo-active mono" }, active.rel || active.name) : null);
+
+    const body = el("div", { class: "cx-repo-list", hidden: C.reposCollapsed }, frag);
+    box.replaceChildren(head, body);
+  }
+
+  async function loadChanges(repo = null) {
     if (!C.chat) return;
     const list = $("#cx-changes-list");
-    const result = await call("codoh_changes", C.chat.folder);
+    if (C.changesFolder !== C.chat.folder) {
+      C.changesFolder = C.chat.folder;
+      C.repos = [];
+      C.activeRepo = "";
+      C.repoTreeClosed.clear();
+      C.reposCollapsed = false;
+    }
+    const targetRepo = repo === null ? C.activeRepo : String(repo || "");
+    const result = await call("codoh_changes", C.chat.folder, targetRepo);
     if (!result || !list) return;
-    if (!result.ok) { list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error)); $("#cx-changes-diff").replaceChildren(); return; }
-    C.git[C.chat.folder] = result.git;
-    if (!result.files.length) { list.replaceChildren(el("p", { class: "cx-side-empty" }, "Nothing changed since the last commit.")); $("#cx-changes-diff").replaceChildren(); return; }
+    if (Array.isArray(result.repos)) C.repos = result.repos;
+    if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
+    drawRepoTree();
+    if (!result.ok) {
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error));
+      $("#cx-changes-diff").replaceChildren();
+      return;
+    }
+    if (result.git) {
+      C.git[C.chat.folder] = result.git;
+      const slot = $("#cx-git-chips");
+      if (slot) slot.replaceWith(gitChips(result.git));
+    }
+    if (!result.files.length) {
+      const label = C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit.";
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, label));
+      $("#cx-changes-diff").replaceChildren();
+      return;
+    }
     list.replaceChildren(...result.files.map((f) => el("button", { class: "cx-file", type: "button", onclick: (e) => showDiff(f.path, e.currentTarget) },
       el("span", { class: `cx-state ${f.state}` }, f.state[0].toUpperCase()),
       el("span", { class: "cx-file-name", title: f.path }, f.path),
@@ -1634,15 +1835,124 @@
 
   async function showDiff(path, button) {
     $$(".cx-file").forEach((b) => b.classList.toggle("on", b === button));
-    const result = await call("codoh_diff", C.chat.folder, path);
+    const repo = C.activeRepo || "";
+    const result = await call("codoh_diff", C.chat.folder, path, repo);
     const box = $("#cx-changes-diff");
     if (!result || !box) return;
+    const fullRel = repo ? `${repo}/${path}` : path;
     box.replaceChildren(
-      el("div", { class: "cx-diff-name mono" }, fileLink(path, 0)),
-      result.diff ? diffView(result.diff, 1200, path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      el("div", { class: "cx-diff-name mono" }, fileLink(fullRel, 0)),
+      result.diff ? diffView(result.diff, 1200, fullRel) : el("p", { class: "cx-side-empty" }, "No difference to show."));
   }
 
-  /* ---------- integrated project terminal (Story 221) ---------- */
+  /* ---------- integrated project terminals (multi-tab) ---------- */
+
+  function termBuf(chatId = C.chatId, termId = C.termActiveId) {
+    const key = `${chatId || ""}:${termId || "t1"}`;
+    let buf = C.termBuffers.get(key);
+    if (!buf) {
+      buf = { seq: 0, lines: [], history: [], histIdx: -1, cwd: "", cwdFull: "", running: false };
+      C.termBuffers.set(key, buf);
+    }
+    return buf;
+  }
+
+  function renderTermTabs() {
+    const strip = $("#cx-term-tabs");
+    if (!strip) return;
+    const tabs = C.termTabs.length
+      ? C.termTabs
+      : [{ id: C.termActiveId || "t1", name: "Terminal 1", running: C.termRunning }];
+    const canClose = tabs.length > 1;
+    const nodes = tabs.map((t) => {
+      const active = t.id === C.termActiveId || (!C.termActiveId && t === tabs[0]);
+      const tab = el("div", { class: `cx-term-tab ${active ? "on" : ""}`.trim(), role: "tab", "aria-selected": active ? "true" : "false" },
+        el("button", {
+          class: "cx-term-tab-btn",
+          type: "button",
+          title: t.cwd_full ? `${t.name} — ${t.cwd_full}` : t.name,
+          onclick: () => selectTerminalTab(t.id),
+        },
+          t.running ? el("span", { class: "cx-term-dot", title: "Running" }) : null,
+          el("span", { class: "cx-term-tab-name" }, t.name)),
+        canClose ? el("button", {
+          class: "cx-term-tab-x",
+          type: "button",
+          title: `Close ${t.name}`,
+          "aria-label": `Close ${t.name}`,
+          onclick: (e) => { e.stopPropagation(); closeTerminalTab(t.id); },
+        }, icon("x", "small")) : null);
+      return tab;
+    });
+    strip.replaceChildren(...nodes);
+  }
+
+  function paintActiveTerminal() {
+    const buf = termBuf();
+    C.termSeq = buf.seq;
+    C.termLines = buf.lines;
+    C.termHistory = buf.history;
+    C.termHistIdx = buf.histIdx;
+    C.termCwd = buf.cwd;
+    C.termCwdFull = buf.cwdFull;
+    C.termRunning = buf.running;
+    const cwd = $("#cx-term-cwd");
+    if (cwd) {
+      cwd.textContent = C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "");
+      cwd.title = C.termCwdFull || (C.chat ? C.chat.folder : "");
+    }
+    const spin = $("#cx-term-spin");
+    if (spin) spin.hidden = !C.termRunning;
+    const stopBtn = $("#cx-term-stop");
+    if (stopBtn) stopBtn.hidden = !C.termRunning;
+    const out = $("#cx-term-out");
+    if (out) {
+      out.replaceChildren(...buf.lines.map(renderTerminalLine));
+      out.scrollTop = out.scrollHeight;
+    }
+    renderTermTabs();
+  }
+
+  function selectTerminalTab(termId) {
+    if (!termId || termId === C.termActiveId) return;
+    C.termActiveId = termId;
+    paintActiveTerminal();
+    syncTerminal(false);
+    const input = $("#cx-term-in");
+    if (input) input.focus();
+  }
+
+  async function newTerminalTab() {
+    if (!C.chatId) return;
+    const res = await call("codoh_term_new", C.chatId);
+    if (!res || !res.ok) {
+      if (res && res.error) toast(res.error, true);
+      return;
+    }
+    C.termTabs = res.terminals || C.termTabs;
+    if (res.terminal && res.terminal.id) {
+      C.termActiveId = res.terminal.id;
+      const buf = termBuf(C.chatId, C.termActiveId);
+      buf.cwd = res.terminal.cwd || "";
+      buf.cwdFull = res.terminal.cwd_full || "";
+    }
+    paintActiveTerminal();
+    syncTerminal(false);
+    const input = $("#cx-term-in");
+    if (input) input.focus();
+  }
+
+  async function closeTerminalTab(termId) {
+    if (!C.chatId || !termId) return;
+    const res = await call("codoh_term_close", C.chatId, termId);
+    C.termBuffers.delete(`${C.chatId}:${termId}`);
+    if (res && Array.isArray(res.terminals)) C.termTabs = res.terminals;
+    if (C.termActiveId === termId) {
+      C.termActiveId = (res && res.active_id) || (C.termTabs[0] ? C.termTabs[0].id : "");
+    }
+    paintActiveTerminal();
+    syncTerminal(false);
+  }
 
   function terminalPanel() {
     const grip = el("div", { class: "cx-term-grip", title: "Drag to resize terminal" });
@@ -1665,34 +1975,44 @@
     });
     const input = el("input", { id: "cx-term-in", type: "text", placeholder: "Run a command in this project (Enter)…", autocomplete: "off", spellcheck: "false", "aria-label": "Terminal command" });
     input.addEventListener("keydown", (e) => {
+      const buf = termBuf();
       if (e.key === "Enter") { e.preventDefault(); runTerminalCommand(input.value); input.value = ""; }
       else if (e.key === "ArrowUp") {
-        if (!C.termHistory.length) return;
+        if (!buf.history.length) return;
         e.preventDefault();
-        C.termHistIdx = Math.min(C.termHistory.length - 1, C.termHistIdx + 1);
-        input.value = C.termHistory[C.termHistory.length - 1 - C.termHistIdx] || "";
+        buf.histIdx = Math.min(buf.history.length - 1, buf.histIdx + 1);
+        C.termHistIdx = buf.histIdx;
+        input.value = buf.history[buf.history.length - 1 - buf.histIdx] || "";
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        C.termHistIdx = Math.max(-1, C.termHistIdx - 1);
-        input.value = C.termHistIdx === -1 ? "" : (C.termHistory[C.termHistory.length - 1 - C.termHistIdx] || "");
-      } else if (e.key === "c" && e.ctrlKey && C.termRunning) {
+        buf.histIdx = Math.max(-1, buf.histIdx - 1);
+        C.termHistIdx = buf.histIdx;
+        input.value = buf.histIdx === -1 ? "" : (buf.history[buf.history.length - 1 - buf.histIdx] || "");
+      } else if (e.key === "c" && e.ctrlKey && buf.running) {
         e.preventDefault();
         stopTerminal();
       }
     });
-    return el("section", { class: "cx-term", id: "cx-term", hidden: !C.termOpen, style: `height:${C.termHeight}px` },
+    const tabs = el("div", { class: "cx-term-tabs", id: "cx-term-tabs", role: "tablist", "aria-label": "Terminals" });
+    const panel = el("section", { class: "cx-term", id: "cx-term", hidden: !C.termOpen, style: `height:${C.termHeight}px` },
       grip,
       el("div", { class: "cx-term-head" },
-        icon("command", "small"), el("b", {}, "Terminal"),
+        icon("command", "small"),
+        tabs,
+        el("button", { class: "cx-icon-btn cx-term-add", id: "cx-term-new", type: "button", title: "New terminal", "aria-label": "New terminal", onclick: newTerminalTab }, icon("plus", "small")),
         el("span", { class: "cx-term-cwd mono", id: "cx-term-cwd", title: C.termCwdFull || (C.chat ? C.chat.folder : "") }, C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "")),
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(C.termLines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
       el("div", { class: "cx-term-out", id: "cx-term-out" }),
       el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input));
+    queueMicrotask(() => {
+      if (panel.isConnected) renderTermTabs();
+    });
+    return panel;
   }
 
   function toggleTerminal() {
@@ -1723,55 +2043,85 @@
   async function syncTerminal(reset = false) {
     clearTimeout(C.termTimer);
     if (!C.visible || !C.chatId || !C.termOpen) return;
-    if (reset || C.termChat !== C.chatId) {
+    if (C.termChat !== C.chatId) {
       C.termChat = C.chatId;
-      C.termSeq = 0;
-      C.termLines = [];
+      C.termTabs = [];
+      C.termActiveId = "";
+      const out = $("#cx-term-out");
+      if (out) out.replaceChildren();
+    } else if (reset && C.termActiveId) {
+      const buf = termBuf();
+      buf.seq = 0;
+      buf.lines = [];
       const out = $("#cx-term-out");
       if (out) out.replaceChildren();
     }
     const id = C.chatId;
+    const requestedTab = C.termActiveId;
+    const reqBuf = requestedTab ? termBuf(id, requestedTab) : null;
+    const since = reqBuf ? reqBuf.seq : 0;
     try {
-      const result = await call("codoh_term_poll", id, C.termSeq);
+      const result = await call("codoh_term_poll", id, since, requestedTab);
       if (!result || !result.ok || id !== C.chatId) return;
-      if (result.reset) {
-        C.termLines = [];
+      if (Array.isArray(result.terminals)) C.termTabs = result.terminals;
+      const actualId = result.term_id || result.id || requestedTab || "t1";
+      const switched = C.termActiveId !== actualId;
+      C.termActiveId = actualId;
+      const buf = termBuf(id, actualId);
+      if (result.reset || switched) {
+        if (result.reset) buf.lines = [];
         const out = $("#cx-term-out");
-        if (out) out.replaceChildren();
+        if (out) out.replaceChildren(...buf.lines.map(renderTerminalLine));
       }
-      C.termSeq = result.seq || 0;
-      C.termRunning = !!result.running;
-      C.termCwd = result.cwd || "";
-      C.termCwdFull = result.cwd_full || "";
+      buf.seq = result.seq || 0;
+      buf.running = !!result.running;
+      buf.cwd = result.cwd || "";
+      buf.cwdFull = result.cwd_full || "";
+      C.termSeq = buf.seq;
+      C.termLines = buf.lines;
+      C.termHistory = buf.history;
+      C.termHistIdx = buf.histIdx;
+      C.termRunning = buf.running;
+      C.termCwd = buf.cwd;
+      C.termCwdFull = buf.cwdFull;
       const cwd = $("#cx-term-cwd");
       if (cwd) { cwd.textContent = C.termCwd; cwd.title = C.termCwdFull; }
       const spin = $("#cx-term-spin");
       if (spin) spin.hidden = !C.termRunning;
       const stopBtn = $("#cx-term-stop");
       if (stopBtn) stopBtn.hidden = !C.termRunning;
+      renderTermTabs();
       const out = $("#cx-term-out");
       if (out && (result.lines || []).length) {
         const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 60;
+        const lastN = buf.lines.length ? buf.lines[buf.lines.length - 1].n : 0;
         for (const line of result.lines) {
-          C.termLines.push(line);
+          if (line.n && line.n <= lastN) continue;
+          buf.lines.push(line);
           out.append(renderTerminalLine(line));
         }
         if (atEnd) out.scrollTop = out.scrollHeight;
       }
     } catch (e) { /* next poll retries */ }
-    if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : 1800);
+    const anyRunning = C.termRunning || C.termTabs.some((t) => t.running);
+    if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : anyRunning ? 700 : 1800);
   }
 
   async function runTerminalCommand(cmd) {
     cmd = String(cmd || "").trim();
     if (!cmd || !C.chatId) return;
-    if (!C.termHistory.length || C.termHistory[C.termHistory.length - 1] !== cmd) C.termHistory.push(cmd);
-    if (C.termHistory.length > 100) C.termHistory.shift();
+    const buf = termBuf();
+    if (!buf.history.length || buf.history[buf.history.length - 1] !== cmd) buf.history.push(cmd);
+    if (buf.history.length > 100) buf.history.shift();
+    buf.histIdx = -1;
     C.termHistIdx = -1;
-    const result = await call("codoh_term_run", C.chatId, cmd);
+    const result = await call("codoh_term_run", C.chatId, cmd, C.termActiveId);
     if (result && !result.ok && result.error) { toast(result.error, true); return; }
+    if (result && result.term_id && !C.termActiveId) C.termActiveId = result.term_id;
     if (result && result.cleared) {
-      C.termLines = [];
+      buf.lines = [];
+      buf.seq = 0;
+      C.termLines = buf.lines;
       C.termSeq = 0;
       const out = $("#cx-term-out");
       if (out) out.replaceChildren();
@@ -1786,14 +2136,17 @@
 
   async function stopTerminal() {
     if (!C.chatId) return;
-    await call("codoh_term_stop", C.chatId);
+    await call("codoh_term_stop", C.chatId, C.termActiveId);
     syncTerminal(false);
   }
 
   async function clearTerminal() {
     if (!C.chatId) return;
-    await call("codoh_term_clear", C.chatId);
-    C.termLines = [];
+    await call("codoh_term_clear", C.chatId, C.termActiveId);
+    const buf = termBuf();
+    buf.lines = [];
+    buf.seq = 0;
+    C.termLines = buf.lines;
     C.termSeq = 0;
     const out = $("#cx-term-out");
     if (out) out.replaceChildren();
@@ -1925,12 +2278,8 @@
 
   /* ---------- T3 Code-inspired parallel multi-agent stage board (Story 223) ---------- */
 
-  function stageKey(item) {
-    return `stage-${item.stage != null ? item.stage : 0}-${item.started ? Math.floor(item.started / 5) : 0}`;
-  }
-
   function ensureStageBoard(thread, item) {
-    const key = `stage-${item.stage != null ? item.stage : 0}`;
+    const key = `${item.run_id || "r"}-stage-${item.stage != null ? item.stage : 0}`;
     let board = thread.querySelector(`.cx-stage-board[data-stage-key="${key}"]`);
     if (!board) {
       board = el("div", { class: `cx-stage-board ${C.stageView}`, "data-stage-key": key },
@@ -2003,28 +2352,81 @@
     C.rev = result.rev;
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
+      const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
+      const effortChanged = C.chat && (result.chat.effort || "") !== (C.chat.effort || "");
       C.chat = { ...C.chat, ...result.chat };
       const title = $(".cx-title");
       if (renamed && title) title.textContent = C.chat.title;
+      if (modeChanged) {
+        const modePill = $("#cx-mode-pill");
+        const modeInfo = MODES.find((m) => m[0] === C.chat.mode) || MODES[0];
+        if (modePill) {
+          modePill.className = `cx-pill mode-${C.chat.mode}`;
+          modePill.title = modeInfo[2];
+          modePill.replaceChildren(icon(modeInfo[3]), modeInfo[1], icon("down", "small"));
+        }
+      }
+      if (effortChanged) {
+        const effPill = $("#cx-effort-pill");
+        const effInfo = EFFORTS.find((e) => e[0] === (C.chat.effort || "")) || EFFORTS[0];
+        if (effPill) {
+          effPill.replaceChildren(icon("gauge"), effInfo[0] ? effInfo[1] : "Effort", icon("down", "small"));
+        }
+      }
+    }
+    const paneState = new Map();
+    for (const pane of thread.querySelectorAll(".cx-stage-board .cx-step")) {
+      paneState.set(pane, {
+        top: pane.scrollTop,
+        atEnd: pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60,
+      });
     }
     const touchedBoards = new Set();
+    const touchedPanes = new Set();
     for (const item of result.items) {
       const known = C.items.get(item.id);
       C.items.set(item.id, item);
       if (known && known.kind === "assistant" && item.kind === "assistant") {
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
-        if (body) { body.replaceChildren(markdown(item.text)); continue; }
+        if (body) {
+          body.replaceChildren(markdown(item.text));
+          const pane = node.closest(".cx-stage-board .cx-step");
+          if (pane) touchedPanes.add(pane);
+          continue;
+        }
       }
       const node = itemNode(item);
       if (known && C.nodes.get(item.id)) {
         const old = C.nodes.get(item.id);
+        if (item.kind === "step" && old.classList.contains("cx-step")) {
+          // Update the step header and trailing state in place so scrolling inside parallel panes
+          // and active text selection are never reset to the top on every status update.
+          const wasTabActive = old.classList.contains("tab-active");
+          old.className = node.className + (wasTabActive ? " tab-active" : "");
+          const oldHead = old.querySelector(":scope > .cx-step-head");
+          const newHead = node.querySelector(":scope > .cx-step-head");
+          if (oldHead && newHead) oldHead.replaceWith(newHead);
+          const oldCtrl = old.querySelector(":scope > .cx-pane-controls");
+          const newCtrl = node.querySelector(":scope > .cx-pane-controls");
+          if (oldCtrl && newCtrl) oldCtrl.replaceWith(newCtrl);
+          else if (!oldCtrl && newCtrl && newHead) newHead.after(newCtrl);
+          const body = old.querySelector(":scope > .cx-step-body");
+          if (body) {
+            while (body.nextSibling) body.nextSibling.remove();
+            const newBody = node.querySelector(":scope > .cx-step-body");
+            while (newBody && newBody.nextSibling) old.append(newBody.nextSibling);
+          }
+          const board = old.closest(".cx-stage-board");
+          if (board) touchedBoards.add(board);
+          continue;
+        }
         if (old.classList.contains("open") && node.querySelector(".cx-tool-head")) {
           node.querySelector(".cx-tool-head").click();
         }
-        const inside = item.kind === "step" && old.querySelector(".cx-step-body");
-        if (inside) node.querySelector(".cx-step-body").replaceChildren(...inside.childNodes);
         old.replaceWith(node);
+        const pane = node.closest(".cx-stage-board .cx-step");
+        if (pane) touchedPanes.add(pane);
         const board = node.closest(".cx-stage-board");
         if (board) touchedBoards.add(board);
       } else if (item.kind === "step" && item.parallel) {
@@ -2035,10 +2437,19 @@
         const step = item.section && C.nodes.get(item.section);
         const body = step && step.querySelector(".cx-step-body");
         (body || thread).append(node);
+        if (step && step.closest(".cx-stage-board")) touchedPanes.add(step);
       }
       C.nodes.set(item.id, node);
     }
     for (const board of touchedBoards) refreshStageBoard(board);
+    for (const pane of touchedPanes) {
+      const prev = paneState.get(pane);
+      if (prev && prev.atEnd && pane.scrollHeight > pane.clientHeight) {
+        pane.scrollTop = pane.scrollHeight;
+      } else if (prev) {
+        pane.scrollTop = prev.top;
+      }
+    }
     const start = $("#cx-start");
     if (!C.items.size && !start) thread.append(emptyThread());
     if (C.items.size && start) start.remove();

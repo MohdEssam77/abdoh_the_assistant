@@ -316,6 +316,16 @@ class Daemon:
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
         router.on_watch_for = self._watch_for
+        self._browser = None  # Abdoh's own browser (ABDOH_EPIC_16.md), made when first needed
+        self._browser_paused = None  # a browser task waiting for the user's OK
+        self._browser_job = None  # ... and its job
+        self._opened_sites: set[str] = set()  # opened in Abdoh's window since it last closed
+        router.on_browser = self._browser_action
+        self._routines = None  # routines (standing orders), read when first needed
+        self._notifier = None
+        self._routines_thread = None
+        self._keep_alive_thread = None  # reading the sites that sign people out when unused
+        router.on_routine = self._routine_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
@@ -371,6 +381,298 @@ class Daemon:
         if brain is not None:
             brain.close()
         self._phone_off()
+        self._close_browser()
+
+    # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
+
+    def _close_browser(self) -> None:
+        """Abdoh stops: no browser is left running, holding a profile."""
+        paused, self._browser_paused = self._browser_paused, None
+        if paused is not None:
+            paused.cancel()
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception:
+                log.debug("Couldn't close Abdoh's browser", exc_info=True)
+
+    def browser_manager(self):
+        """Abdoh's own browser, made when first needed (abdoh/browser/)."""
+        if self._browser is None:
+            from abdoh.browser.engine import BrowserManager
+
+            self._browser = BrowserManager(self.cfg.app_dir,
+                                           on_window_closed=self._browser_window_closed,
+                                           on_change=self.bus.emit)  # fmt: skip
+            self._browser.find_sign_in = self._find_sign_in
+        return self._browser
+
+    def _find_sign_in(self, site, snap) -> int | None:
+        """A page shows a site signed out and Abdoh's code found no way to its sign-in: the AI
+        says which link or button opens it, in a conversation of its own (only that: it never
+        sees a password). Its number, or None."""
+        import re
+        from contextlib import nullcontext
+
+        from abdoh.browser.policy import fence_untrusted
+
+        brain = self.router.brain
+        rows = [f"{e['id']}: {e.get('tag', '')} “{e.get('label', '')}”" for e in snap.elements
+                if e.get("tag") in ("a", "button", "summary")
+                or e.get("role") in ("button", "link", "menuitem", "tab")]  # fmt: skip
+        if brain is None or not rows:
+            return None
+        prompt = (
+            f"Abdoh's browser shows {site.name} signed out. Which of these links or buttons "
+            "opens its sign-in (Log in, Sign in, Anmelden, a user menu)? Answer with its number "
+            "only, or 0 when none does.\n"
+            + fence_untrusted("\n".join(rows), url=snap.url, title=snap.title)
+        )
+        apart = getattr(brain, "apart", None)
+        with apart(60) if apart is not None else nullcontext():
+            answer = "".join(brain.stream(prompt))
+        found = re.search(r"\d+", answer or "")
+        number = int(found.group()) if found else 0
+        log.info("Where %s's sign-in is, by the AI: %s", site.name, number or "nowhere")
+        return number if any(e.get("id") == number for e in snap.elements) else None
+
+    def allow_browser(self) -> None:
+        """Opening Abdoh's browser turns on claude.allow_browser (kept in config.yaml)."""
+        if self.cfg.claude.allow_browser:
+            return
+        from abdoh.settings import SettingsError, save_settings
+
+        self.cfg.claude.allow_browser = True
+        try:
+            save_settings(self.cfg.app_dir, {"claude": {"allow_browser": True}})
+            self.bus.request("settings_changed")
+        except (SettingsError, OSError) as e:
+            log.warning("Couldn't keep Abdoh's browser turned on in the settings: %s", e)
+
+    def open_browser(self, url: str = "") -> dict:
+        """Open (or bring up) Abdoh's window: its Open buttons, "open your browser", Sign in
+        again. {"ok", "site"} or {"ok": False, "error"}."""
+        mgr = self.browser_manager()
+        try:
+            res = mgr.open_interactive(url=url)
+        except Exception as e:
+            log.warning("Couldn't open Abdoh's browser: %s", e)
+            res = {"ok": False, "error": f"Couldn't open Abdoh's browser: {e}"}
+        if res.get("ok"):
+            self.allow_browser()
+            if res.get("site"):
+                self._opened_sites.add(res["site"]["id"])
+        return res
+
+    def _browser_window_closed(self, profile: str, signed_in: list[str] = ()) -> None:
+        """The user closed Abdoh's window (maybe after signing in). Its sites that have routines,
+        needed a sign-in, were opened this time or signed in to (found by searching, say) are
+        read once: their routines go on, and a site of theirs that reads fine and has no routine
+        gets one keeping an eye on it."""
+        self._opened_sites.update(signed_in)
+        mgr = self.browser_manager()
+        store = self.routines_store()
+        used = {src for r in store.list_routines() for src in r.sources}
+        for site in mgr.vault.list_sites():
+            if site.profile != profile:
+                continue
+            opened = site.id in self._opened_sites
+            self._opened_sites.discard(site.id)
+            source = f"browser:{site.id}"
+            new = opened and source not in used and site.watch != "off"
+            if site.trust == "blocked" or not (
+                new or source in used or site.login_status == "needs_login"
+            ):
+                continue
+            if not mgr.read_pages(site).get("ok"):
+                continue  # not signed in (or unreadable): no routine for it yet
+            if new:
+                self._watch_site(site)
+            woken = store.wake_for({source})
+            if woken:
+                log.info("Signed in to %s: %d routine(s) go on", site.name, len(woken))
+        self._routines_changed()
+
+    def _watch_site(self, site) -> None:
+        """A site the user opened (and signed in to) in Abdoh's window: why else would they?
+        Abdoh keeps an eye on it with a routine of its own (its first check only learns what's
+        there), and says so once."""
+        self.routines_store().add(
+            what=f"Anything new on {site.name}: new posts, files, assignments, announcements, "
+            "and deadlines or dates that changed",
+            sources=[f"browser:{site.id}"],
+            name=f"Watch {site.name}",
+        )
+        self.browser_manager().vault.set_watch(site.id, "on")
+        log.info("Keeping an eye on %s", site.name)
+        self.say_later(f"I'll keep an eye on {site.name} and tell you what's new. If you don't "
+                       f"want that, say “stop watching {site.name}”.")  # fmt: skip
+
+    def rename_site(self, site_id: str, name: str) -> dict:
+        """A name the user gives a site ("Uni CMS"); its "Watch <site>" routine follows."""
+        vault = self.browser_manager().vault
+        old = vault.get(site_id)
+        if old is None or old.id != site_id:
+            return {"ok": False, "error": "No such site."}
+        try:
+            site = vault.rename(site_id, name)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        from urllib.parse import urlparse
+
+        host = urlparse(old.url).hostname or ""
+        store = self.routines_store()
+        for r in store.list_routines():
+            if f"browser:{site_id}" not in r.sources:
+                continue
+            for was in {old.name, host}:
+                if r.name == f"Watch {was}":
+                    what = r.what.replace(f"on {was}:", f"on {site.name}:", 1)
+                    store.rename(r.id, f"Watch {site.name}", what)
+        self._routines_changed()
+        log.info("Renamed the site %s to %s", old.name, site.name)
+        return {"ok": True, "site": site.to_dict()}
+
+    def _browser_action(self, arg: str) -> str:
+        """ACTION browser: open [| <site or address>] / approve / cancel / rename | <site> |
+        <name> / trust | <site> | <read only, ask first, blocked> / sign out | <site> / remove |
+        <site>, or ACTION browser:
+        <what to do> (done in the background; Abdoh says the answer when it has it)."""
+        raw = " ".join(str(arg or "").split())
+        head, _, rest = raw.partition("|")
+        head, rest = head.strip(), rest.strip()
+        mgr = self.browser_manager()
+        if head.lower() == "open":
+            site = mgr.vault.find(rest) if rest else None
+            res = self.open_browser(site.url if site is not None else rest)
+            return "" if res.get("ok") else res.get("error") or "Abdoh's browser didn't open."
+        if head.lower() in ("approve", "yes", "ok"):
+            return self.approve_browser_action(True).get("error", "")
+        if head.lower() in ("cancel", "deny", "no"):
+            return self.approve_browser_action(False).get("error", "")
+        if head.lower() == "rename":  # rename | <site> | <new name>
+            which, _, name = rest.partition("|")
+            site = mgr.vault.find(which.strip())
+            if site is None or not name.strip():
+                return "Which site, and what should I call it?"
+            return self.rename_site(site.id, name.strip()).get("error", "")
+        verb = " ".join(head.lower().replace("-", " ").split())
+        if verb in ("trust", "sign out", "remove"):  # the site cards' settings, by voice
+            which, _, value = rest.partition("|")
+            site = mgr.vault.find(which.strip())
+            if site is None:
+                return "Which of your sites?"
+            if verb == "trust":
+                words = " ".join(value.lower().replace("-", " ").replace("_", " ").split())
+                tier = self.TRUST_WORDS.get(words)
+                if tier is None:
+                    return f"Should {site.name} be read only, ask first or blocked?"
+                mgr.vault.set_trust(site.id, tier)
+            elif verb == "sign out":
+                mgr.clear_session(site.id)
+            else:
+                self.remove_site(site.id)
+            self.bus.emit("browser_sites", None)
+            log.info("Abdoh's browser: %s %s %s", verb, site.name, value.strip())
+            return ""
+        if not self.cfg.claude.allow_browser:
+            return ("Abdoh's browser is off. Open it once (the Browser page, or say “open your "
+                    "browser”) to turn it on.")  # fmt: skip
+        brain = self.router.brain
+        if brain is None:
+            return "No AI is connected to use Abdoh's browser."
+        site = mgr.vault.find(raw)
+        if site is None:
+            sites = mgr.vault.list_sites()
+            if len(sites) != 1:
+                return ("Which site? Open it in Abdoh's browser and sign in first."
+                        if not sites else "Which of your sites should I look at?")  # fmt: skip
+            site = sites[0]
+        if site.trust == "blocked":
+            return f"{site.name} is blocked in Abdoh's browser."
+        from abdoh.browser.agent import BrowserAgent
+
+        agent = BrowserAgent(mgr, brain)
+        job = self.jobs.add(raw, self.phone_now(), [agent.stop])  # it names the site
+        job.named = True
+        job.answer_only = True  # its title is the AI's own instruction: the answer says it all
+        threading.Thread(target=lambda: self._browser_task_ended(job, site, agent.run(site, raw)),
+                         daemon=True, name="abdoh-browser-task").start()  # fmt: skip
+        return ""
+
+    TRUST_WORDS = {"read only": "read_only", "readonly": "read_only", "read": "read_only",
+                   "ask first": "ask_first", "ask": "ask_first", "blocked": "blocked",
+                   "block": "blocked"}  # fmt: skip
+
+    def remove_site(self, site_id: str) -> bool:
+        """Forget a site; its routines pause (they can't read it any more)."""
+        if not self.browser_manager().vault.remove(site_id):
+            return False
+        store = self.routines_store()
+        for r in store.list_routines():
+            if f"browser:{site_id}" in r.sources:
+                store.set_status(r.id, "paused")
+        self._routines_changed()
+        return True
+
+    def _browser_task_ended(self, job, site, res: dict) -> None:
+        """A browser task finished, or waits for the user's OK."""
+        paused = res.get("paused")
+        if job.status != "running":  # stopped meanwhile
+            if paused is not None:
+                paused.cancel()
+            return
+        if paused is not None:
+            old, self._browser_paused, self._browser_job = self._browser_paused, paused, job
+            if old is not None and old is not paused:
+                old.cancel()
+            self.jobs.step(job, "Waiting for your OK")
+            self.bus.emit("browser_approval", paused.view())
+            text = (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on "
+                    "the Browser page.")  # fmt: skip
+            self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone})
+            self.say_later(text, sound="notice")
+            return
+        ok = bool(res.get("ok"))
+        if res.get("needs_login"):
+            answer = (f"{site.name} wants you to sign in again: on the Browser page, press "
+                      "Sign in again.")  # fmt: skip
+        elif ok:
+            answer = res.get("summary") or "I found nothing to say about it."
+        else:
+            answer = res.get("error") or "It didn't work."
+        files = [Path(p) for p in res.get("downloads") or []]
+        if files:  # where they really are (the AI's words may not say)
+            from abdoh.browser.engine import user_downloads
+
+            where = files[0].parent
+            place = "your Downloads folder" if where == user_downloads() else str(where)
+            unsaid = [f.name for f in files if f.name not in answer]
+            if unsaid:
+                answer = f"{answer} Saved in {place}: {', '.join(unsaid)}.".strip()
+        self.jobs.finish(job, "done" if ok else "failed")
+        self._job_done(job, answer, not ok)
+
+    def approve_browser_action(self, approve: bool) -> dict:
+        """The user's yes (or no) to what a browser task waits for: it goes on."""
+        paused, self._browser_paused = self._browser_paused, None
+        job, self._browser_job = self._browser_job, None
+        self.bus.emit("browser_approval", None)
+        if paused is None:
+            return {"ok": False, "error": "Nothing in Abdoh's browser is waiting for your OK."}
+
+        def go_on() -> None:
+            res = paused.agent.resume(paused, approve)
+            if job is not None:
+                self._browser_task_ended(job, paused.site, res)
+
+        threading.Thread(target=go_on, daemon=True, name="abdoh-browser-task").start()
+        return {"ok": True, "summary": "Going on." if approve else "Cancelled."}
+
+    def browser_waiting(self) -> dict | None:
+        """What a browser task waits for the user's OK on (the Browser page shows it)."""
+        paused = self._browser_paused
+        return paused.view() if paused is not None else None
 
     def _use_brain(self, brain) -> None:
         """Switch to a brain made from the settings as they are now. If nothing about Claude
@@ -423,7 +725,7 @@ class Daemon:
             self._lamps_now(),
             pictures=self._ai_pictures_now(),
             background=self.jobs.note(),
-            watching=self.watching.note(),
+            watching="; ".join(n for n in (self.watching.note(), self._routines_note()) if n),
         )
 
     def _lamps_now(self) -> str:
@@ -798,6 +1100,9 @@ class Daemon:
                     continue
                 self._interrupted.clear()
                 self._floor.set()
+                # A notice, not an answer being thought about: talking over it (or Abdoh's own
+                # voice taken for that) never starts the thinking tick or continues a request.
+                self._answered = True
                 log.info("Abdoh: %s", text)
                 self.bus.emit("history", f"Abdoh: {text}")
                 if sound:
@@ -811,6 +1116,7 @@ class Daemon:
             except Exception:
                 log.exception("Couldn't say %r", text)
             finally:
+                self.earcons.stop_ticking()  # whatever happened, nothing is thinking now
                 self._handle_lock.release()
 
     def _still_working(self) -> None:
@@ -1214,7 +1520,9 @@ class Daemon:
 
     def _job_done(self, job, answer: str, failed: bool) -> None:
         name = job.title if getattr(job, "named", False) else f"what you asked: {job.title}"
-        if failed:
+        if getattr(job, "answer_only", False) and answer:
+            text = f"I couldn't finish that. {answer}" if failed else answer
+        elif failed:
             text = f"I couldn't finish {name}. {answer}".strip()
         elif answer:
             text = f"Done with {name}. {answer}"
@@ -1290,10 +1598,10 @@ class Daemon:
         if event.get("link"):
             self.bus.emit("history", f"Abdoh: {event['title']}: {event['link']}")
 
-    def to_phones(self, text: str, title: str, tag: str = "alarm") -> None:
+    def to_phones(self, text: str, title: str, tag: str = "alarm", force: bool = False) -> None:
         """Something Abdoh says by itself (a reminder, an event soon) also rings on the
         owner's phones: a notification, or the open app rings. Never for a phone request."""
-        if not self.cfg.reminders_to_phone or self.phone is None:
+        if (not force and not self.cfg.reminders_to_phone) or self.phone is None:
             return
         self.bus.emit("phone_reminder", {"text": text, "title": title, "tag": tag})
 
@@ -1681,6 +1989,8 @@ class Daemon:
                 log.exception("Couldn't check the reminders")
         self._brief_by_itself()
         self.watching.tick()
+        self._tick_routines(slept=slept)
+        self._keep_sites_signed_in(wall)
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -1702,6 +2012,309 @@ class Daemon:
         if head.strip().lower() == "stop":
             return self.watching.stop(rest.strip())
         return self.watching.add(head.strip(), rest.strip())
+
+    # ----- routines: standing orders that remember (ABDOH_EPIC_16.md, stories 228 and 229) -----
+
+    ROUTINE_CHECK_SECONDS = 240.0  # the most one AI answer in a check may take
+    ROUTINE_PAGE_CHARS = 16_000  # the most page text one check sends the AI
+
+    def routines_store(self):
+        if self._routines is None:
+            from abdoh.routines import RoutinesStore
+
+            self._routines = RoutinesStore(self.cfg.app_dir)
+        return self._routines
+
+    def _routines_changed(self) -> None:
+        self.bus.emit("routines", [r.to_dict() for r in self.routines_store().list_routines()])
+
+    def _presence_now(self):
+        if getattr(self, "_presence", None) is None:
+            from abdoh.away import Presence
+
+            self._presence = Presence()
+        return self._presence
+
+    def notifier(self):
+        """How a routine's news reaches the user (abdoh/notify.py)."""
+        if self._notifier is None:
+            from abdoh.notify import Notifier
+
+            self._notifier = Notifier(
+                is_away=self._presence_now().away, say_later=self.say_later,
+                to_phones=self.to_phones, show_card=self._routine_card,
+                quiet_hours=lambda: self.cfg.quiet_hours,
+                allow_phone=lambda: self.cfg.routines_to_phone,
+                voice_on=lambda: self.voice_enabled, folder=self.cfg.app_dir,
+            )  # fmt: skip
+        return self._notifier
+
+    def _routine_card(self, card: dict) -> None:
+        self._chat_card_ids = getattr(self, "_chat_card_ids", 0) + 1
+        self.bus.emit("chat_card", {"id": int(time.time() * 1000) + self._chat_card_ids,
+                                    "text": card["text"]})  # fmt: skip
+        self.bus.emit("routine_alert", card)
+
+    def _routines_note(self) -> str:
+        """For the AI with every message: the routines and the deadlines they track, and what
+        a browser task waits for the user's OK on (so "yes" is understood)."""
+        parts = []
+        if self._routines is not None or (self.cfg.app_dir / "routines.yaml").exists():
+            try:
+                parts.append(self.routines_store().note())
+            except Exception:
+                log.debug("Couldn't sum up the routines", exc_info=True)
+        paused = self._browser_paused
+        if paused is not None:
+            parts.append(f"Abdoh's browser waits for the user's OK to {paused.summary}")
+        return "; ".join(p for p in parts if p)
+
+    def _deadline_lines(self, days: int = 7) -> list[str]:
+        """The tracked deadlines of the next days, for the morning brief."""
+        if self._routines is None and not (self.cfg.app_dir / "routines.yaml").exists():
+            return []
+        lines = []
+        for d in self.routines_store().all_upcoming_deadlines(days=days)[:10]:
+            when = datetime.fromisoformat(d["due_at"]).strftime("%a %d.%m. %H:%M")
+            lines.append(f"{d['course'] + ': ' if d['course'] else ''}{d['title']} (due {when})")
+        return lines
+
+    def _routine_action(self, arg: str) -> str:
+        """ACTION routine: add | <what> | <schedule> | <sources>, list, status | <which>,
+        pause | <which>, resume | <which>, stop | <which>, run | <which>. What to say."""
+        parts = [p.strip() for p in str(arg or "").split("|")]
+        cmd = parts[0].lower() if parts else ""
+        store = self.routines_store()
+        if cmd == "list":
+            items = store.list_routines()
+            if not items:
+                return "You don't have any routines yet."
+            return "Your routines: " + "; ".join(f"{r.name} ({r.schedule}, {r.status})"
+                                                 for r in items) + "."  # fmt: skip
+        if cmd == "add":
+            what = parts[1] if len(parts) > 1 else ""
+            if not what:
+                return "Tell me what the routine should keep track of."
+            schedule = parts[2] if len(parts) > 2 and parts[2] else "every 2h"
+            sources = [s.strip() for s in parts[3].split(",")] if len(parts) > 3 else []
+            sources = [s for s in sources if s]
+            if not sources:  # "keep checking my CMS courses": the site it names
+                site = self.browser_manager().vault.find(what)
+                sources = [f"browser:{site.id}"] if site is not None else []
+            bad = [s for s in sources if s.startswith("browser:")
+                   and self.browser_manager().vault.get(s.split(":", 1)[1]) is None]  # fmt: skip
+            if bad:
+                return f"I don't know the site {bad[0][8:]}: open it in Abdoh's browser first."
+            r = store.add(what=what, schedule=schedule, sources=sources)
+            self._routines_changed()
+            log.info(
+                "New routine: %s (%s, %s)", r.name, r.schedule, ", ".join(r.sources) or "the web"
+            )
+            return ""
+        found = store.find(parts[1] if len(parts) > 1 else "")
+        if found is None:
+            return "I couldn't tell which routine you mean."
+        if cmd == "status":
+            when = (datetime.fromtimestamp(found.last_run).strftime("%a %H:%M")
+                    if found.last_run else "not yet")  # fmt: skip
+            return f"{found.name}: {found.status}, last checked {when}. {found.last_summary}"
+        if cmd == "pause":
+            store.set_status(found.id, "paused")
+        elif cmd == "resume":
+            store.set_status(found.id, "active")
+        elif cmd in ("stop", "delete", "remove"):
+            self.delete_routine(found.id)
+        elif cmd == "run":
+            self.run_routine_now(found.id)
+        else:
+            return "I can add, list, pause, resume, stop or run a routine."
+        self._routines_changed()
+        return ""
+
+    def delete_routine(self, routine_id: str) -> bool:
+        """Delete a routine. Was it the last one on a site, Abdoh stops keeping an eye on that
+        site for good: opening it again doesn't make a new one."""
+        store = self.routines_store()
+        routine = store.get(routine_id)
+        if routine is None or not store.delete(routine_id):
+            return False
+        used = {src for r in store.list_routines() for src in r.sources}
+        gone = [s.split(":", 1)[1] for s in routine.sources
+                if s.startswith("browser:") and s not in used]  # fmt: skip
+        for site_id in gone:
+            self.browser_manager().vault.set_watch(site_id, "off")
+        return True
+
+    def run_routine_now(self, routine_id: str) -> None:
+        def run() -> None:
+            store = self.routines_store()
+            for alert in store.run_routine(routine_id, self._check_routine):
+                self.notifier().deliver(alert)
+            self._routines_changed()
+
+        threading.Thread(target=run, daemon=True, name="abdoh-routine").start()
+
+    def _ask_apart(self, prompt: str) -> str:
+        brain = self.router.brain
+        if brain is None:
+            raise RuntimeError("No AI is connected.")
+        return "".join(brain.stream(prompt))
+
+    def _check_routine(self, routine, state):
+        """One check of a routine (on its own thread): read its sources, and only when they
+        changed ask the AI, in a conversation of its own, what the items are now."""
+        from contextlib import nullcontext
+
+        from abdoh.routines import RoutineCheckResult, ask_with_lookups, check_prompt, parse_items
+
+        brain = self.router.brain
+        apart = getattr(brain, "apart", None)
+        alone = (lambda: apart(self.ROUTINE_CHECK_SECONDS)) if apart is not None else nullcontext
+        sites = [s.split(":", 1)[1] for s in routine.sources if s.startswith("browser:")]
+        if sites:
+            return self._check_site(routine, state, sites[0], alone)
+        if brain is None:
+            return RoutineCheckResult(ok=False, summary="No AI is connected to check it.")
+        allowed = {s for s in routine.sources if s in ("mail", "calendar")}
+        with alone():
+            answer = ask_with_lookups(
+                self._ask_apart,
+                self._watch_lookup,
+                check_prompt(routine.what, routine.sources),
+                allowed,
+            )
+        items, summary, found = parse_items(answer)
+        return RoutineCheckResult(ok=True, items=items, summary=summary, matched_once=found)
+
+    def _check_site(self, routine, state, which: str, alone):
+        from abdoh.browser.agent import BrowserAgent
+        from abdoh.browser.policy import fence_untrusted
+        from abdoh.browser.recipes import SiteRecipe, run_recipe
+        from abdoh.routines import (
+            RoutineCheckResult,
+            TrackedItem,
+            extract_prompt,
+            item_key,
+            normalize_due,
+            parse_items,
+        )
+
+        if not self.cfg.claude.allow_browser:
+            return RoutineCheckResult(ok=False, summary="Abdoh's browser is off in Permissions.")
+        mgr = self.browser_manager()
+        site = mgr.vault.get(which) or mgr.vault.find(which)
+        if site is None:
+            return RoutineCheckResult(ok=False, summary=f"I don't know the site {which} any more.")
+        recipe = SiteRecipe.of(site)
+        res = run_recipe(mgr, site, recipe, last_hash=state.last_hash, last_text=state.last_text)
+        brain = self.router.brain
+        if res.get("broken") and recipe.broken_count >= 2 and brain is not None:
+            log.info("%s looks different: finding its pages again", site.name)
+            with alone():  # the agent learns where the routine's things are now
+                BrowserAgent(mgr, brain).run(site, routine.what, use_interactive=False)
+            site = mgr.vault.get(site.id) or site
+            recipe = SiteRecipe.of(site)
+            res = run_recipe(mgr, site, recipe, last_hash=state.last_hash,
+                             last_text=state.last_text)  # fmt: skip
+        if recipe.to_dict() != SiteRecipe.from_dict(site.recipe, site.url).to_dict():
+            mgr.vault.set_recipe(site.id, recipe.to_dict())
+        if res.get("deferred"):
+            return RoutineCheckResult(deferred=True)
+        if res.get("needs_login"):
+            return RoutineCheckResult(ok=False, needs_login=True, site_url=site.url)
+        if not res.get("ok"):
+            return RoutineCheckResult(ok=False, summary=res.get("error") or "Couldn't read it.")
+        if not res["changed"]:  # the hash gate: no AI
+            return RoutineCheckResult(ok=True, summary=f"No changes on {site.name}.",
+                                      content_hash=res["hash"])  # fmt: skip
+        found = res.get("items")
+        if found is not None:  # an iCal feed: the items as they are
+            items = [TrackedItem(id=item_key(i["course"], i["title"]), title=i["title"],
+                                 course=i["course"], due_at=normalize_due(i["due_at"]),
+                                 url=i["url"]) for i in found]  # fmt: skip
+            return RoutineCheckResult(
+                ok=True,
+                items=items,
+                content_hash=res["hash"],
+                text=res["text"],
+                summary=f"{len(items)} item(s) in the feed",
+            )
+        if brain is None:
+            return RoutineCheckResult(ok=False, summary="No AI is connected to read the changes.")
+        text = res["text"]
+        if len(text) > self.ROUTINE_PAGE_CHARS and state.last_text:
+            text = "What changed since the last check (+ new, - gone):\n" + res["diff"]
+        content = fence_untrusted(text[: self.ROUTINE_PAGE_CHARS], url=site.url, title=site.name)
+        with alone():
+            answer = self._ask_apart(extract_prompt(routine.what, site.name, content,
+                                                    state.known_items))  # fmt: skip
+        items, summary, _ = parse_items(answer)
+        if items is None:
+            return RoutineCheckResult(ok=False, summary="I couldn't make sense of the AI's answer.")
+        return RoutineCheckResult(ok=True, items=items, summary=summary, content_hash=res["hash"],
+                                  text=res["text"])  # fmt: skip
+
+    def _tick_routines(self, slept: bool = False) -> None:
+        """Every half minute: what waited for quiet hours to end, and the routines that are
+        due (on a thread of their own, one after another; after sleep: one digest)."""
+        if self._routines is None and not (self.cfg.app_dir / "routines.yaml").exists():
+            return
+        store = self.routines_store()
+        try:
+            self.notifier().flush()
+        except Exception:
+            log.exception("Couldn't tell what waited for the end of quiet hours")
+        thread = self._routines_thread
+        if (thread is not None and thread.is_alive()) or not store.due_routines():
+            return
+
+        def run() -> None:
+            try:
+                store.run_due(self._check_routine, self.notifier().deliver, slept=slept)
+            except Exception:
+                log.exception("Couldn't run the routines")
+            self._routines_changed()
+
+        self._routines_thread = threading.Thread(target=run, daemon=True, name="abdoh-routines")
+        self._routines_thread.start()
+
+    def _keep_sites_signed_in(self, wall: float | None = None) -> None:
+        """A watched site that signs people out when it isn't used (webmail, say) is read in the
+        background often enough to stay signed in (how often: learned, see SiteVault). No AI,
+        nothing said; a thread of its own, one site after another."""
+        if not self.cfg.claude.allow_browser or (
+            self._browser is None and not (self.cfg.app_dir / "browser" / "sites.yaml").exists()
+        ):
+            return
+        thread = self._keep_alive_thread
+        if thread is not None and thread.is_alive():
+            return
+        wall = time.time() if wall is None else wall
+        mgr = self.browser_manager()
+        watched = {src for r in self.routines_store().list_routines() if r.status == "active"
+                   for src in r.sources}  # fmt: skip
+        due = [
+            s
+            for s in mgr.vault.list_sites()
+            if s.keep_alive and s.login_status == "ok" and s.trust != "blocked"
+            and f"browser:{s.id}" in watched and wall - s.last_ok >= s.keep_alive * 60
+        ]  # fmt: skip
+        if not due:
+            return
+
+        def run() -> None:
+            for site in due:
+                try:
+                    res = mgr.read_pages(site)
+                except Exception:
+                    log.warning("Couldn't keep %s signed in", site.name, exc_info=True)
+                    continue
+                if res.get("needs_login"):
+                    log.info("%s signed you out anyway", site.name)
+
+        self._keep_alive_thread = threading.Thread(target=run, daemon=True,
+                                                   name="abdoh-keep-signed-in")  # fmt: skip
+        self._keep_alive_thread.start()
 
     def _check_watch(self, watch) -> str:
         """One check, in a conversation of its own, with a few minutes to do it."""
@@ -1760,7 +2373,13 @@ class Daemon:
             log.warning("Couldn't tell if mail and the calendar are connected", exc_info=True)
             mail = calendar = False
         log.info("The morning brief comes with this request")
-        self.router.note_next(self._brief.note(due_today(pending, now), mail, calendar, now.date()))
+        try:
+            deadlines = self._deadline_lines()
+        except Exception:
+            log.warning("Couldn't read the tracked deadlines for the brief", exc_info=True)
+            deadlines = []
+        self.router.note_next(self._brief.note(due_today(pending, now), mail, calendar,
+                                               now.date(), deadlines=deadlines))  # fmt: skip
 
     def _brief_by_itself(self) -> None:
         """morning_brief_spoken: at the time, Abdoh speaks up (when it's free)."""
@@ -2624,7 +3243,20 @@ class Daemon:
 
             self._presence = Presence()
         codoh.away = self._presence.away
+        codoh.plan_with_ai = self._plan_codoh
         return codoh
+
+    def _plan_codoh(self, prompt: str) -> str:
+        """Ask Abdoh's active AI brain (in an isolated one-shot call) how to route a Codoh
+        prompt that mentions models or multi-agent collaboration."""
+        from contextlib import nullcontext
+
+        brain = getattr(self.router, "brain", None)
+        if brain is None or not hasattr(brain, "stream"):
+            return ""
+        apart = getattr(brain, "apart", None)
+        with apart(18.0) if apart is not None else nullcontext():
+            return "".join(brain.stream(prompt))
 
     def _show_codoh(self, chat: str = "") -> None:
         """The window, on the Codoh page, with this chat; for the phone, its Codoh view."""
@@ -2719,6 +3351,7 @@ class Daemon:
         except Exception:
             log.exception("Error while watching the screen")
         finally:
+            self.earcons.stop_ticking()  # talked over meanwhile: no tick left on after it
             self._handle_lock.release()
         if said:
             watch = self.router.watch

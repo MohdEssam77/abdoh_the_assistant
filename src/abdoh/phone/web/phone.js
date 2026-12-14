@@ -84,6 +84,15 @@ async function api(method, path, body, { timeout = 20000, keepalive = false } = 
     error.status = response.status;
     throw error;
   }
+  if (S.online === false && path !== "/api/pair") {
+    online(true);
+    S.retry = 0;
+    if (S.wake) {
+      const wake = S.wake;
+      S.wake = null;
+      wake();
+    }
+  }
   return data;
 }
 
@@ -295,8 +304,10 @@ async function poll() {
       }
     } catch (error) {
       if (error instanceof Unpaired) { unpaired(); break; }
-      online(false);
-      await rest(RETRY_MS[Math.min(S.retry++, RETRY_MS.length - 1)]);
+      const forceDemoOffline = DEMO && params.get("demo") === "offline";
+      if (forceDemoOffline || S.online !== true || S.retry >= 1) online(false);
+      await rest(S.retry === 0 && S.online === true ? 500 : RETRY_MS[Math.min(S.retry, RETRY_MS.length - 1)]);
+      S.retry += 1;
     }
   }
   S.polling = false;
