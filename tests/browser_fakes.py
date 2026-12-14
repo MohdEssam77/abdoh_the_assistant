@@ -26,6 +26,11 @@ class FakeBackend(BrowserBackend):
         self.visits: list[str] = []
         self.closed = False
         self.on_interactive_closed = None
+        # Signing in from a page showing the site signed out: way_in[url] is None when Abdoh's
+        # code finds the way, or the element only the AI finds; signed_in[url] is the page after.
+        self.way_in: dict[str, int | None] = {}
+        self.signed_in: dict[str, PageSnapshot] = {}
+        self.sign_ins: list[tuple[str, int | None]] = []
 
     def available(self) -> dict:
         return {"playwright": True, "channel": "msedge", "ready": True, "needs_download": False}
@@ -94,6 +99,16 @@ class FakeBackend(BrowserBackend):
     def snapshot(self, sid: str, screenshot: bool = False) -> PageSnapshot:
         snap = self._page(self.sessions[sid]["url"])
         return replace(snap, screenshot_b64="c2hvdA==") if screenshot else snap
+
+    def sign_in(self, sid: str, url: str, element_id: int | None = None) -> PageSnapshot:
+        self.sign_ins.append((url, element_id))
+        works = url in self.way_in and self.way_in[url] == element_id
+        if works and url in self.signed_in:
+            self.pages[url] = self.signed_in[url]
+            return self.goto(sid, url)
+        snap = self._page(self.sessions[sid]["url"] or url)
+        no_way = element_id is None and self.way_in.get(url, -1) is not None
+        return replace(snap, login_wall=snap.login_wall or "needs_login", no_way_in=no_way)
 
     def close_session(self, sid: str) -> None:
         self.sessions.pop(sid, None)

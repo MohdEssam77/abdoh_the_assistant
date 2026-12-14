@@ -1170,20 +1170,24 @@ away, it goes to your phone (`routines_to_phone`) and waits in the chat. During 
 3 hours, a deadline moved to today, a sign-in needed) comes at once. After the laptop slept, what
 the routines found comes as one summary. When a site wants you to sign in again, the routine
 pauses and tells you once: press **Sign in again**, sign in, close the window, and it goes on.
-While the window is open on a site's profile, its checks wait.
+While the window is open on a site's profile, its checks wait. Routines are listed on the Browser
+page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
+routine". "What are my deadlines?" is answered from what they last saw. Kept in
+`routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
 
 **Sites that sign you out by themselves** (webmail, say). Sign-ins that last "until the browser
 closes" are kept (encrypted) between windows. When you sign in in Abdoh's window, Edge offers to
 save the password: say **Save**. Then a check that lands on the site's sign-in page signs in by
 itself: Edge fills the form in, and Abdoh's own code (never the AI) presses Sign in; the
-password stays in Edge. It stops and asks you when the site wants a code (two-factor) or a
-CAPTCHA, and after a password that didn't work it doesn't try again for 6 hours (your account
-might lock). A watched site that signs you out when unused is from then on read in the
-background often enough to stay signed in: every 10 minutes at first, more often if it still
-signs you out (never more than every 5); its card says "Kept signed in". Routines are listed on the Browser
-page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
-routine". "What are my deadlines?" is answered from what they last saw. Kept in
-`routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
+password stays in Edge. A site that still shows its pages signed out (the CMS's course list,
+with **Login** in a menu) works too: Abdoh learns what its pages look like signed in (a **Log
+out** somewhere), so when one shows a way to sign in instead, it goes to the site's sign-in
+(the AI only points at the button when the code can't find it), ticks **Remember me** and signs
+in. It stops and asks you when the site wants a code (two-factor) or a CAPTCHA, and after a
+password that didn't work it doesn't try again for 6 hours (your account might lock). A watched
+site that signs you out when unused is from then on read in the background often enough to stay
+signed in: every 10 minutes at first, more often if it still signs you out (never more than
+every 5); its card says "Kept signed in".
 
 ### Email and calendar
 

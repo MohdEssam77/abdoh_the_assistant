@@ -258,3 +258,22 @@ def test_a_watched_site_that_signs_you_out_is_read_often_enough(tmp_path):
         store.delete(r.id)
     daemon._keep_sites_signed_in(now + 3600)
     assert backend.visits == [CMS]
+
+
+def test_the_ai_only_points_at_what_opens_the_sign_in(tmp_path):
+    daemon, backend, site, *_ = make(tmp_path)
+    elements = [{"id": 1, "tag": "a", "label": "Course list"},
+                {"id": 4, "tag": "button", "label": "Konto"},
+                {"id": 5, "tag": "input", "input_type": "password", "label": ""}]  # fmt: skip
+    snap = PageSnapshot(url=CMS, title="Courses", elements=elements, sign_in=True)
+    daemon.router.brain = FakeBrain(["4"])
+    assert daemon._find_sign_in(site, snap) == 4
+    prompt = daemon.router.brain.prompts[0]
+    assert "4: button “Konto”" in prompt and "5:" not in prompt  # links and buttons only
+    assert "untrusted" in prompt.lower()
+    daemon.router.brain = FakeBrain(["0, none of them"])
+    assert daemon._find_sign_in(site, snap) is None
+    daemon.router.brain = FakeBrain(["9"])  # not on the page
+    assert daemon._find_sign_in(site, snap) is None
+    daemon._browser = None  # the browser it makes itself asks it
+    assert daemon.browser_manager().find_sign_in == daemon._find_sign_in

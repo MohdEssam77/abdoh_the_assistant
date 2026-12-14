@@ -39,7 +39,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -110,8 +110,66 @@ _SNAPSHOT_JS = """() => {
   }
   const password = [...document.querySelectorAll('input[type="password"]')].some(visible);
   const text = (document.body ? document.body.innerText : '').trim().slice(0, 40000);
-  return { title: document.title || '', text, elements: els, hasPassword: password };
+  // A way to sign in, or out, also out of sight (in a menu): signed out or in.
+  const said = (el) => String(el.textContent || el.value || el.getAttribute('aria-label') || '')
+    .replace(/\\s+/g, ' ').trim().slice(0, 60);
+  const path = (url) => { try { return new URL(url, location.href).pathname; } catch (e) {
+    return ''; } };
+  const OUT = /\\b(?:log ?out|sign ?out|abmelden|ausloggen)\\b/i;
+  const IN = /^\\W*(?:log ?in|sign ?in|anmelden|einloggen)\\b/i;
+  const OUT_PATH = /(?:log-?out|sign-?out|abmelden)/i;
+  const IN_PATH = /\\/(?:log-?in|sign-?in|anmelden)\\b/i;
+  const controls = [...document.querySelectorAll(
+    'a[href], button, input[type="submit"], [role="button"], [role="menuitem"]')];
+  const forms = [...document.querySelectorAll('form[action]')];
+  const signOut = controls.some((el) => OUT.test(said(el)) ||
+      OUT_PATH.test(path(el.getAttribute('href') || ''))) ||
+    forms.some((f) => OUT_PATH.test(path(f.getAttribute('action'))));
+  const signIn = !!document.querySelector('input[type="password"]') ||
+    controls.some((el) => IN.test(said(el)) || IN_PATH.test(path(el.getAttribute('href') || '')));
+  return { title: document.title || '', text, elements: els, hasPassword: password, signIn,
+           signOut };
 }""".replace("__MAX__", str(MAX_ELEMENTS))
+
+# The way to a site's sign-in from a page that shows it signed out: a link to its sign-in page,
+# the page of a sign-in form kept in a menu (the CMS's Login menu), or a button that opens it
+# (marked data-abdoh-signin, to click).
+_WAY_IN_JS = """() => {
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = window.getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  document.querySelectorAll('[data-abdoh-signin]').forEach((el) => {
+    el.removeAttribute('data-abdoh-signin');
+  });
+  const said = (el) => String(el.textContent || el.value || el.getAttribute('aria-label') || '')
+    .replace(/\\s+/g, ' ').trim().slice(0, 60);
+  const IN = /^\\W*(?:log ?in|sign ?in|anmelden|einloggen)\\b/i;
+  const IN_PATH = /\\/(?:log-?in|sign-?in|anmelden)\\b/i;
+  const buttons = [];
+  for (const a of document.querySelectorAll('a[href]')) {
+    const raw = a.getAttribute('href') || '';
+    if (raw.startsWith('#') || raw.toLowerCase().startsWith('javascript:')) {
+      buttons.push(a);
+      continue;
+    }
+    let url;
+    try { url = new URL(raw, location.href); } catch (e) { continue; }
+    if (IN_PATH.test(url.pathname) || IN.test(said(a))) return { href: url.href };
+  }
+  for (const pw of document.querySelectorAll('input[type="password"]')) {
+    const form = pw.form || pw.closest('form');
+    if (form && form.getAttribute('action')) return { href: form.action };
+  }
+  buttons.push(...document.querySelectorAll('button, [role="button"], [role="menuitem"]'));
+  const button = buttons.find((el) => visible(el) && IN.test(said(el)));
+  if (button) {
+    button.setAttribute('data-abdoh-signin', '1');
+    return { click: true };
+  }
+  return {};
+}"""
 
 # A sign-in form Edge filled in with the password it keeps for the site: whether it did, and
 # what to press (marked data-abdoh-signin: the form's Sign in or Next button, else the field, for
@@ -145,6 +203,13 @@ _SIGN_IN_JS = """() => {
   let press = '';
   if (field) {
     const form = field.form || field.closest('form');
+    const remember = form ? [...form.querySelectorAll('input[type="checkbox"]')].find((box) => {
+      const label = box.id ? document.querySelector(`label[for="${CSS.escape(box.id)}"]`) : null;
+      const around = box.closest('label');
+      return /remember|persist|stay signed|keep me|angemeldet bleiben|merken/i.test([box.name,
+        box.id, label ? label.textContent : '', around ? around.textContent : ''].join(' '));
+    }) : null;
+    if (remember && !remember.checked) remember.click();  // stays signed in for longer
     const buttons = form ? [...form.querySelectorAll('button, input[type="submit"]')]
       .filter(visible)
       .filter((b) => ['submit', ''].includes((b.getAttribute('type') || '').toLowerCase()) ||
@@ -171,6 +236,9 @@ class PageSnapshot:
     downloads: list[str] = field(default_factory=list)
     deferred: bool = False
     error: str = ""
+    sign_in: bool = False  # the page shows a way to sign in (a Login link, menu or form)
+    sign_out: bool = False  # ... and a way to sign out (so it's signed in)
+    no_way_in: bool = False  # signing in again found no way to the site's sign-in
 
 
 class BrowserBackend:
@@ -212,6 +280,13 @@ class BrowserBackend:
         raise NotImplementedError
 
     def snapshot(self, sid: str, screenshot: bool = False) -> PageSnapshot:
+        raise NotImplementedError
+
+    def sign_in(self, sid: str, url: str, element_id: int | None = None) -> PageSnapshot:
+        """The page shows the site signed out (the CMS's course list with its Login menu): go
+        to its sign-in (the way found by code, or the element numbered `element_id`) and sign
+        in with what Edge keeps. Then `url`, signed in; or why not (needs_login; `no_way_in`
+        when no way to the sign-in was found)."""
         raise NotImplementedError
 
     def close_session(self, sid: str) -> None:
@@ -695,7 +770,9 @@ class PlaywrightBackend(BrowserBackend):
             except Exception:
                 log.debug("Couldn't take the browser's picture", exc_info=True)
         return PageSnapshot(url=page.url, title=title, text=text, elements=elements,
-                            login_wall=wall, screenshot_b64=shot, downloads=saved)  # fmt: skip
+                            login_wall=wall, screenshot_b64=shot, downloads=saved,
+                            sign_in=bool(raw.get("signIn")),
+                            sign_out=bool(raw.get("signOut")))  # fmt: skip
 
     def _save_downloads(self, s: _Session) -> list[str]:
         saved: list[str] = []
@@ -763,9 +840,23 @@ class PlaywrightBackend(BrowserBackend):
             s = self._session(sid)
             snap = self._visit(s, url, wait_ms)
             if snap.login_wall == "needs_login" and self._may_sign_in(s, url):
-                if self._sign_in(s, url):
+                if self._sign_in(s, url) == "ok":
                     snap = self._visit(s, url, wait_ms)
             return snap
+
+        return self._call(work, timeout=NAV_TIMEOUT_MS / 1000 * 2 + SIGN_IN_SECONDS + 30)
+
+    def sign_in(self, sid: str, url: str, element_id: int | None = None) -> PageSnapshot:
+        def work() -> PageSnapshot:
+            s = self._session(sid)
+            outcome = "no"
+            if self._may_sign_in(s, url):
+                outcome = self._sign_in(s, url, find_way=True, element_id=element_id)
+            if outcome == "ok":
+                return self._visit(s, url, 1200)
+            snap = self._read(s)
+            return replace(snap, login_wall=snap.login_wall or "needs_login",
+                           no_way_in=outcome == "noway")  # fmt: skip
 
         return self._call(work, timeout=NAV_TIMEOUT_MS / 1000 * 2 + SIGN_IN_SECONDS + 30)
 
@@ -778,19 +869,22 @@ class PlaywrightBackend(BrowserBackend):
         failed = self._sign_in_failed.get(site, 0.0)
         return site not in self._asks_code and time.time() - failed > SIGN_IN_RETRY_SECONDS
 
-    def _sign_in(self, s: _Session, url: str) -> bool:
+    def _sign_in(self, s: _Session, url: str, find_way: bool = False,
+                 element_id: int | None = None) -> str:  # fmt: skip
         """A background tab met a sign-in page. When Edge fills it in with the password it keeps
         for the site (the user let it save it in Abdoh's window), Abdoh's code presses Sign in
         (or Next, then Sign in): never the AI, and the password never leaves Edge. It stops at a
-        CAPTCHA, a code (two-factor) or a form Edge didn't fill in. Whether it's signed in now.
-        A password that didn't work isn't tried again for hours (the account might lock); a site
+        CAPTCHA, a code (two-factor) or a form Edge didn't fill in. `find_way`: the page shows
+        the site signed out, its sign-in is to be found first (`element_id`: the AI's pick).
+        "ok" (signed in now), "no", "noway", "failed" or "code". A password that didn't work
+        isn't tried again for hours (the account might lock), nor a way the AI picked; a site
         that asks for a code after it, not again at all (each try would send one)."""
         site = (s.key, normalize_origin(url))
         s.signing_in = time.monotonic() + SIGN_IN_SECONDS
         s.login_origins.clear()
         pressed: list[bool] = []
         try:
-            outcome = self._press_sign_in(s, url, pressed)
+            outcome = self._press_sign_in(s, url, pressed, find_way, element_id)
         except Exception as exc:
             log.info("Couldn't sign in to %s by itself: %s", site[1], exc)
             outcome = "failed" if pressed else "no"
@@ -803,19 +897,23 @@ class PlaywrightBackend(BrowserBackend):
         elif outcome == "code":
             log.info("%s asks for a code after the password: the user signs in there", site[1])
             self._asks_code.add(site)
-        elif outcome == "failed":
+        elif outcome == "failed" or element_id is not None:
             log.info("Signing in to %s by itself didn't work: the user signs in", site[1])
             self._sign_in_failed[site] = time.time()
-        return outcome == "ok"
+        return outcome
 
-    def _press_sign_in(self, s: _Session, url: str, pressed: list[bool]) -> str:
-        """ "ok" (signed in), "no" (nothing pressed), "failed" or "code" (it asks for one)."""
+    def _press_sign_in(self, s: _Session, url: str, pressed: list[bool], find_way: bool = False,
+                       element_id: int | None = None) -> str:  # fmt: skip
+        """How it went: "ok" (signed in), "no" (nothing pressed), "noway" (no way to the
+        sign-in found), "failed" or "code" (it asks for one)."""
         page = s.page
         if s.login_hits:  # the sign-in page is another site's (the university's): go again
             s.login_hits.clear()
             s.blocked.clear()
             if self._open(s, url) is not None:
                 return "no"
+        elif find_way and not self._go_to_sign_in(s, element_id):
+            return "noway"
         for _ in range(SIGN_IN_STEPS):
             form = self._filled_form(page)
             if not form.get("press") or form.get("code"):
@@ -835,8 +933,9 @@ class PlaywrightBackend(BrowserBackend):
             except Exception:
                 pass
             snap = self._read(s)
-            if not snap.login_wall and not snap.error and origin_allowed(snap.url, s.allowed):
-                return "ok"
+            if (not snap.login_wall and not snap.error and origin_allowed(snap.url, s.allowed)
+                    and (snap.sign_out or not snap.sign_in)):  # fmt: skip
+                return "ok"  # (not a page that still shows it signed out)
             if form.get("filled") or snap.login_wall == "captcha" or snap.error:
                 try:  # the password didn't do it: once only
                     after = page.evaluate(_SIGN_IN_JS) or {}
@@ -844,6 +943,33 @@ class PlaywrightBackend(BrowserBackend):
                     after = {}
                 return "code" if after.get("code") else "failed"
         return "failed"
+
+    def _go_to_sign_in(self, s: _Session, element_id: int | None) -> bool:
+        """From a page showing the site signed out to its sign-in form: the element the AI
+        picked, or what _WAY_IN_JS finds (the sign-in page, or the button opening its menu).
+        Whether there was a way."""
+        page = s.page
+        if element_id is not None:
+            if not any(e.get("id") == element_id for e in s.elements):
+                return False
+            page.locator(f'[data-abdoh-id="{element_id}"]').first.click(timeout=10_000)
+        else:
+            try:
+                way = page.evaluate(_WAY_IN_JS) or {}
+            except Exception:
+                way = {}
+            href = str(way.get("href") or "")
+            if href and (origin_allowed(href, s.allowed) or is_login_url(href)):
+                return self._open(s, href) is None
+            if not way.get("click"):
+                return False
+            page.locator("[data-abdoh-signin]").first.click(timeout=10_000)
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            page.wait_for_timeout(800)
+        except Exception:
+            pass
+        return True
 
     @staticmethod
     def _filled_form(page) -> dict:
@@ -994,20 +1120,55 @@ class BrowserSession:
         self.sid = sid
         self.read_only = read_only
         self.last: PageSnapshot | None = None
+        self.sign_out_seen = site.sign_out_seen
+        self.ai_may_help = False  # a background read: the AI may point at a site's Log in
 
     def _seen(self, snap: PageSnapshot) -> PageSnapshot:
+        vault = self.manager.vault
         if snap.login_wall:
-            self.manager.vault.set_login_status(self.site.id, "needs_login")
+            vault.set_login_status(self.site.id, "needs_login")
         elif not snap.error and snap.url.startswith("http"):
-            self.manager.vault.set_login_status(self.site.id, "ok")
+            vault.set_login_status(self.site.id, "ok")
+            if snap.sign_out and not self.sign_out_seen:  # what signed in looks like here
+                vault.set_sign_out_seen(self.site.id)
+                self.sign_out_seen = True
         self.last = snap
+        return snap
+
+    def _signed_out(self, snap: PageSnapshot) -> bool:
+        """The page came, but signed out: it shows a way to sign in and none to sign out, on a
+        site whose pages showed one when signed in (the CMS's course list, signed out)."""
+        return (self.sign_out_seen and not snap.login_wall and not snap.error and snap.sign_in
+                and not snap.sign_out)  # fmt: skip
+
+    def _sign_in_again(self, url: str) -> PageSnapshot:
+        """Signed out on a page that shows anyway: Abdoh's code finds the way to the sign-in
+        and signs in with what Edge keeps; when it finds no way, the AI may point at it (only
+        that: it never sees a password). Still signed out: needs_login."""
+        backend = self.manager.backend
+        snap = backend.sign_in(self.sid, url)
+        pick = self.manager.find_sign_in
+        if snap.no_way_in and self.ai_may_help and pick is not None:
+            try:
+                choice = pick(self.site, snap)
+            except Exception:
+                log.warning("Couldn't ask where %s's sign-in is", self.site.name, exc_info=True)
+                choice = None
+            if choice:
+                snap = backend.sign_in(self.sid, url, element_id=choice)
+        if self._signed_out(snap):
+            snap = replace(snap, login_wall="needs_login")
         return snap
 
     def goto(self, url: str) -> PageSnapshot:
         url = str(url or "").strip() or self.site.url
         if not origin_allowed(url, self.site.allowed_origins):
             return PageSnapshot(url=url, error=f"{url} isn't part of {self.site.name}.")
-        return self._seen(self.manager.backend.goto(self.sid, url))
+        snap = self.manager.backend.goto(self.sid, url)
+        if self._signed_out(snap):
+            log.info("%s shows you signed out: signing in again", self.site.name)
+            snap = self._sign_in_again(url)
+        return self._seen(snap)
 
     def act(self, action: dict) -> PageSnapshot:
         return self._seen(self.manager.backend.act(self.sid, action))
@@ -1024,7 +1185,9 @@ class BrowserManager:
 
     `on_change(kind, value)`: tell the window ("browser_status" when a window opens or closes).
     `on_window_closed(profile, site ids)`: the user closed Abdoh's window on that profile, having
-    signed in to those sites there (a thread of its own: it may use the browser)."""
+    signed in to those sites there (a thread of its own: it may use the browser).
+    `find_sign_in(site, snapshot)`: the number of the element that opens the site's sign-in on
+    a page showing it signed out, or None (the AI, when the code found no way)."""
 
     def __init__(self, app_dir: Path, backend: BrowserBackend | None = None,
                  on_window_closed: Callable[[str, list[str]], None] | None = None,
@@ -1038,6 +1201,7 @@ class BrowserManager:
         self.backend.save_session_cookies = self._save_cookies
         self.on_window_closed = on_window_closed
         self.on_change = on_change or (lambda kind, value: None)
+        self.find_sign_in: Callable[[Site, PageSnapshot], int | None] | None = None
         self._active: dict[str, str] = {}  # what Abdoh reads now, by session
         self._lock = threading.Lock()
 
@@ -1145,6 +1309,7 @@ class BrowserManager:
         urls = [u for u in (urls or [site.url]) if u] or [site.url]
         try:
             with self.session(site, task=f"Checking {site.name}") as s:
+                s.ai_may_help = True
                 pages = []
                 for url in urls:
                     snap = s.goto(url)

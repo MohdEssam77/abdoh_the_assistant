@@ -128,6 +128,7 @@ class Site:
     watch: str = ""  # "on": Abdoh made its routine; "off": the user stopped it (not made again)
     last_ok: float = 0.0  # when it last read signed in
     keep_alive: int = 0  # minutes: it signs people out when unused, so it's read this often
+    sign_out_seen: bool = False  # its pages show a way to sign out when signed in
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -161,6 +162,7 @@ class Site:
             watch=str(raw.get("watch") or "") if raw.get("watch") in ("on", "off") else "",
             last_ok=float(raw.get("last_ok") or 0.0),
             keep_alive=max(0, int(raw.get("keep_alive") or 0)),
+            sign_out_seen=bool(raw.get("sign_out_seen", False)),
         )
 
 
@@ -373,6 +375,16 @@ class SiteVault:
             if site is None:
                 return None
             site.watch = watch
+            self._save()
+            return Site.from_dict(site.to_dict())
+
+    def set_sign_out_seen(self, site_id: str) -> Site | None:
+        """Its pages showed a way to sign out: one showing a way in and none out is signed out."""
+        with self._lock:
+            site = self._sites.get(site_id)
+            if site is None:
+                return None
+            site.sign_out_seen = True
             self._save()
             return Site.from_dict(site.to_dict())
 

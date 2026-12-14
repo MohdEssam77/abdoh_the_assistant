@@ -349,3 +349,124 @@ def test_only_signing_in_lets_the_sign_in_service_and_its_forms_through():
     after = Route(idp, navigation=True)
     PlaywrightBackend._check(s, after)
     assert after.done == "aborted" and s.login_hits == [idp]
+
+
+# ----- a site that shows its pages signed out too (the CMS's course list) -----
+
+COURSES = "https://cms.sic.saarland/system/courses"
+SIGNED_IN = PageSnapshot(url=COURSES, title="Courses", text="Your courses: ML26",
+                         sign_in=False, sign_out=True)  # fmt: skip
+SIGNED_OUT = PageSnapshot(url=COURSES, title="Courses", text="Course list",
+                          sign_in=True, sign_out=False)  # fmt: skip
+
+
+def cms(tmp_path):
+    backend = FakeBackend({COURSES: SIGNED_IN})
+    mgr = BrowserManager(tmp_path, backend=backend)
+    site = mgr.vault.register(COURSES, name="CMS")
+    assert mgr.read_pages(site)["ok"]  # signed in: what that looks like is learned
+    assert mgr.vault.get(site.id).sign_out_seen
+    backend.pages[COURSES] = SIGNED_OUT
+    backend.signed_in[COURSES] = SIGNED_IN
+    return backend, mgr, mgr.vault.get(site.id)
+
+
+def test_signed_out_on_a_page_that_shows_anyway_it_signs_in_again(tmp_path):
+    backend, mgr, site = cms(tmp_path)
+    backend.way_in[COURSES] = None  # Abdoh's code finds the Login menu's page
+    res = mgr.read_pages(site)
+    assert res["ok"] and res["pages"][0].text == "Your courses: ML26"
+    assert backend.sign_ins == [(COURSES, None)]
+    assert mgr.vault.get(site.id).login_status == "ok"
+
+
+def test_when_the_code_finds_no_way_the_ai_points_at_it(tmp_path):
+    backend, mgr, site = cms(tmp_path)
+    backend.way_in[COURSES] = 7  # only the AI sees that element 7 opens the sign-in
+    asked = []
+    mgr.find_sign_in = lambda s, snap: asked.append(s.name) or 7
+    res = mgr.read_pages(site)
+    assert res["ok"] and asked == ["CMS"]
+    assert backend.sign_ins == [(COURSES, None), (COURSES, 7)]
+    # A task's own session (the AI is already at work there) doesn't ask: it says so
+    backend.pages[COURSES] = SIGNED_OUT
+    with mgr.session(site) as s:
+        assert s.goto(COURSES).login_wall == "needs_login"
+    assert asked == ["CMS"]
+
+
+def test_still_signed_out_it_wants_you(tmp_path):
+    backend, mgr, site = cms(tmp_path)
+    mgr.find_sign_in = lambda s, snap: None
+    res = mgr.read_pages(site)
+    assert res["needs_login"] and mgr.vault.get(site.id).login_status == "needs_login"
+
+
+def test_a_public_page_with_a_login_link_isnt_taken_for_signed_out(tmp_path):
+    backend = FakeBackend({COURSES: SIGNED_OUT})
+    mgr = BrowserManager(tmp_path, backend=backend)
+    site = mgr.vault.register(COURSES, name="CMS")
+    assert mgr.read_pages(site)["ok"] and backend.sign_ins == []  # never seen signed in here
+
+
+class CmsPage:
+    """The CMS: its course list shows signed out too, with the sign-in form in a menu (its
+    page: /system/users/login). Edge fills that form in; Login signs in."""
+
+    LOGIN = "https://cms.sic.saarland/system/users/login"
+
+    def __init__(self, way=True):
+        self.way, self.url, self.signed_in, self.presses = way, "about:blank", False, 0
+
+    def goto(self, url, **kwargs):
+        self.url = url
+
+    def wait_for_load_state(self, *args, **kwargs):
+        pass
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, js):
+        on_login = self.url == self.LOGIN and not self.signed_in
+        if js is engine._WAY_IN_JS:
+            return {"href": self.LOGIN} if self.way else {}
+        if js is engine._SIGN_IN_JS:
+            return {"password": on_login, "filled": on_login, "user": on_login, "code": False,
+                    "press": "click" if on_login else ""}  # fmt: skip
+        return {"title": "Login" if on_login else "Courses",
+                "text": "Your courses: ML26" if self.signed_in else "Course list",
+                "elements": [], "hasPassword": on_login,
+                "signIn": not self.signed_in, "signOut": self.signed_in}  # fmt: skip
+
+    def locator(self, selector):
+        first = SimpleNamespace(click=lambda timeout: self.press(), press=lambda key, timeout: 0)
+        return SimpleNamespace(first=first)
+
+    def press(self):
+        self.presses += 1
+        self.signed_in, self.url = True, COURSES
+
+
+def test_from_the_course_list_signed_out_to_its_sign_in_page_and_back(tmp_path):
+    page = CmsPage()
+    backend = PlaywrightBackend(tmp_path / "chromium")
+    backend._sessions["a"] = engine._Session("key", page, ["https://cms.sic.saarland"], True,
+                                             None, can_sign_in=True)  # fmt: skip
+    try:
+        before = backend.goto("a", COURSES)
+        assert (before.login_wall, before.sign_in, before.sign_out) == (None, True, False)
+        after = backend.sign_in("a", COURSES)
+    finally:
+        backend.close()
+    assert page.presses == 1 and after.text == "Your courses: ML26" and after.sign_out
+    nowhere = CmsPage(way=False)
+    backend = PlaywrightBackend(tmp_path / "chromium")
+    backend._sessions["a"] = engine._Session("key", nowhere, ["https://cms.sic.saarland"], True,
+                                             None, can_sign_in=True)  # fmt: skip
+    try:
+        backend.goto("a", COURSES)
+        lost = backend.sign_in("a", COURSES)
+    finally:
+        backend.close()
+    assert lost.login_wall == "needs_login" and lost.no_way_in and nowhere.presses == 0

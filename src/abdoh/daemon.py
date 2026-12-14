@@ -404,7 +404,37 @@ class Daemon:
             self._browser = BrowserManager(self.cfg.app_dir,
                                            on_window_closed=self._browser_window_closed,
                                            on_change=self.bus.emit)  # fmt: skip
+            self._browser.find_sign_in = self._find_sign_in
         return self._browser
+
+    def _find_sign_in(self, site, snap) -> int | None:
+        """A page shows a site signed out and Abdoh's code found no way to its sign-in: the AI
+        says which link or button opens it, in a conversation of its own (only that: it never
+        sees a password). Its number, or None."""
+        import re
+        from contextlib import nullcontext
+
+        from abdoh.browser.policy import fence_untrusted
+
+        brain = self.router.brain
+        rows = [f"{e['id']}: {e.get('tag', '')} “{e.get('label', '')}”" for e in snap.elements
+                if e.get("tag") in ("a", "button", "summary")
+                or e.get("role") in ("button", "link", "menuitem", "tab")]  # fmt: skip
+        if brain is None or not rows:
+            return None
+        prompt = (
+            f"Abdoh's browser shows {site.name} signed out. Which of these links or buttons "
+            "opens its sign-in (Log in, Sign in, Anmelden, a user menu)? Answer with its number "
+            "only, or 0 when none does.\n"
+            + fence_untrusted("\n".join(rows), url=snap.url, title=snap.title)
+        )
+        apart = getattr(brain, "apart", None)
+        with apart(60) if apart is not None else nullcontext():
+            answer = "".join(brain.stream(prompt))
+        found = re.search(r"\d+", answer or "")
+        number = int(found.group()) if found else 0
+        log.info("Where %s's sign-in is, by the AI: %s", site.name, number or "nowhere")
+        return number if any(e.get("id") == number for e in snap.elements) else None
 
     def allow_browser(self) -> None:
         """Opening Abdoh's browser turns on claude.allow_browser (kept in config.yaml)."""
