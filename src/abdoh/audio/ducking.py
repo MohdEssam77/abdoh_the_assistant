@@ -70,11 +70,13 @@ class Ducker:
         follow_seconds: float | None = FOLLOW_SECONDS,
         capture_pids=None,
         toggle_media=None,
+        sounding=None,
     ):
         self._sessions = sessions or winaudio.app_sessions
         self._set = set_volume or (lambda sid, percent: winaudio.set_session_volume(sid, percent))
         self._capture_pids = capture_pids or winaudio.active_capture_pids
         self._toggle_media = toggle_media or _default_toggle_media
+        self._sounding = sounding or winaudio.sounding_ids
         self._own = os.getpid() if own_pid is None else own_pid
         self._follow_seconds = follow_seconds
         self._lock = threading.Lock()
@@ -168,6 +170,15 @@ class Ducker:
                 and s.volume > 0
                 and not is_call_session(s, caps, self._own)
             ]
+            if media:
+                # Play/Pause on a player that's paused would start it: only one that's heard
+                try:
+                    loud = self._sounding()
+                    media = [s for s in media if s.id in loud]
+                except Exception:
+                    log.debug("Couldn't tell which apps make sound", exc_info=True)
+                if not media:
+                    log.info("Nothing is playing out loud: no Play/Pause press")
             if media:
                 try:
                     self._toggle_media()
