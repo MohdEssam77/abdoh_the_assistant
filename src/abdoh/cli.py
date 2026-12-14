@@ -225,6 +225,37 @@ def cmd_claude_check(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_browser_check(cfg: Config, args: argparse.Namespace) -> int:
+    """Abdoh's own browser starts and reads a page: the release checks the built app with it
+    (Playwright's driver must be in it). A profile of its own, deleted after."""
+    import shutil
+
+    from abdoh.browser.engine import PlaywrightBackend
+
+    log = logging.getLogger(__name__)
+    backend = PlaywrightBackend(cfg.app_dir / "browser" / "chromium")
+    profile = cfg.app_dir / "browser" / "profiles" / "check"
+    works = False
+    try:
+        ready = backend.available()
+        if not ready.get("ready"):
+            message = f"Abdoh's browser isn't ready: {ready}"
+        else:
+            snap = backend.fetch_page(profile, "data:text/html,<title>Abdoh check</title>It works")
+            works = snap.title == "Abdoh check" and "It works" in snap.text
+            message = f"Abdoh's browser ({ready['channel']}): " + (
+                "it works" if works else f"it read nothing ({snap.error})"
+            )
+    except Exception as e:
+        message = f"Abdoh's browser didn't start: {e}"
+    finally:
+        backend.close()
+        shutil.rmtree(profile, ignore_errors=True)
+    print(message)
+    (log.info if works else log.error)("%s", message)
+    return 0 if works else 1
+
+
 def cmd_install(cfg: Config, args: argparse.Namespace) -> int:
     from abdoh.shortcut import install
 
@@ -274,6 +305,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("claude-check", help="check the Claude connection with a tiny request")
     p.set_defaults(func=cmd_claude_check)
+
+    p = sub.add_parser("browser-check", help="check Abdoh's own browser starts and reads a page")
+    p.set_defaults(func=cmd_browser_check)
 
     p = sub.add_parser("install", help="add Abdoh to the Start Menu (Windows)")
     p.add_argument("--login", action="store_true", help="also start Abdoh at login")
