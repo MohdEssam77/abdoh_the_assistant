@@ -274,3 +274,58 @@ def test_a_notice_is_said_while_abdoh_listens_for_its_name(monkeypatch):
 
     run_until(daemon, said, timeout=5.0)
     assert daemon.speaker.said == ["Codoh is done: Built."]
+
+
+class Ticks:
+    """The earcons, noting whether the thinking tick is on."""
+
+    def __init__(self):
+        self.ticking = False
+        self.events = []
+
+    def play(self, name):
+        self.events.append(name)
+
+    def start_ticking(self, name="thinking", every=3.0):
+        self.ticking = True
+        self.events.append(f"tick:{name}")
+
+    def stop_ticking(self):
+        self.ticking = False
+
+
+class OverheardSpeaker(FakeSpeaker):
+    """While it says something, the microphone takes Abdoh's own voice for someone talking
+    (as the main loop's watch over a notice did, 2026-12-14), once."""
+
+    def __init__(self):
+        super().__init__()
+        self.daemon = None
+
+    def say(self, text):
+        super().say(text)
+        daemon, self.daemon = self.daemon, None
+        if daemon is not None:
+            daemon._heard_voice(daemon.mic)  # it hears nothing: Abdoh goes on
+
+
+def test_a_notice_talked_over_never_leaves_the_thinking_tick_on(monkeypatch):
+    """The owner, 2026-12-14: after a calendar heads-up "it keeps making some soft sounds":
+    talking over a notice restarted the thinking tick, and nothing was thinking to stop it."""
+    from abdoh import daemon as module
+
+    monkeypatch.setattr(module, "INTERRUPTION_WAIT_SECONDS", 0.05)
+    speaker = OverheardSpeaker()
+    daemon = make(Router(), FakeWatch(), speaker=speaker)
+    daemon.earcons = Ticks()
+    speaker.daemon = daemon
+    daemon.say_later("Heads up: swimming starts in 10 minutes.", sound="notice")
+    for _ in range(300):
+        if speaker.said and speaker.daemon is None and not daemon._handle_lock.locked():
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError("not said")
+    daemon.stop_event.set()
+    assert speaker.said == ["Heads up: swimming starts in 10 minutes."]
+    assert not daemon.earcons.ticking and "tick:thinking" not in daemon.earcons.events

@@ -1070,6 +1070,9 @@ class Daemon:
                     continue
                 self._interrupted.clear()
                 self._floor.set()
+                # A notice, not an answer being thought about: talking over it (or Abdoh's own
+                # voice taken for that) never starts the thinking tick or continues a request.
+                self._answered = True
                 log.info("Abdoh: %s", text)
                 self.bus.emit("history", f"Abdoh: {text}")
                 if sound:
@@ -1083,6 +1086,7 @@ class Daemon:
             except Exception:
                 log.exception("Couldn't say %r", text)
             finally:
+                self.earcons.stop_ticking()  # whatever happened, nothing is thinking now
                 self._handle_lock.release()
 
     def _still_working(self) -> None:
@@ -3317,6 +3321,7 @@ class Daemon:
         except Exception:
             log.exception("Error while watching the screen")
         finally:
+            self.earcons.stop_ticking()  # talked over meanwhile: no tick left on after it
             self._handle_lock.release()
         if said:
             watch = self.router.watch
