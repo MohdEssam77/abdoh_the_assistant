@@ -176,7 +176,33 @@ def test_after_sleep_one_digest_and_a_digest_routine_sums_up(tmp_path):
     told = []
     store.run_due(check(item("X", soon), item("Y", soon)), told.append, now=NOW, slept=True)
     assert len(told) == 1 and told[0].kind == "digest"
-    assert "asleep" in told[0].title and told[0].message.count("- ") == 4  # flattened
+    assert "asleep" in told[0].title and told[0].message.count("- ") == 2  # a line a routine
+    assert "Coming up: ML: X in 30 hours (Mon 11.05. 18:00) and Y in 30 hours" in told[0].message
+
+
+def test_what_one_check_finds_comes_as_one_message(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("Anything new", sources=["browser:cms"], name="Watch CMS")
+    far = NOW + timedelta(days=9)
+    store.run_routine(r.id, check(item("Sheet 7", far)), now=NOW)  # learned
+    theory = [
+        TrackedItem(id=f"t{n}", title=t, course="Theory")
+        for n, t in enumerate(
+            ("Exercise Sheet 8", "Exercise Sheet 9", "Tutorial Sheet 9", "Script")
+        )
+    ]
+    found = [item("Sheet 7", far), *theory, item("Sheet 8", far)]
+    alerts = store.run_routine(r.id, check(*found), now=NOW + timedelta(hours=2))
+    assert len(alerts) == 1 and alerts[0].kind == "updates"
+    assert alerts[0].title == "5 new in Watch CMS"
+    assert alerts[0].message == (
+        "New in Watch CMS: Theory: Exercise Sheet 8, Exercise Sheet 9, Tutorial Sheet 9 and "
+        "Script; ML: Sheet 8 (due Tue 19.05. 12:00)."
+    )
+    told = []
+    store.get(r.id).next_at = 0
+    store.run_due(check(*found, item("Sheet 9", far)), told.append, now=NOW + timedelta(hours=4))
+    assert [a.kind for a in told] == ["new"]  # just one: as it was
 
 
 def test_a_routine_deleted_while_checked_leaves_nothing(tmp_path):

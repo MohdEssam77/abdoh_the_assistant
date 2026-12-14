@@ -266,13 +266,15 @@ class Routine:
 class RoutineAlert:
     routine_id: str
     routine_name: str
-    kind: str  # new | moved | due_48h | due_6h | needs_login | match | digest
+    kind: str  # new | moved | due_48h | due_6h | needs_login | match | updates | digest
     title: str
     message: str
     urgency: str = "normal"  # normal | urgent
     site_url: str = ""
     item_id: str = ""
     due_at: str = ""
+    course: str = ""
+    label: str = ""  # the item as one message about many names it ("Sheet 9 (due Fri 19.12.)")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -326,9 +328,11 @@ def diff_tracked_items(
     alerts: list[RoutineAlert] = []
     seen: set[str] = set()
 
-    def alert(kind: str, item: TrackedItem, title: str, message: str, urgency: str = "normal"):
+    def alert(kind: str, item: TrackedItem, title: str, message: str, urgency: str = "normal",
+              label: str = ""):  # fmt: skip
         alerts.append(RoutineAlert(routine.id, routine.name, kind, title, message, urgency,
-                                   item.url, item.id, item.due_at))  # fmt: skip
+                                   item.url, item.id, item.due_at, item.course,
+                                   label or item.title))  # fmt: skip
 
     for inc in incoming:
         if not inc.title or inc.id in seen:
@@ -342,9 +346,11 @@ def diff_tracked_items(
             cur.notified_stages = ["new"]
             if announce_new:
                 due = _due(cur, ref)
-                when = f", due {due.strftime('%a %d.%m. %H:%M')}" if due else ""
+                when = due.strftime("%a %d.%m. %H:%M") if due else ""
                 alert("new", cur, f"New: {prefix}{cur.title}",
-                      f"New in {routine.name}: {prefix}{cur.title}{when}.")  # fmt: skip
+                      f"New in {routine.name}: {prefix}{cur.title}"
+                      + (f", due {when}." if when else "."),
+                      label=f"{cur.title} (due {when})" if when else cur.title)  # fmt: skip
         else:
             cur = TrackedItem(id=prev.id, title=inc.title or prev.title,
                               course=inc.course or prev.course, due_at=inc.due_at or prev.due_at,
@@ -402,6 +408,8 @@ def _lead_time(item: TrackedItem, routine: Routine, ref: datetime) -> list[Routi
                 item.url,
                 item.id,
                 item.due_at,
+                item.course,
+                f"{item.title} in {_hours(left)} ({when})",
             )
         ]
     if 6 < left <= 48 and "48h" not in item.notified_stages:
@@ -409,8 +417,49 @@ def _lead_time(item: TrackedItem, routine: Routine, ref: datetime) -> list[Routi
         title = f"Coming up: {prefix}{item.title}"
         message = f"{prefix}{item.title} is due in {_hours(left)} ({when})."
         return [RoutineAlert(routine.id, routine.name, "due_48h", title, message, "normal",
-                             item.url, item.id, item.due_at)]  # fmt: skip
+                             item.url, item.id, item.due_at, item.course,
+                             f"{item.title} in {_hours(left)} ({when})")]  # fmt: skip
     return []
+
+
+MOST_NAMED = 8  # the most new items one message names
+
+
+def _and(words: list[str]) -> str:
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def combine(alerts: list[RoutineAlert], routine: Routine) -> RoutineAlert:
+    """What one check found, as one message: the new items by course ("New in Watch CMS:
+    Theory: Sheet 8, Sheet 9 and Script."), what's due soon and coming up the same way, then
+    the rest (a moved deadline) as it is."""
+    groups = (("new", f"New in {routine.name}"), ("due_6h", "Due soon"), ("due_48h", "Coming up"))
+    parts: list[str] = []
+    for kind, head in groups:
+        these = [a for a in alerts if a.kind == kind]
+        if not these:
+            continue
+        by_course: dict[str, list[str]] = {}
+        for a in these[:MOST_NAMED]:
+            by_course.setdefault(a.course, []).append(a.label or a.title)
+        named = "; ".join(f"{course}: {_and(items)}" if course else _and(items)
+                          for course, items in by_course.items())  # fmt: skip
+        more = f", and {len(these) - MOST_NAMED} more" if len(these) > MOST_NAMED else ""
+        parts.append(f"{head}: {named}{more}.")
+    grouped = {kind for kind, _ in groups}
+    parts += [a.message for a in alerts if a.kind not in grouped]
+    new = sum(a.kind == "new" for a in alerts)
+    title = (f"{new} new in {routine.name}" if new == len(alerts)
+             else f"{routine.name}: {len(alerts)} updates")  # fmt: skip
+    return RoutineAlert(
+        routine.id,
+        routine.name,
+        "updates",
+        title,
+        " ".join(parts),
+        "urgent" if any(a.urgency == "urgent" for a in alerts) else "normal",
+        next((a.site_url for a in alerts if a.site_url), ""),
+    )
 
 
 def digest(alerts: list[RoutineAlert], title: str) -> RoutineAlert:
@@ -667,8 +716,8 @@ class RoutinesStore:
                     )
                 )
                 routine.status = "paused"
-            if routine.mode == "digest" and len(alerts) > 1:
-                alerts = [digest(alerts, f"{routine.name}: {len(alerts)} updates")]
+            if len(alerts) > 1:  # one check, one message
+                alerts = [combine(alerts, routine)]
             self.save_state(routine.id, state)
             self._save()
         return alerts

@@ -1160,7 +1160,8 @@ notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or 
 
 **Routines.** "Keep checking my CMS courses for new sheets and deadlines, every 3 hours": a
 routine remembers what it saw and tells you only what's new: a new item, a deadline that moved,
-a deadline 48 hours and again 6 hours away, each once. The first check only learns what's there.
+a deadline 48 hours and again 6 hours away, each once; what one check finds comes as one message
+("New in Watch CMS: Theory: Sheet 8, Sheet 9 and Script."). The first check only learns what's there.
 A check reads the pages it learned and asks the AI only when they changed; a calendar feed
 (`.ics`) needs no AI at all. With your mail or calendar as the source ("every morning, check if
 the exam office wrote"), it looks there instead. At the laptop Abdoh says it when it's free;
