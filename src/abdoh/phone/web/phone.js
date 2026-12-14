@@ -701,6 +701,7 @@ function alarmRow(item) {
     }
     row.remove();
     $("#alarms-group").hidden = !$("#alarms").children.length;
+    $("#alarms-count").textContent = `· ${$("#alarms").children.length}`;
   });
   row.append(cancel);
   return row;
@@ -1017,7 +1018,7 @@ const COMMAND_ICONS = {
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
 };
 const commands = { list: [], query: "", open: "" };
-/* A section of the controls that folds (modes, your commands, lamps): its title says how many,
+/* A section of the controls that folds (modes, your commands, lamps, timers and reminders): its title says how many,
    and it stays as you last left it on this phone; at first, folded when it holds more than `many`. */
 const foldKey = (name) => (name === "commands" ? "abdoh.commands.shown" : `abdoh.fold.${name}`);
 
@@ -3455,6 +3456,7 @@ async function openControls() {
   fold("modes", (data.modes || []).length, 8);
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
+  fold("alarms", (data.alarms || []).length, 4);
   loadLamps(); // they answer over the network: shown when they have
   loadCommands();
   const pick = (name) => async () => {
