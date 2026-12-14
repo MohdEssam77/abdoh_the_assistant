@@ -229,3 +229,123 @@ def test_the_installed_edge_or_chrome_is_preferred(tmp_path, monkeypatch):
     edge.parent.mkdir(parents=True)
     edge.write_text("")
     assert engine.detect_system_channel() == "msedge"
+
+
+# ----- signing in by itself, with the password Edge keeps -----
+
+MAIL = "https://mail.example.org"
+
+
+class SignInPage:
+    """A site that sends a background tab to its sign-in page until it's signed in. Edge fills
+    the form in when `filled` (the password was saved); `right`: the password still works;
+    `code`: the site then asks for a code (two-factor)."""
+
+    def __init__(self, filled=True, right=True, code=False):
+        self.filled, self.right, self.code = filled, right, code
+        self.url, self.signed_in, self.presses = "about:blank", False, 0
+
+    def goto(self, url, **kwargs):
+        self.url = url if self.signed_in else f"{MAIL}/login"
+
+    def wait_for_load_state(self, *args, **kwargs):
+        pass
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, js):
+        login = not self.signed_in
+        if js is engine._SIGN_IN_JS:
+            asks_code = login and self.code and self.presses > 0
+            filled = login and self.filled and not asks_code
+            return {"password": login and not asks_code, "filled": filled, "user": filled,
+                    "code": asks_code, "press": "click" if filled else ""}  # fmt: skip
+        password = login and not (self.code and self.presses)
+        return {"title": "Sign in" if login else "Inbox", "text": "" if login else "3 new mails",
+                "elements": [], "hasPassword": password}  # fmt: skip
+
+    def locator(self, selector):
+        assert selector == "[data-abdoh-signin]"
+        first = SimpleNamespace(click=lambda timeout: self.press(),
+                                press=lambda key, timeout: self.press())  # fmt: skip
+        return SimpleNamespace(first=first)
+
+    def press(self):
+        self.presses += 1
+        if self.right and not self.code:
+            self.signed_in, self.url = True, f"{MAIL}/inbox"
+
+
+def signing_backend(tmp_path, page, background=True):
+    backend = PlaywrightBackend(tmp_path / "chromium")
+    backend._sessions["a"] = engine._Session("key", page, [MAIL], True, None,
+                                             can_sign_in=background)  # fmt: skip
+    return backend
+
+
+def test_a_background_read_signs_in_with_the_password_edge_keeps(tmp_path):
+    page = SignInPage()
+    backend = signing_backend(tmp_path, page)
+    try:
+        snap = backend.goto("a", f"{MAIL}/inbox")
+    finally:
+        backend.close()
+    assert page.presses == 1 and snap.login_wall is None
+    assert (snap.url, snap.text) == (f"{MAIL}/inbox", "3 new mails")
+    assert backend._sessions["a"].signing_in == 0.0  # its sign-in pages are let through no more
+
+
+def test_it_never_signs_in_without_a_saved_password_a_code_or_in_the_users_window(tmp_path):
+    for page, background in ((SignInPage(filled=False), True),
+                             (SignInPage(code=True), True),
+                             (SignInPage(), False)):  # fmt: skip
+        backend = signing_backend(tmp_path, page, background)
+        try:
+            snap = backend.goto("a", f"{MAIL}/inbox")
+        finally:
+            backend.close()
+        assert snap.login_wall == "needs_login"
+        assert page.presses == (1 if page.code else 0)  # a code: the user types it in
+        if page.code:  # and each try would send them one: not again
+            backend._sessions["a"] = engine._Session("key", page, [MAIL], True, None,
+                                                     can_sign_in=True)  # fmt: skip
+            assert not backend._may_sign_in(backend._sessions["a"], f"{MAIL}/inbox")
+
+
+def test_a_password_that_stopped_working_is_not_tried_again_for_hours(tmp_path):
+    page = SignInPage(right=False)
+    backend = signing_backend(tmp_path, page)
+    try:
+        assert backend.goto("a", f"{MAIL}/inbox").login_wall == "needs_login"
+        assert backend.goto("a", f"{MAIL}/inbox").login_wall == "needs_login"
+        assert page.presses == 1  # not again: the account might lock
+        # The user signs in in Abdoh's window (and saves the new password): Abdoh may try again
+        backend._contexts["key"] = engine._Context(SimpleNamespace(), headless=False,
+                                                   profile_dir=tmp_path)  # fmt: skip
+        backend._window_closed("key")
+        page.right = True
+        assert backend.goto("a", f"{MAIL}/inbox").login_wall is None
+    finally:
+        backend.close()
+    assert page.presses == 2
+
+
+def test_only_signing_in_lets_the_sign_in_service_and_its_forms_through():
+    s = session(allowed=("https://cms.sic.saarland",))
+    idp = "https://idp.uni-saarland.de/idp/profile/SAML2/Redirect/SSO?x=1"
+    s.signing_in = engine.time.monotonic() + 60
+    cases = [
+        (Route(idp, navigation=True), "continued"),
+        (Route("https://idp.uni-saarland.de/idp/profile/SAML2/POST", "POST", True), "continued"),
+        (Route("https://cms.sic.saarland/Shibboleth.sso/SAML2/POST", "POST", True), "continued"),
+        (Route("https://evil.example.com/", navigation=True), "aborted"),
+    ]
+    for route, outcome in cases:
+        PlaywrightBackend._check(s, route)
+        assert route.done == outcome, route.request.url
+    assert s.login_origins == ["https://idp.uni-saarland.de"]
+    s.signing_in = 0.0
+    after = Route(idp, navigation=True)
+    PlaywrightBackend._check(s, after)
+    assert after.done == "aborted" and s.login_hits == [idp]

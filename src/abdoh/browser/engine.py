@@ -17,6 +17,10 @@ window: it waits until the window closes (`ProfileBusy`).
 While the window is open the worker wakes twice a second so Playwright can deliver its events: a
 closed window is noticed at once, and what the user downloads there is saved to their Downloads
 folder (Playwright would otherwise delete it with the browser).
+
+A background tab that meets a sign-in page signs in by itself when Edge fills the form in with a
+password the user let it save in Abdoh's window: Abdoh's code presses Sign in, never the AI, and
+the password never leaves Edge (`_sign_in`). A CAPTCHA or a code stops it: the user signs in.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from abdoh.browser.policy import (
     action_verdict,
     check_request,
     detect_login_wall,
+    is_login_url,
     normalize_origin,
     origin_allowed,
     redact_snapshot,
@@ -58,11 +63,16 @@ NAV_TIMEOUT_MS = 30_000
 MAX_ELEMENTS = 120
 MAX_TAB_STEPS = 200  # where one tab of the user's window went, the latest
 COOKIE_SECONDS = 15.0  # how often the window's sign-ins are noted (and after each page)
+FILL_WAIT_SECONDS = 4.0  # how long Edge may take to fill in a sign-in form it knows
+SIGN_IN_STEPS = 3  # forms in a row (name, then password, say) Abdoh presses Sign in or Next on
+SIGN_IN_SECONDS = 60.0  # the most signing in may take
+SIGN_IN_RETRY_SECONDS = 6 * 3600  # after it failed: not again so soon (or the account locks)
 
 
 def _session_only(cookies: list) -> list:
     """The cookies that would die with the browser (no expiry): the profile keeps the rest."""
     return [c for c in cookies or [] if float(c.get("expires", -1) or -1) < 0]
+
 
 # Numbers the page's links, buttons and fields (data-abdoh-id, so an action can find them again),
 # and reads its text. Password values never leave the page.
@@ -102,6 +112,48 @@ _SNAPSHOT_JS = """() => {
   const text = (document.body ? document.body.innerText : '').trim().slice(0, 40000);
   return { title: document.title || '', text, elements: els, hasPassword: password };
 }""".replace("__MAX__", str(MAX_ELEMENTS))
+
+# A sign-in form Edge filled in with the password it keeps for the site: whether it did, and
+# what to press (marked data-abdoh-signin: the form's Sign in or Next button, else the field, for
+# Enter). Only yes/no leave the page: never what's in the fields.
+_SIGN_IN_JS = """() => {
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = window.getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const filled = (el) => {
+    for (const sel of [':autofill', ':-webkit-autofill']) {
+      try { if (el.matches(sel)) return true; } catch (e) {}
+    }
+    return String(el.value || '').length > 0;
+  };
+  document.querySelectorAll('[data-abdoh-signin]').forEach((el) => {
+    el.removeAttribute('data-abdoh-signin');
+  });
+  const inputs = [...document.querySelectorAll('input')].filter(visible);
+  const kind = (el) => (el.getAttribute('type') || 'text').toLowerCase();
+  const words = (el) => [el.name, el.id, el.getAttribute('autocomplete')].join(' ');
+  const passwords = inputs.filter((el) => kind(el) === 'password');
+  const users = inputs.filter((el) => ['text', 'email', 'tel'].includes(kind(el)) &&
+    /user|mail|login|account|name|ident/i.test(words(el)));
+  const code = inputs.some((el) => el.getAttribute('autocomplete') === 'one-time-code' ||
+    /otp|totp|one.?time|passcode|verification|2fa|mfa/i.test(words(el)));
+  const password = passwords.find(filled);
+  const user = users.find(filled);
+  const field = password || (passwords.length ? null : user);
+  let press = '';
+  if (field) {
+    const form = field.form || field.closest('form');
+    const buttons = form ? [...form.querySelectorAll('button, input[type="submit"]')]
+      .filter(visible)
+      .filter((b) => ['submit', ''].includes((b.getAttribute('type') || '').toLowerCase()) ||
+        kind(b) === 'submit') : [];
+    (buttons[0] || field).setAttribute('data-abdoh-signin', '1');
+    press = buttons[0] ? 'click' : 'enter';
+  }
+  return { password: passwords.length > 0, filled: !!password, user: !!user, code, press };
+}"""
 
 
 class ProfileBusy(RuntimeError):
@@ -249,6 +301,9 @@ class _Session:
     blocked: list[str] = field(default_factory=list)
     downloads: list[Any] = field(default_factory=list)  # Playwright Download objects
     used: float = field(default_factory=time.monotonic)
+    can_sign_in: bool = False  # a background tab: Abdoh may sign in with what Edge keeps
+    signing_in: float = 0.0  # until when its sign-in pages (and their forms) are let through
+    login_origins: list[str] = field(default_factory=list)  # the sign-in pages it went to
 
 
 class PlaywrightBackend(BrowserBackend):
@@ -264,6 +319,8 @@ class PlaywrightBackend(BrowserBackend):
         self._sessions: dict[str, _Session] = {}
         self._user_downloads: list[Any] = []  # from the window, to save to Downloads
         self._closed_windows: list[tuple[Path, list]] = []
+        self._sign_in_failed: dict[tuple[str, str], float] = {}  # (profile, site) -> when
+        self._asks_code: set[tuple[str, str]] = set()  # sites that want a code after it
         self._closed = False
         self.on_interactive_closed = None
 
@@ -509,6 +566,8 @@ class PlaywrightBackend(BrowserBackend):
                 self._sessions.pop(sid, None)
             log.info("Abdoh's browser window was closed")
             self._keep_session_cookies(c, c.session_cookies)
+            for failed in [f for f in self._sign_in_failed if f[0] == key]:
+                del self._sign_in_failed[failed]  # they may have signed in (or saved it) there
             self._closed_windows.append((Path(key), list(c.visits.values())))
 
     def close_interactive(self, profile_dir: Path | None = None) -> None:
@@ -551,7 +610,8 @@ class PlaywrightBackend(BrowserBackend):
             reuse = c.headless and not c.sessions and c.ctx.pages
             page = c.ctx.pages[0] if reuse else c.ctx.new_page()
             sid = secrets.token_hex(6)
-            s = _Session(key, page, list(allowed_origins), read_only, download_dir)
+            s = _Session(key, page, list(allowed_origins), read_only, download_dir,
+                         can_sign_in=c.headless)  # fmt: skip
             if not c.headless:  # a tab in the user's window: only this tab is Abdoh's
                 page.route("**/*", lambda route: self._check(s, route))
             page.on("download", s.downloads.append)
@@ -576,9 +636,16 @@ class PlaywrightBackend(BrowserBackend):
     def _check(s: _Session, route) -> None:
         req = route.request
         navigation = req.is_navigation_request()
+        allowed, read_only = s.allowed, s.read_only
+        if s.signing_in > time.monotonic():  # Abdoh's own code signs in: the site's sign-in
+            origin = normalize_origin(req.url)  # pages, and the forms sent there and back
+            if (navigation and is_login_url(req.url) and origin not in s.allowed
+                    and origin not in s.login_origins):  # fmt: skip
+                s.login_origins.append(origin)
+            allowed, read_only = [*s.allowed, *s.login_origins], False
         ok, reason = check_request(req.url, req.method, is_navigation=navigation,
-                                   resource_type=req.resource_type, allowed_origins=s.allowed,
-                                   read_only=s.read_only)  # fmt: skip
+                                   resource_type=req.resource_type, allowed_origins=allowed,
+                                   read_only=read_only)  # fmt: skip
         if ok:
             route.continue_()
             return
@@ -666,34 +733,132 @@ class PlaywrightBackend(BrowserBackend):
                     return None  # it went on by itself: read where it is
         return None
 
+    def _visit(self, s: _Session, url: str, wait_ms: int) -> PageSnapshot:
+        s.login_hits.clear()
+        s.blocked.clear()
+        exc = self._open(s, url)
+        if exc is not None:
+            if s.login_hits:
+                return PageSnapshot(url=s.login_hits[0], login_wall="needs_login")
+            saved = self._save_downloads(s)  # a file link: Chromium downloads it
+            if saved:
+                return PageSnapshot(
+                    url=url,
+                    title="Downloaded",
+                    downloads=saved,
+                    text="Downloaded: " + ", ".join(Path(p).name for p in saved),
+                )
+            if s.blocked:
+                return PageSnapshot(url=url, error=f"Not allowed: {s.blocked[0]}")
+            return PageSnapshot(url=url, error=f"Couldn't open {url}: {exc}")
+        if wait_ms > 0:
+            try:
+                s.page.wait_for_load_state("networkidle", timeout=min(wait_ms * 4, 8000))
+            except Exception:
+                pass  # pages that keep talking: read what's there
+        return self._read(s)
+
     def goto(self, sid: str, url: str, wait_ms: int = 1200) -> PageSnapshot:
         def work() -> PageSnapshot:
             s = self._session(sid)
+            snap = self._visit(s, url, wait_ms)
+            if snap.login_wall == "needs_login" and self._may_sign_in(s, url):
+                if self._sign_in(s, url):
+                    snap = self._visit(s, url, wait_ms)
+            return snap
+
+        return self._call(work, timeout=NAV_TIMEOUT_MS / 1000 * 2 + SIGN_IN_SECONDS + 30)
+
+    # ----- signing in with the password Edge keeps -----
+
+    def _may_sign_in(self, s: _Session, url: str) -> bool:
+        if not s.can_sign_in:
+            return False  # the user's window: they're there
+        site = (s.key, normalize_origin(url))
+        failed = self._sign_in_failed.get(site, 0.0)
+        return site not in self._asks_code and time.time() - failed > SIGN_IN_RETRY_SECONDS
+
+    def _sign_in(self, s: _Session, url: str) -> bool:
+        """A background tab met a sign-in page. When Edge fills it in with the password it keeps
+        for the site (the user let it save it in Abdoh's window), Abdoh's code presses Sign in
+        (or Next, then Sign in): never the AI, and the password never leaves Edge. It stops at a
+        CAPTCHA, a code (two-factor) or a form Edge didn't fill in. Whether it's signed in now.
+        A password that didn't work isn't tried again for hours (the account might lock); a site
+        that asks for a code after it, not again at all (each try would send one)."""
+        site = (s.key, normalize_origin(url))
+        s.signing_in = time.monotonic() + SIGN_IN_SECONDS
+        s.login_origins.clear()
+        pressed: list[bool] = []
+        try:
+            outcome = self._press_sign_in(s, url, pressed)
+        except Exception as exc:
+            log.info("Couldn't sign in to %s by itself: %s", site[1], exc)
+            outcome = "failed" if pressed else "no"
+        finally:
+            s.signing_in = 0.0
             s.login_hits.clear()
             s.blocked.clear()
-            exc = self._open(s, url)
-            if exc is not None:
-                if s.login_hits:
-                    return PageSnapshot(url=s.login_hits[0], login_wall="needs_login")
-                saved = self._save_downloads(s)  # a file link: Chromium downloads it
-                if saved:
-                    return PageSnapshot(
-                        url=url,
-                        title="Downloaded",
-                        downloads=saved,
-                        text="Downloaded: " + ", ".join(Path(p).name for p in saved),
-                    )
-                if s.blocked:
-                    return PageSnapshot(url=url, error=f"Not allowed: {s.blocked[0]}")
-                return PageSnapshot(url=url, error=f"Couldn't open {url}: {exc}")
-            if wait_ms > 0:
-                try:
-                    s.page.wait_for_load_state("networkidle", timeout=min(wait_ms * 4, 8000))
-                except Exception:
-                    pass  # pages that keep talking: read what's there
-            return self._read(s)
+        if outcome == "ok":
+            log.info("Signed in to %s with the password Edge keeps", site[1])
+        elif outcome == "code":
+            log.info("%s asks for a code after the password: the user signs in there", site[1])
+            self._asks_code.add(site)
+        elif outcome == "failed":
+            log.info("Signing in to %s by itself didn't work: the user signs in", site[1])
+            self._sign_in_failed[site] = time.time()
+        return outcome == "ok"
 
-        return self._call(work)
+    def _press_sign_in(self, s: _Session, url: str, pressed: list[bool]) -> str:
+        """ "ok" (signed in), "no" (nothing pressed), "failed" or "code" (it asks for one)."""
+        page = s.page
+        if s.login_hits:  # the sign-in page is another site's (the university's): go again
+            s.login_hits.clear()
+            s.blocked.clear()
+            if self._open(s, url) is not None:
+                return "no"
+        for _ in range(SIGN_IN_STEPS):
+            form = self._filled_form(page)
+            if not form.get("press") or form.get("code"):
+                return "failed" if pressed else "no"  # nothing Edge filled in, or a code
+            if self._read(s).login_wall == "captcha":
+                return "failed" if pressed else "no"
+            target = page.locator("[data-abdoh-signin]").first
+            if form["press"] == "click":
+                target.click(timeout=10_000)
+            else:
+                target.press("Enter", timeout=10_000)
+            pressed.append(True)
+            try:  # the form goes, and (signing in elsewhere) comes back to the site
+                page.wait_for_timeout(1500)
+                page.wait_for_load_state("domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                pass
+            snap = self._read(s)
+            if not snap.login_wall and not snap.error and origin_allowed(snap.url, s.allowed):
+                return "ok"
+            if form.get("filled") or snap.login_wall == "captcha" or snap.error:
+                try:  # the password didn't do it: once only
+                    after = page.evaluate(_SIGN_IN_JS) or {}
+                except Exception:
+                    after = {}
+                return "code" if after.get("code") else "failed"
+        return "failed"
+
+    @staticmethod
+    def _filled_form(page) -> dict:
+        """What _SIGN_IN_JS finds once Edge filled the form in (it takes a moment), or as it is
+        after FILL_WAIT_SECONDS."""
+        form: dict = {}
+        for _ in range(int(FILL_WAIT_SECONDS / 0.4)):
+            try:
+                form = page.evaluate(_SIGN_IN_JS) or {}
+            except Exception:  # still on its way to the sign-in page
+                form = {}
+            if form.get("filled"):
+                break
+            page.wait_for_timeout(400)
+        return form
 
     def act(self, sid: str, action: dict, wait_ms: int = 800) -> PageSnapshot:
         def work() -> PageSnapshot:
