@@ -317,6 +317,7 @@ class Daemon:
         router.on_mail_view = self._on_mail_view
         router.on_watch_for = self._watch_for
         self._browser = None
+        self._pending_browser_approval = None
         router.on_browser = self._browser_action
         self._routines = None
         self._notifier = None
@@ -409,7 +410,9 @@ class Daemon:
                 except Exception:
                     log.debug("Couldn't persist allow_browser=True", exc_info=True)
             try:
-                mgr.open_interactive(url=target)
+                site = mgr.open_interactive(url=target)
+                if site is not None:
+                    self._ensure_default_routine(site)
                 self.bus.emit("browser_status", mgr.status())
                 return ""
             except Exception as e:
@@ -441,11 +444,63 @@ class Daemon:
         from abdoh.browser.agent import BrowserAgent
 
         agent = BrowserAgent(mgr, brain)
-        res = agent.run(site, raw, read_only=True)
-        if res.needs_login:
+        res = agent.run(site, raw, read_only=(site.trust != "ask_first"))
+        if res.get("needs_login"):
             self.bus.emit("browser_status", mgr.status())
             return f"{site.name} needs you to sign in again. Open Abdoh's browser to log in."
-        return res.answer or f"Checked {site.name}, but nothing came back."
+        if res.get("needs_approval"):
+            act = res.get("action") or {}
+            target_label = act.get("label") or act.get("text") or ""
+            summary = f"{act.get('action', 'act')} '{target_label}' on {site.name}"
+            self._pending_browser_approval = {
+                "site_id": site.id,
+                "site_name": site.name,
+                "url": res.get("url") or site.url,
+                "action": act,
+                "summary": summary.strip(),
+                "screenshot_b64": res.get("screenshot_b64") or "",
+            }
+            self.bus.emit("browser_approval", self._pending_browser_approval)
+            return (
+                f"Before I {summary.strip()}, please approve it on the Browser page "
+                f"(or say 'approve browser action')."
+            )
+        if not res.get("ok"):
+            return res.get("error") or f"Couldn't check {site.name}."
+        return res.get("summary") or f"Checked {site.name}, but nothing came back."
+
+    def _ensure_default_routine(self, site) -> None:
+        """Auto-create a default read-only routine for a newly signed-in site if none exists."""
+        store = self.routines_store()
+        source_tag = f"browser:{site.id}"
+        if any(source_tag in r.sources for r in store.list_routines()):
+            return
+        store.add(
+            what=f"Track changes and updates on {site.name}",
+            schedule="every 2h",
+            mode="ongoing",
+            sources=[source_tag],
+            name=f"Watch {site.name}",
+        )
+        self.bus.emit("routines", [r.to_dict() for r in store.list_routines()])
+
+    def approve_browser_action(self, approve: bool) -> dict:
+        """Approve or deny a pending `ask_first` browser mutation."""
+        pending = self._pending_browser_approval
+        self._pending_browser_approval = None
+        self.bus.emit("browser_approval", None)
+        if pending is None:
+            return {"ok": False, "error": "No pending browser action."}
+        if not approve:
+            return {"ok": True, "cancelled": True, "summary": "Cancelled browser action."}
+        mgr = self.browser_manager()
+        site = mgr.vault.get(pending["site_id"])
+        if site is None:
+            return {"ok": False, "error": "Site no longer exists."}
+        from abdoh.browser.agent import BrowserAgent
+
+        agent = BrowserAgent(mgr, self.router.brain)
+        return agent.execute_approved(site, pending["url"], pending["action"])
 
     def _use_brain(self, brain) -> None:
         """Switch to a brain made from the settings as they are now. If nothing about Claude

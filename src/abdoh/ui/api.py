@@ -1275,6 +1275,8 @@ class AppApi:
             site = mgr.open_interactive(
                 url=str(url or "").strip(), profile=str(profile or "general")
             )
+            if site is not None:
+                self._daemon._ensure_default_routine(site)
             st = mgr.status()
             self._daemon.bus.emit("browser_status", st)
             return {
@@ -1356,6 +1358,12 @@ class AppApi:
 
     def browser_deadlines(self, days=14) -> list[dict]:
         return self._routines_store().all_upcoming_deadlines(days=int(days or 14))
+
+    def browser_pending_approval(self) -> dict | None:
+        return self._daemon._pending_browser_approval
+
+    def browser_approve(self, approve=True) -> dict:
+        return self._daemon.approve_browser_action(bool(approve))
 
     # ----- Abdoh's log (Settings → Advanced → Log) -----
 

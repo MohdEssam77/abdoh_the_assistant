@@ -4,7 +4,7 @@
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   let root = null;
-  let state = { status: null, sites: [], routines: [], deadlines: [], loading: false };
+  let state = { status: null, sites: [], routines: [], deadlines: [], approval: null, loading: false };
 
   function fmtDue(iso, hoursLeft) {
     if (!iso) return "—";
@@ -62,6 +62,16 @@
         </div>
         <p class="browser-safety-note">Safety tip: sign into university portals and everyday tools here, not your primary banking or password manager. Background checks are strictly read-only and domain-locked.</p>
       </div>
+
+      ${state.approval ? `
+        <div class="banner browser-auth-banner" data-kind="warn">
+          <div class="text">
+            <b>Approval needed:</b> Abdoh wants to <b>${esc(state.approval.summary)}</b>.
+          </div>
+          <button class="btn small primary" id="br-approve-yes">Approve</button>
+          <button class="btn small" id="br-approve-no">Deny</button>
+        </div>
+      ` : ""}
 
       ${pausedAuth.length ? `
         <div class="banner browser-auth-banner" data-kind="warn">
@@ -166,13 +176,14 @@
     const api = Abdoh.api;
     if (!api.browser_status) return;
     try {
-      const [status, sites, routines, deadlines] = await Promise.all([
+      const [status, sites, routines, deadlines, approval] = await Promise.all([
         api.browser_status(),
         api.browser_sites ? api.browser_sites() : [],
         api.routines_list ? api.routines_list() : [],
         api.browser_deadlines ? api.browser_deadlines(14) : [],
+        api.browser_pending_approval ? api.browser_pending_approval() : null,
       ]);
-      state = { status, sites: sites || [], routines: routines || [], deadlines: deadlines || [], loading: false };
+      state = { status, sites: sites || [], routines: routines || [], deadlines: deadlines || [], approval: approval || null, loading: false };
       render();
     } catch (e) {
       if (Abdoh.toast) Abdoh.toast(`Couldn't load Browser page: ${e}`, "error");
@@ -202,6 +213,23 @@
       const go = () => openBrowser(urlInput.value.trim());
       openUrlBtn.onclick = go;
       urlInput.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    }
+
+    const approveYes = root.querySelector("#br-approve-yes");
+    if (approveYes) {
+      approveYes.onclick = async () => {
+        const res = await Abdoh.api.browser_approve(true);
+        if (Abdoh.toast) Abdoh.toast(res && res.summary ? res.summary : "Action approved.");
+        refresh();
+      };
+    }
+    const approveNo = root.querySelector("#br-approve-no");
+    if (approveNo) {
+      approveNo.onclick = async () => {
+        await Abdoh.api.browser_approve(false);
+        if (Abdoh.toast) Abdoh.toast("Action cancelled.");
+        refresh();
+      };
     }
 
     const relogin = root.querySelector("#br-relogin-banner");
@@ -270,6 +298,7 @@
       if (Abdoh.on) {
         Abdoh.on("browser_status", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
         Abdoh.on("routines", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
+        Abdoh.on("browser_approval", () => { if (document.getElementById("page-browser")?.classList.contains("active")) refresh(); });
       }
       if (new URLSearchParams(location.search).get("page") === "browser") {
         setTimeout(() => document.querySelector('.nav button[data-page="browser"]')?.click(), 150);

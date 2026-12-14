@@ -215,3 +215,25 @@ class BrowserAgent:
                 ]
 
         return {"ok": False, "error": "Reached maximum browser steps without finishing."}
+
+    def execute_approved(self, site, url: str, action: dict[str, Any]) -> dict[str, Any]:
+        """Execute a single previously paused `ask_first` mutating action after user approval."""
+        if site.trust == "blocked":
+            return {"ok": False, "error": f"{site.name} is blocked."}
+        res = self.manager.fetch(
+            url or site.url,
+            read_only=False,
+            actions=[action],
+            screenshot=False,
+        )
+        if res.get("needs_login"):
+            return {"ok": False, "needs_login": True, "url": res.get("url", url)}
+        if not res.get("ok"):
+            return {"ok": False, "error": res.get("error", "Couldn't complete the browser action.")}
+        snap: PageSnapshot = res["snapshot"]
+        where = snap.title or snap.url
+        return {
+            "ok": True,
+            "summary": f"Completed '{action.get('action')}' on {site.name} ({where}).",
+            "url": snap.url,
+        }
