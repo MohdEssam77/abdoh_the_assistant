@@ -221,3 +221,18 @@ def test_a_download_is_told_where_it_really_is(tmp_path):
     assert until(lambda: done)
     assert done == [("Got it. Saved in your Downloads folder: Exercise_Sheet_01.pdf.", False)]
     assert daemon._browser.downloads_dir == user_downloads()
+
+
+def test_after_a_task_abdoh_says_the_answer_once(tmp_path):
+    daemon, backend, site, _, said, done = make(tmp_path)
+    backend.files[(CMS, 1)] = "Exercise_Set_1.pdf"
+    backend.pages[CMS] = PageSnapshot(url=CMS, elements=[{"id": 1, "tag": "a", "label": "Sheet 1"}])
+    finished = json.dumps({"action": "done", "summary": "Saved Exercise_Set_1.pdf."})
+    daemon.router.brain = FakeBrain(['{"action": "download", "id": 1}', finished])
+    daemon._browser_action("On cms.sic.saarland, open the course and download the first sheet")
+    assert until(lambda: done)
+    assert done == [("Saved Exercise_Set_1.pdf.", False)]  # the file named once
+    job = daemon.jobs.add("On cms.sic.saarland, open the course and download the first sheet")
+    job.named = job.answer_only = True
+    Daemon._job_done(daemon, job, "Saved Exercise_Set_1.pdf.", False)
+    assert said[-1] == "Saved Exercise_Set_1.pdf."  # not "Done with On cms.sic.saarland, ..."

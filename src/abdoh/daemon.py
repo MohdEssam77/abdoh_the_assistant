@@ -564,6 +564,7 @@ class Daemon:
         agent = BrowserAgent(mgr, brain)
         job = self.jobs.add(raw, self.phone_now(), [agent.stop])  # it names the site
         job.named = True
+        job.answer_only = True  # its title is the AI's own instruction: the answer says it all
         threading.Thread(target=lambda: self._browser_task_ended(job, site, agent.run(site, raw)),
                          daemon=True, name="abdoh-browser-task").start()  # fmt: skip
         return ""
@@ -613,10 +614,11 @@ class Daemon:
         if files:  # where they really are (the AI's words may not say)
             from abdoh.browser.engine import user_downloads
 
-            names = ", ".join(f.name for f in files)
             where = files[0].parent
             place = "your Downloads folder" if where == user_downloads() else str(where)
-            answer = f"{answer} Saved in {place}: {names}."
+            unsaid = [f.name for f in files if f.name not in answer]
+            if unsaid:
+                answer = f"{answer} Saved in {place}: {', '.join(unsaid)}.".strip()
         self.jobs.finish(job, "done" if ok else "failed")
         self._job_done(job, answer, not ok)
 
@@ -1483,7 +1485,9 @@ class Daemon:
 
     def _job_done(self, job, answer: str, failed: bool) -> None:
         name = job.title if getattr(job, "named", False) else f"what you asked: {job.title}"
-        if failed:
+        if getattr(job, "answer_only", False) and answer:
+            text = f"I couldn't finish that. {answer}" if failed else answer
+        elif failed:
             text = f"I couldn't finish {name}. {answer}".strip()
         elif answer:
             text = f"Done with {name}. {answer}"
