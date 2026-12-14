@@ -30,6 +30,13 @@ log = logging.getLogger(__name__)
 TRUST_TIERS = ("read_only", "ask_first", "blocked")
 LOGIN_STATES = ("ok", "needs_login", "unknown")
 _SAFE_SLUG = re.compile(r"[^a-z0-9_-]+")
+_URLISH = re.compile(r"https?://\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,}\b", re.I)
+# Words that say nothing about which site is meant.
+_COMMON_WORDS = {
+    "www", "https", "http", "com", "de", "org", "net", "edu", "the", "my", "a", "an", "on", "in",
+    "of", "for", "and", "to", "check", "read", "open", "site", "page", "what", "is", "are",
+    "new", "any", "all", "me", "your", "browser",
+}  # fmt: skip
 
 
 def _slug(text: str, fallback: str = "site") -> str:
@@ -198,6 +205,30 @@ class SiteVault:
                 if site.name.lower() == low or (origin and origin in site.allowed_origins):
                     return Site.from_dict(site.to_dict())
         return None
+
+    def find(self, text: str) -> Site | None:
+        """The site a request is about: its id, name or URL, a URL or host in the text, or the
+        site sharing the most words with it ("check my CMS courses" -> cms.sic.saarland)."""
+        text = str(text or "").strip()
+        site = self.get(text)
+        if site is not None:
+            return site
+        for found in _URLISH.findall(text):
+            site = self.get(found)
+            if site is not None:
+                return site
+        words = set(re.findall(r"[a-z0-9]+", text.lower())) - _COMMON_WORDS
+        if not words:
+            return None
+        best, score = None, 0
+        with self._lock:
+            for s in self._sites.values():
+                host = urlparse(s.url).hostname or ""
+                hay = set(re.findall(r"[a-z0-9]+", f"{s.name} {s.id} {host}".lower()))
+                hits = len(words & (hay - _COMMON_WORDS))
+                if hits > score:
+                    best, score = s, hits
+        return Site.from_dict(best.to_dict()) if best is not None else None
 
     def register(
         self,

@@ -1,109 +1,202 @@
-"""Unit tests for learn-once site recipes, zero-token hash gate, and multi-AI browser agent
-(Story 227)."""
+"""Learn once, check cheaply, and the browser agent (ABDOH_EPIC_16.md, stories 227 and 231)."""
 
-from contextlib import contextmanager
+import json
 
-from test_browser_engine import FakeBrowserBackend
+from browser_fakes import FakeBackend, FakeBrain
 
-from abdoh.browser.agent import BrowserAgent
+from abdoh.browser.agent import BrowserAgent, parse_action
 from abdoh.browser.engine import BrowserManager, PageSnapshot
-from abdoh.browser.recipes import SiteRecipe, content_hash, normalize_content, run_recipe
+from abdoh.browser.recipes import (
+    SiteRecipe,
+    content_hash,
+    is_feed,
+    normalize_content,
+    parse_ical,
+    run_recipe,
+)
+
+HOME = "https://cms.sic.saarland/"
+ML = "https://cms.sic.saarland/ml26"
+GOTO_ML = json.dumps({"action": "goto", "url": ML})
 
 
-class FakeBrain:
-    def __init__(self, replies: list[str]):
-        self.replies = list(replies)
-        self.prompts: list[str] = []
-        self.apart_calls = 0
-
-    @contextmanager
-    def apart(self, timeout: float = 60.0):
-        self.apart_calls += 1
-        yield
-
-    def stream(self, prompt: str):
-        self.prompts.append(prompt)
-        yield self.replies.pop(0) if self.replies else '{"action":"done","summary":"ok"}'
-
-
-def test_normalize_content_strips_volatile_timestamps_and_tokens():
-    a = "Sheet 1 due Friday\nUpdated 12:34:56\ncsrf=abcdef1234567890"
-    b = "Sheet 1 due Friday\nUpdated 19:01:02\ncsrf=zzzzzz9999999999"
+def test_volatile_parts_dont_change_the_hash():
+    a = "Sheet 1 due Friday\nUpdated 12:34:56\ncsrf=abcdef1234567890\nvor 5 Minuten"
+    b = "Sheet 1 due Friday\nUpdated 19:01:02\ncsrf=zzzzzz9999999999\nvor 7 Minuten"
     assert normalize_content(a) == normalize_content(b)
     assert content_hash(a) == content_hash(b)
 
 
-def test_recipe_zero_token_hash_gate_and_diff(tmp_path):
-    url = "https://cms.sic.saarland/ml26"
-    backend = FakeBrowserBackend(
-        {url: PageSnapshot(url=url, title="ML26", text="Sheet 1 due 15.12.\nClock 10:00:01")}
+def test_the_hash_gate(tmp_path):
+    backend = FakeBackend(
+        {ML: PageSnapshot(url=ML, title="ML26", text="Sheet 1 due 15.12.\n10:00:01")}
     )
     mgr = BrowserManager(tmp_path, backend=backend)
-    site = mgr.vault.register(url, name="ML26")
-    recipe = SiteRecipe(urls=[url])
-
-    # Run 1: initial content -> changed=True, ai_needed=True
-    r1 = run_recipe(mgr, site, recipe)
-    assert r1["ok"] is True and r1["changed"] is True and r1["ai_needed"] is True
-    assert "<untrusted_page_content" in r1["fenced"]
-
-    # Run 2: only ticking clock changed -> hash identical -> 0 AI calls!
-    backend.responses[url] = PageSnapshot(
-        url=url, title="ML26", text="Sheet 1 due 15.12.\nClock 10:05:44"
+    site = mgr.vault.register(ML, name="ML26")
+    recipe = SiteRecipe(urls=[ML])
+    first = run_recipe(mgr, site, recipe)
+    assert first["ok"] and first["changed"] and "Sheet 1" in first["text"]
+    backend.pages[ML] = PageSnapshot(url=ML, title="ML26", text="Sheet 1 due 15.12.\n10:05:44")
+    same = run_recipe(mgr, site, recipe, last_hash=first["hash"], last_text=first["text"])
+    assert same == {"ok": True, "changed": False, "hash": first["hash"]}  # no AI needed
+    backend.pages[ML] = PageSnapshot(
+        url=ML, title="ML26", text="Sheet 1 due 15.12.\nSheet 2 due 22.12."
     )
-    r2 = run_recipe(mgr, site, recipe)
-    assert r2["ok"] is True and r2["changed"] is False and r2["ai_needed"] is False
-
-    # Run 3: new sheet added -> changed=True with compact diff
-    backend.responses[url] = PageSnapshot(
-        url=url, title="ML26", text="Sheet 1 due 15.12.\nSheet 2 due 22.12."
-    )
-    r3 = run_recipe(mgr, site, recipe)
-    assert r3["ok"] is True and r3["changed"] is True and "+Sheet 2 due 22.12." in r3["diff"]
+    more = run_recipe(mgr, site, recipe, last_hash=first["hash"], last_text=first["text"])
+    assert more["changed"] and "+Sheet 2 due 22.12." in more["diff"]
+    assert "last_text" not in json.dumps(
+        mgr.vault.get(site.id).to_dict()
+    )  # page text not kept there
 
 
-def test_browser_agent_uses_single_apart_saves_recipe_and_enforces_gates(tmp_path):
-    url1 = "https://cms.sic.saarland/"
-    url2 = "https://cms.sic.saarland/ml26"
-    backend = FakeBrowserBackend(
-        {
-            url1: PageSnapshot(
-                url=url1,
-                title="CMS Home",
-                text="Your courses: ML26",
-                elements=[{"id": 1, "tag": "a", "label": "ML26", "href": url2}],
-            ),
-            url2: PageSnapshot(
-                url=url2,
-                title="ML26",
-                text="Exercise Sheet 3 due 20.12.",
-                elements=[{"id": 1, "tag": "button", "label": "Submit Solution"}],
-            ),
-        }
+def test_a_recipe_only_reads_the_sites_own_addresses(tmp_path):
+    backend = FakeBackend()
+    mgr = BrowserManager(tmp_path, backend=backend)
+    site = mgr.vault.register(HOME)
+    mgr.vault.set_recipe(site.id, {"urls": ["https://evil.example.com/", ML]})
+    assert SiteRecipe.of(mgr.vault.get(site.id)).urls == [ML]
+    res = run_recipe(mgr, site, SiteRecipe(urls=["https://evil.example.com/x"]))
+    assert res["ok"] and backend.visits == [HOME]
+
+
+def test_login_wall_and_window_open_say_so(tmp_path):
+    backend = FakeBackend(
+        {ML: PageSnapshot(url="https://idp.uni-saarland.de/", login_wall="needs_login")}
     )
     mgr = BrowserManager(tmp_path, backend=backend)
-    brain = FakeBrain(
-        [
-            '{"action": "click", "id": 1, "label": "ML26"}',
-            '{"action": "done", "summary": "Sheet 3 is due 20.12.", "recipe_urls": ["https://cms.sic.saarland/ml26"]}',
-        ]
-    )
+    site = mgr.vault.register(ML)
+    recipe = SiteRecipe(urls=[ML])
+    assert run_recipe(mgr, site, recipe)["needs_login"] is True
+    assert recipe.broken_count == 0  # not broken: signed out
+    mgr.open_interactive(ML)
+    assert run_recipe(mgr, site, recipe)["deferred"] is True
+
+
+ICS = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:42@cms
+SUMMARY:Sheet 5 deadline\\, Machine Learning
+CATEGORIES:Machine Learning
+DTSTART;TZID=Europe/Berlin:20991220T235900
+URL:https://cms.sic.saarland/ml26/sheet5
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Long gone
+DTSTART:20200101T100000Z
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def test_an_ical_feed_needs_no_browser_and_no_ai(tmp_path):
+    assert is_feed("https://cms.sic.saarland/calendar/export.ics?token=1")
+    assert is_feed("https://moodle.example.de/calendar/export_execute.php?x=1&format=ical")
+    assert not is_feed(ML)
+    items = parse_ical(ICS)
+    assert [(i["title"], i["course"], i["url"], i["uid"]) for i in items] == [
+        ("Sheet 5 deadline, Machine Learning", "Machine Learning",
+         "https://cms.sic.saarland/ml26/sheet5", "42@cms")]  # fmt: skip
+    assert items[0]["due_at"].startswith("2099-12-20T23:59")  # Berlin time (or this computer's)
+    backend = FakeBackend()
+    mgr = BrowserManager(tmp_path, backend=backend)
+    site = mgr.vault.register(HOME)
+    feed = "https://cms.sic.saarland/export.ics"
+    res = run_recipe(mgr, site, SiteRecipe(urls=[feed]), http_get=lambda url: ICS)
+    assert res["items"][0]["title"].startswith("Sheet 5") and backend.launches == 0
+
+
+def test_parse_action_finds_the_json():
+    assert parse_action('Sure.\n```json\n{"action": "click", "id": 2}\n```') == {
+        "action": "click",
+        "id": 2,
+    }
+    assert parse_action("no json here") is None
+
+
+def agent_site(tmp_path):
+    backend = FakeBackend({
+        HOME: PageSnapshot(url=HOME, title="CMS", text="Your courses",
+                           elements=[{"id": 1, "tag": "a", "label": "ML26", "href": ML},
+                                     {"id": 2, "tag": "button", "label": "Show archived"}]),
+        ML: PageSnapshot(url=ML, title="ML26", text="Sheet 3 due 20.12.",
+                         elements=[{"id": 1, "tag": "button", "label": "Submit solution"},
+                                   {"id": 2, "tag": "input", "input_type": "password",
+                                    "label": "Password"},
+                                   {"id": 3, "tag": "input", "input_type": "text",
+                                    "label": "Search"}]),
+    })  # fmt: skip
+    mgr = BrowserManager(tmp_path, backend=backend)
+    return backend, mgr, mgr.vault.register(HOME, name="CMS")
+
+
+def test_the_agent_reads_in_one_tab_and_one_conversation_and_learns_the_pages(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    backend.links[(HOME, 2)] = HOME
+    brain = FakeBrain([
+        '{"action": "click", "id": 2}',  # a button: clicked in the same tab
+        '{"action": "click", "id": 1}',  # a link: opened
+        json.dumps({"action": "done", "summary": "Sheet 3 is due Saturday.",
+                    "pages": [ML, "https://evil.example.com/"]}),
+    ])  # fmt: skip
+    res = BrowserAgent(mgr, brain).run(site, "What's due in ML?")
+    assert res["ok"] and res["summary"] == "Sheet 3 is due Saturday."
+    assert brain.apart_calls == 1 and backend.launches == 1
+    assert backend.acts == [{"action": "click", "id": 2}]
+    assert "<untrusted_page_content" in brain.prompts[0] and "What's due in ML?" in brain.prompts[0]
+    assert "What's due" not in brain.prompts[1]  # the same conversation: told once
+    assert mgr.vault.get(site.id).recipe["urls"] == [ML]  # only the site's own pages
+
+
+def test_read_only_refuses_changes_and_never_types_a_password(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    brain = FakeBrain([
+        GOTO_ML,
+        '{"action": "click", "id": 1}',
+        '{"action": "type", "id": 2, "text": "hunter2"}',
+        '{"action": "type", "id": 3, "text": "sheet"}',
+        '{"action": "done", "summary": "Read-only: not submitted."}',
+    ])  # fmt: skip
+    res = BrowserAgent(mgr, brain).run(site, "Submit my solution")
+    assert res["ok"]
+    assert "Not allowed" in brain.prompts[2] and "Not allowed" in brain.prompts[3]
+    assert backend.acts == [{"action": "type", "id": 3, "text": "sheet"}]  # typing a search is fine
+
+
+def test_ask_first_waits_for_the_ok_then_goes_on_in_the_same_tab(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    mgr.vault.set_trust(site.id, "ask_first")
+    site = mgr.vault.get(site.id)
+    brain = FakeBrain([GOTO_ML, '{"action": "click", "id": 1}'])
     agent = BrowserAgent(mgr, brain)
-    res = agent.run_task("Check my ML26 deadlines", url1, read_only=True)
-    assert res["ok"] is True
-    assert "Sheet 3" in res["summary"]
-    assert brain.apart_calls == 1  # single apart() session for the entire multi-step loop!
-    saved_site = mgr.vault.get(url1)
-    assert saved_site.recipe["urls"] == [url2]
+    res = agent.run(site, "Submit my solution")
+    paused = res["paused"]
+    view = paused.view()
+    assert view["summary"].startswith("click “Submit solution”") and view["screenshot_b64"]
+    assert backend.acts == [] and len(backend.sessions) == 1  # nothing done; the tab waits
+    brain.replies = ['{"action": "done", "summary": "Submitted."}']
+    done = agent.resume(paused, approved=True)
+    assert done == {"ok": True, "summary": "Submitted.", "url": ML, "downloads": []}
+    assert backend.acts == [
+        {"action": "click", "id": 1, "label": "Submit solution", "approved": True}
+    ]
+    assert "the user approved" in brain.prompts[-1] and backend.sessions == {}
+    # the answer may come on another thread: a conversation of its own
+    assert brain.apart_calls == 2
 
-    # Read-only blocks mutating click
-    brain_ro = FakeBrain(['{"action": "click", "id": 1, "label": "Submit Solution"}'])
-    blocked = BrowserAgent(mgr, brain_ro).run_task("Submit it", url2, read_only=True)
-    assert blocked["ok"] is False and "read-only" in blocked["error"].lower()
 
-    # ask_first pauses for explicit user approval with action summary
-    mgr.vault.set_trust(saved_site.id, "ask_first")
-    brain_af = FakeBrain(['{"action": "click", "id": 1, "label": "Submit Solution"}'])
-    paused = BrowserAgent(mgr, brain_af).run_task("Submit it", url2, read_only=False)
-    assert paused["ok"] is False and paused["needs_approval"] is True
-    assert paused["action"]["label"] == "Submit Solution"
+def test_no_closes_the_tab_and_does_nothing(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    mgr.vault.set_trust(site.id, "ask_first")
+    brain = FakeBrain([GOTO_ML, '{"action": "click", "id": 1}'])
+    agent = BrowserAgent(mgr, brain)
+    paused = agent.run(mgr.vault.get(site.id), "Submit")["paused"]
+    assert agent.resume(paused, approved=False)["summary"] == "OK, I didn't do it."
+    assert backend.acts == [] and backend.sessions == {}
+
+
+def test_a_stopped_task_stops(tmp_path):
+    _, mgr, site = agent_site(tmp_path)
+    agent = BrowserAgent(mgr, FakeBrain([]))
+    agent.stop()
+    assert agent.run(site, "anything") == {"ok": False, "error": "Stopped."}

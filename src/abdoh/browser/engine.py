@@ -1,75 +1,103 @@
-"""Dedicated-thread Playwright browser engine for Abdoh (Story 226).
+"""Abdoh's own browser: Playwright on one dedicated thread (ABDOH_EPIC_16.md, story 226).
 
-Playwright's Python sync API is strictly thread-affine (greenlets). Every Playwright call—both
-the user's interactive headed window and background headless checks—runs on ONE dedicated
-worker thread behind a request queue + ``Future`` bridge so UI, voice daemon, and housekeeping
-threads never collide and never hit Chromium profile-lock errors.
+Playwright's sync API belongs to the thread that started it (greenlets), and Abdoh asks from the
+window, the voice daemon and the housekeeping tick. So every Playwright call runs on ONE worker
+thread behind a queue and a Future (`PlaywrightBackend._call`).
 
-On Windows, prefers already-installed Microsoft Edge (``channel="msedge"``) or Chrome
-(``channel="chrome"``) with an isolated ``--user-data-dir=<app_dir>/browser/profiles/<profile>``
-so there is 0 MB browser download and far fewer bot/SSO blocks.
+On Windows it drives the Edge (or Chrome) already installed, never the user's own profile: each
+profile is its own user-data-dir, `<app_dir>/browser/profiles/<profile>/`, kept between runs
+(cookies, IndexedDB, device trust: no 2FA every time). Without Edge or Chrome, Playwright's
+Chromium is downloaded once into `<app_dir>/browser/chromium/`.
+
+A *session* is one tab Abdoh reads in (headless; or, for something the user asked for while
+Abdoh's window is open on that profile, a tab in that window). Sessions on one profile share its
+browser: Chromium can't open one profile twice. A background check never takes over the user's
+window: it waits until the window closes (`ProfileBusy`).
+
+While the window is open the worker wakes twice a second so Playwright can deliver its events: a
+closed window is noticed at once, and what the user downloads there is saved to their Downloads
+folder (Playwright would otherwise delete it with the browser).
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import concurrent.futures
 import logging
 import os
 import queue
-import shutil
+import re
+import secrets
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from abdoh.browser.policy import (
+    action_verdict,
     check_request,
     detect_login_wall,
-    is_mutating_action,
     normalize_origin,
+    origin_allowed,
     redact_snapshot,
 )
 from abdoh.browser.vault import Site, SiteVault
 
 log = logging.getLogger(__name__)
 
+PUMP_SECONDS = 0.5  # how often the worker lets Playwright deliver events while a window is open
+SESSION_IDLE_SECONDS = 15 * 60  # a session nobody used for this long is closed
+NAV_TIMEOUT_MS = 30_000
+MAX_ELEMENTS = 120
+
+# Numbers the page's links, buttons and fields (data-abdoh-id, so an action can find them again),
+# and reads its text. Password values never leave the page.
 _SNAPSHOT_JS = """() => {
   const els = [];
   const nodes = document.querySelectorAll(
-    'a[href], button, input, select, textarea, [role="button"], [role="link"]'
+    'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], ' +
+    '[role="tab"], [role="menuitem"], [onclick]'
   );
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = window.getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
   let idx = 0;
   for (const el of nodes) {
-    if (idx >= 120) break;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) continue;
-    idx += 1;
+    el.removeAttribute('data-abdoh-id');
+    if (idx >= __MAX__ || !visible(el)) continue;
     const tag = el.tagName.toLowerCase();
     const itype = (el.getAttribute('type') || '').toLowerCase();
+    if (tag === 'input' && itype === 'hidden') continue;
+    idx += 1;
+    el.setAttribute('data-abdoh-id', String(idx));
     const label = (
       el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') ||
-      el.getAttribute('title') || el.getAttribute('name') || ''
-    ).trim().slice(0, 120);
-    const val = itype === 'password' ? '[REDACTED]' : String(el.value || '').slice(0, 120);
+      el.getAttribute('title') || el.getAttribute('value') || el.getAttribute('name') || ''
+    ).replace(/\\s+/g, ' ').trim().slice(0, 120);
+    const value = itype === 'password' ? '' : String(el.value || '').slice(0, 120);
     els.push({
-      id: idx,
-      tag,
+      id: idx, tag, input_type: itype, label, value,
       role: (el.getAttribute('role') || '').toLowerCase(),
-      input_type: itype,
       name: (el.getAttribute('name') || '').slice(0, 80),
-      label,
       href: tag === 'a' ? (el.href || '').slice(0, 300) : '',
-      value: val,
     });
   }
-  const hasPassword = !!document.querySelector('input[type="password"]');
-  const text = (document.body ? document.body.innerText : '').trim().slice(0, 24000);
-  return { title: document.title || '', text, elements: els, hasPassword };
-}"""
+  const password = [...document.querySelectorAll('input[type="password"]')].some(visible);
+  const text = (document.body ? document.body.innerText : '').trim().slice(0, 40000);
+  return { title: document.title || '', text, elements: els, hasPassword: password };
+}""".replace("__MAX__", str(MAX_ELEMENTS))
+
+
+class ProfileBusy(RuntimeError):
+    """Abdoh's browser window has this profile open, and the work may not use it."""
 
 
 @dataclass
@@ -78,16 +106,17 @@ class PageSnapshot:
     title: str = ""
     text: str = ""
     elements: list[dict] = field(default_factory=list)
-    login_wall: str | None = None
+    login_wall: str | None = None  # "needs_login" | "captcha" | None
     screenshot_b64: str = ""
-    cookies: list[dict] = field(default_factory=list)
     downloads: list[str] = field(default_factory=list)
     deferred: bool = False
     error: str = ""
 
 
 class BrowserBackend:
-    """Fakeable interface for browser operations (implemented by PlaywrightBackend)."""
+    """What the rest of Abdoh needs from a browser (PlaywrightBackend; a fake in tests)."""
+
+    on_interactive_closed: Callable[[Path], None] | None = None  # called on the worker thread
 
     def available(self) -> dict:
         raise NotImplementedError
@@ -101,19 +130,24 @@ class BrowserBackend:
     def is_interactive_open(self, profile_dir: Path) -> bool:
         raise NotImplementedError
 
-    def fetch_page(
-        self,
-        profile_dir: Path,
-        url: str,
-        *,
-        allowed_origins: list[str] = (),
-        read_only: bool = True,
-        headless: bool = True,
-        wait_ms: int = 1200,
-        download_dir: Path | None = None,
-        actions: list[dict] | None = None,
-        screenshot: bool = False,
-    ) -> PageSnapshot:
+    def open_session(self, profile_dir: Path, *, allowed_origins: list[str] = (),
+                     read_only: bool = True, use_interactive: bool = False,
+                     download_dir: Path | None = None) -> str:  # fmt: skip
+        """A new tab to read in; its id. Raises ProfileBusy."""
+        raise NotImplementedError
+
+    def goto(self, sid: str, url: str, wait_ms: int = 1200) -> PageSnapshot:
+        raise NotImplementedError
+
+    def act(self, sid: str, action: dict, wait_ms: int = 800) -> PageSnapshot:
+        """Do one action ({"action": "click", "id": 3}, type, select, press, scroll, download)
+        on the element numbered in the last snapshot; the page after it."""
+        raise NotImplementedError
+
+    def snapshot(self, sid: str, screenshot: bool = False) -> PageSnapshot:
+        raise NotImplementedError
+
+    def close_session(self, sid: str) -> None:
         raise NotImplementedError
 
     def install_chromium(self, on_progress: Callable[[str], None] | None = None) -> dict:
@@ -122,78 +156,168 @@ class BrowserBackend:
     def close(self) -> None:
         raise NotImplementedError
 
+    def fetch_page(self, profile_dir: Path, url: str, *, allowed_origins: list[str] = (),
+                   read_only: bool = True, screenshot: bool = False) -> PageSnapshot:  # fmt: skip
+        """One page, read in a session of its own."""
+        try:
+            sid = self.open_session(profile_dir, allowed_origins=allowed_origins,
+                                    read_only=read_only)  # fmt: skip
+        except ProfileBusy as e:
+            return PageSnapshot(url=url, deferred=True, error=str(e))
+        try:
+            snap = self.goto(sid, url)
+            if screenshot and not snap.error and not snap.login_wall:
+                snap = self.snapshot(sid, screenshot=True)
+            return snap
+        finally:
+            self.close_session(sid)
+
 
 def detect_system_channel() -> str:
-    """Return 'msedge' or 'chrome' if installed on Windows/macOS, else ''."""
-    if sys.platform == "win32":
-        edge_paths = (
-            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
-            / "Microsoft/Edge/Application/msedge.exe",
-            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
-            / "Microsoft/Edge/Application/msedge.exe",
-        )
-        if any(p.is_file() for p in edge_paths) or shutil.which("msedge"):
-            return "msedge"
-        chrome_paths = (
-            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
-            / "Google/Chrome/Application/chrome.exe",
-            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"))
-            / "Google/Chrome/Application/chrome.exe",
-            Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
-        )
-        if any(p.is_file() for p in chrome_paths) or shutil.which("chrome"):
-            return "chrome"
-    elif shutil.which("google-chrome") or shutil.which("chromium"):
+    """'msedge' or 'chrome' when installed (Windows), else '' (Playwright's own Chromium)."""
+    if sys.platform != "win32":
         return ""
+    roots = [os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+             os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+             os.environ.get("LOCALAPPDATA", "")]  # fmt: skip
+    for channel, rel in (("msedge", "Microsoft/Edge/Application/msedge.exe"),
+                         ("chrome", "Google/Chrome/Application/chrome.exe")):  # fmt: skip
+        if any(root and (Path(root) / rel).is_file() for root in roots):
+            return channel
     return ""
 
 
+def _unique(folder: Path, name: str) -> Path:
+    """A free file name in `folder` ("sheet.pdf", then "sheet (2).pdf")."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(name or "download").name).strip(". ")
+    name = name or "download"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / name
+    stem, suffix, n = target.stem, target.suffix, 2
+    while target.exists():
+        target = folder / f"{stem} ({n}){suffix}"
+        n += 1
+    return target
+
+
+def user_downloads() -> Path:
+    return Path.home() / "Downloads"
+
+
+@dataclass
+class _Context:
+    ctx: Any
+    headless: bool
+    profile_dir: Path
+    sessions: set[str] = field(default_factory=set)
+
+
+@dataclass
+class _Session:
+    key: str  # its profile
+    page: Any
+    allowed: list[str]
+    read_only: bool
+    download_dir: Path | None
+    elements: list[dict] = field(default_factory=list)
+    login_hits: list[str] = field(default_factory=list)
+    blocked: list[str] = field(default_factory=list)
+    downloads: list[Any] = field(default_factory=list)  # Playwright Download objects
+    used: float = field(default_factory=time.monotonic)
+
+
 class PlaywrightBackend(BrowserBackend):
-    """Runs all Playwright sync API calls on one dedicated daemon worker thread."""
+    """Every Playwright call on one daemon thread (`abdoh-browser-worker`)."""
 
     def __init__(self, browsers_dir: Path):
         self._browsers_dir = Path(browsers_dir)
-        self._queue: queue.Queue[tuple[Callable[[], Any], concurrent.futures.Future] | None] = (
-            queue.Queue()
-        )
+        self._queue: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._start_lock = threading.Lock()
         self._pw: Any = None
-        self._interactive: dict[str, Any] = {}  # profile_dir str -> BrowserContext
+        self._contexts: dict[str, _Context] = {}  # profile dir -> its open browser
+        self._sessions: dict[str, _Session] = {}
+        self._user_downloads: list[Any] = []  # from the window, to save to Downloads
+        self._closed_windows: list[Path] = []
         self._closed = False
+        self.on_interactive_closed = None
+
+    # ----- the worker -----
 
     def _ensure_worker(self) -> None:
         with self._start_lock:
             if self._closed:
-                raise RuntimeError("Browser engine is closed.")
-            if self._thread is not None and self._thread.is_alive():
-                return
-            self._thread = threading.Thread(
-                target=self._loop, name="abdoh-browser-worker", daemon=True
-            )
-            self._thread.start()
+                raise RuntimeError("Abdoh's browser is shut down.")
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, name="abdoh-browser-worker",
+                                                daemon=True)  # fmt: skip
+                self._thread.start()
+
+    def _busy(self) -> bool:
+        """Something open that needs Playwright's events (a window) or tidying (sessions)."""
+        return any(not c.headless for c in self._contexts.values()) or bool(self._sessions)
 
     def _loop(self) -> None:
-        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(self._browsers_dir))
         while True:
-            job = self._queue.get()
+            try:
+                job = self._queue.get(timeout=PUMP_SECONDS if self._busy() else None)
+            except queue.Empty:
+                self._pump()
+                continue
             if job is None:
                 break
             fn, fut = job
             if fut.set_running_or_notify_cancel():
                 try:
                     fut.set_result(fn())
-                except Exception as exc:
+                except BaseException as exc:  # noqa: BLE001 - handed to the caller
                     fut.set_exception(exc)
+            self._after_events()
         self._shutdown_on_worker()
 
-    def _shutdown_on_worker(self) -> None:
-        for ctx in list(self._interactive.values()):
+    def _call(self, fn: Callable[[], Any], timeout: float = 90.0) -> Any:
+        if threading.current_thread() is self._thread:
+            return fn()  # already on the worker (an event handler)
+        self._ensure_worker()
+        fut: concurrent.futures.Future = concurrent.futures.Future()
+        self._queue.put((fn, fut))
+        return fut.result(timeout=timeout)
+
+    def _pump(self) -> None:
+        """Let Playwright deliver what happened meanwhile (a closed window, a download)."""
+        if self._pw is not None:
             try:
-                ctx.close()
+                self._pw._sync(asyncio.sleep(0.02))  # runs Playwright's loop: its events fire
             except Exception:
-                pass
-        self._interactive.clear()
+                log.debug("Couldn't let the browser's events through", exc_info=True)
+        now = time.monotonic()
+        for sid, s in list(self._sessions.items()):
+            if now - s.used > SESSION_IDLE_SECONDS:
+                log.info("Closed a browser session nobody used for a while")
+                self._close_session_now(sid)
+        self._after_events()
+
+    def _after_events(self) -> None:
+        while self._user_downloads:
+            download = self._user_downloads.pop(0)
+            try:
+                target = _unique(user_downloads(), download.suggested_filename)
+                download.save_as(str(target))
+                log.info("Saved a download from Abdoh's browser: %s", target.name)
+            except Exception:
+                log.warning("Couldn't save a download from Abdoh's browser", exc_info=True)
+        while self._closed_windows:
+            profile_dir = self._closed_windows.pop(0)
+            callback = self.on_interactive_closed
+            if callback is not None:
+                try:
+                    callback(profile_dir)
+                except Exception:
+                    log.warning("Couldn't handle Abdoh's browser window closing", exc_info=True)
+
+    def _shutdown_on_worker(self) -> None:
+        for key in list(self._contexts):
+            self._close_context(key)
         if self._pw is not None:
             try:
                 self._pw.stop()
@@ -201,374 +325,586 @@ class PlaywrightBackend(BrowserBackend):
                 pass
             self._pw = None
 
-    def _call(self, fn: Callable[[], Any], timeout: float = 90.0) -> Any:
-        self._ensure_worker()
-        fut: concurrent.futures.Future = concurrent.futures.Future()
-        self._queue.put((fn, fut))
-        return fut.result(timeout=timeout)
-
     def _playwright(self):
         if self._pw is None:
             from playwright.sync_api import sync_playwright
 
-            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(self._browsers_dir)
+            if not detect_system_channel():
+                os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(self._browsers_dir)
             self._pw = sync_playwright().start()
         return self._pw
 
-    def _launch_args(self, *, headless: bool) -> dict:
+    def _launch(self, profile_dir: Path, headless: bool):
+        kwargs: dict[str, Any] = {"headless": headless, "accept_downloads": True}
         channel = detect_system_channel()
-        kwargs: dict[str, Any] = {
-            "headless": headless,
-            "accept_downloads": True,
-            "viewport": {"width": 1280, "height": 840},
-        }
         if channel:
             kwargs["channel"] = channel
-        if not headless:
+        if headless:
+            kwargs["viewport"] = {"width": 1280, "height": 900}
+        else:  # a normal window: its own size, and no "controlled by automated software" bar
+            kwargs["no_viewport"] = True
+            kwargs["ignore_default_args"] = ["--enable-automation"]
             kwargs["args"] = ["--disable-blink-features=AutomationControlled"]
-        return kwargs
+        return self._playwright().chromium.launch_persistent_context(str(profile_dir), **kwargs)
+
+    def _close_context(self, key: str) -> None:
+        c = self._contexts.pop(key, None)
+        if c is None:
+            return
+        for sid in list(c.sessions):
+            self._sessions.pop(sid, None)
+        try:
+            c.ctx.close()
+        except Exception:
+            pass
+
+    # ----- what's available -----
 
     def available(self) -> dict:
         channel = detect_system_channel()
         try:
             import playwright  # noqa: F401
 
-            pw_installed = True
+            installed = True
         except ImportError:
-            pw_installed = False
+            installed = False
         bundled = self._browsers_dir.is_dir() and any(self._browsers_dir.glob("chromium*"))
         return {
-            "playwright": pw_installed,
+            "playwright": installed,
             "channel": channel or ("chromium" if bundled else ""),
-            "ready": pw_installed and bool(channel or bundled),
-            "needs_download": pw_installed and not (channel or bundled),
+            "ready": installed and bool(channel or bundled),
+            "needs_download": installed and not (channel or bundled),
         }
 
+    # ----- the user's window -----
+
     def is_interactive_open(self, profile_dir: Path) -> bool:
-        key = str(Path(profile_dir).resolve())
-        return key in self._interactive
+        c = self._contexts.get(str(Path(profile_dir).resolve()))
+        return c is not None and not c.headless
 
     def open_interactive(self, profile_dir: Path, url: str = "") -> dict:
         key = str(Path(profile_dir).resolve())
 
-        def _work() -> dict:
-            pw = self._playwright()
-            ctx = self._interactive.get(key)
-            if ctx is not None:
+        def work() -> dict:
+            c = self._contexts.get(key)
+            if c is not None and not c.headless:
                 try:
-                    pages = ctx.pages
-                    page = ctx.new_page() if url or not pages else pages[0]
+                    pages = c.ctx.pages
+                    page = c.ctx.new_page() if url or not pages else pages[-1]
                     if url:
-                        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                        page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
                     page.bring_to_front()
                     return {"ok": True, "url": page.url, "reused": True}
                 except Exception:
-                    self._interactive.pop(key, None)
-            ctx = pw.chromium.launch_persistent_context(key, **self._launch_args(headless=False))
-            self._interactive[key] = ctx
-
-            def _on_close():
-                self._interactive.pop(key, None)
-
-            ctx.on("close", _on_close)
+                    log.info("Abdoh's browser window had closed: opening it again")
+                    self._close_context(key)
+            if c is not None:  # Abdoh was reading in the background: the user comes first
+                self._close_context(key)
+            ctx = self._launch(Path(key), headless=False)
+            self._contexts[key] = _Context(ctx, headless=False, profile_dir=Path(key))
+            ctx.on("close", lambda _ctx: self._window_closed(key))
+            ctx.on("page", self._watch_downloads)
+            for page in ctx.pages:
+                self._watch_downloads(page)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             if url:
                 try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                except Exception as exc:
-                    log.debug("Interactive browser navigation note: %s", exc)
+                    page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                except Exception as exc:  # the window is open: the user sees what went wrong
+                    log.info("Abdoh's browser couldn't load %s: %s", url, exc)
             page.bring_to_front()
             return {"ok": True, "url": page.url, "reused": False}
 
-        return self._call(_work, timeout=60.0)
+        return self._call(work, timeout=90.0)
+
+    def _watch_downloads(self, page) -> None:
+        page.on("download", self._user_downloads.append)
+
+    def _window_closed(self, key: str) -> None:
+        c = self._contexts.get(key)
+        if c is not None and not c.headless:
+            self._contexts.pop(key, None)
+            for sid in list(c.sessions):
+                self._sessions.pop(sid, None)
+            log.info("Abdoh's browser window was closed")
+            self._closed_windows.append(Path(key))
 
     def close_interactive(self, profile_dir: Path | None = None) -> None:
         if self._thread is None or not self._thread.is_alive():
             return
 
-        def _work() -> None:
-            if profile_dir is None:
-                keys = list(self._interactive.keys())
-            else:
-                keys = [str(Path(profile_dir).resolve())]
+        def work() -> None:
+            keys = (
+                [str(Path(profile_dir).resolve())]
+                if profile_dir is not None
+                else list(self._contexts)
+            )
             for key in keys:
-                ctx = self._interactive.pop(key, None)
-                if ctx is not None:
-                    try:
-                        ctx.close()
-                    except Exception:
-                        pass
+                c = self._contexts.get(key)
+                if c is not None and not c.headless:
+                    self._close_context(key)
 
         try:
-            self._call(_work, timeout=15.0)
+            self._call(work, timeout=20.0)
+        except Exception:
+            log.debug("Couldn't close Abdoh's browser window", exc_info=True)
+
+    # ----- sessions: reading -----
+
+    def open_session(self, profile_dir: Path, *, allowed_origins: list[str] = (),
+                     read_only: bool = True, use_interactive: bool = False,
+                     download_dir: Path | None = None) -> str:  # fmt: skip
+        key = str(Path(profile_dir).resolve())
+
+        def work() -> str:
+            c = self._contexts.get(key)
+            if c is not None and not c.headless and not use_interactive:
+                raise ProfileBusy("Abdoh's browser window is open on this profile.")
+            if c is None:
+                ctx = self._launch(Path(key), headless=True)
+                c = self._contexts[key] = _Context(ctx, headless=True, profile_dir=Path(key))
+                # Every request of a headless browser goes through its session's rules; a tab
+                # nobody opened (a link with target=_blank) gets nothing.
+                ctx.route("**/*", lambda route: self._route(key, route))
+            reuse = c.headless and not c.sessions and c.ctx.pages
+            page = c.ctx.pages[0] if reuse else c.ctx.new_page()
+            sid = secrets.token_hex(6)
+            s = _Session(key, page, list(allowed_origins), read_only, download_dir)
+            if not c.headless:  # a tab in the user's window: only this tab is Abdoh's
+                page.route("**/*", lambda route: self._check(s, route))
+            page.on("download", s.downloads.append)
+            c.sessions.add(sid)
+            self._sessions[sid] = s
+            return sid
+
+        return self._call(work, timeout=90.0)
+
+    def _route(self, key: str, route) -> None:
+        try:
+            page = route.request.frame.page
+        except Exception:  # a service worker's request: not a page Abdoh reads
+            page = None
+        s = next((s for s in self._sessions.values() if s.key == key and s.page == page), None)
+        if s is None:
+            route.abort()
+            return
+        self._check(s, route)
+
+    @staticmethod
+    def _check(s: _Session, route) -> None:
+        req = route.request
+        navigation = req.is_navigation_request()
+        ok, reason = check_request(req.url, req.method, is_navigation=navigation,
+                                   resource_type=req.resource_type, allowed_origins=s.allowed,
+                                   read_only=s.read_only)  # fmt: skip
+        if ok:
+            route.continue_()
+            return
+        if reason == "needs_login":
+            s.login_hits.append(req.url)
+        elif navigation or req.method.upper() != "GET":
+            s.blocked.append(f"{reason}: {req.method} {req.url[:120]}")
+        route.abort()
+
+    def _session(self, sid: str) -> _Session:
+        s = self._sessions.get(sid)
+        if s is None:
+            raise RuntimeError("That browser session has ended (the window may have opened).")
+        s.used = time.monotonic()
+        return s
+
+    def _read(self, s: _Session, screenshot: bool = False) -> PageSnapshot:
+        page = s.page
+        saved = self._save_downloads(s)
+        raw = None
+        for attempt in (1, 2):
+            try:
+                raw = page.evaluate(_SNAPSHOT_JS)
+                break
+            except Exception as exc:  # it navigated while being read: once more when loaded
+                if attempt == 2:
+                    return PageSnapshot(url=page.url, downloads=saved,
+                                        error=f"Couldn't read the page: {exc}")  # fmt: skip
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=10_000)
+                except Exception:
+                    pass
+        elements, text = redact_snapshot(raw.get("elements") or [], raw.get("text") or "")
+        s.elements = elements
+        title = str(raw.get("title") or "")
+        wall = (
+            "needs_login"
+            if s.login_hits
+            else detect_login_wall(
+                page.url, title=title, text=text, has_password_input=bool(raw.get("hasPassword"))
+            )
+        )
+        shot = ""
+        if screenshot:
+            try:
+                shot = base64.b64encode(page.screenshot(type="png")).decode("ascii")
+            except Exception:
+                log.debug("Couldn't take the browser's picture", exc_info=True)
+        return PageSnapshot(url=page.url, title=title, text=text, elements=elements,
+                            login_wall=wall, screenshot_b64=shot, downloads=saved)  # fmt: skip
+
+    def _save_downloads(self, s: _Session) -> list[str]:
+        saved: list[str] = []
+        while s.downloads:
+            download = s.downloads.pop(0)
+            if s.download_dir is None:
+                download.cancel()
+                continue
+            try:
+                target = _unique(s.download_dir, download.suggested_filename)
+                download.save_as(str(target))
+                saved.append(str(target))
+            except Exception:
+                log.warning("Couldn't save a download", exc_info=True)
+        return saved
+
+    @staticmethod
+    def _open(s: _Session, url: str) -> Exception | None:
+        """page.goto; once more when another navigation cut in: Chromium's own error page,
+        which a blocked navigation leaves loading after it, or the page's own redirect (then
+        what it went to is read). The error, or None."""
+        for attempt in (1, 2):
+            try:
+                s.page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                return None
+            except Exception as exc:
+                cut_in = "interrupted by another navigation" in str(exc)
+                if attempt == 2 or not cut_in or s.login_hits or s.blocked:
+                    return exc
+                try:
+                    s.page.wait_for_load_state("domcontentloaded", timeout=5000)
+                except Exception:
+                    pass
+                if not s.page.url.startswith("chrome-error:"):
+                    return None  # it went on by itself: read where it is
+        return None
+
+    def goto(self, sid: str, url: str, wait_ms: int = 1200) -> PageSnapshot:
+        def work() -> PageSnapshot:
+            s = self._session(sid)
+            s.login_hits.clear()
+            s.blocked.clear()
+            exc = self._open(s, url)
+            if exc is not None:
+                if s.login_hits:
+                    return PageSnapshot(url=s.login_hits[0], login_wall="needs_login")
+                saved = self._save_downloads(s)  # a file link: Chromium downloads it
+                if saved:
+                    return PageSnapshot(
+                        url=url,
+                        title="Downloaded",
+                        downloads=saved,
+                        text="Downloaded: " + ", ".join(Path(p).name for p in saved),
+                    )
+                if s.blocked:
+                    return PageSnapshot(url=url, error=f"Not allowed: {s.blocked[0]}")
+                return PageSnapshot(url=url, error=f"Couldn't open {url}: {exc}")
+            if wait_ms > 0:
+                try:
+                    s.page.wait_for_load_state("networkidle", timeout=min(wait_ms * 4, 8000))
+                except Exception:
+                    pass  # pages that keep talking: read what's there
+            return self._read(s)
+
+        return self._call(work)
+
+    def act(self, sid: str, action: dict, wait_ms: int = 800) -> PageSnapshot:
+        def work() -> PageSnapshot:
+            s = self._session(sid)
+            kind = str(action.get("action") or "").lower()
+            element = next((e for e in s.elements if e.get("id") == action.get("id")), None)
+            verdict, why = action_verdict(action, element, s.read_only)
+            if verdict == "blocked" or (verdict == "approval" and not action.get("approved")):
+                return PageSnapshot(url=s.page.url, elements=s.elements,
+                                    error=why or "Not allowed without your OK.")  # fmt: skip
+            s.login_hits.clear()
+            page = s.page
+            try:
+                if kind == "scroll":
+                    page.mouse.wheel(0, int(action.get("dy") or 700))
+                elif kind == "wait":
+                    page.wait_for_timeout(min(int(action.get("ms") or 800), 5000))
+                else:
+                    if element is None:
+                        return PageSnapshot(
+                            url=page.url,
+                            elements=s.elements,
+                            error=f"There's no element {action.get('id')} on the page.",
+                        )
+                    target = page.locator(f'[data-abdoh-id="{element["id"]}"]').first
+                    if kind in ("type", "fill"):
+                        target.fill(str(action.get("text") or ""), timeout=10_000)
+                    elif kind == "select":
+                        target.select_option(label=str(action.get("text") or ""), timeout=10_000)
+                    elif kind == "press":
+                        target.press(str(action.get("key") or "Enter"), timeout=10_000)
+                    elif kind == "download":
+                        with page.expect_download(timeout=30_000) as info:
+                            target.click(timeout=10_000)
+                        if info.value not in s.downloads:  # the page's listener has it already
+                            s.downloads.append(info.value)
+                    else:  # click
+                        target.click(timeout=10_000)
+            except Exception as exc:
+                if s.login_hits:
+                    return PageSnapshot(url=s.login_hits[0], login_wall="needs_login")
+                return PageSnapshot(url=page.url, elements=s.elements,
+                                    error=f"Couldn't {kind}: {exc}")  # fmt: skip
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                page.wait_for_timeout(min(max(wait_ms, 0), 4000))
+            except Exception:
+                pass
+            return self._read(s)
+
+        return self._call(work)
+
+    def snapshot(self, sid: str, screenshot: bool = False) -> PageSnapshot:
+        return self._call(lambda: self._read(self._session(sid), screenshot=screenshot))
+
+    def _close_session_now(self, sid: str) -> None:
+        s = self._sessions.pop(sid, None)
+        if s is None:
+            return
+        c = self._contexts.get(s.key)
+        if c is not None:
+            c.sessions.discard(sid)
+        try:
+            if c is not None and c.headless and not c.sessions:
+                self._close_context(s.key)  # the profile is free again
+            else:
+                s.page.close()
         except Exception:
             pass
 
-    def fetch_page(
-        self,
-        profile_dir: Path,
-        url: str,
-        *,
-        allowed_origins: list[str] = (),
-        read_only: bool = True,
-        headless: bool = True,
-        wait_ms: int = 1200,
-        download_dir: Path | None = None,
-        actions: list[dict] | None = None,
-        screenshot: bool = False,
-    ) -> PageSnapshot:
-        key = str(Path(profile_dir).resolve())
+    def close_session(self, sid: str) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            return
+        try:
+            self._call(lambda: self._close_session_now(sid), timeout=20.0)
+        except Exception:
+            log.debug("Couldn't close a browser session", exc_info=True)
 
-        def _work() -> PageSnapshot:
-            if key in self._interactive:
-                return PageSnapshot(
-                    url=url,
-                    deferred=True,
-                    error="Interactive browser window is open on this profile.",
-                )
-            pw = self._playwright()
-            launch = self._launch_args(headless=headless)
-            if not headless:
-                launch.setdefault("args", []).append("--window-position=-2400,-2400")
-            ctx = pw.chromium.launch_persistent_context(key, **launch)
-            login_hit: list[str] = []
-            downloads: list[str] = []
-            try:
-                page = ctx.pages[0] if ctx.pages else ctx.new_page()
-
-                def _route(route):
-                    req = route.request
-                    ok, reason = check_request(
-                        req.url,
-                        req.method,
-                        is_navigation=req.is_navigation_request(),
-                        resource_type=req.resource_type,
-                        allowed_origins=list(allowed_origins),
-                        read_only=read_only,
-                    )
-                    if ok:
-                        route.continue_()
-                        return
-                    if reason == "needs_login":
-                        login_hit.append(req.url)
-                    route.abort()
-
-                page.route("**/*", _route)
-                try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                except Exception as exc:
-                    if login_hit:
-                        return PageSnapshot(url=login_hit[0], login_wall="needs_login")
-                    return PageSnapshot(url=url, error=str(exc))
-
-                if wait_ms > 0:
-                    page.wait_for_timeout(min(wait_ms, 8000))
-
-                if actions:
-                    for act in actions:
-                        kind = str(act.get("action") or "").lower()
-                        if read_only and is_mutating_action(
-                            kind,
-                            label=str(act.get("label") or ""),
-                            tag=str(act.get("tag") or ""),
-                        ):
-                            return PageSnapshot(
-                                url=page.url,
-                                error=f"Blocked mutating action '{kind}' in read-only mode.",
-                            )
-                        if kind == "click" and act.get("selector"):
-                            if download_dir is not None and act.get("download"):
-                                with page.expect_download(timeout=15000) as dl_info:
-                                    page.locator(act["selector"]).first.click(timeout=10000)
-                                dl = dl_info.value
-                                download_dir.mkdir(parents=True, exist_ok=True)
-                                dest = download_dir / Path(dl.suggested_filename).name
-                                dl.save_as(str(dest))
-                                downloads.append(str(dest))
-                            else:
-                                page.locator(act["selector"]).first.click(timeout=10000)
-                        elif kind == "type" and not read_only and act.get("selector"):
-                            page.locator(act["selector"]).first.fill(
-                                str(act.get("text") or ""), timeout=10000
-                            )
-                        elif kind == "scroll":
-                            page.mouse.wheel(0, int(act.get("dy") or 600))
-                        elif kind == "wait":
-                            page.wait_for_timeout(min(int(act.get("ms") or 500), 5000))
-
-                raw = page.evaluate(_SNAPSHOT_JS)
-                clean_elems, clean_text = redact_snapshot(
-                    raw.get("elements") or [], raw.get("text") or ""
-                )
-                wall = (
-                    "needs_login"
-                    if login_hit
-                    else detect_login_wall(
-                        page.url,
-                        title=raw.get("title") or "",
-                        text=clean_text,
-                        has_password_input=bool(raw.get("hasPassword")),
-                    )
-                )
-                shot = ""
-                if screenshot:
-                    shot = base64.b64encode(page.screenshot(type="png")).decode("ascii")
-                cookies = ctx.cookies([page.url]) if page.url.startswith("http") else []
-                return PageSnapshot(
-                    url=page.url,
-                    title=str(raw.get("title") or ""),
-                    text=clean_text,
-                    elements=clean_elems,
-                    login_wall=wall,
-                    screenshot_b64=shot,
-                    cookies=cookies,
-                    downloads=downloads,
-                )
-            finally:
-                try:
-                    ctx.close()
-                except Exception:
-                    pass
-
-        return self._call(_work, timeout=90.0)
+    # ----- Chromium, when there's no Edge or Chrome -----
 
     def install_chromium(self, on_progress: Callable[[str], None] | None = None) -> dict:
-        """Install Chromium via Playwright's bundled driver (works in frozen PyInstaller apps)."""
+        """Download Chromium with Playwright's own driver (works in the built app, which can't
+        run pip or `python -m playwright`)."""
         try:
-            from playwright._impl._driver import compute_driver_executable
+            from playwright._impl._driver import compute_driver_executable, get_driver_env
         except ImportError:
-            return {"ok": False, "error": "Playwright is not installed."}
-        driver_exe, driver_cli = compute_driver_executable()
-        env = os.environ.copy()
+            return {"ok": False, "error": "Playwright isn't installed."}
+        try:
+            node, cli = compute_driver_executable()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        env = get_driver_env()
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(self._browsers_dir)
         self._browsers_dir.mkdir(parents=True, exist_ok=True)
-        cmd = [str(driver_exe), str(driver_cli), "install", "chromium"]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            proc = subprocess.Popen(  # noqa: S603 - Playwright's own bundled driver
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-            )
-            assert proc.stdout is not None
-            last_line = ""
-            for line in proc.stdout:
-                clean = line.strip()
-                if clean:
-                    last_line = clean
-                    if on_progress is not None:
-                        on_progress(clean)
-            code = proc.wait()
-            if code != 0:
-                return {"ok": False, "error": last_line or f"Installer exited with code {code}."}
-            return {"ok": True}
+            proc = subprocess.Popen([node, cli, "install", "chromium"], stdout=subprocess.PIPE,  # noqa: S603
+                                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                    errors="replace", env=env, creationflags=flags)  # fmt: skip
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
+        last = ""
+        for line in proc.stdout or []:
+            line = line.strip()
+            if line:
+                last = line
+                if on_progress is not None:
+                    on_progress(line)
+        code = proc.wait()
+        return {"ok": True} if code == 0 else {"ok": False, "error": last or f"exit {code}"}
 
     def close(self) -> None:
         with self._start_lock:
             if self._closed:
                 return
             self._closed = True
-            t = self._thread
-        if t is not None and t.is_alive():
+            thread = self._thread
+        if thread is not None and thread.is_alive():
             self._queue.put(None)
-            t.join(timeout=10.0)
+            thread.join(timeout=15.0)
+
+
+# ----- what the rest of Abdoh uses -----
+
+
+class BrowserSession:
+    """One tab Abdoh reads in for a site (`BrowserManager.session`). Keeps the site's sign-in
+    status up to date, and never leaves the site's own addresses."""
+
+    def __init__(self, manager: BrowserManager, site: Site, sid: str, read_only: bool):
+        self.manager = manager
+        self.site = site
+        self.sid = sid
+        self.read_only = read_only
+        self.last: PageSnapshot | None = None
+
+    def _seen(self, snap: PageSnapshot) -> PageSnapshot:
+        if snap.login_wall:
+            self.manager.vault.set_login_status(self.site.id, "needs_login")
+        elif not snap.error and snap.url.startswith("http"):
+            self.manager.vault.set_login_status(self.site.id, "ok")
+        self.last = snap
+        return snap
+
+    def goto(self, url: str) -> PageSnapshot:
+        url = str(url or "").strip() or self.site.url
+        if not origin_allowed(url, self.site.allowed_origins):
+            return PageSnapshot(url=url, error=f"{url} isn't part of {self.site.name}.")
+        return self._seen(self.manager.backend.goto(self.sid, url))
+
+    def act(self, action: dict) -> PageSnapshot:
+        return self._seen(self.manager.backend.act(self.sid, action))
+
+    def snapshot(self, screenshot: bool = False) -> PageSnapshot:
+        return self._seen(self.manager.backend.snapshot(self.sid, screenshot=screenshot))
+
+    def close(self) -> None:
+        self.manager.backend.close_session(self.sid)
 
 
 class BrowserManager:
-    """High-level coordinator owning SiteVault + BrowserBackend + safe downloads."""
+    """The sites (SiteVault), the browser (BrowserBackend), and where downloads go.
 
-    def __init__(self, app_dir: Path, backend: BrowserBackend | None = None):
+    `on_change(kind, value)`: tell the window ("browser_status" when a window opens or closes).
+    `on_window_closed(profile)`: the user closed Abdoh's window on that profile (a thread of its
+    own: it may use the browser)."""
+
+    def __init__(self, app_dir: Path, backend: BrowserBackend | None = None,
+                 on_window_closed: Callable[[str], None] | None = None,
+                 on_change: Callable[[str, Any], None] | None = None):  # fmt: skip
         self.app_dir = Path(app_dir)
         self.vault = SiteVault(self.app_dir)
         self.downloads_dir = self.app_dir / "browser" / "downloads"
         self.backend = backend or PlaywrightBackend(self.app_dir / "browser" / "chromium")
-        self._active_task = ""
-        self._lock = threading.RLock()
+        self.backend.on_interactive_closed = self._window_closed
+        self.on_window_closed = on_window_closed
+        self.on_change = on_change or (lambda kind, value: None)
+        self._active: dict[str, str] = {}  # what Abdoh reads now, by session
+        self._lock = threading.Lock()
+
+    # ----- the window -----
 
     def status(self) -> dict:
-        avail = self.backend.available()
-        sites = self.vault.list_sites()
-        interactive = any(
-            self.backend.is_interactive_open(self.vault.profile_dir(p))
-            for p in ({s.profile for s in sites} | {"general"})
-        )
-        return {
-            **avail,
-            "interactive_open": interactive,
-            "active_task": self._active_task,
-            "sites_count": len(sites),
-        }
+        profiles = {s.profile for s in self.vault.list_sites()} | {"general"}
+        open_now = any(self.backend.is_interactive_open(self.vault.profiles_root / p)
+                       for p in profiles)  # fmt: skip
+        with self._lock:
+            active = next(iter(self._active.values()), "")
+        return {**self.backend.available(), "interactive_open": open_now, "busy": bool(active),
+                "active_task": active, "sites_count": len(self.vault.list_sites())}  # fmt: skip
 
     def open_interactive(self, url: str = "", profile: str = "") -> dict:
-        target_url = str(url or "").strip()
+        """Open (or bring up) Abdoh's window, at `url` when given. A new address becomes one
+        of the sites (read-only); whether it's signed in shows at the next check."""
+        target = str(url or "").strip()
         site: Site | None = None
-        if target_url:
-            if "://" not in target_url:
-                target_url = "https://" + target_url
-            site = self.vault.get(target_url)
-            if site is None:
-                site = self.vault.register(target_url, profile=profile or "general")
-        prof = profile or (site.profile if site else "general")
-        pdir = self.vault.profile_dir(prof)
-        res = self.backend.open_interactive(pdir, url=target_url)
-        if res.get("ok") and site is not None:
-            site = self.vault.set_login_status(site.id, "ok") or site
+        if target:
+            if "://" not in target:
+                target = "https://" + target
+            site = self.vault.get(target) or self.vault.register(
+                target, profile=profile or "general"
+            )
+            if site.trust == "blocked":
+                return {"ok": False, "error": f"{site.name} is blocked in Abdoh's browser."}
+        avail = self.backend.available()
+        if not avail.get("playwright"):
+            return {"ok": False, "error": "Playwright isn't installed: run pip install -e ."}
+        if not avail.get("ready"):
+            return {
+                "ok": False,
+                "needs_download": True,
+                "error": "Abdoh's browser needs Chromium: install it on the Browser page.",
+            }
+        pdir = self.vault.profile_dir(profile or (site.profile if site else "general"))
+        res = self.backend.open_interactive(pdir, url=target)
+        self.on_change("browser_status", self.status())
         return {**res, "site": site.to_dict() if site else None}
 
-    def fetch(
-        self,
-        url_or_site: str,
-        *,
-        read_only: bool = True,
-        actions: list[dict] | None = None,
-        screenshot: bool = False,
-    ) -> dict:
-        site = self.vault.get(url_or_site)
-        if site is None:
-            origin = normalize_origin(url_or_site)
-            if not origin:
-                return {"ok": False, "error": f"Unknown site or invalid URL: {url_or_site}"}
-            site = self.vault.register(url_or_site)
+    def _window_closed(self, profile_dir: Path) -> None:
+        self.on_change("browser_status", self.status())
+        if self.on_window_closed is not None:
+            name = Path(profile_dir).name
+            threading.Thread(target=self.on_window_closed, args=(name,), daemon=True,
+                             name="abdoh-browser-closed").start()  # fmt: skip
+
+    def clear_session(self, site_id: str) -> bool:
+        """Sign out of a site's profile: its window closes first (Chromium holds the files)."""
+        site = self.vault.get(site_id)
+        if site is not None:
+            self.backend.close_interactive(self.vault.profile_dir(site.profile))
+        return self.vault.clear_session(site_id)
+
+    # ----- reading -----
+
+    @contextmanager
+    def session(self, site: Site, *, read_only: bool = True, use_interactive: bool = False,
+                task: str = "") -> Iterator[BrowserSession]:  # fmt: skip
+        """A tab to read `site` in. Raises ProfileBusy when the window has its profile open
+        (and `use_interactive` isn't set) and PermissionError for a blocked site."""
         if site.trust == "blocked":
-            return {"ok": False, "error": f"{site.name} is blocked in Browser settings."}
-        effective_ro = True if site.trust == "read_only" else bool(read_only)
-        pdir = self.vault.profile_dir(site.profile)
+            raise PermissionError(f"{site.name} is blocked in Abdoh's browser.")
+        read_only = True if site.trust == "read_only" else bool(read_only)
+        sid = self.backend.open_session(self.vault.profile_dir(site.profile),
+                                        allowed_origins=site.allowed_origins,
+                                        read_only=read_only, use_interactive=use_interactive,
+                                        download_dir=self.downloads_dir)  # fmt: skip
+        session = BrowserSession(self, site, sid, read_only)
         with self._lock:
-            self._active_task = f"Checking {site.name}"
+            self._active[sid] = task or f"Reading {site.name}"
+        self.on_change("browser_status", self.status())
         try:
-            snap = self.backend.fetch_page(
-                pdir,
-                site.url if url_or_site == site.id else url_or_site,
-                allowed_origins=site.allowed_origins,
-                read_only=effective_ro,
-                headless=not site.headless_fallback,
-                download_dir=self.downloads_dir,
-                actions=actions,
-                screenshot=screenshot,
-            )
-            if snap.deferred:
-                return {"ok": False, "deferred": True, "error": snap.error, "site": site.to_dict()}
-            if snap.login_wall:
-                self.vault.set_login_status(site.id, "needs_login")
-                return {
-                    "ok": False,
-                    "needs_login": True,
-                    "reason": snap.login_wall,
-                    "url": snap.url,
-                    "site": self.vault.get(site.id).to_dict(),
-                }
-            if snap.error:
-                return {"ok": False, "error": snap.error, "site": site.to_dict()}
-            self.vault.set_login_status(site.id, "ok")
-            return {"ok": True, "snapshot": snap, "site": self.vault.get(site.id).to_dict()}
+            yield session
         finally:
             with self._lock:
-                self._active_task = ""
+                self._active.pop(sid, None)
+            session.close()
+            self.on_change("browser_status", self.status())
+
+    def read_pages(self, site: Site, urls: list[str] | None = None) -> dict:
+        """Read pages of a site in one browser start: {"ok", "pages"} or why not ("deferred",
+        "needs_login", "error")."""
+        urls = [u for u in (urls or [site.url]) if u] or [site.url]
+        try:
+            with self.session(site, task=f"Checking {site.name}") as s:
+                pages = []
+                for url in urls:
+                    snap = s.goto(url)
+                    if snap.login_wall:
+                        return {"ok": False, "needs_login": True, "url": snap.url,
+                                "reason": snap.login_wall}  # fmt: skip
+                    if snap.error:
+                        return {"ok": False, "error": snap.error, "url": url}
+                    pages.append(snap)
+                return {"ok": True, "pages": pages}
+        except ProfileBusy as e:
+            return {"ok": False, "deferred": True, "error": str(e)}
+        except PermissionError as e:
+            return {"ok": False, "error": str(e)}
+
+    def fetch(self, url_or_site: str) -> dict:
+        """One page, read-only: {"ok", "snapshot", "site"} or why not."""
+        site = self.vault.find(url_or_site)
+        if site is None:
+            if not normalize_origin(url_or_site):
+                return {"ok": False, "error": f"Unknown site or address: {url_or_site}"}
+            site = self.vault.register(url_or_site)
+        url = url_or_site if normalize_origin(url_or_site) and "://" in url_or_site else site.url
+        res = self.read_pages(site, [url])
+        out = {k: v for k, v in res.items() if k != "pages"}
+        if res.get("ok"):
+            out["snapshot"] = res["pages"][0]
+        out["site"] = (self.vault.get(site.id) or site).to_dict()
+        return out
 
     def close(self) -> None:
         self.backend.close()

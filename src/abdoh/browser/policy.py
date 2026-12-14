@@ -33,9 +33,13 @@ _SSO_PATH_RE = re.compile(
     re.I,
 )
 _CAPTCHA_RE = re.compile(
-    r"\b(?:captcha|recaptcha|hcaptcha|turnstile|verify you are human|"
-    r"checking your browser|just a moment|bot verification|prove you are human)\b",
+    r"\b(?:captcha|recaptcha|hcaptcha|verify you are human|bot verification|"
+    r"prove you are human)\b",
     re.I,
+)
+# Interstitial pages say these in their title; in a page's text they're ordinary words.
+_CAPTCHA_TITLE_RE = re.compile(
+    r"\b(?:just a moment|checking your browser|attention required|turnstile)\b", re.I
 )
 _LOGIN_TITLE_RE = re.compile(
     r"\b(?:sign in|log in|login|single sign[- ]on|shibboleth|two[- ]factor|2fa|"
@@ -91,7 +95,7 @@ def detect_login_wall(
     Returns ``"captcha"``, ``"needs_login"``, or ``None``. Never attempts bypass.
     """
     combined = f"{title}\n{text[:4000]}"
-    if _CAPTCHA_RE.search(combined):
+    if _CAPTCHA_RE.search(combined) or _CAPTCHA_TITLE_RE.search(title or ""):
         return "captcha"
     parsed = urlparse(str(url or "").strip())
     host = (parsed.hostname or "").lower()
@@ -172,6 +176,41 @@ def is_mutating_action(
     if str(role or "").lower() in ("button", "menuitem") and _MUTATING_LABEL_RE.search(label or ""):
         return True
     return bool(_MUTATING_LABEL_RE.search(label or ""))
+
+
+def is_password_field(element: dict) -> bool:
+    itype = str(element.get("input_type") or element.get("type") or "").lower()
+    name = f"{element.get('name') or ''} {element.get('label') or ''}".lower()
+    return itype == "password" or "password" in name or "passwort" in name
+
+
+def action_verdict(action: dict, element: dict | None, read_only: bool) -> tuple[str, str]:
+    """What may happen to one agent action: ("ok" | "approval" | "blocked", why).
+
+    Typing stays inside the page until something is sent, so it's allowed (never into a
+    password field: Abdoh doesn't sign in). Submitting, sending, buying, deleting... is blocked on
+    a read-only site and needs the user's explicit OK on an ask-first site."""
+    element = element or {}
+    kind = str(action.get("action") or "").strip().lower()
+    label = str(action.get("label") or element.get("label") or "")
+    if kind in ("type", "fill") and is_password_field(element):
+        return "blocked", "Abdoh never types into password fields: sign in yourself."
+    if kind in ("type", "fill", "select", "scroll", "wait", "read", "goto"):
+        return "ok", ""
+    if kind == "press" and str(action.get("key") or "").lower() != "enter":
+        return "ok", ""
+    mutating = kind in ("press", "submit", "upload", "check", "uncheck") or is_mutating_action(
+        kind,
+        label=label,
+        role=str(element.get("role") or ""),
+        tag=str(element.get("tag") or ""),
+        input_type=str(element.get("input_type") or ""),
+    )
+    if not mutating:
+        return "ok", ""
+    if read_only:
+        return "blocked", f"'{label or kind}' would change something, and this site is read-only."
+    return "approval", f"{kind} '{label}'".strip()
 
 
 def redact_snapshot(elements: list[dict], text: str = "") -> tuple[list[dict], str]:
