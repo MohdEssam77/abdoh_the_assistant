@@ -1359,7 +1359,7 @@ class AppApi:
         return self._routine_status(routine_id, "active")
 
     def routine_delete(self, routine_id) -> dict:
-        ok = self._routines().delete(str(routine_id or ""))
+        ok = self._daemon.delete_routine(str(routine_id or ""))
         self._daemon._routines_changed()
         return {"ok": ok}
 

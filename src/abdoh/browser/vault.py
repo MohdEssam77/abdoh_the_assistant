@@ -105,6 +105,7 @@ class Site:
     headless_fallback: bool = False
     recipe: dict | None = None
     last_seen: float = 0.0
+    watch: str = ""  # "on": Abdoh made its routine; "off": the user stopped it (not made again)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -135,6 +136,7 @@ class Site:
             headless_fallback=bool(raw.get("headless_fallback", False)),
             recipe=raw.get("recipe") if isinstance(raw.get("recipe"), dict) else None,
             last_seen=float(raw.get("last_seen") or 0.0),
+            watch=str(raw.get("watch") or "") if raw.get("watch") in ("on", "off") else "",
         )
 
 
@@ -304,6 +306,18 @@ class SiteVault:
                 return None
             site.login_status = status
             site.last_seen = time.time()
+            self._save()
+            return Site.from_dict(site.to_dict())
+
+    def set_watch(self, site_id: str, watch: str) -> Site | None:
+        """ "on": Abdoh keeps an eye on the site (its own routine); "off": the user stopped that."""
+        if watch not in ("", "on", "off"):
+            raise ValueError(f"Unknown watch state: {watch!r}")
+        with self._lock:
+            site = self._sites.get(site_id)
+            if site is None:
+                return None
+            site.watch = watch
             self._save()
             return Site.from_dict(site.to_dict())
 

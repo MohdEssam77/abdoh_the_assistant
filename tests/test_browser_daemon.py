@@ -137,3 +137,30 @@ def test_signing_in_and_closing_the_window_wakes_the_routine(tmp_path):
     backend.user_closes_window(daemon._browser.vault.profile_dir(site.profile))
     assert until(lambda: store.get(r.id).status == "active")
     assert store.due_routines(time.time() + 10)
+    assert len(store.list_routines()) == 1  # it had one: no second
+
+
+def test_a_site_you_sign_in_to_is_watched_until_you_say_stop(tmp_path):
+    walled = PageSnapshot(url="https://idp.example/", login_wall="needs_login")
+    daemon, backend, site, events, said, _ = make(tmp_path, {CMS: walled})
+    store, vault = daemon.routines_store(), daemon._browser.vault
+
+    def open_and_close():
+        before = sum(kind == "routines" for kind, _ in events)
+        daemon.open_browser(CMS)
+        backend.user_closes_window(vault.profile_dir(site.profile))
+        assert until(lambda: sum(kind == "routines" for kind, _ in events) > before)
+
+    open_and_close()  # closed without signing in
+    assert store.list_routines() == [] and said == []
+    backend.pages[CMS] = PageSnapshot(url=CMS, text="Your courses")
+    open_and_close()  # signed in
+    [r] = store.list_routines()
+    assert r.name == "Watch CMS" and r.sources == [f"browser:{site.id}"]
+    assert "keep an eye on CMS" in said[-1] and vault.get(site.id).watch == "on"
+    open_and_close()
+    assert len(store.list_routines()) == 1 and len(said) == 1  # once
+    assert daemon._routine_action("stop | watching CMS") == ""
+    assert store.list_routines() == [] and vault.get(site.id).watch == "off"
+    open_and_close()
+    assert store.list_routines() == []  # stopped for good

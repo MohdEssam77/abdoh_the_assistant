@@ -319,6 +319,7 @@ class Daemon:
         self._browser = None  # Abdoh's own browser (ABDOH_EPIC_16.md), made when first needed
         self._browser_paused = None  # a browser task waiting for the user's OK
         self._browser_job = None  # ... and its job
+        self._opened_sites: set[str] = set()  # opened in Abdoh's window since it last closed
         router.on_browser = self._browser_action
         self._routines = None  # routines (standing orders), read when first needed
         self._notifier = None
@@ -428,25 +429,51 @@ class Daemon:
             res = {"ok": False, "error": f"Couldn't open Abdoh's browser: {e}"}
         if res.get("ok"):
             self.allow_browser()
+            if res.get("site"):
+                self._opened_sites.add(res["site"]["id"])
         return res
 
     def _browser_window_closed(self, profile: str) -> None:
-        """The user closed Abdoh's window (maybe after signing in): its sites that have routines
-        or needed a sign-in are read once, and their routines go on."""
+        """The user closed Abdoh's window (maybe after signing in). Its sites that have routines,
+        needed a sign-in, or were opened this time are read once: their routines go on, and a
+        site they opened that reads fine gets a routine keeping an eye on it."""
         mgr = self.browser_manager()
         store = self.routines_store()
         used = {src for r in store.list_routines() for src in r.sources}
         for site in mgr.vault.list_sites():
-            if site.profile != profile or site.trust == "blocked":
+            if site.profile != profile:
                 continue
-            if f"browser:{site.id}" not in used and site.login_status != "needs_login":
+            opened = site.id in self._opened_sites
+            self._opened_sites.discard(site.id)
+            source = f"browser:{site.id}"
+            new = opened and source not in used and site.watch != "off"
+            if site.trust == "blocked" or not (
+                new or source in used or site.login_status == "needs_login"
+            ):
                 continue
-            res = mgr.read_pages(site)
-            if res.get("ok"):
-                woken = store.wake_for({f"browser:{site.id}"})
-                if woken:
-                    log.info("Signed in to %s: %d routine(s) go on", site.name, len(woken))
+            if not mgr.read_pages(site).get("ok"):
+                continue  # not signed in (or unreadable): no routine for it yet
+            if new:
+                self._watch_site(site)
+            woken = store.wake_for({source})
+            if woken:
+                log.info("Signed in to %s: %d routine(s) go on", site.name, len(woken))
         self._routines_changed()
+
+    def _watch_site(self, site) -> None:
+        """A site the user opened (and signed in to) in Abdoh's window: why else would they?
+        Abdoh keeps an eye on it with a routine of its own (its first check only learns what's
+        there), and says so once."""
+        self.routines_store().add(
+            what=f"Anything new on {site.name}: new posts, files, assignments, announcements, "
+            "and deadlines or dates that changed",
+            sources=[f"browser:{site.id}"],
+            name=f"Watch {site.name}",
+        )
+        self.browser_manager().vault.set_watch(site.id, "on")
+        log.info("Keeping an eye on %s", site.name)
+        self.say_later(f"I'll keep an eye on {site.name} and tell you what's new. If you don't "
+                       f"want that, say “stop watching {site.name}”.")  # fmt: skip
 
     def _browser_action(self, arg: str) -> str:
         """ACTION browser: open [| <site or address>] / approve / cancel, or ACTION browser:
@@ -1979,13 +2006,27 @@ class Daemon:
         elif cmd == "resume":
             store.set_status(found.id, "active")
         elif cmd in ("stop", "delete", "remove"):
-            store.delete(found.id)
+            self.delete_routine(found.id)
         elif cmd == "run":
             self.run_routine_now(found.id)
         else:
             return "I can add, list, pause, resume, stop or run a routine."
         self._routines_changed()
         return ""
+
+    def delete_routine(self, routine_id: str) -> bool:
+        """Delete a routine. Was it the last one on a site, Abdoh stops keeping an eye on that
+        site for good: opening it again doesn't make a new one."""
+        store = self.routines_store()
+        routine = store.get(routine_id)
+        if routine is None or not store.delete(routine_id):
+            return False
+        used = {src for r in store.list_routines() for src in r.sources}
+        gone = [s.split(":", 1)[1] for s in routine.sources
+                if s.startswith("browser:") and s not in used]  # fmt: skip
+        for site_id in gone:
+            self.browser_manager().vault.set_watch(site_id, "off")
+        return True
 
     def run_routine_now(self, routine_id: str) -> None:
         def run() -> None:

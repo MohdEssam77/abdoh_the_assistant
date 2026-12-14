@@ -1139,7 +1139,9 @@ price". A check changes nothing and sends nothing; each uses a little of your AI
 on Home) opens a window of your installed Edge (or Chrome) with a profile of its own, in
 `browser/profiles/` next to the settings: never your own browser's profile, cookies or
 passwords. Sign in to your university's CMS, Moodle or any site there once, then close the
-window. Opening it the first time turns on `claude.allow_browser`. No Edge or Chrome:
+window. Abdoh then keeps an eye on each site you opened there and can read (a routine "Watch
+CMS", see below) and says so once; "stop watching CMS" (or **Delete**) stops it for good, even
+when you open the site again. Opening it the first time turns on `claude.allow_browser`. No Edge or Chrome:
 **Install Chromium** on the Browser page downloads one (about 150 MB). Each site you open
 becomes a card with its trust: **read-only** (the default: Abdoh reads, never sends a form),
 **ask first** (it may submit, after your OK) or **blocked**. **Sign out** (press twice) clears
