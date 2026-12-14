@@ -39,6 +39,7 @@ _COMMON_WORDS = {
 }  # fmt: skip
 
 
+KEEP_ALIVE_MINUTES = (5, 10)  # how often a site that signs people out is read: at most, at first
 _SUBDOMAIN_WORDS = {"www", "m", "web", "app", "apps", "my", "portal", "online", "home", "en", "de"}
 MAX_NAME = 40
 
@@ -125,6 +126,8 @@ class Site:
     recipe: dict | None = None
     last_seen: float = 0.0
     watch: str = ""  # "on": Abdoh made its routine; "off": the user stopped it (not made again)
+    last_ok: float = 0.0  # when it last read signed in
+    keep_alive: int = 0  # minutes: it signs people out when unused, so it's read this often
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -156,6 +159,8 @@ class Site:
             recipe=raw.get("recipe") if isinstance(raw.get("recipe"), dict) else None,
             last_seen=float(raw.get("last_seen") or 0.0),
             watch=str(raw.get("watch") or "") if raw.get("watch") in ("on", "off") else "",
+            last_ok=float(raw.get("last_ok") or 0.0),
+            keep_alive=max(0, int(raw.get("keep_alive") or 0)),
         )
 
 
@@ -327,8 +332,19 @@ class SiteVault:
             site = self._sites.get(site_id)
             if site is None:
                 return None
+            now = time.time()
+            if status == "ok":
+                site.last_ok = now
+            elif status == "needs_login" and site.login_status == "ok" and site.last_ok:
+                # It signed the user out by itself since it last read fine: from now on it's
+                # read in the background twice as often as that (sooner each time it happens).
+                gap = (now - site.last_ok) / 60
+                least, most = KEEP_ALIVE_MINUTES
+                site.keep_alive = int(max(least, min(site.keep_alive or most, gap / 2)))
+                log.info("%s signs people out: it's read every %d minutes from now on",
+                         site.name, site.keep_alive)  # fmt: skip
             site.login_status = status
-            site.last_seen = time.time()
+            site.last_seen = now
             self._save()
             return Site.from_dict(site.to_dict())
 

@@ -87,7 +87,7 @@
 
       ${waiting.length ? `
         <div class="banner browser-auth-banner" data-kind="warn">
-          <div class="text"><b>Sign in again:</b> ${esc(waiting.map((r) => r.name).join(", "))} paused until you do. Sign in, then close the window: Abdoh checks and goes on.</div>
+          <div class="text"><b>Sign in again:</b> ${esc(waiting.map((r) => r.name).join(", "))} paused until you do. Sign in, then close the window: Abdoh checks and goes on. When Edge offers to save the password, say Save: then Abdoh signs in by itself next time.</div>
           <button class="btn small primary" id="br-relogin">Sign in again</button>
         </div>` : ""}
 
@@ -96,7 +96,7 @@
         ${state.sites.length ? `<div class="browser-site-grid">${state.sites.map((s) => `
           <div class="card browser-site-card">
             <div class="browser-site-top">
-              <div><button class="browser-site-name br-rename" data-id="${esc(s.id)}" data-name="${esc(s.name)}" title="Rename">${esc(s.name)}<span class="browser-rename-hint" aria-hidden="true">✎</span></button><div class="browser-site-url">${esc(s.url)}</div></div>
+              <div><button class="browser-site-name br-rename" data-id="${esc(s.id)}" data-name="${esc(s.name)}" title="Rename">${esc(s.name)}<span class="browser-rename-hint" aria-hidden="true">✎</span></button><div class="browser-site-url">${esc(s.url)}</div>${s.keep_alive ? `<div class="browser-site-url" title="It signs people out when unused">Kept signed in: read every ${esc(s.keep_alive)} min</div>` : ""}</div>
               ${siteBadge(s.login_status)}
             </div>
             <div class="browser-site-actions">

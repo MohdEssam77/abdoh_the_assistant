@@ -324,6 +324,7 @@ class Daemon:
         self._routines = None  # routines (standing orders), read when first needed
         self._notifier = None
         self._routines_thread = None
+        self._keep_alive_thread = None  # reading the sites that sign people out when unused
         router.on_routine = self._routine_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
@@ -1955,6 +1956,7 @@ class Daemon:
         self._brief_by_itself()
         self.watching.tick()
         self._tick_routines(slept=slept)
+        self._keep_sites_signed_in(wall)
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -2241,6 +2243,44 @@ class Daemon:
 
         self._routines_thread = threading.Thread(target=run, daemon=True, name="abdoh-routines")
         self._routines_thread.start()
+
+    def _keep_sites_signed_in(self, wall: float | None = None) -> None:
+        """A watched site that signs people out when it isn't used (webmail, say) is read in the
+        background often enough to stay signed in (how often: learned, see SiteVault). No AI,
+        nothing said; a thread of its own, one site after another."""
+        if not self.cfg.claude.allow_browser or (
+            self._browser is None and not (self.cfg.app_dir / "browser" / "sites.yaml").exists()
+        ):
+            return
+        thread = self._keep_alive_thread
+        if thread is not None and thread.is_alive():
+            return
+        wall = time.time() if wall is None else wall
+        mgr = self.browser_manager()
+        watched = {src for r in self.routines_store().list_routines() if r.status == "active"
+                   for src in r.sources}  # fmt: skip
+        due = [
+            s
+            for s in mgr.vault.list_sites()
+            if s.keep_alive and s.login_status == "ok" and s.trust != "blocked"
+            and f"browser:{s.id}" in watched and wall - s.last_ok >= s.keep_alive * 60
+        ]  # fmt: skip
+        if not due:
+            return
+
+        def run() -> None:
+            for site in due:
+                try:
+                    res = mgr.read_pages(site)
+                except Exception:
+                    log.warning("Couldn't keep %s signed in", site.name, exc_info=True)
+                    continue
+                if res.get("needs_login"):
+                    log.info("%s signed you out anyway", site.name)
+
+        self._keep_alive_thread = threading.Thread(target=run, daemon=True,
+                                                   name="abdoh-keep-signed-in")  # fmt: skip
+        self._keep_alive_thread.start()
 
     def _check_watch(self, watch) -> str:
         """One check, in a conversation of its own, with a few minutes to do it."""

@@ -186,3 +186,23 @@ def test_sites_get_readable_names_and_can_be_renamed(tmp_path):
     with pytest.raises(ValueError):
         vault.rename(other.id, "   ")
     assert SiteVault(tmp_path).get(cms.id).name == "Uni CMS"  # kept
+
+
+def test_a_site_that_signs_you_out_is_kept_awake_more_often_each_time(tmp_path):
+    vault = SiteVault(tmp_path)
+    site = vault.register("https://mail.example.org/")
+
+    def signed_out_after(minutes):
+        vault.set_login_status(site.id, "ok")
+        vault._sites[site.id].last_ok -= minutes * 60
+        return vault.set_login_status(site.id, "needs_login").keep_alive
+
+    assert vault.get(site.id).keep_alive == 0  # until it signs someone out
+    assert signed_out_after(120) == 10  # at first every 10 minutes
+    assert signed_out_after(12) == 6  # still signed out: twice as often as that
+    assert signed_out_after(6) == 5  # never more often than every 5
+    assert SiteVault(tmp_path).get(site.id).keep_alive == 5  # kept
+    other = vault.register("https://cms.sic.saarland/")
+    vault.set_login_status(other.id, "ok")
+    vault.clear_session(other.id)  # the user signs out: not the site
+    assert vault.set_login_status(other.id, "needs_login").keep_alive == 0

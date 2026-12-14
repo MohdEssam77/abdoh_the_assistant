@@ -236,3 +236,25 @@ def test_after_a_task_abdoh_says_the_answer_once(tmp_path):
     job.named = job.answer_only = True
     Daemon._job_done(daemon, job, "Saved Exercise_Set_1.pdf.", False)
     assert said[-1] == "Saved Exercise_Set_1.pdf."  # not "Done with On cms.sic.saarland, ..."
+
+
+def test_a_watched_site_that_signs_you_out_is_read_often_enough(tmp_path):
+    daemon, backend, site, *_ = make(tmp_path, {CMS: PageSnapshot(url=CMS, text="Inbox")})
+    vault = daemon._browser.vault
+    store = daemon.routines_store()
+    store.add("Anything new", sources=[f"browser:{site.id}"])
+    vault.set_login_status(site.id, "ok")
+    now = time.time()
+    daemon._keep_sites_signed_in(now + 3600)
+    assert backend.visits == []  # it never signed anyone out: nothing to do
+    vault._sites[site.id].keep_alive = 10
+    daemon._keep_sites_signed_in(now + 5 * 60)
+    assert backend.visits == []  # read 5 minutes ago
+    daemon._keep_sites_signed_in(now + 11 * 60)
+    assert until(lambda: backend.visits == [CMS])
+    daemon._keep_alive_thread.join(5)
+    assert vault.get(site.id).last_ok >= now  # read signed in: the next one in 10 minutes
+    for r in store.list_routines():  # not watched any more: not kept awake either
+        store.delete(r.id)
+    daemon._keep_sites_signed_in(now + 3600)
+    assert backend.visits == [CMS]
