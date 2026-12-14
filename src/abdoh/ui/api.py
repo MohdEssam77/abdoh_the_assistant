@@ -284,6 +284,7 @@ class AppApi:
         self._displays = displays  # abdoh.displays.Displays (a fake backend in tests)
         self._lamps = lamps  # abdoh.lights.Lamps (a fake network in tests)
         self._codoh = codoh  # abdoh.codoh.manager.Codoh, made when the page first asks
+        self._installing = False  # Chromium for Abdoh's browser is being downloaded
         # What Abdoh started with, to tell which saved changes still need a restart. (The
         # daemon updates the shared Config in place when settings change.)
         self._started = {key: copy.deepcopy(getattr(cfg, key)) for key in RESTART_KEYS}
@@ -1252,115 +1253,121 @@ class AppApi:
             open_path=self._open_path,
         )
 
-    # ----- Abdoh's Private Browser & Routines (Epic 16) -----
+    # ----- Abdoh's own browser and the routines (ABDOH_EPIC_16.md) -----
 
-    def _browser_mgr(self):
+    def _browser(self):
         return self._daemon.browser_manager()
 
-    def _routines_store(self):
+    def _routines(self):
         return self._daemon.routines_store()
 
     def browser_status(self) -> dict:
-        mgr = self._browser_mgr()
-        st = mgr.status()
-        st["enabled"] = bool(self._cfg.claude.allow_browser)
+        st = self._browser().status()
+        st["enabled"] = bool(self._config().claude.allow_browser)
+        st["installing"] = self._installing
         return st
 
-    def browser_open(self, url="", profile="general") -> dict:
-        mgr = self._browser_mgr()
-        if not self._cfg.claude.allow_browser:
-            self._cfg.claude.allow_browser = True
-            self._save_config()
-        try:
-            site = mgr.open_interactive(
-                url=str(url or "").strip(), profile=str(profile or "general")
-            )
-            if site is not None:
-                self._daemon._ensure_default_routine(site)
-            st = mgr.status()
-            self._daemon.bus.emit("browser_status", st)
-            return {
-                "ok": True,
-                "status": st,
-                "site": site.to_dict() if site is not None else None,
-            }
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
+    def browser_open(self, url="") -> dict:
+        """Open Abdoh's window (at `url`); the first time also turns the browser on."""
+        res = self._daemon.open_browser(str(url or "").strip())
+        out = {k: v for k, v in res.items() if k in ("ok", "error", "needs_download", "site")}
+        out["status"] = self.browser_status()
+        return out
 
     def browser_install(self) -> dict:
-        mgr = self._browser_mgr()
-        return mgr.install_chromium()
+        """Download Chromium (only needed without Edge or Chrome); progress comes as
+        browser_install events."""
+        if self._installing:
+            return {"ok": True, "started": False}
+        self._installing = True
+
+        def run() -> None:
+            try:
+                res = self._browser().backend.install_chromium(
+                    lambda line: self._bus.emit("browser_install", {"line": line[-160:]})
+                )
+            except Exception as e:
+                res = {"ok": False, "error": str(e)}
+            self._installing = False
+            self._bus.emit("browser_install", {"done": True, **res})
+            self._bus.emit("browser_status", self.browser_status())
+
+        threading.Thread(target=run, daemon=True, name="abdoh-browser-install").start()
+        return {"ok": True, "started": True}
 
     def browser_sites(self) -> list[dict]:
-        return [s.to_dict() for s in self._browser_mgr().vault.list_sites()]
+        return [s.to_dict() for s in self._browser().vault.list_sites()]
 
     def browser_set_trust(self, site_id, trust) -> dict:
         try:
-            site = self._browser_mgr().vault.set_trust(str(site_id or ""), str(trust or ""))
-            if site is None:
-                return {"ok": False, "error": "Site not found"}
-            return {"ok": True, "site": site.to_dict()}
+            site = self._browser().vault.set_trust(str(site_id or ""), str(trust or ""))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
+        return (
+            {"ok": True, "site": site.to_dict()}
+            if site
+            else {"ok": False, "error": "No such site."}
+        )
 
     def browser_clear_session(self, site_id) -> dict:
-        ok = self._browser_mgr().vault.clear_session(str(site_id or ""))
-        return {"ok": ok}
+        return {"ok": self._browser().clear_session(str(site_id or ""))}
 
     def browser_remove_site(self, site_id) -> dict:
-        ok = self._browser_mgr().vault.remove_site(str(site_id or ""))
+        site_id = str(site_id or "")
+        ok = self._browser().vault.remove(site_id)
+        if ok:  # its routines can't read it any more
+            for r in self._routines().list_routines():
+                if f"browser:{site_id}" in r.sources:
+                    self._routines().set_status(r.id, "paused")
+            self._daemon._routines_changed()
         return {"ok": ok}
 
     def routines_list(self) -> list[dict]:
-        return [r.to_dict() for r in self._routines_store().list_routines()]
+        return [r.to_dict() for r in self._routines().list_routines()]
 
     def routine_add(self, what, schedule="every 2h", sources=None, name="") -> dict:
-        what = str(what or "").strip()
+        what = " ".join(str(what or "").split())
         if not what:
-            return {"ok": False, "error": "What to track is required"}
-        src_list = list(sources) if isinstance(sources, list) else []
-        r = self._routines_store().add(
-            what=what,
-            schedule=str(schedule or "every 2h"),
-            sources=[str(x) for x in src_list if str(x).strip()],
-            name=str(name or ""),
-        )
-        self._daemon.bus.emit("routines", self.routines_list())
+            return {"ok": False, "error": "Say what the routine should keep track of."}
+        sources = [str(s).strip() for s in sources or [] if str(s).strip()]
+        vault = self._browser().vault
+        if any(s.startswith("browser:") and vault.get(s[8:]) is None for s in sources):
+            return {"ok": False, "error": "That site isn't in Abdoh's browser any more."}
+        r = self._routines().add(what=what, schedule=str(schedule or "every 2h"),
+                                 sources=sources, name=str(name or ""))  # fmt: skip
+        self._daemon._routines_changed()
         return {"ok": True, "routine": r.to_dict()}
 
     def routine_run(self, routine_id) -> dict:
         rid = str(routine_id or "")
-        if self._routines_store().get(rid) is None:
-            return {"ok": False, "error": "Routine not found"}
-        threading.Thread(
-            target=self._daemon._run_single_routine, args=(rid,), daemon=True, name="abdoh-routine"
-        ).start()
+        if self._routines().get(rid) is None:
+            return {"ok": False, "error": "No such routine."}
+        self._daemon.run_routine_now(rid)
         return {"ok": True}
 
-    def routine_pause(self, routine_id) -> dict:
-        r = self._routines_store().set_status(str(routine_id or ""), "paused")
+    def _routine_status(self, routine_id, status: str) -> dict:
+        r = self._routines().set_status(str(routine_id or ""), status)
         if r is None:
-            return {"ok": False, "error": "Routine not found"}
-        self._daemon.bus.emit("routines", self.routines_list())
+            return {"ok": False, "error": "No such routine."}
+        self._daemon._routines_changed()
         return {"ok": True, "routine": r.to_dict()}
+
+    def routine_pause(self, routine_id) -> dict:
+        return self._routine_status(routine_id, "paused")
 
     def routine_resume(self, routine_id) -> dict:
-        r = self._routines_store().set_status(str(routine_id or ""), "active")
-        if r is None:
-            return {"ok": False, "error": "Routine not found"}
-        self._daemon.bus.emit("routines", self.routines_list())
-        return {"ok": True, "routine": r.to_dict()}
+        return self._routine_status(routine_id, "active")
 
     def routine_delete(self, routine_id) -> dict:
-        ok = self._routines_store().delete(str(routine_id or ""))
-        self._daemon.bus.emit("routines", self.routines_list())
+        ok = self._routines().delete(str(routine_id or ""))
+        self._daemon._routines_changed()
         return {"ok": ok}
 
     def browser_deadlines(self, days=14) -> list[dict]:
-        return self._routines_store().all_upcoming_deadlines(days=int(days or 14))
+        return self._routines().all_upcoming_deadlines(days=int(days or 14))
 
     def browser_pending_approval(self) -> dict | None:
-        return self._daemon._pending_browser_approval
+        return self._daemon.browser_waiting()
 
     def browser_approve(self, approve=True) -> dict:
         return self._daemon.approve_browser_action(bool(approve))

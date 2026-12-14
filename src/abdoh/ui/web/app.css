@@ -1068,3 +1068,7 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .browser-deadlines-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .browser-deadlines-table th, .browser-deadlines-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .browser-deadlines-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.browser-add-routine select { padding: 7px 10px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--fg); font-size: 13px; max-width: 220px; }
+.browser-approval { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; border-color: var(--accent); }
+.browser-approval-shot { max-width: 100%; max-height: 360px; object-fit: contain; object-position: left top; border-radius: 8px; border: 1px solid var(--border); }
+.browser-quick-btn.active { border-color: var(--accent); color: var(--accent-text); }

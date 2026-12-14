@@ -1,314 +1,258 @@
-/* Abdoh's Private Browser & Stateful Routines page (Epic 16, Story 230). */
+/* Abdoh's own browser and the routines (ABDOH_EPIC_16.md, story 230): open the window, the
+   sites signed in there, the routines and the deadlines they track, and what a browser task
+   waits for the user's OK on. Live: it follows browser_status, routines, browser_approval and
+   browser_install events. The Home top bar's globe button opens the window from anywhere. */
 (() => {
   const esc = (s) => String(s == null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const globe = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>';
 
   let root = null;
-  let state = { status: null, sites: [], routines: [], deadlines: [], approval: null, loading: false };
+  let shown = false;
+  let state = { status: {}, sites: [], routines: [], deadlines: [], approval: null };
+  let installLine = "";
 
-  function fmtDue(iso, hoursLeft) {
-    if (!iso) return "—";
-    try {
-      const d = new Date(iso);
-      const label = d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-      if (typeof hoursLeft === "number" && Number.isFinite(hoursLeft)) {
-        if (hoursLeft < 1) return `${label} (<1h)`;
-        if (hoursLeft < 48) return `${label} (${Math.round(hoursLeft)}h)`;
-        return `${label} (${Math.round(hoursLeft / 24)}d)`;
-      }
-      return label;
-    } catch {
-      return iso;
-    }
+  function when(seconds) {
+    if (!seconds) return "not yet";
+    const d = new Date(seconds * 1000);
+    const today = new Date().toDateString() === d.toDateString();
+    return today ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
   }
 
-  function statusBadge(st) {
-    if (st === "ok") return `<span class="browser-badge ok">Signed in</span>`;
-    if (st === "needs_login") return `<span class="browser-badge warn">Needs login</span>`;
-    return `<span class="browser-badge muted">Unknown</span>`;
+  function due(iso, hoursLeft) {
+    if (!iso) return "–";
+    const d = new Date(iso);
+    const label = d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    if (typeof hoursLeft !== "number") return label;
+    if (hoursLeft < 1) return `${label} (under an hour)`;
+    if (hoursLeft < 48) return `${label} (${Math.round(hoursLeft)} h)`;
+    return `${label} (${Math.round(hoursLeft / 24)} days)`;
   }
 
-  function routineBadge(st) {
-    if (st === "active") return `<span class="browser-badge ok">Active</span>`;
-    if (st === "needs_login") return `<span class="browser-badge warn">Needs login</span>`;
-    if (st === "error") return `<span class="browser-badge err">Error</span>`;
-    return `<span class="browser-badge muted">Paused</span>`;
+  const badge = (kind, text) => `<span class="browser-badge ${kind}">${esc(text)}</span>`;
+  const siteBadge = (s) => (s === "ok" ? badge("ok", "Signed in") : s === "needs_login" ? badge("warn", "Needs sign-in") : badge("muted", "Not checked yet"));
+  const routineBadge = (s) => ({ active: badge("ok", "Active"), needs_login: badge("warn", "Needs sign-in"),
+    error: badge("err", "Didn't work"), paused: badge("muted", "Paused") }[s] || badge("muted", s));
+
+  function siteOf(routine) {
+    const src = (routine.sources || []).find((x) => x.startsWith("browser:"));
+    return src ? state.sites.find((s) => s.id === src.slice(8)) : null;
+  }
+
+  function engineText(st) {
+    if (st.playwright === false) return "Playwright isn't installed";
+    if (st.needs_download) return "Needs Chromium";
+    const engine = { msedge: "Edge", chrome: "Chrome", chromium: "Chromium" }[st.channel] || "Browser";
+    const now = st.interactive_open ? "window open" : st.busy ? (st.active_task || "reading…") : "ready";
+    return `${engine} · ${now}`;
   }
 
   function render() {
     if (!root) return;
     const st = state.status || {};
-    const pausedAuth = state.routines.filter((r) => r.status === "needs_login");
-    const engineLabel = st.channel ? `Using ${st.channel.toUpperCase()}` : "Private Chromium";
-    const liveLabel = st.interactive_open ? "Browser window open" : (st.busy ? "Checking in background…" : "Ready");
-
+    const waiting = state.routines.filter((r) => r.status === "needs_login");
+    const ap = state.approval;
     root.innerHTML = `
       <div class="page-head">
-        <h1>Abdoh's Browser</h1>
-        <p>A dedicated, isolated browser profile where you sign in once (passwords, SSO, 2FA) so Abdoh can read logged-in portals and track deadlines for you — without ever touching your personal Chrome or Edge.</p>
+        <h1>Abdoh's browser</h1>
+        <p>A browser of Abdoh's own, apart from your Chrome or Edge. Sign in to your sites there yourself (passwords, 2FA, the CMS), and Abdoh can read them for you and keep track of deadlines. The AI never sees your passwords.</p>
       </div>
 
       <div class="card browser-launcher">
         <div class="browser-launcher-row">
-          <button class="btn primary" id="br-open-main">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
-            <span>Open Abdoh's Browser</span>
-          </button>
+          ${st.needs_download
+            ? `<button class="btn primary" id="br-install" ${st.installing ? "disabled" : ""}>${globe}<span>${st.installing ? "Downloading Chromium…" : "Download Chromium (needed once)"}</span></button>`
+            : `<button class="btn primary" id="br-open-main">${globe}<span>${st.interactive_open ? "Show Abdoh's browser" : "Open Abdoh's browser"}</span></button>`}
           <div class="browser-url-form">
-            <input id="br-url-input" placeholder="Open a site, e.g. cms.sic.saarland" autocomplete="off" aria-label="Site URL to open in Abdoh's browser">
-            <button class="btn" id="br-open-url">Go</button>
+            <input id="br-url" placeholder="Open a site, e.g. cms.sic.saarland" autocomplete="off" aria-label="Address to open in Abdoh's browser">
+            <button class="btn" id="br-go">Go</button>
           </div>
-          <span class="browser-pill">${esc(engineLabel)} · ${esc(liveLabel)}</span>
+          <span class="browser-pill">${esc(engineText(st))}</span>
         </div>
-        <p class="browser-safety-note">Safety tip: sign into university portals and everyday tools here, not your primary banking or password manager. Background checks are strictly read-only and domain-locked.</p>
+        ${installLine ? `<p class="browser-safety-note">${esc(installLine)}</p>` : ""}
+        <p class="browser-safety-note">Don't sign in to your bank or password manager here. Background checks only read, and only on the site's own addresses; on an “Ask first” site Abdoh asks you before it submits or sends anything.</p>
       </div>
 
-      ${state.approval ? `
-        <div class="banner browser-auth-banner" data-kind="warn">
-          <div class="text">
-            <b>Approval needed:</b> Abdoh wants to <b>${esc(state.approval.summary)}</b>.
+      ${ap ? `
+        <div class="card browser-approval">
+          <div><b>Abdoh waits for your OK:</b> ${esc(ap.summary)}</div>
+          <div class="muted">${esc(ap.url)}</div>
+          ${ap.screenshot_b64 ? `<img class="browser-approval-shot" alt="The page as Abdoh sees it" src="data:image/png;base64,${ap.screenshot_b64}">` : ""}
+          <div class="browser-routine-btns">
+            <button class="btn small primary" id="br-yes">Do it</button>
+            <button class="btn small" id="br-no">Don't</button>
           </div>
-          <button class="btn small primary" id="br-approve-yes">Approve</button>
-          <button class="btn small" id="br-approve-no">Deny</button>
-        </div>
-      ` : ""}
+        </div>` : ""}
 
-      ${pausedAuth.length ? `
+      ${waiting.length ? `
         <div class="banner browser-auth-banner" data-kind="warn">
-          <div class="text"><b>Sign-in needed:</b> ${esc(pausedAuth.map((r) => r.name).join(", "))} paused until you sign in again.</div>
-          <button class="btn small primary" id="br-relogin-banner">Sign in again</button>
-        </div>
-      ` : ""}
+          <div class="text"><b>Sign in again:</b> ${esc(waiting.map((r) => r.name).join(", "))} paused until you do. Sign in, then close the window: Abdoh checks and goes on.</div>
+          <button class="btn small primary" id="br-relogin">Sign in again</button>
+        </div>` : ""}
 
       <section class="browser-section">
-        <div class="browser-section-head">
-          <h2>Your Sites</h2>
-          <span class="muted">${state.sites.length} registered</span>
-        </div>
-        ${state.sites.length ? `
-          <div class="browser-site-grid">
-            ${state.sites.map((s) => `
-              <div class="card browser-site-card" data-site="${esc(s.id)}">
-                <div class="browser-site-top">
-                  <div>
-                    <div class="browser-site-name">${esc(s.name)}</div>
-                    <div class="browser-site-url">${esc(s.url)}</div>
-                  </div>
-                  ${statusBadge(s.login_status)}
-                </div>
-                <div class="browser-site-actions">
-                  <select class="br-trust" data-id="${esc(s.id)}" aria-label="Trust tier for ${esc(s.name)}">
-                    <option value="read_only" ${s.trust === "read_only" ? "selected" : ""}>Read-only</option>
-                    <option value="ask_first" ${s.trust === "ask_first" ? "selected" : ""}>Ask first</option>
-                    <option value="blocked" ${s.trust === "blocked" ? "selected" : ""}>Blocked</option>
-                  </select>
-                  <button class="btn small primary br-open-site" data-url="${esc(s.url)}">${s.login_status === "needs_login" ? "Sign in again" : "Open"}</button>
-                  <button class="btn small br-clear-site" data-id="${esc(s.id)}">Clear session</button>
-                </div>
-              </div>
-            `).join("")}
-          </div>
-        ` : `<div class="card muted">No sites signed in yet. Click <b>Open Abdoh's Browser</b> above to sign into your first portal.</div>`}
+        <div class="browser-section-head"><h2>Your sites</h2><span class="muted">${state.sites.length}</span></div>
+        ${state.sites.length ? `<div class="browser-site-grid">${state.sites.map((s) => `
+          <div class="card browser-site-card">
+            <div class="browser-site-top">
+              <div><div class="browser-site-name">${esc(s.name)}</div><div class="browser-site-url">${esc(s.url)}</div></div>
+              ${siteBadge(s.login_status)}
+            </div>
+            <div class="browser-site-actions">
+              <select class="br-trust" data-id="${esc(s.id)}" aria-label="What Abdoh may do on ${esc(s.name)}">
+                <option value="read_only" ${s.trust === "read_only" ? "selected" : ""}>Read only</option>
+                <option value="ask_first" ${s.trust === "ask_first" ? "selected" : ""}>Ask first</option>
+                <option value="blocked" ${s.trust === "blocked" ? "selected" : ""}>Blocked</option>
+              </select>
+              <button class="btn small primary br-open" data-url="${esc(s.url)}">${s.login_status === "needs_login" ? "Sign in again" : "Open"}</button>
+              <button class="btn small br-clear" data-id="${esc(s.id)}" title="Sign out: forget this site's cookies in Abdoh's browser">Sign out</button>
+              <button class="btn small br-remove" data-id="${esc(s.id)}" title="Remove it from the list">Remove</button>
+            </div>
+          </div>`).join("")}</div>`
+        : `<div class="card muted">No sites yet. Type an address above (your university's CMS, say), sign in in the window that opens, and it shows here.</div>`}
       </section>
 
       <section class="browser-section">
-        <div class="browser-section-head">
-          <h2>Routines &amp; Upcoming Deadlines</h2>
-          <span class="muted">${state.routines.length} routines · ${state.deadlines.length} upcoming</span>
-        </div>
-
+        <div class="browser-section-head"><h2>Routines and deadlines</h2><span class="muted">${state.routines.length} routines · ${state.deadlines.length} coming up</span></div>
         <div class="card browser-add-routine">
-          <input id="br-routine-what" placeholder="Track something recurring, e.g. Check Saarland CMS for new sheets & deadlines" aria-label="What to track">
-          <input id="br-routine-sched" value="every 2h" placeholder="every 2h / daily 08:00" aria-label="Schedule" style="max-width:140px">
-          <button class="btn primary" id="br-routine-add">Add routine</button>
+          <input id="br-what" placeholder="What to keep track of, e.g. new exercise sheets and deadlines in my courses" aria-label="What the routine keeps track of">
+          <select id="br-source" aria-label="Where it looks">
+            ${state.sites.map((s) => `<option value="browser:${esc(s.id)}">${esc(s.name)}</option>`).join("")}
+            <option value="">The web (no site)</option>
+          </select>
+          <input id="br-when" value="every 2h" aria-label="How often: every 2h, daily 08:00, weekdays 19:00" title="every 2h, daily 08:00, weekdays 19:00" style="max-width:130px">
+          <button class="btn primary" id="br-add">Add</button>
         </div>
-
-        ${state.routines.length ? `
-          <div class="browser-routine-list">
-            ${state.routines.map((r) => `
-              <div class="card browser-routine-row">
-                <div class="browser-routine-info">
-                  <div class="browser-routine-title">
-                    <b>${esc(r.name)}</b>
-                    ${routineBadge(r.status)}
-                    <span class="muted">${esc(r.schedule)}</span>
-                  </div>
-                  <div class="browser-routine-meta muted">${esc(r.last_summary || r.what)}</div>
-                </div>
-                <div class="browser-routine-btns">
-                  <button class="btn small br-run-routine" data-id="${esc(r.id)}">Run now</button>
-                  ${r.status === "paused"
-                    ? `<button class="btn small br-resume-routine" data-id="${esc(r.id)}">Resume</button>`
-                    : `<button class="btn small br-pause-routine" data-id="${esc(r.id)}">Pause</button>`}
-                  <button class="btn small br-del-routine" data-id="${esc(r.id)}">Delete</button>
-                </div>
-              </div>
-            `).join("")}
-          </div>
-        ` : `<div class="card muted">No routines yet. Add one above or tell Abdoh: <i>“Keep checking my CMS courses every 2 hours.”</i></div>`}
-
+        ${state.routines.length ? `<div class="browser-routine-list">${state.routines.map((r) => {
+          const site = siteOf(r);
+          return `
+          <div class="card browser-routine-row">
+            <div class="browser-routine-info">
+              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule)}${site ? ` · ${esc(site.name)}` : ""}</span></div>
+              <div class="browser-routine-meta muted">Last checked ${esc(when(r.last_run))}${r.last_summary ? ` · ${esc(r.last_summary)}` : ""}</div>
+            </div>
+            <div class="browser-routine-btns">
+              ${r.status === "needs_login" && site ? `<button class="btn small primary br-open" data-url="${esc(site.url)}">Sign in again</button>` : ""}
+              <button class="btn small br-run" data-id="${esc(r.id)}">Check now</button>
+              ${r.status === "paused" ? `<button class="btn small br-resume" data-id="${esc(r.id)}">Resume</button>`
+                : `<button class="btn small br-pause" data-id="${esc(r.id)}">Pause</button>`}
+              <button class="btn small br-delete" data-id="${esc(r.id)}">Delete</button>
+            </div>
+          </div>`; }).join("")}</div>`
+        : `<div class="card muted">No routines yet. Add one above, or tell Abdoh: “keep checking my CMS courses for new sheets and deadlines”.</div>`}
         ${state.deadlines.length ? `
           <div class="card browser-deadlines-wrap">
-            <h3>Upcoming Deadlines</h3>
+            <h3>Coming up</h3>
             <table class="browser-deadlines-table">
-              <thead><tr><th>Course</th><th>Assignment / Item</th><th>Due</th><th>Source</th></tr></thead>
-              <tbody>
-                ${state.deadlines.map((d) => `
-                  <tr>
-                    <td><b>${esc(d.course || "—")}</b></td>
-                    <td>${esc(d.title)}</td>
-                    <td>${esc(fmtDue(d.due_at, d.hours_left))}</td>
-                    <td class="muted">${esc(d.routine_name)}</td>
-                  </tr>
-                `).join("")}
+              <thead><tr><th>Course</th><th>What</th><th>Due</th></tr></thead>
+              <tbody>${state.deadlines.map((d) => `
+                <tr><td><b>${esc(d.course || "–")}</b></td><td>${esc(d.title)}</td><td>${esc(due(d.due_at, d.hours_left))}</td></tr>`).join("")}
               </tbody>
             </table>
-          </div>
-        ` : ""}
-      </section>
-    `;
-
-    bindEvents();
+          </div>` : ""}
+      </section>`;
+    bind();
   }
 
   async function refresh() {
     root = document.getElementById("browser-content");
-    if (!root || typeof call !== "function") return;
-    try {
-      const [status, sites, routines, deadlines, approval] = await Promise.all([
-        call("browser_status"),
-        call("browser_sites"),
-        call("routines_list"),
-        call("browser_deadlines", 14),
-        call("browser_pending_approval"),
-      ]);
-      state = {
-        status: status || {},
-        sites: sites || [],
-        routines: routines || [],
-        deadlines: deadlines || [],
-        approval: approval || null,
-        loading: false,
-      };
-      render();
-    } catch (e) {
-      if (typeof toast === "function") toast(`Couldn't load Browser page: ${e}`, "error");
-    }
+    if (!root) return;
+    const [status, sites, routines, deadlines, approval] = await Promise.all([
+      call("browser_status"), call("browser_sites"), call("routines_list"),
+      call("browser_deadlines", 14), call("browser_pending_approval"),
+    ]);
+    state = { status: status || {}, sites: sites || [], routines: routines || [], deadlines: deadlines || [], approval: approval || null };
+    render();
+    homeButton(state.status);
   }
 
   async function openBrowser(url) {
-    if (typeof call !== "function") return;
     const res = await call("browser_open", url || "");
-    if (res && res.ok) {
-      if (typeof toast === "function") toast("Opened Abdoh's browser.");
-      refresh();
-    } else if (res && res.error && typeof toast === "function") {
-      toast(res.error, "error");
-    }
+    if (!res) return;
+    if (!res.ok) toast(res.error || "Abdoh's browser didn't open.", true);
+    if (res.status) homeButton(res.status);
+    if (shown) refresh();
   }
 
-  function bindEvents() {
-    if (!root) return;
-    const openMain = root.querySelector("#br-open-main");
-    if (openMain) openMain.onclick = () => openBrowser("");
-
-    const urlInput = root.querySelector("#br-url-input");
-    const openUrlBtn = root.querySelector("#br-open-url");
-    if (openUrlBtn && urlInput) {
-      const go = () => openBrowser(urlInput.value.trim());
-      openUrlBtn.onclick = go;
-      urlInput.onkeydown = (e) => { if (e.key === "Enter") go(); };
-    }
-
-    const approveYes = root.querySelector("#br-approve-yes");
-    if (approveYes) {
-      approveYes.onclick = async () => {
-        const res = await call("browser_approve", true);
-        if (typeof toast === "function") toast(res && res.summary ? res.summary : "Action approved.");
-        refresh();
-      };
-    }
-    const approveNo = root.querySelector("#br-approve-no");
-    if (approveNo) {
-      approveNo.onclick = async () => {
-        await call("browser_approve", false);
-        if (typeof toast === "function") toast("Action cancelled.");
-        refresh();
-      };
-    }
-
-    const relogin = root.querySelector("#br-relogin-banner");
-    if (relogin) {
-      relogin.onclick = () => {
-        const s = state.sites.find((x) => x.login_status === "needs_login") || state.sites[0];
-        openBrowser(s ? s.url : "");
-      };
-    }
-
-    root.querySelectorAll(".br-open-site").forEach((btn) => {
-      btn.onclick = () => openBrowser(btn.dataset.url || "");
+  function bind() {
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((node) => { node.onclick = () => fn(node); });
+    on("#br-open-main", () => openBrowser(""));
+    on("#br-install", async () => { installLine = "Starting the download…"; await call("browser_install"); refresh(); });
+    const url = root.querySelector("#br-url");
+    const go = () => { if (url.value.trim()) openBrowser(url.value.trim()); };
+    on("#br-go", go);
+    if (url) url.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    on("#br-yes", async () => { await call("browser_approve", true); refresh(); });
+    on("#br-no", async () => { await call("browser_approve", false); refresh(); });
+    on("#br-relogin", () => {
+      const site = state.routines.filter((r) => r.status === "needs_login").map(siteOf).find(Boolean);
+      openBrowser(site ? site.url : "");
     });
+    on(".br-open", (b) => openBrowser(b.dataset.url));
     root.querySelectorAll(".br-trust").forEach((sel) => {
-      sel.onchange = async () => {
-        await call("browser_set_trust", sel.dataset.id, sel.value);
-        refresh();
-      };
+      sel.onchange = async () => { await call("browser_set_trust", sel.dataset.id, sel.value); refresh(); };
     });
-    root.querySelectorAll(".br-clear-site").forEach((btn) => {
-      btn.onclick = async () => {
-        await call("browser_clear_session", btn.dataset.id);
-        if (typeof toast === "function") toast("Session cleared.");
-        refresh();
-      };
+    on(".br-clear", async (b) => {
+      if (!b.dataset.sure) {  // a second click: every site on the same profile is signed out
+        b.dataset.sure = "1";
+        b.textContent = "Sign out of all?";
+        b.title = "Abdoh's window closes, and every site in it is signed out";
+        return;
+      }
+      await call("browser_clear_session", b.dataset.id);
+      toast("Signed out.");
+      refresh();
     });
-
-    const addBtn = root.querySelector("#br-routine-add");
-    if (addBtn) {
-      addBtn.onclick = async () => {
-        const what = (root.querySelector("#br-routine-what")?.value || "").trim();
-        const sched = (root.querySelector("#br-routine-sched")?.value || "every 2h").trim();
-        if (!what) return;
-        const firstSite = state.sites[0];
-        const sources = firstSite ? [`browser:${firstSite.id}`] : [];
-        await call("routine_add", what, sched, sources, what.slice(0, 48));
-        if (typeof toast === "function") toast("Routine added.");
-        refresh();
-      };
-    }
-
-    root.querySelectorAll(".br-run-routine").forEach((btn) => {
-      btn.onclick = async () => {
-        await call("routine_run", btn.dataset.id);
-        if (typeof toast === "function") toast("Running routine…");
-      };
+    on(".br-remove", async (b) => { await call("browser_remove_site", b.dataset.id); refresh(); });
+    on("#br-add", async () => {
+      const what = root.querySelector("#br-what").value.trim();
+      if (!what) { toast("Say what to keep track of.", true); return; }
+      const source = root.querySelector("#br-source").value;
+      const res = await call("routine_add", what, root.querySelector("#br-when").value.trim() || "every 2h", source ? [source] : [], "");
+      if (res && !res.ok) toast(res.error, true);
+      else if (res) toast("Added: its first check learns what's there.");
+      refresh();
     });
-    root.querySelectorAll(".br-pause-routine").forEach((btn) => {
-      btn.onclick = async () => { await call("routine_pause", btn.dataset.id); refresh(); };
-    });
-    root.querySelectorAll(".br-resume-routine").forEach((btn) => {
-      btn.onclick = async () => { await call("routine_resume", btn.dataset.id); refresh(); };
-    });
-    root.querySelectorAll(".br-del-routine").forEach((btn) => {
-      btn.onclick = async () => { await call("routine_delete", btn.dataset.id); refresh(); };
-    });
+    on(".br-run", async (b) => { await call("routine_run", b.dataset.id); toast("Checking…"); });
+    on(".br-pause", async (b) => { await call("routine_pause", b.dataset.id); refresh(); });
+    on(".br-resume", async (b) => { await call("routine_resume", b.dataset.id); refresh(); });
+    on(".br-delete", async (b) => { await call("routine_delete", b.dataset.id); refresh(); });
   }
 
-  function init() {
-    root = document.getElementById("browser-content");
-    const quickBtn = document.getElementById("browser-quick-btn");
-    if (quickBtn) quickBtn.onclick = () => openBrowser("");
+  /* The Home top bar's globe: opens the window; says when it's open or Abdoh is reading. */
+  function homeButton(st) {
+    const btn = document.getElementById("browser-quick-btn");
+    if (!btn || !st) return;
+    const label = btn.querySelector("span");
+    const busy = st.busy && !st.interactive_open;
+    btn.classList.toggle("active", Boolean(st.interactive_open || busy));
+    if (label) label.textContent = st.interactive_open ? "Browser open" : busy ? "Reading…" : "Browser";
+    btn.title = busy ? `Abdoh's browser: ${st.active_task || "reading"}` : "Open Abdoh's browser";
+  }
 
-    if (typeof registerPage === "function") {
-      registerPage("browser", { show: refresh });
-    }
-    if (new URLSearchParams(location.search).get("page") === "browser") {
-      setTimeout(() => { if (typeof showPage === "function") showPage("browser"); }, 150);
+  function event(kind, value) {
+    if (kind === "browser_status") {
+      homeButton(value);
+      if (shown) { state.status = { ...state.status, ...value }; render(); }
+    } else if (kind === "browser_install") {
+      installLine = value && value.done ? (value.ok ? "Chromium is ready." : `The download didn't work: ${value.error || ""}`) : (value && value.line) || "";
+      if (value && value.done && !value.ok) toast("Chromium didn't download.", true);
+      if (shown) render();
+    } else if (kind === "browser_approval") {
+      if (value) toast(`Abdoh's browser waits for your OK: ${value.summary}`);
+      if (shown) refresh();
+    } else if ((kind === "routines" || kind === "routine_alert") && shown) {
+      refresh();
     }
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
+  const quick = document.getElementById("browser-quick-btn");
+  if (quick) quick.onclick = () => openBrowser("");
+  registerPage("browser", {
+    boot: () => call("browser_status").then(homeButton),  // once Abdoh answers
+    show: () => { shown = true; refresh(); },
+    hide: () => { shown = false; },
+    event,
+  });
 })();

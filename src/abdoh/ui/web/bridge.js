@@ -990,6 +990,7 @@ const Bridge = (() => {
       browser_deadlines: async () => demoBrowser.deadlines.map((d) => ({ ...d })),
       browser_pending_approval: async () => null,
       browser_approve: async () => ({ ok: true }),
+      browser_install: async () => ({ ok: true, started: false }),
     };
   }
 

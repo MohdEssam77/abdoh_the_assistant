@@ -52,6 +52,8 @@ setup_done: false                # the first-start setup was finished or skipped
 phone: false                     # use Abdoh from your phone (Settings → Phone, with Tailscale)
 phone_port: 47811                # the phone page's port on this computer (127.0.0.1 only)
 phone_control: false             # the phone may use the mouse and keyboard (tap and type on the live screen)
+quiet_hours: "23:00-07:30"       # routines tell normal news after these hours (urgent news comes at once); "" = none
+routines_to_phone: true          # when you're away from the laptop, routine news comes to your phone
 claude:
   backend: "auto"                # auto: every AI account you connected, in `order`; or one: code, chatgpt, gemini, api, openrouter, gemini_key; or off
                                  # code | api | off
@@ -71,6 +73,7 @@ claude:
   folders: []                    # where Claude may work with files; [] = your home folder
   allow_screen: true             # let Claude look at your screen when you ask about it
   allow_logs: true               # let Claude read Abdoh's log to explain what happened
+  allow_browser: false           # Abdoh's own browser (turned on the first time you open it)
   # What Claude may do on the computer (turn them on and off on the Permissions page):
   actions: ["open_url", "open_app", "play_youtube", "media", "timer", "volume", "brightness", "app_volume", "remind", "note", "mode", "displays", "audio_output", "dark_mode", "lamp", "window", "power"]
   instructions: ""               # your own instructions for Claude, sent with every request
