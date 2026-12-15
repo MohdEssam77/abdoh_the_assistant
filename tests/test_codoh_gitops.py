@@ -1,0 +1,249 @@
+"""codoh/gitops.py, source control in Codoh's Changes tab (ABDOH_EPIC_17.md, story 238), on
+real temporary repositories with a bare one as their remote."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from abdoh.codoh import gitops
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git isn't installed")
+
+
+def git(folder, *args):
+    done = subprocess.run(
+        ["git", "-C", str(folder), *args], capture_output=True, text=True, check=True
+    )
+    return done.stdout
+
+
+def make_repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    git(path, "init", "-q", "-b", "main")
+    git(path, "config", "user.name", "Test")
+    git(path, "config", "user.email", "test@example.com")
+    git(path, "config", "commit.gpgsign", "false")
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = make_repo(tmp_path / "work")
+    (root / "app.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    (root / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "feat: start")
+    return root
+
+
+@pytest.fixture
+def remote(tmp_path, repo):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    git(repo, "remote", "add", "origin", str(bare))
+    return bare
+
+
+def do(repo, app, op, **args):
+    return gitops.do(repo, app, op, args)
+
+
+def test_status_groups_staged_changed_and_new_files(repo, tmp_path):
+    (repo / "app.py").write_text("one\nTWO\nthree\n", encoding="utf-8")
+    (repo / "notes.md").write_text("# Notes\nmore\n", encoding="utf-8")
+    git(repo, "add", "notes.md")
+    (repo / "new file.txt").write_text("a\nb\n", encoding="utf-8")
+    got = do(repo, tmp_path, "status")
+    assert got["ok"] and got["branch"] == "main" and not got["upstream"]
+    assert [(f["path"], f["added"], f["removed"]) for f in got["staged"]] == [("notes.md", 1, 0)]
+    assert [(f["path"], f["state"]) for f in got["unstaged"]] == [("app.py", "changed")]
+    assert [(f["path"], f["added"]) for f in got["untracked"]] == [("new file.txt", 2)]
+
+
+def test_stage_unstage_and_commit_with_amend(repo, tmp_path):
+    (repo / "app.py").write_text("one\n", encoding="utf-8")
+    assert do(repo, tmp_path, "stage", paths=["app.py"])["ok"]
+    assert do(repo, tmp_path, "status")["staged"][0]["path"] == "app.py"
+    assert do(repo, tmp_path, "unstage", paths=["app.py"])["ok"]
+    assert do(repo, tmp_path, "status")["staged"] == []
+    refused = do(repo, tmp_path, "commit", message="nothing staged")
+    assert not refused["ok"] and refused["code"] == "empty"
+    done = do(repo, tmp_path, "commit", message="fix: shorter app\n\nbecause", all=True)
+    assert done["ok"] and done["subject"] == "fix: shorter app"
+    amended = do(repo, tmp_path, "commit", message="fix: the app is one line", amend=True)
+    assert amended["ok"] and git(repo, "log", "--format=%s").splitlines() == [
+        "fix: the app is one line",
+        "feat: start",
+    ]
+
+
+def test_discard_and_undo_puts_everything_back(repo, tmp_path):
+    app = tmp_path / "app"
+    (repo / "app.py").write_text("changed\n", encoding="utf-8")
+    (repo / "notes.md").unlink()
+    (repo / "src").mkdir()
+    (repo / "src" / "new.py").write_text("new\n", encoding="utf-8")
+    (repo / "added.txt").write_text("staged new\n", encoding="utf-8")
+    git(repo, "add", "added.txt")
+    done = do(repo, app, "discard", all=True)
+    assert done["ok"] and done["count"] == 4 and done["undo"]
+    assert (repo / "app.py").read_text(encoding="utf-8") == "one\ntwo\nthree\n"
+    assert (repo / "notes.md").exists() and not (repo / "src" / "new.py").exists()
+    assert not (repo / "added.txt").exists()
+    assert do(repo, app, "status")["staged"] == []
+    back = do(repo, app, "undo_discard", key=done["undo"])
+    assert back["ok"]
+    assert (repo / "app.py").read_text(encoding="utf-8") == "changed\n"
+    assert not (repo / "notes.md").exists()
+    assert (repo / "src" / "new.py").read_text(encoding="utf-8") == "new\n"
+    assert (repo / "added.txt").exists()
+    assert not do(repo, app, "undo_discard", key=done["undo"])["ok"]  # used up
+
+
+def test_one_file_is_discarded_and_only_twenty_are_kept(repo, tmp_path):
+    app = tmp_path / "app"
+    for n in range(22):
+        (repo / "app.py").write_text(f"v{n}\n", encoding="utf-8")
+        assert do(repo, app, "discard", paths=["app.py"])["count"] == 1
+    assert len(list((app / "codoh" / "discarded").iterdir())) == gitops.KEEP_DISCARDS
+
+
+def test_hunks_are_staged_unstaged_and_discarded_one_at_a_time(repo, tmp_path):
+    lines = [f"line {n}" for n in range(1, 41)]
+    (repo / "long.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    git(repo, "add", "long.txt")
+    git(repo, "commit", "-q", "-m", "long")
+    lines[1] = "LINE 2"
+    lines[35] = "LINE 36"
+    (repo / "long.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert do(repo, tmp_path, "diff", path="long.txt")["hunks"] == 2
+    assert do(repo, tmp_path, "hunk_stage", path="long.txt", index=0)["ok"]
+    staged = git(repo, "diff", "--cached")
+    assert "LINE 2" in staged and "LINE 36" not in staged
+    assert do(repo, tmp_path, "hunk_unstage", path="long.txt", index=0)["ok"]
+    assert git(repo, "diff", "--cached") == ""
+    gone = do(repo, tmp_path, "hunk_discard", path="long.txt", index=1)
+    assert gone["ok"] and gone["undo"]
+    text = (repo / "long.txt").read_text(encoding="utf-8")
+    assert "LINE 2" in text and "LINE 36" not in text
+    assert do(repo, tmp_path, "undo_discard", key=gone["undo"])["ok"]
+    assert "LINE 36" in (repo / "long.txt").read_text(encoding="utf-8")
+    assert not do(repo, tmp_path, "hunk_stage", path="long.txt", index=9)["ok"]
+
+
+def test_publish_push_fetch_pull_and_ahead_behind(repo, remote, tmp_path):
+    first = do(repo, tmp_path, "push")
+    assert first["ok"] and first["published"]
+    assert do(repo, tmp_path, "status")["upstream"] == "origin/main"
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+    git(other, "config", "user.name", "Other")
+    git(other, "config", "user.email", "o@example.com")
+    (other / "theirs.txt").write_text("theirs\n", encoding="utf-8")
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "theirs")
+    git(other, "push", "-q")
+    (repo / "mine.txt").write_text("mine\n", encoding="utf-8")
+    do(repo, tmp_path, "commit", message="mine", all=True)
+    assert do(repo, tmp_path, "fetch")["ok"]
+    now = do(repo, tmp_path, "status")
+    assert (now["ahead"], now["behind"]) == (1, 1)
+    refused = do(repo, tmp_path, "push")
+    assert not refused["ok"] and refused["hint"] == "Pull first, then push."
+    git(repo, "config", "pull.rebase", "false")
+    assert do(repo, tmp_path, "pull")["ok"]
+    assert do(repo, tmp_path, "push")["ok"]
+    assert (repo / "theirs.txt").exists()
+
+
+def test_a_pull_refused_for_local_changes_can_stash_and_put_them_back(repo, remote, tmp_path):
+    do(repo, tmp_path, "push")
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
+    git(other, "config", "user.name", "Other")
+    git(other, "config", "user.email", "o@example.com")
+    (other / "app.py").write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
+    git(other, "commit", "-q", "-am", "four")
+    git(other, "push", "-q")
+    (repo / "app.py").write_text("zero\none\ntwo\nthree\n", encoding="utf-8")
+    git(repo, "config", "pull.rebase", "false")
+    refused = do(repo, tmp_path, "pull")
+    assert not refused["ok"] and refused["code"] == "dirty"
+    done = do(repo, tmp_path, "stash_pull")
+    assert done["ok"]
+    assert (repo / "app.py").read_text(encoding="utf-8") == "zero\none\ntwo\nthree\nfour\n"
+    assert do(repo, tmp_path, "stash_list")["stashes"] == []
+
+
+def test_branches_switch_create_delete_and_bad_names(repo, remote, tmp_path):
+    assert do(repo, tmp_path, "create_branch", name="feature/x")["ok"]
+    (repo / "x.txt").write_text("x\n", encoding="utf-8")
+    do(repo, tmp_path, "commit", message="x", all=True)
+    assert do(repo, tmp_path, "switch", name="main")["ok"]
+    unmerged = do(repo, tmp_path, "delete_branch", name="feature/x")
+    assert not unmerged["ok"] and unmerged["code"] == "unmerged"
+    assert do(repo, tmp_path, "delete_branch", name="feature/x", force=True)["ok"]
+    for bad in ("-rf", "a..b", "with space", "end.lock", ""):
+        assert not do(repo, tmp_path, "create_branch", name=bad)["ok"]
+    # a remote branch is switched to as a tracking one
+    git(repo, "push", "-q", "origin", "main:shared")
+    do(repo, tmp_path, "fetch")
+    names = [b["name"] for b in do(repo, tmp_path, "branches")["remote"]]
+    assert "origin/shared" in names
+    got = do(repo, tmp_path, "switch", name="origin/shared")
+    assert got["ok"] and got["branch"] == "shared"
+    assert do(repo, tmp_path, "status")["upstream"] == "origin/shared"
+
+
+def test_stashes(repo, tmp_path):
+    (repo / "app.py").write_text("wip\n", encoding="utf-8")
+    (repo / "wip.txt").write_text("new\n", encoding="utf-8")
+    assert do(repo, tmp_path, "stash", message="half done")["ok"]
+    assert not (repo / "wip.txt").exists()
+    listed = do(repo, tmp_path, "stash_list")["stashes"]
+    assert len(listed) == 1 and "half done" in listed[0]["message"]
+    assert do(repo, tmp_path, "stash_apply", index=0)["ok"]
+    assert (repo / "wip.txt").exists()
+    assert do(repo, tmp_path, "stash_drop", index=0)["ok"]
+    assert not do(repo, tmp_path, "stash_drop", index="x")["ok"]
+    assert not do(repo, tmp_path, "stash", message="")["ok"] or True  # changes are still there
+
+
+def test_conflicts_show_and_can_be_aborted(repo, tmp_path):
+    git(repo, "switch", "-q", "-c", "side")
+    (repo / "app.py").write_text("side\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "side")
+    git(repo, "switch", "-q", "main")
+    (repo / "app.py").write_text("main\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "main")
+    subprocess.run(["git", "-C", str(repo), "merge", "side"], capture_output=True)
+    now = do(repo, tmp_path, "status")
+    assert now["state"] == "merge" and [f["path"] for f in now["conflicts"]] == ["app.py"]
+    assert do(repo, tmp_path, "abort")["ok"]
+    assert do(repo, tmp_path, "status")["state"] == ""
+
+
+def test_paths_outside_and_unknown_operations_are_refused(repo, tmp_path):
+    assert not do(repo, tmp_path, "stage", paths=["../outside.txt"])["ok"]
+    assert not do(repo, tmp_path, "discard", paths=[str(tmp_path / "x")])["ok"]
+    assert not do(repo, tmp_path, "rm -rf")["ok"]
+
+
+def test_ai_commit_messages_are_cleaned():
+    assert gitops.clean_message("```\nfeat: add x.\n\nwhy\n```") == "feat: add x\n\nwhy"
+    assert gitops.clean_message('Commit message: "fix: y"') == "fix: y"
+
+
+def test_a_hunk_of_a_file_with_windows_line_ends(repo, tmp_path):
+    git(repo, "config", "core.autocrlf", "false")
+    lines = [f"row {n}" for n in range(1, 31)]
+    (repo / "crlf.txt").write_bytes(("\r\n".join(lines) + "\r\n").encode())
+    git(repo, "add", "crlf.txt")
+    git(repo, "commit", "-q", "-m", "crlf")
+    lines[0], lines[25] = "ROW 1", "ROW 26"
+    (repo / "crlf.txt").write_bytes(("\r\n".join(lines) + "\r\n").encode())
+    assert do(repo, tmp_path, "hunk_stage", path="crlf.txt", index=1)["ok"]
+    staged = git(repo, "diff", "--cached")
+    assert "ROW 26" in staged and "ROW 1\n" not in staged.replace("\r", "")

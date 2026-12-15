@@ -1212,6 +1212,10 @@ class AppApi:
     def codoh_read_image(self, folder, path) -> dict:
         return self._codoh_manager().read_image(str(folder or ""), str(path or ""))
 
+    def codoh_git(self, folder, repo="", op="status", args=None) -> dict:
+        args = args if isinstance(args, dict) else {}
+        return self._codoh_manager().git_op(str(folder or ""), str(repo or ""), str(op or ""), args)
+
     def codoh_paths(self, folder) -> dict:
         return self._codoh_manager().paths(str(folder or ""))
 

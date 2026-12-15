@@ -41,6 +41,10 @@
   const ICONS = {
     codoh: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
+    minus: '<path d="M5 12h14"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     branch: '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4-6 3-11 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -1088,7 +1092,10 @@
 
   function gitChips(git) {
     return el("span", { class: "cx-git-chips", id: "cx-git-chips" },
-      git ? el("span", { class: "cx-chip quiet", title: "Git branch" }, icon("branch"), git.branch) : null,
+      git ? el("button", { class: "cx-chip quiet", id: "cx-chip-branch", type: "button", title: "Branches and history", onclick: (e) => branchChip(e) },
+        icon("branch"), git.branch,
+        git.ahead ? el("span", { class: "cx-ab up", title: `${git.ahead} to push` }, `↑${git.ahead}`) : null,
+        git.behind ? el("span", { class: "cx-ab down", title: `${git.behind} to pull` }, `↓${git.behind}`) : null) : null,
       git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen && C.inspectorTab === "changes" ? " on" : ""}`,
         id: "cx-chip-changes", type: "button", title: "What changed", onclick: () => toggleInspector("changes") },
       icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null);
@@ -1663,7 +1670,9 @@
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
         el("div", { class: "cx-repo-tree", id: "cx-changes-repos", hidden: true }),
+        el("div", { class: "cx-scm", id: "cx-scm" }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
+        el("div", { class: "cx-split cx-split-diff", id: "cx-split-diff" }),
         el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })));
   }
 
@@ -1718,6 +1727,7 @@
     } else if (C.inspectorTab === "preview") {
       drawPreview();
     } else if (C.inspectorTab === "changes") {
+      diffSplitter();
       loadChanges();
     }
   }
@@ -2149,6 +2159,26 @@
     box.replaceChildren(head, body);
   }
 
+  /* ---------- source control: the Changes tab (story 238) ---------- */
+
+  /* The border between the file list and the diff: dragged, kept. */
+  function diffSplitter() {
+    const handle = $("#cx-split-diff");
+    const list = $("#cx-changes-list");
+    if (!handle || !list || handle.dataset.ready) return;
+    handle.dataset.ready = "1";
+    const saved = Number(localStorage.getItem("abdoh.codoh.listH")) || 0;
+    if (saved) list.style.maxHeight = `${saved}px`;
+    Split.attach(handle, {
+      axis: "y", grows: 1, label: "Resize the file list",
+      get: () => list.getBoundingClientRect().height,
+      set: (px) => { list.style.maxHeight = `${px}px`; list.style.height = `${px}px`; },
+      done: (px) => localStorage.setItem("abdoh.codoh.listH", String(Math.round(px))),
+      min: 80, max: () => Math.max(120, (list.parentElement ? list.parentElement.getBoundingClientRect().height : 600) - 160),
+      reset: () => { list.style.maxHeight = ""; list.style.height = ""; localStorage.removeItem("abdoh.codoh.listH"); },
+    });
+  }
+
   async function loadChanges(repo = null) {
     if (!C.chat) return;
     const list = $("#cx-changes-list");
@@ -2158,6 +2188,7 @@
       C.activeRepo = "";
       C.repoTreeClosed.clear();
       C.reposCollapsed = false;
+      C.scmSel = null;
     }
     const targetRepo = repo === null ? C.activeRepo : String(repo || "");
     const result = await call("codoh_changes", C.chat.folder, targetRepo);
@@ -2166,38 +2197,375 @@
     if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
     drawRepoTree();
     if (!result.ok) {
+      $("#cx-scm").replaceChildren();
       list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error));
       $("#cx-changes-diff").replaceChildren();
       return;
     }
-    if (result.git) {
-      C.git[C.chat.folder] = result.git;
-      const slot = $("#cx-git-chips");
-      if (slot) slot.replaceWith(gitChips(result.git));
+    await loadScm();
+  }
+
+  async function gitDo(op, args = {}, quiet = false) {
+    if (!C.chat) return null;
+    const result = await call("codoh_git", C.chat.folder, C.activeRepo || "", op, args);
+    if (result && result.busy) {
+      const go = await confirmBox("A chat is working in this folder right now. Do this anyway?", "Do it anyway", true);
+      return go ? gitDo(op, { ...args, force_busy: true }, quiet) : null;
     }
-    if (!result.files.length) {
-      const label = C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit.";
-      list.replaceChildren(el("p", { class: "cx-side-empty" }, label));
+    if (result && !result.ok && !quiet) gitTrouble(result, op, args);
+    return result;
+  }
+
+  /* git said no: its words, and the next step (some with a button). */
+  function gitTrouble(result, op, args) {
+    const words = String(result.error || "git said no.").trim();
+    const short = words.split("\n").filter(Boolean).slice(-3).join("\n");
+    if (result.code === "dirty" && op === "pull") {
+      const dialog = openModal({ title: "Pull can't start", body: el("div", { class: "cx-git-why" },
+        el("p", {}, "Your changes touch files the pull changes too."), el("pre", {}, short)),
+      actions: [el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { class: "btn primary", onclick: async () => { dialog.close(); const r = await gitDo("stash_pull"); if (r && r.ok) { toast("Pulled, and your changes are back."); loadScm(); } } },
+          "Stash, pull, then put my changes back")] });
+      return;
+    }
+    if (result.code === "unmerged" && op === "delete_branch") {
+      confirmBox(`${args.name} has commits no other branch has. Delete it anyway? They'd be lost.`, "Delete anyway", true)
+        .then((yes) => yes && gitDo("delete_branch", { ...args, force: true }).then((r) => { if (r && r.ok) { toast(`Deleted ${args.name}.`); loadScm(); } }));
+      return;
+    }
+    if (result.code === "behind" && op === "push") {
+      const dialog = openModal({ title: "Push was refused", body: el("div", { class: "cx-git-why" },
+        el("p", {}, "The remote has commits you don't have yet."), el("pre", {}, short)),
+      actions: [el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { class: "btn primary", onclick: async () => { dialog.close(); const r = await gitDo("pull"); if (r && r.ok) { const p = await gitDo("push"); if (p && p.ok) toast("Pulled, then pushed."); } loadScm(); } }, "Pull, then push")] });
+      return;
+    }
+    const node = el("div", { class: "toast bad cx-toast-git" }, el("b", {}, short.length > 220 ? `${short.slice(0, 220)}…` : short),
+      result.hint ? el("div", {}, result.hint) : null);
+    $("#toasts").append(node);
+    setTimeout(() => node.remove(), 7000);
+  }
+
+  /* A toast with one button (Undo). */
+  function actionToast(text, label, run) {
+    const node = el("div", { class: "toast cx-toast-act" }, el("span", {}, text),
+      el("button", { type: "button", onclick: () => { node.remove(); run(); } }, label));
+    $("#toasts").append(node);
+    setTimeout(() => node.remove(), 9000);
+  }
+
+  async function loadScm() {
+    const result = await gitDo("status", {}, true);
+    const box = $("#cx-scm");
+    const list = $("#cx-changes-list");
+    if (!box || !list) return;
+    if (!result || !result.ok) {
+      box.replaceChildren();
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't read git."));
+      return;
+    }
+    C.scm = result;
+    const git = C.git[C.chat.folder] || {};
+    if (!C.activeRepo) {
+      const changed = result.staged_total + result.unstaged_total + result.untracked_total + result.conflicts_total;
+      C.git[C.chat.folder] = { ...git, branch: result.branch, changed, ahead: result.ahead, behind: result.behind };
+      const slot = $("#cx-git-chips");
+      if (slot) slot.replaceWith(gitChips(C.git[C.chat.folder]));
+    }
+    drawScm();
+  }
+
+  function drawScm() {
+    const st = C.scm;
+    const box = $("#cx-scm");
+    const list = $("#cx-changes-list");
+    if (!st || !box || !list) return;
+    const canPush = st.ahead > 0 || (!st.upstream && st.has_commits && st.remotes.length && !st.detached);
+    const sync = (label, ic, title, op, primary = false, badge = "") => el("button", {
+      class: `cx-scm-btn${primary ? " primary" : ""}`, type: "button", title, onclick: (e) => syncOp(op, e.currentTarget),
+    }, icon(ic, "small"), label, badge ? el("span", { class: "cx-ab" }, badge) : null);
+    const head = el("div", { class: "cx-scm-head" },
+      el("button", { class: "cx-scm-branch", type: "button", title: "Switch or create a branch", onclick: (e) => branchMenu(e.currentTarget) },
+        icon("branch", "small"), el("b", {}, st.branch || "—"), icon("down", "small")),
+      st.upstream ? el("span", { class: "cx-scm-up", title: `Tracks ${st.upstream}` }, `↑${st.ahead} ↓${st.behind}`) : el("span", { class: "cx-scm-up muted" }, st.remotes.length ? "not published" : "no remote"),
+      el("span", { class: "spacer" }),
+      st.remotes.length ? sync("Fetch", "refresh", "Fetch from the remote (git fetch --all --prune)", "fetch") : null,
+      st.upstream ? sync("Pull", "down", "Pull (as this repository is set up to)", "pull", st.behind > 0 && !st.ahead, st.behind ? `${st.behind}` : "") : null,
+      st.remotes.length ? sync(st.upstream ? "Push" : "Publish", "send", st.upstream ? "Push your commits" : `Publish ${st.branch} to the remote`, "push", canPush, st.ahead ? `${st.ahead}` : "") : null);
+    const banner = st.state ? el("div", { class: "cx-scm-banner" },
+      icon("warn", "small"), el("span", {}, `A ${st.state} is in progress${st.conflicts.length ? `: ${plural(st.conflicts.length, "file")} still in conflict` : ": ready to finish"}.`),
+      el("button", { class: "btn small", type: "button", disabled: st.conflicts.length > 0, onclick: async () => { const r = await gitDo("continue"); if (r && r.ok) { toast("Done."); loadScm(); } } }, "Continue"),
+      el("button", { class: "btn small", type: "button", onclick: async () => { if (await confirmBox(`Abort the ${st.state}? Your files go back to how they were before it.`, "Abort", true)) { const r = await gitDo("abort", { force_busy: false }); if (r && r.ok) loadScm(); } } }, "Abort")) : null;
+    const msg = el("textarea", { id: "cx-commit-msg", rows: 2, placeholder: `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
+    msg.value = C.commitDraft || "";
+    msg.addEventListener("input", () => { C.commitDraft = msg.value; });
+    msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+    const nothingStaged = !st.staged.length;
+    const anything = st.staged.length || st.unstaged.length || st.untracked.length;
+    const commitBtn = el("button", { class: "btn primary small cx-commit-btn", type: "button", disabled: !anything && !st.state,
+      title: nothingStaged ? "Nothing is staged: commits every change" : "Commit what's staged",
+      onclick: () => commitNow({ all: nothingStaged }) }, icon("check", "small"), nothingStaged && anything ? "Commit all" : "Commit");
+    const more = el("button", { class: "btn small cx-commit-more", type: "button", title: "More ways to commit", onclick: (e) => popover(e.currentTarget, [{ options: [
+      { label: "Commit & Push", icon: "send", run: () => commitNow({ all: nothingStaged, push: true }), disabled: !st.remotes.length },
+      { label: "Commit all", icon: "check", run: () => commitNow({ all: true }) },
+      { label: "Amend the last commit", icon: "pencil", line: "Adds what's staged to it; an empty message keeps its message", run: () => commitNow({ amend: true }) },
+      { label: "Stash all changes", icon: "box", run: stashNow },
+    ] }], "down") }, icon("down", "small"));
+    const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with Abdoh's AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
+    box.replaceChildren(head, banner, el("div", { class: "cx-commit" }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }, commitBtn, more)));
+
+    // the files, in groups
+    const groupsOut = [];
+    const group = (key, title, files, actions, staged) => {
+      if (!files.length) return;
+      const closed = (C.scmClosed || (C.scmClosed = new Set())).has(key);
+      groupsOut.push(el("div", { class: `cx-scm-group${closed ? " closed" : ""}` },
+        el("div", { class: "cx-scm-ghead", onclick: () => { closed ? C.scmClosed.delete(key) : C.scmClosed.add(key); drawScm(); } },
+          icon("chev", "small cx-tree-chev"), el("b", {}, title), el("span", { class: "cx-scm-count" }, String(files.length)),
+          el("span", { class: "spacer" }), ...actions.map((a) => el("button", { class: "cx-icon-btn", type: "button", title: a.title, onclick: (e) => { e.stopPropagation(); a.run(); } }, icon(a.icon, "small")))),
+        closed ? null : el("div", { class: "cx-scm-files" }, files.map((f) => fileRow(f, staged, key)))));
+    };
+    group("conflicts", "Merge conflicts", st.conflicts, [], false);
+    group("staged", "Staged", st.staged, [{ icon: "minus", title: "Unstage all", run: () => scmOp("unstage", { all: true }) }], true);
+    const changed = [...st.unstaged, ...st.untracked];
+    group("changes", "Changes", changed, [
+      { icon: "undo", title: "Discard all changes…", run: () => discardNow(changed.map((f) => f.path), true) },
+      { icon: "plus", title: "Stage all", run: () => scmOp("stage", { all: true }) }], false);
+    if (st.stashes.length) {
+      const closed = !C.scmStashOpen;
+      groupsOut.push(el("div", { class: `cx-scm-group${closed ? " closed" : ""}` },
+        el("div", { class: "cx-scm-ghead", onclick: () => { C.scmStashOpen = !C.scmStashOpen; drawScm(); } },
+          icon("chev", "small cx-tree-chev"), el("b", {}, "Stashes"), el("span", { class: "cx-scm-count" }, String(st.stashes.length))),
+        closed ? null : el("div", { class: "cx-scm-files" }, st.stashes.map((sh, i) => el("div", { class: "cx-scm-file cx-scm-stash" },
+          icon("box", "small"), el("span", { class: "cx-scm-name", title: sh.message }, sh.message.replace(/^On [^:]+: /, "").replace(/^WIP on [^:]+: /, "")),
+          el("small", { class: "cx-scm-dir" }, ago(sh.time)),
+          el("span", { class: "cx-scm-acts" },
+            el("button", { class: "cx-icon-btn", type: "button", title: "Apply and keep it", onclick: () => scmOp("stash_apply", { index: i }) }, icon("copy", "small")),
+            el("button", { class: "cx-icon-btn", type: "button", title: "Pop: apply and drop it", onclick: () => scmOp("stash_pop", { index: i }) }, icon("undo", "small")),
+            el("button", { class: "cx-icon-btn", type: "button", title: "Drop it…", onclick: async () => { if (await confirmBox(`Drop the stash “${sh.message}”? It's gone after that.`, "Drop", true)) scmOp("stash_drop", { index: i }); } }, icon("x", "small"))))))));
+    }
+    if (!groupsOut.length) {
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit."));
       $("#cx-changes-diff").replaceChildren();
       return;
     }
-    list.replaceChildren(...result.files.map((f) => el("button", { class: "cx-file", type: "button", onclick: (e) => showDiff(f.path, e.currentTarget) },
-      el("span", { class: `cx-state ${f.state}` }, f.state[0].toUpperCase()),
-      el("span", { class: "cx-file-name", title: f.path }, f.path),
-      plusMinus(f.added, f.removed))));
-    showDiff(result.files[0].path, list.firstChild);
+    list.replaceChildren(...groupsOut);
+    const all = [...st.conflicts.map((f) => [f, false]), ...st.staged.map((f) => [f, true]), ...changed.map((f) => [f, false])];
+    const sel = C.scmSel && all.find(([f, staged]) => f.path === C.scmSel.path && staged === C.scmSel.staged);
+    const pick = sel || all[0];
+    if (pick) showDiff(pick[0], pick[1]);
   }
 
-  async function showDiff(path, button) {
-    $$(".cx-file").forEach((b) => b.classList.toggle("on", b === button));
-    const repo = C.activeRepo || "";
-    const result = await call("codoh_diff", C.chat.folder, path, repo);
+  function fileRow(f, staged, group) {
+    const cut = f.path.lastIndexOf("/");
+    const name = f.path.slice(cut + 1);
+    const dir = cut > 0 ? f.path.slice(0, cut) : "";
+    const on = C.scmSel && C.scmSel.path === f.path && C.scmSel.staged === staged;
+    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const acts = [el("button", { class: "cx-icon-btn", type: "button", title: "Open the file", onclick: (e) => { e.stopPropagation(); openFilePreview(full, 1); } }, icon("file", "small"))];
+    if (group === "conflicts") {
+      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code", onclick: (e) => { e.stopPropagation(); openEditor(C.chat.folder, full, 1); } }, icon("code", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Ask Codoh to resolve it", onclick: (e) => { e.stopPropagation(); send(`Resolve the merge conflict in @${full}: keep both sides' intent, remove the conflict markers, and check it still builds.`); } }, icon("sparkle", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Mark resolved (stage it)", onclick: (e) => { e.stopPropagation(); scmOp("stage", { paths: [f.path] }); } }, icon("check", "small")));
+    } else if (staged) {
+      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Unstage", onclick: (e) => { e.stopPropagation(); scmOp("unstage", { paths: [f.path] }); } }, icon("minus", "small")));
+    } else {
+      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Discard changes…", onclick: (e) => { e.stopPropagation(); discardNow([f.path]); } }, icon("undo", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Stage", onclick: (e) => { e.stopPropagation(); scmOp("stage", { paths: [f.path] }); } }, icon("plus", "small")));
+    }
+    const row = el("div", { class: `cx-scm-file${on ? " on" : ""}`, role: "button", tabindex: "0", draggable: "true",
+      onclick: () => showDiff(f, staged), ondragstart: (e) => dragPath(e, full),
+      oncontextmenu: (e) => { e.preventDefault(); fileMenu(e, f, staged, group, full); } },
+    el("span", { class: `cx-state ${f.state}`, title: f.state }, f.state === "new" ? "U" : f.state === "conflict" ? "!" : f.code),
+    el("span", { class: "cx-scm-name", title: f.path }, name),
+    dir ? el("small", { class: "cx-scm-dir", title: dir }, dir) : null,
+    el("span", { class: "spacer" }),
+    f.added || f.removed ? plusMinus(f.added, f.removed) : null,
+    el("span", { class: "cx-scm-acts" }, acts));
+    return row;
+  }
+
+  function fileMenu(e, f, staged, group, full) {
+    const anchor = el("span", { style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:1px;height:1px` });
+    document.body.append(anchor);
+    popover(anchor, [{ options: [
+      { label: "Open", icon: "file", run: () => openFilePreview(full, 1) },
+      { label: "Open in VS Code", icon: "code", run: () => openEditor(C.chat.folder, full, 1) },
+      { label: "Point at it in the message (@)", icon: "sparkle", run: () => insertMention(MN.token(full)) },
+      staged ? { label: "Unstage", icon: "minus", run: () => scmOp("unstage", { paths: [f.path] }) }
+        : { label: group === "conflicts" ? "Mark resolved" : "Stage", icon: "plus", run: () => scmOp("stage", { paths: [f.path] }) },
+      ...(staged || group === "conflicts" ? [] : [{ label: "Discard changes…", icon: "undo", danger: true, run: () => discardNow([f.path]) }]),
+    ] }], "down");
+    setTimeout(() => anchor.remove(), 0);
+  }
+
+  async function scmOp(op, args) {
+    const r = await gitDo(op, args);
+    if (r && r.ok) await loadScm();
+    return r;
+  }
+
+  async function syncOp(op, button) {
+    button.disabled = true;
+    button.classList.add("busy");
+    const r = await gitDo(op);
+    button.disabled = false;
+    button.classList.remove("busy");
+    if (r && r.ok) {
+      toast(op === "push" ? (r.published ? `Published ${r.branch}.` : "Pushed.") : op === "pull" ? "Pulled." : "Fetched.");
+    }
+    loadScm();
+  }
+
+  async function discardNow(paths, all = false) {
+    const n = paths.length;
+    const text = all ? `Discard all ${plural(n, "change")}? New files are deleted. You can undo it right after.`
+      : `Discard the changes to ${paths[0].split("/").pop()}?${n > 1 ? ` (and ${n - 1} more)` : ""} You can undo it right after.`;
+    if (!(await confirmBox(text, "Discard", true))) return;
+    const r = await gitDo("discard", all ? { all: true } : { paths });
+    if (!r || !r.ok) return;
+    await loadScm();
+    if (r.count && r.undo) {
+      actionToast(`Discarded ${plural(r.count, "file")}.`, "Undo", async () => {
+        const back = await gitDo("undo_discard", { key: r.undo });
+        if (back && back.ok) { toast("Put back."); loadScm(); }
+      });
+    }
+  }
+
+  async function commitNow({ all = false, amend = false, push = false }) {
+    const box = $("#cx-commit-msg");
+    const message = box ? box.value.trim() : "";
+    if (!message && !amend) { toast("Write a commit message first (or ✨ for Abdoh's).", true); if (box) box.focus(); return; }
+    const r = await gitDo("commit", { message, all, amend });
+    if (!r || !r.ok) return;
+    C.commitDraft = "";
+    toast(`Committed ${r.commit}: ${r.subject}`);
+    if (push) {
+      const p = await gitDo("push");
+      if (p && p.ok) toast(p.published ? `Published ${p.branch}.` : "Pushed.");
+    }
+    loadScm();
+  }
+
+  async function aiMessage(button) {
+    button.disabled = true;
+    button.classList.add("busy");
+    const box = $("#cx-commit-msg");
+    if (box) box.placeholder = "Abdoh is writing the message…";
+    const r = await call("codoh_git", C.chat.folder, C.activeRepo || "", "ai_message", {});
+    button.disabled = false;
+    button.classList.remove("busy");
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (box) box.placeholder = "Message"; return; }
+    if (box) {
+      box.value = r.message; C.commitDraft = r.message;
+      box.style.height = `${Math.min(box.scrollHeight + 4, 160)}px`;
+      box.focus(); box.classList.add("cx-name-in");
+    }
+  }
+
+  async function stashNow() {
+    const name = await askText("Stash all changes", "A name for it (optional)", "");
+    if (name === null) return;
+    const r = await scmOp("stash", { message: name });
+    if (r && r.ok) toast("Stashed. Find it under Stashes.");
+  }
+
+  function askText(title, placeholder, value) {
+    return new Promise((resolve) => {
+      const input = el("input", { class: "input", type: "text", placeholder, value });
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); dialog.close(); } };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(input.value.trim()); });
+      const dialog = openModal({ title, body: input,
+        actions: [el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => finish(null) }, "Cancel"),
+          el("button", { class: "btn primary", onclick: () => finish(input.value.trim()) }, "OK")],
+        onClose: () => { if (!done) { done = true; resolve(null); } } });
+    });
+  }
+
+  /* The branch button: switch (local, or a remote one tracked), create from here, delete. */
+  async function branchMenu(anchor) {
+    const r = await gitDo("branches", {}, true);
+    if (!r || !r.ok) return;
+    const local = r.local.map((b) => ({
+      label: b.name, icon: "branch", selected: b.current, line: `${b.subject ? b.subject.slice(0, 48) : ""}${b.time ? ` · ${ago(b.time)}` : ""}`,
+      run: async () => { if (b.current) return; const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${b.name} now.`); },
+    }));
+    const remote = r.remote.filter((b) => !b.tracked).slice(0, 12).map((b) => ({
+      label: b.name, icon: "branch", line: "a remote branch: switch to a local copy",
+      run: async () => { const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${s.branch} now (tracks ${b.name}).`); },
+    }));
+    const others = r.local.filter((b) => !b.current);
+    popover(anchor, [
+      { options: [{ label: "New branch from here…", icon: "plus", run: async () => {
+        const name = await askText("New branch", "feature/my-change", "");
+        if (!name) return;
+        const s = await scmOp("create_branch", { name });
+        if (s && s.ok) toast(`On ${s.branch} now.`);
+      } }] },
+      { title: "Branches", options: local },
+      ...(remote.length ? [{ title: "Remote", options: remote }] : []),
+      ...(others.length ? [{ title: "Delete", options: others.slice(0, 8).map((b) => ({ label: b.name, icon: "x", danger: true, run: async () => {
+        if (!(await confirmBox(`Delete the branch ${b.name}?`, "Delete", true))) return;
+        const d = await scmOp("delete_branch", { name: b.name });
+        if (d && d.ok) toast(`Deleted ${b.name}.`);
+      } })) }] : []),
+    ], "down");
+  }
+
+  /* The header's branch chip: the Changes tab's branch menu (History comes in story 239). */
+  function branchChip(e) {
+    openInspector("changes");
+    const anchor = e.currentTarget;
+    setTimeout(() => branchMenu(anchor), 50);
+  }
+
+  /* A file's diff, each hunk with its buttons (Stage / Unstage / Discard). */
+  async function showDiff(f, staged) {
+    C.scmSel = { path: f.path, staged };
+    $$(".cx-scm-file").forEach((row) => row.classList.remove("on"));
+    const rows = $$(".cx-scm-file");
+    const idx = rows.findIndex((row) => row.querySelector(".cx-scm-name") && row.querySelector(".cx-scm-name").title === f.path
+      && row.closest(".cx-scm-group") && (row.closest(".cx-scm-group").querySelector("b").textContent === "Staged") === staged);
+    if (idx >= 0) rows[idx].classList.add("on");
     const box = $("#cx-changes-diff");
-    if (!result || !box) return;
-    const fullRel = repo ? `${repo}/${path}` : path;
-    box.replaceChildren(
-      el("div", { class: "cx-diff-name mono" }, fileLink(fullRel, 0)),
-      result.diff ? diffView(result.diff, 1200, fullRel) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+    if (!box) return;
+    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const fileActs = el("span", { class: "cx-diff-acts" },
+      staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
+        : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
+    const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
+    if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
+      const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
+      box.replaceChildren(headRow, result && result.diff ? diffView(result.diff, 1200, full) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      return;
+    }
+    const r = await gitDo("diff", { path: f.path, staged }, true);
+    if (!r || !r.ok || !r.text.trim()) {
+      box.replaceChildren(headRow, el("p", { class: "cx-side-empty" }, "No difference to show."));
+      return;
+    }
+    const lines = r.text.split("\n");
+    const hunks = [];
+    for (const line of lines) {
+      if (line.startsWith("@@")) hunks.push([line]);
+      else if (hunks.length) hunks[hunks.length - 1].push(line);
+    }
+    const parts = hunks.map((h, i) => {
+      const btn = (label, op, danger = false) => el("button", { class: `cx-hunk-btn${danger ? " danger" : ""}`, type: "button", onclick: async () => {
+        if (op === "hunk_discard" && !(await confirmBox("Discard this part of the file? You can undo it right after.", "Discard", true))) return;
+        const res = await gitDo(op, { path: f.path, index: i });
+        if (!res || !res.ok) return;
+        await loadScm();
+        if (op === "hunk_discard" && res.undo) actionToast("Discarded that part.", "Undo", async () => { const b = await gitDo("undo_discard", { key: res.undo }); if (b && b.ok) loadScm(); });
+      } }, label);
+      return el("div", { class: "cx-hunk" },
+        el("div", { class: "cx-hunk-bar" }, el("span", { class: "mono" }, h[0].replace(/^(@@[^@]*@@).*$/, "$1")), el("span", { class: "spacer" }),
+          staged ? btn("Unstage", "hunk_unstage") : [btn("Discard", "hunk_discard", true), btn("Stage", "hunk_stage")]),
+        diffView(h.join("\n"), 800, full));
+    });
+    box.replaceChildren(headRow, ...parts);
   }
 
   /* ---------- integrated project terminals (multi-tab) ---------- */

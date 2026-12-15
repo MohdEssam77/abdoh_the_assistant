@@ -854,6 +854,41 @@ const Bridge = (() => {
           { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
           { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
         ] }),
+      codoh_git: async (folder, repo, op, args = {}) => {
+        // a little repository the operations change (story 238)
+        const g = codoh.scm || (codoh.scm = {
+          branch: "fix/forecast-nan", upstream: "origin/fix/forecast-nan", ahead: 2, behind: 1, detached: false,
+          staged: [{ path: "src/forecast.test.ts", state: "added", code: "A", added: 24, removed: 0, orig: "" }],
+          unstaged: [{ path: "src/forecast.ts", state: "changed", code: "M", added: 5, removed: 2, orig: "" },
+            { path: "src/components/DayCard.tsx", state: "changed", code: "M", added: 3, removed: 1, orig: "" }],
+          untracked: [{ path: "docs/forecast.md", state: "new", code: "U", added: 18, removed: 0 }],
+          conflicts: [], remotes: ["origin"], state: "", has_commits: true,
+          stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
+          branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
+        });
+        const out = () => ({ ok: true, ...g, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length });
+        const take = (list, paths) => { const keep = []; const took = []; for (const f of list) (paths.includes(f.path) ? took : keep).push(f); list.splice(0, list.length, ...keep); return took; };
+        const paths = args.all ? null : (args.paths || []);
+        const pick = (list) => take(list, paths || list.map((f) => f.path));
+        if (op === "status") return out();
+        if (op === "stage") { for (const f of [...pick(g.unstaged), ...pick(g.untracked)]) if (!g.staged.some((x) => x.path === f.path)) g.staged.push({ ...f, state: f.state === "new" ? "added" : f.state, code: f.state === "new" ? "A" : f.code }); return { ok: true }; }
+        if (op === "unstage") { for (const f of pick(g.staged)) (f.code === "A" ? g.untracked : g.unstaged).push({ ...f, state: f.code === "A" ? "new" : f.state }); return { ok: true }; }
+        if (op === "discard") { const gone = [...pick(g.unstaged), ...pick(g.untracked)]; const key = `d${Date.now()}`; g.kept[key] = gone; return { ok: true, count: gone.length, undo: key }; }
+        if (op === "undo_discard") { for (const f of g.kept[args.key] || []) (f.state === "new" ? g.untracked : g.unstaged).push(f); delete g.kept[args.key]; return { ok: true }; }
+        if (op === "diff") return { ok: true, path: args.path, staged: !!args.staged, text: PATCH + "\n@@ -40,6 +43,8 @@ export function weekly(days: Day[]) {\n   const out = [];\n   for (const d of days) {\n+    if (d.high === null) continue;\n+    // a day without data stays out of the week's range\n     out.push(d);\n   }\n   return out;\n", hunks: 2 };
+        if (op.startsWith("hunk_")) return { ok: true, undo: op === "hunk_discard" ? "h1" : "" };
+        if (op === "ai_message") { await new Promise((r) => setTimeout(r, 1200)); return { ok: true, message: "fix(forecast): show empty days instead of NaN\n\nA day without readings gets null highs and lows, and the day card\nshows a dash for them." }; }
+        if (op === "commit") { if (!g.staged.length && !args.all && !args.amend) return { ok: false, error: "nothing to commit", hint: "Stage a change first.", code: "empty" }; const n = (args.all ? [...pick(g.staged), ...pick(g.unstaged), ...pick(g.untracked)] : pick(g.staged)).length; if (!args.amend) g.ahead += 1; return { ok: true, commit: "4f9c2ab", subject: (args.message || "").split("\n")[0], files: n }; }
+        if (op === "push") { if (g.behind) return { ok: false, error: " ! [rejected]        fix/forecast-nan -> fix/forecast-nan (fetch first)\nerror: failed to push some refs", hint: "Pull first, then push.", code: "behind" }; g.ahead = 0; return { ok: true, published: false, branch: g.branch }; }
+        if (op === "pull") { g.behind = 0; return { ok: true }; }
+        if (op === "fetch") return { ok: true };
+        if (op === "branches") return { ok: true, local: g.branches.map((name, i) => ({ name, current: name === g.branch, upstream: `origin/${name}`, time: Date.now() / 1000 - i * 7200, commit: "4f9c2ab", subject: ["Fix NaN on empty days", "Release 1.4", "Dark mode: first try"][i] || "" })), remote: [{ name: "origin/release/1.5", tracked: false, time: Date.now() / 1000 - 3600, commit: "77aa0c1", subject: "Prepare 1.5" }] };
+        if (op === "switch" || op === "create_branch") { const name = String(args.name || "").replace(/^origin\//, ""); if (!g.branches.includes(name)) g.branches.push(name); g.branch = name; return { ok: true, branch: name }; }
+        if (op === "delete_branch") { g.branches = g.branches.filter((b) => b !== args.name); return { ok: true }; }
+        if (op === "stash") { g.stashes.unshift({ ref: "stash@{0}", message: `On ${g.branch}: ${args.message || "WIP"}`, time: Date.now() / 1000 }); pick(g.unstaged); pick(g.untracked); return { ok: true }; }
+        if (op === "stash_drop" || op === "stash_pop") { g.stashes.splice(Number(args.index), 1); return { ok: true }; }
+        return { ok: true };
+      },
       codoh_diff: async (folder, path) => ({ ok: true, diff: path.endsWith("test.ts")
         ? "--- /dev/null\n+++ b/src/forecast.test.ts\n@@ -0,0 +1,8 @@\n+import { dailySummary } from \"./forecast\";\n+\n+describe(\"dailySummary\", () => {\n+  it(\"copes with a day without data\", () => {\n+    expect(dailySummary([])).toEqual({ high: null, low: null, rain: 0 });\n+  });\n+});\n+"
         : PATCH }),

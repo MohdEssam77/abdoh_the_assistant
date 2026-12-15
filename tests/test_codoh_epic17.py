@@ -263,3 +263,50 @@ def test_project_pictures_come_as_data_urls_inside_the_project_only(tmp_path):
     assert not workspace.read_image(root, "notes.txt")["ok"]
     (root / "huge.png").write_bytes(b"0" * (workspace.MAX_IMAGE_BYTES + 1))
     assert "5 MB" in workspace.read_image(root, "huge.png")["error"]
+
+
+# ----- story 238: source control -----
+
+
+def _git_repo(folder):
+    import subprocess
+
+    for args in (["init", "-q", "-b", "main"], ["config", "user.name", "T"],
+                 ["config", "user.email", "t@example.com"]):  # fmt: skip
+        subprocess.run(["git", "-C", str(folder), *args], check=True)
+    (folder / "a.txt").write_text("a\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(folder), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(folder), "commit", "-q", "-m", "feat: a"], check=True)
+
+
+@pytest.mark.skipif(__import__("shutil").which("git") is None, reason="no git")
+def test_discarding_while_a_chat_works_there_asks_first(world):
+    codoh = world.codoh
+    _git_repo(world.folder)
+    (world.folder / "a.txt").write_text("changed\n", encoding="utf-8")
+    chat = world.chat()
+    codoh.send(chat, "fix the bug")  # it runs now
+    asked = codoh.git_op(str(world.folder), "", "discard", {"all": True})
+    assert asked == {
+        "ok": False,
+        "busy": True,
+        "error": "Codoh is working in this folder: stop it first?",
+    }
+    assert codoh.git_op(str(world.folder), "", "status", {})["ok"]  # reading is fine
+    done = codoh.git_op(str(world.folder), "", "discard", {"all": True, "force_busy": True})
+    assert done["ok"] and (world.folder / "a.txt").read_text(encoding="utf-8") == "a\n"
+    assert not codoh.git_op(str(world.folder), "../x", "status", {})["ok"]
+
+
+@pytest.mark.skipif(__import__("shutil").which("git") is None, reason="no git")
+def test_abdohs_ai_writes_the_commit_message_in_the_repos_style(world):
+    codoh = world.codoh
+    _git_repo(world.folder)
+    assert not codoh.git_op(str(world.folder), "", "ai_message", {})["ok"]  # no AI
+    codoh.ask_ai = ai = FakeAI(reply="```\nfeat: add b.\n```")
+    assert not codoh.git_op(str(world.folder), "", "ai_message", {})["ok"]  # nothing changed
+    (world.folder / "b.txt").write_text("b\n", encoding="utf-8")
+    codoh.git_op(str(world.folder), "", "stage", {"all": True})
+    got = codoh.git_op(str(world.folder), "", "ai_message", {})
+    assert got == {"ok": True, "message": "feat: add b"}
+    assert "- feat: a" in ai.prompts[0] and "b.txt" in ai.prompts[0]

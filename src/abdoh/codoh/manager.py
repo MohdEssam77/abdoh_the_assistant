@@ -638,6 +638,60 @@ class Codoh:
         log.info("Codoh: removed a project with %d chats", len(ids))
         return {"ok": True, "chats": len(ids), "stopped": stopped}
 
+    # ----- source control (ABDOH_EPIC_17.md, story 238) -----
+
+    def git_op(self, path: str, repo: str, op: str, args: dict | None = None) -> dict:
+        """One git operation from the Changes tab (gitops.do's allowlist) in the project's
+        repository (or the nested one `repo` names). An operation that throws work away while
+        a chat works in that folder asks first ("busy"); args.force says go on."""
+        from abdoh.codoh import gitops
+
+        root = Path(str(path or ""))
+        if not root.is_dir():
+            return {"ok": False, "error": "That folder doesn't exist."}
+        target = self._repo_dir(root, str(repo or "").strip().replace("\\", "/").strip("/"))
+        if target is None:
+            return {"ok": False, "error": "That repository path is outside this project folder."}
+        args = dict(args or {})
+        if op in gitops.DESTRUCTIVE and not args.get("force_busy") and self._busy_in(root):
+            return {"ok": False, "busy": True,
+                    "error": "Codoh is working in this folder: stop it first?"}  # fmt: skip
+        if op == "ai_message":
+            return self._commit_message(target)
+        done = gitops.do(target, self.cfg.app_dir, op, args)
+        if op not in ("status", "diff", "branches", "stash_list"):
+            self._paths_cache.pop(str(root), None)
+            said = "done" if done.get("ok") else done.get("error")
+            log.info("Codoh: git %s in %s: %s", op, target.name, said)
+        return done
+
+    def _busy_in(self, root: Path) -> bool:
+        with self._lock:
+            chats = list(self._chats.values())
+        here = str(root)
+        return any(c.running and self._same_folder(c.data.get("folder", ""), here) for c in chats)
+
+    def _commit_message(self, repo: Path) -> dict:
+        """A commit message Abdoh's AI writes from the staged diff, in the repo's style."""
+        from abdoh.codoh import gitops
+
+        if self.ask_ai is None:
+            return {"ok": False, "error": "Abdoh's AI isn't ready to write it."}
+        try:
+            ctx = gitops.commit_context(repo)
+        except gitops.GitFailed as e:
+            return {"ok": False, "error": e.error}
+        if not ctx["diff"].strip():
+            return {"ok": False, "error": "There are no changes to describe."}
+        try:
+            message = gitops.clean_message(self.ask_ai(gitops.message_prompt(ctx), 45.0))
+        except Exception:
+            log.debug("Codoh: the commit message failed", exc_info=True)
+            message = ""
+        if not message:
+            return {"ok": False, "error": "Abdoh's AI didn't write a message. Try again."}
+        return {"ok": True, "message": message}
+
     def changes(self, path: str, repo: str = "") -> dict:
         root = Path(path)
         if not root.is_dir():

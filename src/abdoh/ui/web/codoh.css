@@ -948,3 +948,94 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-doc-drawing { margin: 1em 0; padding: 14px; border-radius: 12px; background: #fff; overflow-x: auto; text-align: center; }
 .cx-doc-drawing svg { max-width: 100%; max-height: 460px; height: auto; }
 .cx-math-inline .katex { font-size: 1.05em; }
+
+/* Story 238: source control in Changes. */
+.cx-ab { margin-left: 4px; padding: 0 5px; border-radius: 6px; font: 700 11px ui-monospace, Consolas, monospace; background: var(--hover); color: var(--muted); }
+.cx-ab.up { color: var(--accent-text); background: var(--accent-soft); }
+.cx-ab.down { color: var(--info); background: var(--info-soft); }
+.cx-scm { flex: none; padding: 8px 10px 6px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.cx-scm:empty { display: none; }
+.cx-scm-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cx-scm-branch {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 8px; min-width: 0;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.cx-scm-branch b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+.cx-scm-branch:hover { border-color: var(--border-strong); background: var(--hover); }
+.cx-scm-up { font: 600 11.5px ui-monospace, Consolas, monospace; color: var(--muted); white-space: nowrap; }
+.cx-scm-up.muted { font-family: inherit; font-weight: 500; color: var(--faint); }
+.cx-scm-btn {
+  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border-radius: 8px; flex: none;
+  border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.cx-scm-btn:hover { background: var(--hover); }
+.cx-scm-btn.primary { border-color: transparent; background: var(--accent-soft); color: var(--accent-text); }
+.cx-scm-btn.busy { opacity: .6; }
+.cx-scm-btn.busy .cx-ico { animation: cx-spin 1s linear infinite; }
+@keyframes cx-spin { to { transform: rotate(360deg); } }
+.cx-scm-btn .cx-ab { margin-left: 2px; }
+.cx-scm-banner { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; }
+.cx-scm-banner span { flex: 1; }
+.cx-commit { display: flex; flex-direction: column; gap: 6px; }
+.cx-commit-box { position: relative; }
+.cx-commit-box textarea {
+  width: 100%; min-height: 54px; max-height: 160px; resize: vertical; box-sizing: border-box; padding: 8px 34px 8px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; line-height: 1.45; outline: 0;
+}
+.cx-commit-box textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cx-commit-ai { position: absolute; right: 4px; top: 4px; color: var(--accent-text); }
+.cx-commit-ai.busy .cx-ico { animation: cx-pulse 1s ease-in-out infinite; }
+.cx-commit-row { display: flex; gap: 0; }
+.cx-commit-btn { flex: 1; justify-content: center; border-top-right-radius: 0; border-bottom-right-radius: 0; display: inline-flex; align-items: center; gap: 6px; }
+.cx-commit-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(0, 0, 0, .2); padding: 0 8px; }
+.cx-changes-list { padding: 4px 6px; }
+.cx-scm-group + .cx-scm-group { margin-top: 2px; }
+.cx-scm-ghead {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; border-radius: 7px; cursor: pointer; user-select: none;
+  font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+}
+.cx-scm-ghead:hover { background: var(--hover); }
+.cx-scm-ghead .cx-tree-chev { transition: transform .12s; transform: rotate(90deg); }
+.cx-scm-group.closed .cx-scm-ghead .cx-tree-chev { transform: none; }
+.cx-scm-ghead .cx-icon-btn { width: 24px; height: 24px; opacity: 0; }
+.cx-scm-ghead:hover .cx-icon-btn { opacity: 1; }
+.cx-scm-count { padding: 0 6px; border-radius: 999px; background: var(--hover); font-size: 11px; letter-spacing: 0; }
+.cx-scm-file {
+  display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 4px 0 22px; border-radius: 7px; cursor: pointer; font-size: 12.5px; min-width: 0;
+}
+.cx-scm-file:hover { background: var(--hover); }
+.cx-scm-file.on { background: var(--accent-soft); }
+.cx-scm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
+.cx-scm-dir { color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; direction: rtl; text-align: left; }
+.cx-scm-file .spacer { flex: 1; }
+.cx-scm-acts { display: none; gap: 0; flex: none; }
+.cx-scm-file:hover .cx-scm-acts, .cx-scm-file.on .cx-scm-acts, .cx-scm-file:focus-within .cx-scm-acts { display: inline-flex; }
+.cx-scm-file:hover .cx-pm { display: none; }
+.cx-scm-acts .cx-icon-btn { width: 24px; height: 24px; }
+.cx-state.conflict { background: var(--danger); color: #fff; }
+.cx-split-diff { position: relative; flex: none; height: 6px; margin: -3px 0; z-index: 3; cursor: row-resize; inset: auto; width: auto; }
+.cx-split-diff::after { left: 0; right: 0; top: 2px; height: 2px; width: auto; }
+.cx-diff-name { display: flex; align-items: center; gap: 8px; z-index: 2; }
+.cx-hunk { border-bottom: 1px solid var(--border); }
+.cx-hunk-bar {
+  position: sticky; top: 37px; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+  background: var(--info-soft); color: var(--info); font-size: 11.5px;
+}
+.cx-hunk-btn {
+  height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: var(--panel); color: var(--text);
+  font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
+}
+.cx-hunk-btn:hover { border-color: var(--border-strong); }
+.cx-hunk-btn.danger:hover { color: var(--danger); }
+.cx-hunk .cx-diff { border: 0; border-radius: 0; margin: 0; }
+.cx-hunk .cx-diff .hunk:first-child { display: none; }
+.toasts .cx-toast-act, .toasts .cx-toast-git { pointer-events: auto; }
+.cx-toast-act { display: flex; align-items: center; gap: 14px; }
+.cx-toast-act button { border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: 700; cursor: pointer; padding: 0; }
+.cx-toast-git { max-width: 520px; white-space: pre-wrap; font-weight: 500; }
+.cx-toast-git b { display: block; font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; margin-bottom: 4px; }
+.cx-git-why pre { white-space: pre-wrap; font-size: 12px; background: var(--panel-2); padding: 8px 10px; border-radius: 8px; max-height: 160px; overflow: auto; }
+#cx-chip-branch { cursor: pointer; }
+.cx-split-diff:hover::after, .cx-split-diff.dragging::after, .cx-split-diff:focus-visible::after { width: auto; left: 0; height: 3px; top: 1px; }
+.cx-diff-acts .btn { font-family: inherit; }
+.cx-diff-acts { font-family: "Segoe UI", system-ui, sans-serif; }
