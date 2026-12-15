@@ -270,7 +270,7 @@ const Bridge = (() => {
         item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:18`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
         item("done", { seconds: 48 }),
         item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
-        item("user", { text: "@GPT-6.2 Sol double-check the fix, please" }),
+        item("user", { text: "Double-check the fix in @src/forecast.ts:18-26, please", mentions: [{ path: "src/forecast.ts", kind: "file", start: 18, end: 26, at: 24, length: 22 }] }),
         item("assistant", { by: BY.gpt, text: "The fix is right: `Math.max(...temps)` is what was meant. One more thing I'd cover: a day where **every** hour is missing its temperature. I can add a test for it if you like." }),
         item("done", { seconds: 14 }),
         item("note", { text: "Now with Claude Code. It got what happened since." }),
@@ -869,6 +869,14 @@ const Bridge = (() => {
         ] };
         return { ok: true, path: rel, entries: [] };
       },
+      codoh_paths: async () => ({
+        ok: true,
+        folders: ["src/", "src/components/", "src/lib/", "tests/", "docs/", "public/"],
+        files: ["README.md", "package.json", "tsconfig.json", "vite.config.ts", "src/forecast.ts", "src/forecast.test.ts",
+          "src/main.ts", "src/components/DayCard.tsx", "src/components/WeekView.tsx", "src/components/Header.tsx",
+          "src/lib/units.ts", "src/lib/fetchWeather.ts", "tests/daycard.test.tsx", "docs/architecture.md", "public/icon.svg"],
+        states: { "src/forecast.ts": "changed", "src/forecast.test.ts": "new" },
+      }),
       codoh_find_files: async (folder, query = "") => ({
         ok: true, query,
         files: [

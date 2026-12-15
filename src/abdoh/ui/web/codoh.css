@@ -875,3 +875,49 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-title.cx-naming { opacity: .55; animation: cx-pulse 1.2s ease-in-out infinite; }
 @keyframes cx-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .cx-name-in, .cx-title.cx-naming { animation: none; } }
+
+/* Story 236: @ files and folders. The box's mentions are marked on a layer behind it (same
+   text, transparent); the picker lists files; messages show them as chips. */
+.cx-input-wrap { position: relative; }
+.cx-input-wrap textarea { position: relative; z-index: 1; }
+.cx-input-mirror {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  font: inherit; font-size: 14.5px; line-height: 1.5; padding: 2px 0; color: transparent;
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: break-word;
+}
+.cx-input-mirror mark {
+  color: transparent; background: var(--accent-soft); border-radius: 5px;
+  box-shadow: 0 0 0 1.5px var(--accent-soft);
+}
+.cx-mentions { max-height: 340px; display: flex; flex-direction: column; }
+.cx-mention-rows { overflow-y: auto; min-height: 0; }
+.cx-mention-file { gap: 8px; padding: 6px 10px; }
+.cx-mention-file .cx-ico { color: var(--muted); flex: none; }
+.cx-mention-file b { white-space: nowrap; }
+.cx-mention-file .cx-mention-dir {
+  margin-left: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 11.5px; color: var(--faint);
+}
+.cx-mention-file .cx-tree-dot { margin-left: auto; flex: none; }
+.cx-mention-keys { padding: 6px 10px 2px; border-top: 1px solid var(--border); margin-top: 4px; color: var(--faint); font-size: 11.5px; }
+.cx-att-mention { border-color: var(--accent-soft); background: var(--accent-soft); color: var(--accent-text); }
+.cx-att-mention small { color: var(--accent-text); opacity: .75; }
+.cx-fchip {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline; margin: 0 1px; padding: 0 7px 0 5px;
+  height: 22px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .16); background: rgba(0, 0, 0, .16);
+  color: inherit; font: 600 12.5px ui-monospace, "Cascadia Code", Consolas, monospace; cursor: pointer;
+}
+.cx-fchip:hover { background: rgba(0, 0, 0, .28); }
+.cx-fchip .cx-ico svg { width: 13px; height: 13px; }
+.cx-fchip small { opacity: .75; font-size: 11.5px; }
+.cx-at-ico { font: 700 13px ui-monospace, Consolas, monospace; }
+.cx-prev-row .n { cursor: pointer; }
+.cx-prev-row .n:hover { color: #cbd5e1; }
+.cx-prev-row.sel { background: rgba(79, 139, 255, .16); }
+.cx-prev-row.sel .n { color: #93c5fd; box-shadow: inset 2px 0 0 #4f8bff; }
+.cx-prev-mention {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border);
+  background: var(--panel-2); font-size: 12.5px; color: var(--muted);
+}
+.cx-prev-mention span { flex: 1; }
+.cx-tree-row[draggable="true"] { cursor: grab; }

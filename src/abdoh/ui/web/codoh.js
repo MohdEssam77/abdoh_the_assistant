@@ -134,31 +134,6 @@
     return by.model;
   }
 
-  /* Loosely, as Python's agents/models.py: "Opus 5.5", "opus" and "claude-opus-5-5" are alike. */
-  function norm(text) {
-    let raw = String(text || "");
-    if (raw.includes(": ")) raw = raw.split(": ").slice(1).join(": ");
-    let t = raw.toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
-    if (t.startsWith("claude") && t.length > 6) t = t.slice(6);
-    return t;
-  }
-
-  /* The models of ready accounts whose name starts with or contains what's typed after @. */
-  function mentionMatches(query) {
-    const q = norm(query);
-    const found = [];
-    for (const g of groups()) {
-      if (!g.ready) continue;
-      for (const m of g.models || []) {
-        if (m.id === "default") continue;
-        const names = [norm(m.name), norm(m.id)];
-        const at = q ? Math.min(...names.map((n) => (n.startsWith(q) ? 0 : n.includes(q) ? 1 : 9))) : 0;
-        if (at < 9) found.push({ at, account: g.account, agent: g.agent, model: m.id, name: m.name, line: m.line || "" });
-      }
-    }
-    return found.sort((a, b) => a.at - b.at).slice(0, 8);
-  }
-
   /* ---------- Markdown, safely: text nodes only ---------- */
 
   const MD = window.AbdohMarkdown;
@@ -526,7 +501,7 @@
       case "user":
         return el("div", { class: "cx-msg user" },
           el("div", { class: "cx-bubble" },
-            userText(item.text),
+            userText(item.text, item.mentions),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("span", { class: "cx-msg-att", title: a.rel || a.name },
                 icon("file", "small"), a.name)))
@@ -572,9 +547,21 @@
     return agentShown || agentName(by.agent) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by.agent)} · ${plan}`;
   }
 
-  /* A message that starts with "@Opus 5.5": the name shows as the model it went to. */
-  function userText(text) {
+  /* A message's @ files (story 236) show as chips that open them; an older message that starts
+     with "@Opus 5.5" shows the name as the model it went to. */
+  function userText(text, mentions) {
     const typed = String(text || "");
+    if (mentions && mentions.length) {
+      const parts = [];
+      let at = 0;
+      for (const m of [...mentions].sort((a, b) => a.at - b.at)) {
+        if (m.at < at || typed[m.at] !== "@") continue;
+        parts.push(typed.slice(at, m.at), fileChip(m));
+        at = m.at + m.length;
+      }
+      parts.push(typed.slice(at));
+      return parts;
+    }
     const lower = typed.trimStart().toLowerCase();
     if (!lower.startsWith("@")) return typed;
     const names = groups().flatMap((g) => (g.models || []).flatMap((m) => [m.name, m.id]))
@@ -584,6 +571,28 @@
     const at = typed.indexOf("@");
     const end = at + 1 + names[0].length;
     return [el("span", { class: "cx-at" }, typed.slice(at, end)), typed.slice(end)];
+  }
+
+  function fileChip(m) {
+    const lines = m.start ? `:${m.start}${m.end && m.end !== m.start ? `-${m.end}` : ""}` : "";
+    const name = m.kind === "folder" ? m.path : m.path.split("/").pop();
+    return el("button", {
+      class: `cx-fchip ${m.kind}`, type: "button", title: `${m.path}${lines}`,
+      onclick: () => (m.kind === "folder" ? showInTree(m.path) : openFilePreview(m.path, m.start || 1)),
+    }, icon(m.kind === "folder" ? "folder" : "file", "small"), el("span", {}, name), lines ? el("small", {}, lines) : null);
+  }
+
+  /* The Files tab, with this folder (and the ones above it) open. */
+  async function showInTree(path) {
+    const parts = path.replace(/\/$/, "").split("/");
+    openInspector("files");
+    let acc = "";
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      C.treeOpen.add(acc);
+      await loadTree(acc);
+    }
+    drawTree();
   }
 
   /* An answer by someone other than the answer before it (or the first): it says who. */
@@ -1118,7 +1127,7 @@
     return el("div", { class: "cx-start", id: "cx-start" },
       el("span", { class: "cx-logo" }, icon("codoh")),
       el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}`),
-      el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Start a message with @ to ask another model.`),
+      el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
 
@@ -1132,8 +1141,15 @@
   function renderAttachments() {
     const strip = $("#cx-attachments");
     if (!strip) return;
-    strip.hidden = !C.attachments.length;
-    strip.replaceChildren(...C.attachments.map((att, idx) => el("span", { class: "cx-att", title: att.rel || att.name },
+    const pointed = C.pointed || [];
+    strip.hidden = !C.attachments.length && !pointed.length;
+    strip.replaceChildren(
+      ...pointed.map((m) => el("span", { class: `cx-att cx-att-mention ${m.kind}`, title: `${m.path}${m.from ? `:${m.from}-${m.to}` : ""} (the agent reads it)` },
+        icon(m.kind === "folder" ? "folder" : "file", "small"),
+        el("span", {}, m.kind === "folder" ? m.path : m.path.split("/").pop()),
+        m.from ? el("small", {}, m.to !== m.from ? `${m.from}–${m.to}` : `${m.from}`) : null,
+        el("button", { type: "button", title: "Remove this mention", onclick: () => dropMention(m) }, icon("x", "small")))),
+      ...C.attachments.map((att, idx) => el("span", { class: "cx-att", title: att.rel || att.name },
       icon("file", "small"),
       el("span", {}, att.name),
       att.size ? el("small", {}, formatSize(att.size)) : null,
@@ -1231,10 +1247,12 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for another model)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
-    box.addEventListener("input", () => { resize(); updateSend(); mentionList(box); });
+    box.addEventListener("input", () => { resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
+    box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
+    box.addEventListener("focus", () => loadPaths());
     box.addEventListener("blur", () => setTimeout(() => closeMentions(), 120));
     box.addEventListener("paste", (e) => {
       const files = [...((e.clipboardData && e.clipboardData.items) || [])]
@@ -1259,7 +1277,7 @@
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
-      box,
+      el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar" },
         modelPill,
         el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
@@ -1277,10 +1295,12 @@
     wrap.addEventListener("drop", (e) => {
       e.preventDefault();
       wrap.classList.remove("drop-over");
+      const path = e.dataTransfer && e.dataTransfer.getData("text/x-codoh-path");
+      if (path) { insertMention(MN.token(path)); return; }  // a file from the tree: its @
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
     });
     const footer = el("footer", { class: "cx-composer" }, wrap);
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); });
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); });
     return footer;
   }
 
@@ -1298,30 +1318,115 @@
     if (hint) hint.textContent = C.running ? (typed ? `Enter to queue${C.queueTarget ? ` for ${C.queueTarget.name}` : ""} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
   }
 
-  /* ---------- @ a model: the list above the message box ---------- */
+  /* ---------- @ a file or folder: the list above the message box (story 236) ---------- */
 
-  /* "@" then part of a model's name, at the start of the message: the models it may be. */
+  const MN = window.CodohMentions;
+  const PATHS_FOR = 15000;  // ms the project's list is kept
+
+  /* The project's files and folders, kept a little (the picker ranks them as you type). */
+  function loadPaths(force = false) {
+    if (!C.chat) return Promise.resolve(null);
+    const folder = C.chat.folder;
+    const kept = C.paths;
+    if (!force && kept && kept.folder === folder && Date.now() - kept.at < PATHS_FOR) return Promise.resolve(kept);
+    if (C.pathsLoading && C.pathsLoading.folder === folder) return C.pathsLoading.promise;
+    const promise = call("codoh_paths", folder).then((r) => {
+      C.pathsLoading = null;
+      if (!r || !r.ok) return null;
+      const states = r.states || {};
+      const entries = [...(r.folders || []).map((path) => ({ path, kind: "folder" })),
+        ...(r.files || []).map((path) => ({ path, kind: "file", state: states[path] || "" }))];
+      C.paths = { folder, at: Date.now(), entries, set: new Set([...(r.files || []), ...(r.folders || [])]), states };
+      const box = $("#cx-input");
+      if (box) typedChanged(box);
+      return C.paths;
+    });
+    C.pathsLoading = { folder, promise };
+    return promise;
+  }
+
+  function knownPath(path) {
+    const kept = C.paths;
+    if (!kept || !C.chat || kept.folder !== C.chat.folder) return false;
+    const clean = path.replace(/\\/g, "/").replace(/^\.\//, "");
+    return kept.set.has(clean) || kept.set.has(`${clean}/`);
+  }
+
+  /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
+  function typedChanged(box) {
+    updateSend();
+    const found = MN.spans(box.value, knownPath);
+    const mirror = $("#cx-input-mirror");
+    if (mirror) {
+      const parts = [];
+      let at = 0;
+      for (const m of found) {
+        parts.push(box.value.slice(at, m.start), el("mark", {}, box.value.slice(m.start, m.end)));
+        at = m.end;
+      }
+      parts.push(`${box.value.slice(at)}\n`);
+      mirror.replaceChildren(...parts);
+      mirror.scrollTop = box.scrollTop;
+      box.classList.toggle("has-mentions", found.length > 0);
+    }
+    const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
+    const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));
+    if (key(pointed) !== key(C.pointed || [])) { C.pointed = pointed; renderAttachments(); }
+  }
+
+  /* A chip's ×: its mention leaves the message. */
+  function dropMention(m) {
+    const box = $("#cx-input");
+    if (!box) return;
+    const now = MN.spans(box.value, knownPath).find((x) => x.path === m.path && x.from === m.from && x.to === m.to);
+    if (!now) return;
+    box.value = (box.value.slice(0, now.start) + box.value.slice(now.end).replace(/^ /, "")).replace(/^\s+/, "");
+    typedChanged(box);
+    box.focus();
+  }
+
+  /* A mention put in the box at the caret (from the tree, Preview's lines). */
+  function insertMention(text) {
+    const box = $("#cx-input");
+    if (!box) return;
+    const at = document.activeElement === box ? box.selectionStart : box.value.length;
+    const before = box.value.slice(0, at);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    box.value = `${before}${lead}${text} ${box.value.slice(at).replace(/^\s+/, "")}`;
+    const caret = before.length + lead.length + text.length + 1;
+    box.focus();
+    box.setSelectionRange(caret, caret);
+    box.dispatchEvent(new Event("input"));
+  }
+
   function mentionList(box) {
-    const before = box.value.slice(0, box.selectionStart);
-    const typed = /^\s*@([^\n@]{0,40})$/.exec(before);
-    if (!typed || typed[1].split(" ").length > 3) { closeMentions(); return; }
-    const found = mentionMatches(typed[1]);
+    if (!C.chat || box.selectionStart !== box.selectionEnd) { closeMentions(); return; }
+    const tok = MN.tokenAt(box.value, box.selectionStart);
+    if (!tok) { closeMentions(); return; }
     const list = $("#cx-mentions");
     if (!list) return;
-    if (!groups().some((g) => g.ready)) {
+    const kept = C.paths && C.paths.folder === C.chat.folder ? C.paths : null;
+    if (!kept || Date.now() - kept.at > PATHS_FOR) {
+      loadPaths().then((got) => { if (got && !kept && $("#cx-input") === box && C.mention) mentionList(box); });
+    }
+    if (!kept) {
       list.hidden = false;
-      list.replaceChildren(el("div", { class: "cx-mention-empty" }, "No AI is connected yet: connect one in Settings → AI."));
-      C.mention = { found: [], at: 0, typed: typed[1] };
+      list.replaceChildren(el("div", { class: "cx-mention-empty" }, "Looking at the project's files…"));
+      C.mention = { found: [], at: 0, tok };
       return;
     }
+    const boost = {};
+    for (const path of Object.keys(kept.states || {})) boost[path] = 200;
+    (C.recent || []).forEach((path, i) => { boost[path] = (boost[path] || 0) + 150 - i * 8; });
+    const found = MN.rank(tok.query, kept.entries, boost, 30);
     if (!found.length) {
       list.hidden = false;
-      list.replaceChildren(el("div", { class: "cx-mention-empty" }, `No model is called “${typed[1].trim()}”. Keep typing, or Esc.`));
-      C.mention = { found: [], at: 0, typed: typed[1] };
+      list.replaceChildren(el("div", { class: "cx-mention-empty" }, `No file or folder matches “${tok.query}”. Keep typing, or Esc.`));
+      C.mention = { found: [], at: 0, tok };
       return;
     }
-    const at = C.mention && C.mention.typed === typed[1] ? Math.min(C.mention.at, found.length - 1) : 0;
-    C.mention = { found, at, typed: typed[1] };
+    const same = C.mention && C.mention.tok && C.mention.tok.query === tok.query;
+    C.mention = { found, at: same ? Math.min(C.mention.at, found.length - 1) : 0, tok };
     drawMentions(box);
   }
 
@@ -1329,12 +1434,22 @@
     const list = $("#cx-mentions");
     if (!list || !C.mention) return;
     list.hidden = false;
-    list.replaceChildren(el("div", { class: "cx-menu-title" }, "Ask a model"),
-      ...C.mention.found.map((m, i) => el("button", {
-        class: `cx-mention${i === C.mention.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === C.mention.at),
-        onmousedown: (e) => { e.preventDefault(); C.mention.at = i; pickMention(box); },
-      }, el("span", { class: `cx-dot ${m.agent}` }), el("b", {}, m.name),
-      el("small", {}, paidBy(m)))));
+    list.replaceChildren(
+      el("div", { class: "cx-menu-title" }, C.mention.tok.query ? "Files and folders" : "Changed and recent first"),
+      el("div", { class: "cx-mention-rows" }, ...C.mention.found.map((m, i) => {
+        const bare = m.path.replace(/\/$/, "");
+        const cut = bare.lastIndexOf("/");
+        const name = bare.slice(cut + 1) + (m.kind === "folder" ? "/" : "");
+        const dir = cut > 0 ? bare.slice(0, cut) : "";
+        return el("button", {
+          class: `cx-mention cx-mention-file${i === C.mention.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === C.mention.at),
+          onmousedown: (e) => { e.preventDefault(); C.mention.at = i; pickMention(box, m.kind === "folder" && e.detail > 1); },
+        }, icon(m.kind === "folder" ? "folder" : "file", "small"), el("b", {}, name), dir ? el("small", { class: "cx-mention-dir" }, dir) : null,
+        m.state ? el("span", { class: `cx-tree-dot ${m.state}`, title: m.state }) : null);
+      })),
+      el("div", { class: "cx-mention-keys" }, "↑↓ to move · Enter to add · Tab opens a folder · Esc"));
+    const on = list.querySelector(".cx-mention.on");
+    if (on) on.scrollIntoView({ block: "nearest" });
     box.setAttribute("aria-expanded", "true");
   }
 
@@ -1348,23 +1463,24 @@
       drawMentions(box);
       return true;
     }
-    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pickMention(box); return true; }
+    if (e.key === "Tab") { e.preventDefault(); pickMention(box, m.found[m.at].kind === "folder"); return true; }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); pickMention(box); return true; }
     return false;
   }
 
-  /* The picked model's name replaces what was typed after @; the message goes on after it. */
-  function pickMention(box) {
+  /* The picked path replaces what was typed after @. A folder opened (Tab) lists what's in it. */
+  function pickMention(box, open = false) {
     const m = C.mention && C.mention.found[C.mention.at];
     if (!m) return;
-    const start = box.value.indexOf("@");
-    const end = box.selectionStart;
-    const rest = box.value.slice(end).replace(/^\s+/, "");
-    box.value = `${box.value.slice(0, start)}@${m.name} ${rest}`;
-    const caret = start + m.name.length + 2;
+    const tok = C.mention.tok;
+    const ins = MN.token(m.path) + (open ? "" : " ");
+    box.value = `${box.value.slice(0, tok.start)}${ins}${box.value.slice(tok.end).replace(open ? /^$/ : /^\s+/, "")}`;
+    const caret = tok.start + ins.length;
     box.setSelectionRange(caret, caret);
-    closeMentions();
     box.focus();
-    updateSend();
+    typedChanged(box);
+    if (open) { C.mention = null; mentionList(box); return; }
+    closeMentions();
   }
 
   function closeMentions() {
@@ -1480,7 +1596,6 @@
       })) });
     }
     if (!sections.length) sections.push({ empty: "Loading the models…" });
-    sections.push({ empty: "Tip: start a message with @ and a model's name to ask it." });
     popover(anchor, sections);
   }
 
@@ -1649,7 +1764,8 @@
       }
       list.replaceChildren(...C.treeResults.map((entry) => {
         const dir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
-        return el("div", { class: `cx-tree-row${C.preview && C.preview.path === entry.path ? " on" : ""}`, onclick: () => openFilePreview(entry.path, 1) },
+        return el("div", { class: `cx-tree-row${C.preview && C.preview.path === entry.path ? " on" : ""}`, onclick: () => openFilePreview(entry.path, 1),
+          draggable: "true", ondragstart: (e) => dragPath(e, entry.path) },
           icon("file", "small"),
           el("span", { class: "cx-tree-name", title: entry.path }, entry.name),
           dir ? el("span", { class: "cx-tree-dir", title: dir }, dir) : null,
@@ -1669,7 +1785,8 @@
         const pad = `${6 + depth * 14}px`;
         const row = el("div", {
           class: `cx-tree-row${isOpen ? " open" : ""}${!isDir && C.preview && C.preview.path === entry.path ? " on" : ""}`,
-          style: `padding-left:${pad}`,
+          style: `padding-left:${pad}`, draggable: "true", title: "Drag into the message to point at it",
+          ondragstart: (e) => dragPath(e, isDir ? `${entry.path}/` : entry.path),
           onclick: async () => {
             if (isDir) {
               if (C.treeOpen.has(entry.path)) C.treeOpen.delete(entry.path);
@@ -1691,6 +1808,12 @@
     walk("", 0);
     if (!frag.childNodes.length) frag.append(el("p", { class: "cx-side-empty" }, "Empty folder."));
     list.replaceChildren(frag);
+  }
+
+  function dragPath(e, path) {
+    e.dataTransfer.setData("text/x-codoh-path", path);
+    e.dataTransfer.setData("text/plain", MN.token(path));
+    e.dataTransfer.effectAllowed = "copy";
   }
 
   async function attachProjectFile(relPath) {
@@ -1719,6 +1842,30 @@
       return;
     }
     C.preview = result;
+    C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
+    if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
+    drawPreview();
+  }
+
+  /* Preview's line numbers: a click picks a line, Shift+click a range (story 236). */
+  function pickLine(e, no) {
+    const p = C.preview;
+    const sel = C.lineSel;
+    if (e.shiftKey && sel && sel.path === p.path) {
+      C.lineSel = { path: p.path, from: Math.min(sel.anchor, no), to: Math.max(sel.anchor, no), anchor: sel.anchor };
+    } else if (sel && sel.path === p.path && sel.from === no && sel.to === no) {
+      C.lineSel = null;
+    } else {
+      C.lineSel = { path: p.path, from: no, to: no, anchor: no };
+    }
+    drawPreview();
+  }
+
+  function mentionLines() {
+    const sel = C.lineSel;
+    if (!sel) return;
+    insertMention(MN.token(sel.path, sel.from, sel.to));
+    C.lineSel = null;
     drawPreview();
   }
 
@@ -1740,6 +1887,8 @@
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
         onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
+        onclick: () => insertMention(MN.token(p.path)) }, el("b", { class: "cx-at-ico" }, "@")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
         onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
     if (p.binary) {
@@ -1748,11 +1897,13 @@
     }
     const body = el("div", { class: "cx-prev-body" });
     let focusRow = null;
+    const sel = C.lineSel && C.lineSel.path === p.path ? C.lineSel : null;
     (p.lines || []).forEach((text, i) => {
       const no = (p.start || 1) + i;
       const isFocus = p.focus && no === p.focus;
-      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}` },
-        el("span", { class: "n" }, String(no)),
+      const picked = sel && no >= sel.from && no <= sel.to;
+      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
+        el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
         el("span", {}, highlight(text || " ", p.lang || "")));
       if (isFocus) focusRow = row;
       body.append(row);
@@ -1762,7 +1913,11 @@
         el("span", {}, `Showing lines ${p.start}–${p.end} of ${p.total}`),
         p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500) }, "Show more") : null)
       : null;
-    pane.replaceChildren(bar, body, note);
+    const mention = sel ? el("div", { class: "cx-prev-mention" },
+      el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
+      el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => { C.lineSel = null; drawPreview(); } }, icon("x", "small"))) : null;
+    pane.replaceChildren(bar, body, note, mention);
     if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: "center" }));
   }
 
