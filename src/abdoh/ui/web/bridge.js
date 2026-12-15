@@ -707,6 +707,12 @@ const Bridge = (() => {
       codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
       codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: 2 } : null }),
       codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
+      codoh_remove_project: async (path) => {
+        const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
+        for (const c of gone) delete codoh.chats[c.id];
+        codoh.folders = codoh.folders.filter((f) => f.path !== path);
+        return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length };
+      },
       codoh_new_chat: async (folder, account, model, mode) => {
         const id = `demo-${Date.now()}`;
         codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };

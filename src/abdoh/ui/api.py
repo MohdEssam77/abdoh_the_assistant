@@ -1099,6 +1099,9 @@ class AppApi:
     def codoh_forget_folder(self, path) -> dict:
         return self._codoh_manager().forget_folder(str(path))
 
+    def codoh_remove_project(self, path) -> dict:
+        return self._codoh_manager().remove_project(str(path))
+
     def codoh_new_chat(self, folder, account="", model="", mode="") -> dict:
         return self._codoh_manager().new_chat(str(folder), str(account), str(model), str(mode))
 

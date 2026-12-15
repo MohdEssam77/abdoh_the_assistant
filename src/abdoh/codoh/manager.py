@@ -594,6 +594,32 @@ class Codoh:
         self.store.forget_folder(path)
         return {"ok": True}
 
+    @staticmethod
+    def _same_folder(a: str, b: str) -> bool:
+        """The same folder, as Windows compares paths (case and slashes don't matter)."""
+        import os
+
+        norm = lambda p: os.path.normcase(os.path.normpath(str(p or "")))  # noqa: E731
+        return bool(str(a or "").strip()) and norm(a) == norm(b)
+
+    def remove_project(self, path: str) -> dict:
+        """Remove a project from Codoh: its chats are deleted (a running one is stopped first)
+        and the folder is forgotten. Nothing on disk is touched (ABDOH_EPIC_17.md, story 233).
+        Forgetting the folder alone wasn't enough: the chats list rebuilt it from its chats."""
+        ids = [c["id"] for c in self.store.chats() if self._same_folder(c.get("folder"), path)]
+        stopped = 0
+        for chat_id in ids:
+            with self._lock:
+                live = self._chats.get(chat_id)
+            if live is not None and live.running:
+                stopped += 1
+            self.delete(chat_id)
+        for f in self.store.folders():
+            if self._same_folder(f["path"], path):
+                self.store.forget_folder(f["path"])
+        log.info("Codoh: removed a project with %d chats", len(ids))
+        return {"ok": True, "chats": len(ids), "stopped": stopped}
+
     def changes(self, path: str, repo: str = "") -> dict:
         root = Path(path)
         if not root.is_dir():

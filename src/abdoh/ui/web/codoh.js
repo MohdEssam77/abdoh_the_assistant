@@ -880,7 +880,7 @@
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
         { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
-        { label: "Remove from the list", icon: "x", run: async () => { await call("codoh_forget_folder", folder.path); refreshState(); } },
+        { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
       ] }], "down");
     };
     return el("div", { class: folder.exists === false ? "cx-project gone" : "cx-project" },
@@ -893,6 +893,31 @@
         onclick: () => openChat(chat.id),
       }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
       el("span", { class: "cx-chat-title" }, chat.title), el("small", {}, ago(chat.updated)))) : null);
+  }
+
+  /* A project goes from Codoh with its chats (story 233): it says how many, and that the
+     files stay. */
+  function removeProject(folder) {
+    const chats = ((C.state || {}).chats || []).filter((c) => c.folder === folder.path);
+    const running = chats.filter((c) => c.running).length;
+    const lines = [];
+    if (chats.length) lines.push(el("p", {}, `Its ${plural(chats.length, "chat")} ${chats.length === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
+    lines.push(el("p", { class: "cx-muted" }, "Your files on disk stay as they are."));
+    const dialog = openModal({
+      title: `Remove “${folder.name}” from Codoh?`, body: el("div", { class: "cx-remove-body" }, lines),
+      actions: [el("div", { class: "spacer" }),
+        el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { class: "btn danger-fill", type: "button", onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          const result = await call("codoh_remove_project", folder.path);
+          dialog.close();
+          if (!result || !result.ok) { toast((result && result.error) || "Couldn't remove it.", true); return; }
+          if (C.chat && C.chat.folder === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+          await refreshState();
+          render();
+          toast(result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`);
+        } }, chats.length ? "Remove project and chats" : "Remove project")],
+    });
   }
 
   function main() {

@@ -820,3 +820,5 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
   padding: 2px 7px; border-radius: 999px; background: var(--info-soft); color: var(--info);
 }
+.cx-muted { color: var(--muted); }
+.cx-remove-body p { margin: 0 0 8px; line-height: 1.5; }
