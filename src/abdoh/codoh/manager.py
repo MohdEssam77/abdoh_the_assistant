@@ -754,6 +754,16 @@ class Codoh:
             self._paths_cache[key] = (now, found)
         return found
 
+    def read_document(self, folder: str, path: str) -> dict:
+        from abdoh.codoh import workspace
+
+        return workspace.read_document(Path(str(folder or "")), path)
+
+    def read_image(self, folder: str, path: str) -> dict:
+        from abdoh.codoh import workspace
+
+        return workspace.read_image(Path(str(folder or "")), path)
+
     def read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
         from abdoh.codoh import workspace
 

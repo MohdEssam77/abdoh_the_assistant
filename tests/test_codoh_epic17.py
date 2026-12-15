@@ -232,3 +232,34 @@ def test_the_picker_lists_files_and_folders(world):
     got = world.codoh.paths(str(world.folder))
     assert got["ok"] and "src/a.py" in got["files"] and "src/" in got["folders"]
     assert not any(p.startswith("node_modules") for p in got["files"] + got["folders"])
+
+
+# ----- story 237: Markdown files read as documents -----
+
+
+from abdoh.codoh import workspace  # noqa: E402
+
+
+def test_a_document_is_read_whole_up_to_its_cap(tmp_path):
+    (tmp_path / "README.md").write_text("# Hi\n" + "x" * 10, encoding="utf-8")
+    got = workspace.read_document(tmp_path, "README.md")
+    assert got["ok"] and got["text"].startswith("# Hi") and not got["truncated"]
+    (tmp_path / "big.md").write_bytes(b"y" * (workspace.MAX_DOC_BYTES + 10))
+    big = workspace.read_document(tmp_path, "big.md")
+    assert big["truncated"] and len(big["text"]) == workspace.MAX_DOC_BYTES
+    assert not workspace.read_document(tmp_path, "../outside.md")["ok"]
+
+
+def test_project_pictures_come_as_data_urls_inside_the_project_only(tmp_path):
+    root = tmp_path / "proj"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "shot.png").write_bytes(b"\x89PNG fake")
+    (tmp_path / "secret.png").write_bytes(b"\x89PNG secret")
+    (root / "notes.txt").write_text("not a picture", encoding="utf-8")
+    got = workspace.read_image(root, "docs/shot.png")
+    assert got["ok"] and got["url"].startswith("data:image/png;base64,")
+    assert not workspace.read_image(root, "../secret.png")["ok"]
+    assert not workspace.read_image(root, str(tmp_path / "secret.png"))["ok"]
+    assert not workspace.read_image(root, "notes.txt")["ok"]
+    (root / "huge.png").write_bytes(b"0" * (workspace.MAX_IMAGE_BYTES + 1))
+    assert "5 MB" in workspace.read_image(root, "huge.png")["error"]

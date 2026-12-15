@@ -1835,7 +1835,14 @@
     syncInspectorChips();
     const pane = $("#cx-pane-preview");
     if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
-    const result = await call("codoh_read_file", C.chat.folder, rel, Number(line || 1), limit);
+    const markdownFile = isMarkdownFile(rel);
+    const [result, doc] = await Promise.all([
+      call("codoh_read_file", C.chat.folder, rel, Number(line || 1), limit),
+      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
+    ]);
+    if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
+    // a line asked for (a file:line link): the source, at that line
+    C.docLine = markdownFile && Number(line || 1) > 1;
     if (!result || !result.ok) {
       C.preview = { path: rel, error: (result && result.error) || "Couldn't open that file." };
       drawPreview();
@@ -1845,6 +1852,106 @@
     C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
     if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
     drawPreview();
+  }
+
+  /* ---------- Markdown files read as documents (story 237) ---------- */
+
+  const isMarkdownFile = (path) => /\.(md|markdown|mdx)$/i.test(path) || /(^|\/)(README|CHANGELOG|CONTRIBUTING|LICENSE)$/i.test(path);
+  const docView = () => localStorage.getItem("abdoh.codoh.mdView") || "preview";
+
+  function setDocView(view) {
+    localStorage.setItem("abdoh.codoh.mdView", view);
+    C.docLine = false;
+    drawPreview();
+  }
+
+  /* $x$ in a document's words: KaTeX inline (the rest as it is). */
+  function docPlain(text) {
+    if (!text.includes("$") || !window.katex) return text;
+    const out = document.createDocumentFragment();
+    let at = 0;
+    for (const m of text.matchAll(/(?<![\\$\w])\$([^$\n]+?)\$(?![\w$])/g)) {
+      out.append(text.slice(at, m.index));
+      const span = el("span", { class: "cx-math-inline" });
+      try { window.katex.render(m[1], span, { throwOnError: false }); } catch (e) { span.textContent = m[0]; }
+      out.append(span);
+      at = m.index + m[0].length;
+    }
+    out.append(text.slice(at));
+    return out;
+  }
+
+  function docLink(from) {
+    return (href, label) => {
+      if (/^https?:\/\//i.test(href)) {
+        return el("a", { href: "#", title: href, class: "cx-doc-out", onclick: (e) => { e.preventDefault(); call("open_link", href); } }, label);
+      }
+      if (/^mailto:/i.test(href)) return el("a", { href: "#", title: href, onclick: (e) => { e.preventDefault(); call("open_link", href); } }, label);
+      const to = MN.resolveLink(from, href);
+      if (!to) return el("span", { title: href }, label);
+      return el("a", { href: "#", title: to.path + (to.hash ? `#${to.hash}` : ""), onclick: (e) => {
+        e.preventDefault();
+        if (to.path === from) { scrollToHeading(to.hash); return; }
+        C.pendingHash = to.hash;
+        openFilePreview(to.path, 1);
+      } }, label);
+    };
+  }
+
+  function docImage(from) {
+    return (src, alt) => {
+      const img = el("img", { alt, title: alt, loading: "lazy", class: "cx-doc-img" });
+      if (/^https:\/\//i.test(src)) { img.src = src; return img; }
+      if (/^http:/i.test(src)) return el("span", { class: "cx-doc-noimg", title: src }, `[${alt || "picture"}: not shown, it isn't https]`);
+      const to = MN.resolveLink(from, src);
+      if (!to) return el("span", { class: "cx-doc-noimg", title: src }, `[${alt || "picture"}]`);
+      call("codoh_read_image", C.chat.folder, to.path).then((r) => {
+        if (r && r.ok) img.src = r.url;
+        else img.replaceWith(el("span", { class: "cx-doc-noimg", title: to.path }, `[${alt || to.path}: ${(r && r.error) || "not found"}]`));
+      });
+      return img;
+    };
+  }
+
+  /* ```mermaid in a document: the board's drawing code (vendored Mermaid) draws it. */
+  function docCode(text, lang) {
+    if (lang === undefined) {  // `inline code`
+      const ref = parseFileRef(text);
+      return ref ? fileLink(ref.path, ref.line) : el("code", { class: "cx-inline" }, text);
+    }
+    if (String(lang).toLowerCase() === "mermaid" && typeof Board !== "undefined" && Board.draw) {
+      const paper = el("div", { class: "cx-doc-drawing" }, el("span", { class: "cx-muted" }, "Drawing…"));
+      Board.draw("mermaid", text).then((svg) => paper.replaceChildren(svg))
+        .catch(() => paper.replaceChildren(codeBlock(text, "mermaid")));
+      return paper;
+    }
+    return codeBlock(text, lang);
+  }
+
+  function scrollToHeading(hash) {
+    if (!hash) return;
+    const doc = $(".cx-doc");
+    const id = MD.slug(decodeURIComponent(hash).replace(/-/g, " ")).replace(/\s+/g, "-");
+    const target = doc && (doc.querySelector(`[id="${CSS.escape(hash)}"]`) || doc.querySelector(`[id="${CSS.escape(id)}"]`));
+    if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  function docOutline(e, blocks) {
+    const heads = MD.outline(blocks).filter((h) => h.level <= 4);
+    popover(e.currentTarget, [{ title: "Outline", options: heads.length ? heads.map((h) => ({
+      label: `${"\u2003".repeat(Math.max(0, h.level - 1))}${h.text.replace(/[`*_]/g, "")}`, run: () => scrollToHeading(h.id),
+    })) : [], empty: heads.length ? "" : "No headings in this file." }], "down");
+  }
+
+  function docBody(p) {
+    const blocks = MD.parse(p.doc);
+    const doc = el("article", { class: "cx-doc cx-md" });
+    doc.append(MD.render(blocks, {
+      doc: true, tableClass: "cx-table", math: mathBlock, code: docCode, plain: docPlain,
+      link: docLink(p.path), image: docImage(p.path),
+    }));
+    if (p.docCut) doc.append(el("p", { class: "cx-muted" }, "The rest of this file is over 512 KB: see it in Source."));
+    return { doc, blocks };
   }
 
   /* Preview's line numbers: a click picks a line, Shift+click a range (story 236). */
@@ -1881,8 +1988,15 @@
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
       return;
     }
+    const asDoc = typeof p.doc === "string" && docView() === "preview" && !C.docLine;
+    const rendered = asDoc ? docBody(p) : null;
+    const switcher = typeof p.doc === "string" ? el("div", { class: "cx-seg", role: "group", "aria-label": "Show as" },
+      el("button", { type: "button", class: asDoc ? "on" : "", onclick: () => setDocView("preview") }, "Preview"),
+      el("button", { type: "button", class: asDoc ? "" : "on", onclick: () => setDocView("source") }, "Source")) : null;
     const bar = el("div", { class: "cx-prev-bar" },
+      switcher,
       el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
+      rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
@@ -1893,6 +2007,12 @@
         onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
     if (p.binary) {
       pane.replaceChildren(bar, el("p", { class: "cx-side-empty" }, `Binary file (${Math.round((p.size || 0) / 1024)} KB) — cannot preview as text.`));
+      return;
+    }
+    if (rendered) {
+      const scroller = el("div", { class: "cx-prev-body cx-doc-scroll" }, rendered.doc);
+      pane.replaceChildren(bar, scroller);
+      if (C.pendingHash) { const hash = C.pendingHash; C.pendingHash = ""; requestAnimationFrame(() => scrollToHeading(hash)); }
       return;
     }
     const body = el("div", { class: "cx-prev-body" });

@@ -88,7 +88,27 @@ const CodohMentions = (() => {
     return `@${path}:${from}${to && to !== from ? `-${to}` : ""}`;
   }
 
-  return { tokenAt, score, rank, spans, token };
+  /* A link in the Markdown file `from` ("docs/guide.md"): {path, hash} of the project file it
+     opens ("../README.md#setup" -> README.md, "setup"), {hash} for "#setup" in the same file,
+     or null for a link out (https:, mailto:) or one that leaves the project. */
+  function resolveLink(from, href) {
+    const raw = String(href || "").trim();
+    if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return null;
+    const cut = raw.indexOf("#");
+    let target = cut < 0 ? raw : raw.slice(0, cut);
+    try { target = decodeURI(target); } catch (e) { /* as written */ }
+    target = target.split("?")[0];
+    const hash = cut < 0 ? "" : raw.slice(cut + 1);
+    if (!target) return { path: from, hash };
+    const parts = target.startsWith("/") ? [] : String(from || "").split("/").slice(0, -1);
+    for (const part of target.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") { if (!parts.length) return null; parts.pop(); } else parts.push(part);
+    }
+    return parts.length ? { path: parts.join("/"), hash } : null;
+  }
+
+  return { tokenAt, score, rank, spans, token, resolveLink };
 })();
 
 if (typeof window !== "undefined") window.CodohMentions = CodohMentions;

@@ -921,3 +921,30 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 }
 .cx-prev-mention span { flex: 1; }
 .cx-tree-row[draggable="true"] { cursor: grab; }
+
+/* Story 237: a Markdown file reads as a document (Preview | Source). */
+.cx-seg { display: inline-flex; flex: none; padding: 2px; border-radius: 9px; background: var(--hover); gap: 2px; }
+.cx-seg button {
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600;
+  padding: 3px 9px; border-radius: 7px; cursor: pointer;
+}
+.cx-seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.cx-prev-body.cx-doc-scroll { background: var(--panel); color: var(--text); font: inherit; }
+.cx-doc { max-width: 820px; margin: 0 auto; padding: 22px 30px 60px; font-size: 14.5px; line-height: 1.7; }
+.cx-doc > :first-child { margin-top: 0; }
+.cx-doc h1, .cx-doc h2, .cx-doc h3, .cx-doc h4, .cx-doc h5, .cx-doc h6 { line-height: 1.3; margin: 1.5em 0 .55em; scroll-margin-top: 12px; }
+.cx-doc h1 { font-size: 1.85em; padding-bottom: .3em; border-bottom: 1px solid var(--border); }
+.cx-doc h2 { font-size: 1.4em; padding-bottom: .25em; border-bottom: 1px solid var(--border); }
+.cx-doc h3 { font-size: 1.15em; }
+.cx-doc h4, .cx-doc h5, .cx-doc h6 { font-size: 1em; }
+.cx-doc p { margin: .7em 0; }
+.cx-doc a { color: var(--accent-text); text-decoration: none; border-bottom: 1px solid transparent; }
+.cx-doc a:hover { border-bottom-color: currentColor; }
+.cx-doc a.cx-doc-out::after { content: "↗"; font-size: .8em; margin-left: 2px; opacity: .7; }
+.cx-doc blockquote { margin: .9em 0; padding: .2em 1em; border-left: 3px solid var(--border-strong); color: var(--muted); }
+.cx-doc hr { border: 0; border-top: 1px solid var(--border); margin: 1.6em 0; }
+.cx-doc-img { max-width: 100%; border-radius: 8px; vertical-align: middle; }
+.cx-doc-noimg { color: var(--faint); font-size: .9em; font-style: italic; }
+.cx-doc-drawing { margin: 1em 0; padding: 14px; border-radius: 12px; background: #fff; overflow-x: auto; text-align: center; }
+.cx-doc-drawing svg { max-width: 100%; max-height: 460px; height: auto; }
+.cx-math-inline .katex { font-size: 1.05em; }

@@ -64,3 +64,22 @@ def test_the_token_at_the_caret_and_the_mentions_in_a_message():
     assert [(s["path"], s["from"], s["to"]) for s in spans] == [("src/a.py", 3, 9), ("docs/", 0, 0)]
     assert spans[0]["start"] == 4 and spans[0]["end"] == 4 + len("@src/a.py:3-9")
     assert ranged == "@src/a.py:3-9" and folder == "@docs/"
+
+
+def test_links_in_a_markdown_file_resolve_inside_the_project():
+    got = run(
+        "const r = (h) => M.resolveLink('docs/guide/intro.md', h);\n"
+        "console.log(JSON.stringify([r('../setup.md'), r('../../README.md#install'), r('#usage'),"
+        " r('./img/a%20b.png'), r('/CHANGELOG.md'), r('https://x.org'), r('mailto:a@b.c'),"
+        " r('../../../outside.md')]))"
+    )
+    assert got == [
+        {"path": "docs/setup.md", "hash": ""},
+        {"path": "README.md", "hash": "install"},
+        {"path": "docs/guide/intro.md", "hash": "usage"},
+        {"path": "docs/guide/img/a b.png", "hash": ""},
+        {"path": "CHANGELOG.md", "hash": ""},
+        None,
+        None,
+        None,
+    ]

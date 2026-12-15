@@ -104,3 +104,46 @@ def test_a_tight_item_renders_without_a_paragraph():
     out = html("1. one\n   - sub")
     li = out[0][2]
     assert li[0] == "li" and li[2] == "one" and li[3][0] == "ul"
+
+
+README = """# Weather app
+
+![icon](public/icon.svg) A forecast. See <https://example.org> and [setup](docs/setup.md#run).
+
+## Getting started
+
+1. Install
+   - `npm install`
+2. Run
+
+```mermaid
+flowchart LR
+  A --> B
+```
+"""
+
+
+def test_a_readme_renders_as_a_document_with_its_links_images_and_outline():
+    script = (
+        f"const blocks = md.parse({json.dumps(README)});\n"
+        "const seen = {links: [], images: [], code: []};\n"
+        "const node = md.render(blocks, {doc: true,"
+        " link: (href, label) => { seen.links.push([href, label]); return label; },"
+        " image: (src, alt) => { seen.images.push([src, alt]); return alt; },"
+        " code: (text, lang) => {"
+        " seen.code.push(lang === undefined ? 'inline' : lang); return text; }});\n"
+        "console.log(JSON.stringify({tree: show(node), seen, outline: md.outline(blocks)}));"
+    )
+    got = run(script)
+    assert got["seen"]["images"] == [["public/icon.svg", "icon"]]
+    assert got["seen"]["links"] == [
+        ["https://example.org", "https://example.org"],  # <autolink> without its brackets
+        ["docs/setup.md#run", "setup"],
+    ]
+    assert got["seen"]["code"] == ["inline", "mermaid"]
+    assert got["outline"] == [
+        {"level": 1, "text": "Weather app", "id": "weather-app"},
+        {"level": 2, "text": "Getting started", "id": "getting-started"},
+    ]
+    h1 = got["tree"][0]
+    assert h1[0] == "h1" and h1[1]["id"] == "weather-app"  # headings get ids in a document

@@ -654,7 +654,7 @@ const Board = (() => {
     return el("div", { class: "board-item" }, parse(text).map(block));
   }
 
-  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel };
+  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel, draw };
 })();
 
 if (typeof module !== "undefined") module.exports = Board; // tests run parse() in Node

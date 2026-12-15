@@ -1206,6 +1206,12 @@ class AppApi:
     def codoh_tree(self, folder, rel="") -> dict:
         return self._codoh_manager().tree(str(folder or ""), str(rel or ""))
 
+    def codoh_read_doc(self, folder, path) -> dict:
+        return self._codoh_manager().read_document(str(folder or ""), str(path or ""))
+
+    def codoh_read_image(self, folder, path) -> dict:
+        return self._codoh_manager().read_image(str(folder or ""), str(path or ""))
+
     def codoh_paths(self, folder) -> dict:
         return self._codoh_manager().paths(str(folder or ""))
 

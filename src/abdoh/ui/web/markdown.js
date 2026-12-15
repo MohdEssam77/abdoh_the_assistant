@@ -218,7 +218,7 @@
   /* Inline marks: `code`, **bold**, *italic*, ~~gone~~, [links](…), bare https links. */
   function inline(text, opts = {}) {
     const out = document.createDocumentFragment();
-    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![\w*])\*[^*\s][^*\n]*\*|(?<!\w)_[^_\s][^_\n]*_(?!\w)|!?\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![\w*])\*[^*\s][^*\n]*\*|(?<!\w)_[^_\s][^_\n]*_(?!\w)|!?\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
     const plain = opts.plain || ((s) => s);
     let at = 0;
     const src = String(text || "");
@@ -235,7 +235,10 @@
       } else if (t.startsWith("[")) {
         const label = t.slice(1, t.indexOf("]"));
         out.append(opts.link ? opts.link(m[2], label) : h("a", { href: m[2], target: "_blank", rel: "noopener" }, label));
-      } else out.append(opts.link ? opts.link(t, t) : h("a", { href: t, target: "_blank", rel: "noopener" }, t));
+      } else {
+        const url = t.startsWith("<") ? t.slice(1, -1) : t;  // <https://…>: an autolink
+        out.append(opts.link ? opts.link(url, url) : h("a", { href: url, target: "_blank", rel: "noopener" }, url));
+      }
       at = m.index + t.length;
     }
     if (at < src.length) out.append(plain(src.slice(at)));
