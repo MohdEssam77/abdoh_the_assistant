@@ -310,3 +310,293 @@ def test_abdohs_ai_writes_the_commit_message_in_the_repos_style(world):
     got = codoh.git_op(str(world.folder), "", "ai_message", {})
     assert got == {"ok": True, "message": "feat: add b"}
     assert "- feat: a" in ai.prompts[0] and "b.txt" in ai.prompts[0]
+
+
+# ----- story 240: talk to Codoh while it works -----
+
+from abdoh.codoh import side as codoh_side  # noqa: E402
+from abdoh.codoh import triage  # noqa: E402
+from abdoh.codoh.manager import Chat  # noqa: E402
+from tests.test_codoh_manager import items  # noqa: E402
+
+
+def busy(world, text="fix the bug"):
+    """A chat whose reply runs, with route work done at once."""
+    codoh = world.codoh
+    codoh._background = lambda work: work()
+    chat = world.chat()
+    assert codoh.send(chat, text)["ok"]
+    return codoh, chat, world.engines[0]
+
+
+def user(codoh, chat, text):
+    return next(i for i in items(codoh, chat, "user") if i["text"] == text)
+
+
+def test_the_quick_rules_route_the_obvious_ones():
+    assert triage.rules("thanks!") == "noted"
+    assert triage.rules("ok") == "noted"
+    assert triage.rules("👍") == "noted"
+    assert triage.rules("looks good") == "noted"
+    assert triage.rules("after that, run the linter") == "after"
+    assert triage.rules("bump the version when you're done") == "after"
+    assert triage.rules("stop") == "stop"
+    assert triage.rules("what are you doing now?") == "side"
+    assert triage.rules("why did you change that file?") == "side"
+    assert triage.rules("also update the tests") is None
+    assert triage.rules("") is None
+
+
+def test_the_ai_answer_is_parsed_and_anything_unclear_is_queued():
+    assert triage.parse('{"route": "steer", "why": "adds to it"}') == ("steer", "adds to it")
+    assert triage.parse('Sure! ```json\n{"route":"side","why":"a question"}\n```') == (
+        "side",
+        "a question",
+    )
+    assert triage.parse("noted") == ("noted", "")
+    assert triage.parse('{"route": "stop"}') is None  # Auto never stops it
+    assert triage.parse("no idea") is None
+    assert triage.decide("rename it", lambda p, s: "hmm") == ("after", "unclear")
+    assert triage.decide("rename it", None) == ("after", "no AI")
+
+    def slow(prompt, seconds):
+        import time
+
+        time.sleep(1)
+        return '{"route": "steer"}'
+
+    assert triage.decide("rename it", slow, seconds=0.1) == ("after", "slow")
+    asked = []
+    route = triage.decide(
+        "also rename it", lambda p, s: asked.append(p) or '{"route":"steer","why":"x"}'
+    )
+    assert route == ("steer", "x") and "also rename it" in asked[0]
+
+
+def test_a_soft_steer_waits_for_a_safe_point_and_carries_on_without_stopped(world):
+    codoh, chat, engine = busy(world)
+    engine.on_event({"type": "tool", "id": "t1", "name": "Edit", "input": {"file_path": "a.py"}})
+    codoh.send(chat, "then run them all")  # queued: it waits for the end, and stays
+    assert codoh.send(chat, "also update the docs", route="steer")["route"] == "steer"
+    assert codoh.send(chat, "and the changelog", route="steer")["ok"]
+    assert not engine.interrupted  # a tool runs: not in the middle of an edit
+    assert user(codoh, chat, "also update the docs")["state"] == "pending"
+
+    engine.on_event({"type": "tool_result", "id": "t1", "ok": True, "output": ""})
+    assert engine.interrupted  # the safe point
+    engine.on_event({"type": "done", "ok": True, "stopped": True})
+
+    said = engine.sent[-1]
+    assert said.startswith("(While you worked, the user added:")
+    assert "«also update the docs» and «and the changelog»" in said  # together
+    assert "Stopped." not in [i["text"] for i in items(codoh, chat, "note")]
+    got = codoh.chat(chat)
+    assert got["running"] and got["queued"] == ["then run them all"]  # the queue kept
+    assert user(codoh, chat, "also update the docs")["reaction"] == "👀"
+
+    engine.on_event({"type": "done", "ok": True})
+    assert user(codoh, chat, "also update the docs")["state"] == "done"  # ✅
+    assert engine.sent[-1] == "then run them all"
+
+
+def test_a_native_steer_goes_at_once(world):
+    codoh, chat, engine = busy(world)
+    steered = []
+    engine.steer = lambda text: steered.append(text) or True
+    codoh.send(chat, "use pathlib", route="steer")
+    assert steered == ["use pathlib"] and not engine.interrupted
+    assert user(codoh, chat, "use pathlib")["state"] == "delivered"
+    engine.on_event({"type": "done", "ok": True})
+    assert user(codoh, chat, "use pathlib")["reaction"] == "✅"
+
+
+def test_codex_without_turn_steer_falls_back_to_a_soft_steer():
+    from abdoh.codoh.agents.appserver import AppServerError
+    from abdoh.codoh.agents.codex import CodexChat
+
+    class Server:
+        calls = 0
+
+        def request(self, method, params=None, timeout=30.0):
+            Server.calls += 1
+            assert method == "turn/steer" and params["expectedTurnId"] == "turn-1"
+            raise AppServerError("unknown method", code=-32601)
+
+    agent = CodexChat.__new__(CodexChat)
+    import threading
+
+    agent._lock = threading.Lock()
+    agent.busy, agent._turn, agent._no_steer, agent.session_id = True, "turn-1", False, "th"
+    agent._server = Server()
+    agent.alive = lambda: True
+    assert agent.steer("also this") is False
+    assert agent.steer("and this") is False and Server.calls == 1  # not asked again
+
+
+def test_a_steer_while_an_approval_waits_joins_its_card(world):
+    codoh, chat, engine = busy(world)
+    notes = []
+    engine.answer = lambda rid, allow, data=None, rules=None, note="": notes.append((allow, note))
+    engine.on_event({"type": "approval", "id": "r1", "tool": "Bash", "input": {"command": "rm x"}})
+    codoh.send(chat, "use git rm instead", route="steer")
+    card = items(codoh, chat, "approval")[-1]
+    assert user(codoh, chat, "use git rm instead")["state"] == "on_card"
+    assert card["notes"] == [user(codoh, chat, "use git rm instead")["id"]]
+    assert not engine.interrupted
+    codoh.answer(chat, card["id"], "deny")
+    assert notes == [(False, "The user added: «use git rm instead»")]
+    assert user(codoh, chat, "use git rm instead")["state"] == "delivered"
+
+
+def test_an_allowed_card_sends_its_note_after_the_tool(world):
+    codoh, chat, engine = busy(world)
+    engine.on_event({"type": "tool", "id": "t1", "name": "Bash", "input": {"command": "ls"}})
+    engine.on_event({"type": "approval", "id": "r1", "tool": "Bash", "input": {"command": "ls"},
+                     "tool_use_id": "t1"})  # fmt: skip
+    codoh.send(chat, "and show hidden files", route="steer")
+    codoh.answer(chat, items(codoh, chat, "approval")[-1]["id"], "allow")
+    assert user(codoh, chat, "and show hidden files")["state"] == "pending"
+    assert not engine.interrupted
+    engine.on_event({"type": "tool_result", "id": "t1", "ok": True, "output": ""})
+    assert engine.interrupted
+
+
+def test_acknowledgements_are_noted_and_nothing_is_sent(world):
+    codoh, chat, engine = busy(world)
+    assert codoh.send(chat, "thanks!")["route"] == "noted"
+    item = user(codoh, chat, "thanks!")
+    assert item["reaction"] == "👍" and item["route_by"] == "auto"
+    assert engine.sent == ["fix the bug"] and codoh.chat(chat)["queued"] == []
+
+
+def test_auto_asks_the_ai_and_shows_deciding_until_then(world):
+    codoh, chat, engine = busy(world)
+    later = []
+    codoh._background = later.append  # held, so "Deciding" shows
+    codoh.ask_ai = lambda prompt, seconds: '{"route": "steer", "why": "adds to it"}'
+    assert codoh.send(chat, "rename it to Foo")["route"] == "auto"
+    assert user(codoh, chat, "rename it to Foo")["state"] == "deciding"
+    codoh._background = lambda work: work()
+    later[0]()
+    item = user(codoh, chat, "rename it to Foo")
+    assert item["route"] == "steer" and item["why"] == "adds to it"
+    assert engine.interrupted  # soft: nothing runs, so now
+
+
+def test_a_side_question_is_answered_without_disturbing_the_agent(world):
+    codoh, chat, engine = busy(world)
+    codoh.ask_ai = lambda prompt, seconds: "Porcelain v2 gives ahead/behind in one call."
+    codoh.send(chat, "why porcelain v2?", route="side")
+    side = items(codoh, chat, "side")[-1]
+    assert side["parent"] == user(codoh, chat, "why porcelain v2?")["id"]
+    assert side["state"] == "done" and side["tier"] == "ai" and "ahead/behind" in side["text"]
+    assert user(codoh, chat, "why porcelain v2?")["reaction"] == "💬"
+    assert not engine.interrupted and engine.sent == ["fix the bug"]
+
+    engine.on_event({"type": "done", "ok": True})
+    codoh.send(chat, "now commit")
+    assert "answered on the side" in engine.sent[-1]  # one line, so it isn't surprised
+    assert "«why porcelain v2?»" in engine.sent[-1]
+
+    assert codoh.side_to_agent(chat, side["id"], "tell")["ok"]  # running: added to the task
+    assert items(codoh, chat, "side")[-1]["sent"] == "tell"
+
+
+def test_a_side_question_that_needs_the_code_gets_a_read_only_helper(world, monkeypatch):
+    codoh, chat, engine = busy(world)
+    codoh.ask_ai = lambda prompt, seconds: "NEED_CODE"
+    monkeypatch.setattr(codoh_side, "HELPER_SECONDS", 2.0)
+    made = []
+
+    class Helper:
+        def __init__(self, on_event):
+            self.on_event, self.closed = on_event, False
+
+        def send(self, text):
+            assert "read-only helper" in text
+            self.on_event({"type": "text", "delta": "It's in src/"})
+            self.on_event({"type": "text", "delta": "app.py."})
+            self.on_event({"type": "done", "ok": True})
+
+        def close(self):
+            self.closed = True
+
+    def spawn(chat_, model, mode, on_event, effort=None):
+        made.append((model, mode))
+        helper = Helper(on_event)
+        made.append(helper)
+        return helper
+
+    codoh._spawn_worker_agent = spawn
+    codoh.send(chat, "where is the main loop?", route="side")
+    side = items(codoh, chat, "side")[-1]
+    assert side["text"] == "It's in src/app.py." and side["tier"] == "helper"
+    assert made[0][1] == "plan" and made[0][0]["model"] == "haiku"  # quickest, Plan only
+    assert made[1].closed  # closed when done
+    assert codoh._chat(chat).helper is None
+
+
+def test_stop_and_send_stops_then_sends(world):
+    codoh, chat, engine = busy(world)
+    codoh.send(chat, "queued one")
+    assert codoh.send(chat, "do this instead", route="stop")["ok"]
+    assert engine.interrupted
+    engine.on_event({"type": "done", "ok": False, "stopped": True})
+    assert engine.sent[-1] == "do this instead"
+    assert codoh.chat(chat)["queued"] == ["queued one"]  # still waiting, not paused
+    assert not codoh.chat(chat)["paused"]
+
+
+def test_the_queue_edits_moves_and_goes_as_one_numbered_turn(world):
+    codoh, chat, engine = busy(world)
+    for text in ("lint it", "test it", "ship it"):
+        codoh.send(chat, text, route="after")
+    queue = codoh.chat(chat)["queue_items"]
+    codoh.queue_edit(chat, queue[0]["id"], "lint everything")
+    codoh.queue_move(chat, queue[2]["id"], 0)
+    assert codoh.chat(chat)["queued"] == ["ship it", "lint everything", "test it"]
+    engine.on_event({"type": "done", "ok": True})
+    assert engine.sent[-1] == (
+        "Here are my next messages, in order:\n1. ship it\n2. lint everything\n3. test it"
+    )
+
+
+def test_queue_send_now_steers_it(world):
+    codoh, chat, engine = busy(world)
+    codoh.send(chat, "and the readme", route="after")
+    entry = codoh.chat(chat)["queue_items"][0]
+    assert codoh.queue_send_now(chat, entry["id"])["route"] == "steer"
+    assert codoh.chat(chat)["queued"] == [] and engine.interrupted
+
+
+def test_stop_by_the_user_leaves_steers_not_sent_and_they_can_be_sent_later(world):
+    codoh, chat, engine = busy(world)
+    engine.on_event({"type": "tool", "id": "t1", "name": "Bash", "input": {"command": "ls"}})
+    codoh.send(chat, "also this", route="steer")
+    codoh.stop(chat)
+    engine.on_event({"type": "done", "ok": False, "stopped": True})
+    item = user(codoh, chat, "also this")
+    assert item["state"] == "not_sent" and item["reaction"] == "✖"
+    assert "Stopped." in [i["text"] for i in items(codoh, chat, "note")]
+    assert codoh.reroute(chat, item["id"], "steer")["ok"]  # Send now: it starts a reply
+    assert engine.sent[-1] == "also this"
+
+
+def test_change_moves_a_message_elsewhere(world):
+    codoh, chat, engine = busy(world)
+    codoh.send(chat, "ok", route="noted")
+    item = user(codoh, chat, "ok")
+    assert codoh.reroute(chat, item["id"], "after")["ok"]
+    assert codoh.chat(chat)["queued"] == ["ok"]
+    assert user(codoh, chat, "ok")["state"] == "queued"  # hidden in the chat while it waits
+
+
+def test_old_chats_load_with_what_was_on_its_way_not_sent():
+    chat = Chat({"id": "c", "items": [
+        {"id": "a", "kind": "user", "text": "x", "state": "pending", "rev": 1},
+        {"id": "b", "kind": "user", "text": "y", "rev": 2},
+        {"id": "s", "kind": "side", "text": "", "state": "thinking", "parent": "a", "rev": 3},
+    ]})  # fmt: skip
+    assert chat.by_id["a"]["state"] == "not_sent"
+    assert "state" not in chat.by_id["b"]
+    assert chat.by_id["s"]["state"] == "failed"

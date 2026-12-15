@@ -1108,13 +1108,40 @@ class AppApi:
     def codoh_chat(self, chat_id, since=0) -> dict:
         return self._codoh_manager().chat(str(chat_id), int(since or 0))
 
-    def codoh_send(self, chat_id, text, attachments=None, target="") -> dict:
+    def codoh_send(self, chat_id, text, attachments=None, target="", route="") -> dict:
         return self._codoh_manager().send(
             str(chat_id),
             str(text or ""),
             attachments=list(attachments or []),
             target=str(target or ""),
+            route=str(route or ""),
         )
+
+    def codoh_reroute(self, chat_id, item_id, route) -> dict:
+        """Story 240: "Change" on a message written while Codoh works."""
+        return self._codoh_manager().reroute(str(chat_id or ""), str(item_id or ""),
+                                             str(route or ""))  # fmt: skip
+
+    def codoh_side_to_agent(self, chat_id, card_id, how) -> dict:
+        return self._codoh_manager().side_to_agent(str(chat_id or ""), str(card_id or ""),
+                                                   str(how or ""))  # fmt: skip
+
+    def codoh_queue_edit(self, chat_id, entry_id, text) -> dict:
+        return self._codoh_manager().queue_edit(str(chat_id or ""), str(entry_id or ""),
+                                                str(text or ""))  # fmt: skip
+
+    def codoh_queue_move(self, chat_id, entry_id, index) -> dict:
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Where to?"}
+        return self._codoh_manager().queue_move(str(chat_id or ""), str(entry_id or ""), index)
+
+    def codoh_queue_send_now(self, chat_id, entry_id) -> dict:
+        return self._codoh_manager().queue_send_now(str(chat_id or ""), str(entry_id or ""))
+
+    def codoh_queue_resume(self, chat_id) -> dict:
+        return self._codoh_manager().queue_resume(str(chat_id or ""))
 
     def codoh_pick_files(self, chat_id) -> dict:
         """Open Windows' multi-file picker and attach chosen files to this Codoh chat."""

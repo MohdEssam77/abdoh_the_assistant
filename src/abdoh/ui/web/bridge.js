@@ -279,6 +279,31 @@ const Bridge = (() => {
     const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, agent: "codex", account: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
     const third = { id: "demo-3", title: "Explain the project layout", folder: "C:\\Users\\you\\code\\portfolio", agent: "claude", account: "claude", model: "", mode: "plan", effort: "", created: now - 86400 * 2, updated: now - 86400 * 2, items: [] };
     for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
+    // Story 240: a chat that works while the user writes to it (?chat=demo-busy): what each
+    // message did (added, answered on the side, noted, queued), and a note on an approval.
+    {
+      const R = (state, reaction) => ({ state, reaction });
+      const task = item("user", { text: "Add a 7-day view to the forecast page, with a small chart per day." });
+      const steer = item("user", { text: "also keep the units toggle working in the new view", route: "steer", route_by: "auto", ...R("delivered", "👀"), why: "adds to the task" });
+      const ask = item("user", { text: "why fetch the hourly data instead of the daily endpoint?", route: "side", route_by: "auto", ...R("answered", "💬") });
+      const busyItems = [
+        task,
+        item("assistant", { by: BY.opus, text: "I'll add a `WeekView` next to `DayView`, reuse the hourly series for the sparklines, and wire it into the tabs." }),
+        tool("read", "src/views/DayView.tsx"),
+        tool("edit", "src/views/WeekView.tsx", { diff: "--- a/src/views/WeekView.tsx\n+++ b/src/views/WeekView.tsx\n@@ -0,0 +1,3 @@\n+export function WeekView({ days }: Props) {\n+  return <ul className=\"week\">{days.map(Day)}</ul>;\n+}" }),
+        steer,
+        ask,
+        item("side", { parent: ask.id, state: "done", tier: "ai", by: {}, text: "The daily endpoint only has the high and low. The hourly series has every reading, so each day's **sparkline** comes from the same call, with no second request." }),
+        item("user", { text: "thanks!", route: "noted", route_by: "auto", ...R("noted", "👍") }),
+        tool("command", "npm test -- WeekView", { status: "running" }),
+      ];
+      const note = item("user", { text: "run only the WeekView tests for now", route: "steer", route_by: "user", ...R("on_card", "⏸") });
+      const card = item("approval", { request_id: "r9", tool: "Bash", kind_of: "command", title: "npm run build", detail: "", description: "", diff: "", input: {}, suggestions: [], state: "waiting", notes: [note.id] });
+      busyItems.push(card, note);
+      codoh.chats["demo-busy"] = { id: "demo-busy", title: "7-day forecast view", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", created: now - 900, updated: now - 5,
+        items: busyItems, running: true, status: "Waiting for you", started: now - 96, ask: card,
+        queue: [{ id: "q1", text: "after that, add the 7-day view to the README screenshots", route_by: "auto" }, { id: "q2", text: "bump the version to 2.4.0", route_by: "user" }] };
+    }
     // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
     const stepsState = params.get("steps") || "";
     const M = {
@@ -412,6 +437,70 @@ const Bridge = (() => {
     const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
     const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
     const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
+    // Story 240 in the demo: where a message written while it works goes.
+    const demoRules = (text) => {
+      const t = text.trim();
+      if (/^(ok(ay)?|thanks?( you)?|thx|cool|nice|great|perfect|got it|looks good|lgtm|👍)[\s!.]*$/i.test(t)) return "noted";
+      if (/^(stop|cancel)[\s!.]*$/i.test(t)) return "stop";
+      if (/^(after (that|this)|when you'?re done|next\b|then,)/i.test(t)) return "after";
+      if (/\?\s*$/.test(t)) return "side";
+      return "steer";
+    };
+    function demoApply(chat, it, route, by) {
+      it.route = route; it.route_by = by;
+      const set = (state, reaction) => { it.state = state; it.reaction = reaction; touch(chat, it); };
+      if (route === "noted") return set("noted", "👍");
+      if (route === "after" || route === "stop") {
+        set("queued", "🕒");
+        const entry = { id: `q${++codoh.rev}`, text: it.text, route_by: by, now: route === "stop" };
+        chat.queue = chat.queue || [];
+        if (route === "stop") { chat.queue.unshift(entry); demoStop(chat); } else chat.queue.push(entry);
+        return null;
+      }
+      if (route === "side") {
+        set("answering", "💬");
+        const card = item("side", { parent: it.id, state: "thinking", tier: "ai", by: {}, text: "" });
+        chat.items.push(card);
+        setTimeout(() => {
+          card.text = "It's reading the hourly series now; the daily view is built from the same data, so nothing extra is fetched.";
+          card.state = "done"; touch(chat, card); set("answered", "💬");
+        }, 1400);
+        return null;
+      }
+      if (chat.ask && chat.ask.state === "waiting") {
+        (chat.ask.notes = chat.ask.notes || []).push(it.id); touch(chat, chat.ask); set("on_card", "⏸");
+        return null;
+      }
+      set("pending", "👀");
+      setTimeout(() => set("delivered", "👀"), 900);
+      return null;
+    }
+    function demoSendNow(chat, text) {
+      chat.items.push(item("user", { text }));
+      chat.updated = Date.now() / 1000;
+      demoReply(chat, text);
+    }
+    function demoStop(chat) {
+      chat.running = false; chat.status = "";
+      if (chat.ask && chat.ask.state === "waiting") { chat.ask.state = "expired"; touch(chat, chat.ask); }
+      const queue = chat.queue || [];
+      for (const it of chat.items) if (it.kind === "user" && ["pending", "on_card", "deciding"].includes(it.state)) { it.state = "not_sent"; it.reaction = "✖"; touch(chat, it); }
+      chat.items.push(item("note", { text: queue.length && !queue[0].now ? `Stopped. ${queue.length} waiting.` : "Stopped." }));
+      if (queue.length && queue[0].now) { const next = queue.shift(); setTimeout(() => demoSendNow(chat, next.text), 50); return; }
+      chat.paused = queue.length > 0;
+    }
+    function demoRoute(chat, text, route) {
+      if (route === "after") {
+        (chat.queue = chat.queue || []).push({ id: `q${++codoh.rev}`, text, route_by: "user" });
+        return { ok: true, queued: true };
+      }
+      const it = item("user", { text, route: route || "auto", route_by: route ? "user" : "auto" });
+      chat.items.push(it);
+      if (route) { demoApply(chat, it, route, "user"); return { ok: true, route, item: it.id }; }
+      it.state = "deciding"; it.reaction = "…";
+      setTimeout(() => demoApply(chat, it, demoRules(text), "auto"), 800);
+      return { ok: true, route: "auto", item: it.id };
+    }
     // A reply that streams in, with an approval for a change.
     function demoReply(chat, text) {
       chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
@@ -791,9 +880,10 @@ const Bridge = (() => {
         const chat = codoh.chats[id];
         if (!chat) return { ok: false, error: "That chat is gone." };
         return { ok: true, chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
-          running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, queued: [...(chat.queue || [])] };
+          running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0,
+          queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
       },
-      codoh_send: async (id, text) => {
+      codoh_send: async (id, text, attachments, target, route) => {
         const chat = codoh.chats[id];
         const said = text;
         const at = /^\s*@(gpt|gpt-6\.2 sol|gpt-6\.2 mini|opus 5\.5|opus|sonnet 5\.5|sonnet|fable 5\.2|fable|haiku 5\.5|haiku)(?=\s|$)/i.exec(text);
@@ -802,7 +892,7 @@ const Bridge = (() => {
             { account: "chatgpt", agent: "codex", model: "gpt-6.2", name: "GPT-6.2 Sol" }, { account: "chatgpt", agent: "codex", model: "gpt-6.2-mini", name: "GPT-6.2 mini" }] };
         }
         if (/^\s*@/.test(text) && !at) return { ok: false, error: `I don't know a model called ${text.trim().slice(1).split(" ")[0]}. Pick one from the list.`, typed: text.trim().slice(1).split(" ")[0] };
-        if (chat.running) { (chat.queue = chat.queue || []).push(text); return { ok: true, queued: true }; }
+        if (chat.running) return demoRoute(chat, text, route || "");
         if (at) {
           const name = at[1].toLowerCase();
           const account = name.startsWith("gpt") ? "chatgpt" : "claude";
@@ -825,13 +915,7 @@ const Bridge = (() => {
         demoReply(chat, text);
         return { ok: true };
       },
-      codoh_stop: async (id) => {
-        const chat = codoh.chats[id];
-        chat.running = false; chat.status = "";
-        if (chat.ask && chat.ask.state === "waiting") { chat.ask.state = "expired"; touch(chat, chat.ask); }
-        chat.items.push(item("note", { text: "Stopped." }));
-        return { ok: true };
-      },
+      codoh_stop: async (id) => { demoStop(codoh.chats[id]); return { ok: true }; },
       codoh_answer: async (id, itemId, decision, answers) => {
         const chat = codoh.chats[id];
         const ask = chat.items.find((i) => i.id === itemId);
@@ -1028,8 +1112,37 @@ const Bridge = (() => {
       codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
       codoh_attach_project_file: async (chatId, rel) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: rel.split("/").pop(), rel, path: rel, kind: "file", size: 1024 } }),
       codoh_attach_data: async (chatId, name, data, mime) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: name || "pasted.png", rel: "", path: name || "pasted.png", kind: (mime || "").startsWith("image/") ? "image" : "file", size: Math.round((data || "").length * 0.75) } }),
-      codoh_queue_remove: async () => ({ ok: true }),
-      codoh_queue_clear: async () => ({ ok: true }),
+      codoh_queue_remove: async (id, entry) => { const c = codoh.chats[id]; c.queue = (c.queue || []).filter((q) => q.id !== entry); return { ok: true }; },
+      codoh_queue_clear: async (id) => { const c = codoh.chats[id]; c.queue = []; c.paused = false; return { ok: true }; },
+      codoh_queue_edit: async (id, entry, text) => { const q = (codoh.chats[id].queue || []).find((x) => x.id === entry); if (q) q.text = text; return { ok: Boolean(q) }; },
+      codoh_queue_move: async (id, entry, index) => {
+        const c = codoh.chats[id]; const q = c.queue.find((x) => x.id === entry);
+        c.queue = c.queue.filter((x) => x !== q); c.queue.splice(Math.max(0, Math.min(index, c.queue.length)), 0, q); return { ok: true };
+      },
+      codoh_queue_send_now: async (id, entry) => {
+        const c = codoh.chats[id]; const q = c.queue.find((x) => x.id === entry);
+        c.queue = c.queue.filter((x) => x !== q); return demoRoute(c, q.text, "steer");
+      },
+      codoh_queue_resume: async (id) => {
+        const c = codoh.chats[id]; c.paused = false;
+        if (!c.queue.length) return { ok: true };
+        const texts = c.queue.map((q) => q.text); c.queue = [];
+        demoSendNow(c, texts.length > 1 ? `Here are my next messages, in order:\n${texts.map((t, n) => `${n + 1}. ${t}`).join("\n")}` : texts[0]);
+        return { ok: true };
+      },
+      codoh_reroute: async (id, itemId, route) => {
+        const c = codoh.chats[id]; const it = c.items.find((i) => i.id === itemId);
+        if (!it) return { ok: false, error: "That one can't move anymore." };
+        if (route === "after") { it.state = "queued"; touch(c, it); (c.queue = c.queue || []).push({ id: `q${++codoh.rev}`, text: it.text, route_by: "user" }); return { ok: true }; }
+        if (!c.running) { it.state = "sent"; it.reaction = ""; touch(c, it); demoReply(c, it.text); return { ok: true }; }
+        demoApply(c, it, route, "user");
+        return { ok: true };
+      },
+      codoh_side_to_agent: async (id, cardId, how) => {
+        const c = codoh.chats[id]; const card = c.items.find((i) => i.id === cardId); const q = c.items.find((i) => i.id === card.parent);
+        card.sent = how; touch(c, card);
+        return demoRoute(c, how === "tell" ? `(I asked «${q.text}» and was told: «${card.text}»)` : q.text, how === "tell" ? "steer" : "after");
+      },
       codoh_dictate_start: async () => ({ ok: true }),
       codoh_dictate_stop: async (cancel) => ({ ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }),
       codoh_reveal: async () => true,

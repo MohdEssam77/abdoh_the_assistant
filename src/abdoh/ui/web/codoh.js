@@ -42,6 +42,9 @@
     codoh: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
     minus: '<path d="M5 12h14"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
+    grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
@@ -103,7 +106,7 @@
     termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
-    attachments: [], queueTarget: null, dictating: false, dictateStart: 0, dictateTimer: null,
+    attachments: [], queueTarget: null, route: "auto", paused: false, dictating: false, dictateStart: 0, dictateTimer: null,
     stageView: store("abdoh.codoh.stageView") || "split", stageTab: new Map(),
     // the panes' sizes and the chats list's state (story 234)
     sideW: Number(store("abdoh.codoh.sideW")) || SIDE_W, inspW: Number(store("abdoh.codoh.inspW")) || INSP_W,
@@ -478,11 +481,16 @@
         if (result && !result.ok && result.error) toast(result.error, true);
         poll(true);
       };
+      const notes = (item.notes || []).map((id) => C.items.get(id)).filter(Boolean);
+      if (notes.length) {  // written while it waited (story 240): they go with the answer
+        node.append(el("div", { class: "cx-ask-notes" }, notes.map((n) => el("div", { class: "cx-ask-note" }, icon("note", "small"), n.text))));
+      }
+      const plus = notes.length ? " + send note" : "";
       node.append(el("div", { class: "cx-ask-actions" },
-        el("button", { class: "btn primary small", type: "button", onclick: (e) => answer("allow", e.currentTarget) }, "Allow"),
+        el("button", { class: "btn primary small", type: "button", onclick: (e) => answer("allow", e.currentTarget) }, `Allow${plus}`),
         (item.suggestions || []).length ? el("button", { class: "btn small", type: "button", onclick: (e) => answer("always", e.currentTarget) }, label) : null,
         el("span", { class: "spacer" }),
-        el("button", { class: "btn small danger", type: "button", onclick: (e) => answer("deny", e.currentTarget) }, "Deny")));
+        el("button", { class: "btn small danger", type: "button", onclick: (e) => answer("deny", e.currentTarget) }, `Deny${plus}`)));
     }
     return node;
   }
@@ -503,13 +511,17 @@
   function itemNode(item) {
     switch (item.kind) {
       case "user":
-        return el("div", { class: "cx-msg user" },
+        if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
+        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}` },
           el("div", { class: "cx-bubble" },
             userText(item.text, item.mentions),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("span", { class: "cx-msg-att", title: a.rel || a.name },
                 icon("file", "small"), a.name)))
-              : null));
+              : null),
+          item.state ? reactionNode(item) : null);
+      case "side":
+        return sideNode(item);
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
@@ -543,6 +555,75 @@
       default:
         return el("div");
     }
+  }
+
+  /* ---------- talking to it while it works (story 240) ---------- */
+
+  const ROUTES = {
+    auto: { label: "Auto", line: "Codoh picks where it goes", icon: "sparkle", hint: "Enter: Codoh picks" },
+    steer: { label: "Add to this task", line: "The running agent gets it now (Ctrl+Enter)", icon: "plus", hint: "Enter adds it to the task" },
+    side: { label: "Ask on the side", line: "Answered here; Codoh isn't disturbed", icon: "bubble", hint: "Enter asks on the side" },
+    after: { label: "Send after", line: "Sent when this reply ends (Alt+Enter)", icon: "clock", hint: "Enter sends it after" },
+    noted: { label: "Noted", line: "Just a 👍: nothing is sent", icon: "check", hint: "" },
+    stop: { label: "Stop and send", line: "Stops the reply, then sends this", icon: "stop", hint: "Enter stops it and sends this" },
+  };
+  const CAPTIONS = {
+    deciding: "Deciding…", pending: "Adding it at the next pause", on_card: "Waiting with the approval",
+    delivered: "Added to the task", done: "Added to the task", answering: "Answering on the side…",
+    answered: "Answered below", noted: "Noted", not_sent: "Not sent", sent: "",
+  };
+  const MOVABLE = ["deciding", "pending", "on_card", "noted", "not_sent", "answered"];
+
+  function reactionNode(item) {
+    const caption = CAPTIONS[item.state];
+    if (caption === "" || caption === undefined) return null;
+    const node = el("div", { class: `cx-react ${item.state}`, title: item.why && item.route_by === "auto" ? `Auto: ${item.why}` : "" },
+      el("span", { class: "cx-react-emoji", "aria-hidden": "true" }, item.reaction || ""),
+      el("span", {}, caption));
+    if (item.state === "not_sent") {
+      node.append(el("button", { class: "cx-link", type: "button", onclick: () => reroute(item, "steer") }, "Send now"));
+    } else if (MOVABLE.includes(item.state)) {
+      node.append(el("span", { class: "cx-react-dot" }, "·"),
+        el("button", { class: "cx-link", type: "button", onclick: (e) => routeMenu(e.currentTarget, item.route, (r) => reroute(item, r), true) }, "Change"));
+    }
+    return node;
+  }
+
+  function routeMenu(anchor, current, run, withNoted = false) {
+    const keys = ["auto", "steer", "side", "after", ...(withNoted ? ["noted"] : []), "stop"].filter((k) => !(withNoted && k === "auto"));
+    popover(anchor, [{ title: withNoted ? "Move it to" : "While Codoh works, Enter will", options: keys.map((k) => ({
+      label: ROUTES[k].label, line: ROUTES[k].line, icon: ROUTES[k].icon, selected: k === current, danger: k === "stop", run: () => run(k),
+    })) }]);
+  }
+
+  async function reroute(item, route) {
+    const result = await call("codoh_reroute", C.chatId, item.id, route);
+    if (result && !result.ok && result.error) toast(result.error, true);
+    poll(true);
+  }
+
+  function sideNode(item) {
+    const thinking = item.state === "thinking";
+    const node = el("div", { class: `cx-side ${item.state || ""}` },
+      el("div", { class: "cx-side-head" }, icon("bubble", "small"),
+        el("b", {}, "Side answer"), el("small", {}, item.tier === "helper" ? "· read the project, didn't interrupt Codoh" : "· didn't interrupt Codoh")));
+    if (thinking && !item.text) node.append(el("div", { class: "cx-side-wait cx-shimmer" }, item.tier === "helper" ? "Reading the project…" : "Thinking…"));
+    else node.append(el("div", { class: "cx-ai-body" }, markdown(item.text || "")));
+    if (!thinking) {
+      const to = async (how) => {
+        const result = await call("codoh_side_to_agent", C.chatId, item.id, how);
+        if (result && !result.ok && result.error) toast(result.error, true);
+        else toast(how === "tell" ? "Added to Codoh's task." : "Codoh gets the question next.");
+        poll(true);
+      };
+      node.append(el("div", { class: "cx-side-actions" },
+        item.sent ? el("small", { class: "cx-side-sent" }, icon("check", "small"), item.sent === "tell" ? "Told the agent" : "Asked the agent")
+          : [item.state === "done" ? el("button", { class: "btn small", type: "button", onclick: () => to("tell") }, "Tell the agent too") : null,
+            el("button", { class: "btn small", type: "button", onclick: () => to("ask") }, "Ask the agent instead")],
+        el("span", { class: "spacer" }),
+        item.text ? el("button", { class: "cx-icon-btn", type: "button", title: "Copy", onclick: () => copy(item.text) }, icon("copy", "small")) : null));
+    }
+    return node;
   }
 
   /* "Claude Code · your Claude plan"; just "your ChatGPT plan" when they're called the same. */
@@ -1268,7 +1349,12 @@
     });
     box.addEventListener("keydown", (e) => {
       if (C.mention && mentionKey(e, box)) return;
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(box.value); }  // while it works: queued
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {  // while it works: the route pill's way (story 240)
+        e.preventDefault();
+        if (C.running && (e.ctrlKey || e.metaKey)) send(box.value, "steer");
+        else if (C.running && e.altKey) send(box.value, "after");
+        else send(box.value, C.running ? C.route : "");
+      }
       if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
     });
@@ -1294,9 +1380,12 @@
         el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
         el("span", { class: "spacer" }),
         el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
+        el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
+          title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
+          icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
-        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value)) }, icon("send"))));
+        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value, C.running ? C.route : "")) }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
     wrap.addEventListener("drop", (e) => {
@@ -1316,13 +1405,22 @@
     const box = $("#cx-input");
     if (!button || !box) return;
     const typed = Boolean(box.value.trim() || C.attachments.length);
-    const stopping = C.running && !typed;  // typed while it works: send it after (queued)
+    const stopping = C.running && !typed;  // typed while it works: where the route pill says
+    const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     button.classList.toggle("stop", stopping);
-    button.title = stopping ? "Stop (Esc)" : C.running ? "Queue for next turn (Enter)" : "Send (Enter)";
-    button.replaceChildren(icon(stopping ? "stop" : "send"));
+    button.title = stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
+    button.replaceChildren(icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
+    const pill = $("#cx-route-pill");
+    if (pill) {
+      pill.hidden = !C.running || Boolean(C.queueTarget);
+      pill.className = `cx-pill cx-route-pill route-${C.route}`;
+      pill.replaceChildren(icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small"));
+    }
+    box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
+      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
     const hint = $("#cx-hint");
-    if (hint) hint.textContent = C.running ? (typed ? `Enter to queue${C.queueTarget ? ` for ${C.queueTarget.name}` : ""} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+    if (hint) hint.textContent = C.running ? (typed ? `${C.queueTarget ? `Enter to queue for ${C.queueTarget.name}` : route.hint} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
   }
 
   /* ---------- @ a file or folder: the list above the message box (story 236) ---------- */
@@ -3303,9 +3401,11 @@
     }
     const touchedBoards = new Set();
     const touchedPanes = new Set();
+    // all of them first: a card can show what comes after it (an approval's notes, story 240)
+    const before = new Map(result.items.map((item) => [item.id, C.items.get(item.id)]));
+    for (const item of result.items) C.items.set(item.id, item);
     for (const item of result.items) {
-      const known = C.items.get(item.id);
-      C.items.set(item.id, item);
+      const known = before.get(item.id);
       if (known && known.kind === "assistant" && item.kind === "assistant") {
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
@@ -3374,8 +3474,10 @@
     if (!C.items.size && !start) thread.append(emptyThread());
     if (C.items.size && start) start.remove();
     working(thread);
+    C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
     if (wasRunning !== C.running) {
+      if (!C.running) C.route = "auto";  // the pill's choice lasts one reply
       if (!C.running && C.queueTarget) {
         C.queueTarget = null;
         const footer = $(".cx-composer");
@@ -3394,31 +3496,76 @@
     if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
   }
 
-  /* Messages sent while Codoh works: they wait here, with their chosen target model & cancel. */
+  /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
+     dragged to another place, sent now (added to the running task) or removed (story 240). */
   function queueStrip(queued) {
     const strip = $("#cx-queue");
     if (!strip) return;
     const items = (queued || []).map((q) => (typeof q === "string" ? { id: "", text: q, target: null, attachments: [] } : q));
     strip.hidden = !items.length;
+    strip.classList.toggle("paused", C.paused);
     if (!items.length) { strip.replaceChildren(); return; }
+    if (strip.querySelector(".cx-queue-edit")) return;  // not while one is being edited
     const nodes = [];
-    if (items.length > 1) {
-      nodes.push(el("div", { class: "cx-queue-head" },
-        el("span", {}, `${items.length} queued messages`),
-        el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear all")));
+    const clear = el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear");
+    if (C.paused) {
+      nodes.push(el("div", { class: "cx-queue-head" }, icon("stop", "small"),
+        el("span", {}, `Stopped. ${plural(items.length, "message")} wait${items.length === 1 ? "s" : ""}`), el("span", { class: "spacer" }),
+        el("button", { class: "btn small primary", type: "button", onclick: async () => { await call("codoh_queue_resume", C.chatId); poll(true); } }, "Send next"), clear));
+    } else if (items.length > 1) {
+      nodes.push(el("div", { class: "cx-queue-head" }, icon("clock", "small"),
+        el("span", {}, `${items.length} queued · they go together when this reply ends`), el("span", { class: "spacer" }), clear));
     }
-    for (const q of items) {
-      nodes.push(el("div", { class: "cx-queue-item" },
-        icon("send", "kind"),
+    items.forEach((q, n) => {
+      const row = el("div", { class: `cx-queue-item${q.now ? " now" : ""}`, draggable: q.id ? "true" : "false", "data-id": q.id },
+        q.id ? el("span", { class: "cx-queue-grip", title: "Drag to reorder" }, icon("grip", "small")) : null,
+        el("small", { class: "cx-queue-n" }, q.now ? "Next" : `#${n + 1}`),
         q.target ? el("span", { class: "cx-queue-target", title: `Queued for ${q.target.name}` },
           el("span", { class: `cx-dot ${q.target.agent || q.target.account}` }), q.target.name) : null,
-        el("span", { class: "cx-queue-text" }, q.text),
+        el("span", { class: "cx-queue-text", title: q.id ? "Double-click to edit" : "", ondblclick: (e) => q.id && editQueued(e.currentTarget, q) }, q.text),
         (q.attachments || []).length ? el("small", {}, `+${q.attachments.length} file${q.attachments.length === 1 ? "" : "s"}`) : null,
-        el("small", {}, q.target ? "Queued" : "Next"),
+        q.id && !q.now && C.running ? el("button", { class: "cx-icon-btn", type: "button", title: "Send now: add it to the running task",
+          onclick: async () => { const r = await call("codoh_queue_send_now", C.chatId, q.id); if (r && !r.ok && r.error) toast(r.error, true); poll(true); } }, icon("bolt", "small")) : null,
+        q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Edit", onclick: (e) => editQueued(e.currentTarget.parentNode.querySelector(".cx-queue-text"), q) }, icon("pencil", "small")) : null,
         q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove from queue",
-          onclick: async () => { await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null));
-    }
+          onclick: async () => { await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null);
+      if (q.id) {
+        row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-codoh-queue", q.id); row.classList.add("dragging"); });
+        row.addEventListener("dragend", () => row.classList.remove("dragging"));
+        row.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("text/x-codoh-queue")) { e.preventDefault(); row.classList.add("drop-over"); } });
+        row.addEventListener("dragleave", () => row.classList.remove("drop-over"));
+        row.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          row.classList.remove("drop-over");
+          const moved = e.dataTransfer.getData("text/x-codoh-queue");
+          if (moved && moved !== q.id) { await call("codoh_queue_move", C.chatId, moved, n); poll(true); }
+        });
+      }
+      nodes.push(row);
+    });
     strip.replaceChildren(...nodes);
+  }
+
+  function editQueued(span, q) {
+    if (!span) return;
+    const input = el("input", { class: "input cx-queue-edit", value: q.text, "aria-label": "Edit the queued message" });
+    const done = async (keep) => {
+      const text = input.value.trim();
+      input.replaceWith(span);
+      if (keep && text && text !== q.text) {
+        const r = await call("codoh_queue_edit", C.chatId, q.id, text);
+        if (r && !r.ok && r.error) toast(r.error, true);
+      }
+      poll(true);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); done(true); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+    });
+    input.addEventListener("blur", () => { if (input.isConnected) done(true); });
+    span.replaceWith(input);
+    input.focus();
+    input.select();
   }
 
   function working(thread) {
@@ -3451,13 +3598,14 @@
     schedule();
   }
 
-  async function send(text) {
+  async function send(text, route = "") {
     text = String(text || "").trim();
     if ((!text && !C.attachments.length) || !C.chatId) return;
     const input = $("#cx-input");
     const attachments = [...C.attachments];
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
-    const result = await call("codoh_send", C.chatId, text, attachments, target);
+    const how = C.running && !target && route && route !== "auto" ? route : "";
+    const result = await call("codoh_send", C.chatId, text, attachments, target, how);
     if (!result) return;
     if (!result.ok && (result.choices || []).length) { whichModel(result, text); return; }
     if (!result.ok) { toast(result.error, true); poll(true); return; }

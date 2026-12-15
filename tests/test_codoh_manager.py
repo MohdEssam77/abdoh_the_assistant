@@ -772,7 +772,7 @@ def test_a_message_sent_while_it_works_goes_when_the_reply_ends(world):
     assert codoh.chat(chat)["queued"] == [] and codoh.chat(chat)["running"]
 
 
-def test_stop_drops_what_was_queued(world):
+def test_stop_pauses_what_was_queued(world):
     codoh = world.codoh
     chat = world.chat()
     codoh.send(chat, "fix the tests")
@@ -781,8 +781,11 @@ def test_stop_drops_what_was_queued(world):
     engine.on_event({"type": "done", "ok": False, "stopped": True})
     assert engine.sent == ["fix the tests"]
     notes = [i["text"] for i in items(codoh, chat, "note")]
-    assert "Not sent: then run them all" in notes
-    assert codoh.chat(chat)["queued"] == [] and not codoh.chat(chat)["running"]
+    assert notes[-1] == "Stopped. 1 waiting."  # story 240: paused, not dropped
+    got = codoh.chat(chat)
+    assert got["queued"] == ["then run them all"] and got["paused"] and not got["running"]
+    codoh.queue_resume(chat)
+    assert engine.sent[-1] == "then run them all"
 
 
 # ----- OpenRouter's models (story 172) -----
