@@ -861,10 +861,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   .cx-head .cx-chip .cx-ico { font-size: 13px; }
   .cx-head #cx-chip-changes.warn { font-size: 12px; gap: 4px; }
 }
-/* each pane in its own column, so hiding the chats list never shifts the others */
-.codoh > .cx-side { grid-column: 1; grid-row: 1; }
-.codoh > .cx-main { grid-column: 2; grid-row: 1; }
-.codoh > .cx-changes { grid-column: 3; grid-row: 1; }
+/* each pane in its own column, so hiding the chats list never shifts the others (wide windows
+   only: a small one has a single column, and the list and the changes slide over it) */
+@media (min-width: 1101px) {
+  .codoh > .cx-side { grid-column: 1; grid-row: 1; }
+  .codoh > .cx-main { grid-column: 2; grid-row: 1; }
+  .codoh > .cx-changes { grid-column: 3; grid-row: 1; }
+}
 
 /* Story 235: a chat's name, when Abdoh's AI gives it, fades in. */
 @keyframes cx-name-in {
@@ -1112,21 +1115,21 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-react.not_sent { color: var(--danger); }
 .cx-react.done { color: var(--accent-text); }
 .cx-react-dot { opacity: 0.6; }
-.cx-react .cx-link, .cx-side .cx-link {
+.cx-react .cx-link, .cx-sidecard .cx-link {
   border: 0; background: none; padding: 0; font: inherit; color: var(--accent-text); cursor: pointer;
 }
 .cx-react .cx-link:hover { text-decoration: underline; }
 @keyframes cx-react-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 @keyframes cx-pulse { 50% { opacity: 0.35; } }
-.cx-side {
+.cx-sidecard {
   margin: -4px 0 0 auto; max-width: 78%; min-width: min(420px, 78%); border-left: 2px dashed var(--accent);
   background: var(--accent-soft); border-radius: 4px 12px 12px 4px; padding: 8px 12px 6px;
   animation: cx-react-in 0.25s ease-out;
 }
-.cx-side.failed { border-left-color: var(--border-strong); background: var(--hover); }
+.cx-sidecard.failed { border-left-color: var(--border-strong); background: var(--hover); }
 .cx-side-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent-text); }
 .cx-side-head small { color: var(--muted); font-size: 11.5px; }
-.cx-side .cx-ai-body { font-size: 13.5px; margin-top: 4px; }
+.cx-sidecard .cx-ai-body { font-size: 13.5px; margin-top: 4px; }
 .cx-side-wait { font-size: 13px; padding: 6px 0; }
 .cx-side-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .cx-side-actions .spacer { flex: 1; }

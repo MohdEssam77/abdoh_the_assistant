@@ -604,7 +604,7 @@
 
   function sideNode(item) {
     const thinking = item.state === "thinking";
-    const node = el("div", { class: `cx-side ${item.state || ""}` },
+    const node = el("div", { class: `cx-sidecard ${item.state || ""}` },
       el("div", { class: "cx-side-head" }, icon("bubble", "small"),
         el("b", {}, "Side answer"), el("small", {}, item.tier === "helper" ? "· read the project, didn't interrupt Codoh" : "· didn't interrupt Codoh")));
     if (thinking && !item.text) node.append(el("div", { class: "cx-side-wait cx-shimmer" }, item.tier === "helper" ? "Reading the project…" : "Thinking…"));
