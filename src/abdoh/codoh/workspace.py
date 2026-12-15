@@ -250,6 +250,32 @@ def find_files(
     }
 
 
+def list_paths(folder: Path) -> dict:
+    """Every file and folder of the project (not node_modules and the like), as paths from its
+    root ("src/app.py", "src/" for a folder): what Codoh's @ picker ranks while you type
+    (ABDOH_EPIC_17.md, story 236)."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    files: list[str] = []
+    folders: list[str] = []
+    truncated = False
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        dirnames[:] = sorted((d for d in dirnames if d not in IGNORE_DIRS), key=str.lower)
+        base = Path(dirpath)
+        rel_dir = base.relative_to(root_resolved).as_posix()
+        prefix = "" if rel_dir == "." else rel_dir + "/"
+        folders.extend(prefix + d + "/" for d in dirnames)
+        for name in sorted(filenames, key=str.lower):
+            files.append(prefix + name)
+        if len(files) > MAX_SCAN_FILES:
+            truncated = True
+            break
+    return {"ok": True, "files": files[:MAX_SCAN_FILES], "folders": folders,
+            "truncated": truncated}  # fmt: skip
+
+
 def read_file_preview(
     folder: Path,
     path: str,

@@ -8,6 +8,7 @@ items to send again). Chats from before agents (story 169) are brought up to dat
 
 import json
 import logging
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -19,8 +20,8 @@ log = logging.getLogger(__name__)
 FOLDER = "codoh"
 MAX_FOLDERS = 20
 # What the chats list needs of each chat (the rest stays in its own file).
-SUMMARY = ("id", "title", "folder", "agent", "account", "model", "mode", "effort", "created",
-           "updated")  # fmt: skip
+SUMMARY = ("id", "title", "title_by", "folder", "agent", "account", "model", "mode", "effort",
+           "created", "updated")  # fmt: skip
 
 
 def migrate(chat: dict) -> dict:
@@ -74,6 +75,9 @@ class CodohStore:
     def __init__(self, root: Path, clock=time.time):
         self.root = Path(root)
         self._clock = clock
+        # chats are saved from several threads (agents, naming): index.json is read, changed
+        # and written by one at a time
+        self._index_lock = threading.Lock()
 
     # ----- folders -----
 
@@ -119,12 +123,14 @@ class CodohStore:
     def save(self, chat: dict) -> None:
         chat["updated"] = chat.get("updated") or self._clock()
         _write(self._chat_path(chat["id"]), chat)
-        index = _read(self.root / "index.json", {})
-        index[chat["id"]] = {key: chat.get(key) for key in SUMMARY}
-        _write(self.root / "index.json", index)
+        with self._index_lock:
+            index = _read(self.root / "index.json", {})
+            index[chat["id"]] = {key: chat.get(key) for key in SUMMARY}
+            _write(self.root / "index.json", index)
 
     def delete(self, chat_id: str) -> None:
         self._chat_path(chat_id).unlink(missing_ok=True)
-        index = _read(self.root / "index.json", {})
-        if index.pop(chat_id, None) is not None:
-            _write(self.root / "index.json", index)
+        with self._index_lock:
+            index = _read(self.root / "index.json", {})
+            if index.pop(chat_id, None) is not None:
+                _write(self.root / "index.json", index)

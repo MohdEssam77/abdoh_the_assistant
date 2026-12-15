@@ -340,7 +340,17 @@ const Bridge = (() => {
       }
       codoh.chats["demo-4"] = { id: "demo-4", title: "Make the hourly chart faster", folder: WEATHER, agent: "claude", account: "claude", model: "sonnet", mode: stepsState === "running" ? "ask" : "ask", effort: "", created: now - 600, updated: now, items, running: ["running", "discuss", "talked"].includes(stepsState), status: { running: "Editing src/chart/HourlyChart.tsx", discuss: "Writing", talked: "Writing src/api/forecastCache.ts" }[stepsState] || "", started: now - 40 };
     }
-    const summaryOf = (c) => ({ id: c.id, title: c.title, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
+    // Names "Abdoh's AI" gives in the demo: a few words, by what the message is about.
+    const demoName = (text) => {
+      const t = String(text || "").toLowerCase();
+      if (/forecast|empty day/.test(t)) return "Fix empty days in the forecast";
+      if (/dark|theme/.test(t)) return "Add a dark theme toggle";
+      if (/test/.test(t)) return "Add tests for the day card";
+      const words = t.replace(/[^\w\s]/g, " ").split(/\s+/).filter((w) => w.length > 2).slice(0, 4);
+      const name = words.join(" ") || "Quick question";
+      return name.charAt(0).toUpperCase() + name.slice(1);
+    };
+    const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
     const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
     const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
     // A reply that streams in, with an approval for a change.
@@ -745,7 +755,13 @@ const Bridge = (() => {
           if (!text) return { ok: true, chat: summaryOf(chat) };
         }
         chat.items.push(item("user", { text: said }));
-        if (chat.title === "New chat") chat.title = text.slice(0, 60);
+        if (chat.title === "New chat") {
+          // like Codoh: a quick name at once, then Abdoh's AI names it (story 235)
+          chat.title = text.replace(/^(hi|hey|hello)\b[\s,!]*/i, "").replace(/^(can you|could you|please)\b\s*/i, "").slice(0, 48);
+          chat.title = chat.title.charAt(0).toUpperCase() + chat.title.slice(1);
+          chat.title_by = "quick";
+          setTimeout(() => { if (chat.title_by === "quick") { chat.title = demoName(text); chat.title_by = "ai"; chat.updated = Date.now() / 1000; } }, 2200);
+        }
         chat.updated = Date.now() / 1000;
         demoReply(chat, text);
         return { ok: true };
@@ -821,7 +837,14 @@ const Bridge = (() => {
       },
       window_focused: async () => {},
       codoh_steps_at_once: async () => ({ ok: true }),
-      codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); return { ok: true }; },
+      codoh_rename: async (id, title) => { codoh.chats[id].title = title.trim(); codoh.chats[id].title_by = "user"; return { ok: true }; },
+      codoh_name_with_ai: async (id) => {
+        await new Promise((r) => setTimeout(r, 900));
+        const chat = codoh.chats[id];
+        const first = (chat.items.find((i) => i.kind === "user") || {}).text || "";
+        chat.title = demoName(first); chat.title_by = "ai";
+        return { ok: true, title: chat.title };
+      },
       codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
       codoh_changes: async (folder, repo = "") => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 },
         repo_git: { branch: "fix/forecast-nan", changed: 2 },

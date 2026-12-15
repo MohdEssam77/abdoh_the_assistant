@@ -865,3 +865,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .codoh > .cx-side { grid-column: 1; grid-row: 1; }
 .codoh > .cx-main { grid-column: 2; grid-row: 1; }
 .codoh > .cx-changes { grid-column: 3; grid-row: 1; }
+
+/* Story 235: a chat's name, when Abdoh's AI gives it, fades in. */
+@keyframes cx-name-in {
+  from { opacity: 0; filter: blur(3px); transform: translateY(2px); }
+  to { opacity: 1; filter: none; transform: none; }
+}
+.cx-name-in { animation: cx-name-in .5s ease-out; }
+.cx-title.cx-naming { opacity: .55; animation: cx-pulse 1.2s ease-in-out infinite; }
+@keyframes cx-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .cx-name-in, .cx-title.cx-naming { animation: none; } }

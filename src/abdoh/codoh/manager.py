@@ -14,12 +14,15 @@ plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same 
 
 import copy
 import logging
+import re
 import threading
 import time
 from pathlib import Path
 
 from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
+from abdoh.codoh import mentions as codoh_mentions
 from abdoh.codoh import steps as runs
+from abdoh.codoh import titles as chat_titles
 from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh.codoh.agents import models as model_list
 from abdoh.codoh.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
@@ -31,6 +34,13 @@ log = logging.getLogger(__name__)
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
+UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
+# "@<this>" names a model even when no connected account has it ("@gpt-6.2" without ChatGPT):
+# Codoh says so. Any other unknown "@word" is plain text (ABDOH_EPIC_17.md, story 236).
+MODEL_LIKE = re.compile(
+    r"(?i)^(?:gpt|o\d|opus|sonnet|haiku|fable|claude|gemini|codex|grok|llama|mistral|qwen|"
+    r"deepseek|kimi|glm|astra|nova)"
+)
 NEW_CHAT = "New chat"
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
@@ -47,7 +57,6 @@ happened since, oldest first. The files on disk are as it left them.)
 (End of the summary.)
 
 """
-UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
 WHICH_MODEL = "Which one: {names}?"
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 # Codex for the ChatGPT plan (agents/codex_setup.py), by its state
@@ -247,8 +256,8 @@ class Chat:
         return item
 
     def summary(self) -> dict:
-        return {k: self.data.get(k) for k in ("id", "title", "folder", "agent", "account",
-                                               "model", "mode", "effort", "created",
+        return {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
+                                               "account", "model", "mode", "effort", "created",
                                                "updated")}  # fmt: skip
 
 
@@ -353,6 +362,14 @@ class Codoh:
         # Optional AI orchestrator planner callback (prompt: str -> raw JSON str), wired from
         # Abdoh's active AI brain so messy natural/dictated prompts are understood accurately.
         self.plan_with_ai = None
+        # One question to Abdoh's AI, answered apart from the user's conversation (prompt,
+        # seconds -> its answer, "" when no AI is ready): chat names, commit messages, where a
+        # message written during a run goes (ABDOH_EPIC_17.md). Set by the daemon.
+        self.ask_ai = None
+        self.name_wait = 90.0  # how long a vague first message waits for the answer to start
+        self.name_poll = 0.5
+        self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
+        self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
         global _ACTIVE
         _ACTIVE = self
 
@@ -720,6 +737,23 @@ class Codoh:
         statuses = self._git_statuses(root) if root.is_dir() else {}
         return workspace.find_files(root, query, limit=limit, statuses=statuses)
 
+    def paths(self, folder: str) -> dict:
+        """The project's files and folders for the @ picker, with git's states; kept 10 s
+        (the picker asks as you type)."""
+        from abdoh.codoh import workspace
+
+        root = Path(str(folder or ""))
+        key = str(root)
+        now = time.monotonic()
+        kept = self._paths_cache.get(key)
+        if kept is not None and now - kept[0] < 10.0:
+            return kept[1]
+        found = workspace.list_paths(root)
+        if found.get("ok"):
+            found["states"] = self._git_statuses(root) if root.is_dir() else {}
+            self._paths_cache[key] = (now, found)
+        return found
+
     def read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
         from abdoh.codoh import workspace
 
@@ -867,8 +901,91 @@ class Codoh:
             return {"ok": False}
         with chat.lock:
             chat.data["title"] = title
+            chat.data["title_by"] = "user"  # the AI never renames it now
             self._save(chat)
         return {"ok": True}
+
+    # ----- names (ABDOH_EPIC_17.md, story 235) -----
+
+    def _name_first(self, chat: Chat, text: str) -> None:
+        """A new chat's first message names it at once (`quick`), then Abdoh's AI names it
+        in the background: the send never waits. A vague message ("continue", "look at
+        this") waits for the start of the answer first. Called with the chat's lock."""
+        if chat.data.get("title") not in (None, "", NEW_CHAT):
+            return
+        chat.data["title"] = chat_titles.quick(text)[:TITLE_CHARS]
+        chat.data["title_by"] = "quick"
+        if self.ask_ai is not None:
+            self._namer(chat.data["id"], text, wait=chat_titles.vague(text))
+
+    @staticmethod
+    def _answer_start(chat: Chat) -> str:
+        return next((i.get("text") or "" for i in chat.items
+                     if i.get("kind") == "assistant" and i.get("text")), "")  # fmt: skip
+
+    def _namer(self, chat_id: str, first: str, wait: bool) -> None:
+        def work() -> None:
+            chat = self._chat(chat_id)
+            if chat is None:
+                return
+            answer = ""
+            if wait:
+                until = time.monotonic() + self.name_wait
+                while time.monotonic() < until:
+                    answer = self._answer_start(chat)
+                    if len(answer) >= 160 or (answer and not chat.running):
+                        break
+                    time.sleep(self.name_poll)
+            name = self._ask_name(chat_titles.prompt(first, Path(chat.data["folder"]).name, answer))
+            if not name:
+                return  # the quick name stays
+            with chat.lock:
+                if chat.data.get("title_by") == "user" or chat_id not in self._chats:
+                    return
+                chat.data["title"] = name
+                chat.data["title_by"] = "ai"
+                self._save(chat)
+            log.info("Codoh: a chat is named %r", name)
+
+        thread = threading.Thread(target=work, name="codoh-name", daemon=True)
+        self._namers = [t for t in self._namers if t.is_alive()] + [thread]
+        thread.start()
+
+    def _ask_name(self, prompt: str) -> str:
+        ask = self.ask_ai
+        if ask is None:
+            return ""
+        try:
+            return chat_titles.clean(ask(prompt, 20.0))[:TITLE_CHARS]
+        except Exception:
+            log.debug("Codoh: naming a chat failed", exc_info=True)
+            return ""
+
+    def name_with_ai(self, chat_id: str) -> dict:
+        """The chat's ⋯ menu: Abdoh's AI names it from the whole chat (also over a name the
+        user gave: they asked)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat isn't there."}
+        if self.ask_ai is None:
+            return {"ok": False, "error": "Abdoh's AI isn't ready to name it."}
+        with chat.lock:
+            said = [i.get("text") or "" for i in chat.items if i.get("kind") == "user"]
+            answers = [i.get("text") or "" for i in chat.items if i.get("kind") == "assistant"]
+            folder = Path(chat.data["folder"]).name
+        if not said:
+            return {"ok": False, "error": "Say something in the chat first."}
+        later = "\n".join(s for s in said[1:][-4:] if s)
+        first = said[0] + (f"\n\nLater the user said:\n{later}" if later else "")
+        tail = "\n…\n".join(a[:400] for a in answers[-2:] if a)
+        name = self._ask_name(chat_titles.prompt(first, folder, tail))
+        if not name:
+            return {"ok": False, "error": "Abdoh's AI didn't come up with a name."}
+        with chat.lock:
+            chat.data["title"] = name
+            chat.data["title_by"] = "ai"
+            self._save(chat)
+        return {"ok": True, "title": name}
 
     def delete(self, chat_id: str) -> dict:
         from abdoh.codoh import attachments as codoh_attachments
@@ -1173,6 +1290,12 @@ class Codoh:
         # Run AI orchestration planner OUTSIDE chat.lock so UI polling stays responsive
         ai_decision: tuple[str, list[dict] | None] | None = None
         planner = self.plan_with_ai
+        if planner is None and self.ask_ai is not None:
+            ask = self.ask_ai
+
+            def planner(prompt: str) -> str:
+                return ask(prompt, 18.0)
+
         if planner is not None and not chat.running:
             with chat.lock:
                 groups = self._ready_groups()
@@ -1241,9 +1364,11 @@ class Codoh:
                 user_fields["attachments"] = [
                     {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
                 ]
+            pointed = codoh_mentions.find(chat.data["folder"], said)
+            if pointed:
+                user_fields["mentions"] = codoh_mentions.for_item(pointed)
             chat.add("user", **user_fields)
-            if chat.data.get("title") in (None, "", NEW_CHAT):
-                chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
+            self._name_first(chat, text)
             self._save(chat)
             log.info(
                 "Codoh: a request in %s with %s",
@@ -1258,12 +1383,16 @@ class Codoh:
         with the `choices` when it's one of a few)."""
         if not text.lstrip().startswith("@"):
             return None, text, None
+        if codoh_mentions.starts_with_one(chat.data["folder"], text):
+            return None, text, None  # "@src/app.py fix it": a file, not a model (story 236)
         groups = self._ready_groups()  # the chat's own account first, then the user's order
         groups.sort(key=lambda g: g["account"] != chat.data["account"])
         found, rest, name = model_list.mention(text, groups)
         if found is None:
             return None, text, None
         if not found:
+            if not MODEL_LIKE.match(name or ""):
+                return None, text, None  # "@sam", "@dataclass": plain text (story 236)
             return None, "", {"ok": False, "error": UNKNOWN_MODEL.format(name=name), "typed": name}
         if len(found) > 1:
             names = " or ".join(f"{m['name']} ({ACCOUNTS[m['account']]})" for m in found)
@@ -1304,6 +1433,7 @@ class Codoh:
             self._joins(chat)
         handoff = chat.data.pop("handoff", "") if join else ""
         prompt, images = codoh_attachments.prepare_prompt(text, attachments)
+        prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
         full = handoff + prompt if handoff else prompt
         try:
             refused = self._credit_first(chat)
@@ -1476,8 +1606,7 @@ class Codoh:
                 {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attachments
             ]
         chat.add("user", **user_fields)
-        if chat.data.get("title") in (None, "", NEW_CHAT):
-            chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
+        self._name_first(chat, text)
         run = {"goal": text, "state": "planned", "current": 0,
                "mode": chat.data.get("mode", DEFAULT_MODE), "started": 0.0,
                "attachments": list(attachments or []),

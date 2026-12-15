@@ -1191,6 +1191,9 @@ class AppApi:
     def codoh_rename(self, chat_id, title) -> dict:
         return self._codoh_manager().rename(str(chat_id), str(title or ""))
 
+    def codoh_name_with_ai(self, chat_id) -> dict:
+        return self._codoh_manager().name_with_ai(str(chat_id))
+
     def codoh_delete(self, chat_id) -> dict:
         return self._codoh_manager().delete(str(chat_id))
 
@@ -1202,6 +1205,9 @@ class AppApi:
 
     def codoh_tree(self, folder, rel="") -> dict:
         return self._codoh_manager().tree(str(folder or ""), str(rel or ""))
+
+    def codoh_paths(self, folder) -> dict:
+        return self._codoh_manager().paths(str(folder or ""))
 
     def codoh_find_files(self, folder, query="") -> dict:
         return self._codoh_manager().find_files(str(folder or ""), str(query or ""))

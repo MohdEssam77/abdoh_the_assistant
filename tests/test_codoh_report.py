@@ -34,14 +34,14 @@ def test_the_report_has_what_each_chat_does(tmp_path):
     )
     text = report(codoh, "what is Codoh doing and what's left?", now=world.clock.now)
     first, second = text.split("\n\nChat 2:")
-    assert first.count("Chat 1:") == 1 and '"add the project to the portfolio"' in first
+    assert first.count("Chat 1:") == 1 and '"Add the project to the portfolio"' in first
     assert "Now: waiting for the user to allow or deny this: pnpm build (Build the site)" in first
     assert "Its to-do list (2 of 3 left): [done] Read the projects; [doing now] Add the card; "
     assert "[to do] Build the site" in first
     assert "User: add the project to the portfolio" in first
     assert "Claude Code: I'll add the card, then build the site." in first
     assert "ran pnpm build (not done yet: waiting for the user's OK)" in first
-    assert '"explain the project"' in second and "Now: finished" in second
+    assert '"Explain the project"' in second and "Now: finished" in second
     assert "The user's request was: \"what is Codoh doing and what's left?\"" in text
 
 
@@ -108,7 +108,7 @@ def test_claude_asks_and_answers_from_the_report(tmp_path):
     reply = " ".join(router.handle("Abdoh, what is Codoh doing?"))
     assert reply == "It's fixing the tests."
     follow_up = brain.asked[1][0]
-    assert follow_up.startswith("Here is what Codoh") and '"fix the tests"' in follow_up
+    assert follow_up.startswith("Here is what Codoh") and '"Fix the tests"' in follow_up
 
 
 def test_without_codoh_claude_has_no_such_action(tmp_path):

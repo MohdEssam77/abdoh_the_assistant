@@ -40,6 +40,7 @@
   const RUNNING = { read: "Reading", search: "Searching", list: "Listing", edit: "Editing", write: "Writing", command: "Running", web: "Looking up", task: "Delegating", todo: "Planning", other: "Using" };
   const ICONS = {
     codoh: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
+    sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     branch: '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4-6 3-11 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -976,7 +977,37 @@
         class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
         onclick: () => openChat(chat.id),
       }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
-      el("span", { class: "cx-chat-title" }, chat.title), el("small", {}, ago(chat.updated)))) : null);
+      el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title), el("small", {}, ago(chat.updated)))) : null);
+  }
+
+  /* A chat whose name just changed (Abdoh's AI named it, story 235): its name fades in once. */
+  function fresh(chat) {
+    const seen = C.names || (C.names = {});
+    const before = seen[chat.id];
+    seen[chat.id] = chat.title;
+    return before !== undefined && before !== chat.title;
+  }
+
+  function showName(title) {
+    const node = $(".cx-title");
+    if (!node) return;
+    node.textContent = title;
+    node.classList.remove("cx-name-in");
+    void node.offsetWidth; // the animation runs again
+    node.classList.add("cx-name-in");
+  }
+
+  async function nameWithAI() {
+    const id = C.chatId;
+    const node = $(".cx-title");
+    if (node) node.classList.add("cx-naming");
+    const result = await call("codoh_name_with_ai", id);
+    if (node) node.classList.remove("cx-naming");
+    if (!result || !result.ok) { toast((result && result.error) || "Couldn't name it.", true); return; }
+    if (C.chatId !== id) return;
+    C.chat = { ...C.chat, title: result.title, title_by: "ai" };
+    showName(result.title);
+    refreshState();
   }
 
   /* A project goes from Codoh with its chats (story 233): it says how many, and that the
@@ -1071,6 +1102,7 @@
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "More", onclick: (e) => popover(e.currentTarget, [{ options: [
         { label: "Rename", icon: "pencil", run: rename },
+        { label: "Name it with AI", icon: "sparkle", run: nameWithAI },
         { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
         { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
         { label: "Delete this chat", icon: "x", danger: true, run: removeChat },
@@ -2395,8 +2427,7 @@
       const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
       const effortChanged = C.chat && (result.chat.effort || "") !== (C.chat.effort || "");
       C.chat = { ...C.chat, ...result.chat };
-      const title = $(".cx-title");
-      if (renamed && title) title.textContent = C.chat.title;
+      if (renamed) { showName(C.chat.title); refreshState(); }
       if (modeChanged) {
         const modePill = $("#cx-mode-pill");
         const modeInfo = MODES.find((m) => m[0] === C.chat.mode) || MODES[0];
