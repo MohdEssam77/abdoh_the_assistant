@@ -38,6 +38,7 @@ SHARED_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HOST = "127.0.0.1"
 MAX_JSON = 64 * 1024
+SHARED = ("board.js", "markdown.js", "mentions.js", "graph.js")  # the window's, for the phone
 MAX_VOICE = 60 * 16000 * 2  # a minute of 16 kHz 16-bit audio
 TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -201,35 +202,53 @@ class PhoneApp:
             codoh = None
         if codoh is None:
             raise PhoneError(desk.NO_CODOH)
-        if method == "GET" and route == "/api/codoh":
-            return answer({"ok": True, **desk.chats(codoh.state())})
-        if method == "GET" and route == "/api/codoh/chat":
-            try:
-                since = int(query.get("since", "0"))
-            except ValueError:
-                since = 0
-            return answer(desk.chat(codoh, str(query.get("id", "")), since))
-        if method != "POST":
-            return error(405, "Not allowed.")
-        data = _json(body[: MAX_JSON + desk.TEXT * 4])
-        chat_id = str(data.get("id") or "")
-        if route in ("/api/codoh/send", "/api/codoh/answer"):
-            self.hub.codoh_sent(chat_id, phone["id"])  # what the chat needs goes to this phone
-        if route == "/api/codoh/send":
-            return answer(codoh.send(chat_id, str(data.get("text") or ""), by_phone=True))
-        if route == "/api/codoh/stop":
-            return answer(codoh.stop(chat_id))
-        if route == "/api/codoh/answer":
-            answers = data.get("answers") if isinstance(data.get("answers"), dict) else None
-            decision = str(data.get("decision") or "")
-            if decision not in ("allow", "always", "deny"):
-                raise PhoneError("That answer isn't one Codoh knows.")
-            return answer(codoh.answer(chat_id, str(data.get("item") or ""), decision, answers))
-        if route == "/api/codoh/new":
-            made = desk.new_chat(codoh, str(data.get("folder") or ""), str(data.get("text") or ""))
-            self.hub.codoh_sent(str(made.get("chat") or ""), phone["id"])
-            return answer(made)
-        return error(404, "Not found.")
+        control = bool(getattr(getattr(codoh, "cfg", None), "phone_control", False))
+        try:
+            if method == "GET":
+                if route not in desk.GETS and not route.startswith("/api/codoh/term/"):
+                    return error(404, "Not found.")
+                return answer(desk.get(codoh, route, query, control))
+            if method != "POST":
+                return error(405, "Not allowed.")
+            if route == "/api/codoh/dictate":  # the phone's audio, as text for the box only
+                if len(body) > MAX_VOICE:
+                    raise PhoneError("That recording is too long: a minute at most.")
+                return answer({"ok": True, "text": self.hub._transcribe(body)})
+            data = _json(body[: MAX_VOICE + MAX_JSON])
+            chat_id = str(data.get("id") or "")
+            if route in ("/api/codoh/send", "/api/codoh/answer"):
+                self.hub.codoh_sent(chat_id, phone["id"])  # what the chat needs goes to this phone
+            if route == "/api/codoh/send":
+                attachments = [a for a in data.get("attachments") or [] if isinstance(a, dict)]
+                route_to = str(data.get("route") or "")
+                return answer(codoh.send(chat_id, str(data.get("text") or ""), by_phone=True,
+                                         attachments=attachments,
+                                         route="" if route_to == "auto" else route_to))  # fmt: skip
+            if route == "/api/codoh/stop":
+                return answer(codoh.stop(chat_id))
+            if route == "/api/codoh/answer":
+                answers = data.get("answers") if isinstance(data.get("answers"), dict) else None
+                decision = str(data.get("decision") or "")
+                if decision not in ("allow", "always", "deny"):
+                    raise PhoneError("That answer isn't one Codoh knows.")
+                return answer(codoh.answer(chat_id, str(data.get("item") or ""), decision,
+                                           answers))  # fmt: skip
+            if route == "/api/codoh/new":
+                pick = {k: str(data.get(k) or "") for k in ("folder", "text", "account", "model",
+                                                            "mode")}  # fmt: skip
+                made = desk.new_chat(codoh, pick["folder"], pick["text"], pick["account"],
+                                     pick["model"], pick["mode"])  # fmt: skip
+                self.hub.codoh_sent(str(made.get("chat") or ""), phone["id"])
+                return answer(made)
+            return answer(desk.post(codoh, route, data, control))
+        except LookupError as e:  # a folder Codoh doesn't know
+            if isinstance(e, KeyError):
+                return error(404, "Not found.")
+            raise PhoneRefused(str(e)) from None
+        except PermissionError as e:  # the terminal, without phone_control
+            raise PhoneRefused(str(e)) from None
+        except ValueError as e:
+            raise PhoneError(str(e)) from None
 
     def _api(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         if route == "/api/codoh" or route.startswith("/api/codoh/"):
@@ -506,7 +525,7 @@ class PhoneApp:
         if method not in ("GET", "HEAD"):
             return error(405, "Not allowed.")
         name = "index.html" if route in ("", "/") else route.lstrip("/")
-        if name == "board.js" or name.startswith("vendor/"):  # the window's own (story 150)
+        if name in SHARED or name.startswith("vendor/"):  # the window's own (stories 150, 241)
             parts = name.split("/")
             path = self.shared.joinpath(*parts)
             if not all(_PART.fullmatch(p) for p in parts) or not path.is_file():

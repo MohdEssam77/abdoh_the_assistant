@@ -550,7 +550,7 @@ def test_the_phone_hears_with_the_daemons_speech_recognition():
 def test_the_phone_page_has_everything_it_names():
     import re
 
-    from abdoh.phone.server import _NAME, TYPES, WEB_DIR
+    from abdoh.phone.server import _NAME, SHARED, SHARED_DIR, TYPES, WEB_DIR
 
     html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
     named = re.findall(r'(?:src|href)="([^"#:]+)"', html)
@@ -560,7 +560,7 @@ def test_the_phone_page_has_everything_it_names():
     assert "start_url" not in manifest  # the app opens the link it was added from (its code)
     icons = [icon["src"] for icon in manifest["icons"]]
     for name in {*named, *page, *icons, "demo.js"} - {"./"}:
-        path = WEB_DIR / name
+        path = (SHARED_DIR if name in SHARED else WEB_DIR) / name  # shared: the window's own
         assert path.is_file(), name
         assert _NAME.fullmatch(name) and path.suffix in TYPES, name  # the server serves it
 
