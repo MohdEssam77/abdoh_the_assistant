@@ -267,7 +267,7 @@ const Bridge = (() => {
         item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
         tool("edit", "src/forecast.ts", { diff: PATCH }),
         tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
-        item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n- `dailySummary` spreads the temperatures into `Math.max` and `Math.min`\n- An empty day returns `{ high: null, low: null }`, which the card shows as **\u2013**\n\n```ts\nconst high = Math.max(...temps);\n```" }),
+        item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:18`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
         item("done", { seconds: 48 }),
         item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
         item("user", { text: "@GPT-6.2 Sol double-check the fix, please" }),

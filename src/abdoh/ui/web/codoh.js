@@ -153,29 +153,8 @@
 
   /* ---------- Markdown, safely: text nodes only ---------- */
 
-  const KEYWORDS = new Set(("and as async await break case catch class const continue def default del delete do elif else enum except export extends false finally fn for from func function go if impl import in interface is lambda let match mod mut new nil none not null or package pass private protected pub public raise return self static struct super switch this throw true try type typeof use var void while with yield None True False").split(" "));
-
-  function highlight(code, lang) {
-    const out = document.createDocumentFragment();
-    const hashComments = /^(py|python|sh|bash|shell|ps1|powershell|ruby|rb|yaml|yml|toml|r|perl)$/i.test(lang || "");
-    const re = hashComments
-      ? /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g
-      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b)/g;
-    let at = 0;
-    for (const m of code.matchAll(re)) {
-      if (m.index > at) out.append(code.slice(at, m.index));
-      const t = m[0];
-      let cls = "";
-      if (/^(#|\/\/|\/\*|<!--)/.test(t)) cls = "tk-c";
-      else if (/^["'`]/.test(t)) cls = "tk-s";
-      else if (/^\d/.test(t)) cls = "tk-n";
-      else if (KEYWORDS.has(t)) cls = "tk-k";
-      out.append(cls ? el("span", { class: cls }, t) : t);
-      at = m.index + t.length;
-    }
-    if (at < code.length) out.append(code.slice(at));
-    return out;
-  }
+  const MD = window.AbdohMarkdown;
+  const highlight = (code, lang) => MD.highlight(code, lang);
 
   function codeBlock(code, lang) {
     return el("div", { class: "cx-code" },
@@ -286,68 +265,24 @@
     return out;
   }
 
+  /* A model's Markdown (markdown.js parses it; lists nest and keep their numbers). */
   function markdown(text) {
     const root = el("div", { class: "cx-md" });
-    const lines = String(text || "").replace(/\r/g, "").split("\n");
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      const fence = line.match(/^\s*```\s*([\w+#.-]*)/);
-      if (fence) {
-        const body = [];
-        i++;
-        while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
-        i++;
-        root.append(codeBlock(body.join("\n"), fence[1]));
-        continue;
-      }
-      const head = line.match(/^(#{1,4})\s+(.*)/);
-      if (head) { root.append(el(`h${Math.min(head[1].length + 2, 6)}`, {}, inline(head[2]))); i++; continue; }
-      if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) { root.append(el("hr")); i++; continue; }
-      if (/^\s*>/.test(line)) {
-        const quote = [];
-        while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
-        root.append(el("blockquote", {}, inline(quote.join(" "))));
-        continue;
-      }
-      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
-        const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-        const header = cells(line);
-        i += 2;
-        const rows = [];
-        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
-        root.append(el("div", { class: "cx-table" }, el("table", {},
-          el("thead", {}, el("tr", {}, header.map((h) => el("th", {}, inline(h))))),
-          el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, inline(c)))))))));
-        continue;
-      }
-      const bullet = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
-      if (bullet) {
-        const ordered = /\d/.test(bullet[2]);
-        const list = el(ordered ? "ol" : "ul");
-        while (i < lines.length) {
-          const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
-          if (!m) {
-            if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && list.lastChild) { list.lastChild.append(" ", inline(lines[i].trim())); i++; continue; }
-            break;
-          }
-          const task = m[3].match(/^\[([ xX])\]\s+(.*)/);
-          const li = el("li", { class: m[1].length >= 2 ? "cx-sub" : null });
-          if (task) li.append(el("span", { class: task[1] === " " ? "cx-check" : "cx-check on" }), inline(task[2]));
-          else li.append(inline(m[3]));
-          list.append(li);
-          i++;
-        }
-        root.append(list);
-        continue;
-      }
-      if (!line.trim()) { i++; continue; }
-      const para = [];
-      while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) para.push(lines[i++]);
-      if (!para.length) para.push(lines[i++]);
-      root.append(el("p", {}, inline(para.join(" "))));
-    }
+    root.append(MD.render(MD.parse(text), {
+      inline, code: codeBlock, tableClass: "cx-table", heading: (level) => `h${Math.min(level + 2, 6)}`,
+      math: mathBlock,
+    }));
     return root;
+  }
+
+  /* $$ ... $$: KaTeX (vendored for the board) draws it; without it, the TeX as it is. */
+  function mathBlock(tex) {
+    const box = el("div", { class: "cx-math" });
+    if (window.katex) {
+      try { window.katex.render(tex, box, { displayMode: true, throwOnError: false }); return box; } catch (e) { /* as text */ }
+    }
+    box.append(el("pre", {}, tex));
+    return box;
   }
 
   /* ---------- diffs ---------- */
