@@ -756,8 +756,9 @@ FEATURES: list[dict] = [
         "line": "Open a folder and code with Claude, ChatGPT (Codex), Gemini (Antigravity) or OpenRouter.",
         "what": "A full coding workspace for any folder on your own plans: models read, search, "
         "edit and run commands with clear tool cards, inline diffs, and approvals before risky "
-        "steps. Switch models anytime with @Model, and Abdoh proactively speaks up when Codoh "
-        "finishes or needs your OK while you are in another app.",
+        "steps. Switch models with the model chip, point at files and folders with @, and Abdoh "
+        "proactively speaks up when Codoh finishes or needs your OK while you are in another app. "
+        "New chats are named by AI from what you asked.",
         "say": [
             "Abdoh, open Codoh",
             "Make a new chat in my portfolio folder and tell Codoh to add a dark mode",
@@ -776,6 +777,54 @@ FEATURES: list[dict] = [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
             "Proactive Codoh alerts are on by default (Settings → Conversation → Proactive Codoh alerts).",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
+            "Removing a project deletes its chats after asking; the folder and its files stay.",
+        ],
+    },
+    {
+        "id": "codoh-talk",
+        "section": "codoh",
+        "title": "Talk to Codoh while it works",
+        "icon": "chat",
+        "line": "Add to the task, ask on the side or send after: your message never waits in the dark.",
+        "what": "Write while Codoh works and it reacts at once: 👀 when the agent takes it into "
+        "the running task, 💬 when it answers a quick question on the side without disturbing "
+        "the agent, 🕒 when it keeps it for after this reply, 👍 for a plain “ok”. Auto picks "
+        "for you; you can always pick yourself, move a message later, or stop and send.",
+        "say": ["Tell Codoh to run the linter too", "What is Codoh doing?"],
+        "steps": [
+            "While Codoh works, type in the composer: the chips above it pick where it goes.",
+            "Ctrl+Enter adds it to the task now; Alt+Enter keeps it for after.",
+            "Tap “Change” under a message to move it, or “Tell the agent too” on a side answer.",
+        ],
+        "where": {"page": "codoh", "label": "Codoh"},
+        "needs": "tools",
+        "tips": [
+            "A message written while an approval waits goes with your Allow or Deny.",
+            "Stop keeps what's queued: Send next or Clear it. Queued messages can be edited, "
+            "reordered or sent now.",
+        ],
+    },
+    {
+        "id": "codoh-git",
+        "section": "codoh",
+        "title": "Source control and history in Codoh",
+        "icon": "branch",
+        "line": "Stage, commit with an AI message, push and pull, and see the commit graph.",
+        "what": "The Changes tab is a full source control panel: stage, unstage or discard files "
+        "and single hunks (with Undo), write the commit message with ✨, commit and push, pull, "
+        "fetch and switch or create branches. History shows the commit graph with branches and "
+        "tags; click a commit for its message, files and diffs.",
+        "say": [],
+        "steps": [
+            "Open a chat in Codoh, then the Changes tab in the right pane.",
+            "Stage what should go in, press ✨ for a message, then Commit or Commit & Push.",
+            "Open History to see the graph; search by message, author or hash.",
+        ],
+        "where": {"page": "codoh", "label": "Codoh"},
+        "needs": "tools",
+        "tips": [
+            "Codoh never force-pushes or hard-resets; pull follows your repo's own setting.",
+            "When a push is refused because the remote moved on, “Pull, then push” fixes it.",
         ],
     },
     {
@@ -808,25 +857,26 @@ FEATURES: list[dict] = [
     {
         "id": "codoh-workspace",
         "section": "codoh",
-        "title": "Files, terminal, links, voice & queue in Codoh",
+        "title": "Files, terminal, panes, links and voice in Codoh",
         "icon": "folder",
-        "line": "Project folder tree, integrated terminal, short file:line links, voice input, attachments and queue.",
+        "line": "Folder tree, terminal, resizable panes, file:line links, Markdown documents and voice.",
         "what": "Browse and filter your project's folder tree, click short file:line links anywhere "
         "to preview the exact line in place or open it in VS Code, and run commands directly in the "
-        "built-in project terminal. Dictate prompts with the mic button, attach or paste files and "
-        "images, and queue follow-up messages targeted to a specific model while Codoh works.",
+        "built-in project terminal. Markdown files open as documents with an outline. Drag any "
+        "pane's border to resize it, hide the chats list with Ctrl+B, dictate prompts with the "
+        "mic button, and attach or paste files and images.",
         "say": [],
         "steps": [
             "Click Files or Terminal in the Codoh header to open the file tree or bottom terminal.",
             "Click any short file:line chip to preview and highlight that line in place.",
             "Use the paperclip (or paste/drop) to attach files, or the mic button for speech-to-text.",
-            "While Codoh is busy, pick a model in the composer to queue your next message to it.",
+            "Type @ in the composer to point Codoh at a file or folder of the project.",
         ],
         "where": {"page": "codoh", "label": "Codoh"},
         "needs": "tools",
         "tips": [
             "Clicking + on a file in the tree or preview attaches it directly to your message.",
-            "Queued messages show their target model and can be removed individually or cleared.",
+            "Ctrl+B hides the chats list, Ctrl+` the terminal; Esc shrinks a full-window pane.",
         ],
     },
     # ----- Abdoh itself -----
@@ -972,7 +1022,7 @@ FEATURES: list[dict] = [
             "Menu → Camera during a call always sends what your phone camera sees — never falls back to the laptop screen.",
             "Swipe down from the top or tap × on any phone menu, controls or settings sheet to close it.",
             "The paperclip sends a photo or a file to the computer with your next message.",
-            "Menu → Codoh: your coding chats, live; answer and instruct them from the phone.",
+            "The </> button: Codoh on the phone, live, with Changes, Files, History and the Terminal.",
             "Menu → Notifications: answers, questions and timers come when the app is closed.",
             "Menu → Add to Siri: “Hey Siri, Ask Abdoh”, “Send to Abdoh”, and “Abdoh, look” for your phone screen.",
             "Tap and type on the screen: allow it in Permissions, then Control in the live view.",

@@ -24,8 +24,14 @@ has the pages Home (your conversation, chat cards, emails, AI pictures, backgrou
 watches), Codoh (a coding assistant supporting Claude Code, Codex/ChatGPT, Antigravity/Gemini \
 and OpenCode/OpenRouter: open a folder, run single-model or parallel & sequential multi-agent \
 workflows with a live side-by-side or tabbed stage board, browse the project file tree, click \
-short file:line links to preview files in place, run commands in the integrated terminal, \
-dictate by voice, attach files/images, and queue messages to a specific model; "open Codoh" \
+short file:line links to preview files in place, read Markdown files as documents, run commands \
+in the integrated terminal, dictate by voice, attach files/images, point at files and folders \
+with @, resize every pane and hide the chats list (Ctrl+B), source control in Changes (stage, \
+discard with Undo, hunks, commit with an AI-written message, push, pull, branches), History \
+with the commit graph, chats named by AI, and talking to it while it works (a message is added \
+to the running task, answered on the side without disturbing the agent, or kept for after, \
+with a reaction showing which; a lone "stop" stops it); on the phone the </> button opens all \
+of it, live; "open Codoh" \
 shows it; while its page is open you see its live state, ACTION codoh_state inspects all chats \
 any time, ACTION codoh creates/instructs/approves chats, and proactive alerts speak up by \
 default when Codoh finishes or needs approval while the user is on another app or page), \
