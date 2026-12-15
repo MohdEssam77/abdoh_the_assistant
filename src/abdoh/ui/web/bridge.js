@@ -350,6 +350,65 @@ const Bridge = (() => {
       const name = words.join(" ") || "Quick question";
       return name.charAt(0).toUpperCase() + name.slice(1);
     };
+    // The demo's history (story 239): commits with branches and merges, drawn like gitgraph.py.
+    const demoHistory = (op, args) => {
+      const now = Date.now() / 1000;
+      const H = (n) => (n * 2654435761 >>> 0).toString(16).padStart(8, "0") + "c0ffee" + String(n).padStart(4, "0");
+      const raw = [
+        [1, [2], "fix: an empty day shows a dash, not NaN", "Mohammed", 0.1, ["HEAD -> fix/forecast-nan"], true],
+        [2, [3], "test: a day without any temperature", "Mohammed", 0.3, [], true],
+        [3, [4, 20], "Merge branch 'main' into fix/forecast-nan", "Mohammed", 2, ["origin/fix/forecast-nan"]],
+        [20, [21], "chore(release): 1.4.0", "Sara", 5, ["main", "origin/main", "tag: v1.4.0"]],
+        [4, [5], "fix(forecast): spread the temperatures", "Mohammed", 6],
+        [21, [22, 30], "Merge pull request #41 from feature/dark-mode", "Sara", 20],
+        [30, [31], "feat(theme): follow the system's dark mode", "Lina", 24, ["feature/dark-mode"]],
+        [5, [22], "refactor: one dailySummary for the cards", "Mohammed", 26],
+        [31, [22], "feat(theme): a dark palette", "Lina", 30],
+        [22, [23], "feat: weekly view with rain hours", "Sara", 48],
+        [23, [24], "docs: how the forecast is built", "Sara", 70],
+        [24, [25], "fix: rain under 0.2 mm isn't rain", "Mohammed", 96],
+        [25, [26], "feat: hourly forecast from Open-Meteo", "Sara", 140],
+        [26, [], "Initial commit", "Sara", 200, ["tag: v0.1.0"]],
+      ];
+      const commits = raw.map(([n, ps, subject, author, hours, refs = [], unpushed = false]) => ({
+        hash: H(n), short: H(n).slice(0, 7), parents: ps.map(H), subject, author, email: "", time: now - hours * 3600, unpushed, unpulled: false, head: n === 1,
+        refs: refs.map((r) => r.startsWith("HEAD -> ") ? { name: r.slice(8), kind: "head" } : r.startsWith("tag: ") ? { name: r.slice(5), kind: "tag" } : r.startsWith("origin/") ? { name: r, kind: "remote" } : { name: r, kind: "branch" }),
+      }));
+      if (op === "show") {
+        const c = commits.find((x) => x.hash.startsWith(args.ref)) || commits[0];
+        return { ok: true, ...c, committer: c.author, message: `${c.subject}${c.parents.length > 1 ? "" : "\n\nA day with no readings used to show NaN for its high and low. It's\nnull now, and the card shows a dash."}`,
+          files: c.parents.length > 1 ? [] : [{ path: "src/forecast.ts", added: 5, removed: 2, state: "changed" }, { path: "src/components/DayCard.tsx", added: 3, removed: 1, state: "changed" }, { path: "src/forecast.test.ts", added: 24, removed: 0, state: "added" }] };
+      }
+      if (op === "commit_diff") return { ok: true, text: PATCH };
+      // the lanes, as gitgraph.lanes does them
+      const active = [], colour = []; let next = 0, width = 0;
+      const free = () => { const i = active.indexOf(null); if (i >= 0) return i; active.push(null); colour.push(0); return active.length - 1; };
+      for (const c of commits) {
+        const mine = active.map((x, i) => (x === c.hash ? i : -1)).filter((i) => i >= 0);
+        let lane = mine[0];
+        if (lane === undefined) { lane = free(); colour[lane] = next++ % 8; }
+        const col = colour[lane];
+        const up = mine.map((i) => [i, colour[i]]);
+        const through = active.map((x, i) => [x, i]).filter(([x]) => x && x !== c.hash).map(([, i]) => [i, colour[i]]);
+        for (const i of mine) active[i] = null;
+        const down = [];
+        if (c.parents.length) {
+          active[lane] = c.parents[0]; down.push([lane, col]);
+          for (const ph of c.parents.slice(1)) {
+            const w = active.indexOf(ph);
+            if (w >= 0) down.push([w, colour[w]]);
+            else { const k = free(); active[k] = ph; colour[k] = next++ % 8; down.push([k, colour[k]]); }
+          }
+        }
+        while (active.length && active[active.length - 1] === null) { active.pop(); colour.pop(); }
+        width = Math.max(width, lane + 1, ...[...up, ...down, ...through].map((x) => x[0] + 1));
+        c.graph = { lane, colour: col, up, down, through };
+      }
+      const q = String(args.search || "").toLowerCase();
+      const found = q ? commits.filter((c) => (c.subject + c.author + c.hash).toLowerCase().includes(q)) : commits;
+      const skip = Number(args.skip || 0);
+      return { ok: true, commits: skip ? [] : found, width, more: false, head: commits[0].hash, upstream: "origin/fix/forecast-nan" };
+    };
     const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
     const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
     const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
@@ -871,6 +930,7 @@ const Bridge = (() => {
         const paths = args.all ? null : (args.paths || []);
         const pick = (list) => take(list, paths || list.map((f) => f.path));
         if (op === "status") return out();
+        if (op === "log" || op === "show" || op === "commit_diff") return demoHistory(op, args);
         if (op === "stage") { for (const f of [...pick(g.unstaged), ...pick(g.untracked)]) if (!g.staged.some((x) => x.path === f.path)) g.staged.push({ ...f, state: f.state === "new" ? "added" : f.state, code: f.state === "new" ? "A" : f.code }); return { ok: true }; }
         if (op === "unstage") { for (const f of pick(g.staged)) (f.code === "A" ? g.untracked : g.unstaged).push({ ...f, state: f.code === "A" ? "new" : f.state }); return { ok: true }; }
         if (op === "discard") { const gone = [...pick(g.unstaged), ...pick(g.untracked)]; const key = `d${Date.now()}`; g.kept[key] = gone; return { ok: true, count: gone.length, undo: key }; }

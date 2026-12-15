@@ -1039,3 +1039,62 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-split-diff:hover::after, .cx-split-diff.dragging::after, .cx-split-diff:focus-visible::after { width: auto; left: 0; height: 3px; top: 1px; }
 .cx-diff-acts .btn { font-family: inherit; }
 .cx-diff-acts { font-family: "Segoe UI", system-ui, sans-serif; }
+
+/* Story 239: History, the commit graph. */
+.cx-hist-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.cx-hist-search {
+  flex: 1; min-width: 0; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
+}
+.cx-hist-search:focus { border-color: var(--accent); }
+.cx-hist-list { flex: 1 1 55%; min-height: 90px; overflow-y: auto; position: relative; }
+.cx-hist-space { position: relative; }
+.cx-hist-row {
+  position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 7px; padding-right: 10px;
+  font-size: 12.5px; cursor: pointer; white-space: nowrap;
+}
+.cx-hist-row:hover { background: var(--hover); }
+.cx-hist-row.on { background: var(--accent-soft); }
+.cx-hist-row.unpulled { opacity: .72; }
+.cx-hist-graph { flex: none; overflow: visible; }
+.cx-hist-graph .ln { fill: none; stroke-width: 2; stroke-linecap: round; }
+.cx-hist-graph .dot { stroke: var(--panel); stroke-width: 2; }
+.cx-hist-graph .dot.merge { stroke-width: 2.5; }
+.cx-hist-graph .dot.head { stroke: var(--text); stroke-width: 2; }
+.cx-hist-graph .wip { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 2 2; }
+.cx-hist-wip .cx-hist-subject { color: var(--warn); font-weight: 600; }
+.ln.c0 { stroke: #4f8bff; } .dot.c0 { fill: #4f8bff; }
+.ln.c1 { stroke: #f47230; } .dot.c1 { fill: #f47230; }
+.ln.c2 { stroke: #00b894; } .dot.c2 { fill: #00b894; }
+.ln.c3 { stroke: #f2a600; } .dot.c3 { fill: #f2a600; }
+.ln.c4 { stroke: #ee7fac; } .dot.c4 { fill: #ee7fac; }
+.ln.c5 { stroke: #2fbf4a; } .dot.c5 { fill: #2fbf4a; }
+.ln.c6 { stroke: #8b6cf0; } .dot.c6 { fill: #8b6cf0; }
+.ln.c7 { stroke: #ec4647; } .dot.c7 { fill: #ec4647; }
+.cx-refs { display: inline-flex; gap: 4px; flex: none; max-width: 45%; overflow: hidden; }
+.cx-ref {
+  padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 650; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--muted); overflow: hidden; text-overflow: ellipsis; max-width: 170px;
+}
+.cx-ref.head { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.cx-ref.head::before { content: "● "; font-size: 9px; vertical-align: 1px; }
+.cx-ref.branch { color: var(--text); }
+.cx-ref.remote { color: var(--info); background: var(--info-soft); border-color: transparent; }
+.cx-ref.tag { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.cx-ref.detached { color: #fff; background: var(--danger); border-color: transparent; }
+.cx-hist-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cx-hist-author { flex: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.cx-hist-when { flex: none; width: 34px; text-align: right; color: var(--faint); font-size: 11.5px; }
+.cx-hist-hash { flex: none; color: var(--faint); font-size: 11.5px; background: transparent; border: 0; padding: 0; cursor: pointer; }
+.cx-hist-row .cx-ab { margin-left: 0; flex: none; }
+.cx-hist-detail { flex: 1 1 45%; min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
+.cx-hist-info { padding: 10px 14px 6px; }
+.cx-hist-info h4 { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
+.cx-hist-body { margin: 6px 0; white-space: pre-wrap; font: 12.5px/1.5 inherit; font-family: inherit; color: var(--muted); }
+.cx-hist-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.cx-hist-meta .cx-hist-hash { color: var(--accent-text); }
+.cx-hist-parents button { border: 0; background: var(--hover); color: var(--accent-text); border-radius: 5px; padding: 0 5px; margin-left: 3px; cursor: pointer; font-size: 11.5px; }
+.cx-hist-ftitle { margin-top: 10px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); }
+.cx-hist-files { padding: 0 6px 6px; }
+.cx-hist-files .cx-scm-file { padding-left: 8px; }
+.cx-hist-diff .cx-diff { border-radius: 0; border-left: 0; border-right: 0; }

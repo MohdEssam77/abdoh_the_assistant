@@ -707,12 +707,16 @@ def abort(folder: Path) -> dict:
 
 # ----- the page's one entry -----
 
-DESTRUCTIVE = {"discard", "hunk_discard", "switch", "delete_branch", "stash_drop", "pull",
-               "stash_pull", "abort", "stash_pop"}  # fmt: skip
+DESTRUCTIVE = {
+    "discard", "hunk_discard", "switch", "delete_branch", "stash_drop", "pull", "stash_pull",
+    "abort", "stash_pop", "checkout_commit", "revert", "cherry_pick", "merge",
+}  # fmt: skip  # fmt: skip
 
 
 def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
     """One operation the page asked for (an allowlist), its result or git's error."""
+    from abdoh.codoh import gitgraph
+
     a = dict(args or {})
     folder = Path(folder)
     path, index = a.get("path", ""), a.get("index", -1)
@@ -743,6 +747,18 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
         "stash_pop": lambda: stash_apply(folder, a.get("index"), True),
         "stash_drop": lambda: stash_drop(folder, a.get("index")),
         "continue": lambda: go_on(folder),
+        # the History tab (story 239)
+        "log": lambda: gitgraph.history(
+            folder, a.get("skip", 0), a.get("limit", gitgraph.PAGE),
+            a.get("all", True) is not False, a.get("search", ""),
+        ),
+        "show": lambda: gitgraph.show(folder, a.get("ref", "")),
+        "commit_diff": lambda: gitgraph.commit_diff(folder, a.get("ref", ""), path),
+        "branch_at": lambda: gitgraph.branch_at(folder, a.get("name", ""), a.get("ref", "")),
+        "checkout_commit": lambda: gitgraph.checkout(folder, a.get("ref", "")),
+        "revert": lambda: gitgraph.revert(folder, a.get("ref", "")),
+        "cherry_pick": lambda: gitgraph.cherry_pick(folder, a.get("ref", "")),
+        "merge": lambda: gitgraph.merge(folder, a.get("name", "")),
         "abort": lambda: abort(folder),
     }  # fmt: skip
     if op not in ops:

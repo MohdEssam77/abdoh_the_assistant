@@ -1659,7 +1659,7 @@
     });
     return el("aside", { class: "cx-changes", id: "cx-changes" },
       el("div", { class: "cx-changes-head" },
-        el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes")),
+        el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes"), tab("history", "History")),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: refreshInspector }, icon("refresh")),
         el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
@@ -1673,7 +1673,12 @@
         el("div", { class: "cx-scm", id: "cx-scm" }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
         el("div", { class: "cx-split cx-split-diff", id: "cx-split-diff" }),
-        el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })));
+        el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })),
+      el("div", { class: "cx-insp-pane", id: "cx-pane-history", hidden: C.inspectorTab !== "history" },
+        el("div", { class: "cx-hist-bar", id: "cx-hist-bar" }),
+        el("div", { class: "cx-hist-list", id: "cx-hist-list" }, el("div", { class: "cx-hist-space", id: "cx-hist-space" })),
+        el("div", { class: "cx-split cx-split-diff", id: "cx-split-hist" }),
+        el("div", { class: "cx-hist-detail", id: "cx-hist-detail" })));
   }
 
   function syncInspectorChips() {
@@ -1687,7 +1692,7 @@
     const changesChip = $("#cx-chip-changes");
     if (changesChip) changesChip.classList.toggle("on", C.changesOpen && C.inspectorTab === "changes");
     $$(".cx-insp-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === C.inspectorTab));
-    for (const id of ["files", "preview", "changes"]) {
+    for (const id of ["files", "preview", "changes", "history"]) {
       const pane = $(`#cx-pane-${id}`);
       if (pane) pane.hidden = C.inspectorTab !== id;
     }
@@ -1729,6 +1734,8 @@
     } else if (C.inspectorTab === "changes") {
       diffSplitter();
       loadChanges();
+    } else if (C.inspectorTab === "history") {
+      loadHistory(true);
     }
   }
 
@@ -2514,11 +2521,210 @@
     ], "down");
   }
 
-  /* The header's branch chip: the Changes tab's branch menu (History comes in story 239). */
-  function branchChip(e) {
-    openInspector("changes");
-    const anchor = e.currentTarget;
-    setTimeout(() => branchMenu(anchor), 50);
+  /* The header's branch chip: the History tab, the commit graph (story 239). */
+  function branchChip() {
+    openInspector("history");
+  }
+
+  /* ---------- History: the commit graph (story 239) ---------- */
+
+  const GG = window.GitGraph;
+
+  async function loadHistory(fresh = false) {
+    if (!C.chat) return;
+    const key = `${C.chat.folder}|${C.activeRepo || ""}`;
+    if (fresh || !C.hist || C.hist.key !== key) {
+      C.hist = { key, commits: [], width: 1, more: true, loading: false, all: C.hist ? C.hist.all : true, search: C.hist ? C.hist.search : "", sel: C.hist && C.hist.key === key ? C.hist.sel : "" };
+      histBar();
+      histSplitter();
+      const list = $("#cx-hist-list");
+      if (list && !list.dataset.ready) {
+        list.dataset.ready = "1";
+        list.addEventListener("scroll", () => { drawHistRows(); if (list.scrollTop + list.clientHeight > list.scrollHeight - 400) moreHistory(); }, { passive: true });
+      }
+    }
+    await moreHistory();
+  }
+
+  async function moreHistory() {
+    const h = C.hist;
+    if (!h || h.loading || !h.more) return;
+    h.loading = true;
+    const r = await gitDo("log", { skip: h.commits.length, limit: 200, all: h.all, search: h.search }, true);
+    h.loading = false;
+    if (C.hist !== h) return;
+    if (!r || !r.ok) {
+      const list = $("#cx-hist-list");
+      if (list) list.replaceChildren(el("p", { class: "cx-side-empty" }, (r && r.error) || "No history here (is it a git repository?)."));
+      h.more = false;
+      return;
+    }
+    h.commits.push(...r.commits);
+    h.width = Math.max(h.width, r.width || 1);
+    h.more = r.more;
+    h.upstream = r.upstream || "";
+    drawHistRows(true);
+    if (!h.sel && h.commits.length) showCommit(h.commits[0].hash);
+  }
+
+  function histBar() {
+    const bar = $("#cx-hist-bar");
+    if (!bar) return;
+    const h = C.hist;
+    if (bar.dataset.ready) {  // built: only the switch changes (the search box keeps its focus)
+      const [all, current] = bar.querySelectorAll(".cx-seg button");
+      all.classList.toggle("on", h.all);
+      current.classList.toggle("on", !h.all);
+      return;
+    }
+    bar.dataset.ready = "1";
+    const search = el("input", { type: "search", class: "cx-hist-search", placeholder: "Search message, author or hash", value: h.search, "aria-label": "Search commits" });
+    search.addEventListener("input", () => {
+      clearTimeout(C.histTimer);
+      C.histTimer = setTimeout(() => { C.hist.search = search.value.trim(); C.hist.sel = ""; loadHistory(true); }, 260);
+    });
+    const seg = el("div", { class: "cx-seg" },
+      el("button", { type: "button", class: h.all ? "on" : "", title: "Every branch", onclick: () => { C.hist.all = true; C.hist.sel = ""; loadHistory(true); } }, "All branches"),
+      el("button", { type: "button", class: h.all ? "" : "on", title: "Only what leads to this branch", onclick: () => { C.hist.all = false; C.hist.sel = ""; loadHistory(true); } }, "Current"));
+    bar.replaceChildren(seg, search);
+  }
+
+  /* Rows are drawn only where the list is scrolled to (thousands of commits stay fast). */
+  function drawHistRows(force = false) {
+    const list = $("#cx-hist-list");
+    const space = $("#cx-hist-space");
+    const h = C.hist;
+    if (!list || !space || !h) return;
+    const changed = (C.git[C.chat.folder] || {}).changed || 0;
+    const top = changed && !h.search ? 1 : 0;  // "Uncommitted changes" first
+    const total = h.commits.length + top;
+    space.style.height = `${total * GG.ROW}px`;
+    const first = Math.max(0, Math.floor(list.scrollTop / GG.ROW) - 10);
+    const last = Math.min(total, Math.ceil((list.scrollTop + list.clientHeight) / GG.ROW) + 10);
+    if (!force && h.drawn && h.drawn[0] === first && h.drawn[1] === last) return;
+    h.drawn = [first, last];
+    const gw = GG.width(h.width);
+    const rows = [];
+    for (let i = first; i < last; i++) {
+      if (top && i === 0) {
+        rows.push(el("div", { class: "cx-hist-row cx-hist-wip", style: `top:0;height:${GG.ROW}px`, onclick: () => openInspector("changes") },
+          svgEl("svg", { width: gw, height: GG.ROW, class: "cx-hist-graph" }, svgEl("circle", { cx: GG.x(0), cy: GG.ROW / 2, r: 4, class: "wip" })),
+          el("span", { class: "cx-hist-subject" }, `Uncommitted changes (${changed})`)));
+        continue;
+      }
+      rows.push(histRow(h.commits[i - top], i, gw));
+    }
+    space.replaceChildren(...rows);
+  }
+
+  function svgEl(tag, attrs = {}, ...kids) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) if (v != null) node.setAttribute(k, v);
+    node.append(...kids.flat().filter(Boolean));
+    return node;
+  }
+
+  function histRow(c, i, gw) {
+    const g = c.graph;
+    const svg = svgEl("svg", { width: gw, height: GG.ROW, class: "cx-hist-graph", "aria-hidden": "true" },
+      GG.paths(g).map((p) => svgEl("path", { d: p.d, class: `ln c${p.colour}` })),
+      svgEl("circle", { cx: GG.x(g.lane), cy: GG.ROW / 2, r: c.head ? 5 : 4, class: `dot c${g.colour}${c.parents.length > 1 ? " merge" : ""}${c.head ? " head" : ""}` }));
+    const badges = c.refs.map((r) => el("span", { class: `cx-ref ${r.kind}`, title: r.kind === "remote" ? `${r.name} (remote)` : r.name,
+      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); refMenu(e, r); } }, r.kind === "tag" ? "🏷 " : "", r.name));
+    return el("div", { class: `cx-hist-row${C.hist.sel === c.hash ? " on" : ""}${c.unpulled ? " unpulled" : ""}`, style: `top:${i * GG.ROW}px;height:${GG.ROW}px`,
+      onclick: () => showCommit(c.hash), oncontextmenu: (e) => { e.preventDefault(); commitMenu(e, c); }, title: `${c.subject}\n${c.author} · ${new Date(c.time * 1000).toLocaleString()}` },
+    svg, badges.length ? el("span", { class: "cx-refs" }, badges) : null,
+    el("span", { class: "cx-hist-subject" }, c.subject),
+    c.unpushed ? el("span", { class: "cx-ab up", title: "Not pushed yet" }, "↑") : null,
+    c.unpulled ? el("span", { class: "cx-ab down", title: "Not pulled yet" }, "↓") : null,
+    el("span", { class: "cx-hist-author" }, c.author),
+    el("span", { class: "cx-hist-when" }, ago(c.time)),
+    el("span", { class: "cx-hist-hash mono" }, c.short));
+  }
+
+  function at(e) {
+    const anchor = el("span", { style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:1px;height:1px` });
+    document.body.append(anchor);
+    setTimeout(() => anchor.remove(), 0);
+    return anchor;
+  }
+
+  async function histDone(r, text) {
+    if (r && r.ok) { toast(text); loadHistory(true); loadScm(); }
+  }
+
+  function commitMenu(e, c) {
+    popover(at(e), [{ title: `${c.short} · ${c.subject.slice(0, 40)}`, options: [
+      { label: "Copy hash", icon: "copy", run: () => copy(c.hash, "Hash copied.") },
+      { label: "Ask Codoh about this commit", icon: "sparkle", run: () => insertMention(`Explain commit ${c.short} (“${c.subject}”): what it changed and why.`) },
+      { label: "Create branch here…", icon: "branch", run: async () => { const name = await askText(`New branch at ${c.short}`, "feature/from-here", ""); if (name) histDone(await gitDo("branch_at", { name, ref: c.hash }), `Created ${name}.`); } },
+      { label: "Check out this commit…", icon: "folder", line: "Detached: you'd be on no branch", run: async () => { if (await confirmBox(`Check out ${c.short}? You'll be on no branch (a detached HEAD): create a branch before committing there.`, "Check out")) histDone(await gitDo("checkout_commit", { ref: c.hash }), `On ${c.short} (detached).`); } },
+      { label: "Revert…", icon: "undo", line: "A new commit that undoes it", run: async () => { if (await confirmBox(`Make a new commit that undoes ${c.short} “${c.subject}”?`, "Revert")) histDone(await gitDo("revert", { ref: c.hash }), "Reverted."); } },
+      { label: "Cherry-pick into this branch…", icon: "plus", run: async () => { if (await confirmBox(`Copy ${c.short} “${c.subject}” onto ${(C.scm && C.scm.branch) || "this branch"}?`, "Cherry-pick")) histDone(await gitDo("cherry_pick", { ref: c.hash }), "Cherry-picked."); } },
+    ] }], "down");
+  }
+
+  function refMenu(e, r) {
+    if (r.kind === "tag" || r.kind === "detached") return;
+    const name = r.name;
+    const current = r.kind === "head";
+    popover(at(e), [{ title: name, options: [
+      { label: current ? "This is the current branch" : "Switch to it", icon: "branch", disabled: current, run: async () => histDone(await gitDo("switch", { name }), `On ${name.replace(/^[^/]+\//, "")} now.`) },
+      { label: "Merge into the current branch…", icon: "plus", disabled: current, run: async () => { if (await confirmBox(`Merge ${name} into ${(C.scm && C.scm.branch) || "the current branch"}?`, "Merge")) histDone(await gitDo("merge", { name }), `Merged ${name}.`); } },
+      ...(r.kind === "branch" ? [{ label: "Delete…", icon: "x", danger: true, run: async () => { if (await confirmBox(`Delete the branch ${name}?`, "Delete", true)) histDone(await gitDo("delete_branch", { name }), `Deleted ${name}.`); } }] : []),
+    ] }], "down");
+  }
+
+  async function showCommit(hash) {
+    if (!C.hist) return;
+    C.hist.sel = hash;
+    $$(".cx-hist-row").forEach((row) => row.classList.remove("on"));
+    drawHistRows(true);
+    const box = $("#cx-hist-detail");
+    if (!box) return;
+    const r = await gitDo("show", { ref: hash }, true);
+    if (!r || !r.ok || C.hist.sel !== hash) return;
+    const [subject, ...body] = r.message.split("\n");
+    const files = el("div", { class: "cx-hist-files" }, r.files.map((f) => el("div", { class: "cx-scm-file", role: "button", tabindex: "0",
+      onclick: async (e) => {
+        $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === e.currentTarget));
+        const d = await gitDo("commit_diff", { ref: r.hash, path: f.path }, true);
+        const slot = $("#cx-hist-diff");
+        if (slot && d && d.ok) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      } },
+    el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
+    el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
+    f.path.includes("/") ? el("small", { class: "cx-scm-dir" }, f.path.slice(0, f.path.lastIndexOf("/"))) : null,
+    el("span", { class: "spacer" }), plusMinus(f.added, f.removed))));
+    box.replaceChildren(el("div", { class: "cx-hist-info" },
+      el("h4", {}, subject),
+      body.join("\n").trim() ? el("pre", { class: "cx-hist-body" }, body.join("\n").trim()) : null,
+      el("div", { class: "cx-hist-meta" },
+        el("span", {}, el("b", {}, r.author), ` · ${new Date(r.time * 1000).toLocaleString()}`),
+        el("button", { class: "cx-hist-hash mono", type: "button", title: "Copy the hash", onclick: () => copy(r.hash, "Hash copied.") }, r.short),
+        r.parents.length ? el("span", { class: "cx-hist-parents" }, r.parents.length > 1 ? "Merge of " : "Parent ",
+          r.parents.map((ph) => el("button", { class: "mono", type: "button", onclick: () => showCommit(ph) }, ph.slice(0, 7)))) : el("span", { class: "cx-muted" }, "The first commit")),
+      el("div", { class: "cx-hist-ftitle" }, `${plural(r.files.length, "file")} changed`)),
+    files, el("div", { id: "cx-hist-diff", class: "cx-hist-diff" }));
+    const firstFile = files.querySelector(".cx-scm-file");
+    if (firstFile) firstFile.click();
+  }
+
+  function histSplitter() {
+    const handle = $("#cx-split-hist");
+    const list = $("#cx-hist-list");
+    if (!handle || !list || handle.dataset.ready) return;
+    handle.dataset.ready = "1";
+    const saved = Number(localStorage.getItem("abdoh.codoh.histH")) || 0;
+    if (saved) list.style.flex = `0 0 ${saved}px`;
+    Split.attach(handle, {
+      axis: "y", grows: 1, label: "Resize the commit list",
+      get: () => list.getBoundingClientRect().height,
+      set: (px) => { list.style.flex = `0 0 ${px}px`; drawHistRows(); },
+      done: (px) => localStorage.setItem("abdoh.codoh.histH", String(Math.round(px))),
+      min: 90, max: () => Math.max(140, (list.parentElement ? list.parentElement.getBoundingClientRect().height : 600) - 140),
+      reset: () => { list.style.flex = ""; localStorage.removeItem("abdoh.codoh.histH"); drawHistRows(); },
+    });
   }
 
   /* A file's diff, each hunk with its buttons (Stage / Unstage / Discard). */
