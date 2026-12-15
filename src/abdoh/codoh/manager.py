@@ -538,6 +538,7 @@ class Codoh:
                     for c in chats:
                         if c["id"] == chat.data["id"]:
                             c["running"] = True
+                            c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
             "folders": folders,
@@ -918,9 +919,7 @@ class Codoh:
         if target is None or not target.is_file():
             return {"ok": False, "error": "That file wasn't found in this project."}
         try:
-            item = codoh_attachments.from_local_path(
-                self.store.root, chat_id, folder, str(target)
-            )
+            item = codoh_attachments.from_local_path(self.store.root, chat_id, folder, str(target))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "attachment": item}
@@ -1054,6 +1053,7 @@ class Codoh:
         left = openrouter.known_credit(key)
         chat.credit_before = left
         if left is None:
+
             def read_credit() -> None:
                 try:
                     openrouter.credit_left(key)
@@ -1239,8 +1239,7 @@ class Codoh:
             user_fields = {"text": said}
             if attached:
                 user_fields["attachments"] = [
-                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
-                    for a in attached
+                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
                 ]
             chat.add("user", **user_fields)
             if chat.data.get("title") in (None, "", NEW_CHAT):
@@ -1703,13 +1702,10 @@ class Codoh:
             step = run["steps"][idx]
             model = step["model"]
             name = runs.step_name(step)
-            mode = (
-                step.get("mode")
-                or (
-                    run["mode"]
-                    if run.get("mode_override")
-                    else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
-                )
+            mode = step.get("mode") or (
+                run["mode"]
+                if run.get("mode_override")
+                else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
             )
             effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
             header = chat.add(
@@ -1812,9 +1808,7 @@ class Codoh:
             chat.status = "Waiting for you"
         else:
             count = len(chat.workers)
-            chat.status = (
-                f"{count} agents working" if count > 1 else "1 agent finishing"
-            )
+            chat.status = f"{count} agents working" if count > 1 else "1 agent finishing"
         chat.bump()
 
     def _on_worker_event(self, chat: Chat, section_id: str, event: dict) -> None:
@@ -2004,11 +1998,7 @@ class Codoh:
                             said = self._done_notice(chat, {"error": failed_s.get("error")})
                     else:
                         after = next(
-                            (
-                                i
-                                for i, s in enumerate(run["steps"])
-                                if s.get("state") == "waiting"
-                            ),
+                            (i for i, s in enumerate(run["steps"]) if s.get("state") == "waiting"),
                             None,
                         )
                         if after is None:
@@ -2049,13 +2039,10 @@ class Codoh:
         chat.section = ""  # the header isn't under the step before
         talkers = step.get("with") or []
         name = " & ".join(t["name"] for t in talkers) if talkers else model["name"]
-        mode = (
-            step.get("mode")
-            or (
-                run["mode"]
-                if run.get("mode_override")
-                else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
-            )
+        mode = step.get("mode") or (
+            run["mode"]
+            if run.get("mode_override")
+            else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
         )
         effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
         header = chat.add("step", n=n + 1, of=len(run["steps"]), kind_of=step["kind"],
@@ -2106,10 +2093,7 @@ class Codoh:
             self._step_failed(chat, run, ready.get("why") or NOT_READY)
             return None
         self._switch_to(chat, model)
-        turn_mode = (
-            step.get("mode")
-            or (run["mode"] if run.get("mode_override") else "plan")
-        )
+        turn_mode = step.get("mode") or (run["mode"] if run.get("mode_override") else "plan")
         if chat.data.get("mode") != turn_mode:
             chat.data["mode"] = turn_mode
             if chat.proc is not None:

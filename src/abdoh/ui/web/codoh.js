@@ -79,9 +79,13 @@
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
     tabs: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5"/>',
+    hide: '<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
+    expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
 
+  const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
     state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
     rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
@@ -96,6 +100,9 @@
     termHistory: [], termHistIdx: -1, termLines: [],
     attachments: [], queueTarget: null, dictating: false, dictateStart: 0, dictateTimer: null,
     stageView: store("abdoh.codoh.stageView") || "split", stageTab: new Map(),
+    // the panes' sizes and the chats list's state (story 234)
+    sideW: Number(store("abdoh.codoh.sideW")) || SIDE_W, inspW: Number(store("abdoh.codoh.inspW")) || INSP_W,
+    sideHidden: store("abdoh.codoh.sideHidden") === "1", inspMax: false,
   };
 
   /* ---------- small things ---------- */
@@ -840,13 +847,89 @@
   function render() {
     const page = root();
     if (!page) return;
-    page.replaceChildren(side(), main(), inspectorPanel(),
+    page.replaceChildren(side(), main(), inspectorPanel(), ...splitters(),
       el("div", { class: "cx-scrim", onclick: () => { C.sideOpen = false; page.classList.remove("side-open"); } }));
     page.classList.toggle("side-open", C.sideOpen);
+    applySizes();
     page.classList.toggle("changes-open", C.changesOpen && !!C.chat);
     page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
     if (C.chat && C.changesOpen) renderInspectorTab();
     if (C.chat && C.termOpen) syncTerminal(true);
+  }
+
+  /* ---------- the panes' sizes (story 234) ---------- */
+
+  const narrow = () => window.matchMedia(NARROW).matches;
+
+  /* The widths as CSS variables, kept inside what the window has room for: the chat keeps
+     CHAT_MIN px. */
+  function applySizes() {
+    const page = root();
+    if (!page) return;
+    const total = page.clientWidth || window.innerWidth;
+    const hidden = C.sideHidden && !!C.chat && !narrow();
+    const sideW = hidden ? 0 : Split.clamp(C.sideW, 200, Math.min(480, total - CHAT_MIN));
+    const inspW = narrow() ? Split.clamp(C.inspW, 300, total * 0.92) : Split.clamp(C.inspW, 300, total - sideW - CHAT_MIN);
+    page.style.setProperty("--cx-side-w", `${sideW}px`);
+    page.style.setProperty("--cx-insp-w", `${inspW}px`);
+    page.classList.toggle("side-hidden", hidden);
+    page.classList.toggle("insp-max", C.inspMax && C.changesOpen && !!C.chat);
+    const toggle = $("#cx-side-toggle");
+    if (toggle) {
+      toggle.title = hidden || narrow() ? "Show chats (Ctrl+B)" : "Hide chats (Ctrl+B)";
+      const others = ((C.state || {}).chats || []).filter((c) => c.id !== C.chatId);
+      toggle.dataset.dot = hidden ? (others.some((c) => c.waiting) ? "waiting" : others.some((c) => c.running) ? "running" : "") : "";
+    }
+    const expand = $("#cx-insp-expand");
+    if (expand) {
+      expand.title = C.inspMax ? "Back to the chat (Esc)" : "Use the whole page";
+      expand.replaceChildren(icon(C.inspMax ? "shrink" : "expand"));
+    }
+  }
+
+  function splitters() {
+    const page = root();
+    const sideBar = Split.attach(el("div", { class: "cx-split cx-split-side" }), {
+      axis: "x", label: "Resize the chats list", min: 200,
+      max: () => Math.min(480, page.clientWidth - CHAT_MIN),
+      get: () => C.sideW,
+      set: (px) => { C.sideW = px; page.style.setProperty("--cx-side-w", `${Math.max(0, px)}px`); },
+      done: (px) => { C.sideW = px; store("abdoh.codoh.sideW", String(Math.round(px))); applySizes(); },
+      reset: () => { C.sideW = SIDE_W; store("abdoh.codoh.sideW", String(SIDE_W)); applySizes(); },
+      snap: { below: 150, close: () => setSideHidden(true) },
+    });
+    const inspBar = Split.attach(el("div", { class: "cx-split cx-split-insp" }), {
+      axis: "x", grows: -1, label: "Resize the panel", min: 300,
+      max: () => (narrow() ? page.clientWidth * 0.92 : page.clientWidth - (C.sideHidden && C.chat ? 0 : C.sideW) - CHAT_MIN),
+      get: () => C.inspW,
+      set: (px) => { C.inspW = px; page.style.setProperty("--cx-insp-w", `${Math.max(0, px)}px`); },
+      done: (px) => { C.inspW = px; store("abdoh.codoh.inspW", String(Math.round(px))); applySizes(); },
+      reset: () => { C.inspW = INSP_W; store("abdoh.codoh.inspW", String(INSP_W)); applySizes(); },
+      snap: { below: 240, close: () => { C.inspW = Number(store("abdoh.codoh.inspW")) || INSP_W; closeInspector(); applySizes(); } },
+    });
+    return [sideBar, inspBar];
+  }
+
+  function setSideHidden(hidden) {
+    if (narrow()) {  // a small window: the list is an overlay
+      C.sideOpen = !hidden;
+      root().classList.toggle("side-open", C.sideOpen);
+      return;
+    }
+    C.sideHidden = hidden;
+    if (!hidden) C.sideW = Math.max(C.sideW, 200);
+    store("abdoh.codoh.sideHidden", hidden ? "1" : "0");
+    applySizes();
+  }
+
+  function toggleSide() {
+    if (narrow()) setSideHidden(C.sideOpen);
+    else setSideHidden(!C.sideHidden);
+  }
+
+  function toggleExpand(on = !C.inspMax) {
+    C.inspMax = on;
+    applySizes();
   }
 
   function side() {
@@ -865,7 +948,8 @@
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
-        el("div", {}, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant"))),
+        el("div", {}, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("label", { class: "cx-find" }, icon("search"), search),
       el("div", { class: "cx-projects" }, groups.length ? groups.map(projectGroup)
@@ -975,7 +1059,7 @@
     const git = C.git[chat.folder];
     const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: rename }, chat.title || "New chat");
     const head = el("header", { class: "cx-head" },
-      el("button", { class: "cx-icon-btn cx-side-toggle", type: "button", title: "Chats", onclick: () => { C.sideOpen = !C.sideOpen; root().classList.toggle("side-open", C.sideOpen); } }, icon("side")),
+      el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
       el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
         icon("folder"), chat.folder.split(/[\\/]/).pop()),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
@@ -1424,7 +1508,8 @@
         el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes")),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: refreshInspector }, icon("refresh")),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Close", onclick: closeInspector }, icon("x"))),
+        el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Close (Ctrl+Alt+B)", onclick: closeInspector }, icon("x"))),
       el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
         el("div", { class: "cx-tree-search" }, search),
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
@@ -1456,12 +1541,15 @@
     C.inspectorTab = tab;
     C.changesOpen = true;
     syncInspectorChips();
+    applySizes();
     renderInspectorTab();
   }
 
   function closeInspector() {
     C.changesOpen = false;
+    C.inspMax = false;
     syncInspectorChips();
+    applySizes();
   }
 
   function toggleInspector(tab) {
@@ -1915,23 +2003,15 @@
   }
 
   function terminalPanel() {
-    const grip = el("div", { class: "cx-term-grip", title: "Drag to resize terminal" });
-    grip.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      const startY = e.clientY;
-      const startH = C.termHeight;
-      const panel = $("#cx-term");
-      const move = (ev) => {
-        C.termHeight = Math.max(120, Math.min(520, startH + (startY - ev.clientY)));
-        if (panel) panel.style.height = `${C.termHeight}px`;
-      };
-      const up = () => {
-        document.removeEventListener("mousemove", move);
-        document.removeEventListener("mouseup", up);
-        store("abdoh.codoh.termH", String(Math.round(C.termHeight)));
-      };
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", up);
+    // the terminal's height: drag its top edge, up to most of the chat column (story 234)
+    const termMax = () => Math.max(160, (($(".cx-main") || {}).clientHeight || window.innerHeight) * 0.8);
+    const grip = Split.attach(el("div", { class: "cx-term-grip" }), {
+      axis: "y", grows: -1, label: "Resize the terminal", min: 120, max: termMax,
+      get: () => C.termHeight,
+      set: (px) => { C.termHeight = px; const panel = $("#cx-term"); if (panel) panel.style.height = `${px}px`; },
+      done: (px) => store("abdoh.codoh.termH", String(Math.round(px))),
+      reset: () => { C.termHeight = 210; const panel = $("#cx-term"); if (panel) panel.style.height = "210px"; store("abdoh.codoh.termH", "210"); },
+      snap: { below: 90, close: () => { if (C.termOpen) toggleTerminal(); } },
     });
     const input = el("input", { id: "cx-term-in", type: "text", placeholder: "Run a command in this project (Enter)…", autocomplete: "off", spellcheck: "false", "aria-label": "Terminal command" });
     input.addEventListener("keydown", (e) => {
@@ -2572,6 +2652,7 @@
       const sideNode = $(".cx-side");
       if (sideNode) sideNode.replaceWith(side());
       restoreScroll();
+      applySizes();
       poll(true);
       if (C.termOpen) syncTerminal(false);
     } else if (known) {
@@ -2593,6 +2674,23 @@
     clearTimeout(C.termTimer);
     closeMenu();
   }
+
+  /* VS Code's keys while Codoh shows: Ctrl+B the chats list, Ctrl+Alt+B the panel, Ctrl+` the
+     terminal; Esc leaves the whole-page panel. */
+  document.addEventListener("keydown", (e) => {
+    if (!C.visible || !C.chat) return;
+    const key = e.key.toLowerCase();
+    if (e.ctrlKey && !e.shiftKey && key === "b") {
+      e.preventDefault();
+      if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(C.inspectorTab || "files"); } else toggleSide();
+    } else if (e.ctrlKey && !e.altKey && (e.key === "`" || e.code === "Backquote")) {
+      e.preventDefault();
+      toggleTerminal();
+    } else if (e.key === "Escape" && C.inspMax && !document.querySelector(".modal, .cx-menu")) {
+      toggleExpand(false);
+    }
+  });
+  window.addEventListener("resize", () => { if (C.visible) applySizes(); });
 
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)

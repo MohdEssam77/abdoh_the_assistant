@@ -24,11 +24,17 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr) 0;
+  --cx-side-w: 268px;
+  --cx-insp-w: 480px;
+  grid-template-columns: var(--cx-side-w) minmax(0, 1fr) 0;
   position: relative;
   overflow: hidden;
 }
-.codoh.changes-open, .codoh.inspector-open { grid-template-columns: 268px minmax(0, 1fr) min(480px, 42vw); }
+.codoh.changes-open, .codoh.inspector-open { grid-template-columns: var(--cx-side-w) minmax(0, 1fr) var(--cx-insp-w); }
+/* the panel over the whole page (Expand), and the chats list hidden (story 234) */
+.codoh.insp-max.inspector-open { grid-template-columns: var(--cx-side-w) 0 minmax(0, 1fr); }
+.codoh.insp-max .cx-main { visibility: hidden; }
+.codoh.side-hidden .cx-side { display: none; }
 .cx-ico { display: inline-grid; place-items: center; flex: none; }
 .cx-ico svg { width: 16px; height: 16px; }
 .cx-ico.small svg { width: 13px; height: 13px; }
@@ -108,7 +114,28 @@
   display: flex; align-items: center; gap: 8px; padding: 10px 16px; min-height: 52px;
   border-bottom: 1px solid var(--border); background: var(--panel);
 }
-.cx-side-toggle { display: none; }
+.cx-side-toggle { position: relative; }
+.cx-side-toggle[data-dot="running"]::after, .cx-side-toggle[data-dot="waiting"]::after {
+  content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--info); box-shadow: 0 0 0 2px var(--panel);
+}
+.cx-side-toggle[data-dot="waiting"]::after { background: var(--warn); }
+.cx-brand { position: relative; }
+.cx-side-hide { margin-left: auto; opacity: 0.55; }
+.cx-side-hide:hover, .cx-side-hide:focus-visible { opacity: 1; }
+
+/* the borders between panes: a hairline that lights up, a wider grip to catch */
+.cx-split { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 18; cursor: col-resize; touch-action: none; outline: 0; }
+.cx-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 0.12s, width 0.12s, left 0.12s; }
+.cx-split:hover::after, .cx-split.dragging::after, .cx-split:focus-visible::after { background: var(--accent); width: 3px; left: 3px; }
+.cx-split.snapping::after { background: var(--warn); }
+.cx-split-side { left: calc(var(--cx-side-w) - 5px); }
+.cx-split-insp { right: calc(var(--cx-insp-w) - 4px); }
+.codoh.side-hidden .cx-split-side, .codoh:not(.inspector-open) .cx-split-insp, .codoh.insp-max .cx-split-insp,
+.codoh:not(:has(.cx-head)) .cx-split-insp { display: none; }
+.cx-resizing, .cx-resizing * { user-select: none !important; }
+.cx-resizing-x, .cx-resizing-x * { cursor: col-resize !important; }
+.cx-resizing-y, .cx-resizing-y * { cursor: row-resize !important; }
 .cx-chip {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; min-width: 0; flex: 0 1 auto;
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px;
@@ -500,10 +527,11 @@ button.cx-chip.quiet { cursor: pointer; }
 /* ----- integrated terminal drawer ----- */
 .cx-term {
   display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--cx-code-bg);
-  color: var(--cx-code-text); min-height: 120px; max-height: 60vh; flex: none;
+  color: var(--cx-code-text); min-height: 120px; max-height: 85vh; flex: none;
 }
 .cx-term[hidden] { display: none; }
-.cx-term-grip { height: 5px; cursor: ns-resize; background: transparent; flex: none; }
+.cx-term-grip { height: 6px; margin-top: -3px; cursor: row-resize; background: transparent; flex: none; touch-action: none; outline: 0; }
+.cx-term-grip.dragging, .cx-term-grip:focus-visible { background: var(--accent); opacity: 0.6; }
 .cx-term-grip:hover { background: var(--accent); opacity: 0.45; }
 .cx-term-head {
   display: flex; align-items: center; gap: 6px; padding: 4px 10px 5px 10px;
@@ -622,8 +650,8 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-diff-name { position: sticky; top: 0; padding: 8px 12px; font-size: 12px; background: var(--panel-2); border-bottom: 1px solid var(--border); color: var(--muted); }
 
 /* The inspector panel takes room: the header and the composer say less. */
-.codoh.changes-open .cx-hint, .codoh.changes-open .cx-title,
-.codoh.inspector-open .cx-hint, .codoh.inspector-open .cx-title { display: none; }
+@container cxmain (max-width: 760px) { .cx-hint { display: none; } }
+@container cxmain (max-width: 560px) { .cx-title { display: none; } }
 .codoh.changes-open .cx-pill .cx-ico:not(.small),
 .codoh.inspector-open .cx-pill .cx-ico:not(.small) { display: none; }
 .cx-working.waiting .cx-orb { background: var(--warn); animation: cx-pulse 1.2s ease-in-out infinite; }
@@ -640,7 +668,10 @@ button.cx-chip.quiet { cursor: pointer; }
   .codoh:not(:has(.cx-head)) .cx-side { position: relative; transform: none; box-shadow: none; }
   .codoh:not(:has(.cx-head)) { grid-template-columns: 240px minmax(0, 1fr); }
   .cx-side-toggle { display: inline-grid; }
-  .cx-changes { position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: min(460px, 92%); box-shadow: var(--shadow); }
+  .cx-changes { position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: var(--cx-insp-w); max-width: 92%; box-shadow: var(--shadow); }
+  .cx-split-side { display: none; }
+  .codoh.insp-max .cx-changes { width: 100%; max-width: 100%; }
+  .codoh.insp-max .cx-main { visibility: visible; }
   .codoh:not(.changes-open):not(.inspector-open) .cx-changes { display: none; }
   .cx-hint { display: none; }
   .cx-title { max-width: 26%; }
@@ -822,3 +853,15 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 }
 .cx-muted { color: var(--muted); }
 .cx-remove-body p { margin: 0 0 8px; line-height: 1.5; }
+
+/* a narrow header (a wide panel beside it): the chips keep their icons, their names go to the tooltip */
+.cx-main { container-type: inline-size; container-name: cxmain; }
+@container cxmain (max-width: 720px) {
+  .cx-head .cx-chip { font-size: 0; gap: 0; padding: 0 8px; }
+  .cx-head .cx-chip .cx-ico { font-size: 13px; }
+  .cx-head #cx-chip-changes.warn { font-size: 12px; gap: 4px; }
+}
+/* each pane in its own column, so hiding the chats list never shifts the others */
+.codoh > .cx-side { grid-column: 1; grid-row: 1; }
+.codoh > .cx-main { grid-column: 2; grid-row: 1; }
+.codoh > .cx-changes { grid-column: 3; grid-row: 1; }
