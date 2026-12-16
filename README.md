@@ -34,7 +34,7 @@ your own Claude account (or your ChatGPT plan, or an API key).
   timers on the phone, tap and type on the screen, lamps, your commands, the camera,
   "Hey Siri, ask Abdoh", "where's my phone?", and a double-tap on the back of the iPhone for
   "Abdoh, look" at what's on its screen.
-
+ 
 The app's **Catalog** page lists every feature with what to say. [GUIDE.md](GUIDE.md) explains
 everything in detail: each feature, configuration, troubleshooting and known issues.
 
