@@ -981,13 +981,13 @@ class Daemon:
 
         return screen_picture(), "", "follow"
 
-    def _screen_names(self) -> list[tuple[int, str, tuple]]:
-        """Abdoh's screens that are on: (number, name, (left, top, width, height))."""
+    def _screen_names(self) -> list[tuple[int, str, tuple, str]]:
+        """Abdoh's screens that are on: (number, name, (left, top, width, height), id)."""
         computer = getattr(self.router, "computer", None)
         displays = getattr(computer, "displays", None) if computer is not None else None
         if displays is None:
             return []
-        return [(d.number, d.label, d.rect) for d in displays.all() if d.active and d.rect]
+        return [(d.number, d.label, d.rect, d.id) for d in displays.all() if d.active and d.rect]
 
     def _save_board(self, phone: str | bool = False) -> None:
         """Claude: ACTION board_pdf. The page draws the board and Abdoh prints it; the window
