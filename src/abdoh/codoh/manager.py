@@ -398,6 +398,7 @@ class Codoh:
         self.ask_ai = None
         self.name_wait = 90.0  # how long a vague first message waits for the answer to start
         self.name_poll = 0.5
+        self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
         self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
         self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
         global _ACTIVE
@@ -2753,7 +2754,7 @@ class Codoh:
             except Exception:
                 pass
         if said and kind == "done":
-            self._tell(said, chat=chat)
+            self._tell_done(said, chat)
         if advance_to is not None:
             with chat.lock:
                 self._go(chat, chat.run, advance_to)
@@ -3586,7 +3587,7 @@ class Codoh:
         if refused is not None and chat.proc is not None:
             chat.proc.answer(refused[0], False, note=refused[1])
         if said and kind == "done":
-            self._tell(said, chat=chat)
+            self._tell_done(said, chat)
         if queued_send is not None:
             self.send(
                 chat.data["id"],
@@ -3712,6 +3713,40 @@ class Codoh:
             return notice("error", "", text=event["error"])
         last = next((i for i in reversed(chat.items) if i.get("kind") == "assistant"), None)
         return notice("done", chat.data.get("title", ""), text=(last or {}).get("text", ""))
+
+    def _tell_done(self, said: str, chat: Chat) -> None:
+        """A chat is done: a short reply is said as it is (without paths and Markdown); a long
+        one, or one full of paths, links and code, is first summed up in a sentence or two by
+        Abdoh's AI, on a thread of its own (story 245). No AI, or it fails: the reply's first
+        whole sentences."""
+        from abdoh.codoh import voice as codoh_voice
+
+        if not said.startswith("Codoh is done:") or self.ask_ai is None:
+            self._tell(said, chat=chat)
+            return
+        with chat.lock:
+            last = next((i.get("text") or "" for i in reversed(chat.items)
+                         if i.get("kind") == "assistant" and i.get("text")), "")  # fmt: skip
+            task = next((i.get("text") or "" for i in reversed(chat.items)
+                         if i.get("kind") == "user" and i.get("text")), "")  # fmt: skip
+        if not codoh_voice.wants_summary(last):
+            self._tell(said, chat=chat)
+            return
+
+        def work() -> None:
+            text = said
+            try:
+                raw = self.ask_ai(codoh_voice.summary_prompt(last, task), self.summary_wait)
+                summary = codoh_voice.clean_summary(raw)
+                if summary:
+                    text = f"Codoh is done: {summary}"
+            except Exception:
+                log.debug("Codoh: summing up a reply failed", exc_info=True)
+            self._tell(text, chat=chat)
+
+        thread = threading.Thread(target=work, name="codoh-summary", daemon=True)
+        self._namers = [t for t in self._namers if t.is_alive()] + [thread]
+        thread.start()
 
     def _tell(self, text: str, still=None, chat: Chat | None = None) -> None:
         """Abdoh says it when it's free (daemon.say_later: never over a reply), if `still()` is

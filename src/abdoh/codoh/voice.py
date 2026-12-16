@@ -376,21 +376,125 @@ def notice(event: str, chat_title: str, item: dict | None = None, text: str = ""
         )  # fmt: skip
         return f"Codoh wants to {what}. Allow it?"
     if event == "done":
-        cleaned = re.sub(r"[*`_#]", "", " ".join(str(text or "").split())).strip()
-        sentences = re.split(r"(?<=[.!?])\s+", cleaned) if cleaned else []
-        summary = sentences[0] if sentences else ""
-        # If the first sentence is a 1-2 word opener ("Done.", "All set."), include the next too.
-        if (
-            len(sentences) > 1
-            and len(summary.split()) <= 2
-            and len(summary) + 1 + len(sentences[1]) <= 220
-        ):
-            summary = f"{summary} {sentences[1]}"
-        summary = summary[:220]
+        summary = spoken(text)
         return f"Codoh is done: {summary}" if summary else "Codoh is done."
     if event == "error":
         return f"Codoh stopped: {text}"
     return ""
+
+
+# ----- what's said when a chat is done (story 245) -----
+
+SPOKEN_CHARS = 320  # a done notice's summary, said out loud: whole sentences up to about this
+SUMMARY_FROM = 240  # a reply longer than this (or with paths, links, code) is summed up by AI
+
+_FENCE = re.compile(r"```.*?(?:```|$)", re.S)
+_LINK = re.compile(r"!?\[([^\]]*)\]\(([^)]*)\)")
+_URL = re.compile(r"\b(?:https?|file)://\S+", re.I)
+# A path: C:\x\y, \\server\x, ~/x, ./x, /x/y, or x/y/z.ext (not "and/or", "1/2", "w/o")
+_PATH = re.compile(
+    r"(?<![\w@])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|[\\/](?=[\w.-]+[\\/]))"
+    r"[^\s,;:!?()\[\]<>\"'`]*[\w/\\]"
+    r"|(?<![\w@/\\.])[\w.-]+(?:[\\/][\w.-]+){1,}\.\w{1,8}\b"
+    r"|(?<![\w@/\\.])[A-Za-z_.][\w.-]*(?:[\\/][\w.-]+){2,}[\\/]?"
+)
+_LINE_REF = re.compile(r"(\.\w{1,8}):\d+(?:[-:]\d+)?\b")  # app.py:42 -> app.py
+
+
+def _file_name(path: str) -> str:
+    """A path as its last part ("C:\\PCC\\dosoo.accdb" -> "dosoo.accdb"); "" for a folder."""
+    tail = re.split(r"[\\/]+", path.rstrip("\\/"))[-1]
+    return tail if "." in tail.strip(".") else ""
+
+
+def unpathed(text: str) -> str:
+    """A reply as it can be said out loud: no code blocks, Markdown, links' addresses, URLs
+    or whole paths (a file's path is its name: "dosoo.accdb"; a folder's is left out)."""
+    line = _FENCE.sub(" ", str(text or ""))
+    line = re.sub(r"^\s*\|.*$", " ", line, flags=re.M)  # a table's rows
+
+    def link(m: re.Match) -> str:
+        words = m.group(1).strip()
+        if not words or _PATH.fullmatch(words) or _URL.fullmatch(words):
+            return _file_name(words or m.group(2))
+        return words
+
+    line = _LINK.sub(link, line)
+    line = _URL.sub("the link", line)
+    line = _LINE_REF.sub(r"\1", line)
+    line = _PATH.sub(lambda m: _file_name(m.group(0)), line)
+    line = re.sub(r"[*`#>|]+|(?<!\w)_+|_+(?!\w)", " ", line)  # snake_case stays
+    line = re.sub(r"^\s*(?:[-+•]|\d+[.)])\s+", "", line, flags=re.M)  # list marks
+    # each line (a heading, a list's point) is said as a sentence of its own
+    rows = [r.strip() for r in line.splitlines() if r.strip()]
+    line = " ".join(" ".join(r if r[-1] in ".!?:;," else f"{r}." for r in rows).split())
+    line = re.sub(r"\s+([,.;:!?])", r"\1", line)  # "in ." -> "in."
+    line = re.sub(r"\b(in|at|to|from|of|into)\s*\(\s*\)", r"\1", line)
+    line = re.sub(r"\(\s*\)", "", line)
+    return re.sub(r"\b(in|at|to|from|of|into)([.,;:!?])", r"\2", line).strip()
+
+
+def spoken(text: str, chars: int = SPOKEN_CHARS) -> str:
+    """The start of a reply as whole sentences (never cut in the middle of one), without
+    paths and Markdown: the first sentences up to about `chars`. A first sentence longer than
+    that ends at its last comma or clause before the limit instead."""
+    cleaned = unpathed(text)
+    if not cleaned:
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+    said = ""
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if not said:
+            said = sentence
+        elif len(said) + 1 + len(sentence) <= chars:
+            said = f"{said} {sentence}"
+        else:
+            break
+        if len(said) >= chars * 0.6:
+            break
+    if len(said) > chars * 1.5:  # one very long sentence: up to a clause, not a word
+        cut = said[: int(chars * 1.5)]
+        at = max(cut.rfind(", "), cut.rfind("; "), cut.rfind(" – "), cut.rfind(" - "))
+        said = (cut[:at] if at > chars // 3 else cut.rsplit(" ", 1)[0]).rstrip(" ,;:-–")
+    said = said.rstrip()
+    if said.endswith(":"):  # "followed by the list of these:" -> said as a sentence
+        said = said[:-1].rstrip()
+    if said and said[-1] not in ".!?…":
+        said += "."
+    return said
+
+
+def wants_summary(text: str) -> bool:
+    """A reply too long, or too full of paths, links and code, to be read as it is."""
+    raw = str(text or "")
+    return len(raw) > SUMMARY_FROM or bool(
+        _FENCE.search(raw) or _LINK.search(raw) or _URL.search(raw) or _PATH.search(raw)
+    )
+
+
+def summary_prompt(reply: str, task: str = "") -> str:
+    """What Abdoh's AI is asked: the reply, said out loud in a sentence or two."""
+    parts = [
+        "A coding agent just finished. Say what it did or found in one or two short spoken "
+        "sentences (at most 45 words), as if telling the user who wasn't watching. Plain words "
+        "only: no file paths, folders, URLs, code, Markdown, lists or numbers of lines; name a "
+        "file only by its short name, and only if it matters. If it asks the user something or "
+        "needs them, say so. Answer in the language of the reply. Reply with the sentences only."
+    ]
+    if task.strip():
+        parts.append(f"What the user asked:\n{task.strip()[:800]}")
+    parts.append(f"The agent's final reply:\n{str(reply or '').strip()[:6000]}")
+    return "\n\n".join(parts)
+
+
+def clean_summary(raw: str) -> str:
+    """The AI's summary, safe to say: no labels, quotes or paths; whole sentences."""
+    text = re.sub(r"^\s*(?:summary|answer)\s*:\s*", "", str(raw or "").strip(), flags=re.I)
+    text = text.strip().strip("\"'“”")
+    return spoken(text, chars=400) if text else ""
 
 
 # What a silent ACTION codoh reads as in the window ("Done: started a Codoh chat; told Codoh.").

@@ -157,7 +157,8 @@ def test_a_voice_chat_says_what_it_needs_and_when_its_done(world):
     assert wait_for(world.said) == ["Codoh wants to run a command: Build it. Allow it?"]
     engine.on_event({"type": "text", "delta": "The build works now. I also fixed a warning."})
     engine.on_event({"type": "done", "ok": True, "seconds": 3})
-    assert wait_for(world.said, 2)[1] == "Codoh is done: The build works now."
+    done = "Codoh is done: The build works now. I also fixed a warning."
+    assert wait_for(world.said, 2)[1] == done
 
 
 def test_a_chat_typed_on_the_page_stays_quiet_while_you_look_at_it(world):
