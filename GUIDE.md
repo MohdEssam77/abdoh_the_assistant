@@ -646,12 +646,19 @@ each command with its output.
   is locked, what any Codoh chat needs (an approval, an answer) and what it finished (each step,
   and the whole run) also goes to every paired phone as a notification. A tap opens that chat
   on the phone, with Allow and Deny. At the computer, Abdoh says them as before. Windows only.
-- **Ask a model by name**: start a message with **@** and part of a model's name ("@sonnet add
-  the tests", "@gpt 6.2 review this"): a list of the matching models shows as you type (↑ ↓,
-  Enter or Tab to pick, Esc to close), and that model answers, and goes on with the chat. Names
-  are matched loosely ("opus 5.5", "Opus", "claude-opus-5-5"); when it's not clear which one,
-  Codoh asks. Only "@opus" switches the chat without sending anything. While a reply runs, a
-  message with @ waits its turn like any other.
+- **Point at files and folders with @**: type **@** in the composer and the project's files and
+  folders show, best match first, as you type (↑ ↓, Enter or Tab to pick, Esc to close); the
+  pick goes in as `@path` and the agent reads that file or folder. Switch the model with the
+  model chip under the box instead; old messages that start with "@opus" still work.
+- **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
+  the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
+  chat's menu asks again.
+- **Panes**: drag the border of the chats list, the right pane (Files, Preview, Changes,
+  History) or the terminal to resize it; drag far enough and it closes. **Ctrl+B** hides the
+  chats list (a dot on its button shows other chats still working), **Ctrl+`** the terminal,
+  and the right pane can fill the window (Esc brings it back). Sizes are kept.
+- **Markdown files read as documents**: a `.md` file opens in Preview as a page, with an
+  outline, tables, code and pictures; **Source** shows the text.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each
   part with who did it. An agent that worked on the chat before goes on in its own session and
   is told only what happened since. Chats from before are kept as they were.
@@ -668,9 +675,20 @@ each command with its output.
 - **When the model asks you something** (which project, which approach), a question card shows
   its options: pick one (or several), or write your own answer, then **Send answer** (or
   **Skip**).
-- **Send another message while it works**: press Enter (or tell Abdoh "tell Codoh to also run
-  the tests") and it waits above the box you type in, then goes when the current reply ends;
-  Stop drops it ("Not sent").
+- **Talk to it while it works**: write while a reply runs and Codoh decides where it goes, with
+  a reaction under your message: 👀 **Add to task** (the agent gets it now, mid-task: Codex
+  through its steer call, Claude Code at the next safe point, then it carries on), 💬 **Ask on
+  the side** (a question about the work is answered under it by a quick AI, or a short
+  read-only helper when it needs the code, without disturbing the agent; **Tell the agent too**
+  or **Ask the agent** passes it on), 🕒 **Send after** (when this reply ends), 👍 **Noted**
+  (a plain "ok"). **Auto** decides by simple rules first, then one small AI call, and picks
+  Send after when unsure; it never stops Codoh by itself, but a lone "stop" does. Pick
+  yourself with the chips above the box, **Ctrl+Enter** (add to task) or **Alt+Enter** (send
+  after); **Change** under a message moves it, **Stop & send** stops and sends it. A message
+  written while an approval waits goes with your Allow or Deny. Queued messages are numbered:
+  edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Stop**
+  keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**). By voice it's the same
+  ("tell Codoh to also run the linter"), and Abdoh says where it went.
 - **Tell Abdoh what Codoh should do**: "make a new chat in my portfolio folder and tell it to
   add a dark mode", "open the weather app folder in Codoh", "make a folder called space game in
   my code folder and have Codoh start a canvas game", "tell Codoh to run the tests too", "switch
@@ -699,8 +717,20 @@ each command with its output.
   Abdoh's instructions, actions or memory go to them, and coding chats don't go into Abdoh's
   conversations.
 - **The header** shows the folder (click: Explorer), its git branch, and **N changed**, which
-  opens the **Changes** panel: every changed file with its diff. **Stop** (or Esc) stops a reply;
-  the chat goes on.
+  opens **Changes**. **Stop** (or Esc) stops a reply; the chat goes on.
+- **Changes is source control**: staged, changed, untracked and conflicted files, each with
+  its diff. Stage, unstage or discard a file or a single hunk (discard asks first and keeps an
+  **Undo** for the last 20; when Codoh is working in that file it asks again). Write the commit
+  message or press ✨ for one written by AI from the staged diff, then **Commit** or **Commit &
+  Push**. **Pull**, **Push** and **Fetch** show ↑/↓; a push refused because the remote moved on
+  offers **Pull, then push**, a pull blocked by your changes offers **Stash, pull, put back**.
+  The branch button switches or creates branches. Codoh never force-pushes or hard-resets, and
+  pull follows your repo's own setting.
+- **History** shows the commit graph: lanes and colours per branch, branch and tag labels,
+  search by message, author or hash, and more as you scroll. Click a commit for its message,
+  files and each file's diff.
+- **Removing a project** (its ⋯ in the list) deletes its chats after a clear question; the
+  folder and its files stay on your computer.
 - **When a plan's limit runs out** (with `claude.fallback` on and the other plan connected), the
   chat continues on the next plan in your order (Settings → AI) by itself with the same request,
   and the chat says so; new chats start there until the limit resets. It works both ways
@@ -1379,13 +1409,36 @@ keep it, tap **Save as PDF** on the board, or just ask ("send me the board as a 
 keep this?"): the computer makes the PDF the way its window does, and it comes as a file card to
 open or download.
 
-**Codoh.** Menu → **Codoh, the coding page**: your coding chats, live, the same as on the
-computer: what Codoh says, the files it reads and changes (with the changes), the commands it
-runs. Tell it more (it waits its turn while Codoh works), stop it, and answer when it asks:
-**Allow**, **Always**, **Deny**, or its questions. **New chat** starts one in a folder Codoh
-knows. You can also just tell Abdoh ("tell Codoh to run the tests too"). When the phone sent a
-chat's last message, what it needs and when it's done come to the phone, not out loud on the
-computer.
+**Codoh.** The **</>** button in the top bar (with a dot: blue while something works, amber
+when something needs you) opens Codoh full screen, built for the phone:
+
+- **Home**: what needs you first (approvals and questions, answered right on their cards), what's
+  working now (with what it's doing and for how long), then every project with its branch and
+  chats. Search, pull to refresh, swipe a chat for **Rename** or **Delete**, long-press a
+  project to remove it. **+** starts a chat: project, model, mode, what to do (type or dictate),
+  photos and files.
+- **A chat**, followed live (long polls: a change shows at once): answers rendered like on the
+  computer (tables scroll sideways, code with Copy, `file:line` opens the file), tool work in
+  groups ("Read 5 files · edited 2 files", tap for each diff or output), big approval and
+  question cards ("Needs you ↑" when one is off screen), plans and multi-agent stages as a
+  stepper with the agents working at once side by side, and "jump to latest". The ⋯ menu
+  changes the model, mode or effort, renames, names it with AI, stops or deletes it.
+- **The composer** grows as you type, with dictation (the phone's microphone, the computer's
+  speech recognition), photos and files, **@** for the project's files and the model chip.
+  While Codoh works, the chips above it are the same routes as on the computer (Auto, Add to
+  task, Ask on the side, Send after, Stop & send), with the same reactions and side answers;
+  queued messages can be edited, moved, sent now or removed.
+- **Changes, Files, History, Terminal** tabs under the header: review and stage what Codoh
+  changed (a file's diff full screen; swipe sideways for the next file; stage or discard a
+  hunk, with Undo), commit with ✨, push and pull, switch branches; browse the project like the
+  Files app, with a viewer and Markdown as documents (Mention in chat, Save to phone); the
+  commit graph (5 lanes on a phone); and the chat's terminals, with recent commands as chips.
+  The terminal works only with **Control the computer from the phone** on (Settings → Phone).
+
+Home and the open chat are kept on the phone, so Codoh opens at once and then refreshes. A
+notification's tap opens that chat at the card that waits. You can also just tell Abdoh ("tell
+Codoh to run the tests too"). When the phone sent a chat's last message, what it needs and when
+it's done come to the phone, not out loud on the computer.
 
 **Abdoh's settings.** Menu → **Abdoh's settings**: the same everyday settings Abdoh may change
 itself (see "Abdoh changes its own settings"), as switches, lists and sliders. A change is saved
@@ -1887,6 +1940,14 @@ Developer scripts:
   the microphone each time it starts (Apple's rule for web apps). How loud you must be for a call
   (and to talk over Abdoh) is a first guess, not tuned on a real phone's microphone.
 
+- **Talking to Codoh while it works isn't tried with the real agents yet.** TODO(blocked):
+  Claude Code and Codex weren't installed where epic 17 was built, so steering follows their
+  documented protocols and is tested with fakes: Codex gets `turn/steer` (and falls back to the
+  safe-point way if its version refuses it), Claude Code is stopped at a safe point and goes on
+  in the same session. The rebuilt Codoh on the phone is checked in a phone-sized browser with
+  the demo data, not yet on an iPhone over Tailscale; push and pull are tested against a local
+  remote, not GitHub. Try: a long task in Codoh, then "also run the linter" (Add to task) and
+  "what does this function do?" (Ask on the side).
 - **OpenRouter's models in Codoh aren't tried live yet.** TODO(blocked): no OpenRouter key,
   Codex or OpenCode was run in the session that built it; it's tested with fakes (the routing,
   each agent's environment, OpenCode's ACP chat and download, the credit). OpenCode's own docs

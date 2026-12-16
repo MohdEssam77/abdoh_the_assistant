@@ -3243,20 +3243,27 @@ class Daemon:
 
             self._presence = Presence()
         codoh.away = self._presence.away
+        codoh.ask_ai = self._ask_ai
         codoh.plan_with_ai = self._plan_codoh
         return codoh
 
-    def _plan_codoh(self, prompt: str) -> str:
-        """Ask Abdoh's active AI brain (in an isolated one-shot call) how to route a Codoh
-        prompt that mentions models or multi-agent collaboration."""
+    def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
+        """One question to Abdoh's active AI brain, apart from the user's conversation (its own
+        one-shot session): Codoh's chat names, commit messages and routing
+        (ABDOH_EPIC_17.md). "" when no brain can answer."""
         from contextlib import nullcontext
 
         brain = getattr(self.router, "brain", None)
         if brain is None or not hasattr(brain, "stream"):
             return ""
         apart = getattr(brain, "apart", None)
-        with apart(18.0) if apart is not None else nullcontext():
+        with apart(seconds) if apart is not None else nullcontext():
             return "".join(brain.stream(prompt))
+
+    def _plan_codoh(self, prompt: str) -> str:
+        """How to route a Codoh prompt that mentions models or several agents working
+        together: Abdoh's AI is asked (`_ask_ai`)."""
+        return self._ask_ai(prompt, 18.0)
 
     def _show_codoh(self, chat: str = "") -> None:
         """The window, on the Codoh page, with this chat; for the phone, its Codoh view."""

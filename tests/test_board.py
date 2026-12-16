@@ -437,3 +437,13 @@ def test_the_package_ships_every_page_file():
     shipped = {p for pattern in patterns for p in ui.glob(pattern) if p.is_file()}
     files = {p for p in WEB.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
     assert files - shipped == set()
+
+
+def test_board_lists_nest_sub_points_and_keep_numbering():
+    """Story 232: indented points go under the step above; a list after other text keeps its
+    first number."""
+    [steps] = parse("1. Head\n   - a\n   - b\n2. Next")
+    assert steps["ordered"] and len(steps["items"]) == 2
+    assert len(steps["subs"]["0"]["items"]) == 2 and steps["subs"]["0"]["ordered"] is False
+    blocks = parse("1. one\n- x\n2. two")
+    assert blocks[2]["start"] == 2

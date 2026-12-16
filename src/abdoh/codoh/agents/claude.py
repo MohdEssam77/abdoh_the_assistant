@@ -240,6 +240,12 @@ class ClaudeChat:
                 self.busy = False
                 raise RuntimeError(DIED) from e
 
+    def steer(self, text: str) -> bool:
+        """Claude Code's stream-json input runs each user message as a turn of its own, after
+        the one that runs: there's no adding to the running turn. False: the manager steers
+        softly (interrupt at a safe point, then carry on in the same session)."""
+        return False
+
     def interrupt(self) -> None:
         """Stop the reply that's running (the chat goes on)."""
         with self._lock:

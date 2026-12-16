@@ -43,6 +43,8 @@ def test_the_new_features_are_in_it():
         "codoh",
         "codoh-agents",
         "codoh-workspace",
+        "codoh-talk",
+        "codoh-git",
         "email-calendar",
         "wake-media",
         "appearance",

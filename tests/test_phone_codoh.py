@@ -45,7 +45,7 @@ def test_running_chats_come_first():
     found = chats(state)
     assert [c["id"] for c in found["chats"]] == ["c", "b", "a"]
     assert found["chats"][0]["where"] == "site"
-    assert found["folders"] == [{"path": "C:/code/app", "name": "app"}]
+    assert found["folders"] == [{"path": "C:/code/app", "name": "app", "chats": 2}]
 
 
 def test_codoh_through_the_page(tmp_path):

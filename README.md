@@ -24,7 +24,8 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **Your screen**: "what's this error?", or "watch me fill this in and tell me if I get it wrong".
 - **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
   OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
-  implement with Sonnet"), or let two of them discuss the plan; by typing or by voice.
+  implement with Sonnet"), or let two of them discuss the plan; by typing or by voice. Talk to
+  it while it works, commit and push from its source control, and follow it all on your phone.
 - **Act as**: a German teacher, a math tutor, with a board for code, maths and drawings.
 - **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once.
 - **Memory**: it remembers what you tell it, and the week's conversations.
@@ -34,7 +35,7 @@ your own Claude account (or your ChatGPT plan, or an API key).
   timers on the phone, tap and type on the screen, lamps, your commands, the camera,
   "Hey Siri, ask Abdoh", "where's my phone?", and a double-tap on the back of the iPhone for
   "Abdoh, look" at what's on its screen.
-
+ 
 The app's **Catalog** page lists every feature with what to say. [GUIDE.md](GUIDE.md) explains
 everything in detail: each feature, configuration, troubleshooting and known issues.
 

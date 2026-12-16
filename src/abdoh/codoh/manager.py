@@ -14,12 +14,16 @@ plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same 
 
 import copy
 import logging
+import re
 import threading
 import time
 from pathlib import Path
 
-from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git
+from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git, triage
+from abdoh.codoh import mentions as codoh_mentions
+from abdoh.codoh import side as codoh_side
 from abdoh.codoh import steps as runs
+from abdoh.codoh import titles as chat_titles
 from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh.codoh.agents import models as model_list
 from abdoh.codoh.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
@@ -29,8 +33,16 @@ from abdoh.config import Config
 log = logging.getLogger(__name__)
 
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
+HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
+UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
+# "@<this>" names a model even when no connected account has it ("@gpt-6.2" without ChatGPT):
+# Codoh says so. Any other unknown "@word" is plain text (ABDOH_EPIC_17.md, story 236).
+MODEL_LIKE = re.compile(
+    r"(?i)^(?:gpt|o\d|opus|sonnet|haiku|fable|claude|gemini|codex|grok|llama|mistral|qwen|"
+    r"deepseek|kimi|glm|astra|nova)"
+)
 NEW_CHAT = "New chat"
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
@@ -47,7 +59,6 @@ happened since, oldest first. The files on disk are as it left them.)
 (End of the summary.)
 
 """
-UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
 WHICH_MODEL = "Which one: {names}?"
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 # Codex for the ChatGPT plan (agents/codex_setup.py), by its state
@@ -89,6 +100,15 @@ OPENCODE_WHY = {
 RUNNER_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 # Tools that ask the user something rather than for permission: never answered by the mode.
 QUESTION = "AskUserQuestion"
+# Messages written while it works (story 240): their state, and the reaction on their corner.
+REACTIONS = {"deciding": "…", "pending": "👀", "on_card": "⏸", "delivered": "👀", "done": "✅",
+             "answering": "💬", "answered": "💬", "noted": "👍", "not_sent": "✖",
+             "queued": "🕒"}  # fmt: skip
+LIVE_STATES = ("deciding", "pending", "on_card", "answering")
+STEER = ("(While you worked, the user added: {said}. Take it into account and carry on from "
+         "where you stopped.)")  # fmt: skip
+QUEUE_PAUSED = "Stopped. {n} waiting."
+MERGED = "Here are my next messages, in order:\n{lines}"
 DECISIONS = (QUESTION, "ExitPlanMode")
 MODE_NAMES = {"ask": "Ask first", "auto_edit": "Auto-edit", "plan": "Plan only",
               "full": "Full access"}  # fmt: skip
@@ -200,6 +220,24 @@ class Chat:
         # Messages sent while a reply runs, sent when it ends (each is a dict with id, text,
         # raw, by_voice, by_phone, match, attachments).
         self.queue: list[dict] = []
+        # Talking to it while it works (story 240): user items waiting for a soft steer, one
+        # on its way (the interrupt was sent), those delivered in this turn (✅ when it ends),
+        # Stop pressed by the user, side answers for the next turn, the queue paused, and the
+        # read-only helper answering a side question.
+        self.steers: list[str] = []
+        self.soft = False
+        self.turn_steers: list[str] = []
+        self.user_stop = False
+        self.side_lines: list[str] = []
+        self.paused = False
+        self.helper = None
+        self.held: dict[str, float] = {}  # queued messages being edited -> since when
+        for item in self.items:  # cut by a restart: what was still on its way wasn't sent
+            if item.get("kind") == "user" and item.get("state") in LIVE_STATES:
+                item["state"], item["reaction"] = "not_sent", REACTIONS["not_sent"]
+            elif item.get("kind") == "side" and item.get("state") == "thinking":
+                item["state"] = "failed"
+                item["text"] = item.get("text") or "That answer was cut short."
         self.section = ""  # the step running now (its header item): its items go under it
         self.workers: dict[str, dict] = {}  # section_id -> parallel worker state (Story 223)
         run = self.run
@@ -247,8 +285,8 @@ class Chat:
         return item
 
     def summary(self) -> dict:
-        return {k: self.data.get(k) for k in ("id", "title", "folder", "agent", "account",
-                                               "model", "mode", "effort", "created",
+        return {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
+                                               "account", "model", "mode", "effort", "created",
                                                "updated")}  # fmt: skip
 
 
@@ -323,6 +361,7 @@ class Codoh:
         self._make_codex = make_codex or CodexChat
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
         self._make_agy = make_agy or AntigravityChat
+        self._timer = threading.Timer  # the queue's edit hold lets go (tests swap it)
         self.agy = agy or agy_setup.shared(cfg.app_dir)  # Antigravity for the Gemini plan
         self._make_opencode = make_opencode or opencode_module.OpenCodeChat
         self.opencode = opencode or opencode_module.shared(cfg.app_dir)  # OpenRouter's others
@@ -353,6 +392,14 @@ class Codoh:
         # Optional AI orchestrator planner callback (prompt: str -> raw JSON str), wired from
         # Abdoh's active AI brain so messy natural/dictated prompts are understood accurately.
         self.plan_with_ai = None
+        # One question to Abdoh's AI, answered apart from the user's conversation (prompt,
+        # seconds -> its answer, "" when no AI is ready): chat names, commit messages, where a
+        # message written during a run goes (ABDOH_EPIC_17.md). Set by the daemon.
+        self.ask_ai = None
+        self.name_wait = 90.0  # how long a vague first message waits for the answer to start
+        self.name_poll = 0.5
+        self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
+        self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
         global _ACTIVE
         _ACTIVE = self
 
@@ -538,6 +585,7 @@ class Codoh:
                     for c in chats:
                         if c["id"] == chat.data["id"]:
                             c["running"] = True
+                            c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
             "folders": folders,
@@ -593,6 +641,86 @@ class Codoh:
     def forget_folder(self, path: str) -> dict:
         self.store.forget_folder(path)
         return {"ok": True}
+
+    @staticmethod
+    def _same_folder(a: str, b: str) -> bool:
+        """The same folder, as Windows compares paths (case and slashes don't matter)."""
+        import os
+
+        norm = lambda p: os.path.normcase(os.path.normpath(str(p or "")))  # noqa: E731
+        return bool(str(a or "").strip()) and norm(a) == norm(b)
+
+    def remove_project(self, path: str) -> dict:
+        """Remove a project from Codoh: its chats are deleted (a running one is stopped first)
+        and the folder is forgotten. Nothing on disk is touched (ABDOH_EPIC_17.md, story 233).
+        Forgetting the folder alone wasn't enough: the chats list rebuilt it from its chats."""
+        ids = [c["id"] for c in self.store.chats() if self._same_folder(c.get("folder"), path)]
+        stopped = 0
+        for chat_id in ids:
+            with self._lock:
+                live = self._chats.get(chat_id)
+            if live is not None and live.running:
+                stopped += 1
+            self.delete(chat_id)
+        for f in self.store.folders():
+            if self._same_folder(f["path"], path):
+                self.store.forget_folder(f["path"])
+        log.info("Codoh: removed a project with %d chats", len(ids))
+        return {"ok": True, "chats": len(ids), "stopped": stopped}
+
+    # ----- source control (ABDOH_EPIC_17.md, story 238) -----
+
+    def git_op(self, path: str, repo: str, op: str, args: dict | None = None) -> dict:
+        """One git operation from the Changes tab (gitops.do's allowlist) in the project's
+        repository (or the nested one `repo` names). An operation that throws work away while
+        a chat works in that folder asks first ("busy"); args.force says go on."""
+        from abdoh.codoh import gitops
+
+        root = Path(str(path or ""))
+        if not root.is_dir():
+            return {"ok": False, "error": "That folder doesn't exist."}
+        target = self._repo_dir(root, str(repo or "").strip().replace("\\", "/").strip("/"))
+        if target is None:
+            return {"ok": False, "error": "That repository path is outside this project folder."}
+        args = dict(args or {})
+        if op in gitops.DESTRUCTIVE and not args.get("force_busy") and self._busy_in(root):
+            return {"ok": False, "busy": True,
+                    "error": "Codoh is working in this folder: stop it first?"}  # fmt: skip
+        if op == "ai_message":
+            return self._commit_message(target)
+        done = gitops.do(target, self.cfg.app_dir, op, args)
+        if op not in ("status", "diff", "branches", "stash_list", "log", "show", "commit_diff"):
+            self._paths_cache.pop(str(root), None)
+            said = "done" if done.get("ok") else done.get("error")
+            log.info("Codoh: git %s in %s: %s", op, target.name, said)
+        return done
+
+    def _busy_in(self, root: Path) -> bool:
+        with self._lock:
+            chats = list(self._chats.values())
+        here = str(root)
+        return any(c.running and self._same_folder(c.data.get("folder", ""), here) for c in chats)
+
+    def _commit_message(self, repo: Path) -> dict:
+        """A commit message Abdoh's AI writes from the staged diff, in the repo's style."""
+        from abdoh.codoh import gitops
+
+        if self.ask_ai is None:
+            return {"ok": False, "error": "Abdoh's AI isn't ready to write it."}
+        try:
+            ctx = gitops.commit_context(repo)
+        except gitops.GitFailed as e:
+            return {"ok": False, "error": e.error}
+        if not ctx["diff"].strip():
+            return {"ok": False, "error": "There are no changes to describe."}
+        try:
+            message = gitops.clean_message(self.ask_ai(gitops.message_prompt(ctx), 45.0))
+        except Exception:
+            log.debug("Codoh: the commit message failed", exc_info=True)
+            message = ""
+        if not message:
+            return {"ok": False, "error": "Abdoh's AI didn't write a message. Try again."}
+        return {"ok": True, "message": message}
 
     def changes(self, path: str, repo: str = "") -> dict:
         root = Path(path)
@@ -692,6 +820,33 @@ class Codoh:
         root = Path(str(folder or ""))
         statuses = self._git_statuses(root) if root.is_dir() else {}
         return workspace.find_files(root, query, limit=limit, statuses=statuses)
+
+    def paths(self, folder: str) -> dict:
+        """The project's files and folders for the @ picker, with git's states; kept 10 s
+        (the picker asks as you type)."""
+        from abdoh.codoh import workspace
+
+        root = Path(str(folder or ""))
+        key = str(root)
+        now = time.monotonic()
+        kept = self._paths_cache.get(key)
+        if kept is not None and now - kept[0] < 10.0:
+            return kept[1]
+        found = workspace.list_paths(root)
+        if found.get("ok"):
+            found["states"] = self._git_statuses(root) if root.is_dir() else {}
+            self._paths_cache[key] = (now, found)
+        return found
+
+    def read_document(self, folder: str, path: str) -> dict:
+        from abdoh.codoh import workspace
+
+        return workspace.read_document(Path(str(folder or "")), path)
+
+    def read_image(self, folder: str, path: str) -> dict:
+        from abdoh.codoh import workspace
+
+        return workspace.read_image(Path(str(folder or "")), path)
 
     def read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
         from abdoh.codoh import workspace
@@ -819,11 +974,14 @@ class Codoh:
                 "status": chat.status,
                 "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
                 "queued": [q["text"] for q in chat.queue],
+                "paused": chat.paused and bool(chat.queue),
                 "queue_items": [
                     {
                         "id": q["id"],
                         "text": q["text"],
                         "target": q.get("match"),
+                        "route_by": q.get("route_by", "user"),
+                        "now": bool(q.get("now")),
                         "attachments": [
                             {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
                             for a in q.get("attachments") or []
@@ -840,8 +998,91 @@ class Codoh:
             return {"ok": False}
         with chat.lock:
             chat.data["title"] = title
+            chat.data["title_by"] = "user"  # the AI never renames it now
             self._save(chat)
         return {"ok": True}
+
+    # ----- names (ABDOH_EPIC_17.md, story 235) -----
+
+    def _name_first(self, chat: Chat, text: str) -> None:
+        """A new chat's first message names it at once (`quick`), then Abdoh's AI names it
+        in the background: the send never waits. A vague message ("continue", "look at
+        this") waits for the start of the answer first. Called with the chat's lock."""
+        if chat.data.get("title") not in (None, "", NEW_CHAT):
+            return
+        chat.data["title"] = chat_titles.quick(text)[:TITLE_CHARS]
+        chat.data["title_by"] = "quick"
+        if self.ask_ai is not None:
+            self._namer(chat.data["id"], text, wait=chat_titles.vague(text))
+
+    @staticmethod
+    def _answer_start(chat: Chat) -> str:
+        return next((i.get("text") or "" for i in chat.items
+                     if i.get("kind") == "assistant" and i.get("text")), "")  # fmt: skip
+
+    def _namer(self, chat_id: str, first: str, wait: bool) -> None:
+        def work() -> None:
+            chat = self._chat(chat_id)
+            if chat is None:
+                return
+            answer = ""
+            if wait:
+                until = time.monotonic() + self.name_wait
+                while time.monotonic() < until:
+                    answer = self._answer_start(chat)
+                    if len(answer) >= 160 or (answer and not chat.running):
+                        break
+                    time.sleep(self.name_poll)
+            name = self._ask_name(chat_titles.prompt(first, Path(chat.data["folder"]).name, answer))
+            if not name:
+                return  # the quick name stays
+            with chat.lock:
+                if chat.data.get("title_by") == "user" or chat_id not in self._chats:
+                    return
+                chat.data["title"] = name
+                chat.data["title_by"] = "ai"
+                self._save(chat)
+            log.info("Codoh: a chat is named %r", name)
+
+        thread = threading.Thread(target=work, name="codoh-name", daemon=True)
+        self._namers = [t for t in self._namers if t.is_alive()] + [thread]
+        thread.start()
+
+    def _ask_name(self, prompt: str) -> str:
+        ask = self.ask_ai
+        if ask is None:
+            return ""
+        try:
+            return chat_titles.clean(ask(prompt, 20.0))[:TITLE_CHARS]
+        except Exception:
+            log.debug("Codoh: naming a chat failed", exc_info=True)
+            return ""
+
+    def name_with_ai(self, chat_id: str) -> dict:
+        """The chat's ⋯ menu: Abdoh's AI names it from the whole chat (also over a name the
+        user gave: they asked)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat isn't there."}
+        if self.ask_ai is None:
+            return {"ok": False, "error": "Abdoh's AI isn't ready to name it."}
+        with chat.lock:
+            said = [i.get("text") or "" for i in chat.items if i.get("kind") == "user"]
+            answers = [i.get("text") or "" for i in chat.items if i.get("kind") == "assistant"]
+            folder = Path(chat.data["folder"]).name
+        if not said:
+            return {"ok": False, "error": "Say something in the chat first."}
+        later = "\n".join(s for s in said[1:][-4:] if s)
+        first = said[0] + (f"\n\nLater the user said:\n{later}" if later else "")
+        tail = "\n…\n".join(a[:400] for a in answers[-2:] if a)
+        name = self._ask_name(chat_titles.prompt(first, folder, tail))
+        if not name:
+            return {"ok": False, "error": "Abdoh's AI didn't come up with a name."}
+        with chat.lock:
+            chat.data["title"] = name
+            chat.data["title_by"] = "ai"
+            self._save(chat)
+        return {"ok": True, "title": name}
 
     def delete(self, chat_id: str) -> dict:
         from abdoh.codoh import attachments as codoh_attachments
@@ -892,9 +1133,7 @@ class Codoh:
         if target is None or not target.is_file():
             return {"ok": False, "error": "That file wasn't found in this project."}
         try:
-            item = codoh_attachments.from_local_path(
-                self.store.root, chat_id, folder, str(target)
-            )
+            item = codoh_attachments.from_local_path(self.store.root, chat_id, folder, str(target))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "attachment": item}
@@ -929,6 +1168,7 @@ class Codoh:
         if chat is None:
             return {"ok": False, "error": "That chat is gone."}
         with chat.lock:
+            chat.paused = False
             if chat.queue:
                 chat.queue.clear()
                 chat.bump()
@@ -1028,6 +1268,7 @@ class Codoh:
         left = openrouter.known_credit(key)
         chat.credit_before = left
         if left is None:
+
             def read_credit() -> None:
                 try:
                     openrouter.credit_left(key)
@@ -1130,11 +1371,13 @@ class Codoh:
         by_phone: bool = False,
         attachments: list[dict] | None = None,
         target: str = "",
+        route: str = "",
     ) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
         says when the chat needs the user and when it's done), or from the phone (`by_phone`:
         the phone is told instead). `attachments`: attached files/images; `target`: optional
-        `account:model` for model-targeted queueing while the chat is busy."""
+        `account:model` for model-targeted queueing while the chat is busy. `route`: where a
+        message written while it works goes (codoh/triage.py; "" or "auto": Codoh picks)."""
         from abdoh.codoh import attachments as codoh_attachments
 
         text = str(text or "").strip()
@@ -1144,9 +1387,23 @@ class Codoh:
             return {"ok": False, "error": "Nothing to send."}
         if not text and attached:
             text = "Please inspect the attached file(s)."
+        route = route if route in triage.ROUTES else ""
+        decided = ""  # Auto, decided before the lock (the voice waits for where it went)
+        if chat.running and not route and not chat.section:
+            decided = triage.rules(text) or ""
+            if not decided and by_voice:
+                with chat.lock:
+                    context = self._triage_context(chat)
+                decided = triage.decide(text, self.ask_ai, *context)[0]
         # Run AI orchestration planner OUTSIDE chat.lock so UI polling stays responsive
         ai_decision: tuple[str, list[dict] | None] | None = None
         planner = self.plan_with_ai
+        if planner is None and self.ask_ai is not None:
+            ask = self.ask_ai
+
+            def planner(prompt: str) -> str:
+                return ask(prompt, 18.0)
+
         if planner is not None and not chat.running:
             with chat.lock:
                 groups = self._ready_groups()
@@ -1179,23 +1436,18 @@ class Codoh:
                 return refused
             if match is None and target:
                 match = self._model_entry(str(target))
-            if chat.running:  # it goes next, when this reply ends (and then it's its own)
+            if chat.running:  # it goes where the route says (story 240)
                 if match is not None and not rest and not attached:
                     return {"ok": False, "error": BUSY}
-                chat.queue.append(
-                    {
-                        "id": new_id(),
-                        "text": text,
-                        "raw": rest,
-                        "by_voice": by_voice,
-                        "by_phone": by_phone,
-                        "match": match,
-                        "attachments": attached,
-                    }
-                )
-                chat.bump()
-                log.info("Codoh: a message queued in %s", Path(chat.data["folder"]).name)
-                return {"ok": True, "queued": True}
+                pick = route or decided
+                if match is not None or chat.section or pick == "after":
+                    # it goes next, when this reply ends (and then it's its own)
+                    self._enqueue(chat, text, rest, by_voice, by_phone, match, attached,
+                                  route_by="user" if route else "auto")  # fmt: skip
+                    log.info("Codoh: a message queued in %s", Path(chat.data["folder"]).name)
+                    return {"ok": True, "queued": True}
+                return self._while_working(chat, text, attached, by_voice, by_phone, pick,
+                                           "user" if route else "auto")  # fmt: skip
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": FOLDER_GONE}
@@ -1213,12 +1465,13 @@ class Codoh:
             user_fields = {"text": said}
             if attached:
                 user_fields["attachments"] = [
-                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
-                    for a in attached
+                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
                 ]
+            pointed = codoh_mentions.find(chat.data["folder"], said)
+            if pointed:
+                user_fields["mentions"] = codoh_mentions.for_item(pointed)
             chat.add("user", **user_fields)
-            if chat.data.get("title") in (None, "", NEW_CHAT):
-                chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
+            self._name_first(chat, text)
             self._save(chat)
             log.info(
                 "Codoh: a request in %s with %s",
@@ -1227,18 +1480,496 @@ class Codoh:
             )
             return self._run(chat, text, attachments=attached)
 
+    # ----- talking to it while it works (story 240) -----
+
+    def _background(self, work) -> None:
+        """Work that mustn't hold the chat's lock (an agent call, an AI call); tests run it
+        at once."""
+        threading.Thread(target=work, name="abdoh-codoh-route", daemon=True).start()
+
+    def _enqueue(self, chat: Chat, text: str, raw: str, by_voice: bool, by_phone: bool,
+                 match: dict | None, attached: list[dict] | None, route_by: str = "user",
+                 item_id: str = "") -> dict:  # fmt: skip
+        entry = {"id": new_id(), "text": text, "raw": raw, "by_voice": by_voice,
+                 "by_phone": by_phone, "match": match, "attachments": list(attached or []),
+                 "route_by": route_by}  # fmt: skip
+        if item_id:
+            entry["item"] = item_id  # its message in the chat (hidden while it waits)
+        chat.queue.append(entry)
+        chat.bump()
+        return entry
+
+    def _mark(self, chat: Chat, item: dict, state: str, **fields) -> None:
+        item["state"] = state
+        item["reaction"] = REACTIONS.get(state, "")
+        item.update(fields)
+        chat.bump(item)
+
+    @staticmethod
+    def _triage_context(chat: Chat) -> tuple[str, str, str]:
+        """(the task that runs, what it does now, its last lines), for Auto."""
+        task = next((i.get("text", "") for i in reversed(chat.items)
+                     if i.get("kind") == "user" and not i.get("route")), "")  # fmt: skip
+        last = next((i.get("text", "") for i in reversed(chat.items)
+                     if i.get("kind") == "assistant"), "")  # fmt: skip
+        return task, chat.status, last
+
+    def _user_item(self, chat: Chat, text: str, attached: list[dict] | None, **fields) -> dict:
+        user_fields = {"text": text, **fields}
+        if attached:
+            user_fields["attachments"] = [
+                {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
+            ]
+        pointed = codoh_mentions.find(chat.data["folder"], text)
+        if pointed:
+            user_fields["mentions"] = codoh_mentions.for_item(pointed)
+        return chat.add("user", **user_fields)
+
+    def _while_working(self, chat: Chat, text: str, attached: list[dict], by_voice: bool,
+                       by_phone: bool, pick: str, by: str) -> dict:  # fmt: skip
+        """A message written while the reply runs (the chat's lock is held): it takes its
+        route, or Auto decides it (the message shows "Deciding" until then)."""
+        if attached and pick != "stop":
+            pick = "after"  # files go with a turn of their own
+        if pick == "after" or (not pick and self.ask_ai is None):
+            self._enqueue(chat, text, text, by_voice, by_phone, None, attached, route_by=by)
+            return {"ok": True, "queued": True}
+        item = self._user_item(chat, text, attached, route=pick or "auto", route_by=by)
+        if by_phone:
+            item["by_phone"] = True
+        if not pick:
+            self._mark(chat, item, "deciding")
+            context = self._triage_context(chat)
+            self._background(lambda: self._decide(chat, item["id"], context))
+            return {"ok": True, "route": "auto", "item": item["id"]}
+        todo = self._route(chat, item, pick, by)
+        if todo is not None:
+            self._background(todo)
+        return {"ok": True, "route": pick, "item": item["id"], "queued": pick == "stop"}
+
+    def _decide(self, chat: Chat, item_id: str, context: tuple[str, str, str]) -> None:
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            text = (item or {}).get("text", "")
+        route, why = triage.decide(text, self.ask_ai, *context)
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            if item is None or item.get("state") != "deciding":
+                return  # the user moved it meanwhile
+            item["why"] = why
+            todo = self._route(chat, item, route, "auto")
+        if todo is not None:
+            todo()
+
+    def _route(self, chat: Chat, item: dict, route: str, by: str):
+        """Send a message where `route` says (the lock is held). Returns the work to do
+        without the lock, or None."""
+        item["route"], item["route_by"] = route, by
+        text = item.get("text", "")
+        item_id = item["id"]
+        if route == "noted":
+            self._mark(chat, item, "noted")
+            return None
+        if route == "side":
+            self._mark(chat, item, "answering")
+            card = chat.add("side", parent=item_id, text="", state="thinking", by={})
+            return lambda: self._side_answer(chat, item_id, card["id"])
+        if not chat.running:  # the reply ended meanwhile: it's an ordinary message now
+            self._mark(chat, item, "sent")
+            return lambda: self._start_with(chat, item_id)
+        if route in ("after", "stop"):
+            self._mark(chat, item, "queued")
+            entry = self._enqueue(chat, text, text, bool(item.get("by_voice")),
+                                  bool(item.get("by_phone")), None, [], route_by=by,
+                                  item_id=item_id)  # fmt: skip
+            if route == "stop":
+                chat.queue.remove(entry)
+                entry["now"] = True
+                chat.queue.insert(0, entry)
+                chat_id = chat.data["id"]
+                return lambda: self.stop(chat_id)
+            return None
+        card = self._waiting_card(chat)
+        if card is not None:  # it joins the approval: Allow / Deny + send note
+            card.setdefault("notes", []).append(item_id)
+            self._mark(chat, item, "on_card", card=card["id"])
+            chat.bump(card)
+            return None
+        self._mark(chat, item, "pending")
+        return lambda: self._steer_now(chat, item_id)
+
+    @staticmethod
+    def _waiting_card(chat: Chat) -> dict | None:
+        return next((i for i in reversed(chat.items) if i.get("kind") == "approval"
+                     and i.get("state") == "waiting" and not i.get("section")), None)  # fmt: skip
+
+    def _start_with(self, chat: Chat, item_id: str) -> None:
+        """A message that missed the reply it was for: it starts the next one."""
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            if item is None:
+                return
+            if chat.running:  # another reply started meanwhile: after it
+                self._mark(chat, item, "queued")
+                self._enqueue(chat, item["text"], item["text"], False,
+                              bool(item.get("by_phone")), None, [], item_id=item_id)  # fmt: skip
+                return
+            self._run(chat, item.get("text", ""))
+
+    def _steer_now(self, chat: Chat, item_id: str) -> None:
+        """Add a message to the running task: natively when the agent can (Codex's
+        turn/steer), else softly at the next safe point."""
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            proc = chat.proc
+            if item is None or item.get("state") != "pending":
+                return
+        took = False
+        steer = getattr(proc, "steer", None) if proc is not None else None
+        if steer is not None and chat.running:
+            try:
+                took = bool(steer(item.get("text", "")))
+            except Exception:
+                log.debug("Codoh: the agent's steer failed", exc_info=True)
+        with chat.lock:
+            if item.get("state") != "pending":
+                return
+            if not chat.running:  # the reply ended meanwhile
+                self._mark(chat, item, "sent")
+                self._run(chat, item.get("text", ""))
+                return
+            if took:
+                self._mark(chat, item, "delivered")
+                chat.turn_steers.append(item_id)
+                return
+            if item_id not in chat.steers:
+                chat.steers.append(item_id)
+            go = self._soft_ready(chat)
+        if go and proc is not None:
+            proc.interrupt()
+
+    def _soft_ready(self, chat: Chat) -> bool:
+        """A soft steer goes now: something waits, and this is a safe point (no tool runs,
+        no approval waits). Marks it on its way; the caller interrupts."""
+        if not chat.steers or chat.soft or not chat.running or chat.section or chat.user_stop:
+            return False
+        for item in chat.items[-80:]:
+            if item.get("kind") == "approval" and item.get("state") == "waiting":
+                return False
+            if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
+                return False
+        chat.soft = True
+        chat.status = "Adding your words"
+        chat.bump()
+        return True
+
+    def _steered(self, chat: Chat) -> str:
+        """The soft steer's turn: what was added, for the agent to carry on with."""
+        for item_id in chat.turn_steers:
+            if item_id in chat.by_id:
+                self._mark(chat, chat.by_id[item_id], "done")
+        ids = [i for i in chat.steers if i in chat.by_id]
+        chat.steers = []
+        said = " and ".join(f"«{chat.by_id[i].get('text', '')}»" for i in ids)
+        for item_id in ids:
+            self._mark(chat, chat.by_id[item_id], "delivered")
+        chat.turn_steers = ids
+        return STEER.format(said=said)
+
+    def _turn_over(self, chat: Chat) -> None:
+        """A reply ended for good: what reached it is done; what didn't is "Not sent"."""
+        for item_id in chat.turn_steers:
+            if item_id in chat.by_id:
+                self._mark(chat, chat.by_id[item_id], "done")
+        chat.turn_steers = []
+        chat.steers = []
+        for item in chat.items[-200:]:
+            if item.get("kind") == "user" and item.get("state") in ("pending", "on_card",
+                                                                     "deciding"):  # fmt: skip
+                self._mark(chat, item, "not_sent")
+
+    def reroute(self, chat_id: str, item_id: str, route: str) -> dict:
+        """ "Change": a message written while it works goes elsewhere (or, not sent, now)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        if route not in triage.ROUTES:
+            return {"ok": False, "error": "Pick where it goes."}
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            movable = ("deciding", "pending", "on_card", "noted", "not_sent", "answered")
+            if item is None or item.get("kind") != "user" or item.get("state") not in movable:
+                return {"ok": False, "error": "That one can't move anymore."}
+            if item_id in chat.steers:
+                chat.steers.remove(item_id)
+            card = chat.by_id.get(item.pop("card", "") or "")
+            if card is not None and item_id in card.get("notes", []):
+                card["notes"].remove(item_id)
+                chat.bump(card)
+            todo = self._route(chat, item, route, "user")
+            self._save(chat)
+        if todo is not None:
+            self._background(todo)
+        return {"ok": True, "rev": chat.rev}
+
+    # ... side answers
+
+    def _side_answer(self, chat: Chat, user_id: str, card_id: str) -> None:
+        with chat.lock:
+            question = chat.by_id.get(user_id, {}).get("text", "")
+            lines = codoh_side.lines(chat.items)
+            status, tools = chat.status, codoh_side.recent(chat.items)
+        answer = codoh_side.first_tier(self.ask_ai, lines, status, tools, question)
+        tier = "ai"
+        if codoh_side.needs_code(answer):
+            tier = "helper"
+            answer = self._side_helper(chat, card_id, question)
+        with chat.lock:
+            card, user = chat.by_id.get(card_id), chat.by_id.get(user_id)
+            if card is None or user is None:
+                return
+            if answer:
+                card.update(text=answer, state="done", tier=tier)
+                chat.side_lines.append(codoh_side.next_turn_line(question, answer))
+            else:
+                card.update(text=codoh_side.FAILED, state="failed", tier=tier)
+            chat.bump(card)
+            self._mark(chat, user, "answered")
+            self._save(chat)
+
+    def _helper_model(self, chat: Chat) -> dict:
+        """The read-only helper: the chat's plan, with its quickest model."""
+        data = chat.data
+        quick = {"claude": "haiku"}.get(data["account"], data.get("model") or "")
+        return {"account": data["account"], "agent": data["agent"], "model": quick}
+
+    def _side_helper(self, chat: Chat, card_id: str, question: str) -> str:
+        """The second tier: a read-only helper (Plan only, its own session) reads the project
+        and answers; its words stream into the card. One per chat at a time."""
+        with chat.lock:
+            if chat.helper is not None:
+                return ""
+            chat.helper = True  # taken
+            model = self._helper_model(chat)
+        finished = threading.Event()
+        parts: list[str] = []
+        holder: list = []
+
+        def on_event(event: dict) -> None:
+            kind = event.get("type")
+            if kind == "text":
+                parts.append(str(event.get("delta") or ""))
+                with chat.lock:
+                    card = chat.by_id.get(card_id)
+                    if card is not None:
+                        card["text"] = "".join(parts)
+                        card["tier"] = "helper"
+                        chat.bump(card)
+            elif kind == "approval" and holder:
+                if codoh_side.may_do(event.get("tool", ""), event.get("input")):
+                    holder[0].answer(event.get("id", ""), True, data=event.get("input"))
+                else:
+                    holder[0].answer(event.get("id", ""), False, note=codoh_side.READ_ONLY)
+            elif kind == "done":
+                finished.set()
+
+        try:
+            proc = self._spawn_worker_agent(chat, model, "plan", on_event, effort="low")
+            holder.append(proc)
+            with chat.lock:
+                chat.helper = proc
+            proc.send(codoh_side.HELPER_PROMPT.format(question=question))
+            finished.wait(codoh_side.HELPER_SECONDS)
+        except Exception:
+            log.info("Codoh: the side helper couldn't answer", exc_info=True)
+        finally:
+            if holder:
+                try:
+                    holder[0].close()
+                except Exception:
+                    pass
+            with chat.lock:
+                chat.helper = None
+        return "".join(parts).strip()
+
+    def side_to_agent(self, chat_id: str, card_id: str, how: str) -> dict:
+        """A side answer's buttons: "tell" (the question and answer are added to the task),
+        "ask" (the question goes to the agent, after this reply)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            card = chat.by_id.get(card_id)
+            user = chat.by_id.get((card or {}).get("parent", ""))
+            if card is None or user is None:
+                return {"ok": False, "error": "That answer is gone."}
+            question = user.get("text", "")
+            if how == "tell":
+                text = f"(I asked «{question}» and was told: «{card.get('text', '')}»)"
+            else:
+                text = question
+            card["sent"] = how
+            chat.bump(card)
+        return self.send(chat_id, text, route="steer" if how == "tell" else "after")
+
+    # ... the queue
+
+    def queue_edit(self, chat_id: str, entry_id: str, text: str) -> dict:
+        chat = self._chat(chat_id)
+        text = str(text or "").strip()
+        if chat is None or not text:
+            return {"ok": False, "error": "Nothing to keep."}
+        with chat.lock:
+            entry = next((q for q in chat.queue if q["id"] == entry_id), None)
+            if entry is None:
+                chat.held.pop(entry_id, None)
+                return {"ok": False, "error": "That one was sent already."}
+            entry["text"] = entry["raw"] = text
+            hidden = chat.by_id.get(entry.get("item", ""))
+            if hidden is not None:
+                hidden["text"] = text
+            chat.bump()
+        return self.queue_hold(chat_id, entry_id, False)
+
+    def queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
+        """A queued message being edited waits: the reply ending doesn't send the queue until
+        the edit is kept or dropped (or HOLD_SECONDS pass). Let go, it goes if Codoh is idle."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            if on:
+                if not any(q["id"] == entry_id for q in chat.queue):
+                    return {"ok": False, "error": "That one was sent already."}
+                chat.held[entry_id] = self._now()
+                timer = self._timer(HOLD_SECONDS + 1, self._drain_if_idle, args=(chat_id,))
+                timer.daemon = True
+                timer.start()
+                return {"ok": True}
+            chat.held.pop(entry_id, None)
+        return self._drain_if_idle(chat_id)
+
+    def _held(self, chat: Chat) -> bool:
+        """A queued message is being edited (holds older than HOLD_SECONDS are let go)."""
+        now = self._now()
+        ids = {q["id"] for q in chat.queue}
+        chat.held = {k: t for k, t in chat.held.items() if k in ids and now - t < HOLD_SECONDS}
+        return bool(chat.held)
+
+    def _drain_if_idle(self, chat_id: str) -> dict:
+        """The queue's next message goes, when nothing runs, holds it or paused it."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": True}
+        with chat.lock:
+            if chat.running or chat.paused or not chat.queue or self._held(chat):
+                return {"ok": True}
+            entry = self._pop_queue(chat)
+        return self.send(chat_id, entry["text"], by_voice=entry.get("by_voice", False),
+                         by_phone=entry.get("by_phone", False),
+                         attachments=entry.get("attachments"))  # fmt: skip
+
+    def queue_move(self, chat_id: str, entry_id: str, index: int) -> dict:
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            entry = next((q for q in chat.queue if q["id"] == entry_id), None)
+            if entry is None:
+                return {"ok": False, "error": "That one was sent already."}
+            chat.queue.remove(entry)
+            chat.queue.insert(max(0, min(int(index), len(chat.queue))), entry)
+            chat.bump()
+        return {"ok": True}
+
+    def queue_send_now(self, chat_id: str, entry_id: str) -> dict:
+        """A queued message goes now: added to the running task, or sent when idle."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            entry = next((q for q in chat.queue if q["id"] == entry_id), None)
+            if entry is None:
+                return {"ok": False, "error": "That one was sent already."}
+            chat.queue.remove(entry)
+            chat.bump()
+            running = chat.running
+        if running and not entry.get("attachments") and entry.get("match") is None:
+            return self.send(chat_id, entry["text"], by_phone=entry.get("by_phone", False),
+                             route="steer")  # fmt: skip
+        if running:
+            with chat.lock:
+                chat.queue.insert(0, entry)
+                entry["now"] = True
+            return self.stop(chat_id)
+        return self.send(chat_id, entry["text"], by_phone=entry.get("by_phone", False),
+                         attachments=entry.get("attachments"))  # fmt: skip
+
+    def queue_resume(self, chat_id: str) -> dict:
+        """The paused queue (after Stop) goes on: its next message is sent."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            chat.paused = False
+            chat.bump()
+            if chat.running or not chat.queue:
+                return {"ok": True}
+            entry = self._pop_queue(chat)
+        return self.send(chat_id, entry["text"], by_voice=entry.get("by_voice", False),
+                         by_phone=entry.get("by_phone", False),
+                         attachments=entry.get("attachments"))  # fmt: skip
+
+    def _pop_queue(self, chat: Chat, most: int = 0) -> dict:
+        """The next queued message; those after it for the same model go with it, as one
+        numbered turn."""
+        first = chat.queue.pop(0)
+        group = [first]
+        while (
+            not first.get("now")
+            and chat.queue
+            and first.get("match") is None
+            and chat.queue[0].get("match") is None
+            and not chat.queue[0].get("now")
+            and (not most or len(group) < most)
+        ):
+            group.append(chat.queue.pop(0))
+        chat.bump()
+        if len(group) == 1:
+            return first
+        lines = "\n".join(f"{n}. {g['text']}" for n, g in enumerate(group, 1))
+        return {**first, "text": MERGED.format(lines=lines),
+                "attachments": [a for g in group for a in g.get("attachments") or []],
+                "by_voice": any(g.get("by_voice") for g in group),
+                "by_phone": any(g.get("by_phone") for g in group)}  # fmt: skip
+
+    def _pause_queue(self, chat: Chat) -> None:
+        """Stop pauses the queue: "Stopped. 2 waiting." with Send next and Clear."""
+        chat.paused = True
+        text = QUEUE_PAUSED.format(n=len(chat.queue))
+        last = chat.items[-1] if chat.items else {}
+        if last.get("kind") == "note" and last.get("text") == "Stopped.":
+            last.update(text=text, queue_paused=True)
+            chat.bump(last)
+        else:
+            chat.add("note", text=text, queue_paused=True)
+
     def _mention(self, chat: Chat, text: str) -> tuple[dict | None, str, dict | None]:
         """ "@sonnet add the tests": (that model, "add the tests", None). Without a mention:
         (None, the text, None). A name that isn't one model: (None, "", the answer saying so,
         with the `choices` when it's one of a few)."""
         if not text.lstrip().startswith("@"):
             return None, text, None
+        if codoh_mentions.starts_with_one(chat.data["folder"], text):
+            return None, text, None  # "@src/app.py fix it": a file, not a model (story 236)
         groups = self._ready_groups()  # the chat's own account first, then the user's order
         groups.sort(key=lambda g: g["account"] != chat.data["account"])
         found, rest, name = model_list.mention(text, groups)
         if found is None:
             return None, text, None
         if not found:
+            if not MODEL_LIKE.match(name or ""):
+                return None, text, None  # "@sam", "@dataclass": plain text (story 236)
             return None, "", {"ok": False, "error": UNKNOWN_MODEL.format(name=name), "typed": name}
         if len(found) > 1:
             names = " or ".join(f"{m['name']} ({ACCOUNTS[m['account']]})" for m in found)
@@ -1279,6 +2010,10 @@ class Codoh:
             self._joins(chat)
         handoff = chat.data.pop("handoff", "") if join else ""
         prompt, images = codoh_attachments.prepare_prompt(text, attachments)
+        prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
+        if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
+            prompt += codoh_side.next_turn_note(chat.side_lines)
+            chat.side_lines = []
         full = handoff + prompt if handoff else prompt
         try:
             refused = self._credit_first(chat)
@@ -1354,6 +2089,7 @@ class Codoh:
         with chat.lock:
             workers = list(chat.workers.values())
             proc = chat.proc
+            chat.user_stop = True  # not a soft steer: it stops for real
             if workers or proc is not None:
                 chat.status = "Stopping"
                 chat.bump()
@@ -1397,6 +2133,10 @@ class Codoh:
             else:
                 chat.status = "Working" if allow else "Thinking"
                 agent = chat.proc
+            note = "The user skipped the question." if item.get("tool") == QUESTION else ""
+            notes = self._card_notes(chat, item, allow)
+            if notes and not allow:
+                note = f"{note} {notes}".strip()
             chat.bump(item)
         if agent is not None:
             agent.answer(
@@ -1404,9 +2144,30 @@ class Codoh:
                 allow,
                 data=data,
                 rules=item.get("suggestions") if decision == "always" else None,
-                note="The user skipped the question." if item.get("tool") == QUESTION else "",
+                note=note,
             )
         return {"ok": True}
+
+    def _card_notes(self, chat: Chat, card: dict, allow: bool) -> str:
+        """Messages written while an approval waited joined its card (story 240). Denied: they
+        go with the answer, as its reason. Allowed: they're added to the task at the next safe
+        point (after the tool's result)."""
+        ids = [i for i in card.get("notes") or [] if i in chat.by_id]
+        if not ids:
+            return ""
+        card["notes_sent"] = "deny" if not allow else "allow"
+        said = []
+        for item_id in ids:
+            user = chat.by_id[item_id]
+            if allow:
+                self._mark(chat, user, "pending")
+                if item_id not in chat.steers:
+                    chat.steers.append(item_id)
+            else:
+                said.append(f"«{user.get('text', '')}»")
+                self._mark(chat, user, "delivered")
+                chat.turn_steers.append(item_id)
+        return f"The user added: {' '.join(said)}" if said else ""
 
     @staticmethod
     def _mode_allows(mode: str, tool: str) -> bool:
@@ -1451,8 +2212,7 @@ class Codoh:
                 {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attachments
             ]
         chat.add("user", **user_fields)
-        if chat.data.get("title") in (None, "", NEW_CHAT):
-            chat.data["title"] = " ".join(text.split())[:TITLE_CHARS]
+        self._name_first(chat, text)
         run = {"goal": text, "state": "planned", "current": 0,
                "mode": chat.data.get("mode", DEFAULT_MODE), "started": 0.0,
                "attachments": list(attachments or []),
@@ -1677,13 +2437,10 @@ class Codoh:
             step = run["steps"][idx]
             model = step["model"]
             name = runs.step_name(step)
-            mode = (
-                step.get("mode")
-                or (
-                    run["mode"]
-                    if run.get("mode_override")
-                    else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
-                )
+            mode = step.get("mode") or (
+                run["mode"]
+                if run.get("mode_override")
+                else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
             )
             effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
             header = chat.add(
@@ -1786,9 +2543,7 @@ class Codoh:
             chat.status = "Waiting for you"
         else:
             count = len(chat.workers)
-            chat.status = (
-                f"{count} agents working" if count > 1 else "1 agent finishing"
-            )
+            chat.status = f"{count} agents working" if count > 1 else "1 agent finishing"
         chat.bump()
 
     def _on_worker_event(self, chat: Chat, section_id: str, event: dict) -> None:
@@ -1978,11 +2733,7 @@ class Codoh:
                             said = self._done_notice(chat, {"error": failed_s.get("error")})
                     else:
                         after = next(
-                            (
-                                i
-                                for i, s in enumerate(run["steps"])
-                                if s.get("state") == "waiting"
-                            ),
+                            (i for i, s in enumerate(run["steps"]) if s.get("state") == "waiting"),
                             None,
                         )
                         if after is None:
@@ -2023,13 +2774,10 @@ class Codoh:
         chat.section = ""  # the header isn't under the step before
         talkers = step.get("with") or []
         name = " & ".join(t["name"] for t in talkers) if talkers else model["name"]
-        mode = (
-            step.get("mode")
-            or (
-                run["mode"]
-                if run.get("mode_override")
-                else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
-            )
+        mode = step.get("mode") or (
+            run["mode"]
+            if run.get("mode_override")
+            else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
         )
         effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
         header = chat.add("step", n=n + 1, of=len(run["steps"]), kind_of=step["kind"],
@@ -2080,10 +2828,7 @@ class Codoh:
             self._step_failed(chat, run, ready.get("why") or NOT_READY)
             return None
         self._switch_to(chat, model)
-        turn_mode = (
-            step.get("mode")
-            or (run["mode"] if run.get("mode_override") else "plan")
-        )
+        turn_mode = step.get("mode") or (run["mode"] if run.get("mode_override") else "plan")
         if chat.data.get("mode") != turn_mode:
             chat.data["mode"] = turn_mode
             if chat.proc is not None:
@@ -2677,6 +3422,15 @@ class Codoh:
         health.failed(HEALTH.get(account, account), "limit", error, until, self._now, resets)
 
     def _on_event(self, chat: Chat, event: dict) -> None:
+        self._on_agent_event(chat, event)
+        if event.get("type") == "tool_result":  # a safe point: a soft steer may go now
+            with chat.lock:
+                go = self._soft_ready(chat)
+                proc = chat.proc
+            if go and proc is not None:
+                proc.interrupt()
+
+    def _on_agent_event(self, chat: Chat, event: dict) -> None:
         kind = event.get("type")
         resend = None
         queued_send = None
@@ -2796,17 +3550,33 @@ class Codoh:
                     said = runs.step_notice(run, before)  # away: each step, on the phone
             elif kind == "done":
                 self._cost_after(chat)
-                resend = self._done(chat, event)
+                user_stop, chat.user_stop = chat.user_stop, False
+                chat.soft = False
+                stopped = bool(event.get("stopped"))
+                failed = event.get("error") or event.get("limit")
+                if chat.steers and not user_stop and not failed:
+                    # a soft steer (or the reply ended first): it carries on with what was
+                    # added, without "Stopped.", the queue kept, nothing announced
+                    self._settle(chat, event)
+                    resend = self._steered(chat)
+                    chat.status = "Thinking"
+                    self._save(chat)
+                    said = ""
+                else:
+                    self._turn_over(chat)
+                    resend = self._done(chat, event)
                 if resend is None:
-                    if (
-                        not event.get("stopped")
-                        and chat.queue
-                        and chat.queue[0].get("match") is None
-                    ):
-                        queued_send = chat.queue.pop(0)
-                        chat.bump()
+                    if chat.queue and chat.queue[0].get("now"):  # "Stop and send"
+                        queued_send = self._pop_queue(chat)
+                    elif stopped and chat.queue:  # Stop pauses the queue, it isn't dropped
+                        self._pause_queue(chat)
+                        self._save(chat)
+                    elif chat.paused or not chat.queue or self._held(chat):
+                        pass  # paused, empty, or one is being edited (sent when kept)
+                    elif chat.queue[0].get("match") is None:
+                        queued_send = self._pop_queue(chat)
                     else:
-                        resend = self._next_queued(chat, stopped=bool(event.get("stopped")))
+                        resend = self._next_queued(chat, stopped=False)
                     if queued_send is not None or resend is not None:
                         said = ""  # not done: the next message goes now
                     elif self._speaks_up(chat) and not event.get("stopped"):

@@ -154,6 +154,7 @@ class CodexChat:
         self._thread_model = ""  # the model Codex picked when the chat didn't say
         self._was_plan = False
         self._turn = ""  # the turn running now
+        self._no_steer = False  # this Codex has no turn/steer (the manager steers softly)
         self.busy = False
         self._stopping = False
         self._started_at = 0.0
@@ -335,6 +336,24 @@ class CodexChat:
             server = self._server
         if self._turn:
             threading.Thread(target=self._interrupt, args=(server,), daemon=True).start()
+
+    def steer(self, text: str) -> bool:
+        """Add the user's words to the turn that runs now (the app server's `turn/steer`).
+        False when it can't (an older Codex, no turn yet): the manager then steers softly."""
+        with self._lock:
+            if not self.busy or not self.alive() or not self._turn or self._no_steer:
+                return False
+            server, turn = self._server, self._turn
+        params = {"threadId": self.session_id, "expectedTurnId": turn,
+                  "input": [{"type": "text", "text": text}]}  # fmt: skip
+        try:
+            server.request("turn/steer", params, timeout=10.0)
+        except AppServerError as e:
+            if not e.gone:
+                self._no_steer = True  # this Codex doesn't know it: don't ask again
+            log.info("Codoh: Codex didn't take the steer: %s", e)
+            return False
+        return True
 
     def _interrupt(self, server: AppServer) -> None:
         try:

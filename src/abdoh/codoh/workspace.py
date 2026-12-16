@@ -139,11 +139,7 @@ def list_dir(
                     continue
                 if is_dir:
                     prefix = rel_posix + "/"
-                    dir_state = (
-                        "changed"
-                        if any(k.startswith(prefix) for k in statuses)
-                        else ""
-                    )
+                    dir_state = "changed" if any(k.startswith(prefix) for k in statuses) else ""
                     dirs.append(
                         {
                             "name": name,
@@ -248,6 +244,32 @@ def find_files(
         "files": [item[2] for item in matches[:limit]],
         "truncated": len(matches) > limit or scanned > MAX_SCAN_FILES,
     }
+
+
+def list_paths(folder: Path) -> dict:
+    """Every file and folder of the project (not node_modules and the like), as paths from its
+    root ("src/app.py", "src/" for a folder): what Codoh's @ picker ranks while you type
+    (ABDOH_EPIC_17.md, story 236)."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    files: list[str] = []
+    folders: list[str] = []
+    truncated = False
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        dirnames[:] = sorted((d for d in dirnames if d not in IGNORE_DIRS), key=str.lower)
+        base = Path(dirpath)
+        rel_dir = base.relative_to(root_resolved).as_posix()
+        prefix = "" if rel_dir == "." else rel_dir + "/"
+        folders.extend(prefix + d + "/" for d in dirnames)
+        for name in sorted(filenames, key=str.lower):
+            files.append(prefix + name)
+        if len(files) > MAX_SCAN_FILES:
+            truncated = True
+            break
+    return {"ok": True, "files": files[:MAX_SCAN_FILES], "folders": folders,
+            "truncated": truncated}  # fmt: skip
 
 
 def read_file_preview(
@@ -370,3 +392,68 @@ def open_in_editor(
     if open_path is not None:
         open_path(target if target.is_dir() else target.parent)
     return {"ok": True, "editor": "Explorer"}
+
+
+# ----- Markdown files read as documents (ABDOH_EPIC_17.md, story 237) -----
+
+MAX_DOC_BYTES = 512 * 1024
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+}
+
+
+def read_document(folder: Path, path: str) -> dict:
+    """A text file whole (up to 512 KB), for Preview's rendered Markdown."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    target = resolve_inside(root_resolved, path)
+    if target is None:
+        return {"ok": False, "error": "That file is outside this project folder."}
+    if not target.is_file():
+        return {"ok": False, "error": "That file wasn't found in this project."}
+    try:
+        with target.open("rb") as fh:
+            raw = fh.read(MAX_DOC_BYTES + 1)
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
+    if b"\x00" in raw[:4096]:
+        return {"ok": False, "error": "That isn't a text file."}
+    cut = len(raw) > MAX_DOC_BYTES
+    text = raw[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
+    return {"ok": True, "path": target.relative_to(root_resolved).as_posix(), "text": text,
+            "truncated": cut}  # fmt: skip
+
+
+def read_image(folder: Path, path: str) -> dict:
+    """A project image as a data URL (for a Markdown file's pictures): inside the project, a
+    picture by its name, at most 5 MB."""
+    import base64
+
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    target = codoh_git.inside(root_resolved, str(path or "").split("#")[0].split("?")[0])
+    if target is None or not target.is_file():
+        return {"ok": False, "error": "That picture isn't in this project."}
+    kind = IMAGE_TYPES.get(target.suffix.lower())
+    if kind is None:
+        return {"ok": False, "error": "That isn't a picture."}
+    try:
+        if target.stat().st_size > MAX_IMAGE_BYTES:
+            return {"ok": False, "error": "That picture is over 5 MB."}
+        data = target.read_bytes()
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't read that picture: {e.strerror or e}"}
+    return {"ok": True, "url": f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"}
