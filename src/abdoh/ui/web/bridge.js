@@ -528,7 +528,7 @@ function demoRoute(chat, text, route) {
           if (/project|portfolio/i.test(text)) {  // Claude asks which one
             const q = item("approval", { request_id: "q1", tool: "AskUserQuestion", kind_of: "question", title: "", detail: "", description: "", diff: "", suggestions: [], state: "waiting",
               input: { questions: [{ question: "Which project should I add to the portfolio?", header: "Project", multiSelect: false, options: [
-                { label: "Abdoh", description: "The voice assistant in C:\\codex\\abdoh_the_assistant" },
+                { label: "Abdoh (Recommended)", description: "The voice assistant in C:\\codex\\abdoh_the_assistant" },
                 { label: "Q-Wordle", description: "The word game, last changed in October" },
                 { label: "VoiceOasis", description: "The meditation app" }] }] } });
             chat.items.push(q); chat.status = "Waiting for you"; chat.ask = q;
