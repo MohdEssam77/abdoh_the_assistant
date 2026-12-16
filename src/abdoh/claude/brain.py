@@ -291,6 +291,11 @@ deadlines"). For "tell me once when..." use watch_for instead.
 ACTION routine: add | <what to keep track of> | <every 2h, daily 08:00 or weekdays 19:00> | \
 <sources: browser:<site>, mail, calendar>
 ACTION routine: list, or status, pause, resume, stop or run | <which>
+- To change a routine (the user can change everything about it, the "Watch <site>" ones too), \
+one line per change: ACTION routine: edit | <which> | <name, schedule, what, notes or folder> | \
+<the new value>. "schedule" takes their words ("every 3 hours", "weekdays at 7"). "notes" are \
+what else they want done or told ("if there's a new sheet, download it"); "folder" is where its \
+downloads go. "check CMS every 6 hours and save new sheets to D:\\Uni" is three edits.
 - Abdoh keeps an eye on each site the user signed in to in its window (a routine "Watch \
 <site>"): "stop watching CMS" is ACTION routine: stop | Watch CMS. To give a site another name \
 ("call cms.sic.saarland Uni CMS"): ACTION browser: rename | <site> | <new name>

@@ -121,7 +121,7 @@
             ${state.sites.map((s) => `<option value="browser:${esc(s.id)}">${esc(s.name)}</option>`).join("")}
             <option value="">The web (no site)</option>
           </select>
-          <input id="br-when" value="every 2h" aria-label="How often: every 2h, daily 08:00, weekdays 19:00" title="every 2h, daily 08:00, weekdays 19:00" style="max-width:130px">
+          <span id="br-when-box" class="browser-when"></span>
           <button class="btn primary" id="br-add">Add</button>
         </div>
         ${state.routines.length ? `<div class="browser-routine-list">${state.routines.map((r) => {
@@ -129,11 +129,13 @@
           return `
           <div class="card browser-routine-row">
             <div class="browser-routine-info">
-              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule)}${site ? ` · ${esc(site.name)}` : ""}</span></div>
+              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}${site ? ` · ${esc(site.name)}` : ""}</span></div>
+              ${r.notes ? `<div class="browser-routine-notes">${esc(r.notes)}${r.save_to ? ` <span class="muted">→ ${esc(r.save_to)}</span>` : ""}</div>` : ""}
               <div class="browser-routine-meta muted">Last checked ${esc(when(r.last_run))}${r.last_summary ? ` · ${esc(r.last_summary)}` : ""}</div>
             </div>
             <div class="browser-routine-btns">
               ${r.status === "needs_login" && site ? `<button class="btn small primary br-open" data-url="${esc(site.url)}">Sign in again</button>` : ""}
+              <button class="btn small br-edit" data-id="${esc(r.id)}">Edit</button>
               <button class="btn small br-run" data-id="${esc(r.id)}">Check now</button>
               ${r.status === "paused" ? `<button class="btn small br-resume" data-id="${esc(r.id)}">Resume</button>`
                 : `<button class="btn small br-pause" data-id="${esc(r.id)}">Pause</button>`}
@@ -152,12 +154,96 @@
             </table>
           </div>` : ""}
       </section>`;
+    addWhen = howOften("every 2h", "every 2h");
+    root.querySelector("#br-when-box").append(addWhen.node);
     bind();
+  }
+
+  /* ---------- how often, and changing a routine (story 251) ---------- */
+
+  let schedules = null;  // the "How often" list, asked once
+  let addWhen = null;
+
+  /* A list of the usual schedules, and Custom…: then a box for your own words ("every 3 hours",
+     "weekdays at 7"), which Abdoh reads (and asks its AI about when the words are unusual). */
+  function howOften(value, label) {
+    const node = document.createElement("span");
+    node.className = "browser-how-often";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "How often");
+    const custom = document.createElement("input");
+    custom.placeholder = "e.g. every 3 hours, weekdays at 7";
+    custom.setAttribute("aria-label", "How often, in your words");
+    const list = schedules || [];
+    const known = list.some((c) => c.value === value);
+    select.innerHTML = list.map((c) => `<option value="${esc(c.value)}"${c.value === value ? " selected" : ""}>${esc(c.label)}</option>`).join("")
+      + (value && !known ? `<option value="${esc(value)}" selected>${esc(label || value)}</option>` : "")
+      + `<option value="__custom">Custom…</option>`;
+    custom.hidden = true;
+    select.onchange = () => {
+      custom.hidden = select.value !== "__custom";
+      if (!custom.hidden) custom.focus();
+    };
+    node.append(select, custom);
+    return { node, value: () => (select.value === "__custom" ? custom.value.trim() : select.value) };
+  }
+
+  function field(label, input, hint = "") {
+    const wrap = document.createElement("label");
+    wrap.className = "browser-field";
+    const title = document.createElement("span");
+    title.className = "browser-field-label";
+    title.textContent = label;
+    wrap.append(title, input);
+    if (hint) { const h = document.createElement("small"); h.className = "muted"; h.textContent = hint; wrap.append(h); }
+    return wrap;
+  }
+
+  function editRoutine(r) {
+    const make = (tag, value, extra = {}) => Object.assign(document.createElement(tag), { value: value || "", ...extra });
+    const name = make("input", r.name);
+    const what = make("textarea", r.what, { rows: 2 });
+    const notes = make("textarea", r.notes, { rows: 3, placeholder: "e.g. If there's a new exercise sheet, download it. Tell me the deadline too." });
+    const folder = make("input", r.save_to, { placeholder: "Your Downloads folder" });
+    const pick = make("button", "", { type: "button", className: "btn small", textContent: "Choose…" });
+    pick.onclick = async () => { const f = await call("routine_pick_folder"); if (f) folder.value = f; };
+    const folderRow = document.createElement("span");
+    folderRow.className = "browser-folder-row";
+    folderRow.append(folder, pick);
+    const when = howOften(r.schedule, r.schedule_label);
+    const body = document.createElement("div");
+    body.className = "browser-edit";
+    body.append(
+      field("Name", name),
+      field("How often", when.node, "Pick one, or Custom… and write it your way."),
+      field("What it keeps track of", what),
+      field("Notes for Abdoh", notes, "What else to do or tell you. Abdoh's AI reads these at every check, and does what they ask with what's new (a download, say)."),
+      field("Save its downloads to", folderRow),
+    );
+    const save = make("button", "", { className: "btn primary", type: "button", textContent: "Save" });
+    const cancel = make("button", "", { className: "btn", type: "button", textContent: "Cancel" });
+    const spacer = document.createElement("div");
+    spacer.className = "spacer";
+    const dialog = openModal({ title: `Edit “${r.name}”`, body, actions: [spacer, cancel, save] });
+    cancel.onclick = () => dialog.close();
+    save.onclick = async () => {
+      save.disabled = true;
+      const changes = { name: name.value.trim(), what: what.value.trim(), notes: notes.value.trim(), save_to: folder.value.trim() };
+      const often = when.value();
+      if (often && often !== r.schedule) changes.schedule = often;
+      const res = await call("routine_edit", r.id, changes);
+      save.disabled = false;
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't change it.", true); return; }
+      dialog.close();
+      toast("Saved.");
+      refresh();
+    };
   }
 
   async function refresh() {
     root = document.getElementById("browser-content");
     if (!root) return;
+    if (!schedules) schedules = (await call("routine_schedules")) || [];
     const [status, sites, routines, deadlines, approval] = await Promise.all([
       call("browser_status"), call("browser_sites"), call("routines_list"),
       call("browser_deadlines", 14), call("browser_pending_approval"),
@@ -235,11 +321,12 @@
       const what = root.querySelector("#br-what").value.trim();
       if (!what) { toast("Say what to keep track of.", true); return; }
       const source = root.querySelector("#br-source").value;
-      const res = await call("routine_add", what, root.querySelector("#br-when").value.trim() || "every 2h", source ? [source] : [], "");
+      const res = await call("routine_add", what, addWhen ? addWhen.value() || "every 2h" : "every 2h", source ? [source] : [], "");
       if (res && !res.ok) toast(res.error, true);
       else if (res) toast("Added: its first check learns what's there.");
       refresh();
     });
+    on(".br-edit", (b) => { const r = state.routines.find((x) => x.id === b.dataset.id); if (r) editRoutine(r); });
     on(".br-run", async (b) => { await call("routine_run", b.dataset.id); toast("Checking…"); });
     on(".br-pause", async (b) => { await call("routine_pause", b.dataset.id); refresh(); });
     on(".br-resume", async (b) => { await call("routine_resume", b.dataset.id); refresh(); });

@@ -277,3 +277,53 @@ def test_the_ai_only_points_at_what_opens_the_sign_in(tmp_path):
     assert daemon._find_sign_in(site, snap) is None
     daemon._browser = None  # the browser it makes itself asks it
     assert daemon.browser_manager().find_sign_in == daemon._find_sign_in
+
+
+def test_routines_change_by_voice_and_odd_schedules_ask_the_ai(tmp_path):
+    """Story 251: every field of a routine (the "Watch <site>" ones too) changes by voice."""
+    daemon, _, site, *_ = make(tmp_path)
+    daemon._routine_action("add | anything new on the CMS | every 2h")
+    r = daemon.routines_store().list_routines()[0]
+    assert daemon._routine_action("edit | cms | schedule | every 3 hours") == ""
+    assert daemon._routine_action("edit | cms | notes | if there's a new sheet, download it") == ""
+    assert daemon._routine_action("edit | cms | name | Uni CMS") == ""
+    assert daemon._routine_action("edit | uni cms | folder | C:\\Uni\\Sheets") == ""
+    r = daemon.routines_store().get(r.id)
+    assert (r.schedule, r.name, r.save_to) == ("every 3h", "Uni CMS", "C:\\Uni\\Sheets")
+    assert r.notes == "if there's a new sheet, download it"
+    assert "whole folder" in daemon._routine_action("edit | uni cms | folder | Sheets")
+    assert "can change" in daemon._routine_action("edit | uni cms | colour | red")
+    daemon.router.brain = FakeBrain(["every 8h"])  # the rules can't read it: the AI is asked
+    assert daemon._routine_action("edit | uni cms | schedule | thrice daily please") == ""
+    assert daemon.routines_store().get(r.id).schedule == "every 8h"
+    daemon.router.brain = FakeBrain(["none"])
+    assert "couldn't read" in daemon._routine_action("edit | uni cms | schedule | whenever")
+    assert daemon.routines_store().get(r.id).schedule == "every 8h"
+
+
+def test_a_routines_notes_download_whats_new_into_its_folder(tmp_path):
+    """Story 251: "if there's a new sheet, download it" — the browser agent downloads it, and
+    Abdoh moves it to the routine's folder; the message says where."""
+    from abdoh.routines import RoutineAlert
+
+    daemon, backend, site, *_ = make(tmp_path)
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    (downloads / "Sheet_9.pdf").write_bytes(b"%PDF")  # the fake browser writes nothing
+    daemon._browser.downloads_dir = downloads
+    backend.files[(CMS, 1)] = "Sheet_9.pdf"
+    backend.pages[CMS] = PageSnapshot(url=CMS, elements=[{"id": 1, "tag": "a", "label": "Sheet 9"}])
+    steps = ['{"action": "download", "id": 1}', '{"action": "done", "summary": "Saved."}']
+    brain = daemon.router.brain = FakeBrain(steps)
+    store = daemon.routines_store()
+    r = store.add("anything new", sources=[f"browser:{site.id}"], name="Watch CMS")
+    store.update(r.id, notes="If there's a new sheet, download it.",
+                 save_to=str(tmp_path / "Uni" / "Theory"))  # fmt: skip
+    new = RoutineAlert(r.id, r.name, "new", "New: Sheet 9", "New in Watch CMS: Sheet 9.",
+                       course="Theory", label="Sheet 9")  # fmt: skip
+    said = daemon._routine_follow_up(store.get(r.id), [new])
+    assert said == "I saved Sheet_9.pdf to Theory."
+    assert (tmp_path / "Uni" / "Theory" / "Sheet_9.pdf").is_file()
+    assert "- Theory: Sheet 9" in brain.prompts[0] and "download it" in brain.prompts[0]
+    store.update(r.id, notes="Tell me the deadlines too.")  # nothing to do: no agent
+    assert daemon._routine_follow_up(store.get(r.id), [new]) == ""

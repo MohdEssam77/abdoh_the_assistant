@@ -1374,7 +1374,23 @@ class AppApi:
         return {"ok": self._daemon.remove_site(str(site_id or ""))}
 
     def routines_list(self) -> list[dict]:
-        return [r.to_dict() for r in self._routines().list_routines()]
+        from abdoh.routines import describe_schedule
+
+        return [{**r.to_dict(), "schedule_label": describe_schedule(r.schedule)}
+                for r in self._routines().list_routines()]  # fmt: skip
+
+    def routine_schedules(self) -> list[dict]:
+        """The edit dialog's "How often" list (story 251)."""
+        from abdoh.routines import SCHEDULE_CHOICES
+
+        return [{"value": v, "label": label} for v, label in SCHEDULE_CHOICES]
+
+    def routine_edit(self, routine_id, changes=None) -> dict:
+        """Change a routine's name, what it watches, schedule, notes or downloads folder."""
+        return self._daemon.edit_routine(str(routine_id or ""), dict(changes or {}))
+
+    def routine_pick_folder(self) -> str:
+        return self.pick_folder() or ""
 
     def routine_add(self, what, schedule="every 2h", sources=None, name="") -> dict:
         what = " ".join(str(what or "").split())
@@ -1384,8 +1400,9 @@ class AppApi:
         vault = self._browser().vault
         if any(s.startswith("browser:") and vault.get(s[8:]) is None for s in sources):
             return {"ok": False, "error": "That site isn't in Abdoh's browser any more."}
-        r = self._routines().add(what=what, schedule=str(schedule or "every 2h"),
-                                 sources=sources, name=str(name or ""))  # fmt: skip
+        schedule = self._daemon.routine_schedule(str(schedule or "")) or "every 2h"
+        r = self._routines().add(what=what, schedule=schedule, sources=sources,
+                                 name=str(name or ""))  # fmt: skip
         self._daemon._routines_changed()
         return {"ok": True, "routine": r.to_dict()}
 
