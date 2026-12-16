@@ -269,6 +269,7 @@ def test_pause_media_pauses_playing_player_and_resumes():
         follow_seconds=None,
         capture_pids=lambda: set(),
         toggle_media=lambda: toggles.append("toggle"),
+        sounding=lambda: {s.id for s in mixer.list() if s.playing},
     )
     assert ducker.duck(30, media_action="pause", call_action="duck") == 1
     assert toggles == ["toggle"]
@@ -287,9 +288,28 @@ def test_pause_media_does_not_toggle_when_nothing_is_playing():
         follow_seconds=None,
         capture_pids=lambda: set(),
         toggle_media=lambda: toggles.append("toggle"),
+        sounding=lambda: {s.id for s in mixer.list() if s.playing},
     )
     assert ducker.duck(30, media_action="pause", call_action="duck") == 0
     assert toggles == []
+    ducker.release()
+    assert toggles == []
+
+
+def test_a_paused_player_windows_still_calls_active_is_not_pressed():
+    """Brave stays "active" after you pause it: Play/Pause would start it again."""
+    toggles = []
+    mixer = Mixer(app("b", "brave", 100, pid=2))
+    ducker = Ducker(
+        mixer.list,
+        mixer.set,
+        own_pid=OWN,
+        follow_seconds=None,
+        capture_pids=lambda: set(),
+        toggle_media=lambda: toggles.append("toggle"),
+        sounding=lambda: set(),  # silent
+    )
+    assert ducker.duck(30, media_action="pause", call_action="duck") == 0
     ducker.release()
     assert toggles == []
 
@@ -304,6 +324,7 @@ def test_pause_media_stays_paused_when_user_controlled_media():
         follow_seconds=None,
         capture_pids=lambda: set(),
         toggle_media=lambda: toggles.append("toggle"),
+        sounding=lambda: {s.id for s in mixer.list() if s.playing},
     )
     ducker.duck(30, media_action="pause", call_action="duck")
     ducker.release(resume_media=False)
@@ -321,6 +342,7 @@ def test_live_calls_are_never_paused_and_use_call_action():
         follow_seconds=None,
         capture_pids=lambda: {5},
         toggle_media=lambda: toggles.append("toggle"),
+        sounding=lambda: {s.id for s in mixer.list() if s.playing},
     )
     # call_action="duck": ducks calls, never pauses them
     assert ducker.duck(30, media_action="pause", call_action="duck") == 2
@@ -346,6 +368,7 @@ def test_mixed_media_and_call_handles_each_independently():
         follow_seconds=None,
         capture_pids=lambda: set(),
         toggle_media=lambda: toggles.append("toggle"),
+        sounding=lambda: {s.id for s in mixer.list() if s.playing},
     )
     ducker.duck(25, media_action="pause", call_action="duck")
     assert toggles == ["toggle"]  # Spotify paused
@@ -367,3 +390,25 @@ def test_wake_media_and_call_settings_roundtrip(tmp_path):
     saved2 = save_settings(tmp_path, {"wake_media_action": "pause"})
     assert saved2.duck_others is True
     assert load_config(tmp_path).wake_media_action == "pause"
+
+
+def test_play_pause_asked_while_paused_for_the_conversation_keeps_it_paused():
+    """ "Stop the music" after the wake word paused it: pressing would start it again."""
+    from abdoh.computer import Computer
+
+    toggles = []
+    mixer = Mixer(app("b", "brave", 100, pid=2))
+    ducker = Ducker(mixer.list, mixer.set, own_pid=OWN, follow_seconds=None,
+                    capture_pids=lambda: set(), toggle_media=lambda: toggles.append("toggle"),
+                    sounding=lambda: {"b"})  # fmt: skip
+    pressed = []
+    computer = Computer(press_key=pressed.append)
+    computer.paused_for_talk = ducker.keep_paused
+    ducker.duck(30, media_action="pause", call_action="duck")
+    computer.media("play_pause")
+    computer.media("volume_up")
+    ducker.release(resume_media=True)
+    assert toggles == ["toggle"]  # paused once, never started again
+    assert pressed == ["volume_up"]
+    computer.media("play_pause")  # nothing paused now: pressed as asked
+    assert pressed == ["volume_up", "play_pause"]

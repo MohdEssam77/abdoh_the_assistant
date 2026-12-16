@@ -150,6 +150,12 @@ def _com():
                       (["out"], POINTER(POINTER(IAudioSessionEnumerator)), "sessions")),
         )  # fmt: skip
 
+    class IAudioMeterInformation(IUnknown):  # how loud an app's sound is right now
+        _iid_ = GUID("{C02216F6-8C67-4B5B-9D00-D008E73E0064}")
+        _methods_ = (
+            COMMETHOD([], HRESULT, "GetPeakValue", (["out"], POINTER(c_float), "peak")),
+        )  # fmt: skip
+
     class IPolicyConfig(IUnknown):  # undocumented, but what every audio switcher uses
         _iid_ = GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")
         _methods_ = (
@@ -173,6 +179,7 @@ def _com():
         "sessions": IAudioSessionManager2,
         "session": IAudioSessionControl2,
         "app_volume": ISimpleAudioVolume,
+        "meter": IAudioMeterInformation,
         "enumerator": IMMDeviceEnumerator,
         "volume": IAudioEndpointVolume,
         "clsid": GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"),
@@ -454,6 +461,53 @@ def app_sessions() -> list[AppSession]:
     except Exception as e:
         log.warning("Couldn't read the volume mixer: %s", e)
         return []
+
+
+def sounding_ids(seconds: float = 0.2, gap: float = 0.02) -> set[str]:
+    """The mixer's sessions that really make sound now: their level isn't zero during
+    `seconds`. A paused player (Brave, Spotify) stays "active" in Windows for a while, so
+    that alone doesn't say it plays. Raises AudioError when it can't be read."""
+    if sys.platform != "win32":
+        return set()
+    import time
+
+    import comtypes
+
+    try:
+        comtypes.CoInitialize()
+    except OSError:
+        pass
+    try:
+        com = _com()
+        devices = comtypes.CoCreateInstance(com["clsid"], com["enumerator"], comtypes.CLSCTX_ALL)
+        outputs = devices.EnumAudioEndpoints(RENDER, ACTIVE)
+        meters = []
+        for d in range(outputs.GetCount()):
+            manager = outputs.Item(d).Activate(com["sessions"]._iid_, comtypes.CLSCTX_ALL, None)
+            found = manager.QueryInterface(com["sessions"]).GetSessionEnumerator()
+            for i in range(found.GetCount()):
+                try:
+                    raw = found.GetSession(i)
+                    control = raw.QueryInterface(com["session"])
+                    if control.GetState() != ACTIVE_SESSION:
+                        continue
+                    meters.append((_take_string(control.GetSessionInstanceIdentifier()),
+                                   raw.QueryInterface(com["meter"])))  # fmt: skip
+                except Exception:
+                    continue
+        loud: set[str] = set()
+        end = time.monotonic() + seconds
+        while meters:
+            for session_id, meter in meters:
+                if meter.GetPeakValue() > 0.0001:
+                    loud.add(session_id)
+            meters = [(s, m) for s, m in meters if s not in loud]
+            if time.monotonic() >= end:
+                break
+            time.sleep(gap)
+        return loud
+    except Exception as e:
+        raise AudioError(f"Couldn't read how loud the apps are: {e}") from e
 
 
 def active_capture_pids() -> set[int]:

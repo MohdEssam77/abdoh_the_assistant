@@ -301,3 +301,18 @@ def test_daemon_tracks_window_focus_for_codoh(tmp_path):
     daemon.handle_request("window_focused", True)
     daemon._foreground_check = lambda: False  # OS says another app is foreground
     assert daemon._is_window_focused() is False
+
+
+def test_a_phone_chat_is_said_on_the_computer_while_you_sit_at_it(tmp_path):
+    gone = [False]
+    world, codoh, chat_id, said, phoned = watched(tmp_path, gone)
+    codoh.page_open = False  # Abdoh's window is in front, on another page
+    codoh.window_focused = lambda: True
+    codoh.send(chat_id, "run the tests", by_phone=True)
+    approval(world.engines[0])
+    assert phoned == [] and said == ["Codoh wants to run a command: Run the tests. Allow it?"]
+    codoh.window_focused = lambda: False  # another app in front: the phone that sent it
+    codoh.answer(chat_id, items(codoh, chat_id, "approval")[-1]["id"], "allow")
+    finish(world.engines[0], "All tests pass.")
+    assert phoned == [(chat_id, "Codoh is done: All tests pass.", False)]
+    assert len(said) == 1

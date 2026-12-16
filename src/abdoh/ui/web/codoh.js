@@ -3384,6 +3384,7 @@
       const renamed = C.chat && result.chat.title !== C.chat.title;
       const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
       const effortChanged = C.chat && (result.chat.effort || "") !== (C.chat.effort || "");
+      const modelChanged = C.chat && ["model", "agent", "account"].some((k) => k in result.chat && result.chat[k] !== C.chat[k]);
       C.chat = { ...C.chat, ...result.chat };
       if (renamed) { showName(C.chat.title); refreshState(); }
       if (modeChanged) {
@@ -3393,6 +3394,13 @@
           modePill.className = `cx-pill mode-${C.chat.mode}`;
           modePill.title = modeInfo[2];
           modePill.replaceChildren(icon(modeInfo[3]), modeInfo[1], icon("down", "small"));
+        }
+      }
+      if (modelChanged && !C.queueTarget) {  // changed by voice or from the phone
+        const modelPill = $("#cx-model-pill");
+        if (modelPill) {
+          modelPill.title = `Model: ${modelName(C.chat)} (${agentName(C.chat.agent)}, your ${ACCOUNT[C.chat.account] || C.chat.account} plan)`;
+          modelPill.replaceChildren(el("span", { class: `cx-dot ${C.chat.agent}` }), modelName(C.chat), icon("down", "small"));
         }
       }
       if (effortChanged) {
