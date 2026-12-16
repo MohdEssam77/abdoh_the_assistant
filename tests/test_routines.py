@@ -257,3 +257,54 @@ def test_a_check_looks_only_where_its_sources_allow():
     answer = ask_with_lookups(ask, lambda k, a: looked.append((k, a)) or "found", "Q", {"mail"})
     assert looked == [("mail", "search exam")]  # no calendar, and never a send
     assert parse_items(answer)[2] is True
+
+
+# ----- story 251: routines people can change -----
+
+
+def test_schedules_from_what_people_type():
+    from abdoh.routines import describe_schedule, normalize_schedule
+
+    cases = {
+        "2H": "every 2h", "24h": "every 1d", "every 3 days": "every 3d",
+        "twice a day": "every 12h", "at 7pm": "daily 19:00", "weekdays 19:00": "weekdays 19:00",
+        "hourly": "every 1h", "5m": "every 15m", "1 week": "every 7d",
+        "every two hours": "every 2h", "half an hour": "every 30m", "7:30 every day": "daily 07:30",
+        "90 minutes": "every 90m", "banana": "", "": "",
+    }  # fmt: skip
+    for typed, kept in cases.items():
+        assert normalize_schedule(typed) == kept, typed
+    assert describe_schedule("every 2h") == "Every 2 hours"
+    assert describe_schedule("every 3h") == "Every 3 hours"
+    assert describe_schedule("weekdays 07:00") == "Weekdays at 07:00"
+    assert compute_next_at("every 90m", 0) == 90 * 60
+
+
+def test_a_routine_changes_and_its_new_schedule_counts_from_now(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS deadlines", sources=["browser:cms"], name="Watch CMS")
+    changed = store.update(r.id, name="Uni CMS", schedule="every 6h", notes="Download new sheets.",
+                           save_to="D:\\Uni", what="")  # fmt: skip
+    assert (changed.name, changed.schedule, changed.notes, changed.save_to) == (
+        "Uni CMS", "every 6h", "Download new sheets.", "D:\\Uni")  # fmt: skip
+    assert changed.what == "CMS deadlines"  # never emptied
+    assert changed.next_at == NOW.timestamp() + 6 * 3600
+    again = RoutinesStore(tmp_path).get(r.id)  # kept
+    assert again.notes == "Download new sheets." and again.save_to == "D:\\Uni"
+    assert store.update("nope", name="x") is None
+
+
+def test_the_notes_reach_the_ai_and_a_follow_up_gets_whats_new(tmp_path):
+    store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
+    r = store.add("CMS", sources=["browser:cms"], name="Watch CMS")
+    store.update(r.id, notes="If there's a new sheet, download it.")
+    asked = []
+    store.follow_up = lambda routine, alerts: asked.append([a.title for a in alerts]) or (
+        "I saved sheet2.pdf to Uni.")  # fmt: skip
+    far = NOW + timedelta(days=9)
+    store.run_routine(r.id, check(item("Sheet 1", far)), now=NOW)  # learned: no follow-up
+    alerts = store.run_routine(r.id, check(item("Sheet 1", far), item("Sheet 2", far)),
+                               now=NOW + timedelta(hours=2))  # fmt: skip
+    assert len(asked) == 1 and alerts[0].message.endswith("I saved sheet2.pdf to Uni.")
+    prompt = extract_prompt("CMS", "CMS", "page", [], NOW, notes="Download new sheets.")
+    assert "The user's notes about it: Download new sheets." in prompt

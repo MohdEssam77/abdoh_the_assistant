@@ -316,3 +316,68 @@ def test_a_phone_chat_is_said_on_the_computer_while_you_sit_at_it(tmp_path):
     finish(world.engines[0], "All tests pass.")
     assert phoned == [(chat_id, "Codoh is done: All tests pass.", False)]
     assert len(said) == 1
+
+
+# ----- Story 245: a done notice is a summary, never a path or half a sentence -----
+
+
+LONG_REPLY = (
+    "Here is the updated full bug table based on the real data now in "
+    "[dosoo.accdb](file:///C:/PCC/dosoo.accdb) (422 persons, 144 contacts, 375 addresses), "
+    "followed by the list of fixes:\n\n| Bug | Fix |\n|---|---|\n| a | b |\n"
+)
+
+
+def test_a_long_reply_is_summed_up_by_ai_for_the_notice(tmp_path):
+    world, codoh, chat_id, said, phoned = watched(tmp_path, [False])
+    codoh.window_focused = lambda: False
+    asked = []
+
+    def ask_ai(prompt, seconds):
+        asked.append(prompt)
+        return "Summary: It rebuilt the bug table from the real database and listed the fixes."
+
+    codoh.ask_ai = ask_ai
+    codoh.send(chat_id, "update the bug table")
+    finish(world.engines[0], LONG_REPLY)
+    for thread in codoh._namers:
+        thread.join(5)
+    summary = [p for p in asked if "A coding agent just finished" in p]
+    assert summary and "dosoo.accdb" in summary[0] and "update the bug table" in summary[0]
+    assert said[-1] == (
+        "Codoh is done: It rebuilt the bug table from the real database and listed the fixes."
+    )
+
+
+def test_without_ai_the_notice_is_whole_sentences_without_paths(tmp_path):
+    world, codoh, chat_id, said, phoned = watched(tmp_path, [False])
+    codoh.window_focused = lambda: False
+    codoh.ask_ai = lambda prompt, seconds: (_ for _ in ()).throw(TimeoutError())
+    codoh.send(chat_id, "update the bug table")
+    finish(world.engines[0], LONG_REPLY)
+    for thread in codoh._namers:
+        thread.join(5)
+    text = said[-1]
+    assert text.startswith("Codoh is done: Here is the updated full bug table")
+    assert "file:" not in text and "C:/PCC" not in text and "dosoo.accdb" in text
+    assert text.endswith("followed by the list of fixes.") and "|" not in text
+
+
+def test_spoken_text_keeps_file_names_and_drops_paths():
+    from abdoh.codoh.voice import notice, spoken, wants_summary
+
+    said = notice("done", "", text=(
+        "Done. I changed `src/abdoh/codoh/voice.py` and C:\\codex\\abdoh\\tests\\test_x.py:42. "
+        "See https://example.com/x for more."))  # fmt: skip
+    assert said == (
+        "Codoh is done: Done. I changed voice.py and test_x.py. See the link for more."
+    )
+    assert spoken("**Summary**\n\n- Added tests\n- Ran ./scripts/build.ps1") == (
+        "Summary. Added tests. Ran build.ps1."
+    )
+    assert spoken("I fixed it in the src/abdoh/ui/web folder, and/or 1/2.") == (
+        "I fixed it in the folder, and/or 1/2."
+    )
+    long = "word " * 200
+    assert len(spoken(long)) < 500 and spoken(long).endswith(".")
+    assert not wants_summary("Built.") and wants_summary(LONG_REPLY)

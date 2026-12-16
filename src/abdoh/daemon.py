@@ -146,6 +146,14 @@ def _phone_id(phone) -> str:
     return phone if isinstance(phone, str) else ""
 
 
+def _folder_in(notes: str) -> str:
+    """A whole folder named in a routine's notes ("put it in D:\\Uni\\ML"), or ""."""
+    import re
+
+    found = re.search(r"(?:[A-Za-z]:[\\/]|~[\\/])[^\n\"'<>|?*]*", str(notes or ""))
+    return found.group(0).strip().rstrip(".,;:") if found else ""
+
+
 def _what_was_done(actions: list[tuple[str, str]]) -> str:
     """For the window, when Claude did something without a word: "Done: open app Spotify."."""
     from abdoh.codoh.voice import done_words
@@ -981,13 +989,13 @@ class Daemon:
 
         return screen_picture(), "", "follow"
 
-    def _screen_names(self) -> list[tuple[int, str, tuple]]:
-        """Abdoh's screens that are on: (number, name, (left, top, width, height))."""
+    def _screen_names(self) -> list[tuple[int, str, tuple, str]]:
+        """Abdoh's screens that are on: (number, name, (left, top, width, height), id)."""
         computer = getattr(self.router, "computer", None)
         displays = getattr(computer, "displays", None) if computer is not None else None
         if displays is None:
             return []
-        return [(d.number, d.label, d.rect) for d in displays.all() if d.active and d.rect]
+        return [(d.number, d.label, d.rect, d.id) for d in displays.all() if d.active and d.rect]
 
     def _save_board(self, phone: str | bool = False) -> None:
         """Claude: ACTION board_pdf. The page draws the board and Abdoh prints it; the window
@@ -2023,7 +2031,100 @@ class Daemon:
             from abdoh.routines import RoutinesStore
 
             self._routines = RoutinesStore(self.cfg.app_dir)
+            self._routines.follow_up = self._routine_follow_up
         return self._routines
+
+    def routine_schedule(self, text: str) -> str:
+        """The user's words as a schedule ("every 2h"): the rules first, then (only when they
+        can't tell) a short question to the AI; "" when it isn't one (story 251)."""
+        from abdoh.routines import SCHEDULE_PROMPT, normalize_schedule
+
+        found = normalize_schedule(text)
+        if found or not str(text or "").strip() or self.router.brain is None:
+            return found
+        from contextlib import nullcontext
+
+        apart = getattr(self.router.brain, "apart", None)
+        try:
+            with apart(30.0) if apart is not None else nullcontext():
+                answer = self._ask_apart(SCHEDULE_PROMPT.format(text=str(text).strip()[:120]))
+        except Exception:
+            log.debug("Couldn't ask the AI about a schedule", exc_info=True)
+            return ""
+        line = next((ln.strip().strip("\"'`.") for ln in answer.splitlines() if ln.strip()), "")
+        return normalize_schedule(line)
+
+    def edit_routine(self, routine_id: str, changes: dict) -> dict:
+        """Change a routine from the Browser page or by voice: any of name, what, schedule,
+        notes, save_to (a folder). The schedule is read as the user wrote it."""
+        store = self.routines_store()
+        if store.get(routine_id) is None:
+            return {"ok": False, "error": "No such routine."}
+        fields_ = ("name", "what", "schedule", "notes", "save_to")
+        changes = {k: v for k, v in dict(changes or {}).items() if k in fields_ and v is not None}
+        if "schedule" in changes:
+            schedule = self.routine_schedule(str(changes["schedule"]))
+            if not schedule:
+                return {"ok": False, "error": f"I couldn't read “{changes['schedule']}” as how "
+                        "often. Try “every 3 hours” or “weekdays at 07:00”."}  # fmt: skip
+            changes["schedule"] = schedule
+        if changes.get("save_to"):
+            folder = Path(str(changes["save_to"]).strip().strip('"')).expanduser()
+            if not folder.is_absolute():
+                return {"ok": False, "error": "Give the whole folder, like D:\\Uni\\Sheets."}
+            changes["save_to"] = str(folder)
+        r = store.update(routine_id, **changes)
+        self._routines_changed()
+        log.info("Changed the routine %s: %s", r.name, ", ".join(changes) or "nothing")
+        return {"ok": True, "routine": r.to_dict()}
+
+    def _routine_follow_up(self, routine, alerts) -> str:
+        """A routine's notes ask for something done with what's new ("download new sheets"):
+        Abdoh's browser agent does it on the routine's site, in the background, and the
+        downloads go to the routine's folder. What to add to the message ("" for nothing)."""
+        import shutil
+
+        from abdoh.browser.agent import BrowserAgent
+        from abdoh.routines import follow_up_task, wants_follow_up
+
+        sites = [s.split(":", 1)[1] for s in routine.sources if s.startswith("browser:")]
+        brain = self.router.brain
+        if not sites or brain is None or not wants_follow_up(routine.notes):
+            return ""
+        if not self.cfg.claude.allow_browser:
+            return ""
+        mgr = self.browser_manager()
+        site = mgr.vault.get(sites[0])
+        if site is None:
+            return ""
+        task = follow_up_task(routine.notes, site.name, alerts)
+        log.info("Routine %s: doing what its notes ask with what's new", routine.name)
+        result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
+        saved = [Path(p) for p in result.get("downloads") or [] if Path(p).is_file()]
+        where = routine.save_to or _folder_in(routine.notes)
+        moved = []
+        if saved and where:
+            target = Path(where).expanduser()
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+                for f in saved:
+                    dest = target / f.name
+                    n = 1
+                    while dest.exists():
+                        dest = target / f"{f.stem} ({n}){f.suffix}"
+                        n += 1
+                    shutil.move(str(f), dest)
+                    moved.append(dest)
+            except OSError:
+                log.warning("Couldn't move a routine's downloads to %s", target, exc_info=True)
+        if moved:
+            names = ", ".join(f.name for f in moved[:4])
+            return f"I saved {names} to {moved[0].parent.name}."
+        if saved:
+            return f"I downloaded {', '.join(f.name for f in saved[:4])} to your Downloads."
+        if not result.get("ok") and result.get("error"):
+            return f"I couldn't do what your notes ask: {result['error']}"
+        return ""
 
     def _routines_changed(self) -> None:
         self.bus.emit("routines", [r.to_dict() for r in self.routines_store().list_routines()])
@@ -2042,12 +2143,20 @@ class Daemon:
 
             self._notifier = Notifier(
                 is_away=self._presence_now().away, say_later=self.say_later,
-                to_phones=self.to_phones, show_card=self._routine_card,
+                to_phones=self._routine_to_phones, show_card=self._routine_card,
                 quiet_hours=lambda: self.cfg.quiet_hours,
                 allow_phone=lambda: self.cfg.routines_to_phone,
                 voice_on=lambda: self.voice_enabled, folder=self.cfg.app_dir,
             )  # fmt: skip
         return self._notifier
+
+    def _routine_to_phones(self, text: str, title: str, tag: str = "routine",
+                           force: bool = False) -> None:  # fmt: skip
+        """What a routine found, on every paired phone: a notification with the whole message
+        when its app isn't open, a note in its chat when it is (not an alarm's ring)."""
+        if self.phone is None:
+            return
+        self.bus.emit("phone_notify", {"title": title, "text": text, "tag": tag})
 
     def _routine_card(self, card: dict) -> None:
         self._chat_card_ids = getattr(self, "_chat_card_ids", 0) + 1
@@ -2089,13 +2198,17 @@ class Daemon:
             items = store.list_routines()
             if not items:
                 return "You don't have any routines yet."
-            return "Your routines: " + "; ".join(f"{r.name} ({r.schedule}, {r.status})"
-                                                 for r in items) + "."  # fmt: skip
+            def line(r) -> str:
+                notes = f", notes: {r.notes[:80]}" if r.notes else ""
+                return f"{r.name} ({r.schedule}, {r.status}{notes})"
+
+            return "Your routines: " + "; ".join(line(r) for r in items) + "."
         if cmd == "add":
             what = parts[1] if len(parts) > 1 else ""
             if not what:
                 return "Tell me what the routine should keep track of."
-            schedule = parts[2] if len(parts) > 2 and parts[2] else "every 2h"
+            schedule = self.routine_schedule(parts[2]) if len(parts) > 2 and parts[2] else ""
+            schedule = schedule or "every 2h"
             sources = [s.strip() for s in parts[3].split(",")] if len(parts) > 3 else []
             sources = [s for s in sources if s]
             if not sources:  # "keep checking my CMS courses": the site it names
@@ -2114,6 +2227,18 @@ class Daemon:
         found = store.find(parts[1] if len(parts) > 1 else "")
         if found is None:
             return "I couldn't tell which routine you mean."
+        if cmd in ("edit", "change", "set"):
+            field = parts[2].lower() if len(parts) > 2 else ""
+            value = "|".join(parts[3:]).strip() if len(parts) > 3 else ""
+            key = {"name": "name", "title": "name", "schedule": "schedule", "every": "schedule",
+                   "how often": "schedule", "interval": "schedule", "what": "what",
+                   "task": "what", "notes": "notes", "description": "notes",
+                   "instructions": "notes", "folder": "save_to", "save to": "save_to",
+                   "save_to": "save_to"}.get(field)  # fmt: skip
+            if key is None:
+                return "I can change a routine's name, schedule, what it watches, notes or folder."
+            done = self.edit_routine(found.id, {key: value})
+            return "" if done.get("ok") else done.get("error", "")
         if cmd == "status":
             when = (datetime.fromtimestamp(found.last_run).strftime("%a %H:%M")
                     if found.last_run else "not yet")  # fmt: skip
@@ -2180,7 +2305,7 @@ class Daemon:
             answer = ask_with_lookups(
                 self._ask_apart,
                 self._watch_lookup,
-                check_prompt(routine.what, routine.sources),
+                check_prompt(routine.what, routine.sources, notes=routine.notes),
                 allowed,
             )
         items, summary, found = parse_items(answer)
@@ -2246,8 +2371,9 @@ class Daemon:
             text = "What changed since the last check (+ new, - gone):\n" + res["diff"]
         content = fence_untrusted(text[: self.ROUTINE_PAGE_CHARS], url=site.url, title=site.name)
         with alone():
-            answer = self._ask_apart(extract_prompt(routine.what, site.name, content,
-                                                    state.known_items))  # fmt: skip
+            prompt = extract_prompt(routine.what, site.name, content, state.known_items,
+                                    notes=routine.notes)  # fmt: skip
+            answer = self._ask_apart(prompt)
         items, summary, _ = parse_items(answer)
         if items is None:
             return RoutineCheckResult(ok=False, summary="I couldn't make sense of the AI's answer.")

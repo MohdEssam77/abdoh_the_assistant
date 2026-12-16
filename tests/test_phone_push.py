@@ -240,8 +240,20 @@ def test_only_real_push_services_and_real_keys():
 def test_the_first_sentence():
     assert first_sentence("It's 4 degrees. Take an umbrella.") == "It's 4 degrees."
     assert first_sentence("Done") == "Done"
-    long = "word " * 100
-    assert len(first_sentence(long)) <= 180 and first_sentence(long).endswith("…")
+    long = "word " * 300
+    assert len(first_sentence(long)) <= 1000 and first_sentence(long).endswith("…")
+
+
+def test_a_long_body_ends_after_a_whole_sentence():
+    """Story 246: a routine's summary comes whole; a very long one ends after a sentence."""
+    from abdoh.phone.push import MAX_BODY, _short
+
+    whole = "New in Watch CMS: Theory: Sheet 8, Sheet 9 and Script. Due soon: Sheet 7."
+    assert _short(whole) == whole
+    long = " ".join(f"Sentence number {n} says something." for n in range(60))
+    cut = _short(long)
+    assert len(cut) <= MAX_BODY + 2 and cut.endswith("something. …")
+    assert _short("- one\n- two") == "- one\n- two"  # a digest's lines stay lines
 
 
 # ----- what sends one (the hub) -----
@@ -430,3 +442,15 @@ def test_the_service_has_notifications(tmp_path):
                            server_class=lambda app, port: None)  # fmt: skip
     assert service.hub.push is service.push and service.push.phones is service.phones
     assert service.push.keys.path == tmp_path / "push_keys.json"
+
+
+def test_a_routines_news_is_a_notification_and_a_note_with_its_title():
+    """Story 246: what a watch found reaches the phone whole, as a note, not an alarm."""
+    bus, hub, push, clock = away_hub()
+    text = "New in Watch CMS: Theory: Sheet 8, Sheet 9 and Script."
+    hub.take("phone_notify", {"title": "3 new in Watch CMS", "text": text, "for": "p1",
+                              "tag": "routine-r1"})  # fmt: skip
+    assert push.sent == [("p1", {"title": "3 new in Watch CMS", "body": text,
+                                 "tag": "routine-r1", "open": "chat"}, "normal")]  # fmt: skip
+    notes = [e for e in hub.events(0, wait=0)["events"] if e["type"] == "note"]
+    assert notes[-1]["text"] == f"3 new in Watch CMS: {text}"

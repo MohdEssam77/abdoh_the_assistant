@@ -166,6 +166,38 @@ def from_local_path(
     }
 
 
+VIEW_TEXT_BYTES = 400_000  # a text file shown in the viewer, at most
+_TEXT_EXTS = frozenset({".txt", ".md", ".json", ".csv", ".log", ".yaml", ".yml", ".xml", ".ini",
+                        ".toml", ".py", ".js", ".ts", ".html", ".css", ".sql"})  # fmt: skip
+
+
+def find(store_root: Path, chat_id: str, att_id: str) -> Path | None:
+    """A file attached to this chat from outside its project (picked, pasted or dropped), by
+    its id: only the chat's own attachment folder is looked in (story 248)."""
+    token = re.sub(r"[^A-Za-z0-9]", "", str(att_id or ""))
+    folder = attachments_dir(store_root, chat_id)
+    if not token or not folder.is_dir():
+        return None
+    return next((f for f in sorted(folder.glob(f"{token}-*")) if f.is_file()), None)
+
+
+def view(path: Path, name: str = "") -> dict:
+    """What the page's viewer shows: a picture or a PDF as a data URL, a text file as text,
+    anything else only its name, size and type (it opens in its own app)."""
+    mime = _mime_of(path)
+    shown = name or re.sub(r"^[0-9a-f]{12}-", "", path.name)
+    out = {"ok": True, "name": shown, "mime": mime, "kind": _kind_of(path, mime),
+           "size": path.stat().st_size}  # fmt: skip
+    if out["kind"] == "image" or mime == "application/pdf":
+        data = base64.b64encode(path.read_bytes()).decode("ascii")
+        out["data"] = f"data:{mime};base64,{data}"
+    elif mime.startswith("text/") or path.suffix.lower() in _TEXT_EXTS:
+        raw = path.read_bytes()[:VIEW_TEXT_BYTES]
+        out["text"] = raw.decode("utf-8", errors="replace")
+        out["cut"] = out["size"] > VIEW_TEXT_BYTES
+    return out
+
+
 def cleanup_chat(store_root: Path, chat_id: str) -> None:
     folder = attachments_dir(store_root, chat_id)
     if folder.is_dir():

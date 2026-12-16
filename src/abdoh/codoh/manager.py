@@ -21,6 +21,7 @@ from pathlib import Path
 
 from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git, triage
 from abdoh.codoh import mentions as codoh_mentions
+from abdoh.codoh import questions as codoh_questions
 from abdoh.codoh import side as codoh_side
 from abdoh.codoh import steps as runs
 from abdoh.codoh import titles as chat_titles
@@ -398,6 +399,7 @@ class Codoh:
         self.ask_ai = None
         self.name_wait = 90.0  # how long a vague first message waits for the answer to start
         self.name_poll = 0.5
+        self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
         self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
         self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
         global _ACTIVE
@@ -1137,6 +1139,39 @@ class Codoh:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "attachment": item}
+
+    def attachment_view(self, chat_id: str, att_id: str) -> dict:
+        """An attached file from outside the project, to look at before (or after) sending it
+        (story 248): a picture, a PDF or text; else its name, to open in its own app."""
+        from abdoh.codoh import attachments as codoh_attachments
+
+        if self._chat(chat_id) is None:
+            return {"ok": False, "error": "That chat is gone."}
+        found = codoh_attachments.find(self.store.root, chat_id, att_id)
+        if found is None:
+            return {"ok": False, "error": "That attachment isn't there any more."}
+        try:
+            return codoh_attachments.view(found)
+        except OSError:
+            log.debug("Codoh: couldn't read an attachment", exc_info=True)
+            return {"ok": False, "error": "Couldn't read that attachment."}
+
+    def attachment_open(self, chat_id: str, att_id: str) -> dict:
+        """The attached file in its own app (Windows' choice for its type)."""
+        import os
+
+        from abdoh.codoh import attachments as codoh_attachments
+
+        if self._chat(chat_id) is None:
+            return {"ok": False, "error": "That chat is gone."}
+        found = codoh_attachments.find(self.store.root, chat_id, att_id)
+        if found is None:
+            return {"ok": False, "error": "That attachment isn't there any more."}
+        try:
+            os.startfile(str(found))  # type: ignore[attr-defined]  # Windows only
+        except (AttributeError, OSError):
+            return {"ok": False, "error": "Couldn't open it in another app."}
+        return {"ok": True}
 
     def attach_data(self, chat_id: str, name: str, data_b64: str, mime: str = "") -> dict:
         from abdoh.codoh import attachments as codoh_attachments
@@ -2014,6 +2049,11 @@ class Codoh:
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []
+        agent_kind = chat.data.get("agent", "")
+        taught = chat.data.setdefault("asks_taught", [])
+        if agent_kind in codoh_questions.TEXT_ASK_AGENTS and agent_kind not in taught:
+            prompt += codoh_questions.INSTRUCTION  # how to ask with choices (story 250)
+            taught.append(agent_kind)
         full = handoff + prompt if handoff else prompt
         try:
             refused = self._credit_first(chat)
@@ -2119,9 +2159,21 @@ class Codoh:
                 if not answers:
                     return {"ok": False, "error": "Pick an answer first."}
                 data["answers"] = item["answers"] = answers
-            item["state"] = "allowed" if allow else "denied"
-            if decision == "always":
-                item["state"] = "always"
+            reply = None
+            if item.get("by_text"):  # asked in its reply (story 250): the answer is a message
+                item["state"] = "allowed" if allow else "denied"
+                chat.bump(item)
+                self._save(chat)
+                reply = codoh_questions.answer_message(answers) if allow else ""
+            else:  # taken now, so a second answer finds it answered
+                item["state"] = "allowed" if allow else "denied"
+                if decision == "always":
+                    item["state"] = "always"
+        if reply:
+            return self.send(chat_id, reply)
+        if reply is not None:
+            return {"ok": True}
+        with chat.lock:
             worker = chat.workers.get(item.get("section") or "")
             if worker is not None:
                 header = chat.by_id.get(item.get("section") or "")
@@ -2753,7 +2805,7 @@ class Codoh:
             except Exception:
                 pass
         if said and kind == "done":
-            self._tell(said, chat=chat)
+            self._tell_done(said, chat)
         if advance_to is not None:
             with chat.lock:
                 self._go(chat, chat.run, advance_to)
@@ -3586,7 +3638,7 @@ class Codoh:
         if refused is not None and chat.proc is not None:
             chat.proc.answer(refused[0], False, note=refused[1])
         if said and kind == "done":
-            self._tell(said, chat=chat)
+            self._tell_done(said, chat)
         if queued_send is not None:
             self.send(
                 chat.data["id"],
@@ -3617,6 +3669,7 @@ class Codoh:
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
+            self._text_questions(chat)
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
             from abdoh.claude import health
 
@@ -3624,6 +3677,24 @@ class Codoh:
         chat.bump()
         self._save(chat)
         return None
+
+    def _text_questions(self, chat: Chat) -> None:
+        """The reply ended with a ```codoh-question block (an agent with no question tool,
+        story 250): the block leaves the answer and becomes a question card."""
+        if chat.data.get("agent", "") not in codoh_questions.TEXT_ASK_AGENTS:
+            return
+        last = next((i for i in reversed(chat.items) if i.get("kind") in ("assistant", "user")),
+                    None)  # fmt: skip
+        if last is None or last.get("kind") != "assistant":
+            return
+        text, questions = codoh_questions.extract(last.get("text") or "")
+        if not questions:
+            return
+        last["text"] = text
+        chat.bump(last)
+        chat.add("approval", request_id="", tool=QUESTION, kind_of="question", title="",
+                 detail="", diff="", description="", input={"questions": questions},
+                 suggestions=[], state="waiting", by_text=True)  # fmt: skip
 
     def _settle(self, chat: Chat, event: dict) -> None:
         """A reply ended: nothing of it runs or waits anymore."""
@@ -3710,8 +3781,46 @@ class Codoh:
 
         if event.get("error"):
             return notice("error", "", text=event["error"])
+        asked = next((i for i in reversed(chat.items) if i.get("by_text")
+                      and i.get("state") == "waiting"), None)  # fmt: skip
+        if asked is not None:  # it ended with a question (story 250)
+            return notice("question", "", asked)
         last = next((i for i in reversed(chat.items) if i.get("kind") == "assistant"), None)
         return notice("done", chat.data.get("title", ""), text=(last or {}).get("text", ""))
+
+    def _tell_done(self, said: str, chat: Chat) -> None:
+        """A chat is done: a short reply is said as it is (without paths and Markdown); a long
+        one, or one full of paths, links and code, is first summed up in a sentence or two by
+        Abdoh's AI, on a thread of its own (story 245). No AI, or it fails: the reply's first
+        whole sentences."""
+        from abdoh.codoh import voice as codoh_voice
+
+        if not said.startswith("Codoh is done:") or self.ask_ai is None:
+            self._tell(said, chat=chat)
+            return
+        with chat.lock:
+            last = next((i.get("text") or "" for i in reversed(chat.items)
+                         if i.get("kind") == "assistant" and i.get("text")), "")  # fmt: skip
+            task = next((i.get("text") or "" for i in reversed(chat.items)
+                         if i.get("kind") == "user" and i.get("text")), "")  # fmt: skip
+        if not codoh_voice.wants_summary(last):
+            self._tell(said, chat=chat)
+            return
+
+        def work() -> None:
+            text = said
+            try:
+                raw = self.ask_ai(codoh_voice.summary_prompt(last, task), self.summary_wait)
+                summary = codoh_voice.clean_summary(raw)
+                if summary:
+                    text = f"Codoh is done: {summary}"
+            except Exception:
+                log.debug("Codoh: summing up a reply failed", exc_info=True)
+            self._tell(text, chat=chat)
+
+        thread = threading.Thread(target=work, name="codoh-summary", daemon=True)
+        self._namers = [t for t in self._namers if t.is_alive()] + [thread]
+        thread.start()
 
     def _tell(self, text: str, still=None, chat: Chat | None = None) -> None:
         """Abdoh says it when it's free (daemon.say_later: never over a reply), if `still()` is

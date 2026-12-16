@@ -134,7 +134,7 @@
         { id: "p4", kind: "assistant", by: { ...CLAUDE, model: "sonnet" }, text: "There are no tests yet, so I'll set them up. One question first:" },
         { id: "p5", kind: "approval", tool: "AskUserQuestion", state: "waiting", by: { ...CLAUDE, model: "sonnet" }, questions: [
           { header: "Test runner", question: "Which test runner should the project use?", options: [
-            { label: "pytest", about: "Short tests, fixtures, the usual choice" }, { label: "unittest", about: "Built in, nothing to install" }] }] },
+            { label: "pytest (Recommended)", about: "Short tests, fixtures, the usual choice" }, { label: "unittest", about: "Built in, nothing to install" }] }] },
       ] };
     }
     if (id === "c4") {

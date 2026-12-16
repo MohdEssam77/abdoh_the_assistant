@@ -336,16 +336,19 @@ FEATURES: list[dict] = [
         "line": "Track courses, assignments, and deadlines automatically with smart alerts.",
         "what": "Turn standing orders into stateful routines that remember what they already saw "
         "and alert you only on new items, moved deadlines, or 48h/6h before due—speaking aloud "
-        "at your laptop or pushing to your phone when you're away.",
+        "at your laptop and pushing the whole message to your phone. Edit any routine: its name, "
+        'how often, what it tracks, and notes such as "download new sheets to my Uni folder".',
         "say": [
             "Keep checking my CMS courses for new assignments every 2 hours",
             "List my routines",
             "Pause the CMS routine",
+            "Make the CMS routine every 6 hours",
         ],
         "steps": [
             "Open Browser → Routines & Upcoming Deadlines, or ask Abdoh by voice.",
             "Set a schedule like every 2h or daily 08:00.",
             "Quiet hours defer non-urgent alerts until morning.",
+            "Press Edit on a routine to change it, or add notes for Abdoh.",
         ],
         "where": {"page": "browser", "label": "Browser → Routines"},
         "tips": ["Missed checks while your laptop sleeps are combined into one catch-up digest."],

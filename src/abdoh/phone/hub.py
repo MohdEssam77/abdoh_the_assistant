@@ -404,13 +404,15 @@ class PhoneHub:
             # something it did by itself (background work is done, story 187): that phone, or
             # every phone; a notification when its app isn't open, a note in it when it is
             value = value if isinstance(value, dict) else {}
-            text = str(value.get("text") or "")[:500]
+            text = str(value.get("text") or "")[:4000]
             title = str(value.get("title") or "Abdoh")
             phone = str(value.get("for") or "")
+            tag = str(value.get("tag") or "abdoh")
             for each in [phone] if phone else self._own_phones():
-                self.notify(each, {"title": title, "body": text, "tag": "abdoh",
+                self.notify(each, {"title": title, "body": text, "tag": tag,
                                    "open": "chat"})  # fmt: skip
-                self._add({"type": "note", "text": text, "for": each})
+                note = text if title in ("Abdoh", "") else f"{title}: {text}"
+                self._add({"type": "note", "text": note, "for": each})
         elif kind == "phone_reminder":  # {"text", "title", "tag"}: said on the computer by
             # itself (a reminder, an event soon): it rings on every phone too (story 185)
             value = value if isinstance(value, dict) else {}

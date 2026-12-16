@@ -790,9 +790,17 @@ window.PhoneCodoh = (() => {
     }
   }
 
+  /* A message that replies to part of an answer (story 247): its "> " lines first. */
+  function splitQuote(text) {
+    const m = String(text || "").match(/^((?:>[^\n]*(?:\n|$))+)\n*/);
+    if (!m) return { quote: "", rest: String(text || "") };
+    return { quote: m[1].split("\n").map((l) => l.replace(/^> ?/, "")).join("\n").trim(), rest: String(text).slice(m[0].length) };
+  }
+
   function userNode(item, sides = []) {
+    const parts = splitQuote(item.text);
     const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}`, "data-id": item.id },
-      el("div", { class: "pc-bubble" }, item.text,
+      el("div", { class: "pc-bubble" }, parts.quote ? el("div", { class: "pc-quote" }, parts.quote) : null, parts.rest,
         (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
       ...sides.map((side) => sideNode(side, true)));
     const caption = CAPTIONS[item.state];
@@ -936,7 +944,8 @@ window.PhoneCodoh = (() => {
         const b = el("button", { class: `pc-q-opt${chosen ? " on" : ""}`, type: "button", disabled: !waiting, onclick: () => {
           picked[qn.question] = o.label;
           box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.toggle("on", x === b));
-        } }, el("b", {}, o.label), o.about ? el("small", {}, o.about) : null);
+        } }, el("b", {}, o.label.replace(/\s*\((?:recommended|empfohlen)\)\s*$/i, ""),
+          /\((?:recommended|empfohlen)\)\s*$/i.test(o.label) ? el("span", { class: "pc-best" }, "Recommended") : null), o.about ? el("small", {}, o.about) : null);
         box.append(b);
       }
       if (waiting) {

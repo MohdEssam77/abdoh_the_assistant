@@ -489,7 +489,17 @@ const Bridge = (() => {
       if (queue.length && queue[0].now) { const next = queue.shift(); setTimeout(() => demoSendNow(chat, next.text), 50); return; }
       chat.paused = queue.length > 0;
     }
-    function demoRoute(chat, text, route) {
+    function demoMockup() {  // the "mockup.png" the demo attached (story 248)
+  const days = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d, i) =>
+    `<rect x="${40 + i * 80}" y="140" width="68" height="200" rx="12" fill="#334155"/>`
+    + `<text x="${58 + i * 80}" y="180" font-family="Segoe UI" font-size="18" fill="#93c5fd">${d}</text>`
+    + `<text x="${52 + i * 80}" y="300" font-family="Segoe UI" font-size="22" fill="#fbbf24">${12 + i}°</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#0f172a"/>`
+    + `<rect x="40" y="40" width="560" height="70" rx="14" fill="#1e293b"/>`
+    + `<text x="70" y="85" font-family="Segoe UI" font-size="26" fill="#e2e8f0">Weather · 7-day forecast</text>${days}</svg>`;
+}
+
+function demoRoute(chat, text, route) {
       if (route === "after") {
         (chat.queue = chat.queue || []).push({ id: `q${++codoh.rev}`, text, route_by: "user" });
         return { ok: true, queued: true };
@@ -518,7 +528,7 @@ const Bridge = (() => {
           if (/project|portfolio/i.test(text)) {  // Claude asks which one
             const q = item("approval", { request_id: "q1", tool: "AskUserQuestion", kind_of: "question", title: "", detail: "", description: "", diff: "", suggestions: [], state: "waiting",
               input: { questions: [{ question: "Which project should I add to the portfolio?", header: "Project", multiSelect: false, options: [
-                { label: "Abdoh", description: "The voice assistant in C:\\codex\\abdoh_the_assistant" },
+                { label: "Abdoh (Recommended)", description: "The voice assistant in C:\\codex\\abdoh_the_assistant" },
                 { label: "Q-Wordle", description: "The word game, last changed in October" },
                 { label: "VoiceOasis", description: "The meditation app" }] }] } });
             chat.items.push(q); chat.status = "Waiting for you"; chat.ask = q;
@@ -1111,6 +1121,11 @@ const Bridge = (() => {
       codoh_term_clear: async () => ({ ok: true }),
       codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
       codoh_attach_project_file: async (chatId, rel) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: rel.split("/").pop(), rel, path: rel, kind: "file", size: 1024 } }),
+      codoh_attachment_view: async (chatId, id) => ({
+        ok: true, name: "mockup.png", mime: "image/png", kind: "image", size: 42000,
+        data: `data:image/svg+xml;utf8,${encodeURIComponent(demoMockup())}`,
+      }),
+      codoh_attachment_open: async () => ({ ok: true }),
       codoh_attach_data: async (chatId, name, data, mime) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: name || "pasted.png", rel: "", path: name || "pasted.png", kind: (mime || "").startsWith("image/") ? "image" : "file", size: Math.round((data || "").length * 0.75) } }),
       codoh_queue_remove: async (id, entry) => { const c = codoh.chats[id]; c.queue = (c.queue || []).filter((q) => q.id !== entry); return { ok: true }; },
       codoh_queue_clear: async (id) => { const c = codoh.chats[id]; c.queue = []; c.paused = false; return { ok: true }; },
@@ -1228,6 +1243,23 @@ const Bridge = (() => {
         return { ok: true, routine: r };
       },
       routine_run: async () => ({ ok: true }),
+      routine_schedules: async () => [
+        ["every 15m", "Every 15 minutes"], ["every 30m", "Every 30 minutes"], ["every 1h", "Every hour"], ["every 2h", "Every 2 hours"],
+        ["every 4h", "Every 4 hours"], ["every 6h", "Every 6 hours"], ["every 12h", "Every 12 hours"], ["daily 08:00", "Every day at 08:00"],
+        ["daily 20:00", "Every day at 20:00"], ["weekdays 08:00", "Weekdays at 08:00"], ["every 2d", "Every 2 days"], ["every 7d", "Every week"],
+      ].map(([value, label]) => ({ value, label })),
+      routine_edit: async (id, changes) => {
+        const words = { "every 3 hours": ["every 3h", "Every 3 hours"], "twice a day": ["every 12h", "Every 12 hours"] };
+        const r = demoBrowser.routines.find((x) => x.id === id);
+        if (!r) return { ok: false, error: "No such routine." };
+        if (changes.schedule !== undefined) {
+          const known = words[String(changes.schedule).toLowerCase()] || [changes.schedule, changes.schedule];
+          r.schedule = known[0]; r.schedule_label = known[1];
+        }
+        for (const k of ["name", "what", "notes", "save_to"]) if (changes[k] !== undefined) r[k] = changes[k];
+        return { ok: true, routine: { ...r } };
+      },
+      routine_pick_folder: async () => "D:\\Uni\\Sheets",
       routine_pause: async (id) => {
         demoBrowser.routines = demoBrowser.routines.map((r) => (r.id === id ? { ...r, status: "paused" } : r));
         return { ok: true };
@@ -1255,8 +1287,8 @@ const Bridge = (() => {
       { id: "moodle", name: "University Moodle", url: "https://moodle.uni-saarland.de/", trust: "ask_first", login_status: "needs_login" },
     ],
     routines: [
-      { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines" },
-      { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
+      { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", schedule_label: "Every 2 hours", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines", notes: "If there's a new exercise sheet, download it.", save_to: "D:\\Uni\\Sheets" },
+      { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", schedule_label: "Every day at 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
     ],
     deadlines: [
       { routine_id: "r-cms", routine_name: "Saarland CMS", id: "d1", course: "Machine Learning", title: "Exercise Sheet 5", due_at: new Date(Date.now() + 18 * 3600e3).toISOString(), hours_left: 18, url: "https://cms.sic.saarland/ml/sheet5" },

@@ -63,6 +63,48 @@ def test_the_screens_by_abdohs_numbers_and_names():
     assert [s.id for s in unnamed.screens()] == ["m1", "m2", "m3"]
 
 
+def test_screens_match_by_windows_id_whatever_the_scaling():
+    """A process that's only "system" DPI-aware reads another screen's place scaled (the mid
+    screen at 150 %: -2400, 2400 x 1350): Windows' id still finds the right one (story 244)."""
+    grabber = FakeGrabber()
+    ids = {str(LAPTOP): "LAP", str(MID): "HP", str(RIGHT): "SAM"}
+    grabber.monitors = lambda: [{**m, "unique_id": ids[str(m)]} for m in (LAPTOP, MID, RIGHT)]
+    scaled = [(1, "laptop", (-4800, 0, 1920, 1080), "LAP"),
+              (2, "mid screen", (-2400, 0, 2400, 1350), "HP"),
+              (3, "right screen", (0, 0, 3440, 1440), "SAM")]  # fmt: skip
+    live = LiveScreen(grabber, names=lambda: scaled)
+    found = {s.id: (s.monitor["left"], s.monitor["width"]) for s in live.screens()}
+    assert found == {"1": (-3840, 1920), "2": (-1920, 1920), "3": (0, 3440)}
+
+
+def test_the_grabber_reads_screens_per_monitor_dpi_aware(monkeypatch):
+    """Each look at the real screens runs inside per_monitor_dpi (story 244)."""
+    from abdoh.claude import screen
+
+    seen = []
+
+    class Aware:
+        def __enter__(self):
+            seen.append("in")
+
+        def __exit__(self, *exc):
+            seen.append("out")
+
+    class Sct:
+        monitors = [{}, dict(MID)]
+
+        def grab(self, monitor):
+            seen.append("grab")
+            return type("Shot", (), {"size": (2, 2), "bgra": bytes(16)})()
+
+    monkeypatch.setattr(screen, "per_monitor_dpi", Aware)
+    grabber = live_module.Grabber()
+    grabber._local.sct = Sct()
+    assert grabber.monitors() == [MID]
+    grabber.grab(MID)
+    assert seen == ["in", "out", "in", "grab", "out"]
+
+
 def test_a_frame_only_when_the_screen_changed():
     grabber, live = make_live()
     assert live.shoot("2") is True  # the first look: a frame

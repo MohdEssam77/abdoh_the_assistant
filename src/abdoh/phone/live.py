@@ -65,7 +65,9 @@ def _nearest(monitors: list[dict], point: tuple[int, int] | None) -> dict | None
 
 
 class Grabber:
-    """The real screens (Windows): their places, pictures of them, where windows are."""
+    """The real screens (Windows): their places, pictures of them, where windows are. Every
+    call runs per-monitor DPI-aware (`per_monitor_dpi`), so a screen's picture is that
+    screen, whatever each one's Windows scaling (story 244)."""
 
     def __init__(self):
         self._local = threading.local()
@@ -79,10 +81,16 @@ class Grabber:
         return sct
 
     def monitors(self) -> list[dict]:
-        return [dict(m) for m in self._sct().monitors[1:]]
+        from abdoh.claude.screen import per_monitor_dpi
+
+        with per_monitor_dpi():
+            return [dict(m) for m in self._sct().monitors[1:]]
 
     def grab(self, monitor: dict) -> Image.Image:
-        shot = self._sct().grab(monitor)
+        from abdoh.claude.screen import per_monitor_dpi
+
+        with per_monitor_dpi():
+            shot = self._sct().grab(monitor)
         return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
     def front_point(self) -> tuple[int, int] | None:
@@ -93,6 +101,7 @@ class Grabber:
     def app_point(self, name: str) -> tuple[int, int] | None:
         """The middle of a program's window ("WhatsApp"), or None (none, or minimized)."""
         from abdoh import system
+        from abdoh.claude.screen import per_monitor_dpi
 
         try:
             found = system.app_windows(name)
@@ -100,7 +109,8 @@ class Grabber:
             log.debug("Couldn't look for %r's window", name, exc_info=True)
             return None
         for hwnd, _, _ in found:
-            left, top, width, height = system.window_rect(hwnd)
+            with per_monitor_dpi():
+                left, top, width, height = system.window_rect(hwnd)
             if left > -30000 and width > 0 and height > 0:  # not minimized
                 return left + width // 2, top + height // 2
         return None
@@ -116,12 +126,13 @@ class LiveScreen:
     def __init__(
         self,
         grabber=None,
-        names: Callable[[], list[tuple[int, str, tuple]]] | None = None,
+        names: Callable[[], list[tuple]] | None = None,
         clock=time.monotonic,
         fps: float = FPS,
     ):
         self._grabber = grabber or Grabber()
-        self._names = names  # Abdoh's screens: (number, label, (left, top, width, height))
+        # Abdoh's screens: (number, label, (left, top, width, height), Windows' id for it)
+        self._names = names
         self._clock = clock
         self._every = 1.0 / fps
         self._cond = threading.Condition()
@@ -155,14 +166,18 @@ class LiveScreen:
             named = list(self._names()) if self._names else []
         except Exception:
             log.debug("Couldn't read the screens' names", exc_info=True)
-        for number, label, rect in named:
-            if not rect:
-                continue
-            middle = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
-            monitor = next((m for m in monitors if _contains(m, middle)), None)
+        for number, label, rect, *rest in named:
+            ident = rest[0] if rest else ""
+            # Windows' id for it first (the same screen whatever the scaling), else its place
+            monitor = next((m for m in monitors if ident and m.get("unique_id") == ident), None)
+            if monitor is None and rect:
+                middle = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+                monitor = next((m for m in monitors if _contains(m, middle)), None)
             if monitor is not None and all(s.monitor != monitor for s in found):
                 text = f"Screen {number}" + (f" · {label}" if label else "")
-                found.append(Screen(str(number), text, monitor, (rect[0], rect[1]) == (0, 0)))
+                corner = (monitor["left"], monitor["top"]) == (0, 0)
+                primary = bool(monitor.get("is_primary", corner))
+                found.append(Screen(str(number), text, monitor, primary))
         for i, monitor in enumerate(monitors, 1):  # any Abdoh doesn't know (yet)
             if all(s.monitor != monitor for s in found):
                 primary = (monitor["left"], monitor["top"]) == (0, 0)

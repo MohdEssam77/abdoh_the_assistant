@@ -1,10 +1,11 @@
 """How a routine's news reaches the user (ABDOH_EPIC_16.md, story 229).
 
 At the laptop: Abdoh says it when it's free (`say_later`, with the notice sound) and the chat
-shows it as a card. Away (no input for five minutes, or locked: away.py): it goes to the paired
-phones, and the card waits in the chat. During quiet hours a normal alert waits, kept in
-`<app_dir>/routines/later.json`, and comes as one digest when they end; an urgent one (due within
-three hours, a deadline moved to today, a sign-in needed) comes at once.
+shows it as a card; the paired phones get it too, whole, since the user may have walked away
+without the laptop knowing yet (story 246). Away (no input for five minutes, or locked:
+away.py): only the phones, and the card waits in the chat. During quiet hours a normal alert
+waits, kept in `<app_dir>/routines/later.json`, and comes as one digest when they end; an urgent
+one (due within three hours, a deadline moved to today, a sign-in needed) comes at once.
 
 No Windows-only imports: presence and the ways to speak are handed in.
 """
@@ -115,8 +116,7 @@ class Notifier:
             log.debug("Couldn't tell if the user is at the computer", exc_info=True)
             away = False
         log.info("Routine alert (%s): %s", "away" if away else "here", alert.title)
-        phone = (away or not self._voice_on()) and self._allow_phone()
-        if phone:
+        if self._allow_phone():  # here or not: the phone hears what changed, whole
             self._to_phones(alert.message, alert.title, tag=f"routine-{alert.routine_id}",
                             force=True)  # fmt: skip
         if away or alert.kind in ("digest", "needs_login"):

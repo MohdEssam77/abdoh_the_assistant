@@ -70,6 +70,40 @@ def pick_monitor(monitors: list[dict], point: tuple[int, int] | None) -> dict:
     return min(monitors, key=distance)
 
 
+# ----- Windows: real pixels on every screen -----
+
+PER_MONITOR_AWARE_V2 = -4  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+
+
+class per_monitor_dpi:  # noqa: N801 (used like a function: `with per_monitor_dpi():`)
+    """This thread per-monitor DPI-aware while inside (Windows 10 1607 and later; elsewhere
+    nothing happens). Without it, a process that is only "system" DPI-aware (the window's
+    toolkit can make it so) sees screens with another scaling at the wrong size and place:
+    a picture of one screen then holds half of the next one."""
+
+    def __enter__(self):
+        self._old = None
+        if sys.platform != "win32":
+            return self
+        try:
+            import ctypes
+
+            setter = ctypes.windll.user32.SetThreadDpiAwarenessContext
+            setter.restype = ctypes.c_void_p
+            setter.argtypes = [ctypes.c_void_p]
+            self._old = setter(ctypes.c_void_p(PER_MONITOR_AWARE_V2))
+            self._setter = setter
+        except Exception:
+            log.debug("Couldn't make the thread DPI-aware", exc_info=True)
+        return self
+
+    def __exit__(self, *exc):
+        if self._old:
+            import ctypes
+
+            self._setter(ctypes.c_void_p(self._old))
+
+
 # ----- Windows: the window in front -----
 
 
@@ -78,7 +112,8 @@ def front_window() -> FrontWindow:
     if sys.platform != "win32":
         return FrontWindow()
     try:
-        return _front_window_windows()
+        with per_monitor_dpi():  # its place in the same pixels as the screens'
+            return _front_window_windows()
     except Exception:
         log.debug("Couldn't find the window in front", exc_info=True)
         return FrontWindow()
@@ -182,7 +217,7 @@ def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Imag
     """A picture of the screen you're using ("active"), or of all of them ("all")."""
     import mss
 
-    with mss.MSS() as sct:  # DPI-aware from here on, so window positions match the monitors
+    with per_monitor_dpi(), mss.MSS() as sct:  # real pixels: window places match the screens
         if which == "all":
             monitor = sct.monitors[0]
         else:
