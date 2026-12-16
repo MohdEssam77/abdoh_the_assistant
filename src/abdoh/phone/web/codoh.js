@@ -23,7 +23,7 @@ window.PhoneCodoh = (() => {
     after: ["Send after", "When this reply ends"], noted: ["Noted", "Just a 👍"], stop: ["Stop & send", "Stops, then sends this"],
   };
   const CAPTIONS = { deciding: "Deciding…", pending: "Adding it at the next pause", on_card: "With the approval", delivered: "Added to the task",
-    done: "Added to the task", answering: "Answering on the side…", answered: "Answered below", noted: "Noted", not_sent: "Not sent" };
+    done: "Added to the task", answering: "Answering on the side…", answered: "Answered on the side", noted: "Noted", not_sent: "Not sent" };
   const MOVABLE = ["deciding", "pending", "on_card", "noted", "not_sent", "answered"];
   const DID = { read: ["Read", "file", "files"], search: ["Searched", "time", "times"], list: ["Looked in", "folder", "folders"],
     edit: ["Edited", "file", "files"], write: ["Wrote", "file", "files"], command: ["Ran", "command", "commands"],
@@ -733,7 +733,9 @@ window.PhoneCodoh = (() => {
       const item = P.items.get(id);
       if (!item || (item.kind === "user" && item.state === "queued")) continue;
       const last = out[out.length - 1];
-      if (item.kind === "tool" && last && last.kind === "tools" && last.section === (item.section || "")) last.items.push(item);
+      const asked = item.kind === "side" && out.find((b) => b.kind === "user" && b.key === item.parent);
+      if (asked) asked.items.push(item);  // a side answer sits under its question
+      else if (item.kind === "tool" && last && last.kind === "tools" && last.section === (item.section || "")) last.items.push(item);
       else if (item.kind === "tool") out.push({ kind: "tools", key: `g${id}`, section: item.section || "", items: [item] });
       else if (item.kind === "approval") out.push({ kind: item.kind, key: id, items: [item], extra: (item.notes || []).map((n) => (P.items.get(n) || {}).rev).join() });
       else out.push({ kind: item.kind, key: id, items: [item] });
@@ -772,7 +774,7 @@ window.PhoneCodoh = (() => {
     const item = b.items[0];
     switch (b.kind) {
       case "tools": return toolGroup(b.items);
-      case "user": return userNode(item);
+      case "user": return userNode(item, b.items.slice(1));
       case "assistant": return el("div", { class: "pc-msg ai" }, el("span", { class: `pc-avatar ${(item.by || {}).agent || P.chat.agent}` }, icon("code")),
         el("div", { class: "pc-ai" }, markdown(item.text || "")));
       case "side": return sideNode(item);
@@ -788,10 +790,11 @@ window.PhoneCodoh = (() => {
     }
   }
 
-  function userNode(item) {
-    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}`, "data-id": item.id },
+  function userNode(item, sides = []) {
+    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}`, "data-id": item.id },
       el("div", { class: "pc-bubble" }, item.text,
-        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null));
+        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
+      ...sides.map((side) => sideNode(side, true)));
     const caption = CAPTIONS[item.state];
     if (caption) {
       const react = el("div", { class: `pc-react ${item.state}` }, el("span", { class: "pc-react-e" }, item.reaction || ""), caption);
@@ -802,9 +805,9 @@ window.PhoneCodoh = (() => {
     return node;
   }
 
-  function sideNode(item) {
+  function sideNode(item, attached = false) {
     const thinking = item.state === "thinking";
-    return el("div", { class: `pc-side ${item.state}` },
+    return el("div", { class: `pc-side ${item.state}${attached ? " joined" : ""}` },
       el("div", { class: "pc-side-head" }, icon("bubble"), el("b", {}, "Side answer"), el("small", {}, item.tier === "helper" ? "read the project" : "didn't interrupt Codoh")),
       thinking && !item.text ? el("div", { class: "pc-shimmer" }, item.tier === "helper" ? "Reading the project…" : "Thinking…") : markdown(item.text || ""),
       thinking ? null : el("div", { class: "pc-side-actions" },
@@ -1146,7 +1149,12 @@ window.PhoneCodoh = (() => {
         el("small", {}, e.now ? "Next" : `#${n + 1}`), el("span", {}, e.text),
         e.id ? el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose(e.text.slice(0, 60), [
           P.running ? { label: "Send now", line: "Add it to the running task", icon: "up", run: () => op({ op: "send_now", entry: e.id }) } : null,
-          { label: "Edit", icon: "file", run: async () => { const t = await ask("Edit the message", e.text); if (t) op({ op: "edit", entry: e.id, text: t }); } },
+          { label: "Edit", icon: "file", run: async () => {  // it waits while it's edited
+            await op({ op: "hold", entry: e.id });
+            const t = await ask("Edit the message", e.text);
+            if (t && t.trim() && t.trim() !== e.text) op({ op: "edit", entry: e.id, text: t });
+            else op({ op: "release", entry: e.id });
+          } },
           n > 0 ? { label: "Move up", icon: "up", run: () => op({ op: "move", entry: e.id, index: n - 1 }) } : null,
           n < P.queue.length - 1 ? { label: "Move down", icon: "arrow", run: () => op({ op: "move", entry: e.id, index: n + 1 }) } : null,
           { label: "Remove", icon: "trash", danger: true, run: () => op({ op: "remove", entry: e.id }) },

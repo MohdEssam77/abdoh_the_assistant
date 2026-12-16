@@ -121,7 +121,7 @@
         { id: "u1", kind: "user", text: "make the toggle remember my choice", state: "done", reaction: "✅", route: "steer" },
         { id: "i9", kind: "assistant", by: CLAUDE, text: ANSWER },
         { id: "u2", kind: "user", text: "does prefers-color-scheme work on older Safari?", state: "answered", reaction: "💬", route: "side" },
-        { id: "s1", kind: "side", state: "done", tier: "quick", text: SIDE },
+        { id: "s1", kind: "side", parent: "u2", state: "done", tier: "quick", text: SIDE },
         { id: "u3", kind: "user", text: "and run the linter after the tests", state: "on_card", reaction: "⏸", route: "steer" },
         { id: "i10", kind: "approval", tool: "Bash", kind_of: "command", title: "npm test -- --watch=false", description: "Run the test suite", state: "waiting", suggestions: true, by: CLAUDE, notes: ["u3"] },
       ] };
@@ -363,7 +363,7 @@
       if (d.running && route === "side") {
         const n = d.rev + 1;
         change(body.id, { id: `u${n}`, kind: "user", text: body.text, state: "answering", reaction: "💬", route: "side" });
-        change(body.id, { id: `s${n}`, kind: "side", state: "thinking", tier: "quick", text: "" });
+        change(body.id, { id: `s${n}`, kind: "side", parent: `u${n}`, state: "thinking", tier: "quick", text: "" });
         setTimeout(() => { change(body.id, { id: `u${n}`, state: "answered" }); change(body.id, { id: `s${n}`, state: "done", text: "Yes: the toggle keeps **system**, **light** or **dark** in `localStorage`, so it survives a reload." }); }, 1400);
         return { ok: true };
       }

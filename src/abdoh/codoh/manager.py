@@ -33,6 +33,7 @@ from abdoh.config import Config
 log = logging.getLogger(__name__)
 
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
+HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
 TITLE_CHARS = 60
 UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
@@ -230,6 +231,7 @@ class Chat:
         self.side_lines: list[str] = []
         self.paused = False
         self.helper = None
+        self.held: dict[str, float] = {}  # queued messages being edited -> since when
         for item in self.items:  # cut by a restart: what was still on its way wasn't sent
             if item.get("kind") == "user" and item.get("state") in LIVE_STATES:
                 item["state"], item["reaction"] = "not_sent", REACTIONS["not_sent"]
@@ -359,6 +361,7 @@ class Codoh:
         self._make_codex = make_codex or CodexChat
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
         self._make_agy = make_agy or AntigravityChat
+        self._timer = threading.Timer  # the queue's edit hold lets go (tests swap it)
         self.agy = agy or agy_setup.shared(cfg.app_dir)  # Antigravity for the Gemini plan
         self._make_opencode = make_opencode or opencode_module.OpenCodeChat
         self.opencode = opencode or opencode_module.shared(cfg.app_dir)  # OpenRouter's others
@@ -1763,7 +1766,10 @@ class Codoh:
                         card["tier"] = "helper"
                         chat.bump(card)
             elif kind == "approval" and holder:
-                holder[0].answer(event.get("id", ""), False, note=codoh_side.READ_ONLY)
+                if codoh_side.may_do(event.get("tool", ""), event.get("input")):
+                    holder[0].answer(event.get("id", ""), True, data=event.get("input"))
+                else:
+                    holder[0].answer(event.get("id", ""), False, note=codoh_side.READ_ONLY)
             elif kind == "done":
                 finished.set()
 
@@ -1814,15 +1820,54 @@ class Codoh:
         if chat is None or not text:
             return {"ok": False, "error": "Nothing to keep."}
         with chat.lock:
-            for entry in chat.queue:
-                if entry["id"] == entry_id:
-                    entry["text"] = entry["raw"] = text
-                    hidden = chat.by_id.get(entry.get("item", ""))
-                    if hidden is not None:
-                        hidden["text"] = text
-                    chat.bump()
-                    return {"ok": True}
-        return {"ok": False, "error": "That one was sent already."}
+            entry = next((q for q in chat.queue if q["id"] == entry_id), None)
+            if entry is None:
+                chat.held.pop(entry_id, None)
+                return {"ok": False, "error": "That one was sent already."}
+            entry["text"] = entry["raw"] = text
+            hidden = chat.by_id.get(entry.get("item", ""))
+            if hidden is not None:
+                hidden["text"] = text
+            chat.bump()
+        return self.queue_hold(chat_id, entry_id, False)
+
+    def queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
+        """A queued message being edited waits: the reply ending doesn't send the queue until
+        the edit is kept or dropped (or HOLD_SECONDS pass). Let go, it goes if Codoh is idle."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            if on:
+                if not any(q["id"] == entry_id for q in chat.queue):
+                    return {"ok": False, "error": "That one was sent already."}
+                chat.held[entry_id] = self._now()
+                timer = self._timer(HOLD_SECONDS + 1, self._drain_if_idle, args=(chat_id,))
+                timer.daemon = True
+                timer.start()
+                return {"ok": True}
+            chat.held.pop(entry_id, None)
+        return self._drain_if_idle(chat_id)
+
+    def _held(self, chat: Chat) -> bool:
+        """A queued message is being edited (holds older than HOLD_SECONDS are let go)."""
+        now = self._now()
+        ids = {q["id"] for q in chat.queue}
+        chat.held = {k: t for k, t in chat.held.items() if k in ids and now - t < HOLD_SECONDS}
+        return bool(chat.held)
+
+    def _drain_if_idle(self, chat_id: str) -> dict:
+        """The queue's next message goes, when nothing runs, holds it or paused it."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": True}
+        with chat.lock:
+            if chat.running or chat.paused or not chat.queue or self._held(chat):
+                return {"ok": True}
+            entry = self._pop_queue(chat)
+        return self.send(chat_id, entry["text"], by_voice=entry.get("by_voice", False),
+                         by_phone=entry.get("by_phone", False),
+                         attachments=entry.get("attachments"))  # fmt: skip
 
     def queue_move(self, chat_id: str, entry_id: str, index: int) -> dict:
         chat = self._chat(chat_id)
@@ -3526,8 +3571,8 @@ class Codoh:
                     elif stopped and chat.queue:  # Stop pauses the queue, it isn't dropped
                         self._pause_queue(chat)
                         self._save(chat)
-                    elif chat.paused or not chat.queue:
-                        pass
+                    elif chat.paused or not chat.queue or self._held(chat):
+                        pass  # paused, empty, or one is being edited (sent when kept)
                     elif chat.queue[0].get("match") is None:
                         queued_send = self._pop_queue(chat)
                     else:

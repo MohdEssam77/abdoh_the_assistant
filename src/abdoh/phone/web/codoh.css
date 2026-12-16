@@ -310,6 +310,11 @@ body.pc-on { overflow: hidden; }
 .pc-q-opt small { color: var(--muted); font-size: 13px; }
 .pc-q-opt.on { border-color: var(--accent); background: var(--accent-soft); }
 .pc-side { align-self: flex-end; width: min(92%, 520px); margin-top: -4px; padding: 10px 12px; border-radius: 6px 16px 16px 16px; border-left: 3px solid #8b5cf6; background: rgba(139, 92, 246, 0.09); font-size: 14.5px; }
+/* under its question, joined to the bubble */
+.pc-msg.user.has-side { width: 92%; max-width: 520px; }
+.pc-side.joined { align-self: stretch; width: auto; margin-top: 0; border-radius: 16px 6px 16px 16px; border-left: 0; border: 1px solid rgba(139, 92, 246, 0.3); }
+.pc-side.joined.failed { border-color: var(--border); }
+.pc-msg.user.has-side .pc-bubble { border-bottom-right-radius: 6px; }
 .pc-side-head { display: flex; gap: 6px; align-items: center; color: #8b5cf6; font-size: 12.5px; margin-bottom: 4px; }
 .pc-side-head .pc-i { width: 15px; height: 15px; }
 .pc-side-head small { color: var(--muted); }

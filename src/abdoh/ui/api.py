@@ -1130,6 +1130,9 @@ class AppApi:
         return self._codoh_manager().queue_edit(str(chat_id or ""), str(entry_id or ""),
                                                 str(text or ""))  # fmt: skip
 
+    def codoh_queue_hold(self, chat_id, entry_id, on) -> dict:
+        return self._codoh_manager().queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))
+
     def codoh_queue_move(self, chat_id, entry_id, index) -> dict:
         try:
             index = int(index)

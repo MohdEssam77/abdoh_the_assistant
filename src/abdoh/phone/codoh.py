@@ -231,7 +231,7 @@ GETS = ("/api/codoh", "/api/codoh/chat", "/api/codoh/models", "/api/codoh/find",
         "/api/codoh/log", "/api/codoh/show", "/api/codoh/folder", "/api/codoh/term/list",
         "/api/codoh/term/poll")  # fmt: skip
 ROUTES = ("auto", "steer", "side", "after", "noted", "stop")
-QUEUE_OPS = ("edit", "move", "remove", "clear", "send_now", "resume")
+QUEUE_OPS = ("edit", "hold", "release", "move", "remove", "clear", "send_now", "resume")
 TERM_OPS = ("run", "stop", "clear", "new", "close")
 FILE_LINES = 400
 
@@ -327,6 +327,8 @@ def post(codoh, route: str, data: dict, control: bool) -> dict:
             raise ValueError("That isn't something the queue does.")
         return {
             "edit": lambda: codoh.queue_edit(chat_id, entry, str(d("text") or "")),
+            "hold": lambda: codoh.queue_hold(chat_id, entry, True),
+            "release": lambda: codoh.queue_hold(chat_id, entry, False),
             "move": lambda: codoh.queue_move(chat_id, entry, _int(d("index"))),
             "remove": lambda: codoh.queue_remove(chat_id, entry),
             "clear": lambda: codoh.queue_clear(chat_id),

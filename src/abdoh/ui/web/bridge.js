@@ -1114,6 +1114,7 @@ const Bridge = (() => {
       codoh_attach_data: async (chatId, name, data, mime) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: name || "pasted.png", rel: "", path: name || "pasted.png", kind: (mime || "").startsWith("image/") ? "image" : "file", size: Math.round((data || "").length * 0.75) } }),
       codoh_queue_remove: async (id, entry) => { const c = codoh.chats[id]; c.queue = (c.queue || []).filter((q) => q.id !== entry); return { ok: true }; },
       codoh_queue_clear: async (id) => { const c = codoh.chats[id]; c.queue = []; c.paused = false; return { ok: true }; },
+      codoh_queue_hold: async (id, entry) => ({ ok: (codoh.chats[id].queue || []).some((x) => x.id === entry) }),
       codoh_queue_edit: async (id, entry, text) => { const q = (codoh.chats[id].queue || []).find((x) => x.id === entry); if (q) q.text = text; return { ok: Boolean(q) }; },
       codoh_queue_move: async (id, entry, index) => {
         const c = codoh.chats[id]; const q = c.queue.find((x) => x.id === entry);

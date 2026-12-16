@@ -7,6 +7,8 @@ the manager starts a read-only helper (Plan only) that reads the project and ans
 
 from __future__ import annotations
 
+import re
+
 NEED_CODE = "NEED_CODE"
 AI_SECONDS = 25.0
 HELPER_SECONDS = 150.0
@@ -110,3 +112,44 @@ def next_turn_note(lines: list[str]) -> str:
         + "\n".join(lines)
         + ")"
     )
+
+
+# What the read-only helper may do when its agent asks (Antigravity asks even to list files,
+# story 240): read and search, and shell commands that only look. Anything else is refused.
+CHANGES = re.compile(r"edit|write|delete|remove|move|rename|create|replace|patch|notebook", re.I)
+SHELLS = ("bash", "shell", "command", "terminal", "powershell", "run")
+LOOKERS = {
+    "get-childitem", "gci", "ls", "dir", "get-content", "gc", "cat", "type", "select-string",
+    "sls", "rg", "grep", "findstr", "head", "tail", "wc", "pwd", "get-location", "tree",
+    "echo", "write-output", "select-object", "sort-object", "measure-object", "where-object",
+    "format-table", "format-list", "out-string", "test-path", "resolve-path", "get-item", "gi",
+}  # fmt: skip
+GIT_LOOKS = {"status", "log", "show", "diff", "ls-files", "rev-parse", "blame", "grep"}
+UNSAFE = re.compile(r">|`|\$\(|::|\.\w+\(|\binvoke-|\biex\b|-delete\b|-exec\b", re.I)
+
+
+def looks_only(command: str) -> bool:
+    """A shell command that only reads: every piece is a known looker, nothing is written."""
+    text = str(command or "").strip()
+    if not text or UNSAFE.search(text):
+        return False
+    for piece in re.split(r"[;|&\n{}]+", text):
+        words = piece.split()
+        if not words or words[0].startswith("$"):
+            continue  # a filter's "$_.Name -like ..." inside { }
+        first = words[0].lower().strip("'\"")
+        if first == "git":
+            if len(words) < 2 or words[1].lower() not in GIT_LOOKS:
+                return False
+        elif first not in LOOKERS:
+            return False
+    return True
+
+
+def may_do(tool: str, data: dict | None) -> bool:
+    """Whether the read-only helper says yes to what its agent asks."""
+    name = str(tool or "").lower()
+    data = data if isinstance(data, dict) else {}
+    if any(s in name for s in SHELLS):
+        return looks_only(data.get("command") or data.get("cmd") or "")
+    return not CHANGES.search(name)

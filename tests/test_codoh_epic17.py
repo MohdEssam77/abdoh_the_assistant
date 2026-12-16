@@ -536,6 +536,112 @@ def test_a_side_question_that_needs_the_code_gets_a_read_only_helper(world, monk
     assert codoh._chat(chat).helper is None
 
 
+def test_the_side_helper_may_read_but_never_change_anything():
+    may = codoh_side.may_do
+    assert may("Read", {"file_path": "pyproject.toml"}) and may("Grep", {}) and may("Glob", {})
+    assert may("Bash", {"command": "Get-ChildItem -Force | Select-Object Name"})
+    assert may("Bash", {"command": "git log --oneline -5"})
+    assert may("Bash", {"command": "Get-ChildItem -Recurse | Where-Object { $_.Length -gt 1 }"})
+    assert may("run_command", {"command": "rg -n python_requires"})
+    assert not may("Edit", {"file_path": "a.py"}) and not may("Write", {})
+    assert not may("delete_file", {})
+    for cmd in (
+        "rm -rf src",
+        "Remove-Item x",
+        "git commit -m x",
+        "git push",
+        "echo hi > a.txt",
+        "Get-ChildItem | ForEach-Object { Remove-Item $_ }",
+        "ls; del x",
+        "npm install",
+        "Get-ChildItem | Where-Object { $_.Delete() }",
+        "find . -delete",
+        "",
+        "git",
+    ):
+        assert not may("Bash", {"command": cmd}), cmd
+
+
+def test_the_side_helper_answers_its_agents_questions(world, monkeypatch):
+    codoh, chat, engine = busy(world)
+    codoh.ask_ai = lambda prompt, seconds: "NEED_CODE"
+    monkeypatch.setattr(codoh_side, "HELPER_SECONDS", 2.0)
+    answers = []
+
+    class Helper:
+        def __init__(self, on_event):
+            self.on_event = on_event
+
+        def answer(self, request_id, allow, data=None, note=""):
+            answers.append((request_id, allow, data))
+
+        def send(self, text):
+            for n, cmd in (("1", "ls"), ("2", "rm x")):
+                ask = {"type": "approval", "id": n, "tool": "Bash", "input": {"command": cmd}}
+                self.on_event(ask)
+            self.on_event({"type": "text", "delta": "Python 3.11."})
+            self.on_event({"type": "done", "ok": True})
+
+        def close(self):
+            pass
+
+    codoh._spawn_worker_agent = lambda chat_, model, mode, on_event, effort=None: Helper(on_event)
+    codoh.send(chat, "which python?", route="side")
+    assert answers == [("1", True, {"command": "ls"}), ("2", False, None)]
+    assert items(codoh, chat, "side")[-1]["text"] == "Python 3.11."
+
+
+def test_a_queued_message_waits_while_it_is_edited(world):
+    codoh, chat, engine = busy(world)
+    timers = []
+    codoh._timer = lambda seconds, fn, args: timers.append((seconds, fn, args)) or Timer()
+    codoh.send(chat, "list the files", route="after")
+    entry = codoh.chat(chat)["queue_items"][0]
+    assert codoh.queue_hold(chat, entry["id"], True)["ok"]
+    engine.on_event({"type": "done", "ok": True})  # the reply ends while it's being edited
+    assert engine.sent == ["fix the bug"] and codoh.chat(chat)["queued"] == ["list the files"]
+    codoh.queue_edit(chat, entry["id"], "list the 3 longest files")  # kept: it goes now
+    assert engine.sent[-1] == "list the 3 longest files"
+    assert codoh.chat(chat)["queued"] == []
+    assert timers and timers[0][0] > 100  # the hold lets go by itself, later
+
+
+def test_a_dropped_edit_lets_the_queue_go(world):
+    codoh, chat, engine = busy(world)
+    codoh._timer = lambda seconds, fn, args: Timer()
+    codoh.send(chat, "then test it", route="after")
+    entry = codoh.chat(chat)["queue_items"][0]
+    codoh.queue_hold(chat, entry["id"], True)
+    engine.on_event({"type": "done", "ok": True})
+    assert codoh.chat(chat)["queued"] == ["then test it"]
+    codoh.queue_hold(chat, entry["id"], False)  # Esc: unchanged, it goes now
+    assert engine.sent[-1] == "then test it"
+    assert codoh.queue_hold(chat, entry["id"], True)["ok"] is False  # sent already
+
+
+def test_a_forgotten_hold_lets_go_after_a_while(world):
+    codoh, chat, engine = busy(world)
+    timers = []
+    codoh._timer = lambda seconds, fn, args: timers.append((fn, args)) or Timer()
+    now = [1000.0]
+    codoh._now = lambda: now[0]
+    codoh.send(chat, "then lint", route="after")
+    codoh.queue_hold(chat, codoh.chat(chat)["queue_items"][0]["id"], True)
+    engine.on_event({"type": "done", "ok": True})
+    assert codoh.chat(chat)["queued"] == ["then lint"]
+    now[0] += 200
+    fn, args = timers[0]
+    fn(*args)  # the timer fires
+    assert engine.sent[-1] == "then lint"
+
+
+class Timer:
+    daemon = False
+
+    def start(self):
+        pass
+
+
 def test_stop_and_send_stops_then_sends(world):
     codoh, chat, engine = busy(world)
     codoh.send(chat, "queued one")

@@ -519,9 +519,10 @@
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("span", { class: "cx-msg-att", title: a.rel || a.name },
                 icon("file", "small"), a.name)))
               : null),
+          ...sideCards(item.id),
           item.state ? reactionNode(item) : null);
-      case "side":
-        return sideNode(item);
+      case "side":  // drawn under its question (sideCards), or here when that's gone
+        return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
@@ -570,7 +571,7 @@
   const CAPTIONS = {
     deciding: "Deciding…", pending: "Adding it at the next pause", on_card: "Waiting with the approval",
     delivered: "Added to the task", done: "Added to the task", answering: "Answering on the side…",
-    answered: "Answered below", noted: "Noted", not_sent: "Not sent", sent: "",
+    answered: "Answered on the side", noted: "Noted", not_sent: "Not sent", sent: "",
   };
   const MOVABLE = ["deciding", "pending", "on_card", "noted", "not_sent", "answered"];
 
@@ -602,9 +603,19 @@
     poll(true);
   }
 
-  function sideNode(item) {
+  /* A side answer sits under the question it answers, joined to it (story 240). */
+  function attachedTo(item) {
+    const parent = item.parent && C.items.get(item.parent);
+    return parent && parent.kind === "user" && parent.state !== "queued" ? parent : null;
+  }
+
+  function sideCards(userId) {
+    return [...C.items.values()].filter((i) => i.kind === "side" && i.parent === userId).map((i) => sideNode(i, true));
+  }
+
+  function sideNode(item, attached = false) {
     const thinking = item.state === "thinking";
-    const node = el("div", { class: `cx-sidecard ${item.state || ""}` },
+    const node = el("div", { class: `cx-sidecard ${item.state || ""}${attached ? " joined" : ""}` },
       el("div", { class: "cx-side-head" }, icon("bubble", "small"),
         el("b", {}, "Side answer"), el("small", {}, item.tier === "helper" ? "· read the project, didn't interrupt Codoh" : "· didn't interrupt Codoh")));
     if (thinking && !item.text) node.append(el("div", { class: "cx-side-wait cx-shimmer" }, item.tier === "helper" ? "Reading the project…" : "Thinking…"));
@@ -3404,8 +3415,10 @@
     // all of them first: a card can show what comes after it (an approval's notes, story 240)
     const before = new Map(result.items.map((item) => [item.id, C.items.get(item.id)]));
     for (const item of result.items) C.items.set(item.id, item);
+    const sideParents = new Set();
     for (const item of result.items) {
       const known = before.get(item.id);
+      if (item.kind === "side" && attachedTo(item) && !result.items.some((i) => i.id === item.parent)) sideParents.add(item.parent);
       if (known && known.kind === "assistant" && item.kind === "assistant") {
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
@@ -3460,6 +3473,13 @@
         if (step && step.closest(".cx-stage-board")) touchedPanes.add(step);
       }
       C.nodes.set(item.id, node);
+    }
+    for (const id of sideParents) {
+      const old = C.nodes.get(id);
+      if (!old) continue;
+      const node = itemNode(C.items.get(id));
+      old.replaceWith(node);
+      C.nodes.set(id, node);
     }
     for (const board of touchedBoards) refreshStageBoard(board);
     for (const pane of touchedPanes) {
@@ -3546,15 +3566,25 @@
     strip.replaceChildren(...nodes);
   }
 
+  /* While it's edited the message waits: the reply ending doesn't send the queue until the
+     edit is kept (Enter, or clicking away) or dropped (Esc). */
   function editQueued(span, q) {
-    if (!span) return;
+    if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
     const input = el("input", { class: "input cx-queue-edit", value: q.text, "aria-label": "Edit the queued message" });
+    const chatId = C.chatId;
+    let finished = false;
+    call("codoh_queue_hold", chatId, q.id, true);
     const done = async (keep) => {
+      if (finished) return;
+      finished = true;
       const text = input.value.trim();
-      input.replaceWith(span);
+      if (input.isConnected) input.replaceWith(span);
       if (keep && text && text !== q.text) {
-        const r = await call("codoh_queue_edit", C.chatId, q.id, text);
+        span.textContent = text;
+        const r = await call("codoh_queue_edit", chatId, q.id, text);
         if (r && !r.ok && r.error) toast(r.error, true);
+      } else {
+        await call("codoh_queue_hold", chatId, q.id, false);
       }
       poll(true);
     };
