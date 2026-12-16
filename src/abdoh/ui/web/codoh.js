@@ -528,15 +528,17 @@
       }
       const opts = el("div", { class: "cx-q-opts", role: q.multiSelect ? "group" : "radiogroup" });
       for (const o of q.options || []) {
-        const button = el("button", { class: "cx-q-opt", type: "button", "aria-pressed": "false" },
+        const best = /\s*\((?:recommended|empfohlen)\)\s*$/i;  // the agent's pick (story 250)
+        const button = el("button", { class: `cx-q-opt${best.test(o.label) ? " best" : ""}`, type: "button", "aria-pressed": "false", "data-label": o.label },
           el("span", { class: "cx-q-mark" }, q.multiSelect ? icon("check") : null),
-          el("span", { class: "cx-q-text" }, el("b", {}, o.label), o.description ? el("small", {}, o.description) : null));
+          el("span", { class: "cx-q-text" }, el("b", {}, o.label.replace(best, ""), best.test(o.label) ? el("span", { class: "cx-q-best" }, "Recommended") : null),
+            o.description ? el("small", {}, o.description) : null));
         button.addEventListener("click", () => {
           const set = picked.get(q.question);
           if (q.multiSelect) set.has(o.label) ? set.delete(o.label) : set.add(o.label);
           else { set.clear(); set.add(o.label); other.value = ""; own.delete(q.question); }
           opts.querySelectorAll(".cx-q-opt").forEach((b) => {
-            const on = set.has(b.querySelector("b").textContent);
+            const on = set.has(b.dataset.label);
             b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
           });
           ready();

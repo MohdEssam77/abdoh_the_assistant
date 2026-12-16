@@ -21,6 +21,7 @@ from pathlib import Path
 
 from abdoh.codoh import DEFAULT_MODE, EFFORTS, MODES, cards, git, triage
 from abdoh.codoh import mentions as codoh_mentions
+from abdoh.codoh import questions as codoh_questions
 from abdoh.codoh import side as codoh_side
 from abdoh.codoh import steps as runs
 from abdoh.codoh import titles as chat_titles
@@ -2048,6 +2049,11 @@ class Codoh:
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []
+        agent_kind = chat.data.get("agent", "")
+        taught = chat.data.setdefault("asks_taught", [])
+        if agent_kind in codoh_questions.TEXT_ASK_AGENTS and agent_kind not in taught:
+            prompt += codoh_questions.INSTRUCTION  # how to ask with choices (story 250)
+            taught.append(agent_kind)
         full = handoff + prompt if handoff else prompt
         try:
             refused = self._credit_first(chat)
@@ -2153,9 +2159,21 @@ class Codoh:
                 if not answers:
                     return {"ok": False, "error": "Pick an answer first."}
                 data["answers"] = item["answers"] = answers
-            item["state"] = "allowed" if allow else "denied"
-            if decision == "always":
-                item["state"] = "always"
+            reply = None
+            if item.get("by_text"):  # asked in its reply (story 250): the answer is a message
+                item["state"] = "allowed" if allow else "denied"
+                chat.bump(item)
+                self._save(chat)
+                reply = codoh_questions.answer_message(answers) if allow else ""
+            else:  # taken now, so a second answer finds it answered
+                item["state"] = "allowed" if allow else "denied"
+                if decision == "always":
+                    item["state"] = "always"
+        if reply:
+            return self.send(chat_id, reply)
+        if reply is not None:
+            return {"ok": True}
+        with chat.lock:
             worker = chat.workers.get(item.get("section") or "")
             if worker is not None:
                 header = chat.by_id.get(item.get("section") or "")
@@ -3651,6 +3669,7 @@ class Codoh:
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
+            self._text_questions(chat)
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
             from abdoh.claude import health
 
@@ -3658,6 +3677,24 @@ class Codoh:
         chat.bump()
         self._save(chat)
         return None
+
+    def _text_questions(self, chat: Chat) -> None:
+        """The reply ended with a ```codoh-question block (an agent with no question tool,
+        story 250): the block leaves the answer and becomes a question card."""
+        if chat.data.get("agent", "") not in codoh_questions.TEXT_ASK_AGENTS:
+            return
+        last = next((i for i in reversed(chat.items) if i.get("kind") in ("assistant", "user")),
+                    None)  # fmt: skip
+        if last is None or last.get("kind") != "assistant":
+            return
+        text, questions = codoh_questions.extract(last.get("text") or "")
+        if not questions:
+            return
+        last["text"] = text
+        chat.bump(last)
+        chat.add("approval", request_id="", tool=QUESTION, kind_of="question", title="",
+                 detail="", diff="", description="", input={"questions": questions},
+                 suggestions=[], state="waiting", by_text=True)  # fmt: skip
 
     def _settle(self, chat: Chat, event: dict) -> None:
         """A reply ended: nothing of it runs or waits anymore."""
@@ -3744,6 +3781,10 @@ class Codoh:
 
         if event.get("error"):
             return notice("error", "", text=event["error"])
+        asked = next((i for i in reversed(chat.items) if i.get("by_text")
+                      and i.get("state") == "waiting"), None)  # fmt: skip
+        if asked is not None:  # it ended with a question (story 250)
+            return notice("question", "", asked)
         last = next((i for i in reversed(chat.items) if i.get("kind") == "assistant"), None)
         return notice("done", chat.data.get("title", ""), text=(last or {}).get("text", ""))
 

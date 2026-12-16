@@ -1219,3 +1219,10 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 }
 .cx-quote > svg { flex: none; margin-top: 2px; }
 .cx-quote span { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ----- Story 250: the option the agent recommends ----- */
+.cx-q-opt.best { border-color: var(--accent); }
+.cx-q-best {
+  display: inline-block; margin-left: 7px; padding: 1px 7px; border-radius: 999px; vertical-align: 1px;
+  background: var(--accent-soft); color: var(--accent-text); font-size: 10.5px; font-weight: 650; letter-spacing: .02em;
+}

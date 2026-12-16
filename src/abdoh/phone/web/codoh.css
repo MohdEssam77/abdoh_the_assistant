@@ -488,3 +488,11 @@ body.pc-on { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .pc *, .pc *::before, .pc *::after, .codoh-dot { animation: none !important; transition: none !important; }
 }
+
+/* a reply to part of an answer (story 247) */
+.pc-quote {
+  margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid rgba(255, 255, 255, .55); border-radius: 3px 8px 8px 3px;
+  background: rgba(0, 0, 0, .14); font-size: 13px; opacity: .92; white-space: pre-wrap;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.pc-best { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft, rgba(16, 185, 129, .18)); font-size: 10.5px; font-weight: 650; }

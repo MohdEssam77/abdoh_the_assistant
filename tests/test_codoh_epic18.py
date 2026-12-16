@@ -117,3 +117,54 @@ console.log(JSON.stringify([
     )
     assert got == ["Ran 2 commands, edited 1 file, read 1 file",
                    "Searched 2 times, updated the plan", "Steps"]  # fmt: skip
+
+
+# ----- story 250: questions with choices from agents without a question tool -----
+
+
+QUESTION_REPLY = """I can do it two ways.
+
+```codoh-question
+{"questions": [{"question": "Where should the cache live?", "header": "Cache",
+  "options": [{"label": "In memory (Recommended)", "description": "Simple"},
+              {"label": "On disk", "description": "Survives a restart"}]}]}
+```"""
+
+
+def test_opencode_is_told_once_how_to_ask_and_its_question_becomes_a_card(tmp_path):
+    from test_codoh_manager import openrouter_world
+
+    from abdoh.codoh.questions import INSTRUCTION
+
+    world = openrouter_world(tmp_path)
+    codoh = world.codoh
+    chat_id = codoh.new_chat(str(world.folder), account="openrouter",
+                             model="qwen/qwen4-coder")["chat"]["id"]  # fmt: skip
+    assert codoh.send(chat_id, "add a cache")["ok"]
+    engine = world.engines[-1]
+    assert engine.sent[0].endswith(INSTRUCTION)
+    engine.on_event({"type": "text", "delta": QUESTION_REPLY})
+    engine.on_event({"type": "done", "ok": True, "seconds": 2})
+    found = codoh.chat(chat_id)["items"]
+    answer = [i for i in found if i["kind"] == "assistant"][-1]
+    assert answer["text"] == "I can do it two ways."  # the block left the answer
+    card = [i for i in found if i["kind"] == "approval"][-1]
+    assert card["state"] == "waiting" and card["tool"] == "AskUserQuestion"
+    assert card["input"]["questions"][0]["options"][0]["label"] == "In memory (Recommended)"
+    done = codoh.answer(chat_id, card["id"], "allow", {"Where should the cache live?": "On disk"})
+    assert done["ok"]
+    assert (
+        engine.sent[-1] == "My answers to your questions:\n- Where should the cache live?: On disk"
+    )
+    assert INSTRUCTION not in engine.sent[-1]  # told once
+    assert codoh.answer(chat_id, card["id"], "allow", {"x": "y"})["ok"] is False
+
+
+def test_a_broken_or_missing_block_leaves_the_reply_as_it_was():
+    from abdoh.codoh.questions import extract
+
+    assert extract("plain reply") == ("plain reply", [])
+    broken = "Hm.\n```codoh-question\n{not json\n```"
+    assert extract(broken) == (broken, [])
+    text, questions = extract(QUESTION_REPLY)
+    assert text == "I can do it two ways." and questions[0]["header"] == "Cache"
