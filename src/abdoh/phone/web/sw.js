@@ -4,9 +4,9 @@
    It also shows the notifications your computer sends while the app is closed (story 158). */
 "use strict";
 
-const CACHE = "abdoh-phone-5";
+const CACHE = "abdoh-phone-6";
 const SHARED = "abdoh-share"; // what Android's share sheet sent, until the page takes it
-const PAGE = ["./", "index.html", "phone.css", "phone.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
+const PAGE = ["./", "index.html", "phone.css", "phone.js", "codoh.css", "codoh.js", "markdown.js", "mentions.js", "graph.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PAGE)).then(() => self.skipWaiting()));
@@ -61,11 +61,11 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
-  const query = data.open ? `?open=${encodeURIComponent(data.open)}${data.chat ? `&chat=${encodeURIComponent(data.chat)}` : ""}` : "";
+  const query = data.open ? `?open=${encodeURIComponent(data.open)}${data.chat ? `&chat=${encodeURIComponent(data.chat)}` : ""}${data.item ? `&item=${encodeURIComponent(data.item)}` : ""}` : "";
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((open) => {
     for (const client of open) {
       if ("focus" in client) {
-        client.postMessage({ open: data.open || "chat", chat: data.chat || "", text: data.body || "" });
+        client.postMessage({ open: data.open || "chat", chat: data.chat || "", item: data.item || "", text: data.body || "" });
         return client.focus();
       }
     }

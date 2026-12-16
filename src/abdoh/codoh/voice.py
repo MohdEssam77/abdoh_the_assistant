@@ -44,6 +44,14 @@ MODE_WORDS = {
 }
 NO_CHAT = "There's no Codoh chat yet: say which folder it should work in."
 QUEUED = "Codoh is still working on something: it gets that as soon as it's done."
+# Where a message said while Codoh works went (story 240).
+ROUTED = {
+    "steer": "Added to what Codoh is doing.",
+    "side": "I'll answer that on the side; Codoh keeps going.",
+    "noted": "Noted.",
+    "stop": "Stopping Codoh, then it does that.",
+    "auto": "Codoh got it.",
+}
 NOTHING_WAITING = "Codoh isn't waiting for anything right now."
 UNKNOWN = "I didn't understand what to do in Codoh."
 NO_STEPS = "Codoh isn't running steps in that chat, so there's nothing to skip."
@@ -191,6 +199,8 @@ def _send(codoh, message: str, chat: str = "", by_phone: bool = False) -> Result
     sent = codoh.send(chat, message, by_voice=not by_phone, by_phone=by_phone)
     if not sent.get("ok"):
         return Result(sent.get("error") or "Codoh couldn't take that.", chat=chat, show=True)
+    if sent.get("route") in ROUTED:
+        return Result(ROUTED[sent["route"]], chat=chat, show=True)
     if sent.get("queued"):
         return Result(QUEUED, chat=chat, show=True)
     return Result(chat=chat, show=True)

@@ -821,6 +821,9 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .board-item p { white-space: pre-wrap; margin: 0 0 8px; }
 .board-item h3, .board-item h4 { margin: 4px 0 8px; }
 .board-item ul, .board-item ol { margin: 0 0 8px; padding-left: 22px; }
+.board-item li > ul, .board-item li > ol { margin: 2px 0 0; }
+.board-item ol ol { list-style-type: lower-alpha; }
+.board-item ul ul { list-style-type: circle; }
 .board-item code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13.5px; background: var(--panel); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; }
 .board-code { margin: 0 0 8px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }
 .board-code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }

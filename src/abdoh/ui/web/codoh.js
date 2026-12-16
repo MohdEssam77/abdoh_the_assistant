@@ -40,6 +40,14 @@
   const RUNNING = { read: "Reading", search: "Searching", list: "Listing", edit: "Editing", write: "Writing", command: "Running", web: "Looking up", task: "Delegating", todo: "Planning", other: "Using" };
   const ICONS = {
     codoh: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
+    sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
+    minus: '<path d="M5 12h14"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
+    grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     branch: '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4-6 3-11 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -79,9 +87,13 @@
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
     tabs: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5"/>',
+    hide: '<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
+    expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
 
+  const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
     state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
     rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
@@ -94,8 +106,11 @@
     termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
-    attachments: [], queueTarget: null, dictating: false, dictateStart: 0, dictateTimer: null,
+    attachments: [], queueTarget: null, route: "auto", paused: false, dictating: false, dictateStart: 0, dictateTimer: null,
     stageView: store("abdoh.codoh.stageView") || "split", stageTab: new Map(),
+    // the panes' sizes and the chats list's state (story 234)
+    sideW: Number(store("abdoh.codoh.sideW")) || SIDE_W, inspW: Number(store("abdoh.codoh.inspW")) || INSP_W,
+    sideHidden: store("abdoh.codoh.sideHidden") === "1", inspMax: false,
   };
 
   /* ---------- small things ---------- */
@@ -126,56 +141,10 @@
     return by.model;
   }
 
-  /* Loosely, as Python's agents/models.py: "Opus 5.5", "opus" and "claude-opus-5-5" are alike. */
-  function norm(text) {
-    let raw = String(text || "");
-    if (raw.includes(": ")) raw = raw.split(": ").slice(1).join(": ");
-    let t = raw.toLowerCase().split("/").pop().replace(/[^a-z0-9]/g, "");
-    if (t.startsWith("claude") && t.length > 6) t = t.slice(6);
-    return t;
-  }
-
-  /* The models of ready accounts whose name starts with or contains what's typed after @. */
-  function mentionMatches(query) {
-    const q = norm(query);
-    const found = [];
-    for (const g of groups()) {
-      if (!g.ready) continue;
-      for (const m of g.models || []) {
-        if (m.id === "default") continue;
-        const names = [norm(m.name), norm(m.id)];
-        const at = q ? Math.min(...names.map((n) => (n.startsWith(q) ? 0 : n.includes(q) ? 1 : 9))) : 0;
-        if (at < 9) found.push({ at, account: g.account, agent: g.agent, model: m.id, name: m.name, line: m.line || "" });
-      }
-    }
-    return found.sort((a, b) => a.at - b.at).slice(0, 8);
-  }
-
   /* ---------- Markdown, safely: text nodes only ---------- */
 
-  const KEYWORDS = new Set(("and as async await break case catch class const continue def default del delete do elif else enum except export extends false finally fn for from func function go if impl import in interface is lambda let match mod mut new nil none not null or package pass private protected pub public raise return self static struct super switch this throw true try type typeof use var void while with yield None True False").split(" "));
-
-  function highlight(code, lang) {
-    const out = document.createDocumentFragment();
-    const hashComments = /^(py|python|sh|bash|shell|ps1|powershell|ruby|rb|yaml|yml|toml|r|perl)$/i.test(lang || "");
-    const re = hashComments
-      ? /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g
-      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b)/g;
-    let at = 0;
-    for (const m of code.matchAll(re)) {
-      if (m.index > at) out.append(code.slice(at, m.index));
-      const t = m[0];
-      let cls = "";
-      if (/^(#|\/\/|\/\*|<!--)/.test(t)) cls = "tk-c";
-      else if (/^["'`]/.test(t)) cls = "tk-s";
-      else if (/^\d/.test(t)) cls = "tk-n";
-      else if (KEYWORDS.has(t)) cls = "tk-k";
-      out.append(cls ? el("span", { class: cls }, t) : t);
-      at = m.index + t.length;
-    }
-    if (at < code.length) out.append(code.slice(at));
-    return out;
-  }
+  const MD = window.AbdohMarkdown;
+  const highlight = (code, lang) => MD.highlight(code, lang);
 
   function codeBlock(code, lang) {
     return el("div", { class: "cx-code" },
@@ -286,68 +255,24 @@
     return out;
   }
 
+  /* A model's Markdown (markdown.js parses it; lists nest and keep their numbers). */
   function markdown(text) {
     const root = el("div", { class: "cx-md" });
-    const lines = String(text || "").replace(/\r/g, "").split("\n");
-    let i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      const fence = line.match(/^\s*```\s*([\w+#.-]*)/);
-      if (fence) {
-        const body = [];
-        i++;
-        while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
-        i++;
-        root.append(codeBlock(body.join("\n"), fence[1]));
-        continue;
-      }
-      const head = line.match(/^(#{1,4})\s+(.*)/);
-      if (head) { root.append(el(`h${Math.min(head[1].length + 2, 6)}`, {}, inline(head[2]))); i++; continue; }
-      if (/^\s*([-*_])\s*\1\s*\1[\s\1]*$/.test(line)) { root.append(el("hr")); i++; continue; }
-      if (/^\s*>/.test(line)) {
-        const quote = [];
-        while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
-        root.append(el("blockquote", {}, inline(quote.join(" "))));
-        continue;
-      }
-      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
-        const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-        const header = cells(line);
-        i += 2;
-        const rows = [];
-        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
-        root.append(el("div", { class: "cx-table" }, el("table", {},
-          el("thead", {}, el("tr", {}, header.map((h) => el("th", {}, inline(h))))),
-          el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", {}, inline(c)))))))));
-        continue;
-      }
-      const bullet = line.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
-      if (bullet) {
-        const ordered = /\d/.test(bullet[2]);
-        const list = el(ordered ? "ol" : "ul");
-        while (i < lines.length) {
-          const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
-          if (!m) {
-            if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && list.lastChild) { list.lastChild.append(" ", inline(lines[i].trim())); i++; continue; }
-            break;
-          }
-          const task = m[3].match(/^\[([ xX])\]\s+(.*)/);
-          const li = el("li", { class: m[1].length >= 2 ? "cx-sub" : null });
-          if (task) li.append(el("span", { class: task[1] === " " ? "cx-check" : "cx-check on" }), inline(task[2]));
-          else li.append(inline(m[3]));
-          list.append(li);
-          i++;
-        }
-        root.append(list);
-        continue;
-      }
-      if (!line.trim()) { i++; continue; }
-      const para = [];
-      while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|>|[-*+]\s|\d+[.)]\s|\|)/.test(lines[i])) para.push(lines[i++]);
-      if (!para.length) para.push(lines[i++]);
-      root.append(el("p", {}, inline(para.join(" "))));
-    }
+    root.append(MD.render(MD.parse(text), {
+      inline, code: codeBlock, tableClass: "cx-table", heading: (level) => `h${Math.min(level + 2, 6)}`,
+      math: mathBlock,
+    }));
     return root;
+  }
+
+  /* $$ ... $$: KaTeX (vendored for the board) draws it; without it, the TeX as it is. */
+  function mathBlock(tex) {
+    const box = el("div", { class: "cx-math" });
+    if (window.katex) {
+      try { window.katex.render(tex, box, { displayMode: true, throwOnError: false }); return box; } catch (e) { /* as text */ }
+    }
+    box.append(el("pre", {}, tex));
+    return box;
   }
 
   /* ---------- diffs ---------- */
@@ -556,11 +481,16 @@
         if (result && !result.ok && result.error) toast(result.error, true);
         poll(true);
       };
+      const notes = (item.notes || []).map((id) => C.items.get(id)).filter(Boolean);
+      if (notes.length) {  // written while it waited (story 240): they go with the answer
+        node.append(el("div", { class: "cx-ask-notes" }, notes.map((n) => el("div", { class: "cx-ask-note" }, icon("note", "small"), n.text))));
+      }
+      const plus = notes.length ? " + send note" : "";
       node.append(el("div", { class: "cx-ask-actions" },
-        el("button", { class: "btn primary small", type: "button", onclick: (e) => answer("allow", e.currentTarget) }, "Allow"),
+        el("button", { class: "btn primary small", type: "button", onclick: (e) => answer("allow", e.currentTarget) }, `Allow${plus}`),
         (item.suggestions || []).length ? el("button", { class: "btn small", type: "button", onclick: (e) => answer("always", e.currentTarget) }, label) : null,
         el("span", { class: "spacer" }),
-        el("button", { class: "btn small danger", type: "button", onclick: (e) => answer("deny", e.currentTarget) }, "Deny")));
+        el("button", { class: "btn small danger", type: "button", onclick: (e) => answer("deny", e.currentTarget) }, `Deny${plus}`)));
     }
     return node;
   }
@@ -581,13 +511,18 @@
   function itemNode(item) {
     switch (item.kind) {
       case "user":
-        return el("div", { class: "cx-msg user" },
+        if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
+        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}` },
           el("div", { class: "cx-bubble" },
-            userText(item.text),
+            userText(item.text, item.mentions),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("span", { class: "cx-msg-att", title: a.rel || a.name },
                 icon("file", "small"), a.name)))
-              : null));
+              : null),
+          ...sideCards(item.id),
+          item.state ? reactionNode(item) : null);
+      case "side":  // drawn under its question (sideCards), or here when that's gone
+        return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
@@ -623,15 +558,106 @@
     }
   }
 
+  /* ---------- talking to it while it works (story 240) ---------- */
+
+  const ROUTES = {
+    auto: { label: "Auto", line: "Codoh picks where it goes", icon: "sparkle", hint: "Enter: Codoh picks" },
+    steer: { label: "Add to this task", line: "The running agent gets it now (Ctrl+Enter)", icon: "plus", hint: "Enter adds it to the task" },
+    side: { label: "Ask on the side", line: "Answered here; Codoh isn't disturbed", icon: "bubble", hint: "Enter asks on the side" },
+    after: { label: "Send after", line: "Sent when this reply ends (Alt+Enter)", icon: "clock", hint: "Enter sends it after" },
+    noted: { label: "Noted", line: "Just a 👍: nothing is sent", icon: "check", hint: "" },
+    stop: { label: "Stop and send", line: "Stops the reply, then sends this", icon: "stop", hint: "Enter stops it and sends this" },
+  };
+  const CAPTIONS = {
+    deciding: "Deciding…", pending: "Adding it at the next pause", on_card: "Waiting with the approval",
+    delivered: "Added to the task", done: "Added to the task", answering: "Answering on the side…",
+    answered: "Answered on the side", noted: "Noted", not_sent: "Not sent", sent: "",
+  };
+  const MOVABLE = ["deciding", "pending", "on_card", "noted", "not_sent", "answered"];
+
+  function reactionNode(item) {
+    const caption = CAPTIONS[item.state];
+    if (caption === "" || caption === undefined) return null;
+    const node = el("div", { class: `cx-react ${item.state}`, title: item.why && item.route_by === "auto" ? `Auto: ${item.why}` : "" },
+      el("span", { class: "cx-react-emoji", "aria-hidden": "true" }, item.reaction || ""),
+      el("span", {}, caption));
+    if (item.state === "not_sent") {
+      node.append(el("button", { class: "cx-link", type: "button", onclick: () => reroute(item, "steer") }, "Send now"));
+    } else if (MOVABLE.includes(item.state)) {
+      node.append(el("span", { class: "cx-react-dot" }, "·"),
+        el("button", { class: "cx-link", type: "button", onclick: (e) => routeMenu(e.currentTarget, item.route, (r) => reroute(item, r), true) }, "Change"));
+    }
+    return node;
+  }
+
+  function routeMenu(anchor, current, run, withNoted = false) {
+    const keys = ["auto", "steer", "side", "after", ...(withNoted ? ["noted"] : []), "stop"].filter((k) => !(withNoted && k === "auto"));
+    popover(anchor, [{ title: withNoted ? "Move it to" : "While Codoh works, Enter will", options: keys.map((k) => ({
+      label: ROUTES[k].label, line: ROUTES[k].line, icon: ROUTES[k].icon, selected: k === current, danger: k === "stop", run: () => run(k),
+    })) }]);
+  }
+
+  async function reroute(item, route) {
+    const result = await call("codoh_reroute", C.chatId, item.id, route);
+    if (result && !result.ok && result.error) toast(result.error, true);
+    poll(true);
+  }
+
+  /* A side answer sits under the question it answers, joined to it (story 240). */
+  function attachedTo(item) {
+    const parent = item.parent && C.items.get(item.parent);
+    return parent && parent.kind === "user" && parent.state !== "queued" ? parent : null;
+  }
+
+  function sideCards(userId) {
+    return [...C.items.values()].filter((i) => i.kind === "side" && i.parent === userId).map((i) => sideNode(i, true));
+  }
+
+  function sideNode(item, attached = false) {
+    const thinking = item.state === "thinking";
+    const node = el("div", { class: `cx-sidecard ${item.state || ""}${attached ? " joined" : ""}` },
+      el("div", { class: "cx-side-head" }, icon("bubble", "small"),
+        el("b", {}, "Side answer"), el("small", {}, item.tier === "helper" ? "· read the project, didn't interrupt Codoh" : "· didn't interrupt Codoh")));
+    if (thinking && !item.text) node.append(el("div", { class: "cx-side-wait cx-shimmer" }, item.tier === "helper" ? "Reading the project…" : "Thinking…"));
+    else node.append(el("div", { class: "cx-ai-body" }, markdown(item.text || "")));
+    if (!thinking) {
+      const to = async (how) => {
+        const result = await call("codoh_side_to_agent", C.chatId, item.id, how);
+        if (result && !result.ok && result.error) toast(result.error, true);
+        else toast(how === "tell" ? "Added to Codoh's task." : "Codoh gets the question next.");
+        poll(true);
+      };
+      node.append(el("div", { class: "cx-side-actions" },
+        item.sent ? el("small", { class: "cx-side-sent" }, icon("check", "small"), item.sent === "tell" ? "Told the agent" : "Asked the agent")
+          : [item.state === "done" ? el("button", { class: "btn small", type: "button", onclick: () => to("tell") }, "Tell the agent too") : null,
+            el("button", { class: "btn small", type: "button", onclick: () => to("ask") }, "Ask the agent instead")],
+        el("span", { class: "spacer" }),
+        item.text ? el("button", { class: "cx-icon-btn", type: "button", title: "Copy", onclick: () => copy(item.text) }, icon("copy", "small")) : null));
+    }
+    return node;
+  }
+
   /* "Claude Code · your Claude plan"; just "your ChatGPT plan" when they're called the same. */
   function paidBy(by, agentShown = false) {
     const plan = `your ${ACCOUNT[by.account] || by.account} plan`;
     return agentShown || agentName(by.agent) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by.agent)} · ${plan}`;
   }
 
-  /* A message that starts with "@Opus 5.5": the name shows as the model it went to. */
-  function userText(text) {
+  /* A message's @ files (story 236) show as chips that open them; an older message that starts
+     with "@Opus 5.5" shows the name as the model it went to. */
+  function userText(text, mentions) {
     const typed = String(text || "");
+    if (mentions && mentions.length) {
+      const parts = [];
+      let at = 0;
+      for (const m of [...mentions].sort((a, b) => a.at - b.at)) {
+        if (m.at < at || typed[m.at] !== "@") continue;
+        parts.push(typed.slice(at, m.at), fileChip(m));
+        at = m.at + m.length;
+      }
+      parts.push(typed.slice(at));
+      return parts;
+    }
     const lower = typed.trimStart().toLowerCase();
     if (!lower.startsWith("@")) return typed;
     const names = groups().flatMap((g) => (g.models || []).flatMap((m) => [m.name, m.id]))
@@ -641,6 +667,28 @@
     const at = typed.indexOf("@");
     const end = at + 1 + names[0].length;
     return [el("span", { class: "cx-at" }, typed.slice(at, end)), typed.slice(end)];
+  }
+
+  function fileChip(m) {
+    const lines = m.start ? `:${m.start}${m.end && m.end !== m.start ? `-${m.end}` : ""}` : "";
+    const name = m.kind === "folder" ? m.path : m.path.split("/").pop();
+    return el("button", {
+      class: `cx-fchip ${m.kind}`, type: "button", title: `${m.path}${lines}`,
+      onclick: () => (m.kind === "folder" ? showInTree(m.path) : openFilePreview(m.path, m.start || 1)),
+    }, icon(m.kind === "folder" ? "folder" : "file", "small"), el("span", {}, name), lines ? el("small", {}, lines) : null);
+  }
+
+  /* The Files tab, with this folder (and the ones above it) open. */
+  async function showInTree(path) {
+    const parts = path.replace(/\/$/, "").split("/");
+    openInspector("files");
+    let acc = "";
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      C.treeOpen.add(acc);
+      await loadTree(acc);
+    }
+    drawTree();
   }
 
   /* An answer by someone other than the answer before it (or the first): it says who. */
@@ -905,13 +953,89 @@
   function render() {
     const page = root();
     if (!page) return;
-    page.replaceChildren(side(), main(), inspectorPanel(),
+    page.replaceChildren(side(), main(), inspectorPanel(), ...splitters(),
       el("div", { class: "cx-scrim", onclick: () => { C.sideOpen = false; page.classList.remove("side-open"); } }));
     page.classList.toggle("side-open", C.sideOpen);
+    applySizes();
     page.classList.toggle("changes-open", C.changesOpen && !!C.chat);
     page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
     if (C.chat && C.changesOpen) renderInspectorTab();
     if (C.chat && C.termOpen) syncTerminal(true);
+  }
+
+  /* ---------- the panes' sizes (story 234) ---------- */
+
+  const narrow = () => window.matchMedia(NARROW).matches;
+
+  /* The widths as CSS variables, kept inside what the window has room for: the chat keeps
+     CHAT_MIN px. */
+  function applySizes() {
+    const page = root();
+    if (!page) return;
+    const total = page.clientWidth || window.innerWidth;
+    const hidden = C.sideHidden && !!C.chat && !narrow();
+    const sideW = hidden ? 0 : Split.clamp(C.sideW, 200, Math.min(480, total - CHAT_MIN));
+    const inspW = narrow() ? Split.clamp(C.inspW, 300, total * 0.92) : Split.clamp(C.inspW, 300, total - sideW - CHAT_MIN);
+    page.style.setProperty("--cx-side-w", `${sideW}px`);
+    page.style.setProperty("--cx-insp-w", `${inspW}px`);
+    page.classList.toggle("side-hidden", hidden);
+    page.classList.toggle("insp-max", C.inspMax && C.changesOpen && !!C.chat);
+    const toggle = $("#cx-side-toggle");
+    if (toggle) {
+      toggle.title = hidden || narrow() ? "Show chats (Ctrl+B)" : "Hide chats (Ctrl+B)";
+      const others = ((C.state || {}).chats || []).filter((c) => c.id !== C.chatId);
+      toggle.dataset.dot = hidden ? (others.some((c) => c.waiting) ? "waiting" : others.some((c) => c.running) ? "running" : "") : "";
+    }
+    const expand = $("#cx-insp-expand");
+    if (expand) {
+      expand.title = C.inspMax ? "Back to the chat (Esc)" : "Use the whole page";
+      expand.replaceChildren(icon(C.inspMax ? "shrink" : "expand"));
+    }
+  }
+
+  function splitters() {
+    const page = root();
+    const sideBar = Split.attach(el("div", { class: "cx-split cx-split-side" }), {
+      axis: "x", label: "Resize the chats list", min: 200,
+      max: () => Math.min(480, page.clientWidth - CHAT_MIN),
+      get: () => C.sideW,
+      set: (px) => { C.sideW = px; page.style.setProperty("--cx-side-w", `${Math.max(0, px)}px`); },
+      done: (px) => { C.sideW = px; store("abdoh.codoh.sideW", String(Math.round(px))); applySizes(); },
+      reset: () => { C.sideW = SIDE_W; store("abdoh.codoh.sideW", String(SIDE_W)); applySizes(); },
+      snap: { below: 150, close: () => setSideHidden(true) },
+    });
+    const inspBar = Split.attach(el("div", { class: "cx-split cx-split-insp" }), {
+      axis: "x", grows: -1, label: "Resize the panel", min: 300,
+      max: () => (narrow() ? page.clientWidth * 0.92 : page.clientWidth - (C.sideHidden && C.chat ? 0 : C.sideW) - CHAT_MIN),
+      get: () => C.inspW,
+      set: (px) => { C.inspW = px; page.style.setProperty("--cx-insp-w", `${Math.max(0, px)}px`); },
+      done: (px) => { C.inspW = px; store("abdoh.codoh.inspW", String(Math.round(px))); applySizes(); },
+      reset: () => { C.inspW = INSP_W; store("abdoh.codoh.inspW", String(INSP_W)); applySizes(); },
+      snap: { below: 240, close: () => { C.inspW = Number(store("abdoh.codoh.inspW")) || INSP_W; closeInspector(); applySizes(); } },
+    });
+    return [sideBar, inspBar];
+  }
+
+  function setSideHidden(hidden) {
+    if (narrow()) {  // a small window: the list is an overlay
+      C.sideOpen = !hidden;
+      root().classList.toggle("side-open", C.sideOpen);
+      return;
+    }
+    C.sideHidden = hidden;
+    if (!hidden) C.sideW = Math.max(C.sideW, 200);
+    store("abdoh.codoh.sideHidden", hidden ? "1" : "0");
+    applySizes();
+  }
+
+  function toggleSide() {
+    if (narrow()) setSideHidden(C.sideOpen);
+    else setSideHidden(!C.sideHidden);
+  }
+
+  function toggleExpand(on = !C.inspMax) {
+    C.inspMax = on;
+    applySizes();
   }
 
   function side() {
@@ -930,7 +1054,8 @@
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
-        el("div", {}, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant"))),
+        el("div", {}, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("label", { class: "cx-find" }, icon("search"), search),
       el("div", { class: "cx-projects" }, groups.length ? groups.map(projectGroup)
@@ -945,7 +1070,7 @@
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
         { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
-        { label: "Remove from the list", icon: "x", run: async () => { await call("codoh_forget_folder", folder.path); refreshState(); } },
+        { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
       ] }], "down");
     };
     return el("div", { class: folder.exists === false ? "cx-project gone" : "cx-project" },
@@ -957,7 +1082,62 @@
         class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
         onclick: () => openChat(chat.id),
       }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
-      el("span", { class: "cx-chat-title" }, chat.title), el("small", {}, ago(chat.updated)))) : null);
+      el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title), el("small", {}, ago(chat.updated)))) : null);
+  }
+
+  /* A chat whose name just changed (Abdoh's AI named it, story 235): its name fades in once. */
+  function fresh(chat) {
+    const seen = C.names || (C.names = {});
+    const before = seen[chat.id];
+    seen[chat.id] = chat.title;
+    return before !== undefined && before !== chat.title;
+  }
+
+  function showName(title) {
+    const node = $(".cx-title");
+    if (!node) return;
+    node.textContent = title;
+    node.classList.remove("cx-name-in");
+    void node.offsetWidth; // the animation runs again
+    node.classList.add("cx-name-in");
+  }
+
+  async function nameWithAI() {
+    const id = C.chatId;
+    const node = $(".cx-title");
+    if (node) node.classList.add("cx-naming");
+    const result = await call("codoh_name_with_ai", id);
+    if (node) node.classList.remove("cx-naming");
+    if (!result || !result.ok) { toast((result && result.error) || "Couldn't name it.", true); return; }
+    if (C.chatId !== id) return;
+    C.chat = { ...C.chat, title: result.title, title_by: "ai" };
+    showName(result.title);
+    refreshState();
+  }
+
+  /* A project goes from Codoh with its chats (story 233): it says how many, and that the
+     files stay. */
+  function removeProject(folder) {
+    const chats = ((C.state || {}).chats || []).filter((c) => c.folder === folder.path);
+    const running = chats.filter((c) => c.running).length;
+    const lines = [];
+    if (chats.length) lines.push(el("p", {}, `Its ${plural(chats.length, "chat")} ${chats.length === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
+    lines.push(el("p", { class: "cx-muted" }, "Your files on disk stay as they are."));
+    const dialog = openModal({
+      title: `Remove “${folder.name}” from Codoh?`, body: el("div", { class: "cx-remove-body" }, lines),
+      actions: [el("div", { class: "spacer" }),
+        el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { class: "btn danger-fill", type: "button", onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          const result = await call("codoh_remove_project", folder.path);
+          dialog.close();
+          if (!result || !result.ok) { toast((result && result.error) || "Couldn't remove it.", true); return; }
+          if (C.chat && C.chat.folder === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+          await refreshState();
+          render();
+          toast(result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`);
+        } }, chats.length ? "Remove project and chats" : "Remove project")],
+    });
   }
 
   function main() {
@@ -1004,7 +1184,10 @@
 
   function gitChips(git) {
     return el("span", { class: "cx-git-chips", id: "cx-git-chips" },
-      git ? el("span", { class: "cx-chip quiet", title: "Git branch" }, icon("branch"), git.branch) : null,
+      git ? el("button", { class: "cx-chip quiet", id: "cx-chip-branch", type: "button", title: "Branches and history", onclick: (e) => branchChip(e) },
+        icon("branch"), git.branch,
+        git.ahead ? el("span", { class: "cx-ab up", title: `${git.ahead} to push` }, `↑${git.ahead}`) : null,
+        git.behind ? el("span", { class: "cx-ab down", title: `${git.behind} to pull` }, `↓${git.behind}`) : null) : null,
       git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen && C.inspectorTab === "changes" ? " on" : ""}`,
         id: "cx-chip-changes", type: "button", title: "What changed", onclick: () => toggleInspector("changes") },
       icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null);
@@ -1015,7 +1198,7 @@
     const git = C.git[chat.folder];
     const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: rename }, chat.title || "New chat");
     const head = el("header", { class: "cx-head" },
-      el("button", { class: "cx-icon-btn cx-side-toggle", type: "button", title: "Chats", onclick: () => { C.sideOpen = !C.sideOpen; root().classList.toggle("side-open", C.sideOpen); } }, icon("side")),
+      el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
       el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
         icon("folder"), chat.folder.split(/[\\/]/).pop()),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
@@ -1027,6 +1210,7 @@
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "More", onclick: (e) => popover(e.currentTarget, [{ options: [
         { label: "Rename", icon: "pencil", run: rename },
+        { label: "Name it with AI", icon: "sparkle", run: nameWithAI },
         { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
         { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
         { label: "Delete this chat", icon: "x", danger: true, run: removeChat },
@@ -1042,7 +1226,7 @@
     return el("div", { class: "cx-start", id: "cx-start" },
       el("span", { class: "cx-logo" }, icon("codoh")),
       el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}`),
-      el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Start a message with @ to ask another model.`),
+      el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
 
@@ -1056,8 +1240,15 @@
   function renderAttachments() {
     const strip = $("#cx-attachments");
     if (!strip) return;
-    strip.hidden = !C.attachments.length;
-    strip.replaceChildren(...C.attachments.map((att, idx) => el("span", { class: "cx-att", title: att.rel || att.name },
+    const pointed = C.pointed || [];
+    strip.hidden = !C.attachments.length && !pointed.length;
+    strip.replaceChildren(
+      ...pointed.map((m) => el("span", { class: `cx-att cx-att-mention ${m.kind}`, title: `${m.path}${m.from ? `:${m.from}-${m.to}` : ""} (the agent reads it)` },
+        icon(m.kind === "folder" ? "folder" : "file", "small"),
+        el("span", {}, m.kind === "folder" ? m.path : m.path.split("/").pop()),
+        m.from ? el("small", {}, m.to !== m.from ? `${m.from}–${m.to}` : `${m.from}`) : null,
+        el("button", { type: "button", title: "Remove this mention", onclick: () => dropMention(m) }, icon("x", "small")))),
+      ...C.attachments.map((att, idx) => el("span", { class: "cx-att", title: att.rel || att.name },
       icon("file", "small"),
       el("span", {}, att.name),
       att.size ? el("small", {}, formatSize(att.size)) : null,
@@ -1155,10 +1346,12 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for another model)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
-    box.addEventListener("input", () => { resize(); updateSend(); mentionList(box); });
+    box.addEventListener("input", () => { resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
+    box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
+    box.addEventListener("focus", () => loadPaths());
     box.addEventListener("blur", () => setTimeout(() => closeMentions(), 120));
     box.addEventListener("paste", (e) => {
       const files = [...((e.clipboardData && e.clipboardData.items) || [])]
@@ -1167,7 +1360,12 @@
     });
     box.addEventListener("keydown", (e) => {
       if (C.mention && mentionKey(e, box)) return;
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(box.value); }  // while it works: queued
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {  // while it works: the route pill's way (story 240)
+        e.preventDefault();
+        if (C.running && (e.ctrlKey || e.metaKey)) send(box.value, "steer");
+        else if (C.running && e.altKey) send(box.value, "after");
+        else send(box.value, C.running ? C.route : "");
+      }
       if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
     });
@@ -1183,7 +1381,7 @@
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
-      box,
+      el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar" },
         modelPill,
         el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
@@ -1193,18 +1391,23 @@
         el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
         el("span", { class: "spacer" }),
         el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
+        el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
+          title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
+          icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
-        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value)) }, icon("send"))));
+        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value, C.running ? C.route : "")) }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
     wrap.addEventListener("drop", (e) => {
       e.preventDefault();
       wrap.classList.remove("drop-over");
+      const path = e.dataTransfer && e.dataTransfer.getData("text/x-codoh-path");
+      if (path) { insertMention(MN.token(path)); return; }  // a file from the tree: its @
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
     });
     const footer = el("footer", { class: "cx-composer" }, wrap);
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); });
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); });
     return footer;
   }
 
@@ -1213,39 +1416,133 @@
     const box = $("#cx-input");
     if (!button || !box) return;
     const typed = Boolean(box.value.trim() || C.attachments.length);
-    const stopping = C.running && !typed;  // typed while it works: send it after (queued)
+    const stopping = C.running && !typed;  // typed while it works: where the route pill says
+    const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     button.classList.toggle("stop", stopping);
-    button.title = stopping ? "Stop (Esc)" : C.running ? "Queue for next turn (Enter)" : "Send (Enter)";
-    button.replaceChildren(icon(stopping ? "stop" : "send"));
+    button.title = stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
+    button.replaceChildren(icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
+    const pill = $("#cx-route-pill");
+    if (pill) {
+      pill.hidden = !C.running || Boolean(C.queueTarget);
+      pill.className = `cx-pill cx-route-pill route-${C.route}`;
+      pill.replaceChildren(icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small"));
+    }
+    box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
+      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
     const hint = $("#cx-hint");
-    if (hint) hint.textContent = C.running ? (typed ? `Enter to queue${C.queueTarget ? ` for ${C.queueTarget.name}` : ""} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+    if (hint) hint.textContent = C.running ? (typed ? `${C.queueTarget ? `Enter to queue for ${C.queueTarget.name}` : route.hint} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
   }
 
-  /* ---------- @ a model: the list above the message box ---------- */
+  /* ---------- @ a file or folder: the list above the message box (story 236) ---------- */
 
-  /* "@" then part of a model's name, at the start of the message: the models it may be. */
+  const MN = window.CodohMentions;
+  const PATHS_FOR = 15000;  // ms the project's list is kept
+
+  /* The project's files and folders, kept a little (the picker ranks them as you type). */
+  function loadPaths(force = false) {
+    if (!C.chat) return Promise.resolve(null);
+    const folder = C.chat.folder;
+    const kept = C.paths;
+    if (!force && kept && kept.folder === folder && Date.now() - kept.at < PATHS_FOR) return Promise.resolve(kept);
+    if (C.pathsLoading && C.pathsLoading.folder === folder) return C.pathsLoading.promise;
+    const promise = call("codoh_paths", folder).then((r) => {
+      C.pathsLoading = null;
+      if (!r || !r.ok) return null;
+      const states = r.states || {};
+      const entries = [...(r.folders || []).map((path) => ({ path, kind: "folder" })),
+        ...(r.files || []).map((path) => ({ path, kind: "file", state: states[path] || "" }))];
+      C.paths = { folder, at: Date.now(), entries, set: new Set([...(r.files || []), ...(r.folders || [])]), states };
+      const box = $("#cx-input");
+      if (box) typedChanged(box);
+      return C.paths;
+    });
+    C.pathsLoading = { folder, promise };
+    return promise;
+  }
+
+  function knownPath(path) {
+    const kept = C.paths;
+    if (!kept || !C.chat || kept.folder !== C.chat.folder) return false;
+    const clean = path.replace(/\\/g, "/").replace(/^\.\//, "");
+    return kept.set.has(clean) || kept.set.has(`${clean}/`);
+  }
+
+  /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
+  function typedChanged(box) {
+    updateSend();
+    const found = MN.spans(box.value, knownPath);
+    const mirror = $("#cx-input-mirror");
+    if (mirror) {
+      const parts = [];
+      let at = 0;
+      for (const m of found) {
+        parts.push(box.value.slice(at, m.start), el("mark", {}, box.value.slice(m.start, m.end)));
+        at = m.end;
+      }
+      parts.push(`${box.value.slice(at)}\n`);
+      mirror.replaceChildren(...parts);
+      mirror.scrollTop = box.scrollTop;
+      box.classList.toggle("has-mentions", found.length > 0);
+    }
+    const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
+    const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));
+    if (key(pointed) !== key(C.pointed || [])) { C.pointed = pointed; renderAttachments(); }
+  }
+
+  /* A chip's ×: its mention leaves the message. */
+  function dropMention(m) {
+    const box = $("#cx-input");
+    if (!box) return;
+    const now = MN.spans(box.value, knownPath).find((x) => x.path === m.path && x.from === m.from && x.to === m.to);
+    if (!now) return;
+    box.value = (box.value.slice(0, now.start) + box.value.slice(now.end).replace(/^ /, "")).replace(/^\s+/, "");
+    typedChanged(box);
+    box.focus();
+  }
+
+  /* A mention put in the box at the caret (from the tree, Preview's lines). */
+  function insertMention(text) {
+    const box = $("#cx-input");
+    if (!box) return;
+    const at = document.activeElement === box ? box.selectionStart : box.value.length;
+    const before = box.value.slice(0, at);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    box.value = `${before}${lead}${text} ${box.value.slice(at).replace(/^\s+/, "")}`;
+    const caret = before.length + lead.length + text.length + 1;
+    box.focus();
+    box.setSelectionRange(caret, caret);
+    box.dispatchEvent(new Event("input"));
+  }
+
   function mentionList(box) {
-    const before = box.value.slice(0, box.selectionStart);
-    const typed = /^\s*@([^\n@]{0,40})$/.exec(before);
-    if (!typed || typed[1].split(" ").length > 3) { closeMentions(); return; }
-    const found = mentionMatches(typed[1]);
+    if (!C.chat || box.selectionStart !== box.selectionEnd) { closeMentions(); return; }
+    const tok = MN.tokenAt(box.value, box.selectionStart);
+    if (!tok) { closeMentions(); return; }
     const list = $("#cx-mentions");
     if (!list) return;
-    if (!groups().some((g) => g.ready)) {
+    const kept = C.paths && C.paths.folder === C.chat.folder ? C.paths : null;
+    if (!kept || Date.now() - kept.at > PATHS_FOR) {
+      loadPaths().then((got) => { if (got && !kept && $("#cx-input") === box && C.mention) mentionList(box); });
+    }
+    if (!kept) {
       list.hidden = false;
-      list.replaceChildren(el("div", { class: "cx-mention-empty" }, "No AI is connected yet: connect one in Settings → AI."));
-      C.mention = { found: [], at: 0, typed: typed[1] };
+      list.replaceChildren(el("div", { class: "cx-mention-empty" }, "Looking at the project's files…"));
+      C.mention = { found: [], at: 0, tok };
       return;
     }
+    const boost = {};
+    for (const path of Object.keys(kept.states || {})) boost[path] = 200;
+    (C.recent || []).forEach((path, i) => { boost[path] = (boost[path] || 0) + 150 - i * 8; });
+    const found = MN.rank(tok.query, kept.entries, boost, 30);
     if (!found.length) {
       list.hidden = false;
-      list.replaceChildren(el("div", { class: "cx-mention-empty" }, `No model is called “${typed[1].trim()}”. Keep typing, or Esc.`));
-      C.mention = { found: [], at: 0, typed: typed[1] };
+      list.replaceChildren(el("div", { class: "cx-mention-empty" }, `No file or folder matches “${tok.query}”. Keep typing, or Esc.`));
+      C.mention = { found: [], at: 0, tok };
       return;
     }
-    const at = C.mention && C.mention.typed === typed[1] ? Math.min(C.mention.at, found.length - 1) : 0;
-    C.mention = { found, at, typed: typed[1] };
+    const same = C.mention && C.mention.tok && C.mention.tok.query === tok.query;
+    C.mention = { found, at: same ? Math.min(C.mention.at, found.length - 1) : 0, tok };
     drawMentions(box);
   }
 
@@ -1253,12 +1550,22 @@
     const list = $("#cx-mentions");
     if (!list || !C.mention) return;
     list.hidden = false;
-    list.replaceChildren(el("div", { class: "cx-menu-title" }, "Ask a model"),
-      ...C.mention.found.map((m, i) => el("button", {
-        class: `cx-mention${i === C.mention.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === C.mention.at),
-        onmousedown: (e) => { e.preventDefault(); C.mention.at = i; pickMention(box); },
-      }, el("span", { class: `cx-dot ${m.agent}` }), el("b", {}, m.name),
-      el("small", {}, paidBy(m)))));
+    list.replaceChildren(
+      el("div", { class: "cx-menu-title" }, C.mention.tok.query ? "Files and folders" : "Changed and recent first"),
+      el("div", { class: "cx-mention-rows" }, ...C.mention.found.map((m, i) => {
+        const bare = m.path.replace(/\/$/, "");
+        const cut = bare.lastIndexOf("/");
+        const name = bare.slice(cut + 1) + (m.kind === "folder" ? "/" : "");
+        const dir = cut > 0 ? bare.slice(0, cut) : "";
+        return el("button", {
+          class: `cx-mention cx-mention-file${i === C.mention.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === C.mention.at),
+          onmousedown: (e) => { e.preventDefault(); C.mention.at = i; pickMention(box, m.kind === "folder" && e.detail > 1); },
+        }, icon(m.kind === "folder" ? "folder" : "file", "small"), el("b", {}, name), dir ? el("small", { class: "cx-mention-dir" }, dir) : null,
+        m.state ? el("span", { class: `cx-tree-dot ${m.state}`, title: m.state }) : null);
+      })),
+      el("div", { class: "cx-mention-keys" }, "↑↓ to move · Enter to add · Tab opens a folder · Esc"));
+    const on = list.querySelector(".cx-mention.on");
+    if (on) on.scrollIntoView({ block: "nearest" });
     box.setAttribute("aria-expanded", "true");
   }
 
@@ -1272,23 +1579,24 @@
       drawMentions(box);
       return true;
     }
-    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pickMention(box); return true; }
+    if (e.key === "Tab") { e.preventDefault(); pickMention(box, m.found[m.at].kind === "folder"); return true; }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); pickMention(box); return true; }
     return false;
   }
 
-  /* The picked model's name replaces what was typed after @; the message goes on after it. */
-  function pickMention(box) {
+  /* The picked path replaces what was typed after @. A folder opened (Tab) lists what's in it. */
+  function pickMention(box, open = false) {
     const m = C.mention && C.mention.found[C.mention.at];
     if (!m) return;
-    const start = box.value.indexOf("@");
-    const end = box.selectionStart;
-    const rest = box.value.slice(end).replace(/^\s+/, "");
-    box.value = `${box.value.slice(0, start)}@${m.name} ${rest}`;
-    const caret = start + m.name.length + 2;
+    const tok = C.mention.tok;
+    const ins = MN.token(m.path) + (open ? "" : " ");
+    box.value = `${box.value.slice(0, tok.start)}${ins}${box.value.slice(tok.end).replace(open ? /^$/ : /^\s+/, "")}`;
+    const caret = tok.start + ins.length;
     box.setSelectionRange(caret, caret);
-    closeMentions();
     box.focus();
-    updateSend();
+    typedChanged(box);
+    if (open) { C.mention = null; mentionList(box); return; }
+    closeMentions();
   }
 
   function closeMentions() {
@@ -1404,7 +1712,6 @@
       })) });
     }
     if (!sections.length) sections.push({ empty: "Loading the models…" });
-    sections.push({ empty: "Tip: start a message with @ and a model's name to ask it." });
     popover(anchor, sections);
   }
 
@@ -1461,18 +1768,26 @@
     });
     return el("aside", { class: "cx-changes", id: "cx-changes" },
       el("div", { class: "cx-changes-head" },
-        el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes")),
+        el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes"), tab("history", "History")),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: refreshInspector }, icon("refresh")),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Close", onclick: closeInspector }, icon("x"))),
+        el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Close (Ctrl+Alt+B)", onclick: closeInspector }, icon("x"))),
       el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
         el("div", { class: "cx-tree-search" }, search),
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
         el("div", { class: "cx-repo-tree", id: "cx-changes-repos", hidden: true }),
+        el("div", { class: "cx-scm", id: "cx-scm" }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
-        el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })));
+        el("div", { class: "cx-split cx-split-diff", id: "cx-split-diff" }),
+        el("div", { class: "cx-changes-diff", id: "cx-changes-diff" })),
+      el("div", { class: "cx-insp-pane", id: "cx-pane-history", hidden: C.inspectorTab !== "history" },
+        el("div", { class: "cx-hist-bar", id: "cx-hist-bar" }),
+        el("div", { class: "cx-hist-list", id: "cx-hist-list" }, el("div", { class: "cx-hist-space", id: "cx-hist-space" })),
+        el("div", { class: "cx-split cx-split-diff", id: "cx-split-hist" }),
+        el("div", { class: "cx-hist-detail", id: "cx-hist-detail" })));
   }
 
   function syncInspectorChips() {
@@ -1486,7 +1801,7 @@
     const changesChip = $("#cx-chip-changes");
     if (changesChip) changesChip.classList.toggle("on", C.changesOpen && C.inspectorTab === "changes");
     $$(".cx-insp-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === C.inspectorTab));
-    for (const id of ["files", "preview", "changes"]) {
+    for (const id of ["files", "preview", "changes", "history"]) {
       const pane = $(`#cx-pane-${id}`);
       if (pane) pane.hidden = C.inspectorTab !== id;
     }
@@ -1496,12 +1811,15 @@
     C.inspectorTab = tab;
     C.changesOpen = true;
     syncInspectorChips();
+    applySizes();
     renderInspectorTab();
   }
 
   function closeInspector() {
     C.changesOpen = false;
+    C.inspMax = false;
     syncInspectorChips();
+    applySizes();
   }
 
   function toggleInspector(tab) {
@@ -1523,7 +1841,10 @@
     } else if (C.inspectorTab === "preview") {
       drawPreview();
     } else if (C.inspectorTab === "changes") {
+      diffSplitter();
       loadChanges();
+    } else if (C.inspectorTab === "history") {
+      loadHistory(true);
     }
   }
 
@@ -1569,7 +1890,8 @@
       }
       list.replaceChildren(...C.treeResults.map((entry) => {
         const dir = entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "";
-        return el("div", { class: `cx-tree-row${C.preview && C.preview.path === entry.path ? " on" : ""}`, onclick: () => openFilePreview(entry.path, 1) },
+        return el("div", { class: `cx-tree-row${C.preview && C.preview.path === entry.path ? " on" : ""}`, onclick: () => openFilePreview(entry.path, 1),
+          draggable: "true", ondragstart: (e) => dragPath(e, entry.path) },
           icon("file", "small"),
           el("span", { class: "cx-tree-name", title: entry.path }, entry.name),
           dir ? el("span", { class: "cx-tree-dir", title: dir }, dir) : null,
@@ -1589,7 +1911,8 @@
         const pad = `${6 + depth * 14}px`;
         const row = el("div", {
           class: `cx-tree-row${isOpen ? " open" : ""}${!isDir && C.preview && C.preview.path === entry.path ? " on" : ""}`,
-          style: `padding-left:${pad}`,
+          style: `padding-left:${pad}`, draggable: "true", title: "Drag into the message to point at it",
+          ondragstart: (e) => dragPath(e, isDir ? `${entry.path}/` : entry.path),
           onclick: async () => {
             if (isDir) {
               if (C.treeOpen.has(entry.path)) C.treeOpen.delete(entry.path);
@@ -1613,6 +1936,12 @@
     list.replaceChildren(frag);
   }
 
+  function dragPath(e, path) {
+    e.dataTransfer.setData("text/x-codoh-path", path);
+    e.dataTransfer.setData("text/plain", MN.token(path));
+    e.dataTransfer.effectAllowed = "copy";
+  }
+
   async function attachProjectFile(relPath) {
     if (!C.chatId) return;
     if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); return; }
@@ -1632,13 +1961,144 @@
     syncInspectorChips();
     const pane = $("#cx-pane-preview");
     if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
-    const result = await call("codoh_read_file", C.chat.folder, rel, Number(line || 1), limit);
+    const markdownFile = isMarkdownFile(rel);
+    const [result, doc] = await Promise.all([
+      call("codoh_read_file", C.chat.folder, rel, Number(line || 1), limit),
+      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
+    ]);
+    if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
+    // a line asked for (a file:line link): the source, at that line
+    C.docLine = markdownFile && Number(line || 1) > 1;
     if (!result || !result.ok) {
       C.preview = { path: rel, error: (result && result.error) || "Couldn't open that file." };
       drawPreview();
       return;
     }
     C.preview = result;
+    C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
+    if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
+    drawPreview();
+  }
+
+  /* ---------- Markdown files read as documents (story 237) ---------- */
+
+  const isMarkdownFile = (path) => /\.(md|markdown|mdx)$/i.test(path) || /(^|\/)(README|CHANGELOG|CONTRIBUTING|LICENSE)$/i.test(path);
+  const docView = () => localStorage.getItem("abdoh.codoh.mdView") || "preview";
+
+  function setDocView(view) {
+    localStorage.setItem("abdoh.codoh.mdView", view);
+    C.docLine = false;
+    drawPreview();
+  }
+
+  /* $x$ in a document's words: KaTeX inline (the rest as it is). */
+  function docPlain(text) {
+    if (!text.includes("$") || !window.katex) return text;
+    const out = document.createDocumentFragment();
+    let at = 0;
+    for (const m of text.matchAll(/(?<![\\$\w])\$([^$\n]+?)\$(?![\w$])/g)) {
+      out.append(text.slice(at, m.index));
+      const span = el("span", { class: "cx-math-inline" });
+      try { window.katex.render(m[1], span, { throwOnError: false }); } catch (e) { span.textContent = m[0]; }
+      out.append(span);
+      at = m.index + m[0].length;
+    }
+    out.append(text.slice(at));
+    return out;
+  }
+
+  function docLink(from) {
+    return (href, label) => {
+      if (/^https?:\/\//i.test(href)) {
+        return el("a", { href: "#", title: href, class: "cx-doc-out", onclick: (e) => { e.preventDefault(); call("open_link", href); } }, label);
+      }
+      if (/^mailto:/i.test(href)) return el("a", { href: "#", title: href, onclick: (e) => { e.preventDefault(); call("open_link", href); } }, label);
+      const to = MN.resolveLink(from, href);
+      if (!to) return el("span", { title: href }, label);
+      return el("a", { href: "#", title: to.path + (to.hash ? `#${to.hash}` : ""), onclick: (e) => {
+        e.preventDefault();
+        if (to.path === from) { scrollToHeading(to.hash); return; }
+        C.pendingHash = to.hash;
+        openFilePreview(to.path, 1);
+      } }, label);
+    };
+  }
+
+  function docImage(from) {
+    return (src, alt) => {
+      const img = el("img", { alt, title: alt, loading: "lazy", class: "cx-doc-img" });
+      if (/^https:\/\//i.test(src)) { img.src = src; return img; }
+      if (/^http:/i.test(src)) return el("span", { class: "cx-doc-noimg", title: src }, `[${alt || "picture"}: not shown, it isn't https]`);
+      const to = MN.resolveLink(from, src);
+      if (!to) return el("span", { class: "cx-doc-noimg", title: src }, `[${alt || "picture"}]`);
+      call("codoh_read_image", C.chat.folder, to.path).then((r) => {
+        if (r && r.ok) img.src = r.url;
+        else img.replaceWith(el("span", { class: "cx-doc-noimg", title: to.path }, `[${alt || to.path}: ${(r && r.error) || "not found"}]`));
+      });
+      return img;
+    };
+  }
+
+  /* ```mermaid in a document: the board's drawing code (vendored Mermaid) draws it. */
+  function docCode(text, lang) {
+    if (lang === undefined) {  // `inline code`
+      const ref = parseFileRef(text);
+      return ref ? fileLink(ref.path, ref.line) : el("code", { class: "cx-inline" }, text);
+    }
+    if (String(lang).toLowerCase() === "mermaid" && typeof Board !== "undefined" && Board.draw) {
+      const paper = el("div", { class: "cx-doc-drawing" }, el("span", { class: "cx-muted" }, "Drawing…"));
+      Board.draw("mermaid", text).then((svg) => paper.replaceChildren(svg))
+        .catch(() => paper.replaceChildren(codeBlock(text, "mermaid")));
+      return paper;
+    }
+    return codeBlock(text, lang);
+  }
+
+  function scrollToHeading(hash) {
+    if (!hash) return;
+    const doc = $(".cx-doc");
+    const id = MD.slug(decodeURIComponent(hash).replace(/-/g, " ")).replace(/\s+/g, "-");
+    const target = doc && (doc.querySelector(`[id="${CSS.escape(hash)}"]`) || doc.querySelector(`[id="${CSS.escape(id)}"]`));
+    if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  function docOutline(e, blocks) {
+    const heads = MD.outline(blocks).filter((h) => h.level <= 4);
+    popover(e.currentTarget, [{ title: "Outline", options: heads.length ? heads.map((h) => ({
+      label: `${"\u2003".repeat(Math.max(0, h.level - 1))}${h.text.replace(/[`*_]/g, "")}`, run: () => scrollToHeading(h.id),
+    })) : [], empty: heads.length ? "" : "No headings in this file." }], "down");
+  }
+
+  function docBody(p) {
+    const blocks = MD.parse(p.doc);
+    const doc = el("article", { class: "cx-doc cx-md" });
+    doc.append(MD.render(blocks, {
+      doc: true, tableClass: "cx-table", math: mathBlock, code: docCode, plain: docPlain,
+      link: docLink(p.path), image: docImage(p.path),
+    }));
+    if (p.docCut) doc.append(el("p", { class: "cx-muted" }, "The rest of this file is over 512 KB: see it in Source."));
+    return { doc, blocks };
+  }
+
+  /* Preview's line numbers: a click picks a line, Shift+click a range (story 236). */
+  function pickLine(e, no) {
+    const p = C.preview;
+    const sel = C.lineSel;
+    if (e.shiftKey && sel && sel.path === p.path) {
+      C.lineSel = { path: p.path, from: Math.min(sel.anchor, no), to: Math.max(sel.anchor, no), anchor: sel.anchor };
+    } else if (sel && sel.path === p.path && sel.from === no && sel.to === no) {
+      C.lineSel = null;
+    } else {
+      C.lineSel = { path: p.path, from: no, to: no, anchor: no };
+    }
+    drawPreview();
+  }
+
+  function mentionLines() {
+    const sel = C.lineSel;
+    if (!sel) return;
+    insertMention(MN.token(sel.path, sel.from, sel.to));
+    C.lineSel = null;
     drawPreview();
   }
 
@@ -1654,25 +2114,42 @@
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
       return;
     }
+    const asDoc = typeof p.doc === "string" && docView() === "preview" && !C.docLine;
+    const rendered = asDoc ? docBody(p) : null;
+    const switcher = typeof p.doc === "string" ? el("div", { class: "cx-seg", role: "group", "aria-label": "Show as" },
+      el("button", { type: "button", class: asDoc ? "on" : "", onclick: () => setDocView("preview") }, "Preview"),
+      el("button", { type: "button", class: asDoc ? "" : "on", onclick: () => setDocView("source") }, "Source")) : null;
     const bar = el("div", { class: "cx-prev-bar" },
+      switcher,
       el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
+      rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
         onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
+        onclick: () => insertMention(MN.token(p.path)) }, el("b", { class: "cx-at-ico" }, "@")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
         onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
     if (p.binary) {
       pane.replaceChildren(bar, el("p", { class: "cx-side-empty" }, `Binary file (${Math.round((p.size || 0) / 1024)} KB) — cannot preview as text.`));
       return;
     }
+    if (rendered) {
+      const scroller = el("div", { class: "cx-prev-body cx-doc-scroll" }, rendered.doc);
+      pane.replaceChildren(bar, scroller);
+      if (C.pendingHash) { const hash = C.pendingHash; C.pendingHash = ""; requestAnimationFrame(() => scrollToHeading(hash)); }
+      return;
+    }
     const body = el("div", { class: "cx-prev-body" });
     let focusRow = null;
+    const sel = C.lineSel && C.lineSel.path === p.path ? C.lineSel : null;
     (p.lines || []).forEach((text, i) => {
       const no = (p.start || 1) + i;
       const isFocus = p.focus && no === p.focus;
-      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}` },
-        el("span", { class: "n" }, String(no)),
+      const picked = sel && no >= sel.from && no <= sel.to;
+      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
+        el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
         el("span", {}, highlight(text || " ", p.lang || "")));
       if (isFocus) focusRow = row;
       body.append(row);
@@ -1682,7 +2159,11 @@
         el("span", {}, `Showing lines ${p.start}–${p.end} of ${p.total}`),
         p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500) }, "Show more") : null)
       : null;
-    pane.replaceChildren(bar, body, note);
+    const mention = sel ? el("div", { class: "cx-prev-mention" },
+      el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
+      el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => { C.lineSel = null; drawPreview(); } }, icon("x", "small"))) : null;
+    pane.replaceChildren(bar, body, note, mention);
     if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: "center" }));
   }
 
@@ -1794,6 +2275,26 @@
     box.replaceChildren(head, body);
   }
 
+  /* ---------- source control: the Changes tab (story 238) ---------- */
+
+  /* The border between the file list and the diff: dragged, kept. */
+  function diffSplitter() {
+    const handle = $("#cx-split-diff");
+    const list = $("#cx-changes-list");
+    if (!handle || !list || handle.dataset.ready) return;
+    handle.dataset.ready = "1";
+    const saved = Number(localStorage.getItem("abdoh.codoh.listH")) || 0;
+    if (saved) list.style.maxHeight = `${saved}px`;
+    Split.attach(handle, {
+      axis: "y", grows: 1, label: "Resize the file list",
+      get: () => list.getBoundingClientRect().height,
+      set: (px) => { list.style.maxHeight = `${px}px`; list.style.height = `${px}px`; },
+      done: (px) => localStorage.setItem("abdoh.codoh.listH", String(Math.round(px))),
+      min: 80, max: () => Math.max(120, (list.parentElement ? list.parentElement.getBoundingClientRect().height : 600) - 160),
+      reset: () => { list.style.maxHeight = ""; list.style.height = ""; localStorage.removeItem("abdoh.codoh.listH"); },
+    });
+  }
+
   async function loadChanges(repo = null) {
     if (!C.chat) return;
     const list = $("#cx-changes-list");
@@ -1803,6 +2304,7 @@
       C.activeRepo = "";
       C.repoTreeClosed.clear();
       C.reposCollapsed = false;
+      C.scmSel = null;
     }
     const targetRepo = repo === null ? C.activeRepo : String(repo || "");
     const result = await call("codoh_changes", C.chat.folder, targetRepo);
@@ -1811,38 +2313,574 @@
     if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
     drawRepoTree();
     if (!result.ok) {
+      $("#cx-scm").replaceChildren();
       list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error));
       $("#cx-changes-diff").replaceChildren();
       return;
     }
-    if (result.git) {
-      C.git[C.chat.folder] = result.git;
-      const slot = $("#cx-git-chips");
-      if (slot) slot.replaceWith(gitChips(result.git));
+    await loadScm();
+  }
+
+  async function gitDo(op, args = {}, quiet = false) {
+    if (!C.chat) return null;
+    const result = await call("codoh_git", C.chat.folder, C.activeRepo || "", op, args);
+    if (result && result.busy) {
+      const go = await confirmBox("A chat is working in this folder right now. Do this anyway?", "Do it anyway", true);
+      return go ? gitDo(op, { ...args, force_busy: true }, quiet) : null;
     }
-    if (!result.files.length) {
-      const label = C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit.";
-      list.replaceChildren(el("p", { class: "cx-side-empty" }, label));
+    if (result && !result.ok && !quiet) gitTrouble(result, op, args);
+    return result;
+  }
+
+  /* git said no: its words, and the next step (some with a button). */
+  function gitTrouble(result, op, args) {
+    const words = String(result.error || "git said no.").trim();
+    const short = words.split("\n").filter(Boolean).slice(-3).join("\n");
+    if (result.code === "dirty" && op === "pull") {
+      const dialog = openModal({ title: "Pull can't start", body: el("div", { class: "cx-git-why" },
+        el("p", {}, "Your changes touch files the pull changes too."), el("pre", {}, short)),
+      actions: [el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { class: "btn primary", onclick: async () => { dialog.close(); const r = await gitDo("stash_pull"); if (r && r.ok) { toast("Pulled, and your changes are back."); loadScm(); } } },
+          "Stash, pull, then put my changes back")] });
+      return;
+    }
+    if (result.code === "unmerged" && op === "delete_branch") {
+      confirmBox(`${args.name} has commits no other branch has. Delete it anyway? They'd be lost.`, "Delete anyway", true)
+        .then((yes) => yes && gitDo("delete_branch", { ...args, force: true }).then((r) => { if (r && r.ok) { toast(`Deleted ${args.name}.`); loadScm(); } }));
+      return;
+    }
+    if (result.code === "behind" && op === "push") {
+      const dialog = openModal({ title: "Push was refused", body: el("div", { class: "cx-git-why" },
+        el("p", {}, "The remote has commits you don't have yet."), el("pre", {}, short)),
+      actions: [el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => dialog.close() }, "Cancel"),
+        el("button", { class: "btn primary", onclick: async () => { dialog.close(); const r = await gitDo("pull"); if (r && r.ok) { const p = await gitDo("push"); if (p && p.ok) toast("Pulled, then pushed."); } loadScm(); } }, "Pull, then push")] });
+      return;
+    }
+    const node = el("div", { class: "toast bad cx-toast-git" }, el("b", {}, short.length > 220 ? `${short.slice(0, 220)}…` : short),
+      result.hint ? el("div", {}, result.hint) : null);
+    $("#toasts").append(node);
+    setTimeout(() => node.remove(), 7000);
+  }
+
+  /* A toast with one button (Undo). */
+  function actionToast(text, label, run) {
+    const node = el("div", { class: "toast cx-toast-act" }, el("span", {}, text),
+      el("button", { type: "button", onclick: () => { node.remove(); run(); } }, label));
+    $("#toasts").append(node);
+    setTimeout(() => node.remove(), 9000);
+  }
+
+  async function loadScm() {
+    const result = await gitDo("status", {}, true);
+    const box = $("#cx-scm");
+    const list = $("#cx-changes-list");
+    if (!box || !list) return;
+    if (!result || !result.ok) {
+      box.replaceChildren();
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't read git."));
+      return;
+    }
+    C.scm = result;
+    const git = C.git[C.chat.folder] || {};
+    if (!C.activeRepo) {
+      const changed = result.staged_total + result.unstaged_total + result.untracked_total + result.conflicts_total;
+      C.git[C.chat.folder] = { ...git, branch: result.branch, changed, ahead: result.ahead, behind: result.behind };
+      const slot = $("#cx-git-chips");
+      if (slot) slot.replaceWith(gitChips(C.git[C.chat.folder]));
+    }
+    drawScm();
+  }
+
+  function drawScm() {
+    const st = C.scm;
+    const box = $("#cx-scm");
+    const list = $("#cx-changes-list");
+    if (!st || !box || !list) return;
+    const canPush = st.ahead > 0 || (!st.upstream && st.has_commits && st.remotes.length && !st.detached);
+    const sync = (label, ic, title, op, primary = false, badge = "") => el("button", {
+      class: `cx-scm-btn${primary ? " primary" : ""}`, type: "button", title, onclick: (e) => syncOp(op, e.currentTarget),
+    }, icon(ic, "small"), label, badge ? el("span", { class: "cx-ab" }, badge) : null);
+    const head = el("div", { class: "cx-scm-head" },
+      el("button", { class: "cx-scm-branch", type: "button", title: "Switch or create a branch", onclick: (e) => branchMenu(e.currentTarget) },
+        icon("branch", "small"), el("b", {}, st.branch || "—"), icon("down", "small")),
+      st.upstream ? el("span", { class: "cx-scm-up", title: `Tracks ${st.upstream}` }, `↑${st.ahead} ↓${st.behind}`) : el("span", { class: "cx-scm-up muted" }, st.remotes.length ? "not published" : "no remote"),
+      el("span", { class: "spacer" }),
+      st.remotes.length ? sync("Fetch", "refresh", "Fetch from the remote (git fetch --all --prune)", "fetch") : null,
+      st.upstream ? sync("Pull", "down", "Pull (as this repository is set up to)", "pull", st.behind > 0 && !st.ahead, st.behind ? `${st.behind}` : "") : null,
+      st.remotes.length ? sync(st.upstream ? "Push" : "Publish", "send", st.upstream ? "Push your commits" : `Publish ${st.branch} to the remote`, "push", canPush, st.ahead ? `${st.ahead}` : "") : null);
+    const banner = st.state ? el("div", { class: "cx-scm-banner" },
+      icon("warn", "small"), el("span", {}, `A ${st.state} is in progress${st.conflicts.length ? `: ${plural(st.conflicts.length, "file")} still in conflict` : ": ready to finish"}.`),
+      el("button", { class: "btn small", type: "button", disabled: st.conflicts.length > 0, onclick: async () => { const r = await gitDo("continue"); if (r && r.ok) { toast("Done."); loadScm(); } } }, "Continue"),
+      el("button", { class: "btn small", type: "button", onclick: async () => { if (await confirmBox(`Abort the ${st.state}? Your files go back to how they were before it.`, "Abort", true)) { const r = await gitDo("abort", { force_busy: false }); if (r && r.ok) loadScm(); } } }, "Abort")) : null;
+    const msg = el("textarea", { id: "cx-commit-msg", rows: 2, placeholder: `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
+    msg.value = C.commitDraft || "";
+    msg.addEventListener("input", () => { C.commitDraft = msg.value; });
+    msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+    const nothingStaged = !st.staged.length;
+    const anything = st.staged.length || st.unstaged.length || st.untracked.length;
+    const commitBtn = el("button", { class: "btn primary small cx-commit-btn", type: "button", disabled: !anything && !st.state,
+      title: nothingStaged ? "Nothing is staged: commits every change" : "Commit what's staged",
+      onclick: () => commitNow({ all: nothingStaged }) }, icon("check", "small"), nothingStaged && anything ? "Commit all" : "Commit");
+    const more = el("button", { class: "btn small cx-commit-more", type: "button", title: "More ways to commit", onclick: (e) => popover(e.currentTarget, [{ options: [
+      { label: "Commit & Push", icon: "send", run: () => commitNow({ all: nothingStaged, push: true }), disabled: !st.remotes.length },
+      { label: "Commit all", icon: "check", run: () => commitNow({ all: true }) },
+      { label: "Amend the last commit", icon: "pencil", line: "Adds what's staged to it; an empty message keeps its message", run: () => commitNow({ amend: true }) },
+      { label: "Stash all changes", icon: "box", run: stashNow },
+    ] }], "down") }, icon("down", "small"));
+    const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with Abdoh's AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
+    box.replaceChildren(head, banner, el("div", { class: "cx-commit" }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }, commitBtn, more)));
+
+    // the files, in groups
+    const groupsOut = [];
+    const group = (key, title, files, actions, staged) => {
+      if (!files.length) return;
+      const closed = (C.scmClosed || (C.scmClosed = new Set())).has(key);
+      groupsOut.push(el("div", { class: `cx-scm-group${closed ? " closed" : ""}` },
+        el("div", { class: "cx-scm-ghead", onclick: () => { closed ? C.scmClosed.delete(key) : C.scmClosed.add(key); drawScm(); } },
+          icon("chev", "small cx-tree-chev"), el("b", {}, title), el("span", { class: "cx-scm-count" }, String(files.length)),
+          el("span", { class: "spacer" }), ...actions.map((a) => el("button", { class: "cx-icon-btn", type: "button", title: a.title, onclick: (e) => { e.stopPropagation(); a.run(); } }, icon(a.icon, "small")))),
+        closed ? null : el("div", { class: "cx-scm-files" }, files.map((f) => fileRow(f, staged, key)))));
+    };
+    group("conflicts", "Merge conflicts", st.conflicts, [], false);
+    group("staged", "Staged", st.staged, [{ icon: "minus", title: "Unstage all", run: () => scmOp("unstage", { all: true }) }], true);
+    const changed = [...st.unstaged, ...st.untracked];
+    group("changes", "Changes", changed, [
+      { icon: "undo", title: "Discard all changes…", run: () => discardNow(changed.map((f) => f.path), true) },
+      { icon: "plus", title: "Stage all", run: () => scmOp("stage", { all: true }) }], false);
+    if (st.stashes.length) {
+      const closed = !C.scmStashOpen;
+      groupsOut.push(el("div", { class: `cx-scm-group${closed ? " closed" : ""}` },
+        el("div", { class: "cx-scm-ghead", onclick: () => { C.scmStashOpen = !C.scmStashOpen; drawScm(); } },
+          icon("chev", "small cx-tree-chev"), el("b", {}, "Stashes"), el("span", { class: "cx-scm-count" }, String(st.stashes.length))),
+        closed ? null : el("div", { class: "cx-scm-files" }, st.stashes.map((sh, i) => el("div", { class: "cx-scm-file cx-scm-stash" },
+          icon("box", "small"), el("span", { class: "cx-scm-name", title: sh.message }, sh.message.replace(/^On [^:]+: /, "").replace(/^WIP on [^:]+: /, "")),
+          el("small", { class: "cx-scm-dir" }, ago(sh.time)),
+          el("span", { class: "cx-scm-acts" },
+            el("button", { class: "cx-icon-btn", type: "button", title: "Apply and keep it", onclick: () => scmOp("stash_apply", { index: i }) }, icon("copy", "small")),
+            el("button", { class: "cx-icon-btn", type: "button", title: "Pop: apply and drop it", onclick: () => scmOp("stash_pop", { index: i }) }, icon("undo", "small")),
+            el("button", { class: "cx-icon-btn", type: "button", title: "Drop it…", onclick: async () => { if (await confirmBox(`Drop the stash “${sh.message}”? It's gone after that.`, "Drop", true)) scmOp("stash_drop", { index: i }); } }, icon("x", "small"))))))));
+    }
+    if (!groupsOut.length) {
+      list.replaceChildren(el("p", { class: "cx-side-empty" }, C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit."));
       $("#cx-changes-diff").replaceChildren();
       return;
     }
-    list.replaceChildren(...result.files.map((f) => el("button", { class: "cx-file", type: "button", onclick: (e) => showDiff(f.path, e.currentTarget) },
-      el("span", { class: `cx-state ${f.state}` }, f.state[0].toUpperCase()),
-      el("span", { class: "cx-file-name", title: f.path }, f.path),
-      plusMinus(f.added, f.removed))));
-    showDiff(result.files[0].path, list.firstChild);
+    list.replaceChildren(...groupsOut);
+    const all = [...st.conflicts.map((f) => [f, false]), ...st.staged.map((f) => [f, true]), ...changed.map((f) => [f, false])];
+    const sel = C.scmSel && all.find(([f, staged]) => f.path === C.scmSel.path && staged === C.scmSel.staged);
+    const pick = sel || all[0];
+    if (pick) showDiff(pick[0], pick[1]);
   }
 
-  async function showDiff(path, button) {
-    $$(".cx-file").forEach((b) => b.classList.toggle("on", b === button));
-    const repo = C.activeRepo || "";
-    const result = await call("codoh_diff", C.chat.folder, path, repo);
+  function fileRow(f, staged, group) {
+    const cut = f.path.lastIndexOf("/");
+    const name = f.path.slice(cut + 1);
+    const dir = cut > 0 ? f.path.slice(0, cut) : "";
+    const on = C.scmSel && C.scmSel.path === f.path && C.scmSel.staged === staged;
+    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const acts = [el("button", { class: "cx-icon-btn", type: "button", title: "Open the file", onclick: (e) => { e.stopPropagation(); openFilePreview(full, 1); } }, icon("file", "small"))];
+    if (group === "conflicts") {
+      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code", onclick: (e) => { e.stopPropagation(); openEditor(C.chat.folder, full, 1); } }, icon("code", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Ask Codoh to resolve it", onclick: (e) => { e.stopPropagation(); send(`Resolve the merge conflict in @${full}: keep both sides' intent, remove the conflict markers, and check it still builds.`); } }, icon("sparkle", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Mark resolved (stage it)", onclick: (e) => { e.stopPropagation(); scmOp("stage", { paths: [f.path] }); } }, icon("check", "small")));
+    } else if (staged) {
+      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Unstage", onclick: (e) => { e.stopPropagation(); scmOp("unstage", { paths: [f.path] }); } }, icon("minus", "small")));
+    } else {
+      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Discard changes…", onclick: (e) => { e.stopPropagation(); discardNow([f.path]); } }, icon("undo", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Stage", onclick: (e) => { e.stopPropagation(); scmOp("stage", { paths: [f.path] }); } }, icon("plus", "small")));
+    }
+    const row = el("div", { class: `cx-scm-file${on ? " on" : ""}`, role: "button", tabindex: "0", draggable: "true",
+      onclick: () => showDiff(f, staged), ondragstart: (e) => dragPath(e, full),
+      oncontextmenu: (e) => { e.preventDefault(); fileMenu(e, f, staged, group, full); } },
+    el("span", { class: `cx-state ${f.state}`, title: f.state }, f.state === "new" ? "U" : f.state === "conflict" ? "!" : f.code),
+    el("span", { class: "cx-scm-name", title: f.path }, name),
+    dir ? el("small", { class: "cx-scm-dir", title: dir }, dir) : null,
+    el("span", { class: "spacer" }),
+    f.added || f.removed ? plusMinus(f.added, f.removed) : null,
+    el("span", { class: "cx-scm-acts" }, acts));
+    return row;
+  }
+
+  function fileMenu(e, f, staged, group, full) {
+    const anchor = el("span", { style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:1px;height:1px` });
+    document.body.append(anchor);
+    popover(anchor, [{ options: [
+      { label: "Open", icon: "file", run: () => openFilePreview(full, 1) },
+      { label: "Open in VS Code", icon: "code", run: () => openEditor(C.chat.folder, full, 1) },
+      { label: "Point at it in the message (@)", icon: "sparkle", run: () => insertMention(MN.token(full)) },
+      staged ? { label: "Unstage", icon: "minus", run: () => scmOp("unstage", { paths: [f.path] }) }
+        : { label: group === "conflicts" ? "Mark resolved" : "Stage", icon: "plus", run: () => scmOp("stage", { paths: [f.path] }) },
+      ...(staged || group === "conflicts" ? [] : [{ label: "Discard changes…", icon: "undo", danger: true, run: () => discardNow([f.path]) }]),
+    ] }], "down");
+    setTimeout(() => anchor.remove(), 0);
+  }
+
+  async function scmOp(op, args) {
+    const r = await gitDo(op, args);
+    if (r && r.ok) await loadScm();
+    return r;
+  }
+
+  async function syncOp(op, button) {
+    button.disabled = true;
+    button.classList.add("busy");
+    const r = await gitDo(op);
+    button.disabled = false;
+    button.classList.remove("busy");
+    if (r && r.ok) {
+      toast(op === "push" ? (r.published ? `Published ${r.branch}.` : "Pushed.") : op === "pull" ? "Pulled." : "Fetched.");
+    }
+    loadScm();
+  }
+
+  async function discardNow(paths, all = false) {
+    const n = paths.length;
+    const text = all ? `Discard all ${plural(n, "change")}? New files are deleted. You can undo it right after.`
+      : `Discard the changes to ${paths[0].split("/").pop()}?${n > 1 ? ` (and ${n - 1} more)` : ""} You can undo it right after.`;
+    if (!(await confirmBox(text, "Discard", true))) return;
+    const r = await gitDo("discard", all ? { all: true } : { paths });
+    if (!r || !r.ok) return;
+    await loadScm();
+    if (r.count && r.undo) {
+      actionToast(`Discarded ${plural(r.count, "file")}.`, "Undo", async () => {
+        const back = await gitDo("undo_discard", { key: r.undo });
+        if (back && back.ok) { toast("Put back."); loadScm(); }
+      });
+    }
+  }
+
+  async function commitNow({ all = false, amend = false, push = false }) {
+    const box = $("#cx-commit-msg");
+    const message = box ? box.value.trim() : "";
+    if (!message && !amend) { toast("Write a commit message first (or ✨ for Abdoh's).", true); if (box) box.focus(); return; }
+    const r = await gitDo("commit", { message, all, amend });
+    if (!r || !r.ok) return;
+    C.commitDraft = "";
+    toast(`Committed ${r.commit}: ${r.subject}`);
+    if (push) {
+      const p = await gitDo("push");
+      if (p && p.ok) toast(p.published ? `Published ${p.branch}.` : "Pushed.");
+    }
+    loadScm();
+  }
+
+  async function aiMessage(button) {
+    button.disabled = true;
+    button.classList.add("busy");
+    const box = $("#cx-commit-msg");
+    if (box) box.placeholder = "Abdoh is writing the message…";
+    const r = await call("codoh_git", C.chat.folder, C.activeRepo || "", "ai_message", {});
+    button.disabled = false;
+    button.classList.remove("busy");
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (box) box.placeholder = "Message"; return; }
+    if (box) {
+      box.value = r.message; C.commitDraft = r.message;
+      box.style.height = `${Math.min(box.scrollHeight + 4, 160)}px`;
+      box.focus(); box.classList.add("cx-name-in");
+    }
+  }
+
+  async function stashNow() {
+    const name = await askText("Stash all changes", "A name for it (optional)", "");
+    if (name === null) return;
+    const r = await scmOp("stash", { message: name });
+    if (r && r.ok) toast("Stashed. Find it under Stashes.");
+  }
+
+  function askText(title, placeholder, value) {
+    return new Promise((resolve) => {
+      const input = el("input", { class: "input", type: "text", placeholder, value });
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); dialog.close(); } };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(input.value.trim()); });
+      const dialog = openModal({ title, body: input,
+        actions: [el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => finish(null) }, "Cancel"),
+          el("button", { class: "btn primary", onclick: () => finish(input.value.trim()) }, "OK")],
+        onClose: () => { if (!done) { done = true; resolve(null); } } });
+    });
+  }
+
+  /* The branch button: switch (local, or a remote one tracked), create from here, delete. */
+  async function branchMenu(anchor) {
+    const r = await gitDo("branches", {}, true);
+    if (!r || !r.ok) return;
+    const local = r.local.map((b) => ({
+      label: b.name, icon: "branch", selected: b.current, line: `${b.subject ? b.subject.slice(0, 48) : ""}${b.time ? ` · ${ago(b.time)}` : ""}`,
+      run: async () => { if (b.current) return; const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${b.name} now.`); },
+    }));
+    const remote = r.remote.filter((b) => !b.tracked).slice(0, 12).map((b) => ({
+      label: b.name, icon: "branch", line: "a remote branch: switch to a local copy",
+      run: async () => { const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${s.branch} now (tracks ${b.name}).`); },
+    }));
+    const others = r.local.filter((b) => !b.current);
+    popover(anchor, [
+      { options: [{ label: "New branch from here…", icon: "plus", run: async () => {
+        const name = await askText("New branch", "feature/my-change", "");
+        if (!name) return;
+        const s = await scmOp("create_branch", { name });
+        if (s && s.ok) toast(`On ${s.branch} now.`);
+      } }] },
+      { title: "Branches", options: local },
+      ...(remote.length ? [{ title: "Remote", options: remote }] : []),
+      ...(others.length ? [{ title: "Delete", options: others.slice(0, 8).map((b) => ({ label: b.name, icon: "x", danger: true, run: async () => {
+        if (!(await confirmBox(`Delete the branch ${b.name}?`, "Delete", true))) return;
+        const d = await scmOp("delete_branch", { name: b.name });
+        if (d && d.ok) toast(`Deleted ${b.name}.`);
+      } })) }] : []),
+    ], "down");
+  }
+
+  /* The header's branch chip: the History tab, the commit graph (story 239). */
+  function branchChip() {
+    openInspector("history");
+  }
+
+  /* ---------- History: the commit graph (story 239) ---------- */
+
+  const GG = window.GitGraph;
+
+  async function loadHistory(fresh = false) {
+    if (!C.chat) return;
+    const key = `${C.chat.folder}|${C.activeRepo || ""}`;
+    if (fresh || !C.hist || C.hist.key !== key) {
+      C.hist = { key, commits: [], width: 1, more: true, loading: false, all: C.hist ? C.hist.all : true, search: C.hist ? C.hist.search : "", sel: C.hist && C.hist.key === key ? C.hist.sel : "" };
+      histBar();
+      histSplitter();
+      const list = $("#cx-hist-list");
+      if (list && !list.dataset.ready) {
+        list.dataset.ready = "1";
+        list.addEventListener("scroll", () => { drawHistRows(); if (list.scrollTop + list.clientHeight > list.scrollHeight - 400) moreHistory(); }, { passive: true });
+      }
+    }
+    await moreHistory();
+  }
+
+  async function moreHistory() {
+    const h = C.hist;
+    if (!h || h.loading || !h.more) return;
+    h.loading = true;
+    const r = await gitDo("log", { skip: h.commits.length, limit: 200, all: h.all, search: h.search }, true);
+    h.loading = false;
+    if (C.hist !== h) return;
+    if (!r || !r.ok) {
+      const list = $("#cx-hist-list");
+      if (list) list.replaceChildren(el("p", { class: "cx-side-empty" }, (r && r.error) || "No history here (is it a git repository?)."));
+      h.more = false;
+      return;
+    }
+    h.commits.push(...r.commits);
+    h.width = Math.max(h.width, r.width || 1);
+    h.more = r.more;
+    h.upstream = r.upstream || "";
+    drawHistRows(true);
+    if (!h.sel && h.commits.length) showCommit(h.commits[0].hash);
+  }
+
+  function histBar() {
+    const bar = $("#cx-hist-bar");
+    if (!bar) return;
+    const h = C.hist;
+    if (bar.dataset.ready) {  // built: only the switch changes (the search box keeps its focus)
+      const [all, current] = bar.querySelectorAll(".cx-seg button");
+      all.classList.toggle("on", h.all);
+      current.classList.toggle("on", !h.all);
+      return;
+    }
+    bar.dataset.ready = "1";
+    const search = el("input", { type: "search", class: "cx-hist-search", placeholder: "Search message, author or hash", value: h.search, "aria-label": "Search commits" });
+    search.addEventListener("input", () => {
+      clearTimeout(C.histTimer);
+      C.histTimer = setTimeout(() => { C.hist.search = search.value.trim(); C.hist.sel = ""; loadHistory(true); }, 260);
+    });
+    const seg = el("div", { class: "cx-seg" },
+      el("button", { type: "button", class: h.all ? "on" : "", title: "Every branch", onclick: () => { C.hist.all = true; C.hist.sel = ""; loadHistory(true); } }, "All branches"),
+      el("button", { type: "button", class: h.all ? "" : "on", title: "Only what leads to this branch", onclick: () => { C.hist.all = false; C.hist.sel = ""; loadHistory(true); } }, "Current"));
+    bar.replaceChildren(seg, search);
+  }
+
+  /* Rows are drawn only where the list is scrolled to (thousands of commits stay fast). */
+  function drawHistRows(force = false) {
+    const list = $("#cx-hist-list");
+    const space = $("#cx-hist-space");
+    const h = C.hist;
+    if (!list || !space || !h) return;
+    const changed = (C.git[C.chat.folder] || {}).changed || 0;
+    const top = changed && !h.search ? 1 : 0;  // "Uncommitted changes" first
+    const total = h.commits.length + top;
+    space.style.height = `${total * GG.ROW}px`;
+    const first = Math.max(0, Math.floor(list.scrollTop / GG.ROW) - 10);
+    const last = Math.min(total, Math.ceil((list.scrollTop + list.clientHeight) / GG.ROW) + 10);
+    if (!force && h.drawn && h.drawn[0] === first && h.drawn[1] === last) return;
+    h.drawn = [first, last];
+    const gw = GG.width(h.width);
+    const rows = [];
+    for (let i = first; i < last; i++) {
+      if (top && i === 0) {
+        rows.push(el("div", { class: "cx-hist-row cx-hist-wip", style: `top:0;height:${GG.ROW}px`, onclick: () => openInspector("changes") },
+          svgEl("svg", { width: gw, height: GG.ROW, class: "cx-hist-graph" }, svgEl("circle", { cx: GG.x(0), cy: GG.ROW / 2, r: 4, class: "wip" })),
+          el("span", { class: "cx-hist-subject" }, `Uncommitted changes (${changed})`)));
+        continue;
+      }
+      rows.push(histRow(h.commits[i - top], i, gw));
+    }
+    space.replaceChildren(...rows);
+  }
+
+  function svgEl(tag, attrs = {}, ...kids) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) if (v != null) node.setAttribute(k, v);
+    node.append(...kids.flat().filter(Boolean));
+    return node;
+  }
+
+  function histRow(c, i, gw) {
+    const g = c.graph;
+    const svg = svgEl("svg", { width: gw, height: GG.ROW, class: "cx-hist-graph", "aria-hidden": "true" },
+      GG.paths(g).map((p) => svgEl("path", { d: p.d, class: `ln c${p.colour}` })),
+      svgEl("circle", { cx: GG.x(g.lane), cy: GG.ROW / 2, r: c.head ? 5 : 4, class: `dot c${g.colour}${c.parents.length > 1 ? " merge" : ""}${c.head ? " head" : ""}` }));
+    const badges = c.refs.map((r) => el("span", { class: `cx-ref ${r.kind}`, title: r.kind === "remote" ? `${r.name} (remote)` : r.name,
+      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); refMenu(e, r); } }, r.kind === "tag" ? "🏷 " : "", r.name));
+    return el("div", { class: `cx-hist-row${C.hist.sel === c.hash ? " on" : ""}${c.unpulled ? " unpulled" : ""}`, style: `top:${i * GG.ROW}px;height:${GG.ROW}px`,
+      onclick: () => showCommit(c.hash), oncontextmenu: (e) => { e.preventDefault(); commitMenu(e, c); }, title: `${c.subject}\n${c.author} · ${new Date(c.time * 1000).toLocaleString()}` },
+    svg, badges.length ? el("span", { class: "cx-refs" }, badges) : null,
+    el("span", { class: "cx-hist-subject" }, c.subject),
+    c.unpushed ? el("span", { class: "cx-ab up", title: "Not pushed yet" }, "↑") : null,
+    c.unpulled ? el("span", { class: "cx-ab down", title: "Not pulled yet" }, "↓") : null,
+    el("span", { class: "cx-hist-author" }, c.author),
+    el("span", { class: "cx-hist-when" }, ago(c.time)),
+    el("span", { class: "cx-hist-hash mono" }, c.short));
+  }
+
+  function at(e) {
+    const anchor = el("span", { style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:1px;height:1px` });
+    document.body.append(anchor);
+    setTimeout(() => anchor.remove(), 0);
+    return anchor;
+  }
+
+  async function histDone(r, text) {
+    if (r && r.ok) { toast(text); loadHistory(true); loadScm(); }
+  }
+
+  function commitMenu(e, c) {
+    popover(at(e), [{ title: `${c.short} · ${c.subject.slice(0, 40)}`, options: [
+      { label: "Copy hash", icon: "copy", run: () => copy(c.hash, "Hash copied.") },
+      { label: "Ask Codoh about this commit", icon: "sparkle", run: () => insertMention(`Explain commit ${c.short} (“${c.subject}”): what it changed and why.`) },
+      { label: "Create branch here…", icon: "branch", run: async () => { const name = await askText(`New branch at ${c.short}`, "feature/from-here", ""); if (name) histDone(await gitDo("branch_at", { name, ref: c.hash }), `Created ${name}.`); } },
+      { label: "Check out this commit…", icon: "folder", line: "Detached: you'd be on no branch", run: async () => { if (await confirmBox(`Check out ${c.short}? You'll be on no branch (a detached HEAD): create a branch before committing there.`, "Check out")) histDone(await gitDo("checkout_commit", { ref: c.hash }), `On ${c.short} (detached).`); } },
+      { label: "Revert…", icon: "undo", line: "A new commit that undoes it", run: async () => { if (await confirmBox(`Make a new commit that undoes ${c.short} “${c.subject}”?`, "Revert")) histDone(await gitDo("revert", { ref: c.hash }), "Reverted."); } },
+      { label: "Cherry-pick into this branch…", icon: "plus", run: async () => { if (await confirmBox(`Copy ${c.short} “${c.subject}” onto ${(C.scm && C.scm.branch) || "this branch"}?`, "Cherry-pick")) histDone(await gitDo("cherry_pick", { ref: c.hash }), "Cherry-picked."); } },
+    ] }], "down");
+  }
+
+  function refMenu(e, r) {
+    if (r.kind === "tag" || r.kind === "detached") return;
+    const name = r.name;
+    const current = r.kind === "head";
+    popover(at(e), [{ title: name, options: [
+      { label: current ? "This is the current branch" : "Switch to it", icon: "branch", disabled: current, run: async () => histDone(await gitDo("switch", { name }), `On ${name.replace(/^[^/]+\//, "")} now.`) },
+      { label: "Merge into the current branch…", icon: "plus", disabled: current, run: async () => { if (await confirmBox(`Merge ${name} into ${(C.scm && C.scm.branch) || "the current branch"}?`, "Merge")) histDone(await gitDo("merge", { name }), `Merged ${name}.`); } },
+      ...(r.kind === "branch" ? [{ label: "Delete…", icon: "x", danger: true, run: async () => { if (await confirmBox(`Delete the branch ${name}?`, "Delete", true)) histDone(await gitDo("delete_branch", { name }), `Deleted ${name}.`); } }] : []),
+    ] }], "down");
+  }
+
+  async function showCommit(hash) {
+    if (!C.hist) return;
+    C.hist.sel = hash;
+    $$(".cx-hist-row").forEach((row) => row.classList.remove("on"));
+    drawHistRows(true);
+    const box = $("#cx-hist-detail");
+    if (!box) return;
+    const r = await gitDo("show", { ref: hash }, true);
+    if (!r || !r.ok || C.hist.sel !== hash) return;
+    const [subject, ...body] = r.message.split("\n");
+    const files = el("div", { class: "cx-hist-files" }, r.files.map((f) => el("div", { class: "cx-scm-file", role: "button", tabindex: "0",
+      onclick: async (e) => {
+        $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === e.currentTarget));
+        const d = await gitDo("commit_diff", { ref: r.hash, path: f.path }, true);
+        const slot = $("#cx-hist-diff");
+        if (slot && d && d.ok) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      } },
+    el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
+    el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
+    f.path.includes("/") ? el("small", { class: "cx-scm-dir" }, f.path.slice(0, f.path.lastIndexOf("/"))) : null,
+    el("span", { class: "spacer" }), plusMinus(f.added, f.removed))));
+    box.replaceChildren(el("div", { class: "cx-hist-info" },
+      el("h4", {}, subject),
+      body.join("\n").trim() ? el("pre", { class: "cx-hist-body" }, body.join("\n").trim()) : null,
+      el("div", { class: "cx-hist-meta" },
+        el("span", {}, el("b", {}, r.author), ` · ${new Date(r.time * 1000).toLocaleString()}`),
+        el("button", { class: "cx-hist-hash mono", type: "button", title: "Copy the hash", onclick: () => copy(r.hash, "Hash copied.") }, r.short),
+        r.parents.length ? el("span", { class: "cx-hist-parents" }, r.parents.length > 1 ? "Merge of " : "Parent ",
+          r.parents.map((ph) => el("button", { class: "mono", type: "button", onclick: () => showCommit(ph) }, ph.slice(0, 7)))) : el("span", { class: "cx-muted" }, "The first commit")),
+      el("div", { class: "cx-hist-ftitle" }, `${plural(r.files.length, "file")} changed`)),
+    files, el("div", { id: "cx-hist-diff", class: "cx-hist-diff" }));
+    const firstFile = files.querySelector(".cx-scm-file");
+    if (firstFile) firstFile.click();
+  }
+
+  function histSplitter() {
+    const handle = $("#cx-split-hist");
+    const list = $("#cx-hist-list");
+    if (!handle || !list || handle.dataset.ready) return;
+    handle.dataset.ready = "1";
+    const saved = Number(localStorage.getItem("abdoh.codoh.histH")) || 0;
+    if (saved) list.style.flex = `0 0 ${saved}px`;
+    Split.attach(handle, {
+      axis: "y", grows: 1, label: "Resize the commit list",
+      get: () => list.getBoundingClientRect().height,
+      set: (px) => { list.style.flex = `0 0 ${px}px`; drawHistRows(); },
+      done: (px) => localStorage.setItem("abdoh.codoh.histH", String(Math.round(px))),
+      min: 90, max: () => Math.max(140, (list.parentElement ? list.parentElement.getBoundingClientRect().height : 600) - 140),
+      reset: () => { list.style.flex = ""; localStorage.removeItem("abdoh.codoh.histH"); drawHistRows(); },
+    });
+  }
+
+  /* A file's diff, each hunk with its buttons (Stage / Unstage / Discard). */
+  async function showDiff(f, staged) {
+    C.scmSel = { path: f.path, staged };
+    $$(".cx-scm-file").forEach((row) => row.classList.remove("on"));
+    const rows = $$(".cx-scm-file");
+    const idx = rows.findIndex((row) => row.querySelector(".cx-scm-name") && row.querySelector(".cx-scm-name").title === f.path
+      && row.closest(".cx-scm-group") && (row.closest(".cx-scm-group").querySelector("b").textContent === "Staged") === staged);
+    if (idx >= 0) rows[idx].classList.add("on");
     const box = $("#cx-changes-diff");
-    if (!result || !box) return;
-    const fullRel = repo ? `${repo}/${path}` : path;
-    box.replaceChildren(
-      el("div", { class: "cx-diff-name mono" }, fileLink(fullRel, 0)),
-      result.diff ? diffView(result.diff, 1200, fullRel) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+    if (!box) return;
+    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const fileActs = el("span", { class: "cx-diff-acts" },
+      staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
+        : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
+    const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
+    if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
+      const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
+      box.replaceChildren(headRow, result && result.diff ? diffView(result.diff, 1200, full) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      return;
+    }
+    const r = await gitDo("diff", { path: f.path, staged }, true);
+    if (!r || !r.ok || !r.text.trim()) {
+      box.replaceChildren(headRow, el("p", { class: "cx-side-empty" }, "No difference to show."));
+      return;
+    }
+    const lines = r.text.split("\n");
+    const hunks = [];
+    for (const line of lines) {
+      if (line.startsWith("@@")) hunks.push([line]);
+      else if (hunks.length) hunks[hunks.length - 1].push(line);
+    }
+    const parts = hunks.map((h, i) => {
+      const btn = (label, op, danger = false) => el("button", { class: `cx-hunk-btn${danger ? " danger" : ""}`, type: "button", onclick: async () => {
+        if (op === "hunk_discard" && !(await confirmBox("Discard this part of the file? You can undo it right after.", "Discard", true))) return;
+        const res = await gitDo(op, { path: f.path, index: i });
+        if (!res || !res.ok) return;
+        await loadScm();
+        if (op === "hunk_discard" && res.undo) actionToast("Discarded that part.", "Undo", async () => { const b = await gitDo("undo_discard", { key: res.undo }); if (b && b.ok) loadScm(); });
+      } }, label);
+      return el("div", { class: "cx-hunk" },
+        el("div", { class: "cx-hunk-bar" }, el("span", { class: "mono" }, h[0].replace(/^(@@[^@]*@@).*$/, "$1")), el("span", { class: "spacer" }),
+          staged ? btn("Unstage", "hunk_unstage") : [btn("Discard", "hunk_discard", true), btn("Stage", "hunk_stage")]),
+        diffView(h.join("\n"), 800, full));
+    });
+    box.replaceChildren(headRow, ...parts);
   }
 
   /* ---------- integrated project terminals (multi-tab) ---------- */
@@ -1955,23 +2993,15 @@
   }
 
   function terminalPanel() {
-    const grip = el("div", { class: "cx-term-grip", title: "Drag to resize terminal" });
-    grip.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      const startY = e.clientY;
-      const startH = C.termHeight;
-      const panel = $("#cx-term");
-      const move = (ev) => {
-        C.termHeight = Math.max(120, Math.min(520, startH + (startY - ev.clientY)));
-        if (panel) panel.style.height = `${C.termHeight}px`;
-      };
-      const up = () => {
-        document.removeEventListener("mousemove", move);
-        document.removeEventListener("mouseup", up);
-        store("abdoh.codoh.termH", String(Math.round(C.termHeight)));
-      };
-      document.addEventListener("mousemove", move);
-      document.addEventListener("mouseup", up);
+    // the terminal's height: drag its top edge, up to most of the chat column (story 234)
+    const termMax = () => Math.max(160, (($(".cx-main") || {}).clientHeight || window.innerHeight) * 0.8);
+    const grip = Split.attach(el("div", { class: "cx-term-grip" }), {
+      axis: "y", grows: -1, label: "Resize the terminal", min: 120, max: termMax,
+      get: () => C.termHeight,
+      set: (px) => { C.termHeight = px; const panel = $("#cx-term"); if (panel) panel.style.height = `${px}px`; },
+      done: (px) => store("abdoh.codoh.termH", String(Math.round(px))),
+      reset: () => { C.termHeight = 210; const panel = $("#cx-term"); if (panel) panel.style.height = "210px"; store("abdoh.codoh.termH", "210"); },
+      snap: { below: 90, close: () => { if (C.termOpen) toggleTerminal(); } },
     });
     const input = el("input", { id: "cx-term-in", type: "text", placeholder: "Run a command in this project (Enter)…", autocomplete: "off", spellcheck: "false", "aria-label": "Terminal command" });
     input.addEventListener("keydown", (e) => {
@@ -2355,8 +3385,7 @@
       const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
       const effortChanged = C.chat && (result.chat.effort || "") !== (C.chat.effort || "");
       C.chat = { ...C.chat, ...result.chat };
-      const title = $(".cx-title");
-      if (renamed && title) title.textContent = C.chat.title;
+      if (renamed) { showName(C.chat.title); refreshState(); }
       if (modeChanged) {
         const modePill = $("#cx-mode-pill");
         const modeInfo = MODES.find((m) => m[0] === C.chat.mode) || MODES[0];
@@ -2383,9 +3412,13 @@
     }
     const touchedBoards = new Set();
     const touchedPanes = new Set();
+    // all of them first: a card can show what comes after it (an approval's notes, story 240)
+    const before = new Map(result.items.map((item) => [item.id, C.items.get(item.id)]));
+    for (const item of result.items) C.items.set(item.id, item);
+    const sideParents = new Set();
     for (const item of result.items) {
-      const known = C.items.get(item.id);
-      C.items.set(item.id, item);
+      const known = before.get(item.id);
+      if (item.kind === "side" && attachedTo(item) && !result.items.some((i) => i.id === item.parent)) sideParents.add(item.parent);
       if (known && known.kind === "assistant" && item.kind === "assistant") {
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
@@ -2441,6 +3474,13 @@
       }
       C.nodes.set(item.id, node);
     }
+    for (const id of sideParents) {
+      const old = C.nodes.get(id);
+      if (!old) continue;
+      const node = itemNode(C.items.get(id));
+      old.replaceWith(node);
+      C.nodes.set(id, node);
+    }
     for (const board of touchedBoards) refreshStageBoard(board);
     for (const pane of touchedPanes) {
       const prev = paneState.get(pane);
@@ -2454,8 +3494,10 @@
     if (!C.items.size && !start) thread.append(emptyThread());
     if (C.items.size && start) start.remove();
     working(thread);
+    C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
     if (wasRunning !== C.running) {
+      if (!C.running) C.route = "auto";  // the pill's choice lasts one reply
       if (!C.running && C.queueTarget) {
         C.queueTarget = null;
         const footer = $(".cx-composer");
@@ -2474,31 +3516,86 @@
     if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
   }
 
-  /* Messages sent while Codoh works: they wait here, with their chosen target model & cancel. */
+  /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
+     dragged to another place, sent now (added to the running task) or removed (story 240). */
   function queueStrip(queued) {
     const strip = $("#cx-queue");
     if (!strip) return;
     const items = (queued || []).map((q) => (typeof q === "string" ? { id: "", text: q, target: null, attachments: [] } : q));
     strip.hidden = !items.length;
+    strip.classList.toggle("paused", C.paused);
     if (!items.length) { strip.replaceChildren(); return; }
+    if (strip.querySelector(".cx-queue-edit")) return;  // not while one is being edited
     const nodes = [];
-    if (items.length > 1) {
-      nodes.push(el("div", { class: "cx-queue-head" },
-        el("span", {}, `${items.length} queued messages`),
-        el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear all")));
+    const clear = el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear");
+    if (C.paused) {
+      nodes.push(el("div", { class: "cx-queue-head" }, icon("stop", "small"),
+        el("span", {}, `Stopped. ${plural(items.length, "message")} wait${items.length === 1 ? "s" : ""}`), el("span", { class: "spacer" }),
+        el("button", { class: "btn small primary", type: "button", onclick: async () => { await call("codoh_queue_resume", C.chatId); poll(true); } }, "Send next"), clear));
+    } else if (items.length > 1) {
+      nodes.push(el("div", { class: "cx-queue-head" }, icon("clock", "small"),
+        el("span", {}, `${items.length} queued · they go together when this reply ends`), el("span", { class: "spacer" }), clear));
     }
-    for (const q of items) {
-      nodes.push(el("div", { class: "cx-queue-item" },
-        icon("send", "kind"),
+    items.forEach((q, n) => {
+      const row = el("div", { class: `cx-queue-item${q.now ? " now" : ""}`, draggable: q.id ? "true" : "false", "data-id": q.id },
+        q.id ? el("span", { class: "cx-queue-grip", title: "Drag to reorder" }, icon("grip", "small")) : null,
+        el("small", { class: "cx-queue-n" }, q.now ? "Next" : `#${n + 1}`),
         q.target ? el("span", { class: "cx-queue-target", title: `Queued for ${q.target.name}` },
           el("span", { class: `cx-dot ${q.target.agent || q.target.account}` }), q.target.name) : null,
-        el("span", { class: "cx-queue-text" }, q.text),
+        el("span", { class: "cx-queue-text", title: q.id ? "Double-click to edit" : "", ondblclick: (e) => q.id && editQueued(e.currentTarget, q) }, q.text),
         (q.attachments || []).length ? el("small", {}, `+${q.attachments.length} file${q.attachments.length === 1 ? "" : "s"}`) : null,
-        el("small", {}, q.target ? "Queued" : "Next"),
+        q.id && !q.now && C.running ? el("button", { class: "cx-icon-btn", type: "button", title: "Send now: add it to the running task",
+          onclick: async () => { const r = await call("codoh_queue_send_now", C.chatId, q.id); if (r && !r.ok && r.error) toast(r.error, true); poll(true); } }, icon("bolt", "small")) : null,
+        q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Edit", onclick: (e) => editQueued(e.currentTarget.parentNode.querySelector(".cx-queue-text"), q) }, icon("pencil", "small")) : null,
         q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove from queue",
-          onclick: async () => { await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null));
-    }
+          onclick: async () => { await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null);
+      if (q.id) {
+        row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-codoh-queue", q.id); row.classList.add("dragging"); });
+        row.addEventListener("dragend", () => row.classList.remove("dragging"));
+        row.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("text/x-codoh-queue")) { e.preventDefault(); row.classList.add("drop-over"); } });
+        row.addEventListener("dragleave", () => row.classList.remove("drop-over"));
+        row.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          row.classList.remove("drop-over");
+          const moved = e.dataTransfer.getData("text/x-codoh-queue");
+          if (moved && moved !== q.id) { await call("codoh_queue_move", C.chatId, moved, n); poll(true); }
+        });
+      }
+      nodes.push(row);
+    });
     strip.replaceChildren(...nodes);
+  }
+
+  /* While it's edited the message waits: the reply ending doesn't send the queue until the
+     edit is kept (Enter, or clicking away) or dropped (Esc). */
+  function editQueued(span, q) {
+    if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
+    const input = el("input", { class: "input cx-queue-edit", value: q.text, "aria-label": "Edit the queued message" });
+    const chatId = C.chatId;
+    let finished = false;
+    call("codoh_queue_hold", chatId, q.id, true);
+    const done = async (keep) => {
+      if (finished) return;
+      finished = true;
+      const text = input.value.trim();
+      if (input.isConnected) input.replaceWith(span);
+      if (keep && text && text !== q.text) {
+        span.textContent = text;
+        const r = await call("codoh_queue_edit", chatId, q.id, text);
+        if (r && !r.ok && r.error) toast(r.error, true);
+      } else {
+        await call("codoh_queue_hold", chatId, q.id, false);
+      }
+      poll(true);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); done(true); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+    });
+    input.addEventListener("blur", () => { if (input.isConnected) done(true); });
+    span.replaceWith(input);
+    input.focus();
+    input.select();
   }
 
   function working(thread) {
@@ -2531,13 +3628,14 @@
     schedule();
   }
 
-  async function send(text) {
+  async function send(text, route = "") {
     text = String(text || "").trim();
     if ((!text && !C.attachments.length) || !C.chatId) return;
     const input = $("#cx-input");
     const attachments = [...C.attachments];
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
-    const result = await call("codoh_send", C.chatId, text, attachments, target);
+    const how = C.running && !target && route && route !== "auto" ? route : "";
+    const result = await call("codoh_send", C.chatId, text, attachments, target, how);
     if (!result) return;
     if (!result.ok && (result.choices || []).length) { whichModel(result, text); return; }
     if (!result.ok) { toast(result.error, true); poll(true); return; }
@@ -2612,6 +3710,7 @@
       const sideNode = $(".cx-side");
       if (sideNode) sideNode.replaceWith(side());
       restoreScroll();
+      applySizes();
       poll(true);
       if (C.termOpen) syncTerminal(false);
     } else if (known) {
@@ -2633,6 +3732,23 @@
     clearTimeout(C.termTimer);
     closeMenu();
   }
+
+  /* VS Code's keys while Codoh shows: Ctrl+B the chats list, Ctrl+Alt+B the panel, Ctrl+` the
+     terminal; Esc leaves the whole-page panel. */
+  document.addEventListener("keydown", (e) => {
+    if (!C.visible || !C.chat) return;
+    const key = e.key.toLowerCase();
+    if (e.ctrlKey && !e.shiftKey && key === "b") {
+      e.preventDefault();
+      if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(C.inspectorTab || "files"); } else toggleSide();
+    } else if (e.ctrlKey && !e.altKey && (e.key === "`" || e.code === "Backquote")) {
+      e.preventDefault();
+      toggleTerminal();
+    } else if (e.key === "Escape" && C.inspMax && !document.querySelector(".modal, .cx-menu")) {
+      toggleExpand(false);
+    }
+  });
+  window.addEventListener("resize", () => { if (C.visible) applySizes(); });
 
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)

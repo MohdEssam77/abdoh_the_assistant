@@ -103,14 +103,29 @@ const Board = (() => {
         }
         blocks.push({ type: "table", rows });
       } else if (ITEM.test(line)) {
-        const ordered = !ITEM.exec(line)[1];
+        // Indented points go under the item above, and a numbered list keeps its first number,
+        // so sub-points never take the next number (ABDOH_EPIC_17.md, story 232).
+        const head = ITEM.exec(line);
+        const ordered = !head[1];
+        const base = line.length - line.trimStart().length;
         const items = [];
+        const subs = {};
         for (; i < lines.length; i += 1) {
           const item = ITEM.exec(lines[i]);
-          if (!item || !item[1] !== ordered) break;
+          if (!item) break;
+          const depth = lines[i].length - lines[i].trimStart().length;
+          if (depth > base && items.length) {
+            const at = items.length - 1;
+            (subs[at] = subs[at] || { ordered: !item[1], items: [] }).items.push(inline(item[3]));
+            continue;
+          }
+          if (depth < base || !item[1] !== ordered) break;
           items.push(inline(item[3]));
         }
-        blocks.push({ type: "list", ordered, items });
+        const list = { type: "list", ordered, items };
+        if (ordered && Number(head[2]) !== 1) list.start = Number(head[2]);
+        if (Object.keys(subs).length) list.subs = subs;
+        blocks.push(list);
       } else {
         const para = [];
         for (; i < lines.length && lines[i].trim() && !special(lines[i]); i += 1) para.push(lines[i].trimEnd());
@@ -616,7 +631,16 @@ const Board = (() => {
     }
     if (b.type === "math") return math(b.text, true);
     if (b.type === "heading") return spans(b.level <= 2 ? "h3" : "h4", b.spans);
-    if (b.type === "list") return el(b.ordered ? "ol" : "ul", {}, b.items.map((item) => spans("li", item)));
+    if (b.type === "list") {
+      const list = el(b.ordered ? "ol" : "ul", {}, b.items.map((item, n) => {
+        const li = spans("li", item);
+        const sub = (b.subs || {})[n];
+        if (sub) li.append(el(sub.ordered ? "ol" : "ul", {}, sub.items.map((s) => spans("li", s))));
+        return li;
+      }));
+      if (b.start) list.setAttribute("start", String(b.start));
+      return list;
+    }
     if (b.type === "table") {
       const [head, ...rows] = b.rows;
       return el("div", { class: "board-table" }, el("table", {},
@@ -630,7 +654,7 @@ const Board = (() => {
     return el("div", { class: "board-item" }, parse(text).map(block));
   }
 
-  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel };
+  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel, draw };
 })();
 
 if (typeof module !== "undefined") module.exports = Board; // tests run parse() in Node

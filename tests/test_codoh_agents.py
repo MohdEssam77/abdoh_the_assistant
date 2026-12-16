@@ -99,6 +99,9 @@ def test_an_unknown_or_unclear_model_asks(world):
     assert not result["ok"] and result["error"].startswith("Which one: GPT-6.2 (ChatGPT) or")
     assert [c["model"] for c in result["choices"]] == ["gpt-6.2", "gpt-6.2-mini"]
     assert world.engines == [] and items(codoh, chat_id, "user") == []  # nothing sent
+    other = world.chat()  # a name that's no model (or file) is plain text now (epic 17)
+    result = codoh.send(other, "@sam fix it")
+    assert result["ok"] and items(codoh, other, "user")[-1]["text"] == "@sam fix it"
 
 
 def test_a_model_of_an_account_that_isnt_there_isnt_offered(tmp_path):

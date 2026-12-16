@@ -1099,19 +1099,52 @@ class AppApi:
     def codoh_forget_folder(self, path) -> dict:
         return self._codoh_manager().forget_folder(str(path))
 
+    def codoh_remove_project(self, path) -> dict:
+        return self._codoh_manager().remove_project(str(path))
+
     def codoh_new_chat(self, folder, account="", model="", mode="") -> dict:
         return self._codoh_manager().new_chat(str(folder), str(account), str(model), str(mode))
 
     def codoh_chat(self, chat_id, since=0) -> dict:
         return self._codoh_manager().chat(str(chat_id), int(since or 0))
 
-    def codoh_send(self, chat_id, text, attachments=None, target="") -> dict:
+    def codoh_send(self, chat_id, text, attachments=None, target="", route="") -> dict:
         return self._codoh_manager().send(
             str(chat_id),
             str(text or ""),
             attachments=list(attachments or []),
             target=str(target or ""),
+            route=str(route or ""),
         )
+
+    def codoh_reroute(self, chat_id, item_id, route) -> dict:
+        """Story 240: "Change" on a message written while Codoh works."""
+        return self._codoh_manager().reroute(str(chat_id or ""), str(item_id or ""),
+                                             str(route or ""))  # fmt: skip
+
+    def codoh_side_to_agent(self, chat_id, card_id, how) -> dict:
+        return self._codoh_manager().side_to_agent(str(chat_id or ""), str(card_id or ""),
+                                                   str(how or ""))  # fmt: skip
+
+    def codoh_queue_edit(self, chat_id, entry_id, text) -> dict:
+        return self._codoh_manager().queue_edit(str(chat_id or ""), str(entry_id or ""),
+                                                str(text or ""))  # fmt: skip
+
+    def codoh_queue_hold(self, chat_id, entry_id, on) -> dict:
+        return self._codoh_manager().queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))
+
+    def codoh_queue_move(self, chat_id, entry_id, index) -> dict:
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Where to?"}
+        return self._codoh_manager().queue_move(str(chat_id or ""), str(entry_id or ""), index)
+
+    def codoh_queue_send_now(self, chat_id, entry_id) -> dict:
+        return self._codoh_manager().queue_send_now(str(chat_id or ""), str(entry_id or ""))
+
+    def codoh_queue_resume(self, chat_id) -> dict:
+        return self._codoh_manager().queue_resume(str(chat_id or ""))
 
     def codoh_pick_files(self, chat_id) -> dict:
         """Open Windows' multi-file picker and attach chosen files to this Codoh chat."""
@@ -1188,6 +1221,9 @@ class AppApi:
     def codoh_rename(self, chat_id, title) -> dict:
         return self._codoh_manager().rename(str(chat_id), str(title or ""))
 
+    def codoh_name_with_ai(self, chat_id) -> dict:
+        return self._codoh_manager().name_with_ai(str(chat_id))
+
     def codoh_delete(self, chat_id) -> dict:
         return self._codoh_manager().delete(str(chat_id))
 
@@ -1199,6 +1235,19 @@ class AppApi:
 
     def codoh_tree(self, folder, rel="") -> dict:
         return self._codoh_manager().tree(str(folder or ""), str(rel or ""))
+
+    def codoh_read_doc(self, folder, path) -> dict:
+        return self._codoh_manager().read_document(str(folder or ""), str(path or ""))
+
+    def codoh_read_image(self, folder, path) -> dict:
+        return self._codoh_manager().read_image(str(folder or ""), str(path or ""))
+
+    def codoh_git(self, folder, repo="", op="status", args=None) -> dict:
+        args = args if isinstance(args, dict) else {}
+        return self._codoh_manager().git_op(str(folder or ""), str(repo or ""), str(op or ""), args)
+
+    def codoh_paths(self, folder) -> dict:
+        return self._codoh_manager().paths(str(folder or ""))
 
     def codoh_find_files(self, folder, query="") -> dict:
         return self._codoh_manager().find_files(str(folder or ""), str(query or ""))
