@@ -2042,12 +2042,20 @@ class Daemon:
 
             self._notifier = Notifier(
                 is_away=self._presence_now().away, say_later=self.say_later,
-                to_phones=self.to_phones, show_card=self._routine_card,
+                to_phones=self._routine_to_phones, show_card=self._routine_card,
                 quiet_hours=lambda: self.cfg.quiet_hours,
                 allow_phone=lambda: self.cfg.routines_to_phone,
                 voice_on=lambda: self.voice_enabled, folder=self.cfg.app_dir,
             )  # fmt: skip
         return self._notifier
+
+    def _routine_to_phones(self, text: str, title: str, tag: str = "routine",
+                           force: bool = False) -> None:  # fmt: skip
+        """What a routine found, on every paired phone: a notification with the whole message
+        when its app isn't open, a note in its chat when it is (not an alarm's ring)."""
+        if self.phone is None:
+            return
+        self.bus.emit("phone_notify", {"title": title, "text": text, "tag": tag})
 
     def _routine_card(self, card: dict) -> None:
         self._chat_card_ids = getattr(self, "_chat_card_ids", 0) + 1

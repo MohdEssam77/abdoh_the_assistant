@@ -41,7 +41,9 @@ SUBJECT = f"https://github.com/{REPO}"
 TOKEN_SECONDS = 12 * 3600  # a signature is good for this long (24 h at most)
 TTL = 3600  # the push service keeps a message this long for a phone that's off
 RECORD_SIZE = 4096
-MAX_BODY = 180  # a notification's text, in characters
+# A notification's text, in characters: room for a whole summary (story 246; a push message
+# may hold about 4 KB), and the phone shows the rest when the notification is opened
+MAX_BODY = 1000
 # The push services phones use. Only these: a subscription is an address Abdoh posts to.
 PUSH_HOSTS = ("push.apple.com", "fcm.googleapis.com", "android.googleapis.com",
               "push.services.mozilla.com", "notify.windows.com")  # fmt: skip
@@ -282,8 +284,18 @@ class Notifications:
 
 
 def _short(text: str) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= MAX_BODY else text[: MAX_BODY - 1].rstrip() + "…"
+    """At most MAX_BODY characters, cut after a whole sentence (or line) when one ends late
+    enough, else at a word. Lines stay lines (a digest's)."""
+    import re
+
+    text = "\n".join(" ".join(line.split()) for line in str(text).splitlines() if line.strip())
+    if len(text) <= MAX_BODY:
+        return text
+    cut = text[: MAX_BODY - 1]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s)|\n", cut)]
+    if ends and ends[-1] > MAX_BODY // 2:
+        return cut[: ends[-1]].rstrip() + " …"
+    return cut.rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
 
 
 def first_sentence(text: str) -> str:

@@ -38,11 +38,15 @@ class Out:
         )
 
 
-def test_at_the_laptop_abdoh_says_it():
+def test_at_the_laptop_abdoh_says_it_and_the_phone_hears_it_too():
     out = Out()
     assert out.notifier().deliver(NEW, now=DAY) == "laptop"
     assert out.spoken == [("New in CMS: ML: Sheet 3.", "notice")]
-    assert out.pushed == [] and out.cards == []  # say_later shows it in the chat already
+    assert out.cards == []  # say_later shows it in the chat already
+    assert out.pushed == [("New: Sheet 3", True)]  # story 246: maybe they aren't at the laptop
+    out = Out(phone=False)
+    out.notifier().deliver(NEW, now=DAY)
+    assert out.pushed == [] and out.spoken  # routines_to_phone off: only said
 
 
 def test_away_it_goes_to_the_phone_and_waits_in_the_chat():
