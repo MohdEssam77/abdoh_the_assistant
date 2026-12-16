@@ -1160,6 +1160,12 @@ class AppApi:
     def codoh_attach_project_file(self, chat_id, rel_path) -> dict:
         return self._codoh_manager().attach_project_file(str(chat_id or ""), str(rel_path or ""))
 
+    def codoh_attachment_view(self, chat_id, att_id) -> dict:
+        return self._codoh_manager().attachment_view(str(chat_id or ""), str(att_id or ""))
+
+    def codoh_attachment_open(self, chat_id, att_id) -> dict:
+        return self._codoh_manager().attachment_open(str(chat_id or ""), str(att_id or ""))
+
     def codoh_attach_data(self, chat_id, name, data_b64, mime="") -> dict:
         return self._codoh_manager().attach_data(
             str(chat_id or ""), str(name or ""), str(data_b64 or ""), str(mime or "")

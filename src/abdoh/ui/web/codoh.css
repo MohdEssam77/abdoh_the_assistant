@@ -1166,3 +1166,56 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-queue-item.drop-over { box-shadow: 0 -2px 0 var(--accent); }
 .cx-queue-text { cursor: text; }
 .cx-queue-edit { flex: 1; min-width: 0; height: 26px; font-size: 13.5px; }
+
+/* ----- Story 249: the steps, folded ----- */
+.cx-steps { margin-left: 40px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+.cx-steps-head {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer; font-size: 12.5px; color: var(--muted);
+  min-height: 34px; user-select: none;
+}
+.cx-steps-head:hover { background: var(--hover); }
+.cx-steps-head .kind { color: var(--faint); }
+.cx-steps-text { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-steps-count { color: var(--faint); flex: none; }
+.cx-steps-failed { color: var(--bad, #ef4444); font-weight: 600; flex: none; }
+.cx-steps-toggle { color: var(--faint); font-size: 11.5px; flex: none; }
+.cx-steps-head .chev { transition: transform .15s; color: var(--faint); }
+.cx-steps.open > .cx-steps-head .chev { transform: rotate(90deg); }
+.cx-steps-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; border-top: 1px solid var(--border); }
+.cx-steps-body[hidden] { display: none; }
+.cx-steps-body > .cx-tool { margin-left: 0; }
+.cx-steps-body > .cx-tool + .cx-tool { margin-top: 0; }
+
+/* ----- Story 248: attachments open ----- */
+.cx-att.openable { cursor: pointer; }
+.cx-att.openable:hover { border-color: var(--accent); }
+.cx-att.openable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.cx-msg-att { border: 0; font: inherit; font-size: 11.5px; cursor: pointer; }
+button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration: underline; }
+.cx-viewer { display: grid; place-items: center; min-height: 200px; max-height: 70vh; overflow: auto; }
+.cx-viewer-img { max-width: 100%; max-height: 68vh; border-radius: 8px; object-fit: contain; background: repeating-conic-gradient(#8881 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.cx-viewer-pdf { width: 100%; height: 68vh; border: 0; border-radius: 8px; background: #fff; }
+.cx-viewer-text { width: 100%; margin: 0; max-height: 68vh; overflow: auto; white-space: pre-wrap; font: 12.5px/1.5 var(--mono, ui-monospace, monospace); }
+.cx-viewer-none { color: var(--muted); }
+
+/* ----- Story 247: reply to part of an answer ----- */
+.cx-reply-sel {
+  position: fixed; z-index: 60; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text);
+  font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .45);
+}
+.cx-reply-sel:hover { border-color: var(--accent); color: var(--accent-text); }
+.cx-quote-bar {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; padding: 7px 8px 7px 10px; border-radius: 10px;
+  border-left: 3px solid var(--accent); background: var(--accent-soft); color: var(--text); font-size: 12.5px;
+}
+.cx-quote-bar[hidden] { display: none; }
+.cx-quote-bar > svg { flex: none; margin-top: 2px; color: var(--accent-text); }
+.cx-quote-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.cx-quote-bar .cx-icon-btn { flex: none; width: 22px; height: 22px; }
+.cx-quote {
+  display: flex; gap: 7px; margin: 0 0 7px; padding: 5px 9px; border-left: 3px solid rgba(255, 255, 255, .55);
+  border-radius: 4px 8px 8px 4px; background: rgba(0, 0, 0, .14); font-size: 12.5px; opacity: .92;
+}
+.cx-quote > svg { flex: none; margin-top: 2px; }
+.cx-quote span { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }

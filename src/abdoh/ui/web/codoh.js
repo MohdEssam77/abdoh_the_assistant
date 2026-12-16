@@ -82,6 +82,10 @@
     side: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
     ask: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.4A8.5 8.5 0 1 1 21 12z"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.4M12 17h.01"/>',
     file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m20.5 16-5-5-8.5 8.5"/>',
+    external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+    quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
+    steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
@@ -99,6 +103,7 @@
     rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), scrollPos: new Map(),
+    openGroups: new Set(), closedGroups: new Set(), quote: null,
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
@@ -341,7 +346,7 @@
       item.diff ? plusMinus(added, removed) : null,
       mark,
       hasMore ? icon("chev", "chev") : null);
-    const node = el("div", { class: `cx-tool ${state}`, "data-kind": kind }, head);
+    const node = el("div", { class: `cx-tool ${state}`, "data-kind": kind, "data-id": item.id, "data-added": String(added), "data-removed": String(removed) }, head);
     if (hasMore) {
       const body = el("div", { class: "cx-tool-body", hidden: true });
       const toggle = () => {
@@ -358,6 +363,123 @@
       }
     }
     return node;
+  }
+
+  /* ---------- the steps, folded (story 249) ----------
+     What the agent did on the way (read, searched, ran, edited) folds into one line per stretch
+     of steps: "Ran 3 commands, edited 2 files · +12 −4". A click shows them; what needs you (an
+     approval, a question) is never folded. "Show every step" in the ⋯ menu unfolds them all. */
+
+  const STEP_WORDS = {
+    read: ["Read", "file"], edit: ["Edited", "file"], write: ["Created", "file"], command: ["Ran", "command"],
+    search: ["Searched", "time"], list: ["Listed", "folder"], web: ["Looked up", "page"], task: ["Delegated", "task"],
+    other: ["Used", "tool"],
+  };
+
+  function stepsShown() { return localStorage.getItem("abdoh.codoh.steps") === "open"; }
+
+  function stepsSummary(tools) {
+    const counts = new Map();
+    let todo = false;
+    for (const t of tools) {
+      const kind = t.dataset.kind || "other";
+      if (kind === "todo") { todo = true; continue; }
+      const key = STEP_WORDS[kind] ? kind : "other";
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const parts = [...counts].map(([kind, n]) => {
+      const [verb, noun] = STEP_WORDS[kind];
+      return `${verb.toLowerCase()} ${n} ${noun}${n === 1 ? "" : noun.endsWith("h") ? "es" : "s"}`;
+    });
+    if (todo) parts.push("updated the plan");
+    const text = parts.join(", ");
+    return text ? text[0].toUpperCase() + text.slice(1) : "Steps";
+  }
+
+  function drawGroupHead(group) {
+    const tools = [...group.querySelectorAll(":scope > .cx-steps-body > .cx-tool")];
+    const head = group.querySelector(":scope > .cx-steps-head");
+    if (!tools.length || !head) return;
+    const running = tools.find((t) => t.classList.contains("running"));
+    const waiting = tools.some((t) => t.classList.contains("waiting"));
+    const failed = tools.filter((t) => t.classList.contains("failed")).length;
+    const added = tools.reduce((n, t) => n + Number(t.dataset.added || 0), 0);
+    const removed = tools.reduce((n, t) => n + Number(t.dataset.removed || 0), 0);
+    const open = !group.querySelector(":scope > .cx-steps-body").hidden;
+    const now = running && running.querySelector(".cx-tool-head");
+    const doing = now ? [...now.querySelectorAll(".cx-tool-verb, .cx-tool-title, .cx-file-link")].map((n) => n.textContent).join(" ") : "";
+    head.replaceChildren(
+      running ? el("span", { class: "cx-spin" }) : icon("steps", "kind"),
+      el("span", { class: "cx-steps-text" }, running && doing ? doing : stepsSummary(tools)),
+      el("small", { class: "cx-steps-count" }, `${tools.length} step${tools.length === 1 ? "" : "s"}`),
+      waiting ? el("span", { class: "cx-tag warn" }, "Needs you") : null,
+      failed ? el("span", { class: "cx-steps-failed" }, `${failed} failed`) : null,
+      el("span", { class: "spacer" }),
+      added || removed ? plusMinus(added, removed) : null,
+      el("span", { class: "cx-steps-toggle" }, open ? "Hide" : "Show"),
+      icon("chev", "chev"));
+    head.setAttribute("aria-expanded", String(open));
+    group.classList.toggle("open", open);
+  }
+
+  function stepsGroup(firstId) {
+    const body = el("div", { class: "cx-steps-body", hidden: true });
+    const head = el("div", { class: "cx-steps-head", role: "button", tabindex: "0", "aria-expanded": "false", title: "Show or hide what it did on the way" });
+    const group = el("div", { class: "cx-steps", "data-first": firstId || "" }, head, body);
+    const toggle = () => {
+      body.hidden = !body.hidden;
+      const key = group.dataset.first;
+      if (key) (body.hidden ? C.closedGroups.add(key) : C.closedGroups.delete(key));
+      if (key) (body.hidden ? C.openGroups.delete(key) : C.openGroups.add(key));
+      drawGroupHead(group);
+    };
+    head.addEventListener("click", (e) => { if (!e.target.closest(".cx-file-link")) toggle(); });
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    const key = group.dataset.first;
+    body.hidden = !(stepsShown() ? !C.closedGroups.has(key) : C.openGroups.has(key));
+    return group;
+  }
+
+  /* Consecutive steps in `box` (the thread, or a step's body) into groups; called after each
+     update, it moves only what's new. */
+  function groupSteps(box) {
+    if (!box) return;
+    let group = null;
+    for (const kid of [...box.children]) {
+      if (kid.classList.contains("cx-steps")) {
+        if (group && group !== kid) {  // two groups met (what was between them is gone)
+          group.querySelector(":scope > .cx-steps-body").append(...kid.querySelector(":scope > .cx-steps-body").children);
+          kid.remove();
+        } else group = kid;
+        continue;
+      }
+      if (kid.classList.contains("cx-tool")) {
+        if (!group) { group = stepsGroup(kid.dataset.id); kid.before(group); }
+        group.querySelector(":scope > .cx-steps-body").append(kid);
+        continue;
+      }
+      if (!kid.classList.contains("cx-msg-hidden")) group = null;  // a hidden item doesn't split them
+    }
+    for (const g of box.querySelectorAll(":scope > .cx-steps")) {
+      if (!g.querySelector(":scope > .cx-steps-body > .cx-tool")) g.remove();
+      else drawGroupHead(g);
+    }
+  }
+
+  function groupAllSteps() {
+    const thread = $("#cx-thread");
+    if (!thread) return;
+    groupSteps(thread);
+    thread.querySelectorAll(".cx-step-body").forEach(groupSteps);
+  }
+
+  function setStepsShown(on) {
+    localStorage.setItem("abdoh.codoh.steps", on ? "open" : "folded");
+    C.openGroups.clear(); C.closedGroups.clear();
+    document.querySelectorAll("#cx-thread .cx-steps").forEach((g) => {
+      g.querySelector(":scope > .cx-steps-body").hidden = !on;
+      drawGroupHead(g);
+    });
   }
 
   function fillTool(body, item) {
@@ -512,12 +634,16 @@
     switch (item.kind) {
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
+        const parts = splitQuote(item.text);
+        const shifted = (item.mentions || []).filter((m) => m.at >= parts.offset).map((m) => ({ ...m, at: m.at - parts.offset }));
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}` },
           el("div", { class: "cx-bubble" },
-            userText(item.text, item.mentions),
+            parts.quote ? quoteNode(parts.quote) : null,
+            userText(parts.rest, parts.quote ? shifted : item.mentions),
             (item.attachments || []).length
-              ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("span", { class: "cx-msg-att", title: a.rel || a.name },
-                icon("file", "small"), a.name)))
+              ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("button", { class: "cx-msg-att", type: "button",
+                title: `${a.rel || a.name}: click to open it`, onclick: () => viewAttachment(a) },
+                icon(a.kind === "image" ? "image" : "file", "small"), a.name)))
               : null),
           ...sideCards(item.id),
           item.state ? reactionNode(item) : null);
@@ -641,6 +767,73 @@
   function paidBy(by, agentShown = false) {
     const plan = `your ${ACCOUNT[by.account] || by.account} plan`;
     return agentShown || agentName(by.agent) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by.agent)} · ${plan}`;
+  }
+
+  /* ---------- replying to part of an answer (story 247) ----------
+     Select words in an answer and press Reply: the message goes with them as a quote ("> …"
+     lines first, then what you wrote), which every agent reads as "about this part". */
+
+  const QUOTE_CHARS = 1500;
+
+  function quoted(text) {
+    const lines = String(text || "").trim().slice(0, QUOTE_CHARS).split(/\r?\n/).map((l) => `> ${l}`.trimEnd());
+    return lines.join("\n");
+  }
+
+  /* The message with its quote: first, unless it starts with "@" (a model's name stays first). */
+  function withQuote(text, quote) {
+    if (!quote || text.includes(quoted(quote))) return text;  // already with it (a resend)
+    if (/^\s*@/.test(text)) return `${text}\n\n${quoted(quote)}`;
+    return `${quoted(quote)}\n\n${text}`;
+  }
+
+  /* A sent message's leading quote, and the rest (with how far it moved). */
+  function splitQuote(text) {
+    const m = String(text || "").match(/^((?:>[^\n]*(?:\n|$))+)\n*/);
+    if (!m) return { quote: "", rest: String(text || ""), offset: 0 };
+    const quote = m[1].split("\n").map((l) => l.replace(/^> ?/, "")).join("\n").trim();
+    return { quote, rest: String(text).slice(m[0].length), offset: m[0].length };
+  }
+
+  function quoteNode(quote) {
+    return el("div", { class: "cx-quote" }, icon("quote", "small"), el("span", {}, quote));
+  }
+
+  function setQuote(text) {
+    C.quote = text ? String(text).trim().slice(0, QUOTE_CHARS) : null;
+    const strip = $("#cx-quote");
+    if (strip) {
+      strip.hidden = !C.quote;
+      strip.replaceChildren(...(C.quote ? [icon("quote", "small"),
+        el("span", { class: "cx-quote-text" }, C.quote),
+        el("button", { type: "button", class: "cx-icon-btn", title: "Don't reply to this", onclick: () => setQuote(null) }, icon("x", "small"))] : []));
+    }
+    if (C.quote) { const box = $("#cx-input"); if (box) box.focus(); }
+    updateSend();
+  }
+
+  function hideReplyButton() {
+    const b = document.getElementById("cx-reply-sel");
+    if (b) b.remove();
+  }
+
+  /* The Reply button over the words selected in an answer. */
+  function selectionChanged() {
+    const sel = window.getSelection();
+    const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
+    const range = text && sel.rangeCount ? sel.getRangeAt(0) : null;
+    const host = range && (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
+    const answer = host && host.closest && host.closest("#cx-thread .cx-ai-body, #cx-thread .cx-side-answer, #cx-thread .cx-agreed");
+    if (!answer || !text) { hideReplyButton(); return; }
+    const rect = range.getBoundingClientRect();
+    hideReplyButton();
+    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button", title: "Reply to the selected words",
+      onmousedown: (e) => e.preventDefault(),  // the selection stays
+      onclick: () => { setQuote(text); hideReplyButton(); window.getSelection().removeAllRanges(); } },
+    icon("quote", "small"), "Reply");
+    button.style.left = `${Math.max(8, Math.min(window.innerWidth - 100, rect.left + rect.width / 2 - 40))}px`;
+    button.style.top = `${Math.max(8, rect.top - 40)}px`;
+    document.body.append(button);
   }
 
   /* A message's @ files (story 236) show as chips that open them; an older message that starts
@@ -1211,6 +1404,9 @@
       el("button", { class: "cx-icon-btn", type: "button", title: "More", onclick: (e) => popover(e.currentTarget, [{ options: [
         { label: "Rename", icon: "pencil", run: rename },
         { label: "Name it with AI", icon: "sparkle", run: nameWithAI },
+        stepsShown()
+          ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
+          : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
         { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
         { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
         { label: "Delete this chat", icon: "x", danger: true, run: removeChat },
@@ -1242,17 +1438,51 @@
     if (!strip) return;
     const pointed = C.pointed || [];
     strip.hidden = !C.attachments.length && !pointed.length;
+    const stop = (run) => (e) => { e.stopPropagation(); run(); };
     strip.replaceChildren(
-      ...pointed.map((m) => el("span", { class: `cx-att cx-att-mention ${m.kind}`, title: `${m.path}${m.from ? `:${m.from}-${m.to}` : ""} (the agent reads it)` },
+      ...pointed.map((m) => el("span", { class: `cx-att cx-att-mention ${m.kind} openable`, role: "button", tabindex: "0",
+        title: `${m.path}${m.from ? `:${m.from}-${m.to}` : ""} (the agent reads it). Click to open it.`,
+        onclick: () => openMention(m), onkeydown: (e) => { if (e.key === "Enter") openMention(m); } },
         icon(m.kind === "folder" ? "folder" : "file", "small"),
         el("span", {}, m.kind === "folder" ? m.path : m.path.split("/").pop()),
         m.from ? el("small", {}, m.to !== m.from ? `${m.from}–${m.to}` : `${m.from}`) : null,
-        el("button", { type: "button", title: "Remove this mention", onclick: () => dropMention(m) }, icon("x", "small")))),
-      ...C.attachments.map((att, idx) => el("span", { class: "cx-att", title: att.rel || att.name },
-      icon("file", "small"),
+        el("button", { type: "button", title: "Remove this mention", onclick: stop(() => dropMention(m)) }, icon("x", "small")))),
+      ...C.attachments.map((att, idx) => el("span", { class: `cx-att openable${att.kind === "image" ? " image" : ""}`, role: "button", tabindex: "0",
+        title: `${att.rel || att.name}. Click to look at it.`,
+        onclick: () => viewAttachment(att), onkeydown: (e) => { if (e.key === "Enter") viewAttachment(att); } },
+      icon(att.kind === "image" ? "image" : "file", "small"),
       el("span", {}, att.name),
       att.size ? el("small", {}, formatSize(att.size)) : null,
-      el("button", { type: "button", title: "Remove attachment", onclick: () => { C.attachments.splice(idx, 1); renderAttachments(); updateSend(); } }, icon("x", "small")))));
+      el("button", { type: "button", title: "Remove attachment", onclick: stop(() => { C.attachments.splice(idx, 1); renderAttachments(); updateSend(); }) }, icon("x", "small")))));
+  }
+
+  /* A mention in the box, opened (story 248): a file in Preview, a folder in the Files tab. */
+  function openMention(m) {
+    if (m.kind === "folder") showInTree(m.path);
+    else openFilePreview(m.path, m.from || 1);
+  }
+
+  /* An attachment, looked at before (or after) it's sent (story 248): a project file opens in
+     Preview; a picked or pasted one in a viewer here (a picture, a PDF, text), anything else
+     in its own app. */
+  async function viewAttachment(att) {
+    if (!att) return;
+    if (att.rel) { openFilePreview(att.rel, 1); return; }
+    const chatId = C.chatId;
+    const result = await call("codoh_attachment_view", chatId, att.id);
+    if (!result || !result.ok) { toast((result && result.error) || "Couldn't open it.", true); return; }
+    let body;
+    if (result.data && result.kind === "image") body = el("img", { class: "cx-viewer-img", src: result.data, alt: result.name });
+    else if (result.data) body = el("iframe", { class: "cx-viewer-pdf", src: result.data, title: result.name });
+    else if (result.text !== undefined) body = el("pre", { class: "cx-viewer-text" }, result.text + (result.cut ? "\n…" : ""));
+    else body = el("p", { class: "cx-viewer-none" }, `${result.name} can't be shown here. Open it in its own app to check it.`);
+    const openApp = el("button", { class: "btn", type: "button", onclick: async () => {
+      const r = await call("codoh_attachment_open", chatId, att.id);
+      if (r && !r.ok && r.error) toast(r.error, true);
+    } }, icon("external", "small"), "Open in its app");
+    const dialog = openModal({ title: result.name, wide: true, body: el("div", { class: "cx-viewer" }, body),
+      actions: [el("small", { class: "faint" }, [result.mime, result.size ? formatSize(result.size) : ""].filter(Boolean).join(" · ")),
+        el("div", { class: "spacer" }), openApp, el("button", { class: "btn primary", type: "button", onclick: () => dialog.close() }, "Close")] });
   }
 
   async function pickAttachments() {
@@ -1380,6 +1610,7 @@
     target ? `Next → ${target.name}` : modelName(chat), icon("down", "small"));
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
+      el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar" },
@@ -1407,7 +1638,7 @@
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
     });
     const footer = el("footer", { class: "cx-composer" }, wrap);
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); });
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); });
     return footer;
   }
 
@@ -3498,6 +3729,7 @@
         pane.scrollTop = prev.top;
       }
     }
+    groupAllSteps();
     const start = $("#cx-start");
     if (!C.items.size && !start) thread.append(emptyThread());
     if (C.items.size && start) start.remove();
@@ -3639,6 +3871,8 @@
   async function send(text, route = "") {
     text = String(text || "").trim();
     if ((!text && !C.attachments.length) || !C.chatId) return;
+    const quote = C.quote;
+    text = withQuote(text, quote);
     const input = $("#cx-input");
     const attachments = [...C.attachments];
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
@@ -3649,6 +3883,7 @@
     if (!result.ok) { toast(result.error, true); poll(true); return; }
     C.attachments = [];
     renderAttachments();
+    if (quote) setQuote(null);
     if (result.chat) {  // "@opus" alone: the chat goes on with it
       C.chat = { ...C.chat, ...result.chat };
       if (input) { input.value = ""; input.style.height = "auto"; }
@@ -3743,6 +3978,9 @@
 
   /* VS Code's keys while Codoh shows: Ctrl+B the chats list, Ctrl+Alt+B the panel, Ctrl+` the
      terminal; Esc leaves the whole-page panel. */
+  document.addEventListener("mouseup", () => setTimeout(selectionChanged, 0));
+  document.addEventListener("keyup", (e) => { if (e.shiftKey) selectionChanged(); });
+  document.addEventListener("scroll", hideReplyButton, true);
   document.addEventListener("keydown", (e) => {
     if (!C.visible || !C.chat) return;
     const key = e.key.toLowerCase();

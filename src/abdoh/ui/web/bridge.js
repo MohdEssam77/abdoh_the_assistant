@@ -489,7 +489,17 @@ const Bridge = (() => {
       if (queue.length && queue[0].now) { const next = queue.shift(); setTimeout(() => demoSendNow(chat, next.text), 50); return; }
       chat.paused = queue.length > 0;
     }
-    function demoRoute(chat, text, route) {
+    function demoMockup() {  // the "mockup.png" the demo attached (story 248)
+  const days = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d, i) =>
+    `<rect x="${40 + i * 80}" y="140" width="68" height="200" rx="12" fill="#334155"/>`
+    + `<text x="${58 + i * 80}" y="180" font-family="Segoe UI" font-size="18" fill="#93c5fd">${d}</text>`
+    + `<text x="${52 + i * 80}" y="300" font-family="Segoe UI" font-size="22" fill="#fbbf24">${12 + i}°</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#0f172a"/>`
+    + `<rect x="40" y="40" width="560" height="70" rx="14" fill="#1e293b"/>`
+    + `<text x="70" y="85" font-family="Segoe UI" font-size="26" fill="#e2e8f0">Weather · 7-day forecast</text>${days}</svg>`;
+}
+
+function demoRoute(chat, text, route) {
       if (route === "after") {
         (chat.queue = chat.queue || []).push({ id: `q${++codoh.rev}`, text, route_by: "user" });
         return { ok: true, queued: true };
@@ -1111,6 +1121,11 @@ const Bridge = (() => {
       codoh_term_clear: async () => ({ ok: true }),
       codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
       codoh_attach_project_file: async (chatId, rel) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: rel.split("/").pop(), rel, path: rel, kind: "file", size: 1024 } }),
+      codoh_attachment_view: async (chatId, id) => ({
+        ok: true, name: "mockup.png", mime: "image/png", kind: "image", size: 42000,
+        data: `data:image/svg+xml;utf8,${encodeURIComponent(demoMockup())}`,
+      }),
+      codoh_attachment_open: async () => ({ ok: true }),
       codoh_attach_data: async (chatId, name, data, mime) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: name || "pasted.png", rel: "", path: name || "pasted.png", kind: (mime || "").startsWith("image/") ? "image" : "file", size: Math.round((data || "").length * 0.75) } }),
       codoh_queue_remove: async (id, entry) => { const c = codoh.chats[id]; c.queue = (c.queue || []).filter((q) => q.id !== entry); return { ok: true }; },
       codoh_queue_clear: async (id) => { const c = codoh.chats[id]; c.queue = []; c.paused = false; return { ok: true }; },
