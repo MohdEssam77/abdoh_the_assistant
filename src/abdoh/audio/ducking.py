@@ -95,6 +95,15 @@ class Ducker:
     def paused_media(self) -> bool:
         return self._paused_media
 
+    def keep_paused(self) -> bool:
+        """You asked for Play/Pause while the media is paused for the conversation: it stays
+        paused after it (True), and nothing is to be pressed. False when nothing was paused."""
+        with self._lock:
+            paused, self._paused_media = self._paused_media, False
+        if paused:
+            log.info("Media paused for the conversation stays paused")
+        return paused
+
     def _safe_capture_pids(self) -> set[int]:
         try:
             return {int(p) for p in (self._capture_pids() or ()) if p != self._own}

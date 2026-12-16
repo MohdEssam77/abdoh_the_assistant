@@ -335,6 +335,8 @@ class Computer:
         self._start_app = start_app
         self._find_video = find_video
         self._opened: dict[str, float] = {}  # an app's name -> when Abdoh opened it
+        # True (once) when Abdoh paused the music itself to hear you: it then stays paused
+        self.paused_for_talk = lambda: False
         self.sleep = time.sleep
 
     def open_url(self, url: str) -> None:
@@ -378,7 +380,12 @@ class Computer:
             self._start_app(target)
 
     def media(self, key: str) -> None:
-        self._press_key(key.strip().lower())
+        key = key.strip().lower()
+        if key == "play_pause" and self.paused_for_talk():
+            # The wake word paused it: "stop the music" would start it again. Kept paused.
+            log.info("The music is already paused for the conversation: it stays paused")
+            return
+        self._press_key(key)
 
     def lock(self) -> None:
         self._lock()

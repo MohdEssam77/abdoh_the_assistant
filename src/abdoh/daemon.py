@@ -3965,6 +3965,9 @@ class Daemon:
         )
         router.computer.lamps = Lamps(cfg.app_dir / "lamps.json")
         router.computer.own_window = lambda action: daemon.bus.emit("own_window", action)
+        router.computer.paused_for_talk = lambda: bool(
+            daemon.ducker is not None and getattr(daemon.ducker, "keep_paused", lambda: False)()
+        )
         if transcriber is not None:
             from abdoh.audio.gpu_speech import GpuSpeech
             from abdoh.models import ModelSwitch

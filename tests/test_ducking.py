@@ -390,3 +390,25 @@ def test_wake_media_and_call_settings_roundtrip(tmp_path):
     saved2 = save_settings(tmp_path, {"wake_media_action": "pause"})
     assert saved2.duck_others is True
     assert load_config(tmp_path).wake_media_action == "pause"
+
+
+def test_play_pause_asked_while_paused_for_the_conversation_keeps_it_paused():
+    """ "Stop the music" after the wake word paused it: pressing would start it again."""
+    from abdoh.computer import Computer
+
+    toggles = []
+    mixer = Mixer(app("b", "brave", 100, pid=2))
+    ducker = Ducker(mixer.list, mixer.set, own_pid=OWN, follow_seconds=None,
+                    capture_pids=lambda: set(), toggle_media=lambda: toggles.append("toggle"),
+                    sounding=lambda: {"b"})  # fmt: skip
+    pressed = []
+    computer = Computer(press_key=pressed.append)
+    computer.paused_for_talk = ducker.keep_paused
+    ducker.duck(30, media_action="pause", call_action="duck")
+    computer.media("play_pause")
+    computer.media("volume_up")
+    ducker.release(resume_media=True)
+    assert toggles == ["toggle"]  # paused once, never started again
+    assert pressed == ["volume_up"]
+    computer.media("play_pause")  # nothing paused now: pressed as asked
+    assert pressed == ["volume_up", "play_pause"]
