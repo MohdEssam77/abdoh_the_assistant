@@ -559,7 +559,9 @@ Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "
 bug in the forecast", "write tests for the parser", "review my uncommitted changes". The model
 reads and searches the code, changes files and runs commands (tests, builds, git) in that folder,
 and you see each step as a card: what it read or searched, each change with its diff (+/− lines),
-each command with its output.
+each command with its output. The steps between two of its messages fold into one line ("Ran 3
+commands, read 2 files, changed 1 file (+12 −3)"): click it to open them. One that needs you (an
+approval, a question) always shows. **Show every step** in the chat's ⋯ menu keeps them open.
 
 - **One list of models**, in your AI order (Settings → AI), switched any time in the composer:
   Claude's (through Claude Code, your Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude
@@ -650,6 +652,11 @@ each command with its output.
   folders show, best match first, as you type (↑ ↓, Enter or Tab to pick, Esc to close); the
   pick goes in as `@path` and the agent reads that file or folder. Switch the model with the
   model chip under the box instead; old messages that start with "@opus" still work.
+- **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
+  in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
+  its app**), in the composer and in messages you sent.
+- **Reply to part of an answer**: select text in a reply and press **Reply**; the part shows
+  above the box (× drops it) and goes with your message as a quote.
 - **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
   the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
   chat's menu asks again.
@@ -674,7 +681,9 @@ each command with its output.
   chat says so and every change and command asks instead.
 - **When the model asks you something** (which project, which approach), a question card shows
   its options: pick one (or several), or write your own answer, then **Send answer** (or
-  **Skip**).
+  **Skip**). The option it recommends is marked **Recommended**. Every agent can ask this way:
+  Claude Code and Codex with their own question tool, OpenCode and Antigravity are taught a
+  small question block that Codoh shows as the same card.
 - **Talk to it while it works**: write while a reply runs and Codoh decides where it goes, with
   a reaction under your message: 👀 **Add to task** (the agent gets it now, mid-task: Codex
   through its steer call, Claude Code at the next safe point, then it carries on), 💬 **Ask on
@@ -696,7 +705,8 @@ each command with its output.
   folders, then your home folder, Documents, Desktop and the usual code folders), opens the Codoh
   page with the chat, and passes on what you said. It tells you out loud when Codoh needs you
   ("Codoh wants to change calc.py. Allow it?": say "yes, allow it", "no" or the answer to its
-  question) and when it's done ("Codoh is done: Fixed add in calc.py."): always for chats you
+  question) and when it's done ("Codoh is done: Fixed add in calc.py.": a short summary in whole
+  sentences, never file paths or links read out; a long answer is summed up by the AI): always for chats you
   sent to by voice, and for chats you typed on the Codoh page whenever you aren't looking at
   them (Abdoh minimized, another page or chat, another app; when you are, the card is right
   there). Checked with real Claude Code both sides: a chat made by voice in a folder named by
@@ -1194,8 +1204,9 @@ a deadline 48 hours and again 6 hours away, each once; what one check finds come
 ("New in Watch CMS: Theory: Sheet 8, Sheet 9 and Script."). The first check only learns what's there.
 A check reads the pages it learned and asks the AI only when they changed; a calendar feed
 (`.ics`) needs no AI at all. With your mail or calendar as the source ("every morning, check if
-the exam office wrote"), it looks there instead. At the laptop Abdoh says it when it's free;
-away, it goes to your phone (`routines_to_phone`) and waits in the chat. During `quiet_hours`
+the exam office wrote"), it looks there instead. At the laptop Abdoh says it when it's free, and
+the whole message also comes to your phone as a notification (`routines_to_phone`; long news
+is cut only after a whole sentence) and waits in the chat. During `quiet_hours`
 (23:00-07:30) normal news waits and comes as one summary in the morning; urgent news (due within
 3 hours, a deadline moved to today, a sign-in needed) comes at once. After the laptop slept, what
 the routines found comes as one summary. When a site wants you to sign in again, the routine
@@ -1204,6 +1215,17 @@ While the window is open on a site's profile, its checks wait. Routines are list
 page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
 routine". "What are my deadlines?" is answered from what they last saw. Kept in
 `routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
+
+**Change a routine.** Every routine, the "Watch <site>" ones too, has an **Edit** button: its
+name, how often (a list from every 30 minutes to every week, or **Custom…** to type anything:
+"every 90 minutes", "twice a day", "weekdays at 8"; words Abdoh's own rules don't know go to the
+AI once), what it keeps track of, and **Notes for Abdoh**: anything the AI should keep in mind
+when it checks ("only Theory and ML matter"), or something to do when it finds news ("if there
+is a new sheet, download it and put it in C:\Uni\ML"). With such a note, a check that finds
+something new opens the site and does it by itself (on a read-only site downloading still
+works), and the folder is **Save its downloads to** (**Choose…**), or the one named in the note.
+By voice: "make the CMS routine every 6 hours", "rename Watch Moodle to Moodle courses", "add a
+note to the CMS routine: download new sheets to my Uni folder".
 
 **Sites that sign you out by themselves** (webmail, say). Sign-ins that last "until the browser
 closes" are kept (encrypted) between windows. When you sign in in Abdoh's window, Edge offers to
@@ -1384,7 +1406,8 @@ shows up live above its answer ("Searching the web: weather in Berlin", "Reading
 WhatsApp on my second screen"), the phone shows the screen it's on, live: frames come as it
 changes (a few a second; a still screen costs almost nothing), and a picture of it goes into the
 conversation. Chips pick a screen (by Abdoh's numbers and your names for them) or **Follow** the
-one you're working on; **Picture** keeps one in the conversation; tap the screen to hide the
+one you're working on (each is that one screen at its own size, also with screens scaled
+differently in Windows); **Picture** keeps one in the conversation; tap the screen to hide the
 buttons. On a call, the call becomes a bar on top while you watch, and goes on (tap the bar to
 bring it back). Ask "show me my screen live" any time, or use **See the screen** in the controls.
 
