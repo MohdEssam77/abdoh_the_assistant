@@ -157,6 +157,8 @@ def test_opencode_is_told_once_how_to_ask_and_its_question_becomes_a_card(tmp_pa
         engine.sent[-1] == "My answers to your questions:\n- Where should the cache live?: On disk"
     )
     assert INSTRUCTION not in engine.sent[-1]  # told once
+    said = [i for i in codoh.chat(chat_id)["items"] if i["kind"] == "user"][-1]
+    assert said["answer_to"] == card["id"]  # the page hides it: the card shows the answers
     assert codoh.answer(chat_id, card["id"], "allow", {"x": "y"})["ok"] is False
 
 

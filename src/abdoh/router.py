@@ -1016,12 +1016,31 @@ class Router:
         mail_read = [False]  # mail was read in this request: sending always asks first
         mine = self._requests
 
+        asks: list[_Asked] = []  # what this reply asks before doing (ask_first)
+
         def act(kind: str, arg: str) -> None:
             before = self._yes_asked
             act_one(kind, arg)
             asked = self._yes_asked
-            if asked is not None and asked is not before and not asked.question and problems:
+            if asked is None or asked is before:
+                return
+            if not asked.question and problems:
                 asked.question = problems[-1]  # "Should I delete suii, today 10:15 ...?"
+            asks.append(asked)
+            if len(asks) < 2:
+                return
+            # Several changes wait for a yes: one question for all of them, and the yes does
+            # them all. A new ask used to replace the last, so the yes to the first question
+            # deleted the thirtieth event (2026-12-17).
+            for one in [*asks, before]:  # each question, and the last one for them all
+                if one is not None and one.question in problems:
+                    problems.remove(one.question)
+            together = _all_of(asks)
+            problems.append(together.question)
+            self._yes_asked = together
+            show = self._board()
+            if show is not None and len(asks) > ASKS_SAID:
+                show("\n".join(f"- {_what_asked(a.question)}" for a in asks))
 
         def act_one(kind: str, arg: str) -> None:
             if self._requests != mine and not turn.background:
@@ -2076,6 +2095,39 @@ class _Asked:
     at: float
     on_yes: Callable[[], str]
     question: str = ""
+
+
+ASKS_SAID = 3  # more asks than this in one question: the rest are counted, and listed on the board
+
+
+def _what_asked(question: str) -> str:
+    """ "delete Dentist, Thursday 3 to 4 PM" from "Should I delete Dentist, Thursday 3 to 4 PM?" """
+    found = re.search(r"Should I (.+?)\?\s*$", question or "", flags=re.S)
+    return (found.group(1) if found else (question or "do that").rstrip("?. ")).strip()
+
+
+def _all_of(asks: list[_Asked]) -> _Asked:
+    """One question for several changes; its yes does each in turn."""
+    whats = [_what_asked(a.question) for a in asks]
+    said = whats[:ASKS_SAID]
+    if len(whats) > ASKS_SAID:
+        said.append(f"{len(whats) - ASKS_SAID} more (all {len(whats)} are listed in the chat)")
+    listed = "; ".join(said[:-1]) + f"; and {said[-1]}"
+    question = f"Should I {listed}?"
+    jobs = [a.on_yes for a in asks]
+
+    def do_all() -> str:
+        results = [job() for job in jobs]
+        if len(set(results)) == 1:
+            return f"Done, all {len(results)}." if results[0].startswith(
+                ("Deleted", "Changed", "Added", "Sent", "Moved")) else results[0]  # fmt: skip
+        seen: list[str] = []
+        for result in results:
+            if result not in seen:
+                seen.append(result)
+        return " ".join(seen)
+
+    return _Asked(asks[0].at, do_all, question)
 
 
 def _drain(items: list[str]) -> Iterator[str]:

@@ -12,7 +12,7 @@ and the events it's given are in the same time zone. Nothing is kept on disk.
 
 import logging
 import re
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from urllib.parse import quote
 
 from abdoh.google.auth import EVENTS_SCOPE, Account, GoogleError, Session
@@ -20,7 +20,9 @@ from abdoh.google.auth import EVENTS_SCOPE, Account, GoogleError, Session
 log = logging.getLogger(__name__)
 
 API = "https://www.googleapis.com/calendar/v3/calendars/primary"
-EVENTS = 30  # events in one look
+EVENTS = 80  # events in one look (two weeks of lectures were cut at 30)
+# Deleting one of a repeating event: only it, it and every later one, or the whole series.
+THIS, FOLLOWING, ALL = "this", "following", "all"
 NOTES_CHARS = 300  # an event's notes, for the AI
 FIND_BACK, FIND_AHEAD = timedelta(days=90), timedelta(days=366)  # `find` looks this far
 WEEK = timedelta(days=7)  # `list` without an end
@@ -214,9 +216,29 @@ class Calendar:
         params = {"sendUpdates": "all" if tell_guests else "none"}
         return self.simple(self._call("PATCH", event_id.strip(), params=params, json=changes))
 
-    def delete(self, event_id: str, tell_guests: bool) -> None:
+    def delete(self, event_id: str, tell_guests: bool, scope: str = THIS) -> None:
+        """Delete an event. One of a repeating event: only it (THIS), it and every later one
+        (FOLLOWING: the series ends before it), or the whole series (ALL)."""
         params = {"sendUpdates": "all" if tell_guests else "none"}
-        self._call("DELETE", event_id.strip(), params=params)
+        event_id = event_id.strip()
+        if scope == THIS:
+            self._call("DELETE", event_id, params=params)
+            return
+        one = self._call("GET", event_id)
+        series = one.get("recurringEventId") or ""
+        if not series:  # not one of a repeating event: there is only it
+            self._call("DELETE", event_id, params=params)
+            return
+        if scope == ALL:
+            self._call("DELETE", series, params=params)
+            return
+        first = self._call("GET", series)
+        moment = one.get("originalStartTime") or one.get("start") or {}
+        if _same_start(moment, first.get("start") or {}):
+            self._call("DELETE", series, params=params)  # from the first on: all of it
+            return
+        rules = [_until(rule, moment) for rule in first.get("recurrence") or []]
+        self._call("PATCH", series, params=params, json={"recurrence": rules})
 
     def free(self, day: date, now: datetime) -> tuple[list[tuple], list[dict]]:
         """([(start, end)] the free times of `day`'s waking hours (from now, for today), and
@@ -240,8 +262,9 @@ class Calendar:
         return gaps, busy
 
     def simple(self, event: dict) -> dict:
-        """{id, title, start, end, timed, place, notes, guests, organizer, mine, free,
-        declined, attendees (Google's own)}: times in the laptop's time zone."""
+        """{id, title, series (the repeating event it is one of, or ""), start, end, timed,
+        place, notes, guests, organizer, mine, free, declined, attendees (Google's own)}: times
+        in the laptop's time zone."""
         timed = "dateTime" in (event.get("start") or {})
 
         def at(which: str):
@@ -261,6 +284,7 @@ class Calendar:
         organizer = event.get("organizer") or {}
         mine = bool(organizer.get("self")) if organizer else True  # Google says only "self": true
         return {"id": event.get("id", ""), "title": event.get("summary") or "(no title)",
+                "series": event.get("recurringEventId", ""),
                 "start": at("start"), "end": at("end"), "timed": timed,
                 "place": event.get("location", ""),
                 "notes": " ".join(str(event.get("description", "")).split())[:NOTES_CHARS],
@@ -276,6 +300,30 @@ _MEETING = re.compile(
     r"|webex\.com|whereby\.com)/[^\s<>\"')]+",
     re.I,
 )
+
+
+def _same_start(a: dict, b: dict) -> bool:
+    if a.get("date") or b.get("date"):
+        return a.get("date") == b.get("date")
+    try:
+        return datetime.fromisoformat(a["dateTime"]) == datetime.fromisoformat(b["dateTime"])
+    except (KeyError, ValueError):
+        return False
+
+
+def _until(rule: str, moment: dict) -> str:
+    """A repeat rule (RRULE:...) that ends just before `moment` (Google's start of one)."""
+    if not rule.upper().startswith("RRULE:"):
+        return rule  # EXDATE, RDATE: kept
+    parts = [p for p in rule[6:].split(";") if p and p.split("=")[0].upper() not in
+             ("UNTIL", "COUNT")]  # fmt: skip
+    if moment.get("date"):
+        last = date.fromisoformat(moment["date"]) - timedelta(days=1)
+        until = f"{last:%Y%m%d}"
+    else:
+        start = datetime.fromisoformat(moment["dateTime"]).astimezone(UTC)
+        until = f"{start - timedelta(seconds=1):%Y%m%dT%H%M%SZ}"
+    return "RRULE:" + ";".join([*parts, f"UNTIL={until}"])
 
 
 def meeting_link(event: dict) -> str:
@@ -327,6 +375,8 @@ def lines(events: list[dict]) -> str:
             parts.append(f"organized by {e['organizer']}")
         if e["declined"]:
             parts.append("you declined")
+        if e.get("series"):
+            parts.append("repeats")
         text = " | ".join(parts)
         out.append(text + (f"\n  notes: {e['notes']}" if e["notes"] else ""))
     return "\n".join(out)

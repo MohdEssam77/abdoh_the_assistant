@@ -16,7 +16,7 @@ from pathlib import Path
 
 from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech_detector
 from abdoh.audio.mic import BYTES_PER_SECOND, MicrophoneError
-from abdoh.audio.recorder import record_until_silence
+from abdoh.audio.recorder import LONG_PAUSE_SECONDS, record_until_silence
 from abdoh.audio.wakeword import NoWakeWord, WakeWordEngine
 from abdoh.config import ClaudeConfig, Config, save_api_key
 from abdoh.events import Bus
@@ -75,13 +75,16 @@ NO_VOICE = (
     "I answered in {language}, but Windows has no {language} voice to read it. Add one in "
     "Windows Settings, under Time & language, Speech."
 )
+# While you dictate to Codoh, the text so far is brought up to date this often (seconds).
+DICTATION_TICK = 0.45
 # After Abdoh heard you talk over it: how long to wait for the words to start.
 INTERRUPTION_WAIT_SECONDS = 1.0
 # A word or two said this soon after your request, before any of the answer: you were still
 # saying what you wanted ("... in Berlin"), not someone else in the room.
 CONTINUE_SECONDS = 3.0
-# Continuation merges at most once and only onto short incomplete utterances: a long video or
-# background conversation must never snowball into endlessly growing bubbles.
+# Continuation merges at most once: a long video or background conversation must never
+# snowball into endlessly growing bubbles. A long request takes its continuation only when it
+# follows straight on (within CONTINUE_SECONDS): you paused for breath, you weren't done.
 MAX_CONTINUE_CHARS = 140
 MAX_CONTINUE_MERGES = 1
 # Shown (never said) after "stop listening".
@@ -2648,6 +2651,7 @@ class Daemon:
                 self.cfg.silence_seconds,
                 self.cfg.max_record_seconds,
                 wait_seconds=INTERRUPTION_WAIT_SECONDS,
+                long_pause_seconds=LONG_PAUSE_SECONDS,
             )
             text = self.transcriber.transcribe(before + audio) if self.transcriber else ""
         finally:
@@ -2679,8 +2683,9 @@ class Daemon:
             return ""
         # While still thinking (no answer yet), never let an uncertain wake, an already-long
         # transcript, or a second continuation abort Claude and snowball into growing bubbles.
+        straight_on = began - self._last_exchange < CONTINUE_SECONDS
         if kind == "request" and not self._answered:
-            too_long = len(self._request) > MAX_CONTINUE_CHARS
+            too_long = len(self._request) > MAX_CONTINUE_CHARS and not straight_on
             if (
                 self._turn_uncertain_wake
                 or self._merged_count >= MAX_CONTINUE_MERGES
@@ -2705,9 +2710,8 @@ class Daemon:
         merging = (
             kind == "request"
             and not self._answered
-            and began - self._last_exchange < CONTINUE_SECONDS
+            and straight_on
             and self._merged_count < MAX_CONTINUE_MERGES
-            and len(self._request) <= MAX_CONTINUE_CHARS
         )
         earlier = self._request if merging else ""
         self.stop_speaking()
@@ -3850,7 +3854,7 @@ class Daemon:
             self.bus.emit("status", "Dictating for Codoh...")
             try:
                 mic.clear()
-                chunks, size = [], 0
+                chunks, size = request["chunks"], 0  # the live text reads them as they come
                 limit = BYTES_PER_SECOND * 120
                 stop_req = request["stop"]
                 while (
@@ -3917,10 +3921,38 @@ class Daemon:
             "cancel": False,
             "done": threading.Event(),
             "audio": b"",
+            "chunks": [],
+            "live": "",
         }
         self._dictation = req
         self._capture = req
+        if self.transcriber is not None:
+            worker = threading.Thread(target=self._dictation_text, args=(req,), daemon=True,
+                                      name="dictation-text")  # fmt: skip
+            req["worker"] = worker
+            worker.start()
         return {"ok": True}
+
+    def _dictation_text(self, req: dict) -> None:
+        """While you dictate, what you've said so far as text (audio/live_text.py, story 264)."""
+        from abdoh.audio.live_text import LiveText
+
+        partials = getattr(self.transcriber, "arabic", None) is None  # no cloud call twice a second
+        live = req["text"] = LiveText(self.transcriber.transcribe, partials=partials)
+        while not req["stop"].wait(DICTATION_TICK) and not req["done"].is_set():
+            try:
+                req["live"] = live.update(b"".join(list(req["chunks"])))
+            except Exception:
+                log.exception("Couldn't show the dictation as it's said")
+                req["text"] = None  # the whole recording is transcribed at the end instead
+                return
+
+    def dictation_text(self) -> dict:
+        """What the dictation heard so far (the page shows it in the message box)."""
+        req = getattr(self, "_dictation", None)
+        if req is None:
+            return {"ok": False, "text": ""}
+        return {"ok": True, "text": req.get("live", "")}
 
     def stop_dictation(self, cancel: bool = False) -> dict:
         """Stop an active Codoh dictation recording and return the transcribed text."""
@@ -3937,9 +3969,15 @@ class Daemon:
         if cancel:
             return {"ok": True, "text": ""}
         audio = req.get("audio") or b""
+        worker = req.get("worker")
+        if worker is not None:
+            worker.join(timeout=15.0)  # a transcription it was doing ends first
         if len(audio) < BYTES_PER_SECOND // 4:
             return {"ok": True, "text": ""}
+        live = req.get("text")
         try:
+            if live is not None and not (worker is not None and worker.is_alive()):
+                return {"ok": True, "text": live.finish(audio)}  # only the last piece is left
             text = (self.transcriber.transcribe(audio) or "").strip()
         except Exception:
             log.exception("Codoh dictation transcription failed")

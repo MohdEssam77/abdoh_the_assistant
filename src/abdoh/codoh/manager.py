@@ -2170,7 +2170,15 @@ class Codoh:
                 if decision == "always":
                     item["state"] = "always"
         if reply:
-            return self.send(chat_id, reply)
+            sent = self.send(chat_id, reply)
+            with chat.lock:  # the card shows the answers: the message itself stays hidden
+                for said in reversed(chat.items):
+                    if said.get("kind") == "user" and said.get("text") == reply:
+                        said["answer_to"] = item_id
+                        chat.bump(said)
+                        break
+                self._save(chat)
+            return sent
         if reply is not None:
             return {"ok": True}
         with chat.lock:

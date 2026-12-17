@@ -895,7 +895,6 @@
           ? `${App.updating.error} You have ${App.version}.`
           : `Abdoh ${update.version} is out. You have ${App.version}. Installing downloads it here; Abdoh then closes and opens again, updated.`;
         controls.replaceChildren(
-          el("button", { class: "btn small", onclick: () => call("open_link", update.url) }, "What's new"),
           el("button", { class: "btn small primary", onclick: async (e) => {
             e.currentTarget.disabled = true;
             await installUpdate();
@@ -996,54 +995,8 @@
       advancedCard(models),
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),
     ].filter(Boolean));
-    jumpBar();
     if (scroller) scroller.scrollTop = top;
     startMeter();
-  }
-
-  /* A long page: a row of its sections at the top, which stays while you scroll and shows
-     which one you're in. */
-  let watcher = null;
-  function jumpBar() {
-    const content = $("#settings-content");
-    const sections = [...content.children].filter((n) => n.matches(".card, details") && n.querySelector("h2"));
-    if (sections.length < 3) return;
-    const short = (title) => title.replace(/ and hotkey$/, "").replace(/^Speech recognition$/, "Speech");
-    const chips = sections.map((section, i) => {
-      section.id = section.id || `settings-${i}`;
-      const h2 = section.querySelector("h2");
-      const rawTitle = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() || h2.textContent.trim();
-      const title = short(rawTitle);
-      return el("button", { class: "jump-chip", type: "button", "data-target": section.id,
-        onclick: () => {
-          if (section.tagName === "DETAILS") section.open = true;
-          section.scrollIntoView({ block: "start", behavior: "smooth" });
-        } }, title);
-    });
-    const advanced = $("#advanced-card");
-    if (advanced && $("#log-part")) {  // the log is at the very bottom of Advanced
-      chips.push(el("button", { class: "jump-chip", type: "button", "data-target": "log-part",
-        onclick: () => { advanced.open = true; $("#log-part").scrollIntoView({ block: "start", behavior: "smooth" }); } }, "Log"));
-    }
-    const bar = el("nav", { class: "jump-bar", "aria-label": "Settings sections" }, chips);
-    let picked = 0;  // a chip was just clicked: it stays lit while the page scrolls there
-    const light = (target) => bar.querySelectorAll(".jump-chip").forEach((c) => c.classList.toggle("on", c.dataset.target === target));
-    bar.addEventListener("click", (e) => {
-      const chip = e.target.closest(".jump-chip");
-      if (!chip) return;
-      picked = Date.now();
-      light(chip.dataset.target);
-    });
-    content.querySelector(".page-head").after(bar);
-    if (watcher) watcher.disconnect();
-    watcher = new IntersectionObserver((entries) => {
-      if (Date.now() - picked < 1200) return;
-      for (const entry of entries) {
-        if (entry.isIntersecting) light(entry.target.id);
-      }
-    }, { root: content.closest(".scroll"), rootMargin: "-80px 0px -70% 0px" });
-    sections.forEach((s) => watcher.observe(s));
-    if ($("#log-part")) watcher.observe($("#log-part"));
   }
 
   registerPage("settings", {

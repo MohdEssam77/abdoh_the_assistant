@@ -357,7 +357,7 @@ window.PhoneCodoh = (() => {
         el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
         el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
       el("button", { class: `pc-chat ${state}`, type: "button", onclick: () => openChat(c.id) },
-        el("span", { class: `pc-avatar ${c.agent}` }, icon("code")),
+        logo({ agent: c.agent, account: c.account, model: c.model }),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title), el("small", {}, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null, el("small", {}, ago(c.updated)))));
     swipeRow(row);
@@ -726,12 +726,18 @@ window.PhoneCodoh = (() => {
 
   /* The thread as blocks: a message, a card, or tool work in a row. A block's node is kept while
      it doesn't change. */
+  /* The model's own logo (the window's logos.js): Claude, OpenAI, Gemini, ... */
+  function logo(by) {
+    const key = window.Logos ? window.Logos.of(by || {}) : "claude";
+    return el("span", { class: `pc-avatar logo-${key}`, html: window.Logos ? window.Logos.svg(key) : "" });
+  }
+
   const blockNodes = new Map();
   function blocks() {
     const out = [];
     for (const id of P.order) {
       const item = P.items.get(id);
-      if (!item || (item.kind === "user" && item.state === "queued")) continue;
+      if (!item || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;
       const last = out[out.length - 1];
       const asked = item.kind === "side" && out.find((b) => b.kind === "user" && b.key === item.parent);
       if (asked) asked.items.push(item);  // a side answer sits under its question
@@ -775,7 +781,7 @@ window.PhoneCodoh = (() => {
     switch (b.kind) {
       case "tools": return toolGroup(b.items);
       case "user": return userNode(item, b.items.slice(1));
-      case "assistant": return el("div", { class: "pc-msg ai" }, el("span", { class: `pc-avatar ${(item.by || {}).agent || P.chat.agent}` }, icon("code")),
+      case "assistant": return el("div", { class: "pc-msg ai" }, logo(item.by && item.by.agent ? item.by : P.chat),
         el("div", { class: "pc-ai" }, markdown(item.text || "")));
       case "side": return sideNode(item);
       case "approval": return el("div", { class: `pc-card ask ${item.state}`, "data-id": item.id }, askBody(P.chatId, item, false));

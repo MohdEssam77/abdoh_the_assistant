@@ -208,13 +208,10 @@ button.cx-chip.quiet { cursor: pointer; }
   overflow-wrap: anywhere; line-height: 1.5;
 }
 .cx-msg.ai { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; }
-.cx-avatar { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; color: #fff; flex: none; }
-.cx-avatar svg { width: 16px; height: 16px; }
-.cx-avatar.claude { background: linear-gradient(135deg, #e89a7c, #c8613f); }
-.cx-avatar.chatgpt { background: linear-gradient(135deg, #2bd393, #0b8a64); }
-.cx-avatar.codex { background: linear-gradient(135deg, #8590ff, #3f4bc9); }
-.cx-avatar.antigravity { background: linear-gradient(135deg, #3cc79a, #137257); }
-.cx-avatar.opencode { background: linear-gradient(135deg, #22d3ee, #0e7490); }
+/* The model's real logo, in its own colours, on nothing (one-colour logos take the text's) */
+.cx-avatar { width: 28px; height: 28px; display: grid; place-items: center; flex: none; color: var(--text); }
+.cx-avatar > span { display: grid; place-items: center; }
+.cx-avatar svg { width: 22px; height: 22px; }
 .cx-ai-main { min-width: 0; }
 .cx-at { color: var(--accent-text); font-weight: 600; }
 .cx-ai-body { min-width: 0; padding-top: 3px; line-height: 1.6; }
@@ -1226,3 +1223,41 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
   display: inline-block; margin-left: 7px; padding: 1px 7px; border-radius: 999px; vertical-align: 1px;
   background: var(--accent-soft); color: var(--accent-text); font-size: 10.5px; font-weight: 650; letter-spacing: .02em;
 }
+
+/* Story 259: scrolled up, an arrow over the message box goes to the latest */
+.cx-jump-row { position: relative; height: 0; z-index: 5; }
+.cx-jump {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); width: 36px; height: 36px;
+  display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: var(--panel);
+  color: var(--text); cursor: pointer; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .45);
+}
+.cx-jump[hidden] { display: none; }
+.cx-jump:hover { border-color: var(--accent); color: var(--accent-text); }
+.cx-jump.new::after {
+  content: ""; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel);
+}
+
+/* Story 261: an approval you answered is a step row */
+.cx-tool-ask .cx-tag { font-size: 11px; }
+.cx-tool-ask .cx-tool-body { padding: 8px 10px; }
+
+/* Story 257: find in the chat and in Preview (Ctrl+F) */
+.cx-find {
+  position: fixed; z-index: 70; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text);
+  box-shadow: 0 10px 28px -10px rgba(0, 0, 0, .5);
+}
+.cx-find:focus-within { border-color: var(--accent); }
+.cx-find > .cx-ico { color: var(--muted); }
+.cx-find-input { width: 200px; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.cx-find-count { min-width: 64px; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; }
+.cx-find.none .cx-find-count { color: var(--danger, #d23b3b); }
+.cx-find .cx-icon-btn { width: 26px; height: 26px; }
+.cx-find-up { display: inline-flex; transform: rotate(180deg); }
+::highlight(cx-find) { background-color: rgba(250, 204, 21, .38); color: inherit; }
+::highlight(cx-find-now) { background-color: rgba(249, 115, 22, .75); color: #111; }
+
+/* Story 264: dictation shows as it's said */
+.cx-composer textarea.dictating { caret-color: transparent; }
+.cx-composer textarea.finishing { opacity: .7; }

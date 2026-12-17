@@ -300,10 +300,11 @@ def test_offered_with_googles_calendar_also_with_claude_codes(tmp_path):
                      "scopes": ALL.split()})  # fmt: skip
     assert auth.offered(cfg) == (False, True)  # mail is its own (IMAP, story 183)
     assert "ACTION calendar: add" in system_prompt(cfg) and "ACTION mail" not in system_prompt(cfg)
-    # Abdoh's own calendar comes first, also for Claude Code with its connector (story 207)
+    # Claude Code's own connector comes first, Abdoh's calendar is the fallback (story 256)
     assert auth.offered(cfg, ["claude.ai Google Calendar"]) == (False, True)
     prompt = system_prompt(cfg, connectors=["claude.ai Google Calendar"])
-    assert "ACTION calendar: add" in prompt and "never your own connector's" in prompt
+    assert "ACTION calendar: add" in prompt and "use your own connector's tools first" in prompt
+    assert "use your own connector" not in system_prompt(cfg)  # no connector: Abdoh's only
     acc.save_tokens({"access_token": "a", "refresh_token": "r", "expires_at": 0,
                      "scopes": ["openid", "email"]})  # fmt: skip
     assert auth.offered(cfg) == (False, False)
@@ -327,3 +328,83 @@ def test_times_with_am_pm_and_past_midnight():
     assert end == datetime(2026, 12, 9, 1, tzinfo=zone) and start.hour == 23
     with pytest.raises(ValueError, match="end before it starts"):
         span("2026-12-08 15:00", "2026-12-08 14:00", zone)
+
+
+# ----- story 255: repeating events, and several deletes at once -----
+
+
+def lecture(eid="lec_20261221T070000Z", start="2026-12-21T08:00:00+01:00",
+            end="2026-12-21T10:00:00+01:00", **more):  # fmt: skip
+    return event(eid, "se lec", start, end, recurringEventId="lec",
+                 originalStartTime={"dateTime": start}, **more)  # fmt: skip
+
+
+def test_several_deletes_are_one_question_and_one_yes_does_them_all(tmp_path):
+    """2026-12-17: thirty deletes, each asking first, replaced each other: Abdoh asked about
+    the first and the yes deleted the thirtieth. Now one question names them, the yes does all."""
+    lines_ = "".join(f"ACTION calendar: delete | e{i}\n" for i in range(1, 6))
+    router, google, _, shown = calendar_router(tmp_path, [lines_])
+    for i in range(1, 6):
+        google.answer(f"{EVENTS}/e{i}", Response(200, event(f"e{i}", f"Talk {i}")), Response(204))
+    reply = said(router, "clear next week")
+    assert reply.startswith("Should I delete Talk 1, Thursday 3 to 4 PM; delete Talk 2")
+    assert "and 2 more (all 5 are listed in the chat)?" in reply
+    assert "Talk 5" in shown[-1] and [s[0] for s in google.sent] == ["GET"] * 5
+    assert router.handle("yes") == "Done, all 5."
+    deleted = [url.rsplit("/", 1)[1] for method, url, _, _ in google.sent if method == "DELETE"]
+    assert deleted == ["e1", "e2", "e3", "e4", "e5"]
+
+
+def test_one_day_of_a_repeating_event(tmp_path):
+    router, google, _, _ = calendar_router(
+        tmp_path, ["ACTION calendar: delete | lec_20261221T070000Z\n"]
+    )
+    google.answer(f"{EVENTS}/lec_20261221T070000Z", Response(200, lecture()), Response(204))
+    assert (
+        said(router, "drop Monday's lecture")
+        == "Should I delete se lec, Monday, December 21 8 to 10 AM?"
+    )
+    assert router.handle("yes") == "Deleted it."
+    assert google.sent[-1][:2] == ("DELETE", f"{EVENTS}/lec_20261221T070000Z")
+
+
+def test_the_whole_series(tmp_path):
+    router, google, _, _ = calendar_router(
+        tmp_path, ["ACTION calendar: delete | lec_20261221T070000Z | all\n"])  # fmt: skip
+    one = f"{EVENTS}/lec_20261221T070000Z"
+    google.answer(one, Response(200, lecture()), Response(200, lecture()))
+    google.answer(f"{EVENTS}/lec", Response(204))
+    assert (
+        said(router, "delete the lecture for good")
+        == "Should I delete se lec, every time it repeats?"
+    )
+    assert router.handle("yes") == "Deleted every one of them."
+    assert google.sent[-1][:2] == ("DELETE", f"{EVENTS}/lec")
+
+
+def test_this_and_the_following_ones_end_the_series_before_it(tmp_path):
+    router, google, _, _ = calendar_router(
+        tmp_path, ["ACTION calendar: delete | lec_20261221T070000Z | following\n"])  # fmt: skip
+    one = f"{EVENTS}/lec_20261221T070000Z"
+    google.answer(one, Response(200, lecture()), Response(200, lecture()))
+    first = lecture(
+        "lec",
+        "2026-10-19T08:00:00+02:00",
+        "2026-10-19T10:00:00+02:00",
+        recurrence=["RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=20", "EXDATE:20261102T060000Z"],
+    )
+    google.answer(f"{EVENTS}/lec", Response(200, first), Response(200, first))
+    reply = said(router, "no more lectures from Monday on")
+    assert reply == "Should I delete se lec, Monday, December 21 8 to 10 AM, and every later one?"
+    assert router.handle("yes") == "Deleted it and every later one."
+    method, url, _, body = google.sent[-1]
+    assert (method, url) == ("PATCH", f"{EVENTS}/lec")
+    assert body == {"recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261221T065959Z",
+                                   "EXDATE:20261102T060000Z"]}  # fmt: skip
+
+
+def test_the_ai_is_told_which_events_repeat(tmp_path):
+    calendar, google = calendar_at(tmp_path)
+    google.answer(EVENTS, Response(200, {"items": [lecture()]}))
+    _, text = calendar_lookup(calendar, "list | 2026-12-21", now=NOW)
+    assert "se lec | repeats" in text

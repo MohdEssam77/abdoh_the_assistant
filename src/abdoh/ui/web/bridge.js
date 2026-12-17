@@ -2,6 +2,8 @@
    with made-up data, so the page can be designed and screenshotted in a normal browser. */
 "use strict";
 
+let DEMO_DICTATION = 0;  // the demo's dictation: one more word each time it's asked
+
 const Bridge = (() => {
   const params = new URLSearchParams(location.search);
   // ?demo&chat=demo-1: Codoh opens that chat (for screenshots, scripts/take_screenshots.py)
@@ -267,7 +269,7 @@ const Bridge = (() => {
         item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
         tool("edit", "src/forecast.ts", { diff: PATCH }),
         tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
-        item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:18`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
+        item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
         item("done", { seconds: 48 }),
         item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
         item("user", { text: "Double-check the fix in @src/forecast.ts:18-26, please", mentions: [{ path: "src/forecast.ts", kind: "file", start: 18, end: 26, at: 24, length: 22 }] }),
@@ -1160,7 +1162,12 @@ function demoRoute(chat, text, route) {
         return demoRoute(c, how === "tell" ? `(I asked «${q.text}» and was told: «${card.text}»)` : q.text, how === "tell" ? "steer" : "after");
       },
       codoh_dictate_start: async () => ({ ok: true }),
-      codoh_dictate_stop: async (cancel) => ({ ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }),
+      codoh_dictate_text: async () => {
+        const words = "Add unit tests for the forecast helper".split(" ");
+        DEMO_DICTATION = Math.min(words.length, DEMO_DICTATION + 1);
+        return { ok: true, text: words.slice(0, DEMO_DICTATION).join(" ") };
+      },
+      codoh_dictate_stop: async (cancel) => { DEMO_DICTATION = 0; return { ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }; },
       codoh_reveal: async () => true,
       codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
       page_shown: async () => null,

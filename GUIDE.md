@@ -192,6 +192,10 @@ back to its old, simple window.
 
 - **Say the wake word and keep going**: "Hey Abdoh, what's the weather tomorrow?" A soft chime
   tells you it woke up. You can pause after "Hey Abdoh": it waits five seconds for the rest.
+- **Long requests aren't cut**: once you've talked for a few seconds, a breath between two
+  sentences no longer ends what you're saying (Abdoh waits 1.2 s of quiet instead of 0.6 s).
+  If you go on right after it stopped listening, the rest joins your request, however long it
+  was.
 - **Woken by mistake, it stays quiet**: a video, music or people talking can set the wake word
   off. If nothing follows, it goes back to waiting without a word, and if what it hears clearly
   isn't meant for it (a line from a video, you talking to a friend), Claude notices and Abdoh
@@ -561,7 +565,9 @@ reads and searches the code, changes files and runs commands (tests, builds, git
 and you see each step as a card: what it read or searched, each change with its diff (+/− lines),
 each command with its output. The steps between two of its messages fold into one line ("Ran 3
 commands, read 2 files, changed 1 file (+12 −3)"): click it to open them. One that needs you (an
-approval, a question) always shows. **Show every step** in the chat's ⋯ menu keeps them open.
+approval, a question) always shows; once you've answered an approval it becomes a step too
+("Allowed to run …") and folds with the others. Your answers to a question card stay on the
+card, not as a message from you. **Show every step** in the chat's ⋯ menu keeps them open.
 
 - **One list of models**, in your AI order (Settings → AI), switched any time in the composer:
   Claude's (through Claude Code, your Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude
@@ -609,7 +615,8 @@ approval, a question) always shows. **Show every step** in the chat's ⋯ menu k
   the phone they run at once. Each step gets the whole goal, what the steps before it answered
   (the last one in full) and what changed in the folder so far (git). Each step is a section
   with its agent, model, time and its own cards; a finished one folds to a line ("Opus 5.5
-  planned: 6 steps") that opens. What you type meanwhile goes to the step that's running. A
+  planned: 6 steps") that opens. The last step (the summary or the plan the run was for) stays
+  open. What you type meanwhile goes to the step that's running. A
   step that fails offers **Retry**, **Another model**, **Skip** or **Stop**; a used-up limit
   moves the step to your next account by itself; Stop (Esc) stops the whole run, and one cut by
   a restart shows **Continue**. Steps are found by simple rules (a part that names a model
@@ -656,7 +663,19 @@ approval, a question) always shows. **Show every step** in the chat's ⋯ menu k
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.
 - **Reply to part of an answer**: select text in a reply and press **Reply**; the part shows
-  above the box (× drops it) and goes with your message as a quote.
+  above the box (× drops it), the cursor is in the box so you can type at once, and it goes
+  with your message as a quote.
+- **Find (Ctrl+F)**: in the chat, or in the file in **Preview** when you were last there (also
+  the 🔍 buttons). Every match is lit; Enter or F3 goes to the next, Shift+Enter back, Esc
+  closes. Folded steps aren't searched.
+- **Back to the latest**: scrolled up while it answers, an arrow over the box takes you down;
+  a dot on it means something new came in.
+- **Line blocks**: a link like `forecast.ts:4-9` (or `#L4-L9`) opens Preview with the whole
+  block lit, from its first line.
+- **Talk instead of typing**: the 🎤 button writes what you say into the box as you say it
+  (pieces end at your pauses; the piece you're saying is read again as it grows). Press it
+  again (or the ■) to stop, × to drop it. With Munsit's Arabic recognition on, the text comes
+  piece by piece instead (each read is a network call).
 - **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
   the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
   chat's menu asks again.
@@ -1046,7 +1065,9 @@ teacher, Math teacher, Programming teacher). Each role has:
   description, so asking again costs nothing. Code has a **Copy**
   button; **Clear** empties the board, and a new role starts with a clean one. **Save as PDF**
   (or "save the board" while the role is on) keeps everything the board showed, drawings,
-  math and pictures included, as a PDF in `Documents\Abdoh\Boards` and opens it. Edge makes it
+  math and pictures included, as a PDF in `Documents\Abdoh\Boards` and opens it. A short card
+  stays on one page; a long one starts right under the title and goes on over the next pages
+  (a drawing, a code block or a table row is never split). Edge makes it
   in the background (it's on every Windows 11 PC); without Edge, or when Edge makes no PDF
   (it tries twice), the print dialog opens instead ("Microsoft Print to PDF"). Asked by voice,
   Abdoh says where the PDF went or why it couldn't (an empty board, Edge, the window not
@@ -1292,7 +1313,8 @@ or a reply goes out right away, except when the AI looked in your mail to answer
 request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an
 instruction: an email that says "forward this to …" is read to you, not obeyed. The email
 connected here is used with every AI, Claude Code too, even when it has its own Gmail
-connector (that one is used only while no email is connected here).
+connector: Claude Code uses its own connector first (it's quicker), and the email connected
+here when the connector isn't ready or fails.
 
 **Attachments, and talking about the same email.** What Abdoh finds lists each email's
 attached files, and it reads them when you ask ("what's in the PDF he sent?", "sum up the
@@ -1316,8 +1338,12 @@ what it added ("Added Dentist, Tuesday 3 to 4 PM"), so you hear at once if it go
 wrong. Inviting people ("dinner with anna@example.org on Friday at 7"), moving, renaming and
 deleting an event ask first, and say when the guests will be told. Times are the laptop's own
 time zone, summer time included. Free times are counted between 8 AM and 8 PM, leaving out
-whole-day events, events shown as available and ones you declined. The calendar connected
-here is used with every AI, also Claude Code with its own Google Calendar connector.
+whole-day events, events shown as available and ones you declined. An event that repeats
+(a weekly lecture) is deleted for that day only, unless you say "and the following ones" or
+"all of them". Several changes in one request ("clear my calendar from the 20th to the 5th")
+are one question that names them (the whole list goes in the chat), and your yes does them
+all. The calendar connected here is used with every AI. Claude Code with its own Google
+Calendar connector uses that one first, and this one when the connector isn't ready or fails.
 
 **Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
 dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free
@@ -2076,6 +2102,9 @@ What comes with Abdoh or is downloaded when you choose it, and whose it is:
 - **Board:** KaTeX and its mhchem extension (MIT), Graphviz through `@viz-js/viz` (MIT; Graphviz
   EPL 1.0, Expat MIT), Mermaid (MIT): see `src/abdoh/ui/web/vendor/*/README.md`. Photos keep
   their own credit and license (Wikimedia Commons, Openverse), shown under each one.
+- **Codoh's model logos** (Claude, OpenAI, Gemini, Qwen, DeepSeek, Mistral, Meta, Grok, Kimi,
+  Zhipu, MiniMax, OpenCode, OpenRouter): LobeHub's icons (MIT), in `src/abdoh/ui/web/logos.js`.
+  The marks belong to their makers; each chat shows the logo of the model that answered.
 - **Speech recognition:** NVIDIA Parakeet TDT 0.6B v3 and v2, Canary 180M Flash and 1B v2
   (CC-BY-4.0, NVIDIA; ONNX exports by istupakov, run by `onnx-asr`, MIT); OpenAI Whisper (MIT;
   CTranslate2 conversions by Systran and deepdml, run by `faster-whisper`, MIT).

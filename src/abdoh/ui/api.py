@@ -1182,6 +1182,12 @@ class AppApi:
             return {"ok": False, "error": "Voice dictation isn't available right now."}
         return self._daemon.start_dictation()
 
+    def codoh_dictate_text(self) -> dict:
+        """What the dictation heard so far, shown in the box while you talk (story 264)."""
+        if self._daemon is None or not hasattr(self._daemon, "dictation_text"):
+            return {"ok": False, "text": ""}
+        return self._daemon.dictation_text()
+
     def codoh_dictate_stop(self, cancel=False) -> dict:
         if self._daemon is None or not hasattr(self._daemon, "stop_dictation"):
             return {"ok": False, "error": "Voice dictation isn't available right now."}

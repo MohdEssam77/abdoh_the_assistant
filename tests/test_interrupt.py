@@ -413,7 +413,9 @@ def test_uncertain_wake_does_not_accumulate_while_thinking():
     assert router.requests == ["random video sentence"]
 
 
-def test_long_unanswered_transcript_does_not_accumulate():
+def test_long_unanswered_transcript_does_not_accumulate(monkeypatch):
+    """Talk that starts well after a long request (a video, the room) never joins it."""
+    monkeypatch.setattr("abdoh.daemon.CONTINUE_SECONDS", -1.0)  # it began "late"
     router = Router()
     watch = FakeWatch()
     watch.shots = 2
@@ -433,6 +435,32 @@ def test_long_unanswered_transcript_does_not_accumulate():
     watch.fire = thinking.is_set
     daemon._handle_spoken(long_text)
     assert router.requests == [long_text]
+
+
+def test_the_rest_of_a_long_request_is_not_lost():
+    """The log of 2026-12-17: a long request ended on "So", the rest ("So basically add it as
+    a lesson.") came straight after and was dropped. It now joins the request, once."""
+    router = Router()
+    watch = FakeWatch()
+    watch.shots = 2
+    first = "Then now just read it from the downloads. " * 8 + "So"
+    daemon = make_daemon(router, ["So basically add it as a lesson.", "more"], watch)
+    thinking = threading.Event()
+
+    def slow():
+        thinking.set()
+        for _ in range(40):
+            if daemon._interrupted.is_set():
+                return
+            time.sleep(0.005)
+        yield "Okay."
+
+    router.replies = [slow, slow]
+    watch.fire = thinking.is_set
+    daemon._handle_spoken(first)
+    assert router.requests[0] == first
+    assert router.requests[1] == f"{first} So basically add it as a lesson."
+    assert len(router.requests) == 2
 
 
 def test_ui_state_replaces_last_you_bubble_on_history_replace():
