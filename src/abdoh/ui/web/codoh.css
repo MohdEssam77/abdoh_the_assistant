@@ -208,11 +208,10 @@ button.cx-chip.quiet { cursor: pointer; }
   overflow-wrap: anywhere; line-height: 1.5;
 }
 .cx-msg.ai { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; }
-/* The model's real logo, in its own colours, on a quiet tile (one-colour logos take the text's) */
-.cx-avatar { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; flex: none;
-  background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+/* The model's real logo, in its own colours, on nothing (one-colour logos take the text's) */
+.cx-avatar { width: 28px; height: 28px; display: grid; place-items: center; flex: none; color: var(--text); }
 .cx-avatar > span { display: grid; place-items: center; }
-.cx-avatar svg { width: 17px; height: 17px; }
+.cx-avatar svg { width: 22px; height: 22px; }
 .cx-ai-main { min-width: 0; }
 .cx-at { color: var(--accent-text); font-weight: 600; }
 .cx-ai-body { min-width: 0; padding-top: 3px; line-height: 1.6; }

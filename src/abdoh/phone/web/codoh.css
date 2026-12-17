@@ -144,9 +144,8 @@ body.pc-on { overflow: hidden; }
 .pc-live { width: 9px; height: 9px; border-radius: 50%; }
 .pc-live.running { background: #3b82f6; animation: pc-pulse 1.6s ease-in-out infinite; }
 .pc-live.needs { background: #f59e0b; }
-.pc-avatar { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; flex: none;
-  background: var(--panel-2, rgba(127, 127, 127, .12)); border: 1px solid var(--border, rgba(127, 127, 127, .25)); color: var(--text, currentColor); }
-.pc-avatar svg { width: 19px; height: 19px; }
+.pc-avatar { width: 34px; height: 34px; display: grid; place-items: center; flex: none; color: var(--text, currentColor); }
+.pc-avatar svg { width: 26px; height: 26px; }
 .pc-project {
   width: 100%; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 6px; margin-top: 6px; border: 0; background: none;
   color: var(--text); font: inherit; text-align: left;
@@ -225,7 +224,7 @@ body.pc-on { overflow: hidden; }
 .pc-react button { border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; padding: 6px 2px; }
 .pc-msg.ai { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; }
 .pc-msg.ai .pc-avatar { width: 30px; height: 30px; border-radius: 10px; }
-.pc-msg.ai .pc-avatar svg { width: 17px; height: 17px; }
+.pc-msg.ai .pc-avatar svg { width: 22px; height: 22px; }
 .pc-ai { min-width: 0; font-size: 15.5px; line-height: 1.55; }
 .pc-md > :first-child { margin-top: 0; }
 .pc-md > :last-child { margin-bottom: 0; }
