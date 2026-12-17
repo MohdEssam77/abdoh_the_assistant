@@ -53,7 +53,11 @@ header { border-bottom: 2px solid #0d9668; padding-bottom: 6px; margin-bottom: 1
 header h1 { font-size: 17pt; margin: 0; }
 header small { color: #6b7280; }
 .board-item { border: 1px solid #d8dbe0; border-radius: 10px; padding: 10px 14px; margin: 0 0 12px;
-  break-inside: avoid; }
+  box-decoration-break: clone; }
+.board-item.whole { break-inside: avoid; }
+.board-item h3, .board-item h4 { break-after: avoid; }
+.board-code, .board-paper, .board-picture, .board-item tr, .board-item li,
+.board-math.display { break-inside: avoid; }
 .board-item p { white-space: pre-wrap; margin: 0 0 6px; }
 .board-item h3, .board-item h4 { margin: 2px 0 6px; }
 .board-item table { border-collapse: collapse; margin: 4px 0 8px; }
@@ -105,12 +109,35 @@ def _safe(html: str) -> str:
     return re.sub(r"javascript:", "", html, flags=re.I)
 
 
+# A card about this many lines tall (half a page) or less is kept on one page; a taller one may
+# break across pages. Keeping a long card whole pushed it past the heading, so the first page of
+# the PDF was empty but for the title.
+WHOLE_CARD_LINES = 22
+LINE_CHARS = 95  # characters on one printed line, about
+
+
+def card_lines(card: str) -> float:
+    """About how many printed lines a card takes."""
+    blocks = len(re.findall(r"<(?:p|li|tr|h[1-6]|br)\b", card, flags=re.I))
+    pictures = len(re.findall(r"<(?:svg|img)\b", card, flags=re.I))
+    text = re.sub(r"<[^>]+>", "", card)
+    wrapped = sum(len(line) // LINE_CHARS + 1 for line in text.splitlines() if line.strip())
+    return max(blocks, wrapped) + 14 * pictures
+
+
+def _whole_if_short(card: str) -> str:
+    """Mark a short card so the PDF keeps it on one page."""
+    if card_lines(card) > WHOLE_CARD_LINES:
+        return card
+    return re.sub(r'class="board-item\b', 'class="board-item whole', card, count=1)
+
+
 def page(cards: list[str], title: str, when: datetime | None = None, web: Path = WEB) -> str:
     """One printable page: a heading, then each board card as the page showed it."""
     when = when or datetime.now()
     katex = (web / "vendor" / "katex" / "katex.min.css").as_uri()
     name = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    body = "\n".join(_safe(card) for card in cards)
+    body = "\n".join(_whole_if_short(_safe(card)) for card in cards)
     return (
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta http-equiv="Content-Security-Policy" '

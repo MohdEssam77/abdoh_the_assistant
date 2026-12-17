@@ -44,7 +44,20 @@ def test_the_printable_page():
     assert html.startswith("<!doctype html>") and "katex.min.css" in html
     assert 'http-equiv="Content-Security-Policy"' in html
     assert "<h1>Chef &lt;board&gt;</h1>" in html and "25 November 2026, 12:03" in html
-    assert CARD in html and "@page" in html
+    assert CARD.replace("board-item", "board-item whole") in html and "@page" in html
+
+
+def test_a_long_card_may_break_so_the_first_page_is_never_empty():
+    """2026-12-17: one 51-line card was kept whole, so it went to page 2 and page 1 had only
+    the heading. A long card now breaks across pages; a short one stays whole."""
+    long_card = '<div class="board-item">' + "<p>A line of the solution.</p>" * 51 + "</div>"
+    short_card = '<div class="board-item"><h3>Note</h3><p>One line.</p></div>'
+    html = page([long_card, short_card], "Board", WHEN)
+    assert '<div class="board-item">' + "<p>" in html  # the long one: not whole
+    assert '<div class="board-item whole"><h3>Note</h3>' in html
+    css = html[html.index("<style>") : html.index("</style>")]
+    rule = css[css.index(".board-item {") : css.index("}", css.index(".board-item {"))]
+    assert "break-inside" not in rule  # only .whole avoids a break
 
 
 def test_nothing_that_could_run_gets_into_it():
