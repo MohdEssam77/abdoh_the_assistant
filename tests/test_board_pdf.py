@@ -354,3 +354,63 @@ def test_edges_files_it_couldnt_let_go_of_are_tidied_later(tmp_path):
     os.utime(other, (0, 0))
     _tidy_leftovers(tmp_path, now=10_000.0 + 3600 * 2)
     assert not old.exists() and new.exists() and other.exists()
+
+
+# ----- the PDF's name: Abdoh's AI names it from what the board says (like Codoh's chats) -----
+
+LESSON = (
+    '<div class="board-item"><h3>Step 1</h3><p>Light reactions split water &amp; make ATP.</p>'
+    "<svg><text>ignored</text></svg><p>The Calvin cycle fixes CO2.</p></div>"
+)
+
+
+def test_the_ai_names_the_pdf_from_the_board_and_its_role():
+    from abdoh.board_pdf import name
+
+    asked = []
+
+    def ask(prompt, seconds):
+        asked.append(prompt)
+        return '"Photosynthesis in two stages."'
+
+    assert name([LESSON], "Biology tutor board", ask) == "Photosynthesis in two stages"
+    assert "acting as: Biology tutor" in asked[0]
+    assert "split water & make ATP" in asked[0] and "ignored" not in asked[0]
+
+
+@pytest.mark.parametrize("answer", ["", "Abdoh", RuntimeError("no brain")])
+def test_without_an_ai_name_the_first_heading_names_it(answer):
+    from abdoh.board_pdf import name
+
+    def ask(prompt, seconds):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    assert name([CARD], "Abdoh", ask) == "DFA"
+    assert name([CARD], "Abdoh") == "DFA"
+    plain = '<div class="board-item"><p>planets ordered by size</p><p>Jupiter is first.</p></div>'
+    assert name([plain], "Abdoh") == "Planets ordered by size"
+
+
+def test_the_app_saves_the_pdf_under_the_ai_name(tmp_path, monkeypatch):
+    from abdoh.config import Config
+    from abdoh.ui.api import AppApi, UiState
+
+    monkeypatch.setattr("abdoh.board_pdf.boards_folder", lambda documents=None: tmp_path)
+    monkeypatch.setattr("abdoh.board_pdf.find_edge", lambda: Path("msedge.exe"))
+    monkeypatch.setattr("abdoh.board_pdf.subprocess.run", FakeEdge())
+
+    class Daemon:
+        def _ask_ai(self, prompt, seconds):
+            return "Finite automaton for ab"
+
+    api = AppApi(Bus(), UiState(), Config(app_dir=tmp_path), open_path=lambda p: None)
+    api._attach(Daemon())
+    result = api.board_pdf([CARD], "Abdoh", False)
+    assert Path(result["path"]).name.startswith("Finite automaton for ab ")
+
+
+def test_the_page_says_whose_board_it_is():
+    assert "Chef board, Abdoh, " in page([CARD], "Weekly meal plan", kind="Chef board, Abdoh")
+    assert "Abdoh's board, " in page([CARD], "Weekly meal plan")

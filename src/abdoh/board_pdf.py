@@ -15,6 +15,7 @@ PDF (it ends with %%EOF) and keeps Edge's files until then; what Edge can't let 
 left in Temp and tidied the next time.
 """
 
+import html as html_text
 import logging
 import os
 import re
@@ -36,6 +37,8 @@ RETRY_SECONDS = 1.0
 WAIT_SECONDS = 15.0
 FAILED_WAIT_SECONDS = 3.0  # ... and this long when Edge said it failed (an exit code)
 POLL_SECONDS = 0.2
+TITLE_SECONDS = 15.0  # Abdoh's AI names the PDF in this long, or the board's heading does
+TITLE_TEXT = 2500  # characters of the board the AI reads to name it
 TEMP_PREFIX = "abdoh-board-"
 LEFTOVER_SECONDS = 3600.0  # Edge's files left in Temp are tidied after an hour
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -132,9 +135,77 @@ def _whole_if_short(card: str) -> str:
     return re.sub(r'class="board-item\b', 'class="board-item whole', card, count=1)
 
 
-def page(cards: list[str], title: str, when: datetime | None = None, web: Path = WEB) -> str:
+def board_text(cards: list[str], limit: int = TITLE_TEXT) -> str:
+    """The board's words, without markup, drawings or pictures."""
+    text = " ".join(str(c) for c in cards)
+    text = re.sub(r"<(script|style|svg|math|annotation)\b.*?</\1\s*>", " ", text, flags=re.I | re.S)
+    text = re.sub(r"<(?:/?(?:p|li|tr|h[1-6]|div|br)\b)[^>]*>", "\n", text, flags=re.I)
+    text = html_text.unescape(re.sub(r"<[^>]+>", " ", text))
+    lines = (" ".join(line.split()) for line in text.splitlines())
+    return "\n".join(line for line in lines if line)[:limit]
+
+
+def heading(cards: list[str]) -> str:
+    """The board's first heading (or its first words): its name when the AI can't give one."""
+    from abdoh.codoh import titles
+
+    for card in cards:
+        found = re.search(r"<h[1-4]\b[^>]*>(.*?)</h[1-4]\s*>", str(card), flags=re.I | re.S)
+        if found:
+            words = board_text([found.group(1)])
+            if words:
+                return titles.clean(words)
+    first = board_text(cards).split("\n", 1)[0]
+    return titles.quick(first) if first else ""
+
+
+def title_prompt(text: str, role: str = "") -> str:
+    """What Abdoh's AI is asked: a name for the board's PDF, like Codoh's chat names."""
+    from abdoh.codoh import titles
+
+    parts = [
+        "Name this PDF of Abdoh's board, for its file name. Reply with the name only: 2 to 6 "
+        f"words, at most {titles.MAX_CHARS} characters, sentence case, in the language the "
+        "board is written in. Say what it is about (for example: DFA for strings ending in ab, "
+        "Weekly meal plan, Photosynthesis summary). No quotes, no emoji, no final period, no "
+        "date, not the word Abdoh.",
+    ]
+    if role:
+        parts.append(f"It was made while Abdoh was acting as: {role}")
+    parts.append(f"What the board says:\n{text}")
+    return "\n\n".join(parts)
+
+
+def role_of(title: str) -> str:
+    """The page sends "Abdoh" or "Board", or "<role> board" while Abdoh acts as a role."""
+    title = " ".join(str(title or "").split())
+    if title.lower().endswith(" board"):
+        return title[: -len(" board")].strip()
+    return ""
+
+
+def name(cards: list[str], title: str, ask=None) -> str:
+    """The PDF's name: Abdoh's AI reads the board (and the role it was made in) and names it,
+    as it names Codoh's chats; else the board's first heading; else what the page sent."""
+    from abdoh.codoh import titles
+
+    role = role_of(title)
+    named = ""
+    if ask is not None and cards:
+        try:
+            named = titles.clean(ask(title_prompt(board_text(cards), role), TITLE_SECONDS))
+        except Exception:
+            log.debug("Naming the board's PDF failed", exc_info=True)
+    if named.lower() in ("", "abdoh", "board", "abdoh board"):
+        named = heading(cards)
+    return named or str(title or "Board").strip() or "Board"
+
+
+def page(cards: list[str], title: str, when: datetime | None = None, web: Path = WEB,
+         kind: str = "Abdoh's board") -> str:  # fmt: skip
     """One printable page: a heading, then each board card as the page showed it."""
     when = when or datetime.now()
+    kind = kind.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     katex = (web / "vendor" / "katex" / "katex.min.css").as_uri()
     name = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     body = "\n".join(_whole_if_short(_safe(card)) for card in cards)
@@ -145,7 +216,7 @@ def page(cards: list[str], title: str, when: datetime | None = None, web: Path =
         'img-src data: file:; font-src file:;">'
         f'<title>{name}</title><link rel="stylesheet" href="{katex}">'
         f"<style>{PRINT_CSS}</style></head><body>"
-        f"<header><h1>{name}</h1><small>Abdoh's board, {when:%d %B %Y, %H:%M}</small></header>"
+        f"<header><h1>{name}</h1><small>{kind}, {when:%d %B %Y, %H:%M}</small></header>"
         f"{body}</body></html>"
     )
 
@@ -157,7 +228,7 @@ def file_name(title: str, when: datetime | None = None) -> str:
 
 
 def save(cards: list[str], title: str, folder: Path | None = None, edge: Path | None = None,
-         run=None, when: datetime | None = None) -> Path:  # fmt: skip
+         run=None, when: datetime | None = None, kind: str = "Abdoh's board") -> Path:  # fmt: skip
     """Print the board to a PDF and return where it is. Raises BoardPdfError."""
     run = run or subprocess.run
     if not cards:
@@ -178,7 +249,7 @@ def save(cards: list[str], title: str, folder: Path | None = None, edge: Path | 
     # Edge's helpers may still hold files in its profile for a moment: never fail on cleanup.
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX, ignore_cleanup_errors=True) as work:
         html = Path(work) / "board.html"
-        html.write_text(page(cards, title, when), encoding="utf-8")
+        html.write_text(page(cards, title, when, kind=kind), encoding="utf-8")
         for attempt in range(1, TRIES + 1):
             profile = Path(work) / f"edge-profile-{attempt}"  # its own: never the user's Edge
             args = [

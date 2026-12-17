@@ -64,7 +64,7 @@ def test_the_laptops_own_pdf_is_as_before(monkeypatch):
 def test_the_window_makes_it_for_the_phone_without_opening_it_here(tmp_path, monkeypatch):
     from abdoh.board_pdf import BoardPdfError
 
-    def save(cards, title):
+    def save(cards, title, kind=""):
         if not cards:
             raise BoardPdfError("The board is empty.")
         return tmp_path / "Board.pdf"

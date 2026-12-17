@@ -605,12 +605,18 @@ class AppApi:
         Documents\\Abdoh\\Boards and open it. `spoken`: Claude was asked ("save the board"):
         Abdoh says where it is, or why not. `phone`: for the phone (ABDOH_EPIC_11.md, story
         154): it's sent there, not opened or talked about here."""
-        from abdoh.board_pdf import BoardPdfError, save
+        from abdoh.board_pdf import BoardPdfError, name, role_of, save
 
         cards = [str(c) for c in cards or []]
         log.info("Saving the board as a PDF (%d cards%s)", len(cards), ", asked" if spoken else "")
         try:
-            path = save(cards, str(title or "Board"))
+            # named by Abdoh's AI from what the board says, as Codoh's chats are
+            title = str(title or "Board")
+            ask = getattr(self._daemon, "_ask_ai", None) if self._daemon is not None else None
+            named = name(cards, title, ask) if cards else title
+            role = role_of(title)
+            log.info("The board's PDF is named %r", named)
+            path = save(cards, named, kind=f"{role} board, Abdoh" if role else "Abdoh's board")
         except Exception as e:  # BoardPdfError, or anything else: said and in the log
             message = str(e) if isinstance(e, BoardPdfError) else "The PDF couldn't be made."
             if not isinstance(e, BoardPdfError):

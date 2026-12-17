@@ -105,7 +105,7 @@ PHONE_SHOT_SECONDS = 2.5  # (kept for older callers: an opening's wait)
 DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
 # a few seconds: drawings, then Edge).
-BOARD_PDF_SECONDS = 45.0
+BOARD_PDF_SECONDS = 60.0  # Abdoh's AI names it first (up to 15 s), then Edge prints
 BOARD_PDF_SILENT = (
     "I couldn't save the board: my window didn't answer. Try the Save as PDF button on the "
     "Act as page."

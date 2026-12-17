@@ -1067,11 +1067,14 @@ teacher, Math teacher, Programming teacher). Each role has:
   (or "save the board" while the role is on) keeps everything the board showed, drawings,
   math and pictures included, as a PDF in `Documents\Abdoh\Boards` and opens it. A short card
   stays on one page; a long one starts right under the title and goes on over the next pages
-  (a drawing, a code block or a table row is never split). Edge makes it
+  (a drawing, a code block or a table row is never split). The PDF is named after what the
+  board is about, by Abdoh's AI as it names Codoh's chats ("FRACTRAN exercise E9.2 solution
+  2026-12-17 00-54.pdf"; in a role, the role is part of what it reads); with no AI, after the
+  board's first heading. Edge makes it
   in the background (it's on every Windows 11 PC); without Edge, or when Edge makes no PDF
   (it tries twice), the print dialog opens instead ("Microsoft Print to PDF"). Asked by voice,
   Abdoh says where the PDF went or why it couldn't (an empty board, Edge, the window not
-  answering within 45 s), and every step is in the log, so "why didn't it save?" has an answer.
+  answering within 60 s), and every step is in the log, so "why didn't it save?" has an answer.
 - **Keeps listening in a lesson**: while a role is on, Abdoh's window is open, the board shows
   something and you're talking with it (less than 2 minutes since either of you last spoke),
   you don't need "Hey Abdoh": just talk, also to answer its questions, and take your time to
