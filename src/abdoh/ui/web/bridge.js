@@ -2,6 +2,8 @@
    with made-up data, so the page can be designed and screenshotted in a normal browser. */
 "use strict";
 
+let DEMO_DICTATION = 0;  // the demo's dictation: one more word each time it's asked
+
 const Bridge = (() => {
   const params = new URLSearchParams(location.search);
   // ?demo&chat=demo-1: Codoh opens that chat (for screenshots, scripts/take_screenshots.py)
@@ -1160,7 +1162,12 @@ function demoRoute(chat, text, route) {
         return demoRoute(c, how === "tell" ? `(I asked «${q.text}» and was told: «${card.text}»)` : q.text, how === "tell" ? "steer" : "after");
       },
       codoh_dictate_start: async () => ({ ok: true }),
-      codoh_dictate_stop: async (cancel) => ({ ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }),
+      codoh_dictate_text: async () => {
+        const words = "Add unit tests for the forecast helper".split(" ");
+        DEMO_DICTATION = Math.min(words.length, DEMO_DICTATION + 1);
+        return { ok: true, text: words.slice(0, DEMO_DICTATION).join(" ") };
+      },
+      codoh_dictate_stop: async (cancel) => { DEMO_DICTATION = 0; return { ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }; },
       codoh_reveal: async () => true,
       codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
       page_shown: async () => null,

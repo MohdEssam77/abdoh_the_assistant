@@ -102,7 +102,7 @@
     state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
     rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
-    renderAt: new Map(), menu: null, openSteps: new Set(), scrollPos: new Map(),
+    renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), quote: null,
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
@@ -182,19 +182,21 @@
     let s = String(raw || "").trim().replace(/^['"`(]|['"`.,;)]$/g, "");
     if (!s || /^https?:\/\//i.test(s)) return null;
     let line = 0;
-    const hash = s.match(/#L(\d+)(?:-L?\d+)?$/i);
-    if (hash) { line = Number(hash[1]); s = s.slice(0, hash.index); }
+    let end = 0;  // the last line of a block (story 262): file.py:12-30, file.py#L12-L30
+    const hash = s.match(/#L(\d+)(?:-L?(\d+))?$/i);
+    if (hash) { line = Number(hash[1]); end = Number(hash[2] || 0); s = s.slice(0, hash.index); }
     else {
-      const col = s.match(/:(\d+)(?::\d+)?(?:-\d+)?$/);
-      if (col) { line = Number(col[1]); s = s.slice(0, col.index); }
+      const col = s.match(/:(\d+)(?::\d+)?(?:\s*[-–]\s*(\d+))?$/);
+      if (col) { line = Number(col[1]); end = Number(col[2] || 0); s = s.slice(0, col.index); }
     }
+    if (end <= line) end = 0;
     const rel = toRelPath(s);
     if (!rel || rel.endsWith("/") || rel.includes("..")) return null;
     const isAbsInProject = C.chat && C.chat.folder && String(raw).replace(/\\/g, "/").toLowerCase()
       .startsWith(`${String(C.chat.folder).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`);
     if (!isAbsInProject && !FILE_EXT_RE.test(rel)) return null;
     if (!isAbsInProject && !rel.includes("/") && !line && !/^(README|LICENSE|Makefile|Dockerfile|package\.json|pyproject\.toml|Cargo\.toml)/i.test(rel)) return null;
-    return { path: rel, line };
+    return { path: rel, line, end };
   }
 
   function shortFileLabel(path, line = 0) {
@@ -205,26 +207,27 @@
     return { display, rel, line: Number(line || 0) };
   }
 
-  function fileLink(path, line = 0, labelOverride = "") {
+  function fileLink(path, line = 0, labelOverride = "", end = 0) {
     const info = shortFileLabel(path, line);
-    const tip = info.line ? `${info.rel}:${info.line}` : info.rel;
+    const lines = info.line ? `${info.line}${end > info.line ? `–${end}` : ""}` : "";
+    const tip = lines ? `${info.rel}:${lines}` : info.rel;
     const text = labelOverride || info.display;
     const showLine = info.line && !labelOverride.includes(`:${info.line}`);
     return el("button", {
       class: "cx-file-link", type: "button", title: `Open ${tip}`,
-      onclick: (e) => { e.stopPropagation(); openFilePreview(info.rel, info.line || 1); },
-    }, text, showLine ? el("span", { class: "cx-line-no" }, `:${info.line}`) : null);
+      onclick: (e) => { e.stopPropagation(); openFilePreview(info.rel, info.line || 1, 300, end); },
+    }, text, showLine ? el("span", { class: "cx-line-no" }, `:${lines}`) : null);
   }
 
   function linkifyPlain(text) {
     const out = document.createDocumentFragment();
-    const re = /(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?)/g;
+    const re = /(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?(?:[-–]\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?(?:[-–]\d+)?)/g;
     let at = 0;
     for (const m of text.matchAll(re)) {
       const ref = parseFileRef(m[0]);
       if (!ref) continue;
       if (m.index > at) out.append(text.slice(at, m.index));
-      out.append(fileLink(ref.path, ref.line));
+      out.append(fileLink(ref.path, ref.line, "", ref.end));
       at = m.index + m[0].length;
     }
     if (at < text.length) out.append(text.slice(at));
@@ -241,7 +244,7 @@
       if (t.startsWith("`")) {
         const inner = t.slice(1, -1);
         const ref = parseFileRef(inner);
-        out.append(ref ? fileLink(ref.path, ref.line) : el("code", { class: "cx-inline" }, inner));
+        out.append(ref ? fileLink(ref.path, ref.line, "", ref.end) : el("code", { class: "cx-inline" }, inner));
       } else if (t.startsWith("**") || t.startsWith("__")) out.append(el("strong", {}, inline(t.slice(2, -2))));
       else if (t.startsWith("*")) out.append(el("em", {}, t.slice(1, -1)));
       else {
@@ -251,7 +254,7 @@
           out.append(el("a", { href: "#", title: target, onclick: (e) => { e.preventDefault(); call("open_link", target); } }, label));
         } else {
           const ref = parseFileRef(target);
-          out.append(ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "") : el("span", {}, label));
+          out.append(ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "", ref.end) : el("span", {}, label));
         }
       }
       at = m.index + t.length;
@@ -373,7 +376,7 @@
   const STEP_WORDS = {
     read: ["Read", "file"], edit: ["Edited", "file"], write: ["Created", "file"], command: ["Ran", "command"],
     search: ["Searched", "time"], list: ["Listed", "folder"], web: ["Looked up", "page"], task: ["Delegated", "task"],
-    other: ["Used", "tool"],
+    other: ["Used", "tool"], approval: ["Answered", "request"],
   };
 
   function stepsShown() { return localStorage.getItem("abdoh.codoh.steps") === "open"; }
@@ -577,8 +580,40 @@
     return node;
   }
 
+  /* An approval you answered is a step like the others (story 261): it folds with them, and a
+     click shows the command or the change and what you said. Only a waiting one stays a card. */
+  function answeredAskNode(item) {
+    const kind = item.kind_of || "command";
+    const said = { allowed: "Allowed", always: "Allowed for this chat", denied: "Denied", expired: "Not answered" }[item.state] || item.state;
+    const verb = kind === "command" ? "Allowed to run" : kind === "write" ? "Allowed to create" : kind === "edit" ? "Allowed to change" : `Allowed ${item.tool || "a tool"}`;
+    const file = (kind === "write" || kind === "edit") && (item.path || item.title);
+    const head = el("div", { class: "cx-tool-head", role: "button", tabindex: "0", "aria-expanded": "false" },
+      icon("shield", "kind"),
+      el("span", { class: "cx-tool-verb" }, item.state === "denied" ? "Denied" : item.state === "expired" ? "Not answered:" : verb),
+      file ? fileLink(item.path || item.title, item.line || 0) : el("span", { class: kind === "command" ? "cx-tool-title mono" : "cx-tool-title" }, item.title || item.tool || ""),
+      el("span", { class: "spacer" }),
+      el("span", { class: `cx-tag ${item.state === "denied" ? "bad" : item.state === "expired" ? "" : "good"}` }, said),
+      icon("chev", "chev"));
+    const body = el("div", { class: "cx-tool-body", hidden: true });
+    const node = el("div", { class: `cx-tool cx-tool-ask ${item.state === "denied" ? "failed" : "done"}`, "data-kind": "approval", "data-id": item.id }, head, body);
+    const toggle = () => {
+      if (!body.childNodes.length) {
+        if (item.description && item.description !== item.title) body.append(el("p", { class: "cx-ask-why" }, item.description));
+        if (kind === "command") body.append(el("div", { class: "cx-ask-cmd mono" }, el("span", { class: "prompt" }, "›"), item.title));
+        else if (item.diff) body.append(diffView(item.diff, 160, item.path || item.title || ""));
+      }
+      body.hidden = !body.hidden;
+      node.classList.toggle("open", !body.hidden);
+      head.setAttribute("aria-expanded", String(!body.hidden));
+    };
+    head.addEventListener("click", (e) => { if (!e.target.closest(".cx-file-link")) toggle(); });
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    return node;
+  }
+
   function askNode(item) {
     if (item.tool === "AskUserQuestion") return questionNode(item);
+    if (item.state !== "waiting") return answeredAskNode(item);
     const kind = item.kind_of || "command";
     const fileAsk = (kind === "write" || kind === "edit") && (item.path || item.title);
     const whoText = `${agentName((item.by || C.chat || {}).agent)} wants to `;
@@ -636,6 +671,7 @@
     switch (item.kind) {
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
+        if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
         const parts = splitQuote(item.text);
         const shifted = (item.mentions || []).filter((m) => m.at >= parts.offset).map((m) => ({ ...m, at: m.at - parts.offset }));
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}` },
@@ -810,8 +846,21 @@
         el("span", { class: "cx-quote-text" }, C.quote),
         el("button", { type: "button", class: "cx-icon-btn", title: "Don't reply to this", onclick: () => setQuote(null) }, icon("x", "small"))] : []));
     }
-    if (C.quote) { const box = $("#cx-input"); if (box) box.focus(); }
+    if (C.quote) focusComposer();
     updateSend();
+  }
+
+  /* The cursor in the message box, at the end: you can type at once (story 258). */
+  function focusComposer() {
+    const put = () => {
+      const box = $("#cx-input");
+      if (!box) return;
+      box.focus();
+      const end = box.value.length;
+      box.setSelectionRange(end, end);
+    };
+    put();
+    requestAnimationFrame(put);  // after the page has dealt with the click
   }
 
   function hideReplyButton() {
@@ -831,7 +880,7 @@
     hideReplyButton();
     const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button", title: "Reply to the selected words",
       onmousedown: (e) => e.preventDefault(),  // the selection stays
-      onclick: () => { setQuote(text); hideReplyButton(); window.getSelection().removeAllRanges(); } },
+      onclick: () => { window.getSelection().removeAllRanges(); hideReplyButton(); setQuote(text); } },
     icon("quote", "small"), "Reply");
     button.style.left = `${Math.max(8, Math.min(window.innerWidth - 100, rect.left + rect.width / 2 - 40))}px`;
     button.style.top = `${Math.max(8, rect.top - 40)}px`;
@@ -869,7 +918,7 @@
     const name = m.kind === "folder" ? m.path : m.path.split("/").pop();
     return el("button", {
       class: `cx-fchip ${m.kind}`, type: "button", title: `${m.path}${lines}`,
-      onclick: () => (m.kind === "folder" ? showInTree(m.path) : openFilePreview(m.path, m.start || 1)),
+      onclick: () => (m.kind === "folder" ? showInTree(m.path) : openFilePreview(m.path, m.start || 1, 300, m.end || 0)),
     }, icon(m.kind === "folder" ? "folder" : "file", "small"), el("span", {}, name), lines ? el("small", {}, lines) : null);
   }
 
@@ -1059,7 +1108,11 @@
     const run = currentRun();
     const now = run && run.steps[run.current] && run.steps[run.current].item === item.id;
     const choosing = now && ["failed", "stopped"].includes(run.state);
-    const open = C.openSteps.has(item.id);
+    // The last step's answer is what the run was for (the summary, the plan): it stays open when
+    // it's done, and folds only when you fold it (story 263). The others fold when done.
+    const last = item.n === item.of;
+    const isOpen = () => (last ? !C.closedSteps.has(item.id) : C.openSteps.has(item.id));
+    const open = isOpen();
     const [kindLabel] = KINDS[item.kind_of] || KINDS.change;
     const turn = item.state === "running" && item.speaker ? (item.speaker === "final" ? "Writing the agreed plan" : `${item.speaker}'s turn`) : "";
     const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : item.worker_status || turn || STEP_STATE[item.state] || "";
@@ -1070,9 +1123,10 @@
       onclick: () => {
         const host = head.closest(".cx-step");
         if (!host || !folded) return;
-        if (C.openSteps.has(item.id)) C.openSteps.delete(item.id); else C.openSteps.add(item.id);
-        host.classList.toggle("folded", !C.openSteps.has(item.id));
-        head.setAttribute("aria-expanded", String(C.openSteps.has(item.id)));
+        const set = last ? C.closedSteps : C.openSteps;
+        if (set.has(item.id)) set.delete(item.id); else set.add(item.id);
+        host.classList.toggle("folded", !isOpen());
+        head.setAttribute("aria-expanded", String(isOpen()));
       } },
     avatar(by.agent),
     el("span", { class: "cx-step-who" }, el("small", {}, `Step ${item.n} of ${item.of} · ${kindLabel}${round}`),
@@ -1139,6 +1193,128 @@
           onclick: () => stepAction("skip") }, "Skip this step")));
     }
     return section;
+  }
+
+
+  /* ---------- Find (Ctrl+F) in the chat and in Preview (story 257) ----------
+     The matches are lit with CSS highlights, so nothing in the page changes and a chat that
+     goes on growing keeps them. Ctrl+F finds in Preview when you were last there, else in the
+     chat; Enter goes to the next, Shift+Enter back, Esc closes. Folded steps aren't searched. */
+
+  const CAN_FIND = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
+
+  function findRoot(scope) {
+    return scope === "preview" ? $("#cx-pane-preview .cx-prev-body") : $("#cx-thread");
+  }
+
+  function placeFind() {
+    const f = C.find;
+    if (!f) return;
+    const host = f.scope === "preview" ? $("#cx-pane-preview") : $("#cx-scroll");
+    if (!host) { closeFind(); return; }
+    const r = host.getBoundingClientRect();
+    f.bar.style.top = `${Math.max(8, r.top + 8)}px`;
+    f.bar.style.right = `${Math.max(8, window.innerWidth - r.right + 18)}px`;
+  }
+
+  function openFind(scope) {
+    if (scope === "preview" && !findRoot("preview")) scope = "chat";
+    const picked = (window.getSelection && String(window.getSelection())) || "";
+    const query = picked && !picked.includes("\n") && picked.length < 80 ? picked : (C.find ? C.find.query : C.lastFind || "");
+    closeFind(false);
+    const input = el("input", { class: "cx-find-input", type: "text", value: query, spellcheck: "false",
+      placeholder: scope === "preview" ? "Find in this file" : "Find in this chat", "aria-label": scope === "preview" ? "Find in this file" : "Find in this chat" });
+    const count = el("small", { class: "cx-find-count", "aria-live": "polite" });
+    const bar = el("div", { class: "cx-find", id: "cx-find", role: "search" }, icon("search", "small"), input, count,
+      el("button", { class: "cx-icon-btn", type: "button", title: "Previous (Shift+Enter)", onclick: () => findStep(-1) }, el("span", { class: "cx-find-up" }, icon("down", "small"))),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Next (Enter)", onclick: () => findStep(1) }, icon("down", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Close (Esc)", onclick: () => closeFind() }, icon("x", "small")));
+    input.addEventListener("input", () => { C.find.query = input.value; C.find.at = 0; findRun(true); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); }
+    });
+    C.find = { scope, query, at: 0, ranges: [], bar, input, count };
+    document.body.append(bar);
+    placeFind();
+    input.focus();
+    input.select();
+    findRun(true);
+  }
+
+  function closeFind(back = true) {
+    const f = C.find;
+    if (!f) return;
+    C.lastFind = f.query;
+    if (CAN_FIND) { CSS.highlights.delete("cx-find"); CSS.highlights.delete("cx-find-now"); }
+    f.bar.remove();
+    C.find = null;
+    if (back && f.scope === "chat") focusComposer();
+  }
+
+  /* Every match of the words in what shows (case doesn't matter; a match may cross the parts
+     a highlighted line is made of). */
+  function findRun(go = false) {
+    const f = C.find;
+    if (!f) return;
+    const root = findRoot(f.scope);
+    const words = f.query.trim().toLowerCase();
+    f.ranges = [];
+    if (root && words) {
+      const nodes = [];
+      const starts = [];
+      let text = "";
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => {
+        const host = n.parentElement;
+        if (!host || host.closest("[hidden], .cx-msg-hidden, script, style, button.cx-icon-btn")) return NodeFilter.FILTER_REJECT;
+        return host.getClientRects().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      } });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        nodes.push(n); starts.push(text.length); text += n.nodeValue.toLowerCase();
+      }
+      const where = (at) => {  // the text node an index of `text` falls in
+        let lo = 0, hi = nodes.length - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
+        return lo;
+      };
+      for (let i = text.indexOf(words); i >= 0 && f.ranges.length < 5000; i = text.indexOf(words, i + words.length)) {
+        const a = where(i), b = where(i + words.length - 1);
+        const range = new Range();
+        range.setStart(nodes[a], i - starts[a]);
+        range.setEnd(nodes[b], i + words.length - starts[b]);
+        f.ranges.push(range);
+      }
+    }
+    if (f.at >= f.ranges.length) f.at = Math.max(0, f.ranges.length - 1);
+    paintFind(go);
+  }
+
+  function paintFind(go) {
+    const f = C.find;
+    if (!f) return;
+    const now = f.ranges[f.at];
+    if (CAN_FIND) {
+      CSS.highlights.set("cx-find", new Highlight(...f.ranges));
+      if (now) CSS.highlights.set("cx-find-now", new Highlight(now)); else CSS.highlights.delete("cx-find-now");
+    }
+    f.count.textContent = !f.query.trim() ? "" : f.ranges.length ? `${f.at + 1} of ${f.ranges.length}` : "No results";
+    f.bar.classList.toggle("none", Boolean(f.query.trim()) && !f.ranges.length);
+    if (go && now) {
+      const host = now.startContainer.parentElement;
+      if (host) host.scrollIntoView({ block: "center" });
+    }
+  }
+
+  function findStep(by) {
+    const f = C.find;
+    if (!f || !f.ranges.length) return;
+    f.at = (f.at + by + f.ranges.length) % f.ranges.length;
+    paintFind(true);
+  }
+
+  /* The chat or the file changed under it: the matches again, at the same place. */
+  function findAgain(scope) {
+    if (C.find && C.find.scope === scope && C.find.query.trim()) findRun(false);
   }
 
   /* ---------- the page ---------- */
@@ -1403,6 +1579,7 @@
       gitChips(git),
       el("span", { class: "spacer" }),
       title,
+      el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
       el("button", { class: "cx-icon-btn", type: "button", title: "More", onclick: (e) => popover(e.currentTarget, [{ options: [
         { label: "Rename", icon: "pencil", run: rename },
         { label: "Name it with AI", icon: "sparkle", run: nameWithAI },
@@ -1415,8 +1592,29 @@
       ] }], "down") }, icon("dots")));
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
-    scroll.addEventListener("scroll", saveScroll, { passive: true });
-    return [head, scroll, terminalPanel(), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
+    scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
+    const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
+      "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
+    return [head, scroll, el("div", { class: "cx-jump-row" }, jump), terminalPanel(), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
+  }
+
+  /* Scrolled up: an arrow over the message box takes you to the latest; it shows a dot when
+     something new came in meanwhile (story 259). */
+  function drawJump(fresh = false) {
+    const jump = $("#cx-jump");
+    if (!jump) return;
+    const away = !nearBottom();
+    if (!away) C.unseen = false;
+    else if (fresh) C.unseen = true;
+    jump.hidden = !away;
+    jump.classList.toggle("new", away && Boolean(C.unseen));
+  }
+
+  function jumpToLatest() {
+    const s = $("#cx-scroll");
+    if (s) s.scrollTo({ top: s.scrollHeight, behavior: "smooth" });
+    C.unseen = false;
+    drawJump();
   }
 
   function emptyThread() {
@@ -1461,7 +1659,7 @@
   /* A mention in the box, opened (story 248): a file in Preview, a folder in the Files tab. */
   function openMention(m) {
     if (m.kind === "folder") showInTree(m.path);
-    else openFilePreview(m.path, m.from || 1);
+    else openFilePreview(m.path, m.from || 1, 300, m.to || 0);
   }
 
   /* An attachment, looked at before (or after) it's sent (story 248): a project file opens in
@@ -1527,9 +1725,43 @@
     if (!res || !res.ok) { toast((res && res.error) || "Couldn't start voice recording.", true); return; }
     C.dictating = true;
     C.dictateStart = Date.now();
+    const box = $("#cx-input");
+    if (box) {  // what you say shows here as you say it (story 264), between what was typed
+      const start = box.selectionStart != null ? box.selectionStart : box.value.length;
+      const end = box.selectionEnd != null ? box.selectionEnd : box.value.length;
+      C.dictateAround = { before: box.value.slice(0, start), after: box.value.slice(end), typed: box.value };
+      box.readOnly = true;
+      box.classList.add("dictating");
+    }
     clearInterval(C.dictateTimer);
-    C.dictateTimer = setInterval(updateDictateButton, 250);
+    C.dictateTimer = setInterval(() => { updateDictateButton(); liveDictation(); }, 250);
     updateDictateButton();
+  }
+
+  /* The words heard so far, in the box (the page asks twice a second; one question at a time). */
+  async function liveDictation() {
+    if (!C.dictating || C.dictatePeek || Date.now() - (C.dictatePeekAt || 0) < 450) return;
+    C.dictatePeek = true;
+    C.dictatePeekAt = Date.now();
+    try {
+      const res = await call("codoh_dictate_text");
+      if (C.dictating && res && res.ok) putDictation(String(res.text || "").trim());
+    } finally { C.dictatePeek = false; }
+  }
+
+  /* `text` where the dictation goes, with what was typed around it; the caret after it. */
+  function putDictation(text) {
+    const box = $("#cx-input");
+    const around = C.dictateAround;
+    if (!box || !around) return;
+    const lead = text && around.before && !/\s$/.test(around.before) ? " " : "";
+    const trail = text && around.after && !/^\s/.test(around.after) ? " " : "";
+    box.value = `${around.before}${lead}${text}${trail}${around.after}`;
+    const caret = around.before.length + lead.length + text.length;
+    box.setSelectionRange(caret, caret);
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    box.scrollTop = box.scrollHeight;
   }
 
   async function finishDictation(cancel = false) {
@@ -1537,24 +1769,21 @@
     C.dictating = false;
     clearInterval(C.dictateTimer);
     updateDictateButton();
-    const res = await call("codoh_dictate_stop", cancel);
-    if (cancel) return;
-    if (!res || !res.ok) { toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
-    const text = String(res.text || "").trim();
-    if (!text) { toast("Didn't catch any speech."); return; }
     const box = $("#cx-input");
+    if (box) box.classList.add("finishing");  // the last words are still being written
+    const res = await call("codoh_dictate_stop", cancel);
+    const around = C.dictateAround;
+    C.dictateAround = null;
+    if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
+    const restore = () => { if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } };
+    if (cancel) { restore(); updateSend(); return; }
+    if (!res || !res.ok) { restore(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
+    const text = String(res.text || "").trim();
+    if (!text) { restore(); toast("Didn't catch any speech."); return; }
     if (!box) return;
-    const start = box.selectionStart != null ? box.selectionStart : box.value.length;
-    const end = box.selectionEnd != null ? box.selectionEnd : box.value.length;
-    const before = box.value.slice(0, start);
-    const after = box.value.slice(end);
-    const lead = before && !/\s$/.test(before) ? " " : "";
-    const trail = after && !/^\s/.test(after) ? " " : "";
-    box.value = `${before}${lead}${text}${trail}${after}`;
-    const caret = before.length + lead.length + text.length;
-    box.setSelectionRange(caret, caret);
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    C.dictateAround = around || { before: box.value, after: "", typed: box.value };
+    putDictation(text);
+    C.dictateAround = null;
     box.focus();
     updateSend();
   }
@@ -2062,7 +2291,7 @@
 
   function refreshInspector() {
     if (C.inspectorTab === "files") { C.treeCache.clear(); loadTree(""); }
-    else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1);
+    else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1, 300, C.preview.focusEnd || 0);
     else if (C.inspectorTab === "changes") loadChanges();
   }
 
@@ -2186,9 +2415,12 @@
     toast(`Attached ${res.attachment.name}`);
   }
 
-  async function openFilePreview(relPath, line = 1, limit = 300) {
+  async function openFilePreview(relPath, line = 1, limit = 300, end = 0) {
     if (!C.chat) return;
     const rel = toRelPath(relPath);
+    line = Number(line || 1);
+    end = Number(end || 0) > line ? Number(end) : 0;
+    if (end) limit = Math.max(limit, end - line + 120);  // the whole block, and some around it
     C.inspectorTab = "preview";
     C.changesOpen = true;
     syncInspectorChips();
@@ -2196,7 +2428,7 @@
     if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
     const markdownFile = isMarkdownFile(rel);
     const [result, doc] = await Promise.all([
-      call("codoh_read_file", C.chat.folder, rel, Number(line || 1), limit),
+      call("codoh_read_file", C.chat.folder, rel, end ? Math.round((line + end) / 2) : line, limit),
       markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
     ]);
     if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
@@ -2208,6 +2440,7 @@
       return;
     }
     C.preview = result;
+    if (line > 1) { result.focus = line; result.focusEnd = end || line; }
     C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
     if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
     drawPreview();
@@ -2355,6 +2588,7 @@
     const bar = el("div", { class: "cx-prev-bar" },
       switcher,
       el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Find in this file (Ctrl+F)", "aria-label": "Find in this file", onclick: () => openFind("preview") }, icon("search", "small")),
       rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
@@ -2371,6 +2605,7 @@
     if (rendered) {
       const scroller = el("div", { class: "cx-prev-body cx-doc-scroll" }, rendered.doc);
       pane.replaceChildren(bar, scroller);
+      requestAnimationFrame(() => findAgain("preview"));
       if (C.pendingHash) { const hash = C.pendingHash; C.pendingHash = ""; requestAnimationFrame(() => scrollToHeading(hash)); }
       return;
     }
@@ -2379,25 +2614,27 @@
     const sel = C.lineSel && C.lineSel.path === p.path ? C.lineSel : null;
     (p.lines || []).forEach((text, i) => {
       const no = (p.start || 1) + i;
-      const isFocus = p.focus && no === p.focus;
+      const isFocus = p.focus && no >= p.focus && no <= (p.focusEnd || p.focus);
       const picked = sel && no >= sel.from && no <= sel.to;
       const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
         el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
         el("span", {}, highlight(text || " ", p.lang || "")));
-      if (isFocus) focusRow = row;
+      if (isFocus && !focusRow) focusRow = row;
       body.append(row);
     });
     const note = p.truncated
       ? el("div", { class: "cx-prev-note" },
         el("span", {}, `Showing lines ${p.start}–${p.end} of ${p.total}`),
-        p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500) }, "Show more") : null)
+        p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500, p.focusEnd || 0) }, "Show more") : null)
       : null;
     const mention = sel ? el("div", { class: "cx-prev-mention" },
       el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
       el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
       el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => { C.lineSel = null; drawPreview(); } }, icon("x", "small"))) : null;
     pane.replaceChildren(bar, body, note, mention);
-    if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => findAgain("preview"));
+    const block = p.focusEnd && p.focusEnd > p.focus;  // a block: from its first line, as much as fits
+    if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: block ? "start" : "center" }));
   }
 
   function drawRepoTree() {
@@ -3756,6 +3993,8 @@
       }
     }
     if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
+    drawJump(result.items.length > 0 && !first);
+    if (result.items.length) findAgain("chat");
   }
 
   /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
@@ -3970,6 +4209,7 @@
 
   function hide() {
     saveScroll();
+    closeFind(false);
     if (C.dictating) finishDictation(true);
     C.visible = false;
     clearTimeout(C.timer);
@@ -3983,10 +4223,20 @@
   document.addEventListener("mouseup", () => setTimeout(selectionChanged, 0));
   document.addEventListener("keyup", (e) => { if (e.shiftKey) selectionChanged(); });
   document.addEventListener("scroll", hideReplyButton, true);
+  document.addEventListener("mousedown", (e) => {
+    if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
+  }, true);
+  window.addEventListener("resize", placeFind);
   document.addEventListener("keydown", (e) => {
     if (!C.visible || !C.chat) return;
     const key = e.key.toLowerCase();
-    if (e.ctrlKey && !e.shiftKey && key === "b") {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "f" && !document.querySelector(".modal")) {
+      e.preventDefault();
+      openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : "chat");
+    } else if (e.key === "F3" && C.find) {
+      e.preventDefault();
+      findStep(e.shiftKey ? -1 : 1);
+    } else if (e.ctrlKey && !e.shiftKey && key === "b") {
       e.preventDefault();
       if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(C.inspectorTab || "files"); } else toggleSide();
     } else if (e.ctrlKey && !e.altKey && (e.key === "`" || e.code === "Backquote")) {
