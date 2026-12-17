@@ -731,7 +731,7 @@ window.PhoneCodoh = (() => {
     const out = [];
     for (const id of P.order) {
       const item = P.items.get(id);
-      if (!item || (item.kind === "user" && item.state === "queued")) continue;
+      if (!item || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;
       const last = out[out.length - 1];
       const asked = item.kind === "side" && out.find((b) => b.kind === "user" && b.key === item.parent);
       if (asked) asked.items.push(item);  // a side answer sits under its question
