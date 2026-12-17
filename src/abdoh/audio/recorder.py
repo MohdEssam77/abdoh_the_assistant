@@ -7,6 +7,10 @@ import numpy as np
 from abdoh.audio.mic import BYTES_PER_SECOND
 
 MIN_THRESHOLD = 300.0
+# Someone who has talked this long is saying something long: a short breath between two
+# sentences ("... and then solve. So basically ...") must not end the recording.
+LONG_TALK_SECONDS = 4.0
+LONG_PAUSE_SECONDS = 1.2
 MAX_THRESHOLD = 1500.0
 
 
@@ -42,19 +46,23 @@ def record_until_silence(
     silence_seconds: float = 1.0,
     max_seconds: float = 10.0,
     wait_seconds: float | None = None,
+    long_pause_seconds: float | None = None,
 ) -> bytes:
     """Read blocks until `silence_seconds` of quiet after speech, or `max_seconds` total.
 
     Before any speech is heard, recording stops after `wait_seconds` of quiet
-    (defaults to `silence_seconds`). Returns b"" if no speech was heard at all.
+    (defaults to `silence_seconds`). Once `LONG_TALK_SECONDS` of speech were heard, the pause
+    that ends it is `long_pause_seconds` (if longer). Returns b"" if no speech was heard at all.
     """
     wait_seconds = silence_seconds if wait_seconds is None else wait_seconds
     # Count bytes rather than seconds to avoid float drift.
     max_bytes = round(max_seconds * BYTES_PER_SECOND)
     silence_bytes = round(silence_seconds * BYTES_PER_SECOND)
     wait_bytes = round(wait_seconds * BYTES_PER_SECOND)
+    long_bytes = round(max(silence_seconds, long_pause_seconds or 0) * BYTES_PER_SECOND)
+    long_talk = round(LONG_TALK_SECONDS * BYTES_PER_SECOND)
     chunks: list[bytes] = []
-    total = quiet = 0
+    total = quiet = spoken = 0
     heard_speech = False
     while total < max_bytes:
         block = read()
@@ -63,8 +71,10 @@ def record_until_silence(
         if is_speech(block):
             heard_speech = True
             quiet = 0
+            spoken += len(block)
         else:
             quiet += len(block)
-        if quiet >= (silence_bytes if heard_speech else wait_bytes):
+        pause = long_bytes if spoken >= long_talk else silence_bytes
+        if quiet >= (pause if heard_speech else wait_bytes):
             break
     return b"".join(chunks) if heard_speech else b""

@@ -369,9 +369,7 @@ def test_spoken_text_keeps_file_names_and_drops_paths():
     said = notice("done", "", text=(
         "Done. I changed `src/abdoh/codoh/voice.py` and C:\\codex\\abdoh\\tests\\test_x.py:42. "
         "See https://example.com/x for more."))  # fmt: skip
-    assert said == (
-        "Codoh is done: Done. I changed voice.py and test_x.py. See the link for more."
-    )
+    assert said == ("Codoh is done: Done. I changed voice.py and test_x.py. See the link for more.")
     assert spoken("**Summary**\n\n- Added tests\n- Ran ./scripts/build.ps1") == (
         "Summary. Added tests. Ran build.ps1."
     )

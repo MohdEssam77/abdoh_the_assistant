@@ -19,9 +19,7 @@ def release(tag="v0.4.0", asset=True, **extra):
     data = {
         "tag_name": tag,
         "html_url": f"https://github.com/x/y/releases/tag/{tag}",
-        "assets": [{"name": ASSET, "browser_download_url": dl}]
-        if asset
-        else [],
+        "assets": [{"name": ASSET, "browser_download_url": dl}] if asset else [],
     }
     return {**data, **extra}
 

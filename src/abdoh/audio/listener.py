@@ -6,7 +6,13 @@ import time
 from collections.abc import Callable
 
 from abdoh.audio.mic import BYTES_PER_SECOND
-from abdoh.audio.recorder import energy_detector, estimate_threshold, peak, record_until_silence
+from abdoh.audio.recorder import (
+    LONG_PAUSE_SECONDS,
+    energy_detector,
+    estimate_threshold,
+    peak,
+    record_until_silence,
+)
 from abdoh.audio.wakeword import WakeWordEngine, wait_for_trigger
 from abdoh.config import Config
 from abdoh.speech.tts import Speaker
@@ -147,6 +153,7 @@ def _after_wake_word(
         cfg.silence_seconds,
         cfg.max_record_seconds,
         wait_seconds=WAKE_WAIT_SECONDS,
+        long_pause_seconds=LONG_PAUSE_SECONDS,
     )
     if not audio:  # only the wake word, or a wake-up by mistake: nothing to say
         sound = b"".join(waited)
@@ -233,6 +240,7 @@ def _push_to_talk(
             cfg.silence_seconds,
             cfg.max_record_seconds,
             wait_seconds=wait_seconds,
+            long_pause_seconds=LONG_PAUSE_SECONDS,
         )
         if not audio:
             on_nothing(loudest)

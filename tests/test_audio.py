@@ -39,6 +39,24 @@ def test_record_stops_after_silence():
     assert len(audio) == 15 * 3200
 
 
+def test_a_breath_in_a_long_request_does_not_end_it():
+    """After 4 s of talking, a 0.8 s pause is a breath between sentences, not the end."""
+    breath = [silent_block()] * 8  # 0.8 s
+    mic = FakeMic([tone_block()] * 50 + breath + [tone_block()] * 5 + [silent_block()] * 50)
+    audio = record_until_silence(
+        mic.read, energy_detector(500), silence_seconds=0.6, long_pause_seconds=1.2
+    )
+    assert len(audio) == (50 + 8 + 5 + 12) * 3200  # the words after the breath are kept
+
+
+def test_a_short_request_still_ends_at_the_usual_pause():
+    mic = FakeMic([tone_block()] * 10 + [silent_block()] * 50)
+    audio = record_until_silence(
+        mic.read, energy_detector(500), silence_seconds=0.6, long_pause_seconds=1.2
+    )
+    assert len(audio) == (10 + 6) * 3200
+
+
 def test_record_stops_at_max():
     mic = FakeMic([tone_block()] * 500)
     record_until_silence(mic.read, energy_detector(500), silence_seconds=1.0, max_seconds=2.0)

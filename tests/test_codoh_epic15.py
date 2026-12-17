@@ -325,12 +325,8 @@ def test_ai_planner_pre_filter_and_json_parser():
 
     assert steps.needs_planner("Fix the login bug in auth.py", GROUPS) is False
     assert steps.needs_planner("@GPT-6.2 fix the typo in README", GROUPS) is False
-    assert (
-        steps.needs_planner("Brainstorm this idea and discuss it with GPT-6.2", GROUPS) is True
-    )
-    assert (
-        steps.needs_planner("Plan with Opus 5.5 and implement with GPT-6.2", GROUPS) is True
-    )
+    assert steps.needs_planner("Brainstorm this idea and discuss it with GPT-6.2", GROUPS) is True
+    assert steps.needs_planner("Plan with Opus 5.5 and implement with GPT-6.2", GROUPS) is True
 
     mode, parsed = steps.parse_planner_json('{"mode": "single"}', GROUPS, own)
     assert mode == "single" and parsed is None

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech_detector
 from abdoh.audio.mic import BYTES_PER_SECOND, MicrophoneError
-from abdoh.audio.recorder import record_until_silence
+from abdoh.audio.recorder import LONG_PAUSE_SECONDS, record_until_silence
 from abdoh.audio.wakeword import NoWakeWord, WakeWordEngine
 from abdoh.config import ClaudeConfig, Config, save_api_key
 from abdoh.events import Bus
@@ -80,8 +80,9 @@ INTERRUPTION_WAIT_SECONDS = 1.0
 # A word or two said this soon after your request, before any of the answer: you were still
 # saying what you wanted ("... in Berlin"), not someone else in the room.
 CONTINUE_SECONDS = 3.0
-# Continuation merges at most once and only onto short incomplete utterances: a long video or
-# background conversation must never snowball into endlessly growing bubbles.
+# Continuation merges at most once: a long video or background conversation must never
+# snowball into endlessly growing bubbles. A long request takes its continuation only when it
+# follows straight on (within CONTINUE_SECONDS): you paused for breath, you weren't done.
 MAX_CONTINUE_CHARS = 140
 MAX_CONTINUE_MERGES = 1
 # Shown (never said) after "stop listening".
@@ -2198,6 +2199,7 @@ class Daemon:
             items = store.list_routines()
             if not items:
                 return "You don't have any routines yet."
+
             def line(r) -> str:
                 notes = f", notes: {r.notes[:80]}" if r.notes else ""
                 return f"{r.name} ({r.schedule}, {r.status}{notes})"
@@ -2648,6 +2650,7 @@ class Daemon:
                 self.cfg.silence_seconds,
                 self.cfg.max_record_seconds,
                 wait_seconds=INTERRUPTION_WAIT_SECONDS,
+                long_pause_seconds=LONG_PAUSE_SECONDS,
             )
             text = self.transcriber.transcribe(before + audio) if self.transcriber else ""
         finally:
@@ -2679,13 +2682,10 @@ class Daemon:
             return ""
         # While still thinking (no answer yet), never let an uncertain wake, an already-long
         # transcript, or a second continuation abort Claude and snowball into growing bubbles.
+        straight_on = began - self._last_exchange < CONTINUE_SECONDS
         if kind == "request" and not self._answered:
-            too_long = len(self._request) > MAX_CONTINUE_CHARS
-            if (
-                self._turn_uncertain_wake
-                or self._merged_count >= MAX_CONTINUE_MERGES
-                or too_long
-            ):
+            too_long = len(self._request) > MAX_CONTINUE_CHARS and not straight_on
+            if self._turn_uncertain_wake or self._merged_count >= MAX_CONTINUE_MERGES or too_long:
                 log.info(
                     "Ignoring speech while thinking (uncertain=%s, merges=%d, len=%d)",
                     self._turn_uncertain_wake,
@@ -2705,9 +2705,8 @@ class Daemon:
         merging = (
             kind == "request"
             and not self._answered
-            and began - self._last_exchange < CONTINUE_SECONDS
+            and straight_on
             and self._merged_count < MAX_CONTINUE_MERGES
-            and len(self._request) <= MAX_CONTINUE_CHARS
         )
         earlier = self._request if merging else ""
         self.stop_speaking()
@@ -3853,11 +3852,7 @@ class Daemon:
                 chunks, size = [], 0
                 limit = BYTES_PER_SECOND * 120
                 stop_req = request["stop"]
-                while (
-                    size < limit
-                    and not stop_req.is_set()
-                    and not self.stop_event.is_set()
-                ):
+                while size < limit and not stop_req.is_set() and not self.stop_event.is_set():
                     block = mic.read()
                     chunks.append(block)
                     size += len(block)

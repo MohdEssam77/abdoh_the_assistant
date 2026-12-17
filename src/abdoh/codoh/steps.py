@@ -47,8 +47,27 @@ ROUNDS, MAX_ROUNDS, MAX_TALKERS = 3, 6, 3
 _ROUNDS = re.compile(r"\b(\d+|one|two|three|four|five|six)\s+rounds?\b", re.I)
 _NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 _NOT_NAMES = {
-    "and", "the", "it", "plan", "let", "have", "with", "to", "a", "on", "how", "for",
-    "openai", "google", "anthropic", "meta", "amazon", "microsoft", "apple", "nvidia", "cohere",
+    "and",
+    "the",
+    "it",
+    "plan",
+    "let",
+    "have",
+    "with",
+    "to",
+    "a",
+    "on",
+    "how",
+    "for",
+    "openai",
+    "google",
+    "anthropic",
+    "meta",
+    "amazon",
+    "microsoft",
+    "apple",
+    "nvidia",
+    "cohere",
 }
 _DISCUSS_WORD = re.compile(
     r"\b(?:discuss|discussion|debate|argue|talk\s+(?:it\s+)?(?:over|through))\b", re.I
@@ -316,8 +335,10 @@ def _same_model_parallel(part: str, groups: list[dict], own: dict | None) -> lis
     m = _SAME_MODEL_MULTI.search(part)
     if not m:
         return None
-    count = int(m.group("count")) if m.group("count").isdigit() else _NUMBERS.get(
-        m.group("count").lower(), 2
+    count = (
+        int(m.group("count"))
+        if m.group("count").isdigit()
+        else _NUMBERS.get(m.group("count").lower(), 2)
     )
     query = m.group("model").strip()
     found = _match(query, groups)
@@ -396,9 +417,9 @@ def _broadcast_parallel(part: str, groups: list[dict], own: dict | None) -> list
     if not task:
         first_start = spans[0][0]
         task = " ".join(words[:first_start]).strip(" ,.:;")
-        task = re.sub(
-            r"^(?:have|let|ask|get|use|using|with|both)\s+", "", task, flags=re.I
-        ).strip(" ,.:;")
+        task = re.sub(r"^(?:have|let|ask|get|use|using|with|both)\s+", "", task, flags=re.I).strip(
+            " ,.:;"
+        )
     if not task:
         return None
     return [
@@ -946,8 +967,17 @@ def _has_model_word(text: str, groups: list[dict]) -> bool:
                 if ": " in cleaned:
                     cleaned = cleaned.split(": ", 1)[1]
                 for w in re.findall(r"[a-z][a-z0-9.-]{2,}", cleaned):
-                    if w not in _NOT_NAMES and w not in ("default", "pro", "high", "low", "mini",
-                                                         "flash", "auto", "latest", "medium"):
+                    if w not in _NOT_NAMES and w not in (
+                        "default",
+                        "pro",
+                        "high",
+                        "low",
+                        "mini",
+                        "flash",
+                        "auto",
+                        "latest",
+                        "medium",
+                    ):
                         model_words.add(w)
     return bool(tokens & model_words)
 
