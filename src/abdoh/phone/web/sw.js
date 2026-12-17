@@ -4,9 +4,9 @@
    It also shows the notifications your computer sends while the app is closed (story 158). */
 "use strict";
 
-const CACHE = "abdoh-phone-6";
+const CACHE = "abdoh-phone-7";
 const SHARED = "abdoh-share"; // what Android's share sheet sent, until the page takes it
-const PAGE = ["./", "index.html", "phone.css", "phone.js", "codoh.css", "codoh.js", "markdown.js", "mentions.js", "graph.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
+const PAGE = ["./", "index.html", "phone.css", "phone.js", "codoh.css", "codoh.js", "markdown.js", "mentions.js", "graph.js", "logos.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PAGE)).then(() => self.skipWaiting()));

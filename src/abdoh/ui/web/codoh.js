@@ -654,17 +654,12 @@
     return node;
   }
 
-  const AVATARS = {
-    claude: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l1.6 6.3 6.2-2.2-4.4 5 4.4 5-6.2-2.2L12 21.5l-1.6-6.3-6.2 2.2 4.4-5-4.4-5 6.2 2.2z"/></svg>',
-    codex: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 8l4 4-4 4"/><path d="M13 16.5h5"/></svg>',
-    opencode: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>',
-    antigravity: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"/></svg>',
-    chatgpt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3.5 19.4 7.8v8.4L12 20.5 4.6 16.2V7.8z"/><path d="M12 8v8M8.5 10l7 4M15.5 10l-7 4"/></svg>',
-  };
-
-  function avatar(agent) {
-    const kind = AVATARS[agent] ? agent : "claude";
-    return el("span", { class: `cx-avatar ${kind}`, title: AGENT[agent] || "" }, el("span", { html: AVATARS[kind] }));
+  /* The model's own logo (logos.js): Claude, OpenAI, Gemini, Qwen, ...; else the agent's. */
+  function avatar(by) {
+    const who = typeof by === "string" ? { agent: by } : by || {};
+    const key = window.Logos.of(who);
+    return el("span", { class: `cx-avatar logo-${key}${window.Logos.mono(key) ? " mono" : ""}`, title: AGENT[who.agent] || "" },
+      el("span", { html: window.Logos.svg(key) }));
   }
 
   function itemNode(item) {
@@ -690,7 +685,7 @@
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
-        return el("div", { class: `cx-msg ai${named ? " named" : ""}` }, avatar(by.agent),
+        return el("div", { class: `cx-msg ai${named ? " named" : ""}` }, avatar(by),
           el("div", { class: "cx-ai-main" },
             named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
               el("small", {}, paidBy(by, !by.model))) : null,
@@ -1128,7 +1123,7 @@
         host.classList.toggle("folded", !isOpen());
         head.setAttribute("aria-expanded", String(isOpen()));
       } },
-    avatar(by.agent),
+    avatar(by),
     el("span", { class: "cx-step-who" }, el("small", {}, `Step ${item.n} of ${item.of} · ${kindLabel}${round}`),
       el("b", {}, folded && item.summary ? item.summary : item.name || modelName(by))),
     el("span", { class: "spacer" }),

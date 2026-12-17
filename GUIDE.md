@@ -2102,6 +2102,9 @@ What comes with Abdoh or is downloaded when you choose it, and whose it is:
 - **Board:** KaTeX and its mhchem extension (MIT), Graphviz through `@viz-js/viz` (MIT; Graphviz
   EPL 1.0, Expat MIT), Mermaid (MIT): see `src/abdoh/ui/web/vendor/*/README.md`. Photos keep
   their own credit and license (Wikimedia Commons, Openverse), shown under each one.
+- **Codoh's model logos** (Claude, OpenAI, Gemini, Qwen, DeepSeek, Mistral, Meta, Grok, Kimi,
+  Zhipu, MiniMax, OpenCode, OpenRouter): LobeHub's icons (MIT), in `src/abdoh/ui/web/logos.js`.
+  The marks belong to their makers; each chat shows the logo of the model that answered.
 - **Speech recognition:** NVIDIA Parakeet TDT 0.6B v3 and v2, Canary 180M Flash and 1B v2
   (CC-BY-4.0, NVIDIA; ONNX exports by istupakov, run by `onnx-asr`, MIT); OpenAI Whisper (MIT;
   CTranslate2 conversions by Systran and deepdml, run by `faster-whisper`, MIT).

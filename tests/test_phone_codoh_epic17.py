@@ -201,7 +201,7 @@ def test_dictation_is_only_text_for_the_box(tmp_path):
 
 def test_the_windows_scripts_the_phone_uses_are_served(tmp_path):
     world, codoh, app, key = setup(tmp_path)
-    for name in ("markdown.js", "mentions.js", "graph.js"):
+    for name in ("markdown.js", "mentions.js", "graph.js", "logos.js"):
         response, _ = call(app, "GET", f"/{name}")
         assert response.status == 200, name
     assert call(app, "GET", "/codoh.js")[0].status in (200, 404)

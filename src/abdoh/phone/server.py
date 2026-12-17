@@ -38,7 +38,8 @@ SHARED_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HOST = "127.0.0.1"
 MAX_JSON = 64 * 1024
-SHARED = ("board.js", "markdown.js", "mentions.js", "graph.js")  # the window's, for the phone
+# the window's scripts, for the phone
+SHARED = ("board.js", "markdown.js", "mentions.js", "graph.js", "logos.js")
 MAX_VOICE = 60 * 16000 * 2  # a minute of 16 kHz 16-bit audio
 TYPES = {
     ".html": "text/html; charset=utf-8",
