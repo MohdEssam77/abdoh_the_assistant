@@ -15,8 +15,11 @@ from email.utils import parseaddr
 
 from abdoh.google.auth import GoogleError
 from abdoh.google.calendar import (
+    ALL,
     FIND_AHEAD,
     FIND_BACK,
+    FOLLOWING,
+    THIS,
     WEEK,
     Calendar,
     free_lines,
@@ -256,6 +259,17 @@ def calendar_lookup(calendar: Calendar, arg: str, now: datetime | None = None) -
         return "Google Calendar", f"(Google Calendar couldn't be asked: {e})"
 
 
+def repeat_scope(which: str) -> str:
+    """Which of a repeating event to delete, from the AI's words: only this one (the default,
+    like Google's own first choice), this and the following ones, or all of them."""
+    words = str(which or "").lower()
+    if any(w in words for w in ("follow", "after", "later", "onward", "from this", "future")):
+        return FOLLOWING
+    if any(w in words for w in ("all", "every", "series", "whole")):
+        return ALL
+    return THIS
+
+
 def _guests(text: str) -> list[str]:
     """The guests' email addresses ("Anna <anna@x.org>, sam@y.com"); ValueError for a name
     without one."""
@@ -304,7 +318,7 @@ class CalendarChange:
             if verb in ("change", "move", "update"):
                 return self._change(*fields[:6])
             if verb in ("delete", "remove", "cancel"):
-                return self._delete(fields[0])
+                return self._delete(fields[0], fields[1])
         except (ValueError, GoogleError) as e:
             return str(e)
         return CALENDAR_UNKNOWN
@@ -375,22 +389,32 @@ class CalendarChange:
         self.ask_first(change)
         return f"{title_now} is {when_now}. Should I {_together(said)}?"
 
-    def _delete(self, event_id: str) -> str:
+    def _delete(self, event_id: str, which: str = "") -> str:
         old = self.calendar.event(event_id)
         tell = old["mine"] and bool(old["guests"])
+        scope = repeat_scope(which) if old.get("series") else THIS
+        done = {THIS: "Deleted it.", FOLLOWING: "Deleted it and every later one.",
+                ALL: "Deleted every one of them."}[scope]  # fmt: skip
 
         def delete() -> str:
             try:
-                self.calendar.delete(old["id"], tell)
+                self.calendar.delete(old["id"], tell, scope)
             except GoogleError as e:
                 return str(e)
-            log.info("Calendar: deleted an event")
-            return "Deleted it."
+            log.info("Calendar: deleted an event (%s)", scope)
+            return done
 
-        self.ask_first(delete)
         also = ", and tell the guests" if tell else ""
         when = spoken(old["start"], old["end"], self.now())
-        return f"Should I delete {old['title']}, {when}{also}?"
+        title = old["title"]
+        if scope == ALL:
+            question = f"Should I delete {title}, every time it repeats{also}?"
+        elif scope == FOLLOWING:
+            question = f"Should I delete {title}, {when}, and every later one{also}?"
+        else:
+            question = f"Should I delete {title}, {when}{also}?"
+        self.ask_first(delete, question)
+        return question
 
     def _show(self, title: str, said: str, place: str, more: list[str]) -> None:
         if self.show is None:
