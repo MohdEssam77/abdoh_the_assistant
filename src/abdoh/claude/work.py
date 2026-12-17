@@ -134,7 +134,9 @@ def inside_folders(
     return True
 
 
-def allowed(cfg: Config, tool: str, data: dict | None = None, base: Path | None = None) -> bool:
+def allowed(
+    cfg: Config, tool: str, data: dict | None = None, base: Path | None = None
+) -> bool:
     """An approval the agent asks for, answered by Abdoh's settings (and claude.folders)."""
     if str(tool or "").strip().lower() in WEB_TOOLS:
         return bool(cfg.claude.allow_web)

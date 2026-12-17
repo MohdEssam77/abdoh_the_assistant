@@ -74,8 +74,6 @@ def _check_public_https(url: str, resolve=None) -> None:
         raise PictureError("That picture didn't load.") from e
     if not infos or not all(_is_public_ip(info[4][0]) for info in infos):
         raise PictureError("I only open pictures from public web addresses.")
-
-
 TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp"}
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OPENVERSE = "https://api.openverse.org/v1/images/"

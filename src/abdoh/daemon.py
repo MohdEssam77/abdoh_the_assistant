@@ -2201,7 +2201,6 @@ class Daemon:
             items = store.list_routines()
             if not items:
                 return "You don't have any routines yet."
-
             def line(r) -> str:
                 notes = f", notes: {r.notes[:80]}" if r.notes else ""
                 return f"{r.name} ({r.schedule}, {r.status}{notes})"
@@ -2687,7 +2686,11 @@ class Daemon:
         straight_on = began - self._last_exchange < CONTINUE_SECONDS
         if kind == "request" and not self._answered:
             too_long = len(self._request) > MAX_CONTINUE_CHARS and not straight_on
-            if self._turn_uncertain_wake or self._merged_count >= MAX_CONTINUE_MERGES or too_long:
+            if (
+                self._turn_uncertain_wake
+                or self._merged_count >= MAX_CONTINUE_MERGES
+                or too_long
+            ):
                 log.info(
                     "Ignoring speech while thinking (uncertain=%s, merges=%d, len=%d)",
                     self._turn_uncertain_wake,
@@ -3854,7 +3857,11 @@ class Daemon:
                 chunks, size = request["chunks"], 0  # the live text reads them as they come
                 limit = BYTES_PER_SECOND * 120
                 stop_req = request["stop"]
-                while size < limit and not stop_req.is_set() and not self.stop_event.is_set():
+                while (
+                    size < limit
+                    and not stop_req.is_set()
+                    and not self.stop_event.is_set()
+                ):
                     block = mic.read()
                     chunks.append(block)
                     size += len(block)

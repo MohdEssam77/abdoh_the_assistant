@@ -271,29 +271,9 @@ def _set(codoh, words: str, agent_hint: str = "") -> Result:
             from abdoh.codoh import steps as runs
 
             for token in re.findall(r"[a-z][a-z0-9.+-]*", said):
-                if token in (
-                    "set",
-                    "switch",
-                    "mode",
-                    "effort",
-                    "to",
-                    "for",
-                    "on",
-                    "full",
-                    "access",
-                    "plan",
-                    "only",
-                    "ask",
-                    "first",
-                    "auto",
-                    "edit",
-                    "low",
-                    "medium",
-                    "high",
-                    "xhigh",
-                    "max",
-                    "default",
-                ):
+                if token in ("set", "switch", "mode", "effort", "to", "for", "on", "full",
+                             "access", "plan", "only", "ask", "first", "auto", "edit",
+                             "low", "medium", "high", "xhigh", "max", "default"):
                     continue
                 if runs.find(run, token) is not None:
                     target_agent = token

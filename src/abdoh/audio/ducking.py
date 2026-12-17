@@ -17,26 +17,24 @@ log = logging.getLogger(__name__)
 FOLLOW_SECONDS = 1.0  # how often the mixer is checked while the others are down
 
 # Known voice/video call programs (lowercase, without .exe): live calls are never paused.
-CALL_PROGRAMS = frozenset(
-    {
-        "teams",
-        "ms-teams",
-        "msteams",
-        "zoom",
-        "zoommeetings",
-        "discord",
-        "whatsapp",
-        "skype",
-        "slack",
-        "telegram",
-        "webex",
-        "cisco-webex",
-        "signal",
-        "viber",
-        "phoneexperiencehost",
-        "facetime",
-    }
-)
+CALL_PROGRAMS = frozenset({
+    "teams",
+    "ms-teams",
+    "msteams",
+    "zoom",
+    "zoommeetings",
+    "discord",
+    "whatsapp",
+    "skype",
+    "slack",
+    "telegram",
+    "webex",
+    "cisco-webex",
+    "signal",
+    "viber",
+    "phoneexperiencehost",
+    "facetime",
+})
 
 
 def is_call_session(session, capture_pids: set[int] | None = None, own_pid: int = 0) -> bool:
