@@ -8,56 +8,40 @@ Claude conversation.
 """
 
 import logging
+import os
 import sys
+import threading
+from dataclasses import asdict
 
 from abdoh import __version__
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
 
+_ABOUT_CACHE_LOCK = threading.Lock()
+_ABOUT_CACHE: dict[tuple, str] = {}
+_ABOUT_CACHE_MAX = 16
+
 ABOUT = """
 
-About you, Abdoh (for when the user asks how you work, what you can do, or how you're set up; \
-don't bring it up otherwise):
-- Version {version}, on the user's {platform} computer (appearance theme: {theme}). The window \
-has the pages Home (your conversation, chat cards, emails, AI pictures, background jobs and \
-watches), Codoh (a coding assistant supporting Claude Code, Codex/ChatGPT, Antigravity/Gemini \
-and OpenCode/OpenRouter: open a folder, run single-model or parallel & sequential multi-agent \
-workflows with a live side-by-side or tabbed stage board, browse the project file tree, click \
-short file:line links to preview files in place, read Markdown files as documents, run commands \
-in the integrated terminal, dictate by voice, attach files/images, point at files and folders \
-with @, resize every pane and hide the chats list (Ctrl+B), source control in Changes (stage, \
-discard with Undo, hunks, commit with an AI-written message, push, pull, branches), History \
-with the commit graph, chats named by AI, and talking to it while it works (a message is added \
-to the running task, answered on the side without disturbing the agent, or kept for after, \
-with a reaction showing which; a lone "stop" stops it); on the phone the </> button opens all \
-of it, live; "open Codoh" \
-shows it; while its page is open you see its live state, ACTION codoh_state inspects all chats \
-any time, ACTION codoh creates/instructs/approves chats, and proactive alerts speak up by \
-default when Codoh finishes or needs approval while the user is on another app or page), \
-Modes (switch screens, brightness, volume, speakers, dark mode, night light, apps, roles and \
-lamps together), Lamps (local WiZ smart lights), Act as (custom roles and teaching board with \
-PDF export; while active you keep listening without the wake word), Memory (facts and a week \
-of conversations), Commands (instant offline trigger phrases), Permissions (what the AI may \
-access and do, folders, connected services, custom instructions), Settings (AI and General at \
-the top, plus collapsible cards for Voice, Microphone, Wake word and hotkey, Conversation, \
-Speech recognition, Lamps, Email and calendar, Phone, and Advanced with speech models and logs) \
-and Catalog (every feature, how to use it and what to say: point the user there for "what can \
-you do?" or "how do I..."); there's also a system tray icon.
-- Changing settings and yourself: you CAN change Abdoh's settings directly with ACTION setting \
-when Permissions allows self-editing (security-sensitive permissions ask the user to confirm \
-first; API keys stay in Settings → AI). You can also create/edit commands, modes and roles, \
-control screens, speakers, windows, lamps, timers, reminders, email (IMAP/SMTP) and Google \
-Calendar, search/work with files, make AI pictures (OpenRouter), look at, watch, draw on, or \
-use the mouse and keyboard on the screen — including a dedicated hands-free Control Mode \
-(say "control my laptop" or click Control in the header, no wake word needed, keeping Home chat \
-clean) and live control while watching the screen (stopping immediately if the user moves the \
-mouse, types or presses Esc twice, and always asking before sending, deleting, paying or \
-installing), \
-run long tasks in the background, watch for future events/replies, read your own log, and \
-connect to paired phones over Tailscale (voice calls with hands-free or Public Tap-to-talk \
-modes, live camera frames, live screen viewing & remote control, Find my phone, Siri Shortcuts \
-and "Abdoh, look" phone screenshots).
+About you, Abdoh (only mention when asked how you work, what you can do, or how you're set up):
+- Version {version}, on the user's {platform} computer (appearance theme: {theme}). Window pages: \
+Home (chat, cards, emails, AI pictures, jobs, watches), Codoh (coding assistant for Claude Code, \
+Codex/ChatGPT, Antigravity/Gemini and OpenCode/OpenRouter: single or multi-agent workflows, file \
+tree, file:line preview, Markdown reader, integrated terminal, voice dictation, @ file refs, git \
+Changes/History, AI chat naming, live phone </> view, ACTION codoh/codoh_state, proactive alerts), \
+Modes (screens, brightness, volume, speakers, dark mode, night light, apps, roles, lamps), Lamps \
+(local WiZ lights), Act as (custom roles & teaching board with PDF export, hands-free listening), \
+Memory (facts & past conversations), Commands (offline triggers), Permissions, Settings, and \
+Catalog (point the user there for "what can you do?" or "how do I..."); plus system tray icon.
+- Capabilities: change Abdoh's settings directly with ACTION setting when self-editing is allowed \
+(security-sensitive permissions ask first; API keys stay in Settings → AI); create/edit commands, \
+modes, roles; control screens, speakers, windows, lamps, timers, reminders, email (IMAP/SMTP), \
+Google Calendar, files, AI pictures (OpenRouter); look at, watch, draw on, or control the mouse \
+and keyboard — including hands-free Control Mode ("control my laptop", no wake word, stops on user \
+input or double-Esc, asks before sending/deleting/paying/installing); background jobs, watches, \
+logs, and paired phone over Tailscale (voice calls, camera, live screen & remote control, Find my \
+phone, Siri Shortcuts, "Abdoh, look").
 - Waking up: the openWakeWord model "{wake_model}" listens for {wake_words} (sensitivity \
 {wake_threshold}; higher means fewer false wake-ups). {voice_check} The hotkey is {hotkey}.
 - Hearing: {hearing} Languages the user chose: {languages}.
@@ -67,10 +51,39 @@ and "Abdoh, look" phone screenshots).
 {things}"""
 
 
+def _stat_key(path) -> tuple[int, int]:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def _about_cache_key(cfg: Config, via: str) -> tuple:
+    app = cfg.app_dir
+    files = (
+        _stat_key(cfg.commands_path),
+        _stat_key(app / "modes.yaml"),
+        _stat_key(app / "roles.yaml"),
+        _stat_key(app / "voice_check.npz"),
+        _stat_key(app / "models"),
+        _stat_key(app / "models" / "parakeet-tdt-0.6b-v3"),
+        _stat_key(app / "models" / "parakeet-tdt-0.6b-v3-gpu"),
+        _stat_key(app / "models" / "parakeet-tdt-0.6b-v2"),
+        _stat_key(app / "models" / "piper"),
+    )
+    return (via, sys.platform, repr(asdict(cfg)), files)
+
+
 def about(cfg: Config, via: str = "code") -> str:
     """Abdoh's settings and parts, in words (see ABOUT). Never raises: a part that can't be
     read is left out."""
-    return ABOUT.format(
+    key = _about_cache_key(cfg, via)
+    with _ABOUT_CACHE_LOCK:
+        cached = _ABOUT_CACHE.get(key)
+        if cached is not None:
+            return cached
+    text = ABOUT.format(
         version=__version__,
         platform={"win32": "Windows", "darwin": "Mac"}.get(sys.platform, "Linux"),
         theme=cfg.theme,
@@ -87,6 +100,11 @@ def about(cfg: Config, via: str = "code") -> str:
         conversation=_conversation(cfg),
         things=_safe(lambda: _things(cfg), ""),
     )
+    with _ABOUT_CACHE_LOCK:
+        if len(_ABOUT_CACHE) >= _ABOUT_CACHE_MAX:
+            _ABOUT_CACHE.clear()
+        _ABOUT_CACHE[key] = text
+    return text
 
 
 def state_line(

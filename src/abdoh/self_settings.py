@@ -418,29 +418,28 @@ def view(cfg: Config) -> list[dict]:
 
 
 def for_claude(cfg: Config | None = None) -> str:
-    """The lines that tell Claude what it may change: the everyday ones explained, then every
+    """The lines that tell Claude what it may change: the everyday ones, then every
     other one with what it is now."""
     cfg = cfg or Config()
-    lines = []
+    lines = ["(Numeric settings also accept +N / -N for more or less.)"]
     for k in KNOBS:
         if k.kind == "bool":
-            what = "on or off"
+            what = "on|off"
         elif k.kind == "number":
-            what = f"{_num(k.low)} to {_num(k.high)}" + (f" {k.unit}" if k.unit else "")
-            what += ", or +N / -N for more or less"
+            unit = f" {k.unit}" if k.unit else ""
+            what = f"{_num(k.low)}..{_num(k.high)}{unit}"
         else:
-            what = " | ".join(value for value, _ in k.choices[:12])
-        about = f" ({k.help.rstrip('.')})" if k.help else ""
-        lines.append(f"{k.key}: {k.label}{about}: {what}")
-    lines.append("Every other setting, with what it is now (* : you ask the user first):")
+            what = "|".join(value for value, _ in k.choices[:12])
+        lines.append(f"{k.key}: {k.label}: {what}")
+    lines.append("Other settings (* ask user first):")
     for k in _OTHERS.values():
         now = current(k, cfg)
         if k.kind == "number":
-            what = f"{_num(k.low)} to {_num(k.high)}"
+            what = f"{_num(k.low)}..{_num(k.high)}"
         elif k.kind == "choice":
-            what = " | ".join(value or '""' for value, _ in k.choices[:12])
+            what = "|".join(value or '""' for value, _ in k.choices[:12])
         elif k.kind == "list":
-            what = "list" + (f" of {' | '.join(v for v, _ in k.choices)}" if k.choices else "")
+            what = "list" + (f" of {'|'.join(v for v, _ in k.choices)}" if k.choices else "")
         else:
             what = k.kind if k.kind == "bool" else "text"
         mark = "*" if k.key in TRUSTED else ""

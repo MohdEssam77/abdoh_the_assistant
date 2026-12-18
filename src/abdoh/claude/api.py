@@ -16,6 +16,7 @@ from abdoh.claude.brain import (
     Brain,
     BrainError,
     image_type,
+    stamped_user,
     system_prompt,
 )
 from abdoh.config import Config
@@ -59,14 +60,17 @@ class ApiBrain(Brain):
             content.append({"type": "image", "source": source})
         raw = self._raw_mode()
         state = "" if raw else self.state_now()  # the mode that's on, ... (abdoh.about.state_line)
-        text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
+        text = stamped_user(prompt, state) if state else prompt
         content.append({"type": "text", "text": text})
         model = self.cfg.claude.model
         system = (
             RAW_SYSTEM
             if raw
             else system_prompt(
-                self.cfg, about=about(self.cfg, "api"), work=work.name_for(self.cfg, "api")
+                self.cfg,
+                about=about(self.cfg, "api"),
+                work=work.name_for(self.cfg, "api"),
+                stamped=True,
             )
         )
         params: dict = {

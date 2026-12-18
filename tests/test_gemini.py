@@ -215,7 +215,7 @@ def test_the_plan_does_the_request_as_an_agent(tmp_path):
     assert len(fake.procs) == 1 and len(fake.asked("session/new")) == 1
     assert plan.brain.remembers is True
     assert "You are Abdoh" not in asked[4][0]["text"]
-    assert asked[4][0]["text"] == "[Abdoh now: no mode on]\nand tomorrow?"
+    assert asked[4][0]["text"].endswith("[Abdoh now: no mode on]\nand tomorrow?")
     assert plan.brain.ai() == "Gemini" and "Antigravity" in brains_about(plan.cfg)
     plan.brain.close()
     assert fake.proc.returncode == -9

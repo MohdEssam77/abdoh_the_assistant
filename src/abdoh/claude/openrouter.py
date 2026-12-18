@@ -27,6 +27,7 @@ from abdoh.claude.brain import (
     BrainError,
     connection_error,
     image_type,
+    stamped_user,
     system_prompt,
 )
 from abdoh.config import Config
@@ -72,7 +73,7 @@ class OpenRouterBrain(Brain):
         state = (
             "" if raw else self.state_now()
         )  # the mode that's on, the lamps, ... (abdoh.about.state_line)
-        text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
+        text = prompt if raw else stamped_user(prompt, state)
         content: list[dict] = [{"type": "text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
@@ -85,6 +86,7 @@ class OpenRouterBrain(Brain):
                 self.cfg,
                 about=about(self.cfg, "openrouter"),
                 work=work.name_for(self.cfg, "openrouter"),
+                stamped=True,
             )
         )
         return {

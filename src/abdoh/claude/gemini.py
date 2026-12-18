@@ -37,6 +37,7 @@ from abdoh.claude.brain import (
     BrainError,
     connection_error,
     image_type,
+    stamped_user,
     system_prompt,
 )
 from abdoh.config import Config
@@ -78,7 +79,7 @@ class GeminiKeyBrain(Brain):
     def request(self, prompt: str, image_png: bytes | None = None) -> dict:
         raw = self._raw_mode()
         state = "" if raw else self.state_now()
-        text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
+        text = prompt if raw else stamped_user(prompt, state)
         content: list[dict] = [{"type": "text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
@@ -91,6 +92,7 @@ class GeminiKeyBrain(Brain):
                 self.cfg,
                 about=about(self.cfg, "gemini_key"),
                 work=work.name_for(self.cfg, "gemini_key"),
+                stamped=True,
             )
         )
         return {
@@ -416,7 +418,7 @@ class GeminiPlanBrain(Brain):
             text = prompt
         else:
             state = self.state_now()
-            said = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
+            said = stamped_user(prompt, state, before_state=True)
             if first_turn:
                 rules = self.instructions()
                 text = (
@@ -444,6 +446,7 @@ class GeminiPlanBrain(Brain):
             home=home if files else None,
             folders=user_folders(home) if files else None,
             only=self.only if files else None,
+            stamped=True,
         )
 
     @contextmanager
