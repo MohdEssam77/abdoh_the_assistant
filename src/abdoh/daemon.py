@@ -1779,7 +1779,7 @@ class Daemon:
             self.bus.emit("history", f"Abdoh: {text}")
         self._speak(text)
 
-    def _speak(self, text: str) -> bool:
+    def _speak(self, text: str, prepared=None) -> bool:
         """Say it, after you've finished talking and in one voice with everything else. False
         if it wasn't said (stopped meanwhile, or voice replies are off)."""
         self.earcons.stop_ticking()
@@ -1799,7 +1799,10 @@ class Daemon:
             self.bus.emit("status", "Speaking")
             self._duck()  # the others stay down while Abdoh talks (also for typed requests)
             try:
-                self.speaker.say(text)
+                if prepared is not None:
+                    self.speaker.play_prepared(prepared)
+                else:
+                    self.speaker.say(text)
             except Exception:
                 log.exception("Could not speak")
                 return False
@@ -1827,23 +1830,42 @@ class Daemon:
         after = float(self.cfg.claude.background_after_seconds or 0)
         last = time.monotonic()
         detached = False
+        can_prefetch = (
+            not self._phone_turn
+            and self.voice_enabled
+            and callable(getattr(self.speaker, "prepare", None))
+            and callable(getattr(self.speaker, "play_prepared", None))
+        )
+        pending_item = NOTHING
+        pending_audio = None
+        asked_next = False
         try:
             pump.ask()
+            asked_next = True
             while True:
-                item = pump.get(STREAM_POLL_SECONDS)
-                if item is NOTHING:
-                    if self._interrupted.is_set():
-                        break  # don't wait for (or read) the rest of the answer
-                    if self._hands.active:
-                        last = time.monotonic()  # actively clicking/typing: never detach
+                if pending_item is not NOTHING:
+                    item, prepared = pending_item, pending_audio
+                    pending_item, pending_audio = NOTHING, None
+                else:
+                    if not asked_next:
+                        pump.ask()
+                        asked_next = True
+                    item = pump.get(STREAM_POLL_SECONDS)
+                    prepared = None
+                    if item is NOTHING:
+                        if self._interrupted.is_set():
+                            break  # don't wait for (or read) the rest of the answer
+                        if self._hands.active:
+                            last = time.monotonic()  # actively clicking/typing: never detach
+                            continue
+                        slow = after > 0 and time.monotonic() - last >= after
+                        if self._detach_asked or slow:
+                            detached = self._detach(pump, spoken)
+                            if detached:
+                                break
+                            last = time.monotonic()  # it couldn't go: wait on
                         continue
-                    slow = after > 0 and time.monotonic() - last >= after
-                    if self._detach_asked or slow:
-                        detached = self._detach(pump, spoken)
-                        if detached:
-                            break
-                        last = time.monotonic()  # it couldn't go: wait on
-                    continue
+                    asked_next = False
                 if item is END:
                     break
                 if isinstance(item, BaseException):
@@ -1853,7 +1875,44 @@ class Daemon:
                     first = time.perf_counter() - started
                     self._answered = True
                 spoken.append(sentence)
-                self._speak(sentence)
+                # While sentence N plays, prefetch & pre-synthesize sentence N+1 in parallel so
+                # the gap between consecutive sentences drops to ~0ms.
+                pf_thread = None
+                pf_cancel = threading.Event()
+                pf_result: list = []
+                if can_prefetch and not self._interrupted.is_set() and not self._detach_asked:
+                    pump.ask()
+                    asked_next = True
+
+                    def _prefetch(cancel=pf_cancel, out=pf_result) -> None:
+                        while not cancel.is_set() and not self._interrupted.is_set():
+                            nxt = pump.get(0.02)
+                            if nxt is NOTHING:
+                                continue
+                            if isinstance(nxt, str):
+                                if cancel.is_set() or self._interrupted.is_set():
+                                    out.append((nxt, None))
+                                    return
+                                try:
+                                    prep = self.speaker.prepare(nxt)
+                                except Exception:
+                                    prep = None
+                                out.append((nxt, prep))
+                                return
+                            out.append((nxt, None))
+                            return
+
+                    pf_thread = threading.Thread(
+                        target=_prefetch, name="abdoh-tts-prefetch", daemon=True
+                    )
+                    pf_thread.start()
+                self._speak(sentence, prepared=prepared)
+                if pf_thread is not None:
+                    pf_cancel.set()
+                    pf_thread.join(timeout=2.0)
+                    if pf_result:
+                        pending_item, pending_audio = pf_result[0]
+                        asked_next = False
                 last = time.monotonic()
                 if self._interrupted.is_set():
                     break
@@ -1861,12 +1920,15 @@ class Daemon:
                     detached = self._detach(pump, spoken)
                     if detached:
                         break
-                pump.ask()
         except Exception:
             log.exception("Error while speaking a streamed reply")
             spoken.append(SORRY)
             self._speak(SORRY)
         finally:
+            if pending_audio is not None and isinstance(pending_audio, tuple):
+                stop_src = getattr(pending_audio[0], "stop", None)
+                if stop_src is not None:
+                    stop_src()
             if not detached:
                 pump.close(wait=CLOSE_WAIT_SECONDS)  # stops Claude if we were interrupted
         text = " ".join(spoken)
@@ -2626,6 +2688,7 @@ class Daemon:
             items = store.list_routines()
             if not items:
                 return "You don't have any routines yet."
+
             def line(r) -> str:
                 notes = f", notes: {r.notes[:80]}" if r.notes else ""
                 return f"{r.name} ({r.schedule}, {r.status}{notes})"
@@ -3112,11 +3175,7 @@ class Daemon:
         straight_on = began - self._last_exchange < CONTINUE_SECONDS
         if kind == "request" and not self._answered:
             too_long = len(self._request) > MAX_CONTINUE_CHARS and not straight_on
-            if (
-                self._turn_uncertain_wake
-                or self._merged_count >= MAX_CONTINUE_MERGES
-                or too_long
-            ):
+            if self._turn_uncertain_wake or self._merged_count >= MAX_CONTINUE_MERGES or too_long:
                 log.info(
                     "Ignoring speech while thinking (uncertain=%s, merges=%d, len=%d)",
                     self._turn_uncertain_wake,
@@ -4335,11 +4394,7 @@ class Daemon:
                 chunks, size = request["chunks"], 0  # the live text reads them as they come
                 limit = BYTES_PER_SECOND * 120
                 stop_req = request["stop"]
-                while (
-                    size < limit
-                    and not stop_req.is_set()
-                    and not self.stop_event.is_set()
-                ):
+                while size < limit and not stop_req.is_set() and not self.stop_event.is_set():
                     block = mic.read()
                     chunks.append(block)
                     size += len(block)
