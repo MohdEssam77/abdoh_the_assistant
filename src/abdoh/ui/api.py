@@ -881,6 +881,14 @@ class AppApi:
             return True
         return daemon.speak_sample(language=language if language in SAMPLES else "")
 
+    def show_drawing(self) -> bool:
+        """Settings -> Show me: Abdoh draws a few marks on the screen you're using (story 271)."""
+        daemon = self._daemon
+        if daemon is None:
+            self._bus.request("show_drawing", None)
+            return True
+        return daemon.show_drawing()
+
     def munsit_voices(self) -> dict:
         """Munsit's Arabic voices, for Settings → Voice (asked once, then kept)."""
         from abdoh.speech.munsit_voice import MunsitVoiceError, list_voices

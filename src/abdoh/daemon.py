@@ -415,6 +415,8 @@ class Daemon:
         """You clicked where Abdoh marked (story 270): while watching, the next picture says so;
         after a look, Abdoh looks again and shows the next step. (The overlay's thread: no
         waiting here.)"""
+        if mark.id in getattr(self, "_shown", ()):
+            return  # Settings' "Show me": no AI to ask for a next step
         label = mark.label or (f"step {mark.step}" if mark.step else "")
         watch = getattr(self.router, "watch", None)
         if self.router.watching and watch is not None:
@@ -455,8 +457,7 @@ class Daemon:
     def _draw_on_screen(self, arg: str, first: bool) -> None:
         """ACTION draw: the AI's mark on the picture it saw, put on that screen. A reply's first
         mark takes the last reply's away."""
-        from abdoh.claude.screen import last_seen, mouse_point
-        from abdoh.overlay.ink import COLORS, INK
+        from abdoh.claude.screen import last_seen
         from abdoh.overlay.marks import DrawError, parse
 
         if not self.cfg.draw_on_screen:
@@ -472,11 +473,18 @@ class Daemon:
         except DrawError as e:
             log.info("Couldn't draw %r: %s", arg, e)
             return
-        overlay = self._overlay()
         if marks is None:
-            overlay.clear()
+            self._overlay().clear()
             log.info("Cleared the screen's marks")
             return
+        self._put_marks(marks, first)
+        log.info("Drawing on the screen: %s", arg)
+
+    def _put_marks(self, marks: list, first: bool) -> list:
+        """Marks in your ink colour, for as long as you chose; a pointer flies from the mouse."""
+        from abdoh.claude.screen import mouse_point
+        from abdoh.overlay.ink import COLORS, INK
+
         ink = COLORS.get(str(self.cfg.ink_color).lower(), INK)
         mouse = mouse_point()
         for mark in marks:
@@ -485,8 +493,37 @@ class Daemon:
                 mark.color = ink
             if mark.kind == "point" and mouse is not None:
                 mark.start = mouse  # the pointer flies from where the mouse is
-        overlay.draw(marks, replace=first)
-        log.info("Drawing on the screen: %s", arg)
+        return self._overlay().draw(marks, replace=first)
+
+    # Settings -> "Show me" (story 271): what drawing looks like, on a screen 1000 x 1000.
+    SHOW_ME = (
+        "text 90,140 | This is how Abdoh shows you things",
+        "green underline 90,196 268,196",
+        "circle 260,470 70 | What it means",
+        "arrow 360,700 590,520 | Look here",
+        "point 640,450 | Where to click",
+        "step 1 820,640 | Then this",
+        "text 90,860 | Esc twice clears it",
+    )
+
+    def show_drawing(self) -> bool:
+        """Settings -> Show me (story 271): a few marks on the screen you're using, so you see
+        what Abdoh's drawing looks like (no AI involved). False if there's no screen to show."""
+        from abdoh.claude.screen import grab_place
+        from abdoh.overlay.marks import parse
+
+        place = grab_place()
+        if place is None:
+            return False
+        left, top, width, height = place
+
+        def to_screen(x: float, y: float) -> tuple[int, int]:
+            return round(left + x * width / 1000), round(top + y * height / 1000)
+
+        marks = [m for line in self.SHOW_ME for m in parse(line, to_screen, scale=width / 1000)]
+        drawn = self._put_marks(marks, True)
+        self._shown = {mark.id for mark in drawn}  # a click on these isn't a lesson's step
+        return True
 
     def _element_box(self, number: int):
         """Element `number` of the last picture's list (story 268), on the screen."""
@@ -2924,6 +2961,8 @@ class Daemon:
             from abdoh.config import load_config
 
             self.apply_settings(load_config(self.cfg.app_dir))
+        elif kind == "show_drawing":  # Settings -> Show me (story 271)
+            self.show_drawing()
         elif kind == "say_sample":  # the app's "test voice" button, even with voice replies off
             threading.Thread(
                 target=self._speak_sample, args=(value or SAMPLE,), daemon=True

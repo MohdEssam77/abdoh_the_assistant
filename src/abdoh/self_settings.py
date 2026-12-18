@@ -106,6 +106,18 @@ KNOBS: tuple[Knob, ...] = (
     Knob("watch_seconds", "Watching your screen", "Conversation",
          "While it watches your screen, how often it looks at most.", "number", low=2, high=60,
          unit="seconds"),
+    Knob("watch_live", "Watch live", "Conversation",
+         "While it watches your screen, look as soon as what you did settles (off: at most every "
+         "few seconds).", "bool"),
+    Knob("draw_on_screen", "Draw on your screen", "Conversation",
+         "When it looks at your screen, point, circle and draw arrows on it to show you things.",
+         "bool"),
+    Knob("ink_color", "Ink colour", "Conversation", "The colour of what it draws on your screen.",
+         "choice", (("cyan", "Cyan"), ("violet", "Violet"), ("green", "Green"),
+                    ("amber", "Amber"), ("pink", "Pink"), ("white", "White"))),
+    Knob("ink_seconds", "How long marks stay", "Conversation",
+         "How long what it draws on your screen stays before it fades.", "number", low=3,
+         high=120, step=1, unit="seconds"),
     Knob("codoh_notify", "Proactive Codoh alerts", "Conversation",
          "Abdoh speaks up automatically when Codoh finishes or needs your approval while you are "
          "using another app or page.", "bool"),

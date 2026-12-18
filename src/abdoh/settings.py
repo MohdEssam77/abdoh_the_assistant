@@ -16,6 +16,7 @@ from abdoh.config import (
     BUNDLE_DIR,
     CLAUDE_ACTIONS,
     CLAUDE_BACKENDS,
+    INK_COLORS,
     SPEECH_ENGINES,
     THEMES,
     WAKE_CALL_ACTIONS,
@@ -63,6 +64,7 @@ _RANGES = {
     "lesson_listen_seconds": (0, 3600),
     "watch_seconds": (2, 60),
     "watch_minutes": (0, 240),
+    "ink_seconds": (3, 120),
     "conversation_days": (1, 30),
     "calendar_heads_up_minutes": (0, 1440),
     "duck_percent": (0, 90),
@@ -90,6 +92,7 @@ _CHOICES = {
     "wake_media_action": WAKE_MEDIA_ACTIONS,
     "wake_call_action": WAKE_CALL_ACTIONS,
     "claude.effort": ("", "low", "medium", "high", "max"),
+    "ink_color": INK_COLORS,
 }
 _LIST_CHOICES = {"claude.actions": CLAUDE_ACTIONS}
 _NULLABLE: set[str] = set()
@@ -107,6 +110,10 @@ LABELS = {
     "wake_word_threshold": "Wake word sensitivity",
     "wake_word_voice_threshold": "How sure it must be that it's you",
     "confirm_actions": "When it does something for you",
+    "draw_on_screen": "Draw on your screen",
+    "ink_color": "Ink colour",
+    "ink_seconds": "How long marks stay",
+    "watch_live": "Watch live",
     "tts_engine": "Voice",
     "piper_voice_en": "English voice",
     "piper_voice_de": "German voice",

@@ -750,6 +750,7 @@ function demoRoute(chat, text, route) {
         current: settings.tts_voice,
       }),
       test_voice: async () => {},
+      show_drawing: async () => true,
       lamps: async () => ({ lamps: demoLamps, options: demoLampOptions }),
       board_pdf: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Abdoh\\Boards\\Board.pdf" }),
       board_pdf_failed: async () => null,

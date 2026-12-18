@@ -39,6 +39,9 @@ AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 # Who turns Arabic into text: Whisper on this computer, or Munsit (CNTXT AI) in the cloud.
 ARABIC_SPEECH = ("whisper", "munsit")
+# The ink colours Abdoh draws with (abdoh/overlay/ink.py COLORS has their RGB).
+INK_COLORS = ("cyan", "violet", "green", "amber", "pink", "white", "blue", "teal", "orange",
+              "red", "yellow")  # fmt: skip
 THEMES = ("system", "light", "dark")
 WAKE_MEDIA_ACTIONS = ("nothing", "duck", "pause")
 WAKE_CALL_ACTIONS = ("nothing", "duck")

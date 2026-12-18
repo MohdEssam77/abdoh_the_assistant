@@ -261,3 +261,29 @@ def test_waiting_for_the_screen_to_settle():
     assert wait_still(3.0, sketch, lambda: now[0], sleep) is True
     assert 0.6 < now[0] < 1.2  # still for SETTLE seconds after the last change
     assert wait_still(1.0, lambda: None, lambda: now[0], sleep) is False
+
+
+# ----- Settings: Show me (story 271) -----
+
+
+def test_show_me_draws_on_the_screen_in_use(tmp_path, monkeypatch):
+    from abdoh.overlay.ink import Mark
+
+    daemon, _, _, _ = make_daemon(tmp_path)
+    monkeypatch.setattr(screen, "grab_place", lambda: (-1920, 0, 1920, 1080))
+    monkeypatch.setattr(screen, "mouse_point", lambda: (-100, 900))
+    daemon.cfg.ink_color = "amber"
+    overlay = daemon._ink = Overlay(threaded=False)
+    assert daemon.show_drawing() is True
+    overlay.tick()
+    marks = overlay.marks()
+    assert {m.kind for m in marks} >= {"text", "circle", "arrow", "point", "step"}
+    assert all(-1920 <= x < 0 and 0 <= y < 1080 for m in marks for x, y in m.points)
+    assert COLORS["amber"] in {m.color for m in marks}
+    steps = []
+    daemon._next_step = steps.append
+    daemon._mark_done(next(m for m in marks if m.kind == "point"))
+    daemon._mark_done(Mark("point", [(1, 1)], "A lesson's"))
+    time.sleep(0.05)
+    assert steps == ["A lesson's"]  # a click on the demo isn't a lesson's step
+    overlay.close()
