@@ -11,6 +11,7 @@ from abdoh.claude.brain import (
     CREDIT,
     KEY,
     MODEL,
+    RAW_SYSTEM,
     UNREACHABLE,
     Brain,
     BrainError,
@@ -56,16 +57,22 @@ class ApiBrain(Brain):
             data = base64.standard_b64encode(image_png).decode("ascii")
             source = {"type": "base64", "media_type": image_type(image_png), "data": data}
             content.append({"type": "image", "source": source})
-        state = self.state_now()  # the mode that's on, ... (abdoh.about.state_line)
+        raw = self._raw_mode()
+        state = "" if raw else self.state_now()  # the mode that's on, ... (abdoh.about.state_line)
         text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
         content.append({"type": "text", "text": text})
         model = self.cfg.claude.model
+        system = (
+            RAW_SYSTEM
+            if raw
+            else system_prompt(
+                self.cfg, about=about(self.cfg, "api"), work=work.name_for(self.cfg, "api")
+            )
+        )
         params: dict = {
             "model": model,
             "max_tokens": self.cfg.claude.max_tokens,
-            "system": system_prompt(
-                self.cfg, about=about(self.cfg, "api"), work=work.name_for(self.cfg, "api")
-            ),
+            "system": system,
             "messages": [{"role": "user", "content": content}],
         }
         if self.cfg.claude.effort:

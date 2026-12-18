@@ -213,3 +213,127 @@ def test_every_file_a_task_downloads_is_reported_where_it_really_is(tmp_path):
     assert [Path(p).name for p in res["downloads"]] == ["Sheet_01.pdf", "Sheet_02.pdf"]
     assert f"Saved Sheet_01.pdf in {mgr.downloads_dir}." in brain.prompts[1]
     assert "no other tools" in brain.prompts[0]
+
+
+def test_stateless_brain_keeps_task_instructions_and_history_on_every_step(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    prompts = []
+
+    class StatelessBrain:
+        remembers = False
+
+        def stream(self, prompt, image=None):
+            prompts.append(prompt)
+            assert "What's due in ML?" in prompt and '"action"' in prompt
+            if len(prompts) == 1:
+                yield '{"action": "click", "id": 1}'
+            else:
+                assert "Steps already taken:" in prompt
+                yield json.dumps({"action": "done", "summary": "Sheet 3 is due 20.12."})
+
+    res = BrowserAgent(mgr, StatelessBrain()).run(site, "What's due in ML?")
+    assert res["ok"] and res["summary"] == "Sheet 3 is due 20.12."
+    assert len(prompts) == 2
+
+
+def test_non_json_prose_retries_once_and_recovers(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    brain = FakeBrain(
+        [
+            "Let me check ML26 for you!",  # non-JSON prose on step 1
+            '{"action": "click", "id": 1}',  # recovers on strict JSON retry
+            '{"action": "done", "summary": "Sheet 3 due 20.12."}',
+        ]
+    )
+    res = BrowserAgent(mgr, brain).run(site, "What's due in ML?")
+    assert res["ok"] and res["summary"] == "Sheet 3 due 20.12."
+    assert "not valid JSON" in brain.prompts[1]
+
+
+def test_recipe_urls_given_as_hints_and_merged_not_wiped(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    other = "https://cms.sic.saarland/other26"
+    mgr.vault.set_recipe(site.id, {"urls": [other]})
+    site = mgr.vault.get(site.id)
+    brain = FakeBrain(
+        [
+            json.dumps({"action": "done", "summary": "Checked.", "pages": [ML]}),
+        ]
+    )
+    res = BrowserAgent(mgr, brain).run(site, "Check ML")
+    assert res["ok"]
+    assert other in brain.prompts[0]  # known recipe URL offered as hint
+    assert mgr.vault.get(site.id).recipe["urls"] == [ML, other]  # preserved existing URL
+
+
+def test_chain_apart_raw_applies_to_lazy_fallback_and_strips_voice_prompt(tmp_path):
+    from abdoh.claude.api import ApiBrain
+    from abdoh.claude.brain import RAW_SYSTEM, UNREACHABLE, BrainError
+    from abdoh.claude.chain import ChainBrain
+    from abdoh.claude.gemini import GeminiKeyBrain, GeminiPlanBrain
+    from abdoh.config import Config
+
+    cfg = Config(app_dir=tmp_path)
+    cfg.anthropic_api_key = "sk-test"
+    cfg.gemini_api_key = "gm-test"
+
+    # Direct raw mode on stateless HTTP brains drops the 40KB voice system prompt.
+    api = ApiBrain(cfg)
+    assert len(api.request("hi")["system"]) > 2000
+    with api.apart(30.0, raw=True):
+        req = api.request("ONLY JSON")
+        assert req["system"] == RAW_SYSTEM
+        assert req["messages"][0]["content"][0]["text"] == "ONLY JSON"
+
+    gkey = GeminiKeyBrain(cfg)
+    with gkey.apart(30.0, raw=True):
+        req = gkey.request("ONLY JSON")
+        assert req["messages"][0]["content"] == RAW_SYSTEM
+
+    # GeminiPlanBrain strips AS_AGENT/voice instructions AND refuses all host tools in raw mode.
+    gplan = GeminiPlanBrain(cfg)
+    with gplan.apart(30.0, raw=True):
+        blocks = gplan.blocks("ONLY JSON", None, True)
+        assert blocks == [{"type": "text", "text": "ONLY JSON"}]
+    chosen = []
+
+    class StubAgent:
+        def choose(self, rid, opt):
+            chosen.append((rid, opt))
+
+    gplan._agent = StubAgent()
+    gplan._raw_sessions.add("s-raw")
+    gplan._approve(
+        7,
+        {
+            "sessionId": "s-raw",
+            "toolCall": {"title": "Bash", "kind": "execute"},
+            "options": [
+                {"optionId": "allow", "kind": "allow_once"},
+                {"optionId": "deny", "kind": "reject_once"},
+            ],
+        },
+    )
+    assert chosen == [(7, "deny")]
+
+    # ChainBrain.apart(raw=True) applies even to a fallback brain created lazily during stream().
+    seen_raw = []
+
+    class FailingFirst(ApiBrain):
+        def stream(self, prompt, image_png=None):
+            raise BrainError("down", kind=UNREACHABLE)
+            yield  # pragma: no cover
+
+    class LazySecond(ApiBrain):
+        def stream(self, prompt, image_png=None):
+            seen_raw.append(self._raw_mode())
+            yield '{"action": "done", "summary": "ok"}'
+
+    chain = ChainBrain(
+        ["first", "second"], lambda a: FailingFirst(cfg) if a == "first" else LazySecond(cfg)
+    )
+    # Only instantiate "first" before entering apart(); "second" is created lazily during stream()!
+    chain.link("first")
+    with chain.apart(30.0, raw=True):
+        out = "".join(chain.stream("test"))
+    assert '"done"' in out and seen_raw == [True]

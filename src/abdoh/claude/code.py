@@ -38,6 +38,7 @@ from pathlib import Path
 
 from abdoh.about import about
 from abdoh.claude.brain import (
+    RAW_SYSTEM,
     SIGNED_OUT,
     UNREACHABLE,
     Brain,
@@ -468,10 +469,15 @@ class ClaudeCodeBrain(Brain):
                 dirs.append(folder)
         return dirs
 
-    def command(self, prompt_file: Path) -> list[str]:
-        tools = ",".join(self.tools())
-        connectors = [connector_rule(name) for name in self.cfg.claude.connectors]
-        allowed = ",".join([*self.tools(), *connectors])
+    def command(self, prompt_file: Path, *, raw: bool = False) -> list[str]:
+        if raw:
+            tools = ""
+            connectors: list[str] = []
+            allowed = ""
+        else:
+            tools = ",".join(self.tools())
+            connectors = [connector_rule(name) for name in self.cfg.claude.connectors]
+            allowed = ",".join([*self.tools(), *connectors])
         args = [
             str(self.exe),
             "-p",
@@ -497,7 +503,7 @@ class ClaudeCodeBrain(Brain):
         ]
         if connectors:  # they only load without these two (see the module's docstring)
             args = [a for a in args if a not in ("--safe-mode", "--strict-mcp-config")]
-        if self.cfg.claude.allow_files:
+        if not raw and self.cfg.claude.allow_files:
             for folder in self.file_dirs():
                 args += ["--add-dir", str(folder)]
         if self.cfg.claude.effort:
@@ -553,19 +559,19 @@ class ClaudeCodeBrain(Brain):
 
     # ----- the process -----
 
-    def _start(self) -> _Session:
+    def _start(self, *, raw: bool = False) -> _Session:
         self._find_moved()
         try:
             self.workdir.mkdir(parents=True, exist_ok=True)
-            prompt_file = self.workdir / "system-prompt.txt"
-            prompt_file.write_text(self.instructions(), "utf-8")
+            prompt_file = self.workdir / ("system-prompt-raw.txt" if raw else "system-prompt.txt")
+            prompt_file.write_text(RAW_SYSTEM if raw else self.instructions(), "utf-8")
         except OSError as e:
             log.error("Couldn't prepare Claude Code workdir (%s): %s", self.workdir, e)
             raise BrainError(START_FAILED, kind=UNREACHABLE) from e
         stderr = tempfile.TemporaryFile()
         try:
             proc = self._popen(
-                self.command(prompt_file),
+                self.command(prompt_file, raw=raw),
                 cwd=self.workdir,
                 env=child_env(),
                 stdin=subprocess.PIPE,
@@ -580,8 +586,9 @@ class ClaudeCodeBrain(Brain):
             stderr.close()
             log.error("Couldn't start Claude Code (%s): %s", self.exe, e)
             raise BrainError(START_FAILED, kind=UNREACHABLE) from e
-        log.debug("Claude Code started")
-        self._started_with = self._setup()
+        log.debug("Claude Code started%s", " (raw)" if raw else "")
+        if not raw:
+            self._started_with = self._setup()
         return _Session(proc, stderr)
 
     def _take_session(self) -> _Session:
@@ -592,7 +599,7 @@ class ClaudeCodeBrain(Brain):
             if kept is not None and not kept.busy and kept.alive():
                 kept.busy = True  # the same conversation, for the next step of the same work
                 return kept
-            extra = self._start()
+            extra = self._start(raw=bool(getattr(self._apart, "raw", False)))
             extra.busy = extra.extra = True
             self._apart.session = extra
             return extra
@@ -665,7 +672,8 @@ class ClaudeCodeBrain(Brain):
     # ----- asking -----
 
     def _send(self, session: _Session, prompt: str, image: bytes | None = None) -> None:
-        content = stamp(prompt, state=self.state_now())
+        raw = bool(getattr(self._apart, "raw", False))
+        content = prompt if raw else stamp(prompt, state=self.state_now())
         if image:  # inline (story 265): no Read tool, no round trip for Claude to see it
             data = base64.standard_b64encode(image).decode("ascii")
             source = {"type": "base64", "media_type": image_type(image), "data": data}
@@ -766,18 +774,20 @@ class ClaudeCodeBrain(Brain):
         session.timer.start()
 
     @contextmanager
-    def apart(self, seconds: float):
+    def apart(self, seconds: float, *, raw: bool = False):
         """Questions this thread asks inside it go to a conversation of their own (closed
         after), with `seconds` for each answer: checks Abdoh makes by itself (story 191) stay
         out of the user's conversation. All the questions inside go to that one conversation
         (one process: the steps of a browser task don't each start Claude Code)."""
         self._apart.seconds = seconds
+        self._apart.raw = bool(raw)
         self._apart.session = None
         try:
             yield
         finally:
             session, self._apart.session = getattr(self._apart, "session", None), None
             self._apart.seconds = None
+            self._apart.raw = False
             if session is not None:
                 session.close()
 

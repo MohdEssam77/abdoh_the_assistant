@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import threading
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ from abdoh.browser.engine import BrowserManager, BrowserSession, PageSnapshot, P
 from abdoh.browser.policy import action_verdict, fence_untrusted, origin_allowed
 from abdoh.browser.recipes import SiteRecipe
 from abdoh.browser.vault import Site
+from abdoh.claude.brain import enter_apart
 
 log = logging.getLogger(__name__)
 
@@ -134,9 +135,23 @@ class BrowserAgent:
         return "".join(self.brain.stream(prompt))
 
     def _apart(self):
-        """The AI's conversation of its own (on this thread) for this run."""
-        apart = getattr(self.brain, "apart", None)
-        return apart(AGENT_SECONDS) if callable(apart) else nullcontext()
+        """The AI's conversation of its own (on this thread) for this run, in tool-free raw mode."""
+        return enter_apart(self.brain, AGENT_SECONDS, raw=True)
+
+    def _stateful(self) -> bool:
+        """Whether `self.brain` preserves conversation history across steps inside `apart()`."""
+        if hasattr(self.brain, "remembers"):
+            return bool(self.brain.remembers)
+        return callable(getattr(self.brain, "apart", None))
+
+    @staticmethod
+    def _intro_for(site: Site, task: str, rule: str) -> str:
+        intro = INSTRUCTIONS.format(site=site.name, url=site.url, task=task, rule=rule)
+        if site.recipe:
+            known = [u for u in SiteRecipe.of(site).urls if u != site.url][:6]
+            if known:
+                intro += "\n- Known pages on this site: " + ", ".join(known)
+        return intro
 
     def run(self, site: Site, task: str, *, use_interactive: bool = True) -> dict:
         """Do `task` on `site`. {"ok", "summary"} | {"needs_login"} | {"paused": Paused} |
@@ -155,7 +170,7 @@ class BrowserAgent:
                 )  # fmt: skip
             )
             rule = RULE_READ_ONLY if session.read_only else RULE_ASK_FIRST
-            intro = INSTRUCTIONS.format(site=site.name, url=site.url, task=task, rule=rule)
+            intro = self._intro_for(site, task, rule)
             with self._apart():
                 snap = session.goto(site.url)
                 result = self._loop(site, task, session, snap, intro, MAX_STEPS)
@@ -199,6 +214,10 @@ class BrowserAgent:
     def _loop(self, site: Site, task: str, session: BrowserSession, snap: PageSnapshot,
               intro: str, steps: int, note: str = "") -> dict:  # fmt: skip
         saved: list[str] = []  # every file this run downloaded
+        history: list[str] = []  # compact action trail for stateless / fallback brains
+        full_intro = intro
+        sent_intro = False
+        last_account = getattr(self.brain, "account_id", "")
         for n in range(1, steps + 1):
             if self._stopped.is_set():
                 return {"ok": False, "error": "Stopped.", "downloads": saved}
@@ -213,16 +232,47 @@ class BrowserAgent:
             if snap.error:
                 note = (note + f" That didn't work: {snap.error}").strip()
             page = fence_untrusted(snap.text[:PAGE_CHARS], url=snap.url, title=snap.title)
-            prompt = STEP.format(n=n, most=steps, note=note,
-                                 elements=format_elements(snap.elements), page=page)  # fmt: skip
-            if intro:
-                prompt, intro = f"{intro}\n\n{prompt}", ""
+            step_body = STEP.format(n=n, most=steps, note=note,
+                                    elements=format_elements(snap.elements), page=page)  # fmt: skip
+            cur_account = getattr(self.brain, "account_id", "")
+            needs_intro = (
+                not sent_intro
+                or not self._stateful()
+                or (bool(last_account) and cur_account != last_account)
+            )
+            if needs_intro and full_intro:
+                prefix = full_intro
+                if history:
+                    prefix += "\n\nSteps already taken:\n" + "\n".join(history[-8:])
+                prompt = f"{prefix}\n\n{step_body}"
+                sent_intro = True
+            else:
+                prompt = step_body
+            last_account = cur_account
             answer = self._ask(prompt)
             command = parse_action(answer)
+            if command is None:
+                # Retry once with a strict JSON reminder instead of treating confused prose
+                # as a final successful summary.
+                retry_note = (
+                    "Your previous reply was not valid JSON. Reply ONLY with one valid JSON "
+                    'action object (for example {"action": "click", "id": 3} or '
+                    '{"action": "done", "summary": "...", "pages": [...]}), no other text.'
+                )
+                if not self._stateful() and full_intro:
+                    retry_prompt = f"{prompt}\n\n{retry_note}"
+                else:
+                    retry_prompt = retry_note
+                retry_answer = self._ask(retry_prompt)
+                command = parse_action(retry_answer)
+                if command is None:
+                    final = (retry_answer or answer).strip()
+                    if not final:
+                        return {"ok": False, "error": "The AI did not return a browser action.",
+                                "downloads": saved}  # fmt: skip
+                    return {"ok": True, "summary": final, "url": snap.url,
+                            "downloads": saved}  # fmt: skip
             note = ""
-            if command is None:  # it answered in words: that's its answer
-                return {"ok": True, "summary": answer.strip(), "url": snap.url,
-                        "downloads": saved}  # fmt: skip
             kind = str(command.get("action") or "").lower()
             if kind == "done":
                 self._learn(site, command.get("pages") or command.get("recipe_urls") or [])
@@ -234,12 +284,15 @@ class BrowserAgent:
                         "reason": str(command.get("reason") or ""),
                         "site": (self.manager.vault.get(site.id) or site).to_dict()}  # fmt: skip
             if kind == "goto":
-                snap = session.goto(str(command.get("url") or ""))
+                target_url = str(command.get("url") or "")
+                history.append(f"Step {n}: goto {target_url}")
+                snap = session.goto(target_url)
                 continue
             element = next((e for e in snap.elements if e.get("id") == command.get("id")), None)
             verdict, why = action_verdict(command, element, session.read_only)
             if verdict == "blocked":
                 note = f"Not allowed: {why}"
+                history.append(f"Step {n}: {kind} blocked ({why})")
                 continue
             if verdict == "approval":
                 label = (element or {}).get("label") or command.get("label") or ""
@@ -247,12 +300,13 @@ class BrowserAgent:
                 action = {k: command[k] for k in ("action", "id", "text", "key") if k in command}
                 action["label"] = label
                 summary = f"{kind} “{label}” on {site.name}" if label else f"{kind} on {site.name}"
-                full_intro = INSTRUCTIONS.format(
-                    site=site.name, url=site.url, task=task, rule=RULE_ASK_FIRST
-                )
-                return {"paused": Paused(self, site, task, full_intro, action, summary,
+                resume_intro = self._intro_for(site, task, RULE_ASK_FIRST)
+                return {"paused": Paused(self, site, task, resume_intro, action, summary,
                                          shot.screenshot_b64, shot.url, steps - n,
                                          session)}  # fmt: skip
+            el_label = (element or {}).get("label") or (element or {}).get("text") or ""
+            desc = f"{kind} [{command.get('id')}] {el_label}".strip() if "id" in command else kind
+            history.append(f"Step {n}: {desc} on {snap.url}")
             if kind == "click" and element and element.get("href", "").startswith("http"):
                 snap = session.goto(element["href"])  # a plain link: open it
             else:
@@ -265,6 +319,11 @@ class BrowserAgent:
         urls = [str(u).strip() for u in pages if str(u).strip()]
         urls = [u for u in urls if origin_allowed(u, site.allowed_origins)][:8]
         if urls:
+            had_recipe = bool(site.recipe)
             recipe = SiteRecipe.from_dict(site.recipe, fallback_url=site.url)
-            recipe.urls = list(dict.fromkeys(urls))
+            if had_recipe:
+                existing = [u for u in recipe.urls if origin_allowed(u, site.allowed_origins)]
+                recipe.urls = list(dict.fromkeys([*urls, *existing]))[:8]
+            else:
+                recipe.urls = list(dict.fromkeys(urls))[:8]
             self.manager.vault.set_recipe(site.id, recipe.to_dict())

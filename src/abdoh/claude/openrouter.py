@@ -22,6 +22,7 @@ from abdoh.claude.brain import (
     CREDIT,
     KEY,
     MODEL,
+    RAW_SYSTEM,
     Brain,
     BrainError,
     connection_error,
@@ -67,13 +68,25 @@ class OpenRouterBrain(Brain):
         return self._client
 
     def request(self, prompt: str, image_png: bytes | None = None) -> dict:
-        state = self.state_now()  # the mode that's on, the lamps, ... (abdoh.about.state_line)
+        raw = self._raw_mode()
+        state = (
+            "" if raw else self.state_now()
+        )  # the mode that's on, the lamps, ... (abdoh.about.state_line)
         text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
         content: list[dict] = [{"type": "text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
+        system = (
+            RAW_SYSTEM
+            if raw
+            else system_prompt(
+                self.cfg,
+                about=about(self.cfg, "openrouter"),
+                work=work.name_for(self.cfg, "openrouter"),
+            )
+        )
         return {
             "model": self.model,
             "max_tokens": self.cfg.claude.max_tokens,
@@ -81,11 +94,7 @@ class OpenRouterBrain(Brain):
             "messages": [
                 {
                     "role": "system",
-                    "content": system_prompt(
-                        self.cfg,
-                        about=about(self.cfg, "openrouter"),
-                        work=work.name_for(self.cfg, "openrouter"),
-                    ),
+                    "content": system,
                 },
                 {"role": "user", "content": content},
             ],

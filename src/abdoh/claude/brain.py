@@ -2,8 +2,10 @@
 
 import logging
 import sys
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -830,6 +832,27 @@ def image_type(data: bytes | None) -> str:
     return "image/png"
 
 
+RAW_SYSTEM = "Follow the instructions in the user message precisely."
+
+
+def enter_apart(brain, seconds: float, *, raw: bool = False):
+    """Enter `brain.apart(seconds, raw=raw)` if supported, falling back cleanly for custom/fake
+    brains whose `apart(seconds)` does not take `raw`, or nullcontext when absent."""
+    import inspect
+    from contextlib import nullcontext
+
+    apart = getattr(brain, "apart", None)
+    if not callable(apart):
+        return nullcontext()
+    try:
+        params = inspect.signature(apart).parameters
+        if "raw" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return apart(seconds, raw=raw)
+    except (TypeError, ValueError):
+        pass
+    return apart(seconds)
+
+
 class Brain(ABC):
     name = "Claude"
     # Which AI account answers (abdoh.claude.health's names: code, api, openrouter, ...).
@@ -842,6 +865,28 @@ class Brain(ABC):
     on_step = None
     # How Abdoh is right now ("mode on: Work; voice replies on"), sent with every message.
     state = None
+
+    def _raw_mode(self) -> bool:
+        tls = getattr(self, "_apart_tls", None)
+        return bool(getattr(tls, "raw", False))
+
+    @contextmanager
+    def apart(self, seconds: float, *, raw: bool = False):
+        """Run this thread's questions apart from the main conversation. With `raw=True`
+        (e.g. Abdoh's browser agent), send only the caller's prompt without Abdoh's voice
+        system prompt or host tools."""
+        tls = getattr(self, "_apart_tls", None)
+        if tls is None:
+            tls = self._apart_tls = threading.local()
+        prev_raw = getattr(tls, "raw", False)
+        prev_sec = getattr(tls, "seconds", None)
+        tls.raw = bool(raw)
+        tls.seconds = seconds
+        try:
+            yield
+        finally:
+            tls.raw = prev_raw
+            tls.seconds = prev_sec
 
     def state_now(self) -> str:
         try:

@@ -30,6 +30,7 @@ from abdoh.claude.brain import (
     KEY,
     LIMIT,
     MODEL,
+    RAW_SYSTEM,
     SIGNED_OUT,
     UNREACHABLE,
     Brain,
@@ -75,13 +76,23 @@ class GeminiKeyBrain(Brain):
         return self._client
 
     def request(self, prompt: str, image_png: bytes | None = None) -> dict:
-        state = self.state_now()
+        raw = self._raw_mode()
+        state = "" if raw else self.state_now()
         text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
         content: list[dict] = [{"type": "text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
+        system = (
+            RAW_SYSTEM
+            if raw
+            else system_prompt(
+                self.cfg,
+                about=about(self.cfg, "gemini_key"),
+                work=work.name_for(self.cfg, "gemini_key"),
+            )
+        )
         return {
             "model": self.model,
             "max_tokens": self.cfg.claude.max_tokens,
@@ -89,11 +100,7 @@ class GeminiKeyBrain(Brain):
             "messages": [
                 {
                     "role": "system",
-                    "content": system_prompt(
-                        self.cfg,
-                        about=about(self.cfg, "gemini_key"),
-                        work=work.name_for(self.cfg, "gemini_key"),
-                    ),
+                    "content": system,
                 },
                 {"role": "user", "content": content},
             ],
@@ -294,6 +301,7 @@ class GeminiPlanBrain(Brain):
         self._pieces: queue.Queue | None = None
         self._session = ""
         self._calls: set[str] = set()  # the tool calls already shown
+        self._raw_sessions: set[str] = set()  # tool-free apart(raw=True) sessions
 
     @property
     def only(self) -> list:
@@ -343,7 +351,11 @@ class GeminiPlanBrain(Brain):
         if self._agent is None:
             return
         name, data = tool_of(params.get("toolCall") or {}, self.folder())
-        yes = work.allowed(self.cfg, name, data, base=self.folder())
+        sid = str(params.get("sessionId") or self._session)
+        if sid in self._raw_sessions:
+            yes = False
+        else:
+            yes = work.allowed(self.cfg, name, data, base=self.folder())
         log.info("Gemini plan asked to use %s: %s", name, "allowed" if yes else "refused")
         self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
 
@@ -383,10 +395,13 @@ class GeminiPlanBrain(Brain):
     def blocks(self, prompt: str, image_png: bytes | None, images: bool) -> list[dict]:
         from abdoh.codoh.agents.acp import image_block
 
-        state = self.state_now()
-        rules = self.instructions()
-        said = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
-        text = f"{AS_AGENT}\n\n<abdoh_instructions>\n{rules}\n</abdoh_instructions>\n\n{said}"
+        if self._raw_mode():
+            text = prompt
+        else:
+            state = self.state_now()
+            rules = self.instructions()
+            said = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
+            text = f"{AS_AGENT}\n\n<abdoh_instructions>\n{rules}\n</abdoh_instructions>\n\n{said}"
         out = [{"type": "text", "text": text}]
         if image_png and images:
             out.append(image_block(image_png, image_type(image_png)))
@@ -412,12 +427,15 @@ class GeminiPlanBrain(Brain):
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
         from abdoh.codoh.agents.appserver import AppServerError
 
+        raw = self._raw_mode()
         with self._lock:
             try:
                 agent = self._start()
                 self._calls = set()
                 session = agent.new_session(self.folder(), 60.0)
                 self._session = str(session.get("sessionId") or "")
+                if raw and self._session:
+                    self._raw_sessions.add(self._session)
                 if self.model:
                     try:
                         agent.set_model(self._session, self.model)
@@ -425,6 +443,8 @@ class GeminiPlanBrain(Brain):
                         log.info("Gemini plan: no model %s (%s)", self.model, e)
                 blocks = self.blocks(prompt, image_png, agent.takes_images())
             except AppServerError as e:
+                if raw and self._session:
+                    self._raw_sessions.discard(self._session)
                 raise self._problem(e) from e
             pieces: queue.Queue = queue.Queue()
             self._pieces = pieces
@@ -449,6 +469,8 @@ class GeminiPlanBrain(Brain):
                 raise BrainError(PLAN_SLOW, kind=UNREACHABLE) from None
             finally:
                 self._pieces = None
+                if raw and self._session:
+                    self._raw_sessions.discard(self._session)
             if "error" in done:
                 raise self._problem(done["error"])
             if done.get("reason") == "refusal":
