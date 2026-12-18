@@ -358,6 +358,13 @@ def tile(mark: Mark, now: float, screen: tuple[int, int] | None = None) -> Tile 
         path = [(tx - reach, ty - reach), (tx + reach, ty + reach)]
         if fly < 1:
             path.append((sx, sy))
+    elif mark.kind == "tap":  # Abdoh clicked here (ABDOH_EPIC_21.md): one ring opens, fades
+        (tx, ty) = mark.points[0]
+        t = min(1.0, age / max(0.05, mark.life))
+        lines.append(_circle_path(tx, ty, 10 * s * (1 + 2.2 * ease_out(t)), 0)[:73])
+        dots.append((tx, ty, 4.5 * s * (1 - t) + 0.5))
+        reach = 10 * s * 3.4
+        path = [(tx - reach, ty - reach), (tx + reach, ty + reach)]
     elif mark.kind == "step":
         pop = ease_out(age / DRAW["step"])
         r = (mark.size or 15 * s) * (0.6 + 0.5 * pop - 0.1 * max(0, pop - 0.8) * 5)

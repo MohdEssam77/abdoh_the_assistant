@@ -76,6 +76,27 @@ class Elements:
         return ("\n(Things on the screen you can point at with #n, from the window under the "
                 "mouse: " + "; ".join(lines) + ")")  # fmt: skip
 
+    def get(self, number: int) -> Element | None:
+        return self._by_number.get(number)
+
+    def at(self, point: tuple[float, float], reach: float = 0.0) -> Element | None:
+        """The smallest element at a point (the screen's pixels), or else the nearest within
+        `reach` px: what a click there lands on (ABDOH_EPIC_21.md)."""
+        x, y = point
+        inside = [e for e in self.items if e.box[0] <= x <= e.box[2] and e.box[1] <= y <= e.box[3]]
+        if inside:
+            return min(inside, key=lambda e: (e.box[2] - e.box[0]) * (e.box[3] - e.box[1]))
+        if reach <= 0:
+            return None
+
+        def gap(e: Element) -> float:
+            dx = max(e.box[0] - x, 0, x - e.box[2])
+            dy = max(e.box[1] - y, 0, y - e.box[3])
+            return (dx * dx + dy * dy) ** 0.5
+
+        near = [e for e in self.items if gap(e) <= reach]
+        return min(near, key=gap) if near else None
+
     def under(self, point: tuple[float, float]) -> tuple[int, int, int, int] | None:
         """The smallest element at a point (the screen's pixels), for magnetic ink."""
         x, y = point

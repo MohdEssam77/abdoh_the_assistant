@@ -178,6 +178,8 @@ def test_the_picture_note_says_its_size(tmp_path, monkeypatch):
     monkeypatch.setattr(screen, "_seen", SEEN)
     assert "1568 x 882" in daemon._picture_note()
     daemon.cfg.draw_on_screen = False
+    assert "1568 x 882" in daemon._picture_note()  # the mouse and keyboard need it too
+    daemon.cfg.claude.allow_control = False
     assert daemon._picture_note() == ""
 
 

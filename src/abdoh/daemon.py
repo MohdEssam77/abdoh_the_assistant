@@ -345,6 +345,14 @@ class Daemon:
         router.on_draw = self._draw_on_screen  # ACTION draw (ABDOH_EPIC_20.md story 267)
         router.on_looked = self._looked_at_screen
         router.picture_note = self._picture_note
+        # The mouse and keyboard (ABDOH_EPIC_21.md)
+        from abdoh.control import Controller
+
+        self._hands = Controller()
+        router.on_control = self._control_step
+        router.on_control_session = self._control_session
+        router.on_control_settle = self._control_settle
+        router.control_stopped = lambda: self._hands.why if self._hands.stopped else ""
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
         router.codoh_note = self._codoh_note  # what Codoh does, while its page shows
         router.codoh = self._codoh  # ACTION codoh: chats in Codoh by voice
@@ -417,6 +425,8 @@ class Daemon:
         waiting here.)"""
         if mark.id in getattr(self, "_shown", ()):
             return  # Settings' "Show me": no AI to ask for a next step
+        if self._hands.active:
+            return  # Abdoh's own click
         label = mark.label or (f"step {mark.step}" if mark.step else "")
         watch = getattr(self.router, "watch", None)
         if self.router.watching and watch is not None:
@@ -448,7 +458,11 @@ class Daemon:
 
     def _marks_cleared(self) -> None:
         """Esc twice (story 270): the marks went; Abdoh stops talking and watching."""
+        if time.monotonic() - self._hands.escape_sent_at < 1.0:
+            return  # Abdoh pressed Esc itself
         log.info("Esc twice: the screen's marks cleared, Abdoh stops")
+        if self._hands.active:
+            self._hands.stop("esc")
         if self._handle_lock.locked():
             self.stop_speaking()
         if self.router.watching:
@@ -538,13 +552,114 @@ class Daemon:
         from abdoh.overlay import elements
 
         seen = last_seen()
-        if seen is None or not self.cfg.draw_on_screen:
+        if seen is None or not self._sees_elements():
+            return
+        if self._hands.active:  # the window it works in, wherever the mouse is
+            from abdoh.claude.screen import front_window
+
+            self._elements_job = elements.begin(front_window().center or mouse_point())
+            if self.cfg.draw_on_screen:
+                self._overlay().watching(seen.monitor)
             return
         self._elements_job = elements.begin(mouse_point())
+        if not self.cfg.draw_on_screen:
+            return
         if self.router.watching:
             self._overlay().watching(seen.monitor)  # the watch follows you to another screen
         else:
             self._overlay().looked(seen.monitor)
+
+    def _sees_elements(self) -> bool:
+        """The things you can click go with each picture: for drawing, or for the mouse."""
+        claude = self.cfg.claude
+        return bool(self.cfg.draw_on_screen or (claude.allow_control and claude.allow_screen))
+
+    # ----- the mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md) -----
+
+    SNAP = 18  # px: a click this close to a button lands on it
+
+    def _control_step(self, arg: str, confirmed: bool):
+        """ACTION do: one step, now. Asks first (an Outcome "ask") when it would send,
+        delete, pay or install and you didn't just say yes."""
+        from abdoh.claude.screen import front_window, last_seen
+        from abdoh.control import Outcome, risky
+        from abdoh.control.steps import StepError, parse
+
+        seen = last_seen()
+        try:
+            step = parse(arg, seen.to_screen if seen else None, self._element_box)
+        except StepError as e:
+            log.info("Couldn't do %r: %s", arg, e)
+            return Outcome("error", str(e))
+        elements = getattr(self, "_elements", None)
+        name = ""
+        if elements is not None and step.point is not None:
+            hit = elements.get(step.element) if step.element else None
+            if hit is None:
+                hit = elements.at(step.point, reach=self.SNAP)
+                if hit is not None and step.verb in ("click", "type"):
+                    x0, y0, x1, y1 = hit.box
+                    x, y = step.point
+                    if not (x0 <= x <= x1 and y0 <= y <= y1):  # a near miss lands on it
+                        step.point = hit.center
+            name = hit.name if hit is not None else ""
+        if not confirmed:
+            program = front_window().program if step.verb == "keys" else ""
+            what = risky(step, name, program)
+            if what:
+                log.info("Asking first before: %s", what)
+                return Outcome("ask", what)
+        outcome = self._hands.run(step)
+        if outcome.kind == "done":
+            log.info("Did: %s", outcome.text)
+            if step.point is not None and step.verb in ("click", "type", "drag"):
+                self._tap(step.point)
+        return outcome
+
+    def _tap(self, point) -> None:
+        """A ring where Abdoh clicked: you see what it did, at no cost."""
+        if not self.cfg.draw_on_screen:
+            return
+        from abdoh.overlay.ink import COLORS, INK, Mark
+
+        try:
+            ink = COLORS.get(str(self.cfg.ink_color).lower(), INK)
+            self._overlay().draw([Mark("tap", [tuple(point)], color=ink, life=0.55)])
+        except Exception:
+            log.debug("Couldn't show the click", exc_info=True)
+
+    def _control_session(self, on: bool) -> None:
+        """Abdoh takes the mouse and keyboard (the screen's edge glows), or lets go. While it has
+        them, touching them yourself stops it."""
+        hands = self._hands
+        if on:
+            if hands.active:
+                return
+            hands.start()
+            self.bus.emit("history", "Abdoh: (using your mouse and keyboard: touch them to stop)")
+            threading.Thread(target=self._your_mouse_wins, name="abdoh-hands", daemon=True).start()
+            return
+        if not hands.active:
+            return
+        hands.end()
+        if self._ink is not None and not self.router.watching:
+            self._ink.watching(None)
+
+    def _your_mouse_wins(self) -> None:
+        hands = self._hands
+        while hands.active and not hands.stopped and not self.stop_event.is_set():
+            if hands.user_moved():
+                hands.stop("you")
+                self._interrupted.set()  # what it was saying stops too
+                self.speaker.stop()
+                return
+            time.sleep(0.05)
+
+    def _control_settle(self) -> None:
+        """Until the screen is still after the last steps (what they opened, drawn)."""
+        from abdoh import watch as watching
+
+        watching.wait_still(timeout=3.0, settle=0.25, poll=0.06, stop=self._hands.stop_event)
 
     def _picture_note(self) -> str:
         """What goes with a picture of the screen for drawing on it: its size (and story 268:
@@ -553,7 +668,7 @@ class Daemon:
         from abdoh.overlay import elements
 
         seen = last_seen()
-        if seen is None or not self.cfg.draw_on_screen:
+        if seen is None or not self._sees_elements():
             return ""
         job, self._elements_job = getattr(self, "_elements_job", None), None
         self._elements = elements.collect(job, seen.monitor)
@@ -1899,6 +2014,8 @@ class Daemon:
         """Interrupt the current reply."""
         log.info("Stop speaking")
         self._interrupted.set()
+        if self._hands.active:
+            self._hands.stop("said")
         self.earcons.stop_ticking()
         self.speaker.stop()
         stop_work = getattr(self.router, "stop_work", None)

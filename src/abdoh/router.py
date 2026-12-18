@@ -26,6 +26,7 @@ from abdoh.claude.reply import (
     CALENDAR,
     CODOH,
     CODOH_STATE,
+    CONTROL,
     DRAW,
     FIND_PHONE,
     FORGET,
@@ -124,6 +125,18 @@ STEP_DONE = (
     "they're done in one short sentence and draw nothing. If it went wrong, say what to do."
 )
 DRAW_AFTER_SECONDS = 180.0  # after a look, the AI may still draw on that picture this long
+# Using the mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md): a picture this recent is still
+# good for steps without a new look; at most this many rounds (a picture, then steps) per request.
+CONTROL_AFTER_SECONDS = 60.0
+CONTROL_ROUNDS = 30
+CONTROL_NEXT = (
+    '(You are doing this on the user\'s computer: "{goal}". Done so far: {did}. Here is their '
+    "screen now{window}, after that.) Go on with the next steps. When it's done, write no "
+    "ACTION do line, only one short sentence saying so. If something is in the way, deal with "
+    "it or say what it is."
+)
+CONTROL_YOURS = "Okay, it's yours."
+CONTROL_TOO_LONG = "I've stopped here, that was a lot of steps. Tell me if I should go on."
 WATCH_WHEN = {
     False: "If they're doing fine, or nothing new that matters happened, write only the line "
     "ACTION ignore: fine. If they made a mistake, are about to, or seem stuck, say so in one or "
@@ -454,6 +467,15 @@ class Router:
         # What goes with each picture of the screen: its size and the elements on it (story
         # 268); set by the daemon.
         self.picture_note: Callable[[], str] = lambda: ""
+        # The mouse and keyboard (ABDOH_EPIC_21.md), set by the daemon. None: the AI can't.
+        # on_control(line, confirmed) does one ACTION do step: an abdoh.control.Outcome;
+        # on_control_session(on) starts or ends a session (your mouse wins, the glow);
+        # on_control_settle() waits until the screen is still; control_stopped() says why it
+        # stopped ("" while it may go on).
+        self.on_control: Callable[[str, bool], object] | None = None
+        self.on_control_session: Callable[[bool], None] = lambda on: None
+        self.on_control_settle: Callable[[], None] = lambda: None
+        self.control_stopped: Callable[[], str] = lambda: ""
         # What Codoh is doing, while its page shows in Abdoh's window ("" otherwise): Claude
         # answers about it without looking at the screen (abdoh/codoh/manager.py, brief).
         self.codoh_note: Callable[[], str] = lambda: ""
@@ -1036,6 +1058,14 @@ class Router:
         lookups: list[tuple[str, str]] = []  # ... or looks in the user's mail
         mail_read = [False]  # mail was read in this request: sending always asks first
         mine = self._requests
+        runs: list[_ControlRun] = []  # the mouse and keyboard, once the AI uses them
+
+        def control(arg: str) -> None:
+            if not runs:
+                from abdoh.system_skills import is_yes
+
+                runs.append(_ControlRun(self, brain, request, problems, turn, is_yes(request)))
+            runs[0].step(arg)
 
         asks: list[_Asked] = []  # what this reply asks before doing (ask_first)
 
@@ -1074,6 +1104,9 @@ class Router:
                 return
             if kind == DRAW:
                 self._draw(arg, turn)
+                return
+            if kind == CONTROL:
+                control(arg)
                 return
             if kind == RECALL:
                 recalls.append(arg)
@@ -1259,6 +1292,8 @@ class Router:
             allowed.append(LOOK)  # at most once: never replace an attached phone camera frame
         if self._can_draw(screen):
             allowed.append(DRAW)  # the screen it just saw (or sees now)
+        if self._can_control(screen):
+            allowed.append(CONTROL)  # ... and its mouse and keyboard
         if aside:
             allowed.append(IGNORE)
         if answer:
@@ -1379,11 +1414,18 @@ class Router:
                 allowed = [*self.cfg.claude.actions, *phone]
                 if self._can_draw(True):
                     allowed.append(DRAW)
+                if self._can_control(True):
+                    allowed.append(CONTROL)
                 for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                     yield from _drain(problems)
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
+            if runs and not turn.ignored:  # it used the mouse and keyboard: on until it's done
+                chunks.close()
+                for sentence in runs[0].rounds():
+                    spoken.append(sentence)
+                    yield sentence
             if not turn.ignored and not self._in_steps:
                 offer = self._offer_after(turn, spoken)
                 if offer:
@@ -1400,6 +1442,8 @@ class Router:
             close = getattr(chunks, "close", None)
             if close:
                 close()  # stops Claude if we were interrupted
+            if runs:
+                runs[0].close()
             turn.answer = " ".join(spoken)
             turn.finished_at = time.monotonic()
             if not turn.background:  # one that went on in the background isn't the last one
@@ -1475,6 +1519,19 @@ class Router:
         seen = last_seen()
         return seen is not None and time.monotonic() - seen.at < DRAW_AFTER_SECONDS
 
+    def _can_control(self, seeing: bool) -> bool:
+        """The AI may use the mouse and keyboard: allowed, and it sees the screen (or did a
+        moment ago)."""
+        claude = self.cfg.claude
+        if self.on_control is None or not claude.allow_screen or not claude.allow_control:
+            return False
+        if seeing:
+            return True
+        from abdoh.claude.screen import last_seen
+
+        seen = last_seen()
+        return seen is not None and time.monotonic() - seen.at < CONTROL_AFTER_SECONDS
+
     def _looked(self) -> str:
         """A picture of the screen was just taken: the light goes down the screen, and what the
         AI needs to draw on it goes with the picture (its size, the elements on it)."""
@@ -1482,7 +1539,7 @@ class Router:
             self.on_looked()
         except Exception:
             log.debug("Couldn't show the look", exc_info=True)
-        if self.on_draw is None:
+        if self.on_draw is None and self.on_control is None:
             return ""
         try:
             return self.picture_note()
@@ -2181,6 +2238,126 @@ def open_choice(request: str) -> str | None:
 
 def _and_list(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+class _ControlRun:
+    """One request's use of the mouse and keyboard: each ACTION do step as it's written, then
+    rounds of a fresh picture and the next steps until a reply has none (ABDOH_EPIC_21.md). A
+    step that sends, deletes, pays or installs waits for your yes, which goes on from there."""
+
+    def __init__(self, router: Router, brain, goal: str, problems: list[str], turn, confirmed):
+        self.router = router
+        self.brain = brain
+        self.goal = goal
+        self.problems = problems  # what's said: the question before a risky step
+        self.turn = turn
+        self.confirmed = confirmed  # you just said yes: a risky step goes ahead this round
+        self.mine = router._requests
+        self.did: list[str] = []
+        self.new = 0  # steps done since the last picture
+        self.held = ""  # the step waiting for your yes
+        self.started = False
+        self.seen_actions = len(turn.actions)
+        self.settle_first = False
+
+    def step(self, arg: str) -> None:
+        router = self.router
+        if self.held or router._requests != self.mine or router.control_stopped():
+            return
+        if len(self.turn.actions) > self.seen_actions:  # it opened an app first: let it show
+            self.seen_actions = len(self.turn.actions)
+            self.settle_first = True
+        if not self.started:
+            router.on_control_session(True)
+            self.started = True
+        if self.settle_first:
+            self.settle_first = False
+            router.on_control_settle()
+        outcome = router.on_control(arg, self.confirmed)
+        kind, text = getattr(outcome, "kind", "error"), getattr(outcome, "text", "")
+        if kind == "done":
+            self.did.append(text)
+            self.new += 1
+        elif kind == "ask":
+            self.held = arg
+            self.close()  # your mouse is yours while you answer
+            question = f"Should I {text}?"
+            router.ask_first(self.resume, question)
+            self.problems.append(question)
+        elif kind == "error":
+            self.did.append(f"(that failed: {text})")
+            self.new += 1
+
+    def rounds(self) -> Iterator[str]:
+        """A picture of the screen once it's still, the AI's next steps, again and again."""
+        router = self.router
+        try:
+            for _ in range(CONTROL_ROUNDS):
+                if self.held or not self.new or self._over():
+                    break
+                self.new, self.confirmed = 0, False
+                router.on_control_settle()
+                if self._over():
+                    break
+                yield from self._round()
+            else:
+                if self.new and not self.held:
+                    yield CONTROL_TOO_LONG
+            yield from _drain(self.problems)
+        finally:
+            self.close()
+        if router.control_stopped() == "you":
+            yield CONTROL_YOURS
+
+    def _round(self) -> Iterator[str]:
+        router = self.router
+        window = router._window()
+        image = router._capture()
+        title = f' (the window in front: "{window.title}")' if window.title else ""
+        prompt = CONTROL_NEXT.format(goal=self.goal, did="; ".join(self.did[-12:]) or "nothing",
+                                     window=title) + router._looked()  # fmt: skip
+        chunks = self.brain.stream(prompt, image)
+        allowed = [CONTROL, *router.cfg.claude.actions]
+        try:
+            for sentence in speakable(chunks, self._act, allowed=allowed):
+                if self._over():
+                    break
+                yield from _drain(self.problems)
+                yield sentence
+        finally:
+            chunks.close()
+
+    def _act(self, kind: str, arg: str) -> None:
+        router = self.router
+        if self._over():
+            return
+        if kind == CONTROL:
+            self.step(arg)
+            return
+        try:
+            router._act(kind, arg, router.computer)
+            self.turn.actions.append((kind, arg))
+        except ActionError as e:
+            self.problems.append(str(e))
+
+    def _over(self) -> bool:
+        return bool(self.router._requests != self.mine or self.router.control_stopped())
+
+    def resume(self) -> Iterator[str]:
+        """Your yes: the step that waited, then on as before."""
+        held, self.held = self.held, ""
+        self.mine = self.router._requests
+        self.router.on_control_session(True)
+        self.started = True
+        self.confirmed = True
+        self.step(held)
+        self.confirmed = False
+        yield from self.rounds()
+
+    def close(self) -> None:
+        if self.started:
+            self.started = False
+            self.router.on_control_session(False)
 
 
 @dataclass

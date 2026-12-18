@@ -134,6 +134,8 @@ class ClaudeConfig:
     allow_browser: bool = False  # Abdoh's own private browser (Epic 16; enabled on first open)
     actions: list[str] = field(default_factory=lambda: list(CLAUDE_ACTIONS))  # it may do these
     folders: list[str] = field(default_factory=list)  # where it may work with files; [] = home
+    # Use the mouse and keyboard on the screen it saw (ABDOH_EPIC_21.md); needs allow_screen.
+    allow_control: bool = True
     instructions: str = ""  # your own instructions, sent with every request
     # claude.ai connectors Claude Code may use (connect them at claude.ai → Settings → Connectors)
     connectors: list[str] = field(default_factory=lambda: ["Gmail", "Google Calendar"])

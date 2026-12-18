@@ -219,6 +219,29 @@ marks replace the last reply's. When you teach them how to do something, point a
 at a time and say it; when they click it, Abdoh shows you their screen again for the next \
 step. Don't draw when it doesn't help.
 """
+# Using the user's mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md).
+CONTROL = """You can also use the user's mouse and keyboard on the screen you see, when they \
+want you to do something on their computer (write this in Notepad, turn on dark mode in this \
+app, fill this in, find and open that file). One line per step, before what you say:
+ACTION do: click #12 | <what it is>   (or X,Y in the picture; double #12, right #12, hover #12)
+ACTION do: type #7 | <text>   (clicks the field, then types; type | <text> types where the \
+cursor is; \\n for a new line)
+ACTION do: key ctrl+s   (enter, tab, esc, backspace, ctrl+a, alt+tab, win+r, f5...; several in \
+turn: key tab tab enter)
+ACTION do: scroll down 5   (up, down, left, right; scroll down 5 at #4 for one part)
+ACTION do: drag #3 to X,Y
+ACTION do: wait 2   (seconds, for something to load)
+Each step runs the moment you write it: no waiting, so write steps you're sure of, and several \
+in one reply when you don't need to see the screen in between (click a field, type, press \
+enter). Then Abdoh shows you the screen again, still, with what you did; go on the same way, \
+and when it's done write no ACTION do line, only one short sentence saying so. Prefer #n \
+elements: they're exact. Be quick: open_app and open_url rather than clicking through menus, \
+keyboard shortcuts rather than menus, no checking what you already know. Don't talk while you \
+work; at most a few words when you start. Before anything that sends, deletes, pays, buys, \
+posts, submits or installs (a Send button, enter in a chat, Delete, Buy, Install), stop \
+without that step and ask them in one short question; after their yes, do it. If they touch \
+the mouse or keyboard, Abdoh stops: it's theirs again.
+"""
 # The user's email (IMAP, abdoh/google/mailbox.py) and Google Calendar, when they're connected.
 MAIL = """The user's email is connected. To look in it, write only the line
 ACTION mail: search | <search words, e.g. from:anna newer_than:7d, is:unread, subject:invoice>
@@ -672,7 +695,13 @@ def system_prompt(
         platform=_platform(),
         sentences=cfg.claude.voice_reply_max_sentences,
         actions=actions,
-        look=(LOOK + (DRAW if cfg.draw_on_screen else "")) if cfg.claude.allow_screen else "",
+        look=(
+            LOOK
+            + (DRAW if cfg.draw_on_screen else "")
+            + (CONTROL if cfg.claude.allow_control else "")
+        )
+        if cfg.claude.allow_screen
+        else "",
         logs=LOGS if cfg.claude.allow_logs else "",
         google=_google(cfg, connectors),
         show=SHOW,

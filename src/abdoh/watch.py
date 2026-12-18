@@ -196,10 +196,13 @@ def wait_still(
     sketch: Callable | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    settle: float = SETTLE,
+    poll: float = LIVE_POLL,
+    stop: threading.Event | None = None,
 ) -> bool:
-    """Wait (at most `timeout` s) until the screen has been still for SETTLE seconds: after a
+    """Wait (at most `timeout` s) until the screen has been still for `settle` seconds: after a
     click, what it opened is drawn by the time the picture is taken (story 270). False if it
-    never settled, or the screen can't be sketched."""
+    never settled, the screen can't be sketched, or `stop` was set."""
     if sketch is None:
         from abdoh.claude.screen import front_window
         from abdoh.claude.screen import sketch as sketch_screen
@@ -210,14 +213,16 @@ def wait_still(
     end = clock() + timeout
     recent, since = None, clock()
     while clock() < end:
-        sleep(LIVE_POLL)
+        if stop is not None and stop.is_set():
+            return False
+        sleep(poll)
         thumb = sketch()
         if thumb is None:
             return False
         now = clock()
         if recent is None or difference(recent, thumb) >= CHANGE:
             recent, since = thumb, now
-        elif now - since >= SETTLE:
+        elif now - since >= settle:
             return True
     return False
 

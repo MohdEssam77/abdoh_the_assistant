@@ -46,7 +46,7 @@ class _Placed:
 
     def settled(self, now: float) -> bool:
         m = self.mark
-        if m.kind == "point" or m.done_at is not None:
+        if m.kind in ("point", "tap") or m.done_at is not None:
             return False
         return now >= m.born + ink.DRAW.get(m.kind, 0.4) + ink.LABEL_IN + 0.05
 
