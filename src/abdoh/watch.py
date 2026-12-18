@@ -211,7 +211,12 @@ def wait_still(
             return sketch_screen(front_window())
 
     end = clock() + timeout
-    recent, since = None, clock()
+    if stop is not None and stop.is_set():
+        return False
+    recent = sketch()
+    if recent is None:
+        return False
+    since = clock()
     while clock() < end:
         if stop is not None and stop.is_set():
             return False
@@ -220,7 +225,7 @@ def wait_still(
         if thumb is None:
             return False
         now = clock()
-        if recent is None or difference(recent, thumb) >= CHANGE:
+        if difference(recent, thumb) >= CHANGE:
             recent, since = thumb, now
         elif now - since >= settle:
             return True

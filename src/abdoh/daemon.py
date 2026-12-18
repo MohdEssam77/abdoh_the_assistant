@@ -577,7 +577,12 @@ class Daemon:
             left + width // 2,
             top + height // 2,
         )
-        self._elements_job = elements.begin(target)
+        # Reuse a UIA read already started in parallel by _capture_screen() if it targeted this
+        # same monitor; otherwise start a fresh one now.
+        pre_target = getattr(self, "_elements_target", None)
+        if getattr(self, "_elements_job", None) is None or not on_seen(pre_target):
+            self._elements_job = elements.begin(target)
+        self._elements_target = None
         if not self.cfg.draw_on_screen:
             return
         controlling = self._hands.active or getattr(self.router, "control_mode", False)
@@ -597,9 +602,23 @@ class Daemon:
 
     def _capture_screen(self) -> bytes:
         """During mouse/keyboard control, capture the front window's monitor so the picture
-        always matches the UI Automation element list (even across multiple monitors)."""
-        from abdoh.claude.screen import capture_screen
+        always matches the UI Automation element list (even across multiple monitors). Starts
+        UI Automation in parallel BEFORE capturing so screen grab + JPEG overlap with UIA."""
+        from abdoh.claude.screen import capture_screen, foreground_center, front_window, mouse_point
+        from abdoh.overlay import elements
 
+        if self._sees_elements():
+            try:
+                mouse = mouse_point()
+                fg = foreground_center()
+                fw = front_window().center
+                candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
+                target = next((p for p in candidates if p is not None), None)
+                if target is not None:
+                    self._elements_job = elements.begin(target)
+                    self._elements_target = target
+            except Exception:
+                pass
         return capture_screen(which="window" if self._hands.active else "active")
 
     def _control_step(self, arg: str, confirmed: bool):
@@ -764,8 +783,8 @@ class Daemon:
         watching.wait_still(
             timeout=3.0,
             sketch=(lambda: screen.sketch(which="window")) if active else None,
-            settle=0.25,
-            poll=0.06,
+            settle=0.16,
+            poll=0.04,
             stop=self._hands.stop_event if active else self._interrupted,
         )
 

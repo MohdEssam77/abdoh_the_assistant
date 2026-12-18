@@ -92,10 +92,20 @@ def downscale(img: Image.Image, max_side: int = MAX_SIDE) -> Image.Image:
     scale = max_side / max(img.size)
     if scale >= 1:
         return img
-    return img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+    return img.resize((round(img.width * scale), round(img.height * scale)), Image.BILINEAR)
 
 
 def is_all_black(img: Image.Image) -> bool:
+    if img.mode == "RGB" and img.width > 0 and img.height > 0:
+        # Probe a 3x3 grid first: any non-black pixel proves the frame isn't all black in ~1 us,
+        # avoiding a full-frame grayscale copy on 99.99% of real screenshots.
+        w, h = img.size
+        for fy in (0.5, 0.25, 0.75):
+            y = min(h - 1, int(h * fy))
+            for fx in (0.5, 0.25, 0.75):
+                r, g, b = img.getpixel((min(w - 1, int(w * fx)), y))
+                if r * 299 + g * 587 + b * 114 >= 10000:
+                    return False
     return img.convert("L").getextrema()[1] < 10
 
 
@@ -107,7 +117,8 @@ def to_png(img: Image.Image) -> bytes:
 
 def to_jpeg(img: Image.Image, quality: int = QUALITY) -> bytes:
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=quality)
+    rgb = img if img.mode == "RGB" else img.convert("RGB")
+    rgb.save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
 
 
@@ -124,10 +135,18 @@ def picture(img: Image.Image) -> bytes:
     MAX_SIDE, a JPEG; its place is remembered for drawing on it."""
     monitor = img.info.get("monitor") or (0, 0, img.width, img.height)
     pointer = img.info.get("pointer")
-    if pointer is not None:
-        img = img.copy()
-        draw_pointer(img, pointer, scale=max(1.0, img.height / 1080))
+    orig_w, orig_h = img.size
     small = downscale(img)
+    if pointer is not None:
+        if small is img:
+            small = img.copy()
+        sx = small.width / max(1, orig_w)
+        sy = small.height / max(1, orig_h)
+        draw_pointer(
+            small,
+            (round(pointer[0] * sx), round(pointer[1] * sy)),
+            scale=max(1.0, small.height / 1080),
+        )
     _remember(Seen(tuple(monitor), small.size, time.monotonic()))
     return to_jpeg(small)
 
@@ -461,17 +480,31 @@ def sketch(window: FrontWindow | None = None, which: str = "active"):
         return None
 
 
+_mss_tls = threading.local()
+
+
+def _sct():
+    """Thread-local mss handle reused across captures (avoids GDI setup/teardown per frame)."""
+    sct = getattr(_mss_tls, "sct", None)
+    if sct is None:
+        import mss
+
+        sct = _mss_tls.sct = mss.MSS()
+    return sct
+
+
 def grab_place(which: str = "active") -> tuple[int, int, int, int] | None:
     """The screen you're using (`grab`'s "active" or "window"): left, top, width, height."""
     try:
-        import mss
-
-        with per_monitor_dpi(), mss.MSS() as sct:
+        with per_monitor_dpi():
+            monitors = _monitors()
+            if not monitors:
+                return None
             if which == "window":
                 point = foreground_center() or front_window().center or mouse_point()
             else:
                 point = _active_point()
-            monitor = pick_monitor(sct.monitors[1:], point)
+            monitor = pick_monitor(monitors, point)
             return monitor["left"], monitor["top"], monitor["width"], monitor["height"]
     except Exception:
         log.debug("Couldn't tell which screen is in use", exc_info=True)
@@ -483,9 +516,8 @@ def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Imag
     switches across monitors; "window": prefers the current foreground window), or of all of
     them ("all"). Its info says where it is ("monitor": left, top, width, height) and where the
     pointer is in it ("pointer")."""
-    import mss
-
-    with per_monitor_dpi(), mss.MSS() as sct:  # real pixels: window places match the screens
+    with per_monitor_dpi():  # real pixels: window places match the screens
+        sct = _sct()
         mouse = mouse_point()
         if which == "all":
             monitor = sct.monitors[0]
