@@ -129,7 +129,7 @@ class Controller:
         check = getattr(self.hands, "escape_pressed", None)
         return bool(self.active and check is not None and check())
 
-    def run(self, step: Step) -> Outcome:
+    def run(self, step: Step, *, program: str = "") -> Outcome:
         """Do one step, now."""
         if self.stopped:
             return Outcome("stopped", self.why)
@@ -149,7 +149,16 @@ class Controller:
                     self._sleep(0.05)  # the field takes the focus
                     if self.stopped:
                         return Outcome("stopped", self.why)
-                hands.type(step.text, stop=self.stop_event)
+                from abdoh.control.hands import FAST_TYPE_PROGRAMS
+
+                prog = (program or "").strip().lower().removesuffix(".exe")
+                if prog in FAST_TYPE_PROGRAMS:
+                    try:
+                        hands.type(step.text, stop=self.stop_event, fast=True)
+                    except TypeError:
+                        hands.type(step.text, stop=self.stop_event)
+                else:
+                    hands.type(step.text, stop=self.stop_event)
             elif step.verb == "keys":
                 for combo in step.combos:
                     if self.stopped:

@@ -39,6 +39,31 @@ WHEEL = 120  # one notch of the mouse wheel
 SLACK_MS = 120  # input this soon after Abdoh's own is still Abdoh's
 CURSOR_DRIFT = 22  # px: mouse moved farther than this from where Abdoh put it means you moved it
 CHAR_DELAY = 0.008  # s between typed characters: keeps Win11 Notepad / WinUI 3 from dropping text
+TYPE_BATCH = 8  # chars per SendInput batch for browsers, editors, and terminals
+BATCH_DELAY = 0.002  # s between fast-app batches (yields to message loop & checks stop_event)
+FAST_TYPE_PROGRAMS = frozenset(
+    {
+        "chrome",
+        "msedge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "arc",
+        "helium",
+        "code",
+        "cursor",
+        "windsurf",
+        "antigravity",
+        "windowsterminal",
+        "wt",
+        "powershell",
+        "pwsh",
+        "cmd",
+        "wezterm-gui",
+        "alacritty",
+    }
+)
 DRAG_STEPS = 12
 
 
@@ -73,7 +98,7 @@ class FakeHands:
         where = None if x is None or y is None else (round(x), round(y))
         self.done.append(("scroll", where, notches, horizontal))
 
-    def type(self, text, stop=None):
+    def type(self, text, stop=None, *, fast: bool = False):
         self.done.append(("type", text))
 
     def keys(self, combo):
@@ -147,11 +172,31 @@ class Win32Hands:
 
     # ----- the keyboard -----
 
-    def type(self, text: str, stop=None) -> None:
+    def type(self, text: str, stop=None, *, fast: bool = False) -> None:
+        chars = [ch for ch in text if ch != "\r"]
+        if fast and len(chars) > 1:
+            # Browsers, terminals, and code editors handle small SendInput batches cleanly,
+            # cutting long typing bursts (e.g. 240 chars) from ~2.2 s down to <0.1 s while still
+            # checking stop_event every batch.
+            for start in range(0, len(chars), TYPE_BATCH):
+                if stop is not None and stop.is_set():
+                    break
+                events = []
+                for ch in chars[start : start + TYPE_BATCH]:
+                    if ch == "\n":
+                        events.extend(self._api.press(0x0D))
+                    elif ch == "\t":
+                        events.extend(self._api.press(0x09))
+                    else:
+                        events.extend(self._api.unicode(ch))
+                self._api.send(events)
+                if start + TYPE_BATCH < len(chars):
+                    time.sleep(BATCH_DELAY)
+            self._mark(moved_mouse=False)
+            return
         # Send one character at a time with a brief pause: modern Windows 11 WinUI 3 controls
         # (like Notepad with live spellcheck/autocorrect) drop or garble batched KEYEVENTF_UNICODE
         # bursts when 40+ characters arrive in a single SendInput call.
-        chars = [ch for ch in text if ch != "\r"]
         for i, ch in enumerate(chars):
             if stop is not None and stop.is_set():
                 break

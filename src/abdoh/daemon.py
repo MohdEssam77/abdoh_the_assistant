@@ -701,14 +701,13 @@ class Daemon:
                     if not (x0 <= x <= x1 and y0 <= y <= y1):  # a near miss lands on it
                         step.point = hit.center
             name = hit.name if hit is not None else ""
+        program = front_window().program if step.verb in ("keys", "type") else ""
         if not confirmed:
-            needs_program = step.verb == "keys" or (step.verb == "type" and "\n" in step.text)
-            program = front_window().program if needs_program else ""
             what = risky(step, name, program)
             if what:
                 log.info("Asking first before: %s", what)
                 return Outcome("ask", what)
-        outcome = self._hands.run(step)
+        outcome = self._hands.run(step, program=program)
         if outcome.kind == "done":
             log.info("Did: %s", outcome.text)
             if step.point is not None and step.verb in ("click", "type", "drag"):
@@ -836,10 +835,10 @@ class Daemon:
 
         active = self._hands.active
         watching.wait_still(
-            timeout=3.0,
+            timeout=1.5,
             sketch=(lambda: screen.sketch(which="window")) if active else None,
-            settle=0.16,
-            poll=0.04,
+            settle=0.10,
+            poll=0.03,
             stop=self._hands.stop_event if active else self._interrupted,
         )
 
@@ -3234,6 +3233,11 @@ class Daemon:
             false_alarm = getattr(watch, "false_alarm", None)
             if false_alarm is not None:
                 false_alarm()  # it took Abdoh's voice (or a noise) for you: be harder to fool
+        if kind == "request" and self._hands.active:
+            from abdoh.local_skills import is_keep_going
+
+            if is_keep_going(text):
+                kind = "backchannel"
         log.info("Heard %r over the reply (%s)", text, kind)
         if kind in ("nothing", "backchannel", "fragment", "echo"):
             if paused:
