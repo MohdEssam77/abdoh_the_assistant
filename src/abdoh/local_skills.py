@@ -278,14 +278,16 @@ def stop_watching(text: str) -> bool:
 
 _CONTROL_DEVICE = r"(?:my |the )?(?:laptop|computer|pc|screen|desktop|mouse|keyboard)"
 _START_CONTROL = re.compile(
-    r"^(?:(?:please|okay|ok|alright|hey|now|just|i want you to|can you|could you) )*"
+    r"^(?:(?:uh|um|umm|er|well|so|yo|please|okay|ok|alright|all right|hey|now|just|"
+    r"go ahead and|lets|i want you to|can you|could you) )*"
     r"(?:"
     rf"(?:start )?controll?ing {_CONTROL_DEVICE}"
     rf"|control {_CONTROL_DEVICE}"
     rf"|take control(?: of {_CONTROL_DEVICE})?"
     r"|(?:turn on|enable|start|enter|activate) control mode"
-    r"|control mode(?: on)?"
-    r")(?: for me| now| please)*$"
+    r"|turn control mode(?: back)? on"
+    r"|control mode(?: back)?(?: on)?"
+    r")(?: for me| again| right now| now| please| thanks| thank you)*$"
 )
 _STOP_CONTROL = re.compile(
     r"\b(?:stop|end|quit|exit|leave|cancel|close|turn off|disable|enough|no more|done)\b"
@@ -312,6 +314,20 @@ def stop_control(text: str) -> bool:
     if not words or len(words.split()) > 14 or _ASKS.match(words):
         return False
     return bool(_STOP_CONTROL.search(words))
+
+
+_KEEP_GOING = re.compile(
+    r"^(?:(?:no|hey|dude|bro|come on|please|just|why are you stopping|dont stop|do not stop) )*"
+    r"(?:continue|keep going|keep continuing|keep typing|keep doing it|go on|dont stop|do not stop)"
+    r"(?: please| now| doing it)*$"
+)
+
+
+def is_keep_going(text: str) -> bool:
+    """Pure encouragement ("continue", "why are you stopping, continue!", "don't stop") while
+    Abdoh is already running a multi-round control loop: keep going instead of aborting."""
+    words = normalize(text)
+    return bool(words and _KEEP_GOING.fullmatch(words))
 
 
 def start_request(text: str) -> bool:
@@ -528,8 +544,12 @@ class LocalSkills:
         if reply is not None:
             return reply
         found = _OPEN.fullmatch(request)
-        if found and computer.apps.find(found.group("app")):
-            return Done(f"Opening {computer.open_app(found.group('app'))}.")
+        if found:
+            candidate = found.group("app")
+            if len(candidate.split()) <= 5:
+                finder = getattr(computer.apps, "find_cached", computer.apps.find)
+                if finder(candidate):
+                    return Done(f"Opening {computer.open_app(candidate)}.")
         return None
 
     def _sound(self, request: str, original: str) -> str | None:

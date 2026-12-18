@@ -536,3 +536,33 @@ def test_a_reminder_asked_for_politely_is_set(skills):
     said = "Uh can you remind me on the seventeenth of December to call my sister?"
     reply = skills.handle(said.lower(), said)
     assert reply == "Okay, I'll remind you to call your sister on Thursday, December 17 at 9 AM."
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Uh start controlling my screen.",
+        "Start controlling my screen again.",
+        "Um, control my laptop again please",
+        "Turn control mode back on",
+        "Go ahead and control my computer now",
+    ],
+)
+def test_start_control_matches_spoken_fillers_and_again(phrase):
+    from abdoh.local_skills import start_control
+
+    assert start_control(phrase) is True
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Why are you controlling my screen?",
+        "Don't control the monitor",
+        "Stop controlling my screen",
+    ],
+)
+def test_start_control_rejects_questions_and_stops(phrase):
+    from abdoh.local_skills import start_control
+
+    assert start_control(phrase) is False
