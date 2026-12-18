@@ -40,11 +40,12 @@ class DrawError(ValueError):
 
 def parse(arg: str, to_screen: Callable[[float, float], tuple[int, int]],
           element: Callable[[int], tuple[int, int, int, int] | None] | None = None,
-          scale: float = 1.0) -> list[Mark] | None:  # fmt: skip
+          scale: float = 1.0, snap=None) -> list[Mark] | None:  # fmt: skip
     """The marks of one `ACTION draw:` line, in the screens' pixels; None for `clear`.
     `to_screen` turns the picture's pixels into the screen's; `element(n)` is element n's box
     on the screen (left, top, right, bottom); `scale` is the screen's pixels per picture
-    pixel (for a circle's radius)."""
+    pixel (for a circle's radius). `snap` (abdoh.overlay.elements.Elements): a point or box
+    given in pixels snaps to the element it lands on (story 268)."""
     shape, _, label = str(arg or "").partition("|")
     label = " ".join(label.split())[:90]
     words = shape.strip().lower().replace("(", " ").replace(")", " ").split()
@@ -89,9 +90,33 @@ def parse(arg: str, to_screen: Callable[[float, float], tuple[int, int]],
                 pending = []
         i += 1
     radius = pending[0] * scale if pending and kind == "circle" else 0.0
+    if snap is not None and not boxes and points:
+        points, boxes, radius = _snapped(kind, points, radius, snap)
     mark = _mark(kind, points, boxes, label, color, radius)
     mark.step = step or ("1" if kind == "step" else "")
     return [mark]
+
+
+SNAP_MOST = 420  # px: an element wider or taller than this is a row or a pane: no snapping
+
+
+def _snapped(kind, points, radius, snap):
+    """Magnetic ink: a pointer, a circle or a step on an element goes to its middle (a circle
+    round it); a box that's mostly an element becomes exactly its box."""
+    if kind in ("point", "circle", "step"):
+        box = snap.under(points[0])
+        if box is None or box[2] - box[0] > SNAP_MOST or box[3] - box[1] > SNAP_MOST:
+            return points, [], radius
+        middle = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+        if kind == "circle":
+            radius = max(radius, max(box[2] - box[0], box[3] - box[1]) / 2 + 6)
+        return [middle], [], radius
+    if kind in ("box", "highlight") and len(points) >= 2:
+        (x0, y0), (x1, y1) = points[0], points[1]
+        box = snap.matching((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
+        if box is not None:
+            return [(box[0], box[1]), (box[2], box[3])], [], radius
+    return points, [], radius
 
 
 def _mark(kind, points, boxes, label, color, radius) -> Mark:

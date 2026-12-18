@@ -213,3 +213,9 @@ def test_put_lays_a_picture_over_premultiplied_pixels():
     assert put(buffer, 8, 8, half) == (8, 8, 10, 10)  # cut at the window's edge
     assert tuple(buffer[9, 9]) == (0, 0, 128, 128)  # BGRA, premultiplied
     assert put(buffer, 20, 20, half) is None
+
+
+def test_a_pointers_label_goes_above_it_near_the_bottom():
+    mark = Mark("point", [(900, 1060)], "Brave", start=(500, 500))
+    label = ink.tiles(mark, 2.0, (1920, 1080))[-1]
+    assert label.top + label.image.height < 1060  # above the spot, not over it

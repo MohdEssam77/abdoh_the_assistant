@@ -451,6 +451,8 @@ def _label_place(mark: Mark, size: tuple[int, int], screen) -> tuple[int, int]:
     x0, y0, x1, y1 = mark.target()
     if mark.kind == "point":
         x, y = mark.points[0][0] + 26 * s, mark.points[0][1] + 30 * s
+        if screen is not None and y + h > screen[1] - 4:  # near the bottom: above it instead
+            y = mark.points[0][1] - h - 34 * s
     elif mark.kind == "arrow":
         (tx, ty) = mark.points[0]
         x, y = tx - w / 2, ty + (14 * s if ty >= mark.points[1][1] else -h - 14 * s)

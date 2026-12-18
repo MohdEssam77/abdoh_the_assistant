@@ -424,7 +424,8 @@ class Daemon:
             return
         scale = seen.monitor[2] / max(1, seen.size[0])
         try:
-            marks = parse(arg, seen.to_screen, self._element_box, scale)
+            snap = getattr(self, "_elements", None)
+            marks = parse(arg, seen.to_screen, self._element_box, scale, snap)
         except DrawError as e:
             log.info("Couldn't draw %r: %s", arg, e)
             return
@@ -451,12 +452,15 @@ class Daemon:
 
     def _looked_at_screen(self) -> None:
         """A picture of the screen was just taken: a band of light goes down that screen (not
-        while watching: its edge glows instead)."""
-        from abdoh.claude.screen import last_seen
+        while watching: its edge glows instead), and the things you can click on it are read
+        (story 268) while the picture goes on its way."""
+        from abdoh.claude.screen import last_seen, mouse_point
+        from abdoh.overlay import elements
 
         seen = last_seen()
         if seen is None or not self.cfg.draw_on_screen:
             return
+        self._elements_job = elements.begin(mouse_point())
         if self.router.watching:
             self._overlay().watching(seen.monitor)  # the watch follows you to another screen
         else:
@@ -466,11 +470,17 @@ class Daemon:
         """What goes with a picture of the screen for drawing on it: its size (and story 268:
         the elements on it)."""
         from abdoh.claude.screen import last_seen
+        from abdoh.overlay import elements
 
         seen = last_seen()
         if seen is None or not self.cfg.draw_on_screen:
             return ""
-        return f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
+        job, self._elements_job = getattr(self, "_elements_job", None), None
+        self._elements = elements.collect(job, seen.monitor)
+        if self._elements.items:
+            log.info("%d things you can click went with the picture", len(self._elements.items))
+        return (f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
+                + self._elements.note(seen.to_picture))  # fmt: skip
 
     # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
 

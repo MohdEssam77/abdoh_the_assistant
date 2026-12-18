@@ -188,3 +188,4 @@ def no_real_overlay(monkeypatch):
     """Tests never draw on the real screen (ABDOH_EPIC_20.md): the overlay gets no windows."""
     monkeypatch.setattr("abdoh.overlay._windows", lambda hidden: _NoScreen())
     monkeypatch.setattr("abdoh.claude.screen.grab_place", lambda: (0, 0, 1920, 1080))
+    monkeypatch.setattr("abdoh.overlay.elements.begin", lambda point: None)  # no UI Automation
