@@ -74,6 +74,7 @@ class Watch:
         self._recent = None  # the last sketch checked (live: still moving?)
         self._steady_since = 0.0
         self.changed: tuple[int, int, int, int] | None = None  # in the last picture sent
+        self._clicked = ""  # story 270: they clicked a mark ("Save"), not told to the AI yet
         self.generation = 0  # counts watches, so an old loop knows it's over
 
     @property
@@ -90,6 +91,7 @@ class Watch:
             self._sent_at = 0.0
             self._recent = None
             self.changed = None
+            self._clicked = ""
             self.generation += 1
         log.info("Watching the screen%s: %s", " with suggestions" if suggest else "", self.goal)
 
@@ -123,6 +125,19 @@ class Watch:
         """Something Abdoh said during the watch (Claude is reminded, so it doesn't repeat)."""
         if said:
             self.notes = [*self.notes, said][-NOTES:]
+
+    def clicked(self, label: str) -> None:
+        """They clicked where Abdoh marked (story 270): the next picture goes to the AI even if
+        nothing seems to have changed, saying so, so it shows the next step."""
+        with self._lock:
+            if self.goal:
+                self._clicked = (label or "").strip() or "it"
+
+    def take_clicked(self) -> str:
+        """What they clicked since the last picture ("" if nothing), once."""
+        with self._lock:
+            label, self._clicked = self._clicked, ""
+        return label
 
     def quiet_for(self) -> float:
         return self._clock() - self.last_word
@@ -163,7 +178,8 @@ class Watch:
                 elif now - self._steady_since < settle and self._thumb is not None:
                     return None
             still = now - self._sent_at < STILL_SECONDS
-            if self._thumb is not None and still and difference(self._thumb, thumb) < CHANGE:
+            same = self._thumb is not None and difference(self._thumb, thumb) < CHANGE
+            if same and still and not self._clicked:
                 return None
             before, self._thumb, self._sent_at = self._thumb, thumb, now
         if image is None:
@@ -173,6 +189,37 @@ class Watch:
         data = picture(image)
         self.changed = _changed(before, thumb, image.size)
         return data, window
+
+
+def wait_still(
+    timeout: float = 2.5,
+    sketch: Callable | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Wait (at most `timeout` s) until the screen has been still for SETTLE seconds: after a
+    click, what it opened is drawn by the time the picture is taken (story 270). False if it
+    never settled, or the screen can't be sketched."""
+    if sketch is None:
+        from abdoh.claude.screen import front_window
+        from abdoh.claude.screen import sketch as sketch_screen
+
+        def sketch():
+            return sketch_screen(front_window())
+
+    end = clock() + timeout
+    recent, since = None, clock()
+    while clock() < end:
+        sleep(LIVE_POLL)
+        thumb = sketch()
+        if thumb is None:
+            return False
+        now = clock()
+        if recent is None or difference(recent, thumb) >= CHANGE:
+            recent, since = thumb, now
+        elif now - since >= SETTLE:
+            return True
+    return False
 
 
 def _thumbnail(image):

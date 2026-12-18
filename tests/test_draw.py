@@ -1,6 +1,8 @@
 """Drawing on the screen the AI sees (ABDOH_EPIC_20.md, story 267): the ACTION draw lines, the
 router letting the AI draw only after a look, and the daemon putting marks on that screen."""
 
+import time
+
 import pytest
 from test_watch import make_daemon, make_router
 
@@ -177,3 +179,85 @@ def test_the_picture_note_says_its_size(tmp_path, monkeypatch):
     assert "1568 x 882" in daemon._picture_note()
     daemon.cfg.draw_on_screen = False
     assert daemon._picture_note() == ""
+
+
+# ----- teaching step by step (story 270) -----
+
+
+def test_a_click_on_a_mark_tells_the_watch(tmp_path):
+    router, brain, _, _ = make_router(
+        tmp_path,
+        "ACTION watch: making a folder\nOk.",
+        "ACTION draw: point 9,9 | Name it\nNow name it.",
+    )
+    router.on_draw = lambda arg, first: None
+    " ".join(router.handle("teach me to make a folder"))
+    router.watch.clicked("New folder")
+    said = " ".join(router.watch_frame(b"JPG", "Files", "explorer"))
+    assert said == "Now name it."
+    assert 'They just clicked where you marked ("New folder")' in brain.asked[-1][0]
+    assert router.watch.take_clicked() == ""  # told once
+
+
+def test_after_a_look_a_click_shows_the_next_step(tmp_path):
+    router, brain, _, _ = make_router(
+        tmp_path, "ACTION draw: point 40,50 | Then Save\nNow click Save."
+    )
+    drawn = []
+    router.on_draw = lambda arg, first: drawn.append((arg, first))
+    said = " ".join(router.step_done(b"JPG", "File menu", "Notepad", "notepad"))
+    assert said == "Now click Save."
+    prompt, image = brain.asked[-1]
+    assert '("File menu")' in prompt and "Notepad" in prompt and image == b"JPG"
+    assert drawn == [("point 40,50 | Then Save", True)]  # the new step replaces the last
+
+
+def test_the_daemon_moves_on_when_you_click_a_mark(tmp_path, monkeypatch):
+    from abdoh.overlay.ink import Mark
+
+    daemon, router, speaker, _ = make_daemon(tmp_path, "Now click Save.")
+    steps = []
+    monkeypatch.setattr(daemon, "_next_step", lambda label: steps.append(label))
+    daemon._mark_done(Mark("point", [(1, 1)], "File"))
+    daemon._mark_done(Mark("step", [(1, 1)], "", step=2))
+    deadline = time.monotonic() + 2
+    while len(steps) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(steps) == ["File", "step 2"]
+
+
+def test_the_next_step_is_spoken(tmp_path, monkeypatch):
+    from abdoh import watch as watching
+
+    daemon, router, speaker, _ = make_daemon(tmp_path, "Now click Save.")
+    monkeypatch.setattr(watching, "wait_still", lambda: True)
+    monkeypatch.setattr(screen, "capture_screen", lambda: b"JPG")
+    daemon._next_step("File")
+    assert speaker.said[-1] == "Now click Save."
+
+
+def test_escape_twice_stops_the_watch(tmp_path):
+    daemon, router, _, _ = make_daemon(tmp_path, "ACTION watch: the form\nOk.")
+    daemon.handle_text("watch me fill this in")
+    assert router.watching
+    daemon._marks_cleared()
+    assert not router.watching
+
+
+def test_waiting_for_the_screen_to_settle():
+    import numpy as np
+
+    from abdoh.watch import wait_still
+
+    now = [0.0]
+    frames = iter([0, 50, 100, 100, 100, 100, 100, 100])
+
+    def sketch():
+        return np.full((36, 64), next(frames), np.float32)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    assert wait_still(3.0, sketch, lambda: now[0], sleep) is True
+    assert 0.6 < now[0] < 1.2  # still for SETTLE seconds after the last change
+    assert wait_still(1.0, lambda: None, lambda: now[0], sleep) is False

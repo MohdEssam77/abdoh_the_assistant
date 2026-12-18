@@ -109,12 +109,19 @@ WATCH_KIND = {
 # A picture of the screen during a watch, nobody having said anything.
 WATCH_FRAME = (
     "(Watching the user's screen: {goal}. Here is their screen now{window}, {minutes} into the "
-    "watch.{changed}{notes} Nobody asked anything: decide whether to speak up.) {when} Don't "
-    "repeat what you already said. When the task is clearly done, say so in one sentence and "
-    "write ACTION watch: off."
+    "watch.{changed}{clicked}{notes} Nobody asked anything: decide whether to speak up.) "
+    "{when} Don't repeat what you already said. When the task is clearly done, say so in one "
+    "sentence and write ACTION watch: off."
 )
 WATCH_CHANGED = (
     " What changed since your last look is around {x0},{y0} to {x1},{y1} in the picture."
+)
+WATCH_CLICKED = ' They just clicked where you marked ("{label}"): show the next step, if any.'
+# Story 270: they clicked where Abdoh marked, after a look (not a watch): the screen again.
+STEP_DONE = (
+    '(They clicked where you marked ("{label}"). Here is their screen now{window}.) If there is '
+    "a next step, show it the same way and say it in a few words. If that was the last one, say "
+    "they're done in one short sentence and draw nothing. If it went wrong, say what to do."
 )
 DRAW_AFTER_SECONDS = 180.0  # after a look, the AI may still draw on that picture this long
 WATCH_WHEN = {
@@ -1502,6 +1509,7 @@ class Router:
         if title:
             window = f' (the window in front: "{title}"' + (f", {program})" if program else ")")
         said = "; ".join(f'"{n}"' for n in watch.notes)
+        clicked = watch.take_clicked()
         prompt = WATCH_FRAME.format(
             goal=watch.goal,
             window=window,
@@ -1509,12 +1517,30 @@ class Router:
             changed=WATCH_CHANGED.format(**dict(zip(("x0", "y0", "x1", "y1"), c, strict=True)))
             if (c := watch.changed)
             else "",
+            clicked=WATCH_CLICKED.format(label=clicked) if clicked else "",
             notes=f" What you said during the watch so far: {said}." if said else "",
             when=WATCH_WHEN[watch.suggest],
         )
-        prompt += self._looked()
+        yield from self._screen_turn(prompt + self._looked(), image, "(watching)")
+
+    def step_done(
+        self, image: bytes, label: str, title: str = "", program: str = ""
+    ) -> Iterator[str]:
+        """They clicked where Abdoh marked after a look (story 270): the screen again, for the
+        next step (or "you're done")."""
+        if self.brain is None or not self.cfg.claude.allow_screen:
+            return
+        window = ""
+        if title:
+            window = f' (the window in front: "{title}"' + (f", {program})" if program else ")")
+        prompt = STEP_DONE.format(label=(label or "it").strip(), window=window)
+        yield from self._screen_turn(prompt + self._looked(), image, "(next step)")
+
+    def _screen_turn(self, prompt: str, image: bytes, name: str) -> Iterator[str]:
+        """Claude sees the screen without a request (watching, a step done): what it says,
+        nothing if it chooses to stay quiet; it may draw and change the watch."""
         quiet = []
-        turn = ClaudeTurn("(watching)")
+        turn = ClaudeTurn(name)
 
         def act(kind: str, arg: str) -> None:
             if kind == IGNORE:
@@ -1532,7 +1558,7 @@ class Router:
                     break
                 yield sentence
         except BrainError as e:
-            log.warning("Couldn't ask about the screen during the watch: %s", e)
+            log.warning("Couldn't ask about the screen (%s): %s", name, e)
         finally:
             chunks.close()
 

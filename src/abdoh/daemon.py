@@ -407,7 +407,50 @@ class Daemon:
             from abdoh.overlay import Overlay
 
             self._ink = Overlay(life=float(self.cfg.ink_seconds))
+        self._ink.on_done = self._mark_done
+        self._ink.on_cleared = self._marks_cleared
         return self._ink
+
+    def _mark_done(self, mark) -> None:
+        """You clicked where Abdoh marked (story 270): while watching, the next picture says so;
+        after a look, Abdoh looks again and shows the next step. (The overlay's thread: no
+        waiting here.)"""
+        label = mark.label or (f"step {mark.step}" if mark.step else "")
+        watch = getattr(self.router, "watch", None)
+        if self.router.watching and watch is not None:
+            watch.clicked(label)
+            return
+        threading.Thread(
+            target=self._next_step, args=(label,), name="abdoh-next-step", daemon=True
+        ).start()
+
+    def _next_step(self, label: str) -> None:
+        """The screen again once what the click opened is drawn, and what the AI says next."""
+        from abdoh import watch as watching
+        from abdoh.claude.screen import capture_screen, front_window
+
+        watching.wait_still()
+        if self.paused or self._watch_busy():
+            return  # you're talking: that comes first
+        try:
+            window = front_window()
+            image = capture_screen()
+        except Exception as e:  # locked, ...
+            log.warning("Couldn't look at the screen for the next step: %s", e)
+            return
+        self._speak_about_screen(
+            lambda: self.router.step_done(
+                image, label, getattr(window, "title", ""), getattr(window, "program", "")
+            )
+        )
+
+    def _marks_cleared(self) -> None:
+        """Esc twice (story 270): the marks went; Abdoh stops talking and watching."""
+        log.info("Esc twice: the screen's marks cleared, Abdoh stops")
+        if self._handle_lock.locked():
+            self.stop_speaking()
+        if self.router.watching:
+            self.router.end_watch()
 
     def _draw_on_screen(self, arg: str, first: bool) -> None:
         """ACTION draw: the AI's mark on the picture it saw, put on that screen. A reply's first
@@ -3568,34 +3611,43 @@ class Daemon:
     def _watch_frame(self, image: bytes, window) -> None:
         """Show Claude the screen; say what it says (usually nothing: the user is doing fine).
         Skipped when a request took the floor meanwhile."""
+        said = self._speak_about_screen(
+            lambda: self.router.watch_frame(
+                image, getattr(window, "title", ""), getattr(window, "program", "")
+            ),
+            watching=True,
+        )
+        if said:
+            watch = self.router.watch
+            if watch is not None:
+                watch.note(said)
+
+    def _speak_about_screen(self, ask: Callable, watching: bool = False) -> str:
+        """Say what the AI says about the screen, nobody having asked (a watch, a step done):
+        what was said. Skipped when a request took the floor meanwhile."""
         if not self._handle_lock.acquire(blocking=False):
-            return
+            return ""
         said = ""
         try:
-            if self.paused or not self.router.watching:
-                return
+            if self.paused or (watching and not self.router.watching):
+                return ""
             self._interrupted.clear()
             self._you_stopped = False
             self._floor.set()
             self._watching = False  # the voice watch follows this reply afresh
             self._spoke = self._answered = False
             self._request = ""
-            sentences = self.router.watch_frame(
-                image, getattr(window, "title", ""), getattr(window, "program", "")
-            )
-            said = self._speak_stream(sentences, time.perf_counter())
+            said = self._speak_stream(ask(), time.perf_counter())
         except Exception:
-            log.exception("Error while watching the screen")
+            log.exception("Error while speaking about the screen")
         finally:
             self.earcons.stop_ticking()  # talked over meanwhile: no tick left on after it
             self._handle_lock.release()
         if said:
-            watch = self.router.watch
-            if watch is not None:
-                watch.note(said)
             self._unduck_unless_listening()
             self._quiet_for_hearing()
             self._status_idle()
+        return said
 
     def _watch_timed_out(self) -> None:
         minutes = float(self.cfg.watch_minutes)

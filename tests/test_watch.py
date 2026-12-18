@@ -594,3 +594,14 @@ def test_live_checks_use_the_quick_sketch_and_grab_only_to_send():
         clock.now += 0.2
     assert sent == [False, False, True]  # it waits for the change to settle
     assert screen.grabs == 2 and len(sketches) == 4  # sketches to check, one grab to send
+
+
+def test_a_click_on_a_mark_sends_a_picture_even_if_nothing_changed():
+    clock, screen = Clock(), Screen()
+    watch = Watch(grab=screen, window=lambda: WINDOW, clock=clock)
+    watch.start("x")
+    assert watch.look() is not None
+    assert watch.look() is None  # nothing changed
+    watch.clicked("Save")
+    assert watch.look() is not None
+    assert watch.take_clicked() == "Save" and watch.take_clicked() == ""
