@@ -758,6 +758,17 @@ def connection_error(e: Exception, service: str, host: str, model: str = "") -> 
     return BrainError(f"The connection to {service} broke off. Try again.", kind=UNREACHABLE)
 
 
+def image_type(data: bytes | None) -> str:
+    """A picture's media type from its first bytes: pictures of the screen are JPEG (story 265),
+    pictures from the phone or the clipboard may be PNG."""
+    head = bytes(data or b"")[:12]
+    if head.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
 class Brain(ABC):
     name = "Claude"
     # Which AI account answers (abdoh.claude.health's names: code, api, openrouter, ...).

@@ -58,7 +58,7 @@ def test_a_picture_only_when_the_screen_changed():
     assert watch.look() is None  # no watch on
     watch.start("filling in the form")
     png, window = watch.look()
-    assert png.startswith(b"\x89PNG") and window is WINDOW
+    assert png.startswith(b"\xff\xd8") and window is WINDOW  # a JPEG (story 265)
     assert watch.look() is None  # the same screen
     screen.level = 30  # something changed
     assert watch.look() is not None

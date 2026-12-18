@@ -21,6 +21,7 @@ in on stdin, never on the command line. API keys are removed from its environmen
 subscription (not an API account) pays for it.
 """
 
+import base64
 import json
 import logging
 import os
@@ -41,6 +42,7 @@ from abdoh.claude.brain import (
     UNREACHABLE,
     Brain,
     BrainError,
+    image_type,
     stamp,
     system_prompt,
 )
@@ -446,7 +448,6 @@ class ClaudeCodeBrain(Brain):
         self._started_with: tuple | None = None  # see same_setup
         # The screenshot was handed over and Claude hasn't read it yet: that Read is Abdoh
         # looking at the screen (it already said so), not "Looking at a file".
-        self._screenshot_unread = False
 
     def tools(self) -> list[str]:
         tools = ["Read"]
@@ -663,51 +664,44 @@ class ClaudeCodeBrain(Brain):
 
     # ----- asking -----
 
-    def _send(self, session: _Session, prompt: str) -> None:
+    def _send(self, session: _Session, prompt: str, image: bytes | None = None) -> None:
         content = stamp(prompt, state=self.state_now())
+        if image:  # inline (story 265): no Read tool, no round trip for Claude to see it
+            data = base64.standard_b64encode(image).decode("ascii")
+            source = {"type": "base64", "media_type": image_type(image), "data": data}
+            content = [{"type": "image", "source": source}, {"type": "text", "text": content}]
         message = {"type": "user", "message": {"role": "user", "content": content}}
         session.proc.stdin.write(json.dumps(message) + "\n")
         session.proc.stdin.flush()
 
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
-        shot = self.workdir / SCREENSHOT
-        if image_png:
-            self.workdir.mkdir(parents=True, exist_ok=True)
-            shot.write_bytes(image_png)
-            self._screenshot_unread = True
-            prompt += (
-                f"\n\nThe attached image is the file {SCREENSHOT} in the current folder. "
-                "Read it with the Read tool."
-            )
+        """The picture (the screen, a phone photo) goes in the message itself: until story 265
+        it was a file Claude had to read with a tool first, one more round trip each time."""
         said = False
-        try:
-            for attempt in (1, 2):
-                try:
-                    for chunk in self._ask(prompt):
-                        said = True
-                        yield chunk
-                    return
-                except BrainError as e:
-                    # Now and then Claude Code returns nothing at all; a fresh process usually
-                    # answers. Anything else (not signed in, a limit, too slow) is final.
-                    if said or attempt == 2 or str(e) != FAILED or self._closed:
-                        raise
-                    log.info("Claude Code gave no answer; asking once more")
-        finally:
-            self._screenshot_unread = False
-            shot.unlink(missing_ok=True)
+        for attempt in (1, 2):
+            try:
+                for chunk in self._ask(prompt, image_png):
+                    said = True
+                    yield chunk
+                return
+            except BrainError as e:
+                # Now and then Claude Code returns nothing at all; a fresh process usually
+                # answers. Anything else (not signed in, a limit, too slow) is final.
+                if said or attempt == 2 or str(e) != FAILED or self._closed:
+                    raise
+                log.info("Claude Code gave no answer; asking once more")
 
-    def _ask(self, prompt: str) -> Iterator[str]:
+    def _ask(self, prompt: str, image: bytes | None = None) -> Iterator[str]:
         """One try at a reply, in the open conversation (or a new one)."""
         session = self._take_session()
         try:
-            self._send(session, prompt)
+            self._send(session, prompt, image)
         except (OSError, ValueError):  # it died while waiting: one fresh try
             log.info("Claude Code had stopped; starting it again")
             self._retire(session)
             session = self._take_session()
             try:
-                self._send(session, prompt)
+                self._send(session, prompt, image)
             except (OSError, ValueError) as e:
                 detail = session.error_text()
                 self._retire(session)
@@ -888,10 +882,6 @@ class ClaudeCodeBrain(Brain):
             log.debug("Couldn't report Claude's step", exc_info=True)
 
     def _on_tool(self, tool: str) -> None:
-        if tool == "Read" and self._screenshot_unread:
-            self._screenshot_unread = False
-            log.info("Claude is reading the screenshot")
-            return  # not "Looking at a file": it's the screen, and Abdoh said it looks
         log.info("Claude is using %s", tool)
         notify = self.on_activity
         if notify:

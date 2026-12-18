@@ -1,20 +1,70 @@
-"""Screenshots for Claude: the monitor you are working on, as a downscaled PNG.
+"""Pictures of the screen for the AI: the monitor you are working on.
 
-"The screen you're using" is the monitor that holds the window in front. Abdoh's own window
-doesn't count (you may have just typed into it): the window behind it does.
+"The screen you're using" is the monitor with the mouse on it (story 265: as the phone's
+"follow"), else the one that holds the window in front. Abdoh's own window doesn't count (you
+may have just typed into it): the window behind it does.
+
+Story 265 (ABDOH_EPIC_20.md), for speed: a picture is a JPEG with its long side at most 1568 px,
+the size Claude reads without shrinking it (Gemini and GPT read it in tiles of about the same);
+a 2000 px PNG took longer to make, to send and to read, for no more that the AI could see. The
+mouse pointer is drawn into it, so "what's this?" while pointing at something works. Each
+picture's place on the screen is kept (`last_seen`), so what the AI draws on it lands on the
+right spot of the right screen (abdoh/overlay).
 """
 
 import io
 import logging
 import os
 import sys
+import threading
+import time
 from dataclasses import dataclass
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 log = logging.getLogger(__name__)
 
-MAX_SIDE = 2000  # text on a wide (3440 px) monitor stays readable
+MAX_SIDE = 1568  # Claude's own limit: bigger is shrunk by the API anyway (and costs time)
+QUALITY = 82  # JPEG: text stays crisp; a 4K screen is about 150 KB
+# The Windows arrow pointer, 1 unit = 1 px on a 100 % screen (tip at 0,0).
+POINTER = [(0, 0), (0, 17), (4.5, 13), (7.5, 20), (10, 19), (7, 12.2), (12.5, 12.2)]
+
+
+@dataclass(frozen=True)
+class Seen:
+    """Where the last picture the AI got came from: the monitor (in the screens' real pixels,
+    left, top, width, height) and the picture's size. A point in the picture is
+    (left + x * width / image_width, top + y * height / image_height) on the screen."""
+
+    monitor: tuple[int, int, int, int]
+    size: tuple[int, int]
+    at: float = 0.0
+
+    def to_screen(self, x: float, y: float) -> tuple[int, int]:
+        left, top, width, height = self.monitor
+        return (round(left + x * width / max(1, self.size[0])),
+                round(top + y * height / max(1, self.size[1])))  # fmt: skip
+
+    def to_picture(self, x: float, y: float) -> tuple[int, int]:
+        left, top, width, height = self.monitor
+        return (round((x - left) * self.size[0] / max(1, width)),
+                round((y - top) * self.size[1] / max(1, height)))  # fmt: skip
+
+
+_seen: Seen | None = None
+_seen_lock = threading.Lock()
+
+
+def last_seen() -> Seen | None:
+    """The last picture's place, or None before the first one."""
+    with _seen_lock:
+        return _seen
+
+
+def _remember(seen: Seen) -> None:
+    global _seen
+    with _seen_lock:
+        _seen = seen
 
 
 class ScreenCaptureError(RuntimeError):
@@ -53,6 +103,33 @@ def to_png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
+
+
+def to_jpeg(img: Image.Image, quality: int = QUALITY) -> bytes:
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def draw_pointer(img: Image.Image, point: tuple[int, int], scale: float = 1.0) -> None:
+    """The mouse pointer at `point` (the picture's pixels), as Windows draws it: white with a
+    black edge. Screen captures leave it out; the AI should see what you point at."""
+    x, y = point
+    shape = [(x + px * scale, y + py * scale) for px, py in POINTER]
+    ImageDraw.Draw(img).polygon(shape, fill="white", outline="black", width=max(1, round(scale)))
+
+
+def picture(img: Image.Image) -> bytes:
+    """A screen grab (`grab`'s) as the AI gets it: the pointer in, the long side at most
+    MAX_SIDE, a JPEG; its place is remembered for drawing on it."""
+    monitor = img.info.get("monitor") or (0, 0, img.width, img.height)
+    pointer = img.info.get("pointer")
+    if pointer is not None:
+        img = img.copy()
+        draw_pointer(img, pointer, scale=max(1.0, img.height / 1080))
+    small = downscale(img)
+    _remember(Seen(tuple(monitor), small.size, time.monotonic()))
+    return to_jpeg(small)
 
 
 def pick_monitor(monitors: list[dict], point: tuple[int, int] | None) -> dict:
@@ -213,22 +290,49 @@ def _program(hwnd) -> str:
 # ----- taking the picture -----
 
 
+def mouse_point() -> tuple[int, int] | None:
+    """Where the mouse is, in the screens' real pixels, or None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        point = wintypes.POINT()
+        with per_monitor_dpi():
+            if not ctypes.windll.user32.GetCursorPos(ctypes.byref(point)):
+                return None
+        return point.x, point.y
+    except Exception:
+        return None
+
+
 def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Image:
-    """A picture of the screen you're using ("active"), or of all of them ("all")."""
+    """A picture of the screen you're using ("active": the one with the mouse, else the one
+    with the window in front), or of all of them ("all"). Its info says where it is
+    ("monitor": left, top, width, height) and where the pointer is in it ("pointer")."""
     import mss
 
     with per_monitor_dpi(), mss.MSS() as sct:  # real pixels: window places match the screens
+        mouse = mouse_point()
         if which == "all":
             monitor = sct.monitors[0]
         else:
-            window = window or front_window()
-            monitor = pick_monitor(sct.monitors[1:], window.center)
+            monitor = pick_monitor(sct.monitors[1:], mouse or (window or front_window()).center)
         shot = sct.grab(monitor)
-        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+    place = (monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+    image.info["monitor"] = place
+    if mouse is not None:
+        x, y = mouse[0] - place[0], mouse[1] - place[1]
+        if 0 <= x < place[2] and 0 <= y < place[3]:
+            image.info["pointer"] = (x, y)
+    return image
 
 
 def capture_screen(grab=grab, which: str = "active") -> bytes:
-    """Screenshot of the screen you're using as PNG bytes, long side <= MAX_SIDE px."""
+    """A picture of the screen you're using for the AI (`picture`: JPEG, long side <=
+    MAX_SIDE px, with the pointer)."""
     try:
         img = grab(which)
     except Exception as e:
@@ -241,4 +345,4 @@ def capture_screen(grab=grab, which: str = "active") -> bytes:
             else ""
         )
         raise ScreenCaptureError("Your screenshot came out completely black." + hint)
-    return to_png(downscale(img))
+    return picture(img)

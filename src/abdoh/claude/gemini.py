@@ -35,6 +35,7 @@ from abdoh.claude.brain import (
     Brain,
     BrainError,
     connection_error,
+    image_type,
     system_prompt,
 )
 from abdoh.config import Config
@@ -79,9 +80,8 @@ class GeminiKeyBrain(Brain):
         content: list[dict] = [{"type": "text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
-            content.append(
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}}
-            )
+            url = f"data:{image_type(image_png)};base64,{data}"
+            content.append({"type": "image_url", "image_url": {"url": url}})
         return {
             "model": self.model,
             "max_tokens": self.cfg.claude.max_tokens,
@@ -389,7 +389,7 @@ class GeminiPlanBrain(Brain):
         text = f"{AS_AGENT}\n\n<abdoh_instructions>\n{rules}\n</abdoh_instructions>\n\n{said}"
         out = [{"type": "text", "text": text}]
         if image_png and images:
-            out.append(image_block(image_png))
+            out.append(image_block(image_png, image_type(image_png)))
         return out
 
     def instructions(self) -> str:

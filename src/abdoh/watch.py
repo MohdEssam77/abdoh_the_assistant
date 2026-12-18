@@ -117,7 +117,7 @@ class Watch:
     def look(self):
         """(png, window) when the screen changed since the last picture (or it's been still for
         a while), else None. Raises ScreenCaptureError if the screen can't be captured."""
-        from abdoh.claude.screen import downscale, is_all_black, to_png
+        from abdoh.claude.screen import is_all_black, picture
 
         window = self._window()
         image = self._grab("active", window)
@@ -132,7 +132,7 @@ class Watch:
             if self._thumb is not None and still and difference(self._thumb, thumb) < CHANGE:
                 return None
             self._thumb, self._sent_at = thumb, now
-        return to_png(downscale(image)), window
+        return picture(image), window
 
 
 def _thumbnail(image):

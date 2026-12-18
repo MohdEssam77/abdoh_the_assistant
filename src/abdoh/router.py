@@ -51,7 +51,7 @@ from abdoh.claude.reply import (
     WORK,
     speakable,
 )
-from abdoh.claude.screen import ScreenCaptureError, capture_screen, front_window
+from abdoh.claude.screen import MAX_SIDE, ScreenCaptureError, capture_screen, front_window
 from abdoh.commands.actions import ActionError, claude_action, run_actions
 from abdoh.commands.learn import append_command
 from abdoh.commands.matcher import (
@@ -1849,7 +1849,7 @@ class Router:
         return note.format(path=self.phone_camera)
 
     def _camera_image(self) -> bytes | None:
-        """The phone camera's picture for Claude, as a PNG (as the screen's is), or None."""
+        """The phone camera's picture for the AI, a JPEG as the screen's is, or None."""
         if not (self.phone and self.phone_camera):
             return None
         import io
@@ -1859,9 +1859,9 @@ class Router:
         try:
             with Image.open(self.phone_camera) as picture:
                 picture = picture.convert("RGB")
-                picture.thumbnail((1600, 1600))
+                picture.thumbnail((MAX_SIDE, MAX_SIDE))
                 out = io.BytesIO()
-                picture.save(out, "PNG")
+                picture.save(out, "JPEG", quality=85)
                 return out.getvalue()
         except (OSError, ValueError):
             log.warning("The phone camera's picture couldn't be read", exc_info=True)

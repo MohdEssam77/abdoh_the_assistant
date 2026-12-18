@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from abdoh.claude import brain as _brain
 from abdoh.claude import work
-from abdoh.claude.brain import Brain, BrainError, connection_error, system_prompt
+from abdoh.claude.brain import Brain, BrainError, connection_error, image_type, system_prompt
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
@@ -652,7 +652,8 @@ class ChatGPTBrain(Brain):
         content: list[dict] = [{"type": "input_text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
-            content.append({"type": "input_image", "image_url": f"data:image/png;base64,{data}"})
+            url = f"data:{image_type(image_png)};base64,{data}"
+            content.append({"type": "input_image", "image_url": url})
         return {
             "model": self.model,
             "instructions": system_prompt(

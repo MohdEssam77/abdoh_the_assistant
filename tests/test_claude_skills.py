@@ -17,11 +17,30 @@ def fake_screenshot(color="white", size=(3200, 1800)):
     return lambda which="active": Image.new("RGB", size, color)
 
 
-def test_capture_downscales_to_2000():
-    png = capture_screen(grab=fake_screenshot())
-    img = Image.open(io.BytesIO(png))
-    assert img.format == "PNG"
-    assert img.size == (2000, 1125)
+def test_capture_is_a_jpeg_the_size_the_ai_reads():
+    """Story 265: 1568 px (Claude's own limit), a JPEG: quicker to make, send and read."""
+    data = capture_screen(grab=fake_screenshot())
+    img = Image.open(io.BytesIO(data))
+    assert img.format == "JPEG"
+    assert img.size == (1568, 882)
+
+
+def test_the_pointer_is_in_the_picture_and_its_place_is_kept():
+    from abdoh.claude.screen import last_seen
+
+    def grab(which="active"):
+        image = Image.new("RGB", (3840, 2160), "gray")
+        image.info["monitor"] = (-3840, 0, 3840, 2160)  # the screen left of the main one
+        image.info["pointer"] = (1920, 1080)
+        return image
+
+    img = Image.open(io.BytesIO(capture_screen(grab=grab))).convert("L")
+    assert img.getpixel((786, 450)) > 200  # the pointer (white), drawn where the mouse is
+    assert img.getpixel((700, 450)) < 160  # the grey screen
+    seen = last_seen()
+    assert seen.size == img.size and seen.monitor == (-3840, 0, 3840, 2160)
+    assert seen.to_screen(784, 441) == (-3840 + 1920, 1080)  # the picture's middle
+    assert seen.to_picture(-1920, 1080) == (784, 441)
 
 
 def test_capture_asks_for_the_screen_you_want():
