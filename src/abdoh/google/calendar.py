@@ -12,6 +12,8 @@ and the events it's given are in the same time zone. Nothing is kept on disk.
 
 import logging
 import re
+import threading
+import time as _monotonic_mod
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from urllib.parse import quote
 
@@ -182,22 +184,45 @@ def google_time(when_: datetime | date) -> dict:
 
 
 class Calendar:
+    CACHE_SECONDS = 30.0
+
     def __init__(self, session: Session, zone: tzinfo | None = None):
         self.session = session
         self.zone = zone  # None: the laptop's (tests give one)
+        self._cache_lock = threading.Lock()
+        self._events_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
+
+    def invalidate_cache(self) -> None:
+        with self._cache_lock:
+            self._events_cache.clear()
 
     def _call(self, method: str, path: str = "", **kw) -> dict:
         url = f"{API}/events" + (f"/{quote(path, safe='')}" if path else "")
         return _checked(self.session.call(method, url, **kw))
 
-    def events(self, start: datetime, end: datetime, words: str = "") -> list[dict]:
+    def events(
+        self, start: datetime, end: datetime, words: str = "", *, fresh: bool = False
+    ) -> list[dict]:
         """The events from `start` to `end` (each repeat on its own), soonest first."""
+        key = (start.isoformat(), end.isoformat(), words.strip())
+        now = _monotonic_mod.monotonic()
+        if not fresh and self.CACHE_SECONDS > 0:
+            with self._cache_lock:
+                hit = self._events_cache.get(key)
+                if hit is not None and now - hit[0] < self.CACHE_SECONDS:
+                    return list(hit[1])
         params = {"timeMin": start.isoformat(), "timeMax": end.isoformat(),
                   "singleEvents": "true", "orderBy": "startTime", "maxResults": EVENTS}  # fmt: skip
         if words.strip():
             params["q"] = words.strip()
         found = self._call("GET", params=params).get("items") or []
-        return [self.simple(e) for e in found if e.get("status") != "cancelled"]
+        result = [self.simple(e) for e in found if e.get("status") != "cancelled"]
+        if self.CACHE_SECONDS > 0:
+            with self._cache_lock:
+                if len(self._events_cache) >= 16:
+                    self._events_cache.clear()
+                self._events_cache[key] = (_monotonic_mod.monotonic(), list(result))
+        return result
 
     def event(self, event_id: str) -> dict:
         return self.simple(self._call("GET", event_id.strip()))
@@ -209,36 +234,43 @@ class Calendar:
         if guests:
             body["attendees"] = [{"email": g} for g in guests]
         updates = "all" if guests else "none"
-        return self.simple(self._call("POST", params={"sendUpdates": updates}, json=body))
+        added = self.simple(self._call("POST", params={"sendUpdates": updates}, json=body))
+        self.invalidate_cache()
+        return added
 
     def change(self, event_id: str, changes: dict, tell_guests: bool) -> dict:
         """`changes` in Google's own words (summary, start, end, location, attendees)."""
         params = {"sendUpdates": "all" if tell_guests else "none"}
-        return self.simple(self._call("PATCH", event_id.strip(), params=params, json=changes))
+        changed = self.simple(self._call("PATCH", event_id.strip(), params=params, json=changes))
+        self.invalidate_cache()
+        return changed
 
     def delete(self, event_id: str, tell_guests: bool, scope: str = THIS) -> None:
         """Delete an event. One of a repeating event: only it (THIS), it and every later one
         (FOLLOWING: the series ends before it), or the whole series (ALL)."""
         params = {"sendUpdates": "all" if tell_guests else "none"}
         event_id = event_id.strip()
-        if scope == THIS:
-            self._call("DELETE", event_id, params=params)
-            return
-        one = self._call("GET", event_id)
-        series = one.get("recurringEventId") or ""
-        if not series:  # not one of a repeating event: there is only it
-            self._call("DELETE", event_id, params=params)
-            return
-        if scope == ALL:
-            self._call("DELETE", series, params=params)
-            return
-        first = self._call("GET", series)
-        moment = one.get("originalStartTime") or one.get("start") or {}
-        if _same_start(moment, first.get("start") or {}):
-            self._call("DELETE", series, params=params)  # from the first on: all of it
-            return
-        rules = [_until(rule, moment) for rule in first.get("recurrence") or []]
-        self._call("PATCH", series, params=params, json={"recurrence": rules})
+        try:
+            if scope == THIS:
+                self._call("DELETE", event_id, params=params)
+                return
+            one = self._call("GET", event_id)
+            series = one.get("recurringEventId") or ""
+            if not series:  # not one of a repeating event: there is only it
+                self._call("DELETE", event_id, params=params)
+                return
+            if scope == ALL:
+                self._call("DELETE", series, params=params)
+                return
+            first = self._call("GET", series)
+            moment = one.get("originalStartTime") or one.get("start") or {}
+            if _same_start(moment, first.get("start") or {}):
+                self._call("DELETE", series, params=params)  # from the first on: all of it
+                return
+            rules = [_until(rule, moment) for rule in first.get("recurrence") or []]
+            self._call("PATCH", series, params=params, json={"recurrence": rules})
+        finally:
+            self.invalidate_cache()
 
     def free(self, day: date, now: datetime) -> tuple[list[tuple], list[dict]]:
         """([(start, end)] the free times of `day`'s waking hours (from now, for today), and
