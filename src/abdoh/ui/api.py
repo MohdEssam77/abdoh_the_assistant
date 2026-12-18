@@ -81,6 +81,7 @@ class UiState:
         self._gpu = ""  # how speech recognition on the graphics card is going (Settings)
         self._voice_download = None  # a natural voice downloading: {voice, language, percent}
         self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
+        self._ai_control = False  # the AI using the mouse and keyboard (ABDOH_EPIC_21.md)
         self._history: deque[str] = deque(maxlen=self.HISTORY)
         self._jobs: list[dict] = []  # work going on in the background (story 187)
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
@@ -160,6 +161,8 @@ class UiState:
                 self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
                 self._remote = dict(value) if value and value.get("on") else None
+            elif kind == "ai_control":  # the AI uses the mouse and keyboard, or stopped
+                self._ai_control = bool(value)
             self._pending.append((kind, value))
 
     def mail(self, key: str) -> dict | None:
@@ -201,6 +204,7 @@ class UiState:
                 "jobs": [dict(j) for j in self._jobs],
                 "watching": [dict(w) for w in self._watching],
                 "remote": dict(self._remote) if self._remote else None,
+                "ai_control": self._ai_control,
             }
 
 

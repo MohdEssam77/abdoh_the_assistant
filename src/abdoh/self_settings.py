@@ -163,9 +163,9 @@ _FIXED = {"config_version", "setup_done"}
 TRUSTED = {
     "allow_run", "allow_power", "phone", "phone_control", "phone_port", "log_file",
     "mail_send_without_asking", "wake_word_model", "claude.backend", "claude.code_path",
-    "claude.allow_web", "claude.allow_files", "claude.allow_screen", "claude.allow_self_edit",
-    "claude.allow_logs", "claude.actions", "claude.folders", "claude.instructions",
-    "claude.connectors",
+    "claude.allow_web", "claude.allow_files", "claude.allow_screen", "claude.allow_control",
+    "claude.allow_self_edit", "claude.allow_logs", "claude.actions", "claude.folders",
+    "claude.instructions", "claude.connectors",
 }  # fmt: skip
 # Where the window shows the others: (its page, its card).
 _PLACES = {

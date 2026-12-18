@@ -1244,6 +1244,7 @@ const HANDLERS = {
   codoh_open: (chat) => { if (window.Codoh) window.Codoh.open(chat || ""); },  // by voice
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
+  ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)
 };
 
 /* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
@@ -1253,6 +1254,14 @@ function setRemote(value) {
     showBanner("info", `${value.phone || "Your phone"} is using this computer: its taps click and its typing types here.`, "remote",
       { label: "Stop", run: () => { call("stop_phone_remote"); hideBanner("remote"); } });
   } else hideBanner("remote");
+}
+
+/* While Abdoh's AI uses this computer's mouse and keyboard: a banner with Stop. */
+function setAiControl(on) {
+  if (on) {
+    showBanner("info", "Abdoh is using your mouse and keyboard — move your mouse, press Esc twice, or click Stop.", "ai-control",
+      { label: "Stop", run: () => { call("stop_speaking"); hideBanner("ai-control"); } });
+  } else hideBanner("ai-control");
 }
 
 function handleEvent([kind, value]) {
@@ -1390,6 +1399,7 @@ async function start() {
   setRole(state.role);
   setWatch(state.watch);
   if (state.remote) setRemote(state.remote);
+  if (state.ai_control) setAiControl(state.ai_control);
   App.listening = state.listening || { on: false, now: false };
   App.board = state.board || [];
   App.boardPictures = state.pictures || {};
