@@ -480,3 +480,65 @@ def test_from_the_course_list_signed_out_to_its_sign_in_page_and_back(tmp_path):
     finally:
         backend.close()
     assert lost.login_wall == "needs_login" and lost.no_way_in and nowhere.presses == 0
+
+
+def test_headless_context_stays_warm_until_idle_ttl_and_blocks_heavy_resources(tmp_path):
+    closed_ctx = []
+
+    class FakeCtx:
+        def __init__(self):
+            self.pages = [SimpleNamespace(close=lambda: None)]
+
+        def cookies(self):
+            return []
+
+        def close(self):
+            closed_ctx.append(True)
+
+    backend = PlaywrightBackend(tmp_path / "chromium")
+    ctx = FakeCtx()
+    c = engine._Context(ctx, headless=True, profile_dir=tmp_path)
+    c.sessions.add("s1")
+    backend._contexts["k"] = c
+    backend._sessions["s1"] = engine._Session(
+        "k", ctx.pages[0], [MAIL], True, None, can_sign_in=True
+    )
+
+    # Closing the session keeps the headless context warm (no cold browser reboot next time).
+    backend._close_session_now("s1")
+    assert "k" in backend._contexts and closed_ctx == [] and c.idle_since > 0
+
+    # Once HEADLESS_IDLE_SECONDS pass, _pump closes the idle headless context cleanly.
+    c.idle_since -= engine.HEADLESS_IDLE_SECONDS + 1.0
+    backend._pump()
+    assert "k" not in backend._contexts and closed_ctx == [True]
+
+    # Headless read-only sessions skip images/media/fonts cleanly without marking blocked.
+    actions = []
+
+    class FakeRoute:
+        def __init__(self, rtype, url=f"{MAIL}/logo.png"):
+            self.request = SimpleNamespace(
+                url=url,
+                method="GET",
+                resource_type=rtype,
+                is_navigation_request=lambda: False,
+            )
+
+        def abort(self):
+            actions.append("abort")
+
+        def continue_(self):
+            actions.append("continue")
+
+    ro = engine._Session("k", None, [MAIL], read_only=True, download_dir=None, can_sign_in=True)
+    PlaywrightBackend._check(ro, FakeRoute("image"))
+    PlaywrightBackend._check(ro, FakeRoute("font"))
+    PlaywrightBackend._check(ro, FakeRoute("script", f"{MAIL}/app.js"))
+    assert actions == ["abort", "abort", "continue"] and ro.blocked == []
+
+    # Ask-first sessions keep images so approval screenshots stay intact.
+    actions.clear()
+    af = engine._Session("k", None, [MAIL], read_only=False, download_dir=None, can_sign_in=True)
+    PlaywrightBackend._check(af, FakeRoute("image"))
+    assert actions == ["continue"]
