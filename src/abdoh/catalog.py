@@ -610,6 +610,64 @@ FEATURES: list[dict] = [
             "It ends by itself after 20 quiet minutes.",
         ],
     },
+    {
+        "id": "draw",
+        "section": "screen",
+        "title": "Draw on your screen",
+        "icon": "sparkles",
+        "line": "Abdoh points, circles and draws arrows right on your screen to show you where to click.",
+        "what": "When your AI looks at your screen, it can fly a glowing pointer to a button, "
+        "circle or box things, draw arrows, underline text, number steps and leave short notes "
+        "on any of your monitors. Clicks go straight through the marks, and they stay out of "
+        "screenshots. Click where it points to move to the next step; press Esc twice to clear.",
+        "say": [
+            "Where do I change the language here?",
+            "Show me how to make a pivot table",
+            "Which one should I pick?",
+        ],
+        "steps": [
+            "Ask where something is or ask Abdoh to teach you on screen.",
+            "Click where the glowing pointer lands to see the next step.",
+            "Press Esc twice to clear the marks.",
+        ],
+        "where": {"page": "settings", "label": "Settings → Conversation → Draw on your screen"},
+        "needs": "claude",
+        "setting": "draw_on_screen",
+        "tips": [
+            "Press Show me in Settings to preview the marks.",
+            "Pick your ink colour and how long marks stay in Settings → Conversation → Ink.",
+        ],
+    },
+    {
+        "id": "control",
+        "section": "screen",
+        "title": "Use my mouse and keyboard",
+        "icon": "monitor",
+        "line": "Ask any AI to click, type, scroll and press shortcuts on your screen for you.",
+        "what": "Ask Abdoh to do something in the app in front of you: fill in a field, write "
+        "text, change a setting, scroll or press shortcuts. Works with Claude, ChatGPT, Gemini "
+        "and OpenRouter, aiming directly at the window's buttons. Runs straight away with no "
+        "preview pause; touch your mouse or keyboard (or press Esc twice) and it stops at once. "
+        "Always asks you first before anything that sends, deletes, pays or installs.",
+        "say": [
+            "Write a shopping list in Notepad and save it",
+            "Turn on dark mode in this app",
+            "Fill in my name and email here",
+        ],
+        "steps": [
+            "Ask Abdoh to do something on your screen.",
+            "Touch your mouse or keyboard, press Esc twice, or say stop to take over immediately.",
+            "Say yes (or no) whenever Abdoh asks before sending, deleting, paying or installing.",
+        ],
+        "where": {"page": "permissions", "label": "Permissions → Use your mouse and keyboard"},
+        "needs": "claude",
+        "setting": "claude.allow_control",
+        "tips": [
+            "Needs “Look at your screen” turned on in Permissions.",
+            "Works with any AI account that can see pictures.",
+            "Windows blocks input into Administrator windows.",
+        ],
+    },
     # ----- roles -----
     {
         "id": "roles",

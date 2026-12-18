@@ -50,6 +50,8 @@ def test_the_new_features_are_in_it():
         "appearance",
         "find-phone",
         "watch",
+        "draw",
+        "control",
         "fallback",
         "logs",
         "quiet",

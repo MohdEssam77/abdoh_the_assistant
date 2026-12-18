@@ -363,8 +363,24 @@ Then you can say:
   ms), Claude can name one ("point #12") instead of guessing pixels, and a guess close to a
   button snaps onto it. Settings → Conversation → **Draw on your screen** turns it off,
   **Show me** draws a sample, and **Ink** sets the colour and how long marks stay (15 seconds).
-  Works with every AI that can see pictures (Claude, ChatGPT, Gemini, OpenRouter). Abdoh only
-  shows you: it never clicks or types for you.
+  Works with every AI that can see pictures (Claude, ChatGPT, Gemini, OpenRouter).
+- **Abdoh uses your mouse and keyboard.** Ask Abdoh to actually do something on your screen:
+  "write a short note in Notepad and save it", "turn on dark mode in this app", "fill in this
+  form". Your AI sees the screen and the exact clickable elements (Windows UI Automation `#n`),
+  clicks, types (any language, including Arabic and German, through Unicode `SendInput`),
+  scrolls, drags and presses shortcuts right away with no preview pause, then waits until the
+  screen settles (0.25 s) and takes the next round until it's done. Works with every AI in Abdoh
+  that can see pictures (Claude, ChatGPT, Gemini, OpenRouter). Two zero-cost safeguards are
+  always on: **your mouse wins** (touch your mouse or keyboard and Abdoh stops immediately:
+  "Okay, it's yours") and **Esc twice** (or saying stop, or **Stop** on the window's banner)
+  stops it at once. **Ask first** always applies: before anything that sends, deletes, pays,
+  buys, posts, submits or installs (checked both in the AI's instructions and in Abdoh's own
+  code in English, German and Arabic, plus `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter in chat
+  apps and Delete in File Explorer), Abdoh releases your mouse and asks you; your "yes" does
+  that step and continues. A quick ring shows where each click landed and the screen's edge
+  glows while Abdoh is in control. Permissions → **Use your mouse and keyboard**
+  (`claude.allow_control`, needs `claude.allow_screen`) turns it off; enabling it by voice
+  always asks for your yes.
 - "Abdoh, translate what's on my screen" (into `translate_target`, default English), or
   "translate my screen to Arabic"
 - "Abdoh, summarize my screen"
@@ -1897,6 +1913,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.allow_files` | `true` | Let Claude work with the files in your user folder and run PowerShell; it asks before deleting or overwriting (Claude Code) |
 | `claude.folders` | `[]` | Only these folders for Claude's file work; empty means your whole user folder |
 | `claude.allow_screen` | `true` | Let Claude look at the screen you're using when you ask about it, and watch it while you work |
+| `claude.allow_control` | `true` | Let the AI click, type, scroll and press shortcuts on the screen it sees (needs `claude.allow_screen`; stops if you touch the mouse/keyboard or press Esc twice; asks first before sending, deleting, paying or installing) |
 | `watch_seconds` | `5` | Watching your screen: a look when it changed, at most this often (2 to 60) |
 | `watch_live` | `true` | Watching live: a look as soon as a change settles (`false`: at most every `watch_seconds`) |
 | `draw_on_screen` | `true` | Claude may point, circle and draw on the screen it looked at |
@@ -2010,10 +2027,12 @@ Developer scripts:
 
 ## Known issues
 
-- Drawing on the screen is Windows only, and marks don't show over a game in exclusive full
-  screen. Keeping them out of screenshots needs Windows 10 version 2004 or later. Some apps
-  (games, a few drawn-by-hand ones) don't list their buttons to Windows: there Claude points by
-  the picture alone, which is usually within a few pixels.
+- Drawing on the screen and AI mouse/keyboard control are Windows only, and marks don't show
+  over a game in exclusive full screen. Keeping marks out of screenshots needs Windows 10
+  version 2004 or later. Some apps (games, a few drawn-by-hand ones) don't list their buttons to
+  Windows: there the AI points and clicks by the picture alone, which is usually within a few
+  pixels. Windows UIPI blocks sending mouse/keyboard input into windows running as Administrator
+  unless Abdoh itself runs elevated.
 
 - **Abdoh's browser is tried live for a day, not yet over days.** The owner used it from source
   with the real CMS, the university webmail and Amazon: signing in in the window, watching,
