@@ -132,7 +132,10 @@ CONTROL_AFTER_SECONDS = 60.0
 CONTROL_ROUNDS = 30
 CONTROL_NEXT = (
     '(You are doing this on the user\'s computer: "{goal}". Done so far: {did}. Here is their '
-    "screen now{window}, after that.) Go on with the next steps. When your steps finish it, end "
+    "screen now{window}, after that.) Go on with the next steps. When typing continuous text "
+    "(e.g. a typing test or paragraph), type ALL currently visible remaining words in one "
+    "ACTION do: type | ... step (with a trailing space if more lines will follow) and omit "
+    "ACTION do: done until the task is genuinely finished. When your steps finish it, end "
     'with ACTION do: done and say nothing (no "Done."). Only omit ACTION do: done if you need '
     "to see another screenshot after these steps. Only speak if something went wrong or you need "
     "to ask the user a question."
@@ -144,7 +147,10 @@ STOPPED_CONTROLLING = "Okay, control mode is off."
 CONTROL_OFF = "Using your mouse and keyboard is turned off in Abdoh's permissions."
 CONTROL_MODE_NOTE = (
     "(Control mode is on: you are directly controlling the user's screen right now, and here is "
-    "the screen they are using. Do what they asked immediately with ACTION do: steps. Do NOT say "
+    "the screen they are using. Do what they asked immediately with ACTION do: steps. When typing "
+    "continuous text like a typing test, type ALL currently visible remaining words in one "
+    "ACTION do: type | ... step (include a trailing space if more words will appear) and omit "
+    "ACTION do: done until the whole task is finished. Do NOT say "
     '"Done" or narrate what you clicked — when your steps finish what they asked, end with '
     "ACTION do: done and write NO spoken words so Abdoh finishes silently in one round. Only omit "
     "ACTION do: done if you need to see what opens next to continue. Only speak if you have a "
@@ -640,7 +646,7 @@ class Router:
                 return self._then_ask_open(reply)
         offered = self._answering = self._open_offer()
         exact = match_command(request, self.registry.commands, 100)  # one of yours, as it is
-        whole = exact or offered or self.phone_files or self.phone_camera
+        whole = exact or offered or self.phone_files or self.phone_camera or self.control_mode
         steps = [] if whole else split_steps(original)
         if offered is not None and self.brain is not None:
             reply = self._answer_offer(offered, original)
@@ -885,6 +891,15 @@ class Router:
                 prompt = self._notes() + note + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
+            if (
+                not self.phone
+                and self.cfg.claude.allow_screen
+                and self._wants_turn1_screen(request)
+            ):
+                window = self._window()
+                seen_note = skills.screen_attached_note(window.title, window.program)
+                prompt = self._notes() + note + seen_note + prompt
+                return self._ask(prompt, original, screen=True, aside=bool(aside or woken))
             cal_prefetch = self._prefetch_today_calendar(request)
             if cal_prefetch:
                 prompt = self._notes() + note + cal_prefetch + prompt
@@ -1735,6 +1750,16 @@ class Router:
             self.on_control_session(False)
 
     # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md story 267) -----
+
+    def _wants_turn1_screen(self, request: str) -> bool:
+        """True when the request clearly wants to see/draw on the screen right away (skipping
+        an extra ACTION look LLM round-trip)."""
+        from abdoh.claude.screen import last_seen
+
+        seen = last_seen()
+        recent = seen is not None and (time.monotonic() - seen.at) <= CONTROL_AFTER_SECONDS
+        can_draw = bool(self.on_draw is not None and self.cfg.draw_on_screen)
+        return skills.wants_screen(request, recent_screen=recent, can_draw=can_draw)
 
     def _can_draw(self, seeing: bool) -> bool:
         """The AI may draw: drawing is on, and it sees the screen now or saw it lately."""

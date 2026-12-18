@@ -810,3 +810,88 @@ def test_control_mode_compound_fast_path_and_exact_uia_click(tmp_path):
     assert router.handle("yes") == ""
     assert hooks.steps[-1] == ("click #4 | Send", True)
     router.end_control_mode()
+
+
+def test_fast_batched_typing_for_browsers_and_safe_per_char_for_notepad(monkeypatch):
+    import threading
+
+    from abdoh.control import Controller
+    from abdoh.control import hands as hands_mod
+    from abdoh.control.steps import Step
+
+    calls = []
+
+    class StubApi:
+        def send(self, events):
+            calls.append(len(events))
+
+        def press(self, vk):
+            return [("key", vk, False), ("key", vk, True)]
+
+        def unicode(self, ch):
+            return [("unicode", ch)]
+
+        def cursor(self):
+            return (0, 0)
+
+        def tick(self):
+            return 1000
+
+        def last_input(self):
+            return 1000
+
+    monkeypatch.setattr(hands_mod, "_api", lambda: StubApi())
+    monkeypatch.setattr(hands_mod.sys, "platform", "win32")
+    monkeypatch.setattr(hands_mod.time, "sleep", lambda _: None)
+
+    wh = hands_mod.Win32Hands()
+    ctrl = Controller(hands=wh, sleep=lambda _: None)
+    ctrl.start()
+
+    # Browser ("msedge"): 24 chars sent in 3 batches of 8 (15-30x faster in real time).
+    calls.clear()
+    assert ctrl.run(Step("type", text="a" * 24), program="msedge").kind == "done"
+    assert calls == [8, 8, 8]
+
+    # Win11 Notepad ("notepad"): stays 1 char per SendInput call to avoid WinUI 3 drops.
+    calls.clear()
+    assert ctrl.run(Step("type", text="hello"), program="notepad").kind == "done"
+    assert calls == [1, 1, 1, 1, 1]
+
+    # Fast mode still honors stop_event cleanly between batches.
+    calls.clear()
+    stop = threading.Event()
+    stop.set()
+    wh.type("a" * 24, stop=stop, fast=True)
+    assert calls == []
+
+
+def test_control_mode_does_not_split_compound_instructions_into_two_turns(tmp_path):
+    router, brain, shots, _ = make_router(
+        tmp_path,
+        "ACTION do: key tab enter\nACTION do: done\n",
+        "SHOULD NOT BE CALLED",
+    )
+    hooks = Hooks(router)
+    router.start_control_mode()
+    list(router.handle("Start a new test and do it again, don't stop."))
+    # Handled in ONE Turn-1 screen call instead of splitting on " and " into 2 turns.
+    assert len(brain.asked) == 1
+    assert brain.asked[0][1] == b"PNG"
+    assert "Start a new test and do it again" in brain.asked[0][0]
+    assert hooks.steps == [("key tab enter", False)]
+    router.end_control_mode()
+
+
+def test_keep_going_encouragement_does_not_abort_active_control():
+    from abdoh.local_skills import is_keep_going
+
+    assert is_keep_going("Continue.")
+    assert is_keep_going("Keep continuing!")
+    assert is_keep_going("No, continue.")
+    assert is_keep_going("Why are you stopping? Continue!")
+    assert is_keep_going("Don't stop, keep going.")
+    assert not is_keep_going("Stop")
+    assert not is_keep_going("Stop controlling")
+    assert not is_keep_going("Click the submit button")
+    assert not is_keep_going("Type hello")

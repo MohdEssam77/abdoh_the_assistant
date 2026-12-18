@@ -581,6 +581,39 @@ def test_a_failed_look_is_said(tmp_path):
     assert list(router.handle("what's this")) == ["Let me look.", "I couldn't capture your screen."]
 
 
+def test_explicit_screen_and_draw_requests_attach_screenshot_on_turn_1(tmp_path, monkeypatch):
+    import time
+
+    from abdoh.claude import screen as screen_mod
+
+    brain = LookingBrain(
+        first=("ACTION draw: point 400,557 | Click Merge\n", "Click Merge right there."),
+        second=("Should never be called.",),
+    )
+    router, _ = looking_router(tmp_path, brain)
+    drawn = []
+    router.on_draw = lambda arg, first: drawn.append((arg, first))
+
+    # Turn 1: explicit page + point request skips ACTION look and answers in 1 LLM call.
+    said = list(router.handle("point at me where to merge in this page"))
+    assert said == ["Click Merge right there."]
+    assert len(brain.asked) == 1
+    assert brain.asked[0][1] == b"PNG"
+    assert drawn == [("point 400,557 | Click Merge", True)]
+
+    # Turn 2: recent-look follow-up also attaches fresh screenshot in 1 LLM call.
+    monkeypatch.setattr(
+        screen_mod,
+        "_seen",
+        screen_mod.Seen((0, 0, 1920, 1080), (1568, 882), at=time.monotonic()),
+    )
+    brain2 = LookingBrain(first=("I see the button now.",))
+    router.brain = brain2
+    said2 = list(router.handle("okay I'm already down, check it now"))
+    assert said2 == ["I see the button now."]
+    assert len(brain2.asked) == 1 and brain2.asked[0][1] == b"PNG"
+
+
 # ----- work in the background (ABDOH_EPIC_14.md, story 187) -----
 
 
