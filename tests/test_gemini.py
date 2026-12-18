@@ -390,3 +390,57 @@ def test_just_after_abdoh_starts_an_installed_plan_counts(app_dir, monkeypatch):
     later.pop()()
     assert plan.setup.status()["state"] == "signed_out"
     assert brains.auto_accounts(cfg, lambda path: None) == []
+
+
+def test_the_plan_warmup_preopens_session_and_cancel_preserves_it(tmp_path):
+    import threading
+    import time
+
+    asked = []
+    in_second = threading.Event()
+
+    def prompt(server, params):
+        idx = len(asked)
+        asked.append((params["sessionId"], params["prompt"][0]["text"]))
+        if idx == 1:
+            server.update(
+                {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a"}},
+                session=params["sessionId"],
+            )
+            in_second.set()
+            server.cancelled.wait(2.0)
+            return
+        server.update(
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ok"}},
+            session=params["sessionId"],
+        )
+
+    fake = FakeAgy(prompt)
+    plan = Plan(tmp_path, fake, model="gemini-helium-low")
+
+    # warm_up() pre-opens the session and sets the model before Turn 1 arrives.
+    plan.brain.warm_up()
+    deadline = time.monotonic() + 3.0
+    while not plan.brain._main_sid and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert plan.brain._main_sid
+    assert len(fake.asked("session/new")) == 1
+    assert fake.asked("session/set_model")[0]["modelId"] == "gemini-helium-low"
+
+    # Turn 1 reuses the pre-opened session AND still includes <abdoh_instructions>.
+    assert "".join(plan.brain.stream("turn 1")) == "ok"
+    assert len(fake.asked("session/new")) == 1
+    assert "<abdoh_instructions>" in asked[0][1]
+
+    # Turn 2 gets interrupted mid-stream (barge-in -> chunks.close() + cancel).
+    gen = plan.brain.stream("turn 2")
+    assert next(gen) == "a"
+    assert in_second.wait(1.0)
+    gen.close()
+
+    # Turn 3 STILL reuses the exact same ACP session without re-sending <abdoh_instructions>.
+    assert "".join(plan.brain.stream("turn 3")) == "ok"
+    assert len(fake.asked("session/new")) == 1
+    assert asked[2][0] == asked[0][0]
+    assert "<abdoh_instructions>" not in asked[2][1]
+    plan.brain.close()

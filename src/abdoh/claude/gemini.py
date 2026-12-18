@@ -509,15 +509,18 @@ class GeminiPlanBrain(Brain):
             self._main_turns = 0
             self._main_model = self.model
             self._main_folder = folder
+            self._main_last_at = now
             self._session = sid
             return sid, True
         self._session = self._main_sid
-        return self._main_sid, False
+        return self._main_sid, self._main_turns == 0
 
     def _reset_main_session(self) -> None:
         self._main_sid = ""
         self._main_turns = 0
         self._main_last_at = 0.0
+
+    CANCEL_SETTLE_SECONDS = 1.5
 
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
         from abdoh.codoh.agents.appserver import AppServerError
@@ -530,7 +533,15 @@ class GeminiPlanBrain(Brain):
         if lock is not None:
             lock.acquire()
         sid = ""
+        first_turn = True
         ok = False
+        cancelled = False
+        timed_out = False
+        errored = False
+        agent = None
+        done: dict = {}
+        turn_done = threading.Event()
+        turn_started = False
         try:
             try:
                 with self._lock:
@@ -546,6 +557,7 @@ class GeminiPlanBrain(Brain):
                     self._main_active = True
                 blocks = self.blocks(prompt, image_png, agent.takes_images(), first_turn=first_turn)
             except AppServerError as e:
+                errored = True
                 if in_apart:
                     self._apart_tls.sid = ""
                 else:
@@ -556,15 +568,17 @@ class GeminiPlanBrain(Brain):
             with self._lock:
                 self._pieces_by_session[sid] = pieces
                 self._calls_by_session[sid] = set()
-            done: dict = {}
 
             def turn() -> None:
                 try:
                     done["reason"] = agent.prompt(sid, blocks, limit)
                 except AppServerError as e:
                     done["error"] = e
-                pieces.put(None)
+                finally:
+                    turn_done.set()
+                    pieces.put(None)
 
+            turn_started = True
             threading.Thread(target=turn, name="abdoh-gemini-plan", daemon=True).start()
             try:
                 while True:
@@ -573,6 +587,7 @@ class GeminiPlanBrain(Brain):
                         break
                     yield piece
             except queue.Empty:
+                timed_out = True
                 agent.cancel(sid)
                 raise BrainError(PLAN_SLOW, kind=UNREACHABLE) from None
             finally:
@@ -580,15 +595,42 @@ class GeminiPlanBrain(Brain):
                     self._pieces_by_session.pop(sid, None)
                     self._calls_by_session.pop(sid, None)
             if "error" in done:
+                errored = True
                 raise self._problem(done["error"])
             if done.get("reason") == "refusal":
                 raise BrainError("Gemini wouldn't answer that.")
-            ok = True
+            if done.get("reason") == "cancelled":
+                cancelled = True
+            else:
+                ok = True
         finally:
+            # If the caller stopped/closed the stream mid-turn (e.g. barge-in), cancel the in-flight
+            # prompt and let ACP settle briefly so an already-established session can be reused.
+            clean_cancel = cancelled
+            if (
+                not clean_cancel
+                and turn_started
+                and not ok
+                and not timed_out
+                and not errored
+                and agent is not None
+            ):
+                if not turn_done.is_set() and sid:
+                    try:
+                        agent.cancel(sid)
+                    except Exception:
+                        log.debug("Couldn't cancel Gemini plan turn on close", exc_info=True)
+                if turn_done.wait(self.CANCEL_SETTLE_SECONDS):
+                    clean_cancel = "error" not in done and done.get("reason") in (
+                        "cancelled",
+                        "end_turn",
+                    )
             if not in_apart:
                 self._main_active = False
                 if ok:
                     self._main_turns += 1
+                    self._main_last_at = time.monotonic()
+                elif clean_cancel and not first_turn and self._main_turns > 0:
                     self._main_last_at = time.monotonic()
                 else:
                     self._reset_main_session()
@@ -610,17 +652,27 @@ class GeminiPlanBrain(Brain):
                 log.debug("Couldn't cancel Gemini plan turn", exc_info=True)
 
     def warm_up(self) -> None:
-        """Start `agy acp` in the background so the first request doesn't pay for startup."""
+        """Start `agy acp` and pre-open the main session in the background so the first request
+        doesn't pay for startup or session/model setup."""
         if self._closed:
             return
 
         def boot() -> None:
+            if not self._main_lock.acquire(blocking=False):
+                return
             try:
+                if self._closed:
+                    return
                 with self._lock:
-                    if not self._closed:
-                        self._start()
+                    if self._closed:
+                        return
+                    agent = self._start()
+                if not self._closed:
+                    self._acquire_main_session(agent)
             except Exception:
                 log.debug("Gemini plan warm-up didn't start", exc_info=True)
+            finally:
+                self._main_lock.release()
 
         threading.Thread(target=boot, name="abdoh-gemini-warmup", daemon=True).start()
 
