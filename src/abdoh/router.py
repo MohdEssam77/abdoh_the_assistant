@@ -132,9 +132,10 @@ CONTROL_AFTER_SECONDS = 60.0
 CONTROL_ROUNDS = 30
 CONTROL_NEXT = (
     '(You are doing this on the user\'s computer: "{goal}". Done so far: {did}. Here is their '
-    "screen now{window}, after that.) Go on with the next steps. When your steps finish it, "
-    "write one short spoken sentence right after them (or no ACTION do line if already done). "
-    "Only omit spoken words when you need to see another screenshot after these steps."
+    "screen now{window}, after that.) Go on with the next steps. When your steps finish it, end "
+    'with ACTION do: done and say nothing (no "Done."). Only omit ACTION do: done if you need '
+    "to see another screenshot after these steps. Only speak if something went wrong or you need "
+    "to ask the user a question."
 )
 CONTROL_YOURS = "Okay, it's yours."
 CONTROL_TOO_LONG = "I've stopped here, that was a lot of steps. Tell me if I should go on."
@@ -143,10 +144,22 @@ STOPPED_CONTROLLING = "Okay, control mode is off."
 CONTROL_OFF = "Using your mouse and keyboard is turned off in Abdoh's permissions."
 CONTROL_MODE_NOTE = (
     "(Control mode is on: you are directly controlling the user's screen right now, and here is "
-    "the screen they are using. Do what they asked immediately with ACTION do: steps. When your "
-    "steps finish what they asked, write one short spoken confirmation right after them so Abdoh "
-    "finishes in one round with no extra look. Only omit spoken words if you need to see what "
-    "opens next to continue. If this wasn't meant for Abdoh, write only ACTION ignore: aside.) "
+    "the screen they are using. Do what they asked immediately with ACTION do: steps. Do NOT say "
+    '"Done" or narrate what you clicked — when your steps finish what they asked, end with '
+    "ACTION do: done and write NO spoken words so Abdoh finishes silently in one round. Only omit "
+    "ACTION do: done if you need to see what opens next to continue. Only speak if you have a "
+    "question, need permission for something risky, or something failed. If this wasn't meant for "
+    "Abdoh, write only ACTION ignore: aside.) "
+)
+_CONTROL_PROBLEM = re.compile(
+    r"\b(?:couldn'?t|can'?t|cannot|unable|failed|error|sorry|blocked|not found|didn'?t|won'?t|"
+    r"my bad|glitched|mistake|warning|permission|missing|already|need to|please)\b",
+    re.IGNORECASE,
+)
+_CONTROL_BARE_DONE = re.compile(
+    r"^(?:done|all done|all set|finished|got it|okay|ok|sure|saved|typed|clicked|opened|closed)"
+    r"[.,! ]*$",
+    re.IGNORECASE,
 )
 _VISUAL_ACTIONS = {
     "open_app",
@@ -1416,6 +1429,8 @@ class Router:
                 yield from _drain(problems)
                 if runs and runs[0].new:
                     runs[0].spoke_after = True
+                    if _quiet_control_reply(sentence, self.control_mode):
+                        continue
                 spoken.append(sentence)
                 yield sentence
             yield from _drain(problems)
@@ -1435,6 +1450,8 @@ class Router:
                     yield from _drain(problems)
                     if runs and runs[0].new:
                         runs[0].spoke_after = True
+                        if _quiet_control_reply(sentence, self.control_mode):
+                            continue
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
@@ -1481,6 +1498,8 @@ class Router:
                     yield from _drain(problems)
                     if runs and runs[0].new:
                         runs[0].spoke_after = True
+                        if _quiet_control_reply(sentence, self.control_mode):
+                            continue
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
@@ -2343,6 +2362,17 @@ def open_choice(request: str) -> str | None:
     return None
 
 
+def _quiet_control_reply(sentence: str, control_mode: bool) -> bool:
+    """Suppress routine completion chatter ('Done.', 'Clicked it.') after mouse/keyboard steps
+    succeeded — the user sees it happen on screen. Always keep questions and error explanations."""
+    text = (sentence or "").strip()
+    if not text or "?" in text or _CONTROL_PROBLEM.search(text):
+        return False
+    if control_mode:
+        return True
+    return bool(_CONTROL_BARE_DONE.fullmatch(text))
+
+
 def _and_list(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
@@ -2364,6 +2394,7 @@ class _ControlRun:
         self.new = 0  # steps done since the last picture
         self.held = ""  # the step waiting for your yes
         self.started = False
+        self.finished = False  # AI emitted `ACTION do: done` (silent 1-round completion)
         self.spoke_after = False  # AI wrote a spoken reply after its steps: task done in 1 round
         self.seen_actions = len(turn.actions)
         self.settle_first = False
@@ -2373,6 +2404,9 @@ class _ControlRun:
         if self.held or router._requests != self.mine:
             return
         if self.started and router.control_stopped():
+            return
+        if arg.strip().lower() in ("done", "finish", "finished"):
+            self.finished = True
             return
         if len(self.turn.actions) > self.seen_actions:  # it opened an app first: let it show
             self.seen_actions = len(self.turn.actions)
@@ -2406,7 +2440,7 @@ class _ControlRun:
         router = self.router
         try:
             for _ in range(CONTROL_ROUNDS):
-                if self.held or self.spoke_after or not self.new or self._over():
+                if self.held or self.finished or self.spoke_after or not self.new or self._over():
                     break
                 self.new, self.confirmed, self.spoke_after = 0, False, False
                 router.on_control_settle()
@@ -2414,7 +2448,7 @@ class _ControlRun:
                     break
                 yield from self._round()
             else:
-                if self.new and not self.held and not self.spoke_after:
+                if self.new and not self.held and not self.finished and not self.spoke_after:
                     yield CONTROL_TOO_LONG
             yield from _drain(self.problems)
         finally:
@@ -2440,6 +2474,8 @@ class _ControlRun:
                     return  # asked first: whatever the AI wrote after isn't said
                 if self.new:
                     self.spoke_after = True
+                if self.did and _quiet_control_reply(sentence, router.control_mode):
+                    continue
                 yield sentence
         finally:
             chunks.close()

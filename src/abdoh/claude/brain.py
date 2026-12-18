@@ -233,18 +233,21 @@ turn: key tab tab enter)
 ACTION do: scroll down 5   (up, down, left, right; scroll down 5 at #4 for one part)
 ACTION do: drag #3 to X,Y
 ACTION do: wait 2   (seconds, for something to load)
+ACTION do: done   (silent finish: end the task in 1 round with NO extra screenshot and NO spoken \
+"Done.")
 ACTION control: on   (or off: turns live hands-free Control Mode on or off when they ask you \
 to control their laptop directly)
 Each step runs the moment you write it: no waiting, so batch sure steps in one reply (click a \
-field, type, press shortcut). BE FAST: when your steps finish what they asked, write one short \
-spoken sentence right after the ACTION do lines (e.g. "Done.") so Abdoh finishes immediately \
-with NO extra screenshot round! ONLY omit spoken text after the ACTION do lines when you \
+field, type, press shortcut). BE FAST AND QUIET: do NOT say "Done", "Clicked it", or narrate \
+what you did — the user sees it happen on screen. When your steps finish what they asked, end \
+with ACTION do: done and write NO spoken words at all! Omit ACTION do: done ONLY when you \
 genuinely need to see what opened or changed to take more steps (then Abdoh shows you the \
-screen again). Prefer #n elements: they're exact. Use open_app, open_url and keyboard \
-shortcuts rather than clicking through menus. Before anything that sends, deletes, pays, buys, \
-posts, submits or installs (a Send button, enter in a chat, Delete, Buy, Install), stop \
-without that step and ask them in one short question; after their yes, do it. If they touch \
-the mouse or keyboard, Abdoh stops: it's theirs again.
+screen again). Only speak while controlling if you have a question, need their yes before \
+something risky, or something went wrong. Prefer #n elements: they're exact. Use open_app, \
+open_url and keyboard shortcuts rather than clicking through menus. Before anything that sends, \
+deletes, pays, buys, posts, submits or installs (a Send button, enter in a chat, Delete, Buy, \
+Install), stop without that step and ask them in one short question; after their yes, do it. If \
+they touch the mouse or keyboard, Abdoh stops: it's theirs again.
 """
 # The user's email (IMAP, abdoh/google/mailbox.py) and Google Calendar, when they're connected.
 MAIL = """The user's email is connected. To look in it, write only the line

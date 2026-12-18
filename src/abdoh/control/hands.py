@@ -38,7 +38,7 @@ EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27, 0x5B, 0x
 WHEEL = 120  # one notch of the mouse wheel
 SLACK_MS = 120  # input this soon after Abdoh's own is still Abdoh's
 CURSOR_DRIFT = 22  # px: mouse moved farther than this from where Abdoh put it means you moved it
-CHUNK = 40  # characters per SendInput call when typing
+CHAR_DELAY = 0.008  # s between typed characters: keeps Win11 Notepad / WinUI 3 from dropping text
 DRAG_STEPS = 12
 
 
@@ -148,19 +148,22 @@ class Win32Hands:
     # ----- the keyboard -----
 
     def type(self, text: str, stop=None) -> None:
-        events = []
-        for ch in text:
-            if ch == "\n":
-                events += self._api.press(0x0D)
-            elif ch == "\t":
-                events += self._api.press(0x09)
-            elif ch != "\r":
-                events += self._api.unicode(ch)
-        for at in range(0, len(events), CHUNK * 2):
+        # Send one character at a time with a brief pause: modern Windows 11 WinUI 3 controls
+        # (like Notepad with live spellcheck/autocorrect) drop or garble batched KEYEVENTF_UNICODE
+        # bursts when 40+ characters arrive in a single SendInput call.
+        chars = [ch for ch in text if ch != "\r"]
+        for i, ch in enumerate(chars):
             if stop is not None and stop.is_set():
                 break
-            self._api.send(events[at : at + CHUNK * 2])
-            time.sleep(0.002)
+            if ch == "\n":
+                events = self._api.press(0x0D)
+            elif ch == "\t":
+                events = self._api.press(0x09)
+            else:
+                events = self._api.unicode(ch)
+            self._api.send(events)
+            if i + 1 < len(chars):
+                time.sleep(CHAR_DELAY)
         self._mark(moved_mouse=False)
 
     def keys(self, combo: list[str]) -> None:

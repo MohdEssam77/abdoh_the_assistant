@@ -354,7 +354,7 @@ def test_second_risky_step_after_resume_stops_ai_speech(tmp_path):
     said2 = " ".join(router.handle("yes"))
     assert "Should I click Send?" in said2 and "Order placed!" not in said2
     said3 = " ".join(router.handle("yes"))
-    assert said3 == "All done."
+    assert said3 == ""  # silent completion: no annoying "All done." after control steps
 
 
 def test_resume_handles_brain_error_cleanly(tmp_path):
@@ -451,10 +451,21 @@ def test_win32_hands_scroll_direction_cursor_drift_and_drag_release(monkeypatch)
     assert sent[1] == ("mouse", 0, 0, 0x800, 240)
     assert sent[2] == ("mouse", 0, 0, 0x1000, 240)
 
-    # Cursor drift during/right after typing triggers user_moved() immediately.
+    # Cursor drift during/right after typing triggers user_moved() immediately;
+    # each character is sent in its own SendInput call so Win11 Notepad doesn't drop bursts.
+    sent_calls = []
+    orig_send = api.send
+
+    def track_send(events):
+        sent_calls.append(list(events))
+        orig_send(events)
+
+    api.send = track_send
     wh.begin()
     assert not wh.user_moved()
     wh.type("hello")
+    assert len(sent_calls) == 5
+    api.send = orig_send
     api.pos = (200, 100)  # user grabbed the mouse while Abdoh typed
     assert wh.user_moved()
 
@@ -509,27 +520,53 @@ def test_control_works_again_after_previous_turn_was_interrupted(tmp_path):
     daemon._hands.stop("said")
     daemon._hands.end()
     assert daemon._hands.stopped
-    # A brand new request must reset the stale stop state and run cleanly.
+    # A brand new request must reset the stale stop state and run cleanly (silently on "Done.").
     screen._seen = SEEN
     said = daemon.handle_text("write hello in notepad")
-    assert said == "Done."
+    assert said == ""
     assert any(item[0] == "type" and item[1] == "Hello" for item in hands.done)
 
 
-def test_single_shot_steps_with_spoken_reply_skip_extra_round(tmp_path):
-    """Fast path: when the AI writes spoken words after ACTION do lines, no extra screenshot
-    round is taken."""
+def test_single_shot_steps_with_done_marker_or_reply_skip_extra_round(tmp_path):
+    """Fast path: `ACTION do: done` finishes silently in 1 round with zero extra screenshots."""
     router, brain, shots, _ = make_router(
         tmp_path,
         "ACTION look: notepad",
-        "ACTION do: click 100,100 | Text\nACTION do: type | Hello\nDone, typed it.",
+        "ACTION do: click 100,100 | Text\nACTION do: type | Hello\nACTION do: done",
     )
     hooks = Hooks(router)
     said = " ".join(router.handle("write hello in notepad"))
-    assert said == "Done, typed it."
+    assert said == ""
     assert [s for s, _ in hooks.steps] == ["click 100,100 | Text", "type | Hello"]
     assert hooks.settled == 0 and len(shots) == 1  # zero extra verification round!
     assert len(brain.asked) == 2
+
+
+def test_control_mode_stays_silent_on_done_but_speaks_questions_and_errors(tmp_path):
+    daemon, router, speaker, _ = make_daemon(
+        tmp_path,
+        "ACTION do: click 100,100 | Box\nDone, I wrote that in Notepad.",
+        "ACTION do: click 100,100 | Button\nWhich account should I pick?",
+        "ACTION do: click 100,100 | Field\nSorry, I couldn't find the Save button.",
+    )
+    daemon.cfg.draw_on_screen = False
+    hands = FakeHands()
+    daemon._hands = Controller(hands, sleep=lambda s: None)
+    screen._seen = SEEN
+    daemon.handle_text("control my laptop", voice=True)
+    speaker.said.clear()
+
+    # Filler speech ("Just a second.") is suppressed in Control Mode too.
+    with daemon._handle_lock:
+        daemon._still_working()
+    assert speaker.said == []
+
+    # Routine completion chatter is swallowed silently.
+    assert daemon.handle_text("write it", voice=True) == ""
+    # Real questions and errors are still spoken out loud.
+    assert daemon.handle_text("log in", voice=True) == "Which account should I pick?"
+    assert "couldn't find" in daemon.handle_text("save it", voice=True)
+    router.end_control_mode()
 
 
 def test_control_mode_voice_toggle_fast_screen_and_quiet_chat(tmp_path):
@@ -560,9 +597,9 @@ def test_control_mode_voice_toggle_fast_screen_and_quiet_chat(tmp_path):
     bus.pending_events()  # drain startup events
 
     # Voice command during Control Mode: Turn 1 gets the screenshot immediately, runs in 1 AI
-    # call, and does not spam Abdoh's Home chat history.
+    # call, stays silent on routine completion, and does not spam Abdoh's Home chat history.
     reply2 = daemon.handle_text("click save", voice=True)
-    assert reply2 == "Saved."
+    assert reply2 == ""
     assert hands.done == [("click", -1798, 122, "left", 1)]
     history = [v for k, v in bus.pending_events() if k == "history"]
     assert history == []  # no chat spam during hands-free voice control

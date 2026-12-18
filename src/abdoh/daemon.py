@@ -1530,7 +1530,12 @@ class Daemon:
 
     def _still_working(self) -> None:
         """Claude has been quiet for a while: say that Abdoh is on it."""
-        if self._spoke or not self._handle_lock.locked() or self._hands.active:
+        if (
+            self._spoke
+            or not self._handle_lock.locked()
+            or self._hands.active
+            or self._control_mode_on()
+        ):
             return
         if getattr(self.router, "ignoring", False):
             return  # it wasn't meant for Abdoh: nothing to say
@@ -2948,7 +2953,8 @@ class Daemon:
         self.earcons.stop_ticking()
         if text:
             log.info("Abdoh (done): %s", text)
-            self.bus.emit("history", f"Abdoh: {text}")
+            if not self._quiet_turn:
+                self.bus.emit("history", f"Abdoh: {text}")
         if self.voice_enabled and not self._phone_turn:
             self.earcons.play("done")
 
