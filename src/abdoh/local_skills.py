@@ -109,12 +109,13 @@ _LAMP_FILLER = re.compile(
 )
 # Abdoh's name however speech recognition wrote it ("abdo", "abdu", "abdou", "abdul").
 _NAME = r"(?:(?:hey|ya) )?ab ?d(?:oh?|oo|ou|u|ul)"
-_DONE = re.compile(
-    r"(?:no |okay |ok )?(?:thanks|thank you|thanks a lot|thank you very much|thats all|thats it"
-    r"|never mind|nevermind|nothing|no|nope|stop|cancel|goodbye|bye|okay|ok|alright|all right"
-    r"|great|perfect|cool|awesome|got it|good|nice|done|thats great|thats perfect|sounds good)"
-    rf"(?: (?:thanks|thank you))?(?: {_NAME})?"
+_DONE_PART = (
+    r"thanks a lot|thank you very much|thank you|thanks|thats all|thats it"
+    r"|never mind|nevermind|nothing|nope|no|stop|cancel|goodbye|bye|okay|ok"
+    r"|alright|all right|great|perfect|cool|awesome|i got it|got it|good|nice"
+    r"|done|thats great|thats perfect|sounds good"
 )
+_DONE = re.compile(rf"(?:oh )?(?:{_DONE_PART})(?: (?:{_DONE_PART})){{0,4}}(?: {_NAME})?")
 # What you might say while Abdoh is talking: sounds, "I'm listening", and "be quiet".
 _FILLER = re.compile(r"(?:(?:uh|um|umm|hmm|hm|mm|mmm|ah|er|erm|oh|heh|hehe|ha|haha|hah)\s*)+")
 _BACKCHANNEL = re.compile(

@@ -381,6 +381,19 @@ def test_what_can_you_do(skills):
     assert skills.handle("what can you do") == HELP
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "i got it i got it thanks",
+        "oh no okay okay got it",
+        "okay thanks bye",
+        "alright got it thank you",
+    ],
+)
+def test_compound_closers_are_handled_locally(skills, text):
+    assert skills.handle(text) == ""
+
+
 # ----- what you say while Abdoh is talking -----
 
 
