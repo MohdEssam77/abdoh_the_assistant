@@ -27,6 +27,7 @@ from abdoh.claude.reply import (
     CODOH,
     CODOH_STATE,
     CONTROL,
+    CONTROL_MODE,
     DRAW,
     FIND_PHONE,
     FORGET,
@@ -131,12 +132,22 @@ CONTROL_AFTER_SECONDS = 60.0
 CONTROL_ROUNDS = 30
 CONTROL_NEXT = (
     '(You are doing this on the user\'s computer: "{goal}". Done so far: {did}. Here is their '
-    "screen now{window}, after that.) Go on with the next steps. When it's done, write no "
-    "ACTION do line, only one short sentence saying so. If something is in the way, deal with "
-    "it or say what it is."
+    "screen now{window}, after that.) Go on with the next steps. When your steps finish it, "
+    "write one short spoken sentence right after them (or no ACTION do line if already done). "
+    "Only omit spoken words when you need to see another screenshot after these steps."
 )
 CONTROL_YOURS = "Okay, it's yours."
 CONTROL_TOO_LONG = "I've stopped here, that was a lot of steps. Tell me if I should go on."
+STARTED_CONTROLLING = "Control mode is on. Just tell me what to do."
+STOPPED_CONTROLLING = "Okay, control mode is off."
+CONTROL_OFF = "Using your mouse and keyboard is turned off in Abdoh's permissions."
+CONTROL_MODE_NOTE = (
+    "(Control mode is on: you are directly controlling the user's screen right now, and here is "
+    "the screen they are using. Do what they asked immediately with ACTION do: steps. When your "
+    "steps finish what they asked, write one short spoken confirmation right after them so Abdoh "
+    "finishes in one round with no extra look. Only omit spoken words if you need to see what "
+    "opens next to continue. If this wasn't meant for Abdoh, write only ACTION ignore: aside.) "
+)
 _VISUAL_ACTIONS = {
     "open_app",
     "open_url",
@@ -485,6 +496,9 @@ class Router:
         self.on_control_session: Callable[[bool], None] = lambda on: None
         self.on_control_settle: Callable[[], None] = lambda: None
         self.control_stopped: Callable[[], str] = lambda: ""
+        self.control_mode: bool = False
+        self.control_last_word: float = 0.0
+        self.on_control_mode: Callable[[bool], None] = lambda on: None
         # What Codoh is doing, while its page shows in Abdoh's window ("" otherwise): Claude
         # answers about it without looking at the screen (abdoh/codoh/manager.py, brief).
         self.codoh_note: Callable[[], str] = lambda: ""
@@ -567,6 +581,24 @@ class Router:
                 log.info("Told to stop watching the screen")
                 self.end_watch()
                 return STOPPED_WATCHING
+        if self.control_mode:
+            from abdoh.local_skills import stop_control
+
+            self.control_last_word = time.monotonic()
+            if stop_control(request):
+                log.info("Told to stop control mode")
+                self.end_control_mode()
+                return STOPPED_CONTROLLING
+        else:
+            from abdoh.local_skills import start_control
+
+            if start_control(request):
+                if not self.cfg.claude.allow_screen:
+                    return SCREEN_OFF
+                if not self.cfg.claude.allow_control:
+                    return CONTROL_OFF
+                self.start_control_mode()
+                return STARTED_CONTROLLING
         told = self._told_to_stop(text, request, loose=bool(aside))
         if told is not None:
             return told
@@ -811,6 +843,10 @@ class Router:
             prompt = self._with_context(original) + self._clipboard(request)
             prompt += self._lamps_note(request)
             prompt = self._codoh() + prompt
+            if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
+                # Live Control Mode: screenshot + elements go immediately on Turn 1
+                prompt = self._notes() + CONTROL_MODE_NOTE + prompt
+                return self._ask(prompt, original, screen=True, aside=True)
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
                 note = self._watching_note() if aside else ""
@@ -1117,6 +1153,10 @@ class Router:
             if kind == CONTROL:
                 control(arg)
                 return
+            if kind == CONTROL_MODE:
+                if self._control_mode_action(arg):
+                    turn.actions.append((CONTROL_MODE, arg))
+                return
             if kind == RECALL:
                 recalls.append(arg)
                 return
@@ -1303,6 +1343,12 @@ class Router:
             allowed.append(DRAW)  # the screen it just saw (or sees now)
         if self._can_control(screen):
             allowed.append(CONTROL)  # ... and its mouse and keyboard
+        if (
+            self.on_control is not None
+            and self.cfg.claude.allow_screen
+            and self.cfg.claude.allow_control
+        ):
+            allowed.append(CONTROL_MODE)
         if aside:
             allowed.append(IGNORE)
         if answer:
@@ -1368,6 +1414,8 @@ class Router:
                 if turn.ignored:
                     break  # not for Abdoh: nothing is said
                 yield from _drain(problems)
+                if runs and runs[0].new:
+                    runs[0].spoke_after = True
                 spoken.append(sentence)
                 yield sentence
             yield from _drain(problems)
@@ -1385,6 +1433,8 @@ class Router:
                 allowed = [a for a in allowed if a not in once]
                 for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                     yield from _drain(problems)
+                    if runs and runs[0].new:
+                        runs[0].spoke_after = True
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
@@ -1429,6 +1479,8 @@ class Router:
                     allowed.append(CONTROL)
                 for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                     yield from _drain(problems)
+                    if runs and runs[0].new:
+                        runs[0].spoke_after = True
                     spoken.append(sentence)
                     yield sentence
                 yield from _drain(problems)
@@ -1507,7 +1559,18 @@ class Router:
         """Said during a watch: what Claude is watching, and for what."""
         watch = self.watch
         kind = WATCH_KIND[watch.suggest].format(goal=watch.goal)
-        return WATCHING.format(goal=watch.goal, kind=kind)
+        note = WATCHING.format(goal=watch.goal, kind=kind)
+        if (
+            self.on_control is not None
+            and self.cfg.claude.allow_screen
+            and self.cfg.claude.allow_control
+        ):
+            note += (
+                "If they ask you to click, type, scroll or do something on the screen, you can "
+                "do it directly with ACTION do: (still asking first before sending, deleting, "
+                "paying or installing). "
+            )
+        return note
 
     def end_watch(self) -> bool:
         """Stop watching the screen (said, a button, or "stop listening"). False if no watch was
@@ -1516,6 +1579,39 @@ class Router:
             return False
         self.on_watch(False)
         return True
+
+    # ----- live Control Mode (ABDOH_EPIC_21.md) -----
+
+    def start_control_mode(self) -> bool:
+        """Turn hands-free Control Mode on: listens without wake word, sends the screen on
+        Turn 1, and follows the user's active monitor."""
+        if not self.cfg.claude.allow_screen or not self.cfg.claude.allow_control:
+            return False
+        self.control_last_word = time.monotonic()
+        if self.control_mode:
+            return True
+        self.control_mode = True
+        log.info("Control mode started")
+        self.on_control_mode(True)
+        return True
+
+    def end_control_mode(self) -> bool:
+        """Turn live Control Mode off. False if it wasn't on."""
+        if not self.control_mode:
+            return False
+        self.control_mode = False
+        log.info("Control mode stopped")
+        self.on_control_mode(False)
+        return True
+
+    def control_quiet_for(self) -> float:
+        return max(0.0, time.monotonic() - self.control_last_word) if self.control_mode else 0.0
+
+    def _control_mode_action(self, arg: str) -> bool:
+        word = (arg or "").strip().lower().rstrip(".")
+        if word in WATCH_OFF:
+            return self.end_control_mode()
+        return self.start_control_mode()
 
     # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md story 267) -----
 
@@ -2268,12 +2364,15 @@ class _ControlRun:
         self.new = 0  # steps done since the last picture
         self.held = ""  # the step waiting for your yes
         self.started = False
+        self.spoke_after = False  # AI wrote a spoken reply after its steps: task done in 1 round
         self.seen_actions = len(turn.actions)
         self.settle_first = False
 
     def step(self, arg: str) -> None:
         router = self.router
-        if self.held or router._requests != self.mine or router.control_stopped():
+        if self.held or router._requests != self.mine:
+            return
+        if self.started and router.control_stopped():
             return
         if len(self.turn.actions) > self.seen_actions:  # it opened an app first: let it show
             self.seen_actions = len(self.turn.actions)
@@ -2289,6 +2388,7 @@ class _ControlRun:
         if kind == "done":
             self.did.append(text)
             self.new += 1
+            self.spoke_after = False
         elif kind == "ask":
             self.held = arg
             self.close()  # your mouse is yours while you answer
@@ -2298,21 +2398,23 @@ class _ControlRun:
         elif kind == "error":
             self.did.append(f"(that failed: {text})")
             self.new += 1
+            self.spoke_after = False
 
     def rounds(self) -> Iterator[str]:
-        """A picture of the screen once it's still, the AI's next steps, again and again."""
+        """A picture of the screen once it's still, the AI's next steps, again and again —
+        unless the AI already finished and spoke its confirmation (fast 1-round path)."""
         router = self.router
         try:
             for _ in range(CONTROL_ROUNDS):
-                if self.held or not self.new or self._over():
+                if self.held or self.spoke_after or not self.new or self._over():
                     break
-                self.new, self.confirmed = 0, False
+                self.new, self.confirmed, self.spoke_after = 0, False, False
                 router.on_control_settle()
                 if self._over():
                     break
                 yield from self._round()
             else:
-                if self.new and not self.held:
+                if self.new and not self.held and not self.spoke_after:
                     yield CONTROL_TOO_LONG
             yield from _drain(self.problems)
         finally:
@@ -2336,6 +2438,8 @@ class _ControlRun:
                 yield from _drain(self.problems)
                 if self.held:
                     return  # asked first: whatever the AI wrote after isn't said
+                if self.new:
+                    self.spoke_after = True
                 yield sentence
         finally:
             chunks.close()

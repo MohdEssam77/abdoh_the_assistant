@@ -22,11 +22,13 @@ your own Claude account (or your ChatGPT plan, or an API key).
   Anna replies". Long work goes on in the background while it keeps listening; tables, charts
   and emails (as they look) show in the chat.
 - **Your screen**: "what's this error?", or "watch me fill this in and tell me if I get it wrong"
-  (live, within a second of what you do). It **draws on your screen** to show you (flying
+  (live, following whichever monitor you're using). It **draws on your screen** to show you (flying
   pointer, circles, arrows, numbered steps; click where it points for the next step), and can
-  **use your mouse and keyboard** for you with any AI (no pause, exact UI Automation buttons,
-  your mouse always wins, Esc twice stops, and it always asks before sending, deleting, paying
-  or installing).
+  **use your mouse and keyboard** for you with any AI — either while watching your screen or in
+  its dedicated hands-free **Control Mode** (say "control my laptop" or click **Control** in the
+  header to give direct commands without the wake word or cluttering chat; exact UI Automation
+  buttons, no pause, your mouse always wins, Esc twice stops, and it always asks before sending,
+  deleting, paying or installing).
 - **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
   OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
   implement with Sonnet"), or let two of them discuss the plan; by typing or by voice. Talk to

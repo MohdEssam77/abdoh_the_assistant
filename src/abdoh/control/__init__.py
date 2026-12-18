@@ -112,6 +112,12 @@ class Controller:
             self.stop_event.set()
             log.info("Stopped using the mouse and keyboard: %s", why)
 
+    def reset(self) -> None:
+        """Clear a previous turn's stop state so a new request can use the mouse again."""
+        if not self.active:
+            self.stop_event.clear()
+            self.why = ""
+
     @property
     def stopped(self) -> bool:
         return self.stop_event.is_set()

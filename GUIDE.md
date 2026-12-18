@@ -364,23 +364,24 @@ Then you can say:
   button snaps onto it. Settings → Conversation → **Draw on your screen** turns it off,
   **Show me** draws a sample, and **Ink** sets the colour and how long marks stay (15 seconds).
   Works with every AI that can see pictures (Claude, ChatGPT, Gemini, OpenRouter).
-- **Abdoh uses your mouse and keyboard.** Ask Abdoh to actually do something on your screen:
-  "write a short note in Notepad and save it", "turn on dark mode in this app", "fill in this
-  form". Your AI sees the screen and the exact clickable elements (Windows UI Automation `#n`),
-  clicks, types (any language, including Arabic and German, through Unicode `SendInput`),
-  scrolls, drags and presses shortcuts right away with no preview pause, then waits until the
-  screen settles (0.25 s) and takes the next round until it's done. Works with every AI in Abdoh
-  that can see pictures (Claude, ChatGPT, Gemini, OpenRouter). Two zero-cost safeguards are
-  always on: **your mouse wins** (touch your mouse or keyboard and Abdoh stops immediately:
-  "Okay, it's yours") and **Esc twice** (or saying stop, or **Stop** on the window's banner)
-  stops it at once. **Ask first** always applies: before anything that sends, deletes, pays,
-  buys, posts, submits or installs (checked both in the AI's instructions and in Abdoh's own
-  code in English, German and Arabic, plus `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter in chat
-  apps and Delete in File Explorer), Abdoh releases your mouse and asks you; your "yes" does
-  that step and continues. A quick ring shows where each click landed and the screen's edge
-  glows while Abdoh is in control. Permissions → **Use your mouse and keyboard**
-  (`claude.allow_control`, needs `claude.allow_screen`) turns it off; enabling it by voice
-  always asks for your yes.
+- **Abdoh uses your mouse and keyboard (Control Mode & Watch Mode).** Turn on **Control Mode**
+  by saying *"control my laptop"* / *"turn on control mode"* or clicking **Control** in the top
+  bar (turns into a cyan **Controlling your screen** chip): Abdoh listens hands-free with no
+  wake word, follows whichever monitor you move your mouse or switch windows to, sends a fresh
+  screenshot + UI Automation `#n` elements right away on Turn 1, and finishes single-step tasks
+  in one fast round without cluttering the chat. Say *"stop controlling"*, click **✕**, or
+  press **Esc twice** to exit. You can also ask Abdoh to click or type while **Watch Mode** is
+  watching you work or shop, or in any normal turn. Your AI clicks, types (any language,
+  including Arabic and German, through Unicode `SendInput`), scrolls, drags and presses
+  shortcuts right away with no preview pause. Two zero-cost safeguards are always on: **your
+  mouse wins** (touch your mouse or keyboard to stop the current steps immediately: *"Okay,
+  it's yours"*) and **Esc twice** stops everything at once. **Ask first** always applies:
+  before anything that sends, deletes, pays, buys, posts, submits or installs (checked both in
+  the AI's instructions and in Abdoh's own code in English, German and Arabic, plus
+  `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter / `\n` in chat apps and Delete in File
+  Explorer), Abdoh releases your mouse and asks you; your *"yes"* does that step and continues.
+  Permissions → **Use your mouse and keyboard** (`claude.allow_control`, needs
+  `claude.allow_screen`) turns it off; enabling it by voice always asks for your yes.
 - "Abdoh, translate what's on my screen" (into `translate_target`, default English), or
   "translate my screen to Arabic"
 - "Abdoh, summarize my screen"

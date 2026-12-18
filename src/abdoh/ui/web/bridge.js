@@ -15,6 +15,7 @@ const Bridge = (() => {
     const queue = [];
     const push = (kind, value) => queue.push([kind, value]);
     let paused = false;
+    let demoControl = false;
     const settings = {
       wake_words: ["abdoh", "hey abdoh", "ya abdoh"], wake_word_aliases: ["abdo", "abdul"],
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
@@ -1173,6 +1174,8 @@ function demoRoute(chat, text, route) {
       codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
       page_shown: async () => null,
       stop_watching: async () => { push("watch", null); return null; },
+      toggle_control_mode: async () => { demoControl = !demoControl; push("control_mode", demoControl); return null; },
+      stop_control_mode: async () => { demoControl = false; push("control_mode", false); return null; },
       claude_test: async () => ({ ok: true, reply: "OK", via: settings.claude.backend === "chatgpt" ? "ChatGPT" : "Claude Code" }),
       refresh_claude: async () => {},
       check_update: async () => (params.get("update")
@@ -1366,6 +1369,8 @@ function demoRoute(chat, text, route) {
       routines_list: async () => [],
       browser_deadlines: async () => [],
       stop_watching: none,
+      toggle_control_mode: none,
+      stop_control_mode: none,
     };
   }
 

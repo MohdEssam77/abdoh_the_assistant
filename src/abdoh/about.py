@@ -49,8 +49,11 @@ when Permissions allows self-editing (security-sensitive permissions ask the use
 first; API keys stay in Settings → AI). You can also create/edit commands, modes and roles, \
 control screens, speakers, windows, lamps, timers, reminders, email (IMAP/SMTP) and Google \
 Calendar, search/work with files, make AI pictures (OpenRouter), look at, watch, draw on, or \
-use the mouse and keyboard on the screen (stopping immediately if the user moves the mouse, \
-types or presses Esc twice, and always asking before sending, deleting, paying or installing), \
+use the mouse and keyboard on the screen — including a dedicated hands-free Control Mode \
+(say "control my laptop" or click Control in the header, no wake word needed, keeping Home chat \
+clean) and live control while watching the screen (stopping immediately if the user moves the \
+mouse, types or presses Esc twice, and always asking before sending, deleting, paying or \
+installing), \
 run long tasks in the background, watch for future events/replies, read your own log, and \
 connect to paired phones over Tailscale (voice calls with hands-free or Public Tap-to-talk \
 modes, live camera frames, live screen viewing & remote control, Find my phone, Siri Shortcuts \

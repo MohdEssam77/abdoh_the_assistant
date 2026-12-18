@@ -491,3 +491,140 @@ def test_overlay_esc_twice_works_while_watching_with_no_marks():
     now[0] += 0.1
     ov.tick()
     assert cleared == [True]
+
+
+def test_control_works_again_after_previous_turn_was_interrupted(tmp_path):
+    """Regression: stopping a turn with 'said'/'you' must never permanently kill future
+    ACTION do steps."""
+    daemon, router, _, _ = make_daemon(
+        tmp_path,
+        "ACTION look: notepad",
+        "ACTION do: click 100,100 | Notepad\nACTION do: type | Hello\nDone.",
+    )
+    daemon.cfg.draw_on_screen = False
+    hands = FakeHands()
+    daemon._hands = Controller(hands, sleep=lambda s: None)
+    # Simulate an earlier turn that was interrupted while active.
+    daemon._hands.start()
+    daemon._hands.stop("said")
+    daemon._hands.end()
+    assert daemon._hands.stopped
+    # A brand new request must reset the stale stop state and run cleanly.
+    screen._seen = SEEN
+    said = daemon.handle_text("write hello in notepad")
+    assert said == "Done."
+    assert any(item[0] == "type" and item[1] == "Hello" for item in hands.done)
+
+
+def test_single_shot_steps_with_spoken_reply_skip_extra_round(tmp_path):
+    """Fast path: when the AI writes spoken words after ACTION do lines, no extra screenshot
+    round is taken."""
+    router, brain, shots, _ = make_router(
+        tmp_path,
+        "ACTION look: notepad",
+        "ACTION do: click 100,100 | Text\nACTION do: type | Hello\nDone, typed it.",
+    )
+    hooks = Hooks(router)
+    said = " ".join(router.handle("write hello in notepad"))
+    assert said == "Done, typed it."
+    assert [s for s, _ in hooks.steps] == ["click 100,100 | Text", "type | Hello"]
+    assert hooks.settled == 0 and len(shots) == 1  # zero extra verification round!
+    assert len(brain.asked) == 2
+
+
+def test_control_mode_voice_toggle_fast_screen_and_quiet_chat(tmp_path):
+    from abdoh.local_skills import start_control, stop_control
+
+    assert start_control("control my laptop")
+    assert start_control("turn on control mode")
+    assert start_control("take control of my screen")
+    assert not start_control("how do I control my laptop?")
+    assert stop_control("stop controlling")
+    assert stop_control("turn off control mode")
+    assert not stop_control("how do I stop controlling the volume?")
+
+    daemon, router, _, bus = make_daemon(
+        tmp_path,
+        "ACTION do: click 100,100 | Save\nSaved.",
+    )
+    daemon.cfg.draw_on_screen = False
+    hands = FakeHands()
+    daemon._hands = Controller(hands, sleep=lambda s: None)
+    screen._seen = SEEN
+
+    # Turn Control Mode on locally (instant, no AI call).
+    reply = daemon.handle_text("control my laptop", voice=True)
+    assert "Control mode is on" in reply
+    assert router.control_mode is True
+    assert daemon.keeps_listening() is True
+    bus.pending_events()  # drain startup events
+
+    # Voice command during Control Mode: Turn 1 gets the screenshot immediately, runs in 1 AI
+    # call, and does not spam Abdoh's Home chat history.
+    reply2 = daemon.handle_text("click save", voice=True)
+    assert reply2 == "Saved."
+    assert hands.done == [("click", -1798, 122, "left", 1)]
+    history = [v for k, v in bus.pending_events() if k == "history"]
+    assert history == []  # no chat spam during hands-free voice control
+
+    # Stop Control Mode locally.
+    reply3 = daemon.handle_text("stop controlling", voice=True)
+    assert "control mode is off" in reply3.lower()
+    assert router.control_mode is False
+    assert daemon.keeps_listening() is False
+
+
+def test_watch_mode_allows_control_and_pauses_background_watch(tmp_path):
+    daemon, router, _, _ = make_daemon(tmp_path, "ACTION watch: shopping | suggestions\nWatching.")
+    daemon.cfg.draw_on_screen = False
+    daemon.handle_text("watch me shop")
+    assert "ACTION do:" in router._watching_note()
+    hands = FakeHands()
+    daemon._hands = Controller(hands)
+    daemon._hands.start()
+    assert daemon._watch_busy() is True
+    daemon._hands.end()
+    router.end_watch()
+
+
+def test_phone_notify_note_false_sends_push_without_duplicate_note():
+    from test_phone_push import away_hub
+
+    bus, hub, push, _ = away_hub()
+    text = "I checked CMS and found your points."
+    hub.take("phone_notify", {"title": "Abdoh", "text": text, "for": "p1", "note": False})
+    assert push.sent == [("p1", {"title": "Abdoh", "body": text, "tag": "abdoh", "open": "chat"},
+                          "normal")]  # fmt: skip
+    notes = [e for e in hub.events(0, wait=0)["events"] if e["type"] == "note"]
+    assert notes == []
+
+
+def test_active_point_follows_both_mouse_and_window_switches(monkeypatch):
+    state = {"mouse": (100, 100), "fg": (2500, 400), "hwnd": 111}
+    monkeypatch.setattr(screen, "mouse_point", lambda: state["mouse"])
+    monkeypatch.setattr(screen, "foreground_center", lambda: state["fg"])
+    monkeypatch.setattr(screen, "_track_mouse", None)
+    monkeypatch.setattr(screen, "_track_hwnd", 0)
+    monkeypatch.setattr(screen, "_track_source", "mouse")
+
+    class _FakeUser32:
+        def GetForegroundWindow(self):
+            return state["hwnd"]
+
+    class _FakeWindll:
+        user32 = _FakeUser32()
+
+    import ctypes
+
+    monkeypatch.setattr(ctypes, "windll", _FakeWindll(), raising=False)
+
+    # First call anchors mouse and hwnd; mouse wins initially.
+    assert screen._active_point() == (100, 100)
+    # Alt+Tab to a window on Monitor 2 without moving the mouse -> switches to foreground window.
+    state["hwnd"] = 222
+    assert screen._active_point() == (2500, 400)
+    # Next poll with neither moving keeps Monitor 2.
+    assert screen._active_point() == (2500, 400)
+    # Moving the mouse on Monitor 1 switches right back to Monitor 1.
+    state["mouse"] = (150, 120)
+    assert screen._active_point() == (150, 120)

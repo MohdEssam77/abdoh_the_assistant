@@ -643,21 +643,23 @@ FEATURES: list[dict] = [
         "section": "screen",
         "title": "Use my mouse and keyboard",
         "icon": "monitor",
-        "line": "Ask any AI to click, type, scroll and press shortcuts on your screen for you.",
-        "what": "Ask Abdoh to do something in the app in front of you: fill in a field, write "
-        "text, change a setting, scroll or press shortcuts. Works with Claude, ChatGPT, Gemini "
-        "and OpenRouter, aiming directly at the window's buttons. Runs straight away with no "
-        "preview pause; touch your mouse or keyboard (or press Esc twice) and it stops at once. "
-        "Always asks you first before anything that sends, deletes, pays or installs.",
+        "line": "Turn on Control Mode (or ask while watching) so any AI clicks, types and scrolls for you.",
+        "what": "Say “control my laptop” or click Control in the header to turn on hands-free "
+        "Control Mode: no wake word needed, follows whichever monitor you use, sends your screen "
+        "immediately on Turn 1, and finishes fast without cluttering the chat. Also works while "
+        "Abdoh is watching your screen. Touch your mouse or keyboard to interrupt a step, or "
+        "press Esc twice / say “stop controlling” to exit. Always asks you first before anything "
+        "that sends, deletes, pays or installs.",
         "say": [
-            "Write a shopping list in Notepad and save it",
+            "Control my laptop",
+            "Write a shopping list in Notepad",
             "Turn on dark mode in this app",
-            "Fill in my name and email here",
+            "Stop controlling",
         ],
         "steps": [
-            "Ask Abdoh to do something on your screen.",
-            "Touch your mouse or keyboard, press Esc twice, or say stop to take over immediately.",
-            "Say yes (or no) whenever Abdoh asks before sending, deleting, paying or installing.",
+            "Say “control my laptop” or press Control in the header (or ask while Watch Mode is on).",
+            "Just talk directly: tell Abdoh what to click, type or scroll.",
+            "Move your mouse to take over a step, or say “stop controlling” / press Esc twice to exit.",
         ],
         "where": {"page": "permissions", "label": "Permissions → Use your mouse and keyboard"},
         "needs": "claude",

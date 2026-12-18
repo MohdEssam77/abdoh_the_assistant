@@ -82,6 +82,7 @@ class UiState:
         self._voice_download = None  # a natural voice downloading: {voice, language, percent}
         self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
         self._ai_control = False  # the AI using the mouse and keyboard (ABDOH_EPIC_21.md)
+        self._control_mode = False  # live hands-free Control Mode (ABDOH_EPIC_21.md)
         self._history: deque[str] = deque(maxlen=self.HISTORY)
         self._jobs: list[dict] = []  # work going on in the background (story 187)
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
@@ -163,6 +164,8 @@ class UiState:
                 self._remote = dict(value) if value and value.get("on") else None
             elif kind == "ai_control":  # the AI uses the mouse and keyboard, or stopped
                 self._ai_control = bool(value)
+            elif kind == "control_mode":  # live hands-free Control Mode on or off
+                self._control_mode = bool(value)
             self._pending.append((kind, value))
 
     def mail(self, key: str) -> dict | None:
@@ -205,6 +208,7 @@ class UiState:
                 "watching": [dict(w) for w in self._watching],
                 "remote": dict(self._remote) if self._remote else None,
                 "ai_control": self._ai_control,
+                "control_mode": self._control_mode,
             }
 
 
@@ -599,6 +603,14 @@ class AppApi:
     def stop_watching(self) -> None:
         """Stop watching the screen (the chip's stop button)."""
         self._bus.request("stop_watching")
+
+    def toggle_control_mode(self) -> None:
+        """Turn live hands-free Control Mode on or off (header button)."""
+        self._bus.request("toggle_control_mode")
+
+    def stop_control_mode(self) -> None:
+        """Turn live hands-free Control Mode off (the chip's stop button)."""
+        self._bus.request("stop_control_mode")
 
     def keep_listening(self, on) -> None:
         """While a role is on: listen without the wake word (True), or only after it."""

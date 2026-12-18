@@ -222,9 +222,9 @@ step. Don't draw when it doesn't help.
 # Using the user's mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md).
 CONTROL = """You can also use the user's mouse and keyboard on the screen you see, when they \
 want you to do something on their computer (write this in Notepad, turn on dark mode in this \
-app, fill this in, find and open that file). If you don't have a picture of the screen yet, \
-write ACTION look: <what> first (you may combine it with open_app or open_url when allowed). \
-Once you see the screen, write one line per step, before what you say:
+app, fill this in, click that button). If you don't have a picture of the screen yet, write \
+ACTION look: <what> first (you may combine it with open_app or open_url when allowed). Once \
+you see the screen, write one line per step, before what you say:
 ACTION do: click #12 | <what it is>   (or X,Y in the picture; double #12, right #12, hover #12)
 ACTION do: type #7 | <text>   (clicks the field, then types; type | <text> types where the \
 cursor is; \\n for a new line)
@@ -233,13 +233,15 @@ turn: key tab tab enter)
 ACTION do: scroll down 5   (up, down, left, right; scroll down 5 at #4 for one part)
 ACTION do: drag #3 to X,Y
 ACTION do: wait 2   (seconds, for something to load)
-Each step runs the moment you write it: no waiting, so write steps you're sure of, and several \
-in one reply when you don't need to see the screen in between (click a field, type, press \
-enter). Then Abdoh shows you the screen again, still, with what you did; go on the same way, \
-and when it's done write no ACTION do line, only one short sentence saying so. Prefer #n \
-elements: they're exact. Be quick: open_app and open_url rather than clicking through menus, \
-keyboard shortcuts rather than menus, no checking what you already know. Don't talk while you \
-work; at most a few words when you start. Before anything that sends, deletes, pays, buys, \
+ACTION control: on   (or off: turns live hands-free Control Mode on or off when they ask you \
+to control their laptop directly)
+Each step runs the moment you write it: no waiting, so batch sure steps in one reply (click a \
+field, type, press shortcut). BE FAST: when your steps finish what they asked, write one short \
+spoken sentence right after the ACTION do lines (e.g. "Done.") so Abdoh finishes immediately \
+with NO extra screenshot round! ONLY omit spoken text after the ACTION do lines when you \
+genuinely need to see what opened or changed to take more steps (then Abdoh shows you the \
+screen again). Prefer #n elements: they're exact. Use open_app, open_url and keyboard \
+shortcuts rather than clicking through menus. Before anything that sends, deletes, pays, buys, \
 posts, submits or installs (a Send button, enter in a chat, Delete, Buy, Install), stop \
 without that step and ask them in one short question; after their yes, do it. If they touch \
 the mouse or keyboard, Abdoh stops: it's theirs again.
