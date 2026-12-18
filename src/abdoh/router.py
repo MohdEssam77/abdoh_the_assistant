@@ -26,6 +26,7 @@ from abdoh.claude.reply import (
     CALENDAR,
     CODOH,
     CODOH_STATE,
+    DRAW,
     FIND_PHONE,
     FORGET,
     IGNORE,
@@ -112,6 +113,7 @@ WATCH_FRAME = (
     "you already said. When the task is clearly done, say so in one sentence and write "
     "ACTION watch: off."
 )
+DRAW_AFTER_SECONDS = 180.0  # after a look, the AI may still draw on that picture this long
 WATCH_WHEN = {
     False: "If they're doing fine, or nothing new that matters happened, write only the line "
     "ACTION ignore: fine. If they made a mistake, are about to, or seem stuck, say so in one or "
@@ -339,6 +341,7 @@ class ClaudeTurn:
     by_abdoh: bool = False  # Abdoh did it by itself, without Claude
     failed: bool = False  # Claude couldn't answer (a usage limit, no connection)
     background: bool = False  # it went on in the background (story 187): not the last turn
+    drew: bool = False  # it drew on the screen: its next marks add to these (story 267)
 
 
 class Router:
@@ -433,6 +436,14 @@ class Router:
         # A watch began (True) or ended (False): the daemon looks and listens, the window shows
         # it.
         self.on_watch: Callable[[bool], None] = lambda on: None
+        # Drawing on the screen (story 267): the daemon draws an ACTION draw line (replace: the
+        # reply's first, so the last reply's marks go), and shows that Abdoh just looked. None:
+        # Abdoh doesn't draw.
+        self.on_draw: Callable[[str, bool], None] | None = None
+        self.on_looked: Callable[[], None] = lambda: None
+        # What goes with each picture of the screen: its size and the elements on it (story
+        # 268); set by the daemon.
+        self.picture_note: Callable[[], str] = lambda: ""
         # What Codoh is doing, while its page shows in Abdoh's window ("" otherwise): Claude
         # answers about it without looking at the screen (abdoh/codoh/manager.py, brief).
         self.codoh_note: Callable[[], str] = lambda: ""
@@ -1051,6 +1062,9 @@ class Router:
             if kind == LOOK:
                 looks.append(arg)
                 return
+            if kind == DRAW:
+                self._draw(arg, turn)
+                return
             if kind == RECALL:
                 recalls.append(arg)
                 return
@@ -1233,6 +1247,8 @@ class Router:
         allowed = list(self.cfg.claude.actions)
         if self.cfg.claude.allow_screen and not screen and not self.phone_camera:
             allowed.append(LOOK)  # at most once: never replace an attached phone camera frame
+        if self._can_draw(screen):
+            allowed.append(DRAW)  # the screen it just saw (or sees now)
         if aside:
             allowed.append(IGNORE)
         if answer:
@@ -1291,6 +1307,8 @@ class Router:
         failed = ""  # why the AI couldn't answer, if it couldn't
         try:
             image = self._capture() if screen else self._camera_image()
+            if screen:
+                prompt += self._looked()
             chunks = brain.stream(prompt, image)
             for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                 if turn.ignored:
@@ -1345,9 +1363,12 @@ class Router:
                 window = self._window()
                 image = self._capture()
                 follow_up = skills.look_follow_up(request, window.title, window.program)
+                follow_up += self._looked()
                 chunks = brain.stream(follow_up, image)
                 phone = [a for a in (SHOW_SCREEN, SEND_FILE) if a in allowed]
                 allowed = [*self.cfg.claude.actions, *phone]
+                if self._can_draw(True):
+                    allowed.append(DRAW)
                 for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
                     yield from _drain(problems)
                     spoken.append(sentence)
@@ -1431,6 +1452,43 @@ class Router:
         self.on_watch(False)
         return True
 
+    # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md story 267) -----
+
+    def _can_draw(self, seeing: bool) -> bool:
+        """The AI may draw: drawing is on, and it sees the screen now or saw it lately."""
+        if self.on_draw is None or not self.cfg.claude.allow_screen or not self.cfg.draw_on_screen:
+            return False
+        if seeing:
+            return True
+        from abdoh.claude.screen import last_seen
+
+        seen = last_seen()
+        return seen is not None and time.monotonic() - seen.at < DRAW_AFTER_SECONDS
+
+    def _looked(self) -> str:
+        """A picture of the screen was just taken: the light goes down the screen, and what the
+        AI needs to draw on it goes with the picture (its size, the elements on it)."""
+        try:
+            self.on_looked()
+        except Exception:
+            log.debug("Couldn't show the look", exc_info=True)
+        if self.on_draw is None:
+            return ""
+        try:
+            return self.picture_note()
+        except Exception:
+            log.debug("Couldn't describe the picture", exc_info=True)
+            return ""
+
+    def _draw(self, arg: str, turn: ClaudeTurn) -> None:
+        if self.on_draw is None:
+            return
+        first, turn.drew = not turn.drew, True
+        try:
+            self.on_draw(arg, first)
+        except Exception:
+            log.exception("Couldn't draw %r", arg)
+
     def watch_frame(self, image: bytes, title: str = "", program: str = "") -> Iterator[str]:
         """A picture of the screen during a watch: what Claude says about it (nothing when the
         user is doing fine). Doesn't count as a request ("remember that" doesn't see it)."""
@@ -1448,17 +1506,22 @@ class Router:
             notes=f" What you said during the watch so far: {said}." if said else "",
             when=WATCH_WHEN[watch.suggest],
         )
+        prompt += self._looked()
         quiet = []
+        turn = ClaudeTurn("(watching)")
 
         def act(kind: str, arg: str) -> None:
             if kind == IGNORE:
                 quiet.append(True)
             elif kind == WATCH:
                 self._watch_action(arg)
+            elif kind == DRAW:
+                self._draw(arg, turn)
 
+        allowed = [IGNORE, WATCH, *([DRAW] if self._can_draw(True) else [])]
         chunks = self.brain.stream(prompt, image)
         try:
-            for sentence in speakable(chunks, act, allowed=[IGNORE, WATCH]):
+            for sentence in speakable(chunks, act, allowed=allowed):
                 if quiet:
                     break
                 yield sentence

@@ -341,6 +341,10 @@ class Daemon:
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
         router.on_watch = self._watch_changed  # watching the screen began or ended
+        self._ink = None  # the overlay Abdoh draws on (abdoh/overlay), made when first needed
+        router.on_draw = self._draw_on_screen  # ACTION draw (ABDOH_EPIC_20.md story 267)
+        router.on_looked = self._looked_at_screen
+        router.picture_note = self._picture_note
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
         router.codoh_note = self._codoh_note  # what Codoh does, while its page shows
         router.codoh = self._codoh  # ACTION codoh: chats in Codoh by voice
@@ -393,6 +397,80 @@ class Daemon:
             brain.close()
         self._phone_off()
         self._close_browser()
+        if self._ink is not None:
+            self._ink.close()
+
+    # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md) -----
+
+    def _overlay(self):
+        if self._ink is None:
+            from abdoh.overlay import Overlay
+
+            self._ink = Overlay(life=float(self.cfg.ink_seconds))
+        return self._ink
+
+    def _draw_on_screen(self, arg: str, first: bool) -> None:
+        """ACTION draw: the AI's mark on the picture it saw, put on that screen. A reply's first
+        mark takes the last reply's away."""
+        from abdoh.claude.screen import last_seen, mouse_point
+        from abdoh.overlay.ink import COLORS, INK
+        from abdoh.overlay.marks import DrawError, parse
+
+        if not self.cfg.draw_on_screen:
+            return
+        seen = last_seen()
+        if seen is None:
+            log.info("Asked to draw before any look at the screen: %s", arg)
+            return
+        scale = seen.monitor[2] / max(1, seen.size[0])
+        try:
+            marks = parse(arg, seen.to_screen, self._element_box, scale)
+        except DrawError as e:
+            log.info("Couldn't draw %r: %s", arg, e)
+            return
+        overlay = self._overlay()
+        if marks is None:
+            overlay.clear()
+            log.info("Cleared the screen's marks")
+            return
+        ink = COLORS.get(str(self.cfg.ink_color).lower(), INK)
+        mouse = mouse_point()
+        for mark in marks:
+            mark.life = float(self.cfg.ink_seconds)
+            if mark.color == INK:
+                mark.color = ink
+            if mark.kind == "point" and mouse is not None:
+                mark.start = mouse  # the pointer flies from where the mouse is
+        overlay.draw(marks, replace=first)
+        log.info("Drawing on the screen: %s", arg)
+
+    def _element_box(self, number: int):
+        """Element `number` of the last picture's list (story 268), on the screen."""
+        elements = getattr(self, "_elements", None)
+        return elements.box(number) if elements is not None else None
+
+    def _looked_at_screen(self) -> None:
+        """A picture of the screen was just taken: a band of light goes down that screen (not
+        while watching: its edge glows instead)."""
+        from abdoh.claude.screen import last_seen
+
+        seen = last_seen()
+        if seen is None or not self.cfg.draw_on_screen:
+            return
+        if self.router.watching:
+            self._overlay().watching(seen.monitor)  # the watch follows you to another screen
+        else:
+            self._overlay().looked(seen.monitor)
+
+    def _picture_note(self) -> str:
+        """What goes with a picture of the screen for drawing on it: its size (and story 268:
+        the elements on it)."""
+        from abdoh.claude.screen import last_seen
+
+        seen = last_seen()
+        if seen is None or not self.cfg.draw_on_screen:
+            return ""
+        return f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
 
     # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
 
@@ -3421,6 +3499,10 @@ class Daemon:
         """A watch began (Claude: ACTION watch), changed or ended: look every few seconds while
         it's on (one loop per watch), and show it in the window."""
         watch = getattr(self.router, "watch", None)
+        if self.cfg.draw_on_screen and (self._ink is not None or on):
+            from abdoh.claude.screen import grab_place
+
+            self._overlay().watching(grab_place() if on else None)  # its edge glows
         if on and watch is not None:
             self.bus.emit("watch", {"goal": watch.goal, "suggest": watch.suggest})
             if self._watch_looks == watch.generation:

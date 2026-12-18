@@ -194,6 +194,31 @@ ACTION watch again with the same goal and the other kind, and say so in a few wo
 goes on. When they say they're done or want you to stop watching, write ACTION watch: off and \
 say so in a few words.
 """
+# Drawing on the screen it sees (abdoh/overlay, ABDOH_EPIC_20.md story 267): Skydive-like ink.
+DRAW = """When you have a picture of their screen, you can also draw on that screen, over their \
+apps: glowing ink only they see, which never blocks a click and fades by itself. Draw whenever \
+showing beats telling: where to click, which one you mean, what to read, how to do something. \
+Write one line per mark, before what you say:
+ACTION draw: point X,Y | <2 to 5 words>   (a glowing pointer flies there: the one thing to click \
+next)
+ACTION draw: circle X,Y [radius] | <label>
+ACTION draw: box X1,Y1,X2,Y2 | <label>
+ACTION draw: arrow X1,Y1 X2,Y2 | <label>   (from the first point to the second)
+ACTION draw: underline X1,Y1 X2,Y2   or   ACTION draw: highlight X1,Y1,X2,Y2 | <label>   (text \
+to read)
+ACTION draw: step N X,Y | <label>   (numbered steps, when you show a few at once)
+ACTION draw: text X,Y | <a short note>
+ACTION draw: clear   (takes your marks away)
+X and Y are pixels of the picture you got, from its top left corner; the message gives its \
+size. The mouse pointer is drawn in the picture: that's where they point ("what's this?"). \
+When the message lists the screen's elements (#12 button "Save"), write #12 instead of X,Y \
+for that element: it's exact (ACTION draw: point #12 | Save). A colour may come first: amber \
+for careful, red for a mistake, green for done (ACTION draw: red circle #7 | Wrong field). At \
+most 4 marks at once, labels of a few words, and still say in words what to do. A reply's \
+marks replace the last reply's. When you teach them how to do something, point at one step \
+at a time and say it; when they click it, Abdoh shows you their screen again for the next \
+step. Don't draw when it doesn't help.
+"""
 # The user's email (IMAP, abdoh/google/mailbox.py) and Google Calendar, when they're connected.
 MAIL = """The user's email is connected. To look in it, write only the line
 ACTION mail: search | <search words, e.g. from:anna newer_than:7d, is:unread, subject:invoice>
@@ -647,7 +672,7 @@ def system_prompt(
         platform=_platform(),
         sentences=cfg.claude.voice_reply_max_sentences,
         actions=actions,
-        look=LOOK if cfg.claude.allow_screen else "",
+        look=(LOOK + (DRAW if cfg.draw_on_screen else "")) if cfg.claude.allow_screen else "",
         logs=LOGS if cfg.claude.allow_logs else "",
         google=_google(cfg, connectors),
         show=SHOW,

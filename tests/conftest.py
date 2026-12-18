@@ -145,3 +145,46 @@ def no_real_work(monkeypatch):
     """The AIs without tools offer ACTION work only when a test says there's an agent: their
     prompts never check the real Codex, Antigravity or OpenCode (abdoh/claude/work.py)."""
     monkeypatch.setattr("abdoh.claude.work.name_for", lambda cfg, account: "")
+
+
+class _NoWindow:
+    def __init__(self, rect):
+        import numpy as np
+
+        self.rect = rect
+        self.buffer = np.zeros((rect[3], rect[2], 4), np.uint8)
+
+    def show(self, dirty):
+        pass
+
+    def hide(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class _NoScreen:
+    """The overlay's backend in tests: no windows, no mouse, no keys."""
+
+    def monitors(self):
+        return [(0, 0, 1920, 1080)]
+
+    def screen(self, rect):
+        return _NoWindow(rect)
+
+    def pump(self):
+        pass
+
+    def mouse(self):
+        return None
+
+    def pressed(self, what):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def no_real_overlay(monkeypatch):
+    """Tests never draw on the real screen (ABDOH_EPIC_20.md): the overlay gets no windows."""
+    monkeypatch.setattr("abdoh.overlay._windows", lambda hidden: _NoScreen())
+    monkeypatch.setattr("abdoh.claude.screen.grab_place", lambda: (0, 0, 1920, 1080))

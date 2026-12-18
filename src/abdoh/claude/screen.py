@@ -307,6 +307,19 @@ def mouse_point() -> tuple[int, int] | None:
         return None
 
 
+def grab_place() -> tuple[int, int, int, int] | None:
+    """The screen you're using (`grab`'s "active"): left, top, width, height, or None."""
+    try:
+        import mss
+
+        with per_monitor_dpi(), mss.MSS() as sct:
+            monitor = pick_monitor(sct.monitors[1:], mouse_point() or front_window().center)
+            return monitor["left"], monitor["top"], monitor["width"], monitor["height"]
+    except Exception:
+        log.debug("Couldn't tell which screen is in use", exc_info=True)
+        return None
+
+
 def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Image:
     """A picture of the screen you're using ("active": the one with the mouse, else the one
     with the window in front), or of all of them ("all"). Its info says where it is

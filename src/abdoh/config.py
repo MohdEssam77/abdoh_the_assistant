@@ -188,6 +188,11 @@ class Config:
     # the watch ends after this many minutes without a word from you (0 = only when told).
     watch_seconds: float = 5.0
     watch_minutes: float = 20.0
+    # Drawing on the screen it sees (ABDOH_EPIC_20.md): pointing, circling, arrows, labels, on
+    # the screen you're using; the ink's colour and how long a mark stays (seconds).
+    draw_on_screen: bool = True
+    ink_color: str = "cyan"
+    ink_seconds: float = 15.0
     wake_word_interrupts: bool = True  # saying the wake word stops a reply
     keep_unclear_clips: bool = False  # keep "heard you but no words" recordings for a day
     voice_interrupts: bool = True  # just start talking to stop a reply (no wake word)
