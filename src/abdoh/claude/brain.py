@@ -222,7 +222,9 @@ step. Don't draw when it doesn't help.
 # Using the user's mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md).
 CONTROL = """You can also use the user's mouse and keyboard on the screen you see, when they \
 want you to do something on their computer (write this in Notepad, turn on dark mode in this \
-app, fill this in, find and open that file). One line per step, before what you say:
+app, fill this in, find and open that file). If you don't have a picture of the screen yet, \
+write ACTION look: <what> first (you may combine it with open_app or open_url when allowed). \
+Once you see the screen, write one line per step, before what you say:
 ACTION do: click #12 | <what it is>   (or X,Y in the picture; double #12, right #12, hover #12)
 ACTION do: type #7 | <text>   (clicks the field, then types; type | <text> types where the \
 cursor is; \\n for a new line)

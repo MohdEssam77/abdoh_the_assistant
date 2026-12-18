@@ -346,9 +346,12 @@ class Daemon:
         router.on_looked = self._looked_at_screen
         router.picture_note = self._picture_note
         # The mouse and keyboard (ABDOH_EPIC_21.md)
+        from abdoh.claude.screen import capture_screen
         from abdoh.control import Controller
 
         self._hands = Controller()
+        if getattr(router, "_capture", None) is capture_screen:
+            router._capture = self._capture_screen
         router.on_control = self._control_step
         router.on_control_session = self._control_session
         router.on_control_settle = self._control_settle
@@ -405,6 +408,8 @@ class Daemon:
             brain.close()
         self._phone_off()
         self._close_browser()
+        if self._hands.active:
+            self._hands.stop("quit")
         if self._ink is not None:
             self._ink.close()
 
@@ -578,6 +583,13 @@ class Daemon:
 
     SNAP = 18  # px: a click this close to a button lands on it
 
+    def _capture_screen(self) -> bytes:
+        """During mouse/keyboard control, capture the front window's monitor so the picture
+        always matches the UI Automation element list (even across multiple monitors)."""
+        from abdoh.claude.screen import capture_screen
+
+        return capture_screen(which="window" if self._hands.active else "active")
+
     def _control_step(self, arg: str, confirmed: bool):
         """ACTION do: one step, now. Asks first (an Outcome "ask") when it would send,
         delete, pay or install and you didn't just say yes."""
@@ -604,7 +616,8 @@ class Daemon:
                         step.point = hit.center
             name = hit.name if hit is not None else ""
         if not confirmed:
-            program = front_window().program if step.verb == "keys" else ""
+            needs_program = step.verb == "keys" or (step.verb == "type" and "\n" in step.text)
+            program = front_window().program if needs_program else ""
             what = risky(step, name, program)
             if what:
                 log.info("Asking first before: %s", what)
@@ -630,36 +643,65 @@ class Daemon:
 
     def _control_session(self, on: bool) -> None:
         """Abdoh takes the mouse and keyboard (the screen's edge glows), or lets go. While it has
-        them, touching them yourself stops it."""
+        them, touching them yourself or pressing Esc twice stops it."""
         hands = self._hands
         if on:
             if hands.active:
                 return
             hands.start()
+            self.bus.emit("ai_control", True)
             self.bus.emit("history", "Abdoh: (using your mouse and keyboard: touch them to stop)")
+            if self.cfg.draw_on_screen:
+                from abdoh.claude.screen import grab_place, last_seen
+
+                seen = last_seen()
+                rect = seen.monitor if seen is not None else grab_place()
+                if rect is not None:
+                    self._overlay().watching(rect)
             threading.Thread(target=self._your_mouse_wins, name="abdoh-hands", daemon=True).start()
             return
         if not hands.active:
             return
         hands.end()
+        self.bus.emit("ai_control", False)
         if self._ink is not None and not self.router.watching:
             self._ink.watching(None)
 
     def _your_mouse_wins(self) -> None:
         hands = self._hands
+        prev_esc = hands.escape_pressed()
+        last_esc = -1e9
         while hands.active and not hands.stopped and not self.stop_event.is_set():
+            esc = hands.escape_pressed()
+            now = time.monotonic()
+            if esc and not prev_esc and now - hands.escape_sent_at >= 1.0:
+                if now - last_esc < 0.6:
+                    hands.stop("esc")
+                    self._interrupted.set()
+                    self.speaker.stop()
+                    return
+                last_esc = now
+            prev_esc = esc
             if hands.user_moved():
                 hands.stop("you")
                 self._interrupted.set()  # what it was saying stops too
                 self.speaker.stop()
                 return
-            time.sleep(0.05)
+            time.sleep(0.03)
 
     def _control_settle(self) -> None:
         """Until the screen is still after the last steps (what they opened, drawn)."""
         from abdoh import watch as watching
+        from abdoh.claude import screen
 
-        watching.wait_still(timeout=3.0, settle=0.25, poll=0.06, stop=self._hands.stop_event)
+        active = self._hands.active
+        watching.wait_still(
+            timeout=3.0,
+            sketch=(lambda: screen.sketch(which="window")) if active else None,
+            settle=0.25,
+            poll=0.06,
+            stop=self._hands.stop_event if active else self._interrupted,
+        )
 
     def _picture_note(self) -> str:
         """What goes with a picture of the screen for drawing on it: its size (and story 268:
@@ -1415,7 +1457,7 @@ class Daemon:
 
     def _still_working(self) -> None:
         """Claude has been quiet for a while: say that Abdoh is on it."""
-        if self._spoke or not self._handle_lock.locked():
+        if self._spoke or not self._handle_lock.locked() or self._hands.active:
             return
         if getattr(self.router, "ignoring", False):
             return  # it wasn't meant for Abdoh: nothing to say
@@ -1507,6 +1549,9 @@ class Daemon:
             from abdoh.phone.remote import OFF
 
             remote.stop(OFF)
+        claude = self.cfg.claude
+        if self._hands.active and not (claude.allow_control and claude.allow_screen):
+            self._hands.stop("said")
         if kept_clips and not self.cfg.keep_unclear_clips:
             from abdoh.audio.unclear import delete_all
 
@@ -1707,6 +1752,9 @@ class Daemon:
                 if item is NOTHING:
                     if self._interrupted.is_set():
                         break  # don't wait for (or read) the rest of the answer
+                    if self._hands.active:
+                        last = time.monotonic()  # actively clicking/typing: never detach
+                        continue
                     slow = after > 0 and time.monotonic() - last >= after
                     if self._detach_asked or slow:
                         detached = self._detach(pump, spoken)
@@ -1758,6 +1806,9 @@ class Daemon:
         """The reply goes on in the background: its AI's conversation leaves with it, Abdoh
         listens again. False when it can't (too many jobs already)."""
         asked, self._detach_asked = self._detach_asked, ""
+        if self._hands.active:
+            log.info("Abdoh is using the mouse and keyboard: keeping this reply in the foreground")
+            return False
         if self.jobs.too_many():
             log.info("Too much going on in the background: this reply waits")
             return False

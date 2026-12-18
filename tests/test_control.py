@@ -99,8 +99,16 @@ def test_sending_deleting_paying_installing_is_asked_first():
     assert risky(step("click #12"), name="Delete") == 'click "Delete"'
     assert risky(step("click #12 | Buy now"))
     assert risky(step("click #12 | Install"))
+    assert risky(step("click #12 | Senden"))
+    assert risky(step("click #12"), name="Löschen")
+    assert risky(step("click #12 | Kostenpflichtig bestellen"))
+    assert risky(step("click #12 | إرسال"))
+    assert risky(step("click #12"), name="حذف")
+    assert risky(step("click #12 | شراء"))
     assert risky(step("key ctrl+enter")) == "press ctrl+enter"
     assert risky(step("key enter"), program="WhatsApp") == "press enter to send it"
+    assert risky(step("type | hello\\n"), program="WhatsApp") == "press enter to send it"
+    assert not risky(step("type | hello\\n"), program="notepad")
     assert risky(step("key delete"), program="explorer")
     assert not risky(step("click #12 | Save"))
     assert not risky(step("key enter"), program="notepad")
@@ -271,3 +279,215 @@ def test_touching_the_mouse_stops_it(tmp_path):
         time.sleep(0.02)
     assert daemon._hands.why == "you"
     daemon._control_session(False)
+
+
+def test_esc_twice_stops_control_even_without_overlay(tmp_path):
+    daemon, _, _, _ = make_daemon(tmp_path)
+    daemon.cfg.draw_on_screen = False
+    hands = FakeHands()
+    daemon._hands = Controller(hands)
+    daemon._control_session(True)
+    try:
+        hands.escape = True
+        time.sleep(0.07)
+        hands.escape = False
+        time.sleep(0.07)
+        hands.escape = True
+        deadline = time.monotonic() + 2
+        while not daemon._hands.stopped and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert daemon._hands.why == "esc"
+    finally:
+        daemon._control_session(False)
+
+
+def test_ai_control_banner_state_and_apply_settings_stop(tmp_path):
+    from abdoh.ui.api import UiState
+
+    daemon, _, _, bus = make_daemon(tmp_path)
+    daemon.cfg.draw_on_screen = False
+    state = UiState()
+    hands = FakeHands()
+    daemon._hands = Controller(hands)
+    daemon._control_session(True)
+    for k, v in bus.pending_events():
+        state.feed(k, v)
+    assert state.snapshot()["ai_control"] is True
+    # Turning allow_control off mid-session stops it immediately.
+    daemon.router.brain = None
+    off = Config(app_dir=tmp_path)
+    off.claude.backend = "off"
+    off.claude.allow_control = False
+    daemon.apply_settings(off)
+    assert daemon._hands.stopped
+    daemon._control_session(False)
+    for k, v in bus.pending_events():
+        state.feed(k, v)
+    assert state.snapshot()["ai_control"] is False
+
+
+def test_control_never_detaches_to_background_or_plays_filler(tmp_path):
+    daemon, _, speaker, _ = make_daemon(tmp_path)
+    daemon.cfg.draw_on_screen = False
+    daemon._hands = Controller(FakeHands())
+    daemon._control_session(True)
+    try:
+        assert daemon._detach(None, []) is False
+        with daemon._handle_lock:
+            daemon._still_working()
+        assert speaker.said == []
+    finally:
+        daemon._control_session(False)
+
+
+def test_second_risky_step_after_resume_stops_ai_speech(tmp_path):
+    router, _, _, _ = make_router(
+        tmp_path,
+        "ACTION look: shop",
+        "ACTION do: click #1 | Checkout\nChecked out!",
+        "ACTION do: click #2 | Place order\nOrder placed!",
+        "All done.",
+    )
+    Hooks(router, ask={"click #1 | Checkout", "click #2 | Place order"})
+    said = " ".join(router.handle("buy it"))
+    assert "Should I click Send?" in said and "Checked out!" not in said
+    said2 = " ".join(router.handle("yes"))
+    assert "Should I click Send?" in said2 and "Order placed!" not in said2
+    said3 = " ".join(router.handle("yes"))
+    assert said3 == "All done."
+
+
+def test_resume_handles_brain_error_cleanly(tmp_path):
+    from abdoh.claude.brain import BrainError
+
+    router, brain, _, _ = make_router(
+        tmp_path,
+        "ACTION look: mail",
+        "ACTION do: click #9 | Send",
+    )
+    Hooks(router, ask={"click #9 | Send"})
+    assert "Should I" in " ".join(router.handle("send it"))
+
+    def fail(prompt, image=None):
+        raise BrainError("usage limit reached")
+
+    brain.stream = fail
+    said = " ".join(router.handle("yes"))
+    assert "usage limit reached" in said
+
+
+def test_open_app_and_look_settles_before_capturing(tmp_path):
+    router, _, shots, _ = make_router(
+        tmp_path,
+        "ACTION open_app: Notepad\nACTION look: notepad",
+        "I see Notepad.",
+    )
+    router._act = lambda kind, arg, computer: None
+    hooks = Hooks(router)
+    said = " ".join(router.handle("show me notepad"))
+    assert said == "I see Notepad."
+    assert hooks.settled == 1 and len(shots) == 1
+
+
+def test_win32_hands_scroll_direction_cursor_drift_and_drag_release(monkeypatch):
+    import threading
+
+    from abdoh.control import hands as hands_mod
+
+    sent = []
+
+    class StubApi:
+        def __init__(self):
+            self.now = 1000
+            self.last = 1000
+            self.pos = (100, 100)
+
+        def send(self, events):
+            sent.extend(events)
+
+        def mouse(self, dx, dy, flags, data=0):
+            return ("mouse", dx, dy, flags, data)
+
+        def key(self, vk, up=False):
+            return ("key", vk, up)
+
+        def press(self, vk):
+            return [("key", vk, False), ("key", vk, True)]
+
+        def unicode(self, ch):
+            return [("unicode", ch)]
+
+        def vk(self, name):
+            if name == "s":
+                return ord("S"), False
+            return None, False
+
+        def move(self, x, y):
+            self.pos = (x, y)
+
+        def cursor(self):
+            return self.pos
+
+        def escape_pressed(self):
+            return False
+
+        def tick(self):
+            return self.now
+
+        def last_input(self):
+            return self.last
+
+    api = StubApi()
+    monkeypatch.setattr(hands_mod, "_api", lambda: api)
+    monkeypatch.setattr(hands_mod.sys, "platform", "win32")
+    monkeypatch.setattr(hands_mod.time, "sleep", lambda _: None)
+    wh = hands_mod.Win32Hands()
+
+    # Vertical scroll down (+3) must send negative WHEEL delta (-360); up (-2) sends +240.
+    wh.scroll(None, None, 3, horizontal=False)
+    wh.scroll(None, None, -2, horizontal=False)
+    wh.scroll(None, None, 2, horizontal=True)
+    assert sent[0] == ("mouse", 0, 0, 0x800, (-360) & 0xFFFFFFFF)
+    assert sent[1] == ("mouse", 0, 0, 0x800, 240)
+    assert sent[2] == ("mouse", 0, 0, 0x1000, 240)
+
+    # Cursor drift during/right after typing triggers user_moved() immediately.
+    wh.begin()
+    assert not wh.user_moved()
+    wh.type("hello")
+    api.pos = (200, 100)  # user grabbed the mouse while Abdoh typed
+    assert wh.user_moved()
+
+    # Drag always releases the mouse button even if stop_event is set mid-drag.
+    sent.clear()
+    stop = threading.Event()
+    stop.set()
+    wh.drag((10, 10), (90, 90), stop=stop)
+    assert sent[0][3] == 0x2 and sent[-1][3] == 0x4
+
+    # Modifier shortcut with an unmapped non-Latin key raises instead of dropping modifiers.
+    with pytest.raises(hands_mod.HandsError):
+        wh.keys(["ctrl", "ض"])
+
+
+def test_overlay_esc_twice_works_while_watching_with_no_marks():
+    from test_overlay import FakeBackend
+
+    from abdoh.overlay import Overlay
+
+    now = [10.0]
+    backend = FakeBackend()
+    cleared = []
+    ov = Overlay(backend=lambda: backend, clock=lambda: now[0], threaded=False)
+    ov.on_cleared = lambda: cleared.append(True)
+    ov.watching((0, 0, 1920, 1080))
+    ov.tick()
+    backend.down.add("escape")
+    ov.tick()
+    backend.down.discard("escape")
+    now[0] += 0.1
+    ov.tick()
+    backend.down.add("escape")
+    now[0] += 0.1
+    ov.tick()
+    assert cleared == [True]

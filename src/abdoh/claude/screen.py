@@ -341,7 +341,7 @@ def idle_seconds() -> float:
     return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
 
 
-def sketch(window: FrontWindow | None = None):
+def sketch(window: FrontWindow | None = None, which: str = "active"):
     """A tiny grey picture (SKETCH, numpy) of the screen you're using, made by Windows itself
     (StretchBlt into a 64 x 36 bitmap): about a millisecond, where a full picture takes tens.
     Watching live checks the screen with it several times a second (story 269). None when it
@@ -354,7 +354,11 @@ def sketch(window: FrontWindow | None = None):
 
     try:
         with per_monitor_dpi():
-            monitor = pick_monitor(_monitors(), mouse_point() or (window or front_window()).center)
+            if which == "window":
+                point = (window or front_window()).center or mouse_point()
+            else:
+                point = mouse_point() or (window or front_window()).center
+            monitor = pick_monitor(_monitors(), point)
             user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
             gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
             gdi32.CreateDIBSection.restype = ctypes.c_void_p
@@ -403,14 +407,17 @@ def grab_place() -> tuple[int, int, int, int] | None:
 
 def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Image:
     """A picture of the screen you're using ("active": the one with the mouse, else the one
-    with the window in front), or of all of them ("all"). Its info says where it is
-    ("monitor": left, top, width, height) and where the pointer is in it ("pointer")."""
+    with the window in front; "window": the one with the window in front first), or of all of
+    them ("all"). Its info says where it is ("monitor": left, top, width, height) and where the
+    pointer is in it ("pointer")."""
     import mss
 
     with per_monitor_dpi(), mss.MSS() as sct:  # real pixels: window places match the screens
         mouse = mouse_point()
         if which == "all":
             monitor = sct.monitors[0]
+        elif which == "window":
+            monitor = pick_monitor(sct.monitors[1:], (window or front_window()).center or mouse)
         else:
             monitor = pick_monitor(sct.monitors[1:], mouse or (window or front_window()).center)
         shot = sct.grab(monitor)

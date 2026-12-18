@@ -23,11 +23,16 @@ from abdoh.control.steps import Step
 
 log = logging.getLogger(__name__)
 
-# What a click must never do without your yes: words on the button (or the AI's label for it).
+# What a click must never do without your yes: words on the button (or the AI's label for it),
+# in English, German or Arabic.
 RISKY = re.compile(
     r"\b(send|sent|delete|remove|erase|trash|discard|empty|pay|payment|buy|purchase|order|"
     r"checkout|check out|donate|transfer|install|uninstall|submit|post|publish|sign up|"
-    r"subscribe|format|wipe|factory reset|confirm purchase|place order)\b",
+    r"subscribe|format|wipe|factory reset|confirm purchase|place order|"
+    r"senden|absenden|abschicken|versenden|löschen|entfernen|bezahlen|zahlen|kaufen|"
+    r"bestellen|kostenpflichtig bestellen|installieren|deinstallieren|veröffentlichen|"
+    r"überweisen|spenden|abonnieren|formatieren|"
+    r"إرسال|ارسال|حذف|إزالة|ازالة|مسح|شراء|دفع|طلب|تثبيت|إلغاء التثبيت|نشر|تحويل|تبرع|اشتراك)\b",
     re.IGNORECASE,
 )
 # ... and keys that send or delete for good.
@@ -54,6 +59,8 @@ def risky(step: Step, name: str = "", program: str = "") -> str:
         words = " ".join(w for w in (step.label, name) if w)
         if RISKY.search(words):
             return f'click "{step.label or name}"'
+    if step.verb == "type" and "\n" in step.text and CHATS.search(program or ""):
+        return "press enter to send it"
     if step.verb == "keys":
         for combo in step.combos:
             keys = set(combo)
@@ -112,10 +119,17 @@ class Controller:
     def user_moved(self) -> bool:
         return self.active and not self.busy and self.hands.user_moved()
 
+    def escape_pressed(self) -> bool:
+        check = getattr(self.hands, "escape_pressed", None)
+        return bool(self.active and check is not None and check())
+
     def run(self, step: Step) -> Outcome:
         """Do one step, now."""
         if self.stopped:
             return Outcome("stopped", self.why)
+        if self.user_moved():
+            self.stop("you")
+            return Outcome("stopped", "you")
         hands = self.hands
         self.busy = True
         try:
@@ -127,9 +141,13 @@ class Controller:
                 if step.point is not None:
                     hands.click(*step.point)
                     self._sleep(0.05)  # the field takes the focus
-                hands.type(step.text)
+                    if self.stopped:
+                        return Outcome("stopped", self.why)
+                hands.type(step.text, stop=self.stop_event)
             elif step.verb == "keys":
                 for combo in step.combos:
+                    if self.stopped:
+                        return Outcome("stopped", self.why)
                     if combo == ["esc"] or combo == ["escape"]:
                         self.escape_sent_at = time.monotonic()
                     hands.keys(combo)
@@ -139,7 +157,7 @@ class Controller:
                 x, y = step.point if step.point is not None else (None, None)
                 hands.scroll(x, y, step.notches, step.horizontal)
             elif step.verb == "drag":
-                hands.drag(step.point, step.to)
+                hands.drag(step.point, step.to, stop=self.stop_event)
             elif step.verb == "wait":
                 self.stop_event.wait(step.seconds)
         except Exception as e:
@@ -147,6 +165,6 @@ class Controller:
             return Outcome("error", f"couldn't {step.verb}: {e}")
         finally:
             self.busy = False
-            if step.verb != "wait":
-                hands.begin()  # what it just did isn't you
+        if self.stopped:
+            return Outcome("stopped", self.why)
         return Outcome("done", step.said())

@@ -160,7 +160,7 @@ class Overlay:
                     break
                 if moving:
                     time.sleep(1 / FPS)
-                elif self._placed:
+                elif self._placed or self._watch is not None:
                     self._wake.wait(POLL)
                 else:
                     self._wake.wait(0.5)
@@ -248,15 +248,17 @@ class Overlay:
             self._edge_off = now
 
     def _input(self, backend, now: float) -> None:
-        """A click inside a mark finishes it; Esc twice clears the screen."""
-        if not self._placed:
+        """A click inside a mark finishes it; Esc twice clears marks and stops watching/control."""
+        active = bool(self._placed) or self._watch is not None
+        if not active:
             self._button = self._escape = False
             return
         try:
-            button, escape = backend.pressed("click"), backend.pressed("escape")
+            button = backend.pressed("click") if self._placed else False
+            escape = backend.pressed("escape")
         except Exception:
             return
-        if button and not self._button:
+        if button and not self._button and self._placed:
             where = backend.mouse()
             if where is not None:
                 self._clicked(where, now)

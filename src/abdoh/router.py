@@ -137,6 +137,15 @@ CONTROL_NEXT = (
 )
 CONTROL_YOURS = "Okay, it's yours."
 CONTROL_TOO_LONG = "I've stopped here, that was a lot of steps. Tell me if I should go on."
+_VISUAL_ACTIONS = {
+    "open_app",
+    "open_url",
+    "play_youtube",
+    "window",
+    "displays",
+    "dark_mode",
+    "mode",
+}
 WATCH_WHEN = {
     False: "If they're doing fine, or nothing new that matters happened, write only the line "
     "ACTION ignore: fine. If they made a mistake, are about to, or seem stuck, say so in one or "
@@ -1405,6 +1414,8 @@ class Router:
                 log.info("Claude asked to look at the screen: %s", looks[0])
                 chunks.close()
                 self.on_activity(LOOKING)
+                if any(kind in _VISUAL_ACTIONS for kind, _ in turn.actions):
+                    self.on_control_settle()  # e.g. open_app + look: let the window show first
                 window = self._window()
                 image = self._capture()
                 follow_up = skills.look_follow_up(request, window.title, window.program)
@@ -2323,6 +2334,8 @@ class _ControlRun:
                 if self._over():
                     break
                 yield from _drain(self.problems)
+                if self.held:
+                    return  # asked first: whatever the AI wrote after isn't said
                 yield sentence
         finally:
             chunks.close()
@@ -2350,9 +2363,14 @@ class _ControlRun:
         self.router.on_control_session(True)
         self.started = True
         self.confirmed = True
-        self.step(held)
-        self.confirmed = False
-        yield from self.rounds()
+        try:
+            self.step(held)
+            self.confirmed = False
+            yield from self.rounds()
+        except (BrainError, ScreenCaptureError) as e:
+            yield Failed(str(e))
+        finally:
+            self.close()
 
     def close(self) -> None:
         if self.started:
@@ -2389,7 +2407,10 @@ def _all_of(asks: list[_Asked]) -> _Asked:
     jobs = [a.on_yes for a in asks]
 
     def do_all() -> str:
-        results = [job() for job in jobs]
+        results = [
+            result if isinstance(result, str) else " ".join(result)
+            for result in (job() for job in jobs)
+        ]
         if len(set(results)) == 1:
             return f"Done, all {len(results)}." if results[0].startswith(
                 ("Deleted", "Changed", "Added", "Sent", "Moved")) else results[0]  # fmt: skip

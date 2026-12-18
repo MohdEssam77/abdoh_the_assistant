@@ -37,6 +37,7 @@ NAMED = {
 EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27, 0x5B, 0x5C, 0x5D, 0x2C}
 WHEEL = 120  # one notch of the mouse wheel
 SLACK_MS = 120  # input this soon after Abdoh's own is still Abdoh's
+CURSOR_DRIFT = 22  # px: mouse moved farther than this from where Abdoh put it means you moved it
 CHUNK = 40  # characters per SendInput call when typing
 DRAG_STEPS = 12
 
@@ -57,6 +58,7 @@ class FakeHands:
     def __init__(self):
         self.done: list[tuple] = []
         self.user = False
+        self.escape = False
 
     def click(self, x, y, button="left", count=1):
         self.done.append(("click", round(x), round(y), button, count))
@@ -64,13 +66,14 @@ class FakeHands:
     def move(self, x, y):
         self.done.append(("move", round(x), round(y)))
 
-    def drag(self, start, end):
+    def drag(self, start, end, stop=None):
         self.done.append(("drag", tuple(map(round, start)), tuple(map(round, end))))
 
     def scroll(self, x, y, notches, horizontal=False):
-        self.done.append(("scroll", None if x is None else round(x), notches, horizontal))
+        where = None if x is None or y is None else (round(x), round(y))
+        self.done.append(("scroll", where, notches, horizontal))
 
-    def type(self, text):
+    def type(self, text, stop=None):
         self.done.append(("type", text))
 
     def keys(self, combo):
@@ -82,6 +85,9 @@ class FakeHands:
     def user_moved(self) -> bool:
         return self.user
 
+    def escape_pressed(self) -> bool:
+        return self.escape
+
 
 class Win32Hands:
     """The real mouse and keyboard (Windows)."""
@@ -91,46 +97,57 @@ class Win32Hands:
             raise HandsError("Abdoh can use the mouse and keyboard only on Windows.")
         self._api = _api()
         self._sent = self._api.tick()
+        self._pos = self._api.cursor()
 
     # ----- the mouse -----
 
     def move(self, x: float, y: float) -> None:
         self._move(round(x), round(y))
-        self._mark()
+        self._mark(moved_mouse=True)
 
     def click(self, x: float, y: float, button: str = "left", count: int = 1) -> None:
         down, up = {"left": (0x2, 0x4), "right": (0x8, 0x10), "middle": (0x20, 0x40)}[button]
         self._move(round(x), round(y))
         time.sleep(0.012)  # the app sees the pointer arrive (hover) before the press
         self._api.send([self._api.mouse(0, 0, flags) for _ in range(count) for flags in (down, up)])
-        self._mark()
+        self._mark(moved_mouse=True)
 
-    def drag(self, start: tuple[float, float], end: tuple[float, float]) -> None:
+    def drag(self, start: tuple[float, float], end: tuple[float, float], stop=None) -> None:
         (x0, y0), (x1, y1) = start, end
         self._move(round(x0), round(y0))
         time.sleep(0.02)
         self._api.send([self._api.mouse(0, 0, 0x2)])
-        for i in range(1, DRAG_STEPS + 1):  # a few steps: apps notice a drag, not a jump
-            t = i / DRAG_STEPS
-            self._move(round(x0 + (x1 - x0) * t), round(y0 + (y1 - y0) * t))
-            time.sleep(0.012)
-        self._api.send([self._api.mouse(0, 0, 0x4)])
-        self._mark()
+        try:
+            for i in range(1, DRAG_STEPS + 1):  # a few steps: apps notice a drag, not a jump
+                if stop is not None and stop.is_set():
+                    break
+                t = i / DRAG_STEPS
+                self._move(round(x0 + (x1 - x0) * t), round(y0 + (y1 - y0) * t))
+                time.sleep(0.012)
+        finally:
+            try:
+                self._api.send([self._api.mouse(0, 0, 0x4)])
+            except Exception:
+                log.debug("Couldn't release mouse button after drag", exc_info=True)
+            self._mark(moved_mouse=True)
 
     def scroll(self, x: float | None, y: float | None, notches: int, horizontal=False) -> None:
-        if x is not None and y is not None:
+        moved = x is not None and y is not None
+        if moved:
             self._move(round(x), round(y))
             time.sleep(0.01)
         flags = 0x1000 if horizontal else 0x800
-        self._api.send([self._api.mouse(0, 0, flags, (notches * WHEEL) & 0xFFFFFFFF)])
-        self._mark()
+        # Win32 MOUSEEVENTF_WHEEL: +120 scrolls up, -120 scrolls down; HWHEEL: +120 scrolls right.
+        delta = notches * WHEEL if horizontal else -notches * WHEEL
+        self._api.send([self._api.mouse(0, 0, flags, delta & 0xFFFFFFFF)])
+        self._mark(moved_mouse=moved)
 
     def _move(self, x: int, y: int) -> None:
         self._api.move(x, y)
 
     # ----- the keyboard -----
 
-    def type(self, text: str) -> None:
+    def type(self, text: str, stop=None) -> None:
         events = []
         for ch in text:
             if ch == "\n":
@@ -140,9 +157,11 @@ class Win32Hands:
             elif ch != "\r":
                 events += self._api.unicode(ch)
         for at in range(0, len(events), CHUNK * 2):
+            if stop is not None and stop.is_set():
+                break
             self._api.send(events[at : at + CHUNK * 2])
             time.sleep(0.002)
-        self._mark()
+        self._mark(moved_mouse=False)
 
     def keys(self, combo: list[str]) -> None:
         """One combination: ctrl+shift+s is ["ctrl", "shift", "s"]."""
@@ -150,7 +169,9 @@ class Win32Hands:
         for name in combo[:-1]:
             held.append(MODIFIERS.get(name.lower()) or NAMED.get(name.lower()) or 0)
         vk, shift = self._api.vk(last)
-        if vk is None:  # a character with no key on this layout: typed instead
+        if vk is None:
+            if held:
+                raise HandsError(f"Key {last!r} isn't available with modifiers on this layout")
             self.type(last)
             return
         if shift and 0x10 not in held:
@@ -159,22 +180,33 @@ class Win32Hands:
         events += self._api.press(vk)
         events += [self._api.key(v, up=True) for v in reversed(held) if v]
         self._api.send(events)
-        self._mark()
+        self._mark(moved_mouse=False)
 
     # ----- who's touching what -----
 
     def begin(self) -> None:
         """A session starts: only input after now counts as yours."""
-        self._mark()
+        self._mark(moved_mouse=True)
 
     def user_moved(self) -> bool:
+        if self._pos is not None:
+            now = self._api.cursor()
+            if now is not None and (
+                abs(now[0] - self._pos[0]) > CURSOR_DRIFT
+                or abs(now[1] - self._pos[1]) > CURSOR_DRIFT
+            ):
+                return True
         last = self._api.last_input()
-        return ((last - self._sent) & 0xFFFFFFFF) < 0x7FFFFFFF and (
-            (last - self._sent) & 0xFFFFFFFF
-        ) > SLACK_MS
+        elapsed = (last - self._sent) & 0xFFFFFFFF
+        return elapsed < 0x7FFFFFFF and elapsed > SLACK_MS
 
-    def _mark(self) -> None:
+    def escape_pressed(self) -> bool:
+        return self._api.escape_pressed()
+
+    def _mark(self, moved_mouse: bool = True) -> None:
         self._sent = self._api.tick()
+        if moved_mouse:
+            self._pos = self._api.cursor()
 
 
 def _api():
@@ -225,6 +257,10 @@ def _api():
             array = (INPUT * len(events))(*events)
             sent = user32.SendInput(len(events), array, ctypes.sizeof(INPUT))
             if sent != len(events):
+                if sent == 0:
+                    raise HandsError(
+                        "Windows blocked input here (the window may be running as administrator)"
+                    )
                 raise HandsError(f"Windows took {sent} of {len(events)} inputs")
 
         def mouse(self, dx, dy, flags, data=0):
@@ -261,9 +297,12 @@ def _api():
                 return MODIFIERS[lower], False
             if len(name) == 1:
                 found = user32.VkKeyScanW(lower if name.isalpha() else name)
-                if found == -1:
-                    return None, False
-                return found & 0xFF, bool(found & 0x100)
+                if found != -1:
+                    return found & 0xFF, bool(found & 0x100)
+                # Non-Latin layout (e.g. Arabic): ASCII letters and digits still have fixed VKs.
+                if name.isascii() and name.isalnum():
+                    return ord(name.upper()), False
+                return None, False
             raise HandsError(f"Unknown key: {name}")
 
         def move(self, x, y):
@@ -275,6 +314,16 @@ def _api():
                 ny = round((y - top) * 65535 / (height - 1))
                 self.send([self.mouse(nx, ny, 0x1 | 0x8000 | 0x4000)])  # move, absolute, desk
                 user32.SetCursorPos(int(x), int(y))  # to the exact pixel
+
+        def cursor(self):
+            point = wintypes.POINT()
+            with per_monitor_dpi():
+                if not user32.GetCursorPos(ctypes.byref(point)):
+                    return None
+            return point.x, point.y
+
+        def escape_pressed(self):
+            return bool(user32.GetAsyncKeyState(0x1B) & 0x8000)
 
         def tick(self):
             return kernel32.GetTickCount()
