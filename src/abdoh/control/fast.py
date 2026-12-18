@@ -1,9 +1,10 @@
 """Zero-LLM direct control fast path for live Control Mode.
 
-Unambiguous voice commands like "scroll down", "press enter", "copy", "undo", "new tab", or
-"type hello world" translate directly into `ACTION do:` step syntax and execute in <5 ms without
-a screenshot, UI Automation scan, or LLM round-trip. Every step still passes through
-`daemon._control_step` (`risky()` confirmation checks and `Controller` user-takeover guards).
+Unambiguous voice commands like "scroll down", "press enter", "copy", "undo", "new tab",
+"type hello world", "select all and copy", or exact unique UIA clicks like "click File"
+translate directly into `ACTION do:` step syntax and execute in <5 ms without an LLM round-trip.
+Every step still passes through `daemon._control_step` (`risky()` confirmation checks and
+`Controller` user-takeover guards).
 """
 
 from __future__ import annotations
@@ -28,6 +29,33 @@ _TYPE_TARGET = re.compile(
     re.IGNORECASE,
 )
 _PRONOUN_ONLY = frozenset({"it", "that", "this", "them", "something", "anything"})
+_CLICK_ELEMENT = re.compile(
+    r"^(?:please\s+)?(double[- ]?click|right[- ]?click|click|tap)\s+(?:on\s+)?(?:the\s+)?"
+    r"(.+?)(?:\s+(?:button|link|tab|menu|icon|checkbox|field|option))?(?:\s+please)?$",
+    re.IGNORECASE,
+)
+_SPATIAL_OR_MULTI = re.compile(
+    r"\b(?:and|then|first|second|third|last|top|bottom|left|right|next|previous|upper|lower)\b",
+    re.IGNORECASE,
+)
+_STEP_SPLIT = re.compile(r"\s*(?:,\s*then\s+|\s+and\s+then\s+|\s+then\s+|\s+and\s+)", re.IGNORECASE)
+_CLICKABLE_KINDS = frozenset(
+    {
+        "button",
+        "checkbox",
+        "combo box",
+        "field",
+        "link",
+        "list item",
+        "menu item",
+        "radio button",
+        "slider",
+        "tab",
+        "tree item",
+        "cell",
+        "split button",
+    }
+)
 
 _SHORTCUTS: dict[str, str] = {
     "enter": "key enter",
@@ -108,12 +136,10 @@ def direct_step(request: str, original: str = "") -> str | None:
     if not norm:
         return None
 
-    # 1. Exact keyboard shortcut or named key
     shortcut = _SHORTCUTS.get(norm)
     if shortcut is not None:
         return shortcut
 
-    # 2. Scrolling (direction + optional amount)
     m = _SCROLL.match(norm)
     if m:
         way = m.group(1).lower()
@@ -130,7 +156,6 @@ def direct_step(request: str, original: str = "") -> str | None:
             notches = 3
         return f"scroll {way} {notches}"
 
-    # 3. "press <key or modifier combo>" / "hit <key>"
     m = _PRESS.match(norm)
     if m:
         raw_key = m.group(1).strip()
@@ -146,13 +171,10 @@ def direct_step(request: str, original: str = "") -> str | None:
             except StepError:
                 pass
 
-    # 4. Direct typing at the active cursor ("type hello world", preserving original case)
     src = (original or request or "").strip()
     m = _TYPE.match(src)
     if m:
         body = m.group(1).strip()
-        # Strip trailing sentence-final period only if user dictated a short unpunctuated phrase?
-        # Keep exact STT text as spoken so punctuation & capitalization stay natural.
         low_body = _clean_phrase(body)
         if not low_body or low_body in _PRONOUN_ONLY:
             return None
@@ -161,3 +183,50 @@ def direct_step(request: str, original: str = "") -> str | None:
         return f"type | {body}"
 
     return None
+
+
+def direct_element_step(request: str, elements) -> str | None:
+    """Match an unambiguous 'click <name>' against fresh UIA elements (exact single match only)."""
+    if elements is None or not getattr(elements, "items", None):
+        return None
+    norm = _clean_phrase(request)
+    m = _CLICK_ELEMENT.match(norm)
+    if not m:
+        return None
+    raw_verb = m.group(1).lower().replace("-", " ")
+    target = " ".join(m.group(2).lower().split())
+    if not target or target in _PRONOUN_ONLY or _SPATIAL_OR_MULTI.search(target):
+        return None
+    matches = [
+        e
+        for e in elements.items
+        if e.kind in _CLICKABLE_KINDS and " ".join(e.name.lower().split()) == target
+    ]
+    if len(matches) != 1:
+        return None
+    hit = matches[0]
+    verb = "double" if "double" in raw_verb else "right" if "right" in raw_verb else "click"
+    return f"{verb} #{hit.number} | {hit.name}"
+
+
+def direct_steps(request: str, original: str = "", elements=None) -> list[str] | None:
+    """Return one or more `ACTION do:` steps when the entire utterance can run locally without
+    the LLM (including compound commands like 'select all and copy' or 'type hi and press enter'),
+    else None."""
+    src = (original or request or "").strip()
+    parts_orig = _STEP_SPLIT.split(src)
+    if 1 < len(parts_orig) <= 4:
+        steps: list[str] = []
+        for idx, part in enumerate(parts_orig):
+            p_norm = _clean_phrase(part)
+            one = direct_step(p_norm, part)
+            if one is None and idx == len(parts_orig) - 1:
+                one = direct_element_step(p_norm, elements)
+            if one is None or (idx > 0 and one.startswith("type |")):
+                steps = []
+                break
+            steps.append(one)
+        if steps:
+            return steps
+    single = direct_step(request, original) or direct_element_step(request, elements)
+    return [single] if single is not None else None

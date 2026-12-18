@@ -361,6 +361,7 @@ class Daemon:
         router.on_control_settle = self._control_settle
         router.control_stopped = lambda: self._hands.why if self._hands.stopped else ""
         router.on_control_mode = self._control_mode_changed
+        router.control_elements = self._fresh_control_elements
         self._monitor_follow_gen = 0
         self._quiet_turn = False
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
@@ -557,6 +558,27 @@ class Daemon:
         """Element `number` of the last picture's list (story 268), on the screen."""
         elements = getattr(self, "_elements", None)
         return elements.box(number) if elements is not None else None
+
+    def _fresh_control_elements(self):
+        """Return freshly collected UIA elements if a speculative Control Mode capture just
+        finished (within PRE_CAPTURE_MAX_AGE), without blocking for an unrelated capture."""
+        from abdoh.claude.screen import last_seen
+        from abdoh.overlay import elements
+
+        pre = getattr(self, "_pre_capture", None)
+        if pre is not None and time.monotonic() - pre[0] <= self.PRE_CAPTURE_MAX_AGE:
+            try:
+                pre[1].result(timeout=0.35)
+            except Exception:
+                pass
+        seen = last_seen()
+        if seen is None or time.monotonic() - seen.at > self.PRE_CAPTURE_MAX_AGE:
+            return None
+        job = getattr(self, "_elements_job", None)
+        if job is not None:
+            self._elements_job = None
+            self._elements = elements.collect(job, seen.monitor)
+        return getattr(self, "_elements", None)
 
     def _looked_at_screen(self) -> None:
         """A picture of the screen was just taken: a band of light goes down that screen (not

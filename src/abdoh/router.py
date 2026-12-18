@@ -519,6 +519,7 @@ class Router:
         self.control_mode: bool = False
         self.control_last_word: float = 0.0
         self.on_control_mode: Callable[[bool], None] = lambda on: None
+        self.control_elements: Callable[[], object] | None = None
         # What Codoh is doing, while its page shows in Abdoh's window ("" otherwise): Claude
         # answers about it without looking at the screen (abdoh/codoh/manager.py, brief).
         self.codoh_note: Callable[[], str] = lambda: ""
@@ -1685,40 +1686,53 @@ class Router:
 
     def _try_direct_control(self, request: str, original: str) -> str | None:
         """Zero-LLM fast path for unambiguous Control Mode commands (scroll, keys, shortcuts,
-        direct typing). Still runs through `on_control` so `risky()` confirmation and user
-        takeover guards always apply."""
-        from abdoh.control.fast import direct_step
+        direct typing, compound actions, and exact unique UIA clicks). Still runs through
+        `on_control` so `risky()` confirmation and user-takeover guards always apply."""
+        from abdoh.control.fast import direct_steps
         from abdoh.system_skills import is_yes
 
-        step = direct_step(request, original)
-        if step is None:
+        elements = None
+        if self.control_elements is not None:
+            try:
+                elements = self.control_elements()
+            except Exception:
+                log.debug("Couldn't read fresh control elements", exc_info=True)
+        steps = direct_steps(request, original, elements=elements)
+        if not steps:
             return None
         confirmed = is_yes(request)
         self.on_control_session(True)
         try:
-            outcome = self.on_control(step, confirmed)
+            for idx, step in enumerate(steps):
+                outcome = self.on_control(step, confirmed)
+                kind = getattr(outcome, "kind", "error")
+                text = getattr(outcome, "text", "")
+                if kind == "done":
+                    continue
+                if kind == "ask":
+                    question = f"Should I {text}?"
+                    remaining = steps[idx:]
+
+                    def do_confirmed(todo=remaining) -> str:
+                        self.on_control_session(True)
+                        try:
+                            for j, pending in enumerate(todo):
+                                res = self.on_control(pending, j == 0)
+                                rkind = getattr(res, "kind", "error")
+                                if rkind != "done":
+                                    return getattr(res, "text", "")
+                        finally:
+                            self.on_control_session(False)
+                        return ""
+
+                    self.ask_first(do_confirmed, question)
+                    return question
+                if kind == "stopped":
+                    return CONTROL_YOURS if text == "you" else ""
+                return text or None
+            return ""  # silent completion in Control Mode
         finally:
             self.on_control_session(False)
-        kind = getattr(outcome, "kind", "error")
-        text = getattr(outcome, "text", "")
-        if kind == "done":
-            return ""  # silent completion in Control Mode
-        if kind == "ask":
-            question = f"Should I {text}?"
-
-            def do_confirmed() -> str:
-                self.on_control_session(True)
-                try:
-                    res = self.on_control(step, True)
-                finally:
-                    self.on_control_session(False)
-                return "" if getattr(res, "kind", "") == "done" else getattr(res, "text", "")
-
-            self.ask_first(do_confirmed, question)
-            return question
-        if kind == "stopped":
-            return CONTROL_YOURS if text == "you" else ""
-        return text or None
 
     # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md story 267) -----
 

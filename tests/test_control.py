@@ -771,3 +771,42 @@ def test_control_mode_direct_fast_path_skips_llm_and_keeps_risky_guard(tmp_path)
     assert router.handle("yes") == ""
     assert hooks.steps[-1] == ("key delete", True)
     router.end_control_mode()
+
+
+def test_control_mode_compound_fast_path_and_exact_uia_click(tmp_path):
+    from abdoh.control.fast import direct_element_step, direct_steps
+
+    els = Elements(
+        [
+            Element(1, "button", "Settings", (10, 10, 90, 40)),
+            Element(2, "button", "Edit", (100, 10, 150, 40)),
+            Element(3, "button", "Edit", (200, 10, 250, 40)),  # ambiguous duplicate
+            Element(4, "button", "Send", (300, 10, 360, 40)),
+            Element(5, "text", "Status", (10, 50, 90, 70)),  # non-clickable plain text
+        ]
+    )
+    assert direct_element_step("click Settings", els) == "click #1 | Settings"
+    assert direct_element_step("double click the settings button", els) == "double #1 | Settings"
+    assert direct_element_step("click Edit", els) is None  # ambiguous -> LLM
+    assert direct_element_step("click Status", els) is None  # plain text -> LLM
+    assert direct_steps("select all and copy") == ["key ctrl+a", "key ctrl+c"]
+    assert direct_steps("type hello and press enter", "type Hello and press enter") == [
+        "type | Hello",
+        "key enter",
+    ]
+    # Natural English with "and" inside typed text stays a single type step!
+    assert direct_steps("type cats and dogs", "type cats and dogs") == ["type | cats and dogs"]
+
+    router, brain, shots, _ = make_router(tmp_path, "SHOULD NOT BE CALLED")
+    hooks = Hooks(router, ask={"click #4 | Send"})
+    router.control_elements = lambda: els
+    router.start_control_mode()
+    assert router.handle("click Settings") == ""
+    assert router.handle("select all and copy") == ""
+    assert [s for s, _ in hooks.steps] == ["click #1 | Settings", "key ctrl+a", "key ctrl+c"]
+    assert brain.asked == [] and shots == []
+    # Risky UIA fast-click ("Send") still asks first!
+    assert router.handle("click Send") == "Should I click Send?"
+    assert router.handle("yes") == ""
+    assert hooks.steps[-1] == ("click #4 | Send", True)
+    router.end_control_mode()
