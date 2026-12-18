@@ -735,3 +735,39 @@ def test_control_mode_fast_endpointing_and_speculative_capture(tmp_path):
     assert daemon._capture_screen() == b"PRE_JPG"
     assert len(fresh_calls) == 1  # reused the speculative capture without capturing twice!
     router.end_control_mode()
+
+
+def test_control_mode_direct_fast_path_skips_llm_and_keeps_risky_guard(tmp_path):
+    from abdoh.control.fast import direct_step
+
+    # Direct step parser handles unambiguous scroll, keys, shortcuts, and direct typing.
+    assert direct_step("scroll down") == "scroll down 3"
+    assert direct_step("scroll up a lot") == "scroll up 8"
+    assert direct_step("scroll down 6") == "scroll down 6"
+    assert direct_step("press enter") == "key enter"
+    assert direct_step("copy") == "key ctrl+c"
+    assert direct_step("undo") == "key ctrl+z"
+    assert direct_step("new tab") == "key ctrl+t"
+    assert direct_step("press ctrl s") == "key ctrl+s"
+    assert direct_step("type hello world", "type Hello World") == "type | Hello World"
+    # Targeted or ambiguous requests MUST fall through to the vision LLM.
+    assert direct_step("write hello in notepad", "write hello in notepad") is None
+    assert direct_step("write it") is None
+    assert direct_step("save it") is None
+    assert direct_step("click save") is None
+
+    # End-to-end in Control Mode: zero LLM calls and zero screenshots for direct commands!
+    router, brain, shots, _ = make_router(tmp_path, "SHOULD NOT BE CALLED")
+    hooks = Hooks(router, ask={"key delete"})
+    router.start_control_mode()
+    assert router.handle("scroll down") == ""
+    assert router.handle("press enter") == ""
+    assert router.handle("type Hello there") == ""
+    assert [s for s, _ in hooks.steps] == ["scroll down 3", "key enter", "type | Hello there"]
+    assert brain.asked == [] and shots == []
+
+    # Risky direct commands (like Delete in Explorer / Enter in chat) still ask first!
+    assert router.handle("press delete") == "Should I click Send?"
+    assert router.handle("yes") == ""
+    assert hooks.steps[-1] == ("key delete", True)
+    router.end_control_mode()

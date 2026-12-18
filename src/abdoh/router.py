@@ -844,6 +844,15 @@ class Router:
             note = _aside_note(aside) if aside else ""
             prompt = self._unclear_note() + note + self._with_context(original)
             return self._ask(prompt, original, aside=bool(aside))
+        if (
+            self.control_mode
+            and self.on_control is not None
+            and self.cfg.claude.allow_screen
+            and self.cfg.claude.allow_control
+        ):
+            direct = self._try_direct_control(request, original)
+            if direct is not None:
+                return direct
         reply = self._route_local(request, original)
         if reply is not None:
             return reply
@@ -1673,6 +1682,43 @@ class Router:
         if word in WATCH_OFF:
             return self.end_control_mode()
         return self.start_control_mode()
+
+    def _try_direct_control(self, request: str, original: str) -> str | None:
+        """Zero-LLM fast path for unambiguous Control Mode commands (scroll, keys, shortcuts,
+        direct typing). Still runs through `on_control` so `risky()` confirmation and user
+        takeover guards always apply."""
+        from abdoh.control.fast import direct_step
+        from abdoh.system_skills import is_yes
+
+        step = direct_step(request, original)
+        if step is None:
+            return None
+        confirmed = is_yes(request)
+        self.on_control_session(True)
+        try:
+            outcome = self.on_control(step, confirmed)
+        finally:
+            self.on_control_session(False)
+        kind = getattr(outcome, "kind", "error")
+        text = getattr(outcome, "text", "")
+        if kind == "done":
+            return ""  # silent completion in Control Mode
+        if kind == "ask":
+            question = f"Should I {text}?"
+
+            def do_confirmed() -> str:
+                self.on_control_session(True)
+                try:
+                    res = self.on_control(step, True)
+                finally:
+                    self.on_control_session(False)
+                return "" if getattr(res, "kind", "") == "done" else getattr(res, "text", "")
+
+            self.ask_first(do_confirmed, question)
+            return question
+        if kind == "stopped":
+            return CONTROL_YOURS if text == "you" else ""
+        return text or None
 
     # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md story 267) -----
 
