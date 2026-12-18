@@ -307,6 +307,87 @@ def mouse_point() -> tuple[int, int] | None:
         return None
 
 
+_monitors_cache: tuple[float, list[dict]] = (-1e9, [])
+
+
+def _monitors() -> list[dict]:
+    """mss's monitors (without the "all of them" one), looked up at most every 5 s."""
+    global _monitors_cache
+    at, found = _monitors_cache
+    if time.monotonic() - at > 5.0 or not found:
+        import mss
+
+        with per_monitor_dpi(), mss.MSS() as sct:
+            found = list(sct.monitors[1:])
+        _monitors_cache = (time.monotonic(), found)
+    return found
+
+
+SKETCH = (64, 36)
+
+
+def idle_seconds() -> float:
+    """How long since the user last touched the mouse or keyboard (0 when it can't tell)."""
+    if sys.platform != "win32":
+        return 0.0
+    import ctypes
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+
+
+def sketch(window: FrontWindow | None = None):
+    """A tiny grey picture (SKETCH, numpy) of the screen you're using, made by Windows itself
+    (StretchBlt into a 64 x 36 bitmap): about a millisecond, where a full picture takes tens.
+    Watching live checks the screen with it several times a second (story 269). None when it
+    can't be made (then a full picture is used)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    import numpy as np
+
+    try:
+        with per_monitor_dpi():
+            monitor = pick_monitor(_monitors(), mouse_point() or (window or front_window()).center)
+            user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+            gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+            gdi32.CreateDIBSection.restype = ctypes.c_void_p
+            gdi32.SelectObject.restype = ctypes.c_void_p
+            user32.GetDC.restype = ctypes.c_void_p
+            screen = user32.GetDC(None)
+            memory = gdi32.CreateCompatibleDC(ctypes.c_void_p(screen))
+            w, h = SKETCH[0] * 4, SKETCH[1] * 4  # sampled, then averaged in fours
+            header = (ctypes.c_uint32 * 10)(40, w, ctypes.c_uint32(-h).value, 1 | (32 << 16), 0)
+            bits = ctypes.c_void_p()
+            bitmap = gdi32.CreateDIBSection(ctypes.c_void_p(memory), header, 0,
+                                            ctypes.byref(bits), None, 0)  # fmt: skip
+            old = gdi32.SelectObject(ctypes.c_void_p(memory), ctypes.c_void_p(bitmap))
+            try:
+                gdi32.SetStretchBltMode(ctypes.c_void_p(memory), 3)  # COLORONCOLOR: quick
+                gdi32.StretchBlt(ctypes.c_void_p(memory), 0, 0, w, h, ctypes.c_void_p(screen),
+                                 monitor["left"], monitor["top"], monitor["width"],
+                                 monitor["height"], 0x00CC0020)  # SRCCOPY  # fmt: skip
+                raw = np.ctypeslib.as_array((ctypes.c_uint8 * (w * h * 4)).from_address(bits.value))
+                bgra = raw.reshape(h, w, 4).astype(np.float32)
+                grey = bgra[..., 2] * 0.299 + bgra[..., 1] * 0.587 + bgra[..., 0] * 0.114
+                grey = grey.reshape(SKETCH[1], 4, SKETCH[0], 4).mean(axis=(1, 3))
+            finally:
+                gdi32.SelectObject(ctypes.c_void_p(memory), ctypes.c_void_p(old))
+                gdi32.DeleteObject(ctypes.c_void_p(bitmap))
+                gdi32.DeleteDC(ctypes.c_void_p(memory))
+                user32.ReleaseDC(None, ctypes.c_void_p(screen))
+        return grey
+    except Exception:
+        log.debug("Couldn't sketch the screen", exc_info=True)
+        return None
+
+
 def grab_place() -> tuple[int, int, int, int] | None:
     """The screen you're using (`grab`'s "active"): left, top, width, height, or None."""
     try:

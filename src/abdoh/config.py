@@ -188,6 +188,9 @@ class Config:
     # the watch ends after this many minutes without a word from you (0 = only when told).
     watch_seconds: float = 5.0
     watch_minutes: float = 20.0
+    # Live (story 269): checked several times a second, a picture as soon as a change settles
+    # (watch_seconds is then not used).
+    watch_live: bool = True
     # Drawing on the screen it sees (ABDOH_EPIC_20.md): pointing, circling, arrows, labels, on
     # the screen you're using; the ink's colour and how long a mark stays (seconds).
     draw_on_screen: bool = True

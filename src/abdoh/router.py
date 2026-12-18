@@ -109,9 +109,12 @@ WATCH_KIND = {
 # A picture of the screen during a watch, nobody having said anything.
 WATCH_FRAME = (
     "(Watching the user's screen: {goal}. Here is their screen now{window}, {minutes} into the "
-    "watch.{notes} Nobody asked anything: decide whether to speak up.) {when} Don't repeat what "
-    "you already said. When the task is clearly done, say so in one sentence and write "
-    "ACTION watch: off."
+    "watch.{changed}{notes} Nobody asked anything: decide whether to speak up.) {when} Don't "
+    "repeat what you already said. When the task is clearly done, say so in one sentence and "
+    "write ACTION watch: off."
+)
+WATCH_CHANGED = (
+    " What changed since your last look is around {x0},{y0} to {x1},{y1} in the picture."
 )
 DRAW_AFTER_SECONDS = 180.0  # after a look, the AI may still draw on that picture this long
 WATCH_WHEN = {
@@ -1503,6 +1506,9 @@ class Router:
             goal=watch.goal,
             window=window,
             minutes=watch.minutes(),
+            changed=WATCH_CHANGED.format(**dict(zip(("x0", "y0", "x1", "y1"), c, strict=True)))
+            if (c := watch.changed)
+            else "",
             notes=f" What you said during the watch so far: {said}." if said else "",
             when=WATCH_WHEN[watch.suggest],
         )

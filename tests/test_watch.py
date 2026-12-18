@@ -465,6 +465,7 @@ def counted_loops(daemon):
     don't look: a picture would take the fake Claude's next answer."""
     daemon.WATCH_MIN_SECONDS = 0.01
     daemon.cfg.watch_seconds = 0.01
+    daemon.cfg.watch_live = False  # the quick loop of the old kind
     daemon._watch_busy = lambda: True
     running = []
     loop = daemon._watch_loop
@@ -512,3 +513,84 @@ def test_a_new_watch_after_the_last_one_ended(tmp_path):
     router.end_watch()
     time.sleep(0.1)
     assert running == []
+
+
+# ----- live (ABDOH_EPIC_20.md, story 269) -----
+
+
+def test_live_waits_for_a_change_to_settle_then_says_where():
+    from abdoh.watch import SETTLE
+
+    watch, clock, screen = make_watch()
+    menu = []
+
+    def grab(which="active", window=None):
+        image = screen(which, window)
+        for level in menu:  # a menu opening in the middle of the screen
+            image.paste((level,) * 3, (120, 60, 200, 140))
+        return image
+
+    watch._grab = grab
+    watch.start("the form")
+    assert watch.look(SETTLE) is not None  # the first picture at once
+    menu.append(30)  # something changes...
+    assert watch.look(SETTLE) is None  # ... still moving
+    clock.now += 0.15
+    menu.append(250)  # ... and moving
+    assert watch.look(SETTLE) is None
+    clock.now += 0.15
+    assert watch.look(SETTLE) is None  # still for 0.15 s: not yet
+    clock.now += SETTLE
+    assert watch.look(SETTLE) is not None  # settled: the AI sees it, done
+    assert watch.changed is not None  # and where it changed
+    clock.now += 0.15
+    assert watch.look(SETTLE) is None  # nothing new
+
+
+def test_where_it_changed_is_in_the_pictures_pixels():
+    import numpy as np
+
+    from abdoh.watch import THUMB, _changed
+
+    before = np.zeros((THUMB[1], THUMB[0]), np.float32)
+    after = before.copy()
+    after[9:18, 32:48] = 200  # a quarter of the way down, right of the middle
+    box = _changed(before, after, (3840, 2160))
+    assert box == (784, 220, 1176, 441)  # on a 1568 x 882 picture
+    assert _changed(None, after, (3840, 2160)) is None
+    assert _changed(before, before + 200, (3840, 2160)) is None  # everything: no box
+
+
+def test_the_watch_frame_says_what_changed(tmp_path):
+    router, brain, _, _ = make_router(tmp_path, "ACTION watch: the form\nOk.", "Fine.")
+    " ".join(router.handle("watch me do this"))
+    router.watch.changed = (10, 20, 30, 40)
+    " ".join(router.watch_frame(b"JPG"))
+    assert "around 10,20 to 30,40" in brain.asked[-1][0]
+
+
+def test_live_checks_use_the_quick_sketch_and_grab_only_to_send():
+    import numpy as np
+
+    from abdoh.watch import SETTLE, THUMB
+
+    clock, screen = Clock(), Screen()
+    level = [100.0]
+    sketches = []
+
+    def sketch(window):
+        sketches.append(True)
+        thumb = np.full((THUMB[1], THUMB[0]), level[0], np.float32)
+        thumb[10:20, 20:40] = 250 if level[0] > 100 else 100
+        return thumb
+
+    watch = Watch(grab=screen, window=lambda: WINDOW, clock=clock, sketch=sketch)
+    watch.start("x")
+    assert watch.look(SETTLE) is not None and screen.grabs == 1
+    level[0] = 101  # a box lights up
+    sent = []
+    for _ in range(3):
+        sent.append(watch.look(SETTLE) is not None)
+        clock.now += 0.2
+    assert sent == [False, False, True]  # it waits for the change to settle
+    assert screen.grabs == 2 and len(sketches) == 4  # sketches to check, one grab to send

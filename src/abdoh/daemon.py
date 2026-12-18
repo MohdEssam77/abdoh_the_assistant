@@ -3537,8 +3537,15 @@ class Daemon:
         """Every watch_seconds while the watch is on: a picture of the screen when it changed
         and nobody is talking. Ends with the watch, "stop listening", or after watch_minutes
         without a word from the user."""
+        from abdoh.claude.screen import idle_seconds
+        from abdoh.watch import ACTIVE, LIVE_POLL, RESTING_POLL, SETTLE
+
         watch = self.router.watch
-        while not self.stop_event.wait(max(self.WATCH_MIN_SECONDS, float(self.cfg.watch_seconds))):
+        live = bool(self.cfg.watch_live)  # story 269: as soon as a change settles
+        every = LIVE_POLL if live else max(self.WATCH_MIN_SECONDS, float(self.cfg.watch_seconds))
+        while not self.stop_event.wait(every):
+            if live:  # quick while you're doing something, slower while you aren't
+                every = LIVE_POLL if idle_seconds() < ACTIVE else RESTING_POLL
             if watch.generation != generation or not watch.active:
                 return  # ended, or a new watch took over
             if self.paused:
@@ -3551,7 +3558,7 @@ class Daemon:
             if self._watch_busy():
                 continue
             try:
-                shot = watch.look()
+                shot = watch.look(SETTLE if live else 0.0)
             except Exception as e:  # the screen can't be captured right now (locked, ...)
                 log.warning("Couldn't take a picture of the screen: %s", e)
                 continue
