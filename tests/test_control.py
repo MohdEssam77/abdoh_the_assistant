@@ -665,3 +665,73 @@ def test_active_point_follows_both_mouse_and_window_switches(monkeypatch):
     # Moving the mouse on Monitor 1 switches right back to Monitor 1.
     state["mouse"] = (150, 120)
     assert screen._active_point() == (150, 120)
+
+
+def test_control_mode_fast_endpointing_and_speculative_capture(tmp_path):
+    from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_block
+
+    from abdoh.audio.listener import CONTROL_SILENCE_SECONDS, listen_for_request
+    from abdoh.speech.tts import FakeSpeaker
+
+    # 3 blocks of speech (0.3s) + 5 blocks of silence (0.5s > 0.40s control silence, < 1.2s lesson)
+    blocks = [tone_block()] * 3 + [silent_block()] * 5 + [tone_block()] * 20
+    mic = FakeMic(blocks)
+    events = []
+
+    class TrackingTranscriber(FakeTranscriber):
+        def transcribe(self, audio):
+            events.append("transcribe")
+            return super().transcribe(audio)
+
+    class TrackingWake(FakeWakeWord):
+        def __init__(self):
+            super().__init__(fire_on=None)
+            self.resets = 0
+
+        def reset(self):
+            self.resets += 1
+
+    wake = TrackingWake()
+    stt = TrackingTranscriber(["scroll down"])
+    cfg = Config(app_dir=tmp_path, silence_seconds=0.8)
+    heard_once = [False]
+
+    def hear(block):
+        if not heard_once[0]:
+            heard_once[0] = True
+            return True
+        return False
+
+    text = listen_for_request(
+        mic,
+        wake,
+        stt,
+        FakeSpeaker(),
+        cfg,
+        hear=hear,
+        fast_speech=lambda: True,
+        on_speech_end=lambda: events.append("speech_end"),
+    )
+    assert text == "scroll down"
+    assert events == ["speech_end", "transcribe"]  # speculative capture starts before STT!
+    assert wake.resets == 0  # skipped wake-word reset while in Control Mode
+    # Stopped right after ~0.4s silence instead of consuming the trailing 20 blocks.
+    assert len(mic.blocks) >= 15
+    assert CONTROL_SILENCE_SECONDS == 0.40
+
+    # Silent Control Mode turns clear the 0.8s post-speech cooldown immediately, and speculative
+    # captures are reused by _capture_screen().
+    daemon, router, _, _ = make_daemon(tmp_path)
+    daemon.cfg.draw_on_screen = False
+    router.start_control_mode()
+    daemon._spoke = False
+    before = time.monotonic()
+    daemon._quiet_for_hearing()
+    assert daemon._hear_from <= before + 0.05
+
+    fresh_calls = []
+    daemon._capture_screen_fresh = lambda: (fresh_calls.append(1), b"PRE_JPG")[1]
+    daemon._on_control_speech_end()
+    assert daemon._capture_screen() == b"PRE_JPG"
+    assert len(fresh_calls) == 1  # reused the speculative capture without capturing twice!
+    router.end_control_mode()

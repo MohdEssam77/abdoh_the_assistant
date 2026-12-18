@@ -176,6 +176,10 @@ class Daemon:
     # (a cough or a click is shorter), and not until Abdoh's own voice has died away.
     HEAR_ONSET_SECONDS = 0.3
     HEAR_AFTER_SPEAKING_SECONDS = 0.8
+    # Hands-free Control Mode: faster onset and zero cooldown after silent turns.
+    CONTROL_ONSET_SECONDS = 0.15
+    CONTROL_SILENT_COOLDOWN = 0.0
+    PRE_CAPTURE_MAX_AGE = 1.5
     WATCH_MIN_SECONDS = 1.0  # watching the screen: never look more often than this
 
     def __init__(
@@ -600,10 +604,25 @@ class Daemon:
 
     SNAP = 18  # px: a click this close to a button lands on it
 
-    def _capture_screen(self) -> bytes:
-        """During mouse/keyboard control, capture the front window's monitor so the picture
-        always matches the UI Automation element list (even across multiple monitors). Starts
-        UI Automation in parallel BEFORE capturing so screen grab + JPEG overlap with UIA."""
+    def _on_control_speech_end(self) -> None:
+        """Speech just ended in Control Mode: speculatively capture the screen + start UIA in
+        parallel while STT runs so both are ready the instant transcription finishes."""
+        if not self._control_mode_on():
+            return
+        from concurrent.futures import Future
+
+        fut: Future = Future()
+        self._pre_capture = (time.monotonic(), fut)
+
+        def grab_now() -> None:
+            try:
+                fut.set_result(self._capture_screen_fresh())
+            except Exception as exc:
+                fut.set_exception(exc)
+
+        threading.Thread(target=grab_now, name="abdoh-pre-capture", daemon=True).start()
+
+    def _capture_screen_fresh(self) -> bytes:
         from abdoh.claude.screen import capture_screen, foreground_center, front_window, mouse_point
         from abdoh.overlay import elements
 
@@ -620,6 +639,20 @@ class Daemon:
             except Exception:
                 pass
         return capture_screen(which="window" if self._hands.active else "active")
+
+    def _capture_screen(self) -> bytes:
+        """During mouse/keyboard control, capture the front window's monitor so the picture
+        always matches the UI Automation element list (even across multiple monitors). Reuses
+        a fresh speculative capture started in parallel with STT when available."""
+        pre, self._pre_capture = getattr(self, "_pre_capture", None), None
+        if pre is not None:
+            started_at, fut = pre
+            if time.monotonic() - started_at <= self.PRE_CAPTURE_MAX_AGE:
+                try:
+                    return fut.result(timeout=2.0)
+                except Exception:
+                    log.debug("Speculative screen capture failed; capturing fresh", exc_info=True)
+        return self._capture_screen_fresh()
 
     def _control_step(self, arg: str, confirmed: bool):
         """ACTION do: one step, now. Asks first (an Outcome "ask") when it would send,
@@ -4081,7 +4114,12 @@ class Daemon:
             self._show_listening()  # a lesson began or ended (the window, the board, quiet)
         if self.paused or self._handle_lock.locked() or not self._listening_now:
             self._hearing, self._heard_for = False, 0.0
-            self._hear_from = now + self.HEAR_AFTER_SPEAKING_SECONDS
+            cooldown = (
+                self.CONTROL_SILENT_COOLDOWN
+                if self._control_mode_on() and not getattr(self, "_spoke", False)
+                else self.HEAR_AFTER_SPEAKING_SECONDS
+            )
+            self._hear_from = now + cooldown
             return False
         vad = self._hearing_vad()
         if vad is None or now < self._hear_from:
@@ -4093,18 +4131,24 @@ class Daemon:
             self._heard_for += len(block) / BYTES_PER_SECOND
         else:
             self._heard_for = 0.0  # a click or a cough: not talking yet
-        if self._heard_for < self.HEAR_ONSET_SECONDS:
+        onset = self.CONTROL_ONSET_SECONDS if self._control_mode_on() else self.HEAR_ONSET_SECONDS
+        if self._heard_for < onset:
             return False
         self._hearing = False  # the recording resets it; afterwards, start afresh
         return True
 
     def _quiet_for_hearing(self) -> None:
-        """Abdoh just answered: while it keeps listening, its own voice dies away first. The
-        lesson's quiet minutes count from here, not from your question (a long explanation
-        would use them up)."""
+        """Abdoh just answered: while it keeps listening, its own voice dies away first. In
+        Control Mode when Abdoh stayed silent, re-listen immediately with zero cooldown."""
         self._hearing = False
-        self._hear_from = time.monotonic() + self.HEAR_AFTER_SPEAKING_SECONDS
-        self._last_exchange = time.monotonic()
+        now = time.monotonic()
+        cooldown = (
+            self.CONTROL_SILENT_COOLDOWN
+            if self._control_mode_on() and not getattr(self, "_spoke", False)
+            else self.HEAR_AFTER_SPEAKING_SECONDS
+        )
+        self._hear_from = now + cooldown
+        self._last_exchange = now
 
     def _on_speech(self) -> None:
         """You started talking while Abdoh keeps listening: hear you out (no chime: you're
@@ -4187,6 +4231,8 @@ class Daemon:
                 on_missed=self._missed_after_wake,
                 hear=self._hear,
                 on_speech=self._on_speech,
+                fast_speech=self._control_mode_on,
+                on_speech_end=self._on_control_speech_end,
             )
         except MicrophoneError:
             raise
@@ -4220,7 +4266,8 @@ class Daemon:
             log.debug("Latency: wake word to reply spoken %.2fs", time.perf_counter() - self._woke)
         self._status_idle()
         mic.clear()  # don't react to our own voice
-        self.engine.reset()
+        if not self._control_mode_on():
+            self.engine.reset()
 
     # ----- your voice check (audio/voicecheck.py) -----
 
