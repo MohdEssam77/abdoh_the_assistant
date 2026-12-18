@@ -21,7 +21,10 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **Speaks up by itself**: a heads-up before your events, a brief of the day, and "tell me when
   Anna replies". Long work goes on in the background while it keeps listening; tables, charts
   and emails (as they look) show in the chat.
-- **Your screen**: "what's this error?", or "watch me fill this in and tell me if I get it wrong".
+- **Your screen**: "what's this error?", or "watch me fill this in and tell me if I get it wrong"
+  (live, within a second of what you do). It **draws on your screen** to show you: a pointer
+  flies to the button to click, circles, arrows, numbered steps; click where it points and it
+  shows you the next step.
 - **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
   OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
   implement with Sonnet"), or let two of them discuss the plan; by typing or by voice. Talk to

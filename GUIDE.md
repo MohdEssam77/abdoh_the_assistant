@@ -328,9 +328,11 @@ Then you can say:
   one with the window in front, not Abdoh's own window) with your question.
 - **Watching your screen while you work**: "Abdoh, watch me fill in this form and tell me if I
   get anything wrong", "look at my screen while I set this up". Claude starts a watch and says
-  so ("I'm watching your screen now, go ahead"). Abdoh then looks at your screen whenever it
-  changes (at most every 5 seconds, Settings → Conversation → **Watching your screen**) and
-  shows it to Claude, which stays quiet while you do fine and speaks up when you make a mistake,
+  so ("I'm watching your screen now, go ahead"). Abdoh then watches live: it checks your screen
+  several times a second while you use the computer (once a second when you don't) and shows it
+  to Claude as soon as what you did has settled, about half a second later, saying where on the
+  screen it changed (Settings → Conversation → **Watching your screen**: Live, or at most every
+  3 to 20 seconds). Claude stays quiet while you do fine and speaks up when you make a mistake,
   are about to, or get stuck. Want ideas too? "Watch the screen while I shop and give me
   suggestions": Claude then also speaks up when it sees something worth it (a cheaper or better
   rated choice, a warning, a useful tip). When you don't say, Claude picks what suits the task
@@ -346,6 +348,23 @@ Then you can say:
   ".com", and said nothing once they were fixed. On a drawn shop page it pointed out, unasked,
   a cheaper pair with better reviews, answered "is mine better?", and kept quiet after "stop
   suggesting for now".
+- **Abdoh draws on your screen.** When Claude looks at your screen it can show you, not just
+  tell you: a glowing pointer flies from your mouse to the button to click, and it can circle,
+  box, underline, highlight, draw arrows, number steps and write short notes, right on the
+  screen you're using (any of your monitors). "Where do I change the language?", "which one
+  should I pick?", "teach me how to make a pivot table". To teach, it points at one step at a
+  time: **click where it points** and the mark bursts green, Abdoh looks again as soon as what
+  you clicked has opened, and Claude points at the next step (or says you're done). While it
+  watches you, the same happens within the watch. **Esc twice** clears the marks and stops
+  Abdoh (talking and watching). The marks are on a see-through layer: clicks go straight
+  through to what's under them, and they stay out of screenshots and screen sharing (so
+  Claude never sees its own ink). Marks land exactly on the things you can click: with each
+  picture Abdoh reads the window's buttons, boxes and links (Windows UI Automation, about 15
+  ms), Claude can name one ("point #12") instead of guessing pixels, and a guess close to a
+  button snaps onto it. Settings → Conversation → **Draw on your screen** turns it off,
+  **Show me** draws a sample, and **Ink** sets the colour and how long marks stay (15 seconds).
+  Works with every AI that can see pictures (Claude, ChatGPT, Gemini, OpenRouter). Abdoh only
+  shows you: it never clicks or types for you.
 - "Abdoh, translate what's on my screen" (into `translate_target`, default English), or
   "translate my screen to Arabic"
 - "Abdoh, summarize my screen"
@@ -1769,6 +1788,21 @@ What stays in memory on the card is mostly the graphics driver itself (about 400
 switches it off right away. If the card fails (a driver update, say), Abdoh goes back to the
 processor until it restarts. A download that was interrupted continues the next time.
 
+**Looking at your screen** (2026-12-17, Claude Code on a Pro plan, "what's on my screen?"):
+
+| | Before | Now |
+|---|---|---|
+| Taking the picture | 0.25 s, a 424 KB PNG | 0.06 s, a 77 KB JPEG at the size Claude reads (1568 px) |
+| How it reaches Claude Code | a file Claude had to open with a tool | inside the question |
+| Claude's first words | 2.75 s | 0.9 to 1.6 s |
+| A reply that points at something on the screen | - | first words 1.25 to 1.35 s, all its marks within 2 s |
+| Watching: from a change to Claude seeing it | up to 5 s (`watch_seconds`) | about 0.8 s (settled 0.4 s, then sent) |
+| Reading the window's buttons and boxes | - | about 15 ms, while the picture is on its way |
+| Drawing a frame of the marks | - | 1 to 17 ms, only while something moves |
+
+Checking the screen while watching costs about 20 ms (Windows copies it out of its compositor
+into a 64 x 36 sketch), seven times a second only while you're using the computer.
+
 Developers can measure this themselves without a microphone:
 `python scripts/measure_latency.py "Hey Abdoh, what time is it?"`.
 
@@ -1864,6 +1898,10 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.folders` | `[]` | Only these folders for Claude's file work; empty means your whole user folder |
 | `claude.allow_screen` | `true` | Let Claude look at the screen you're using when you ask about it, and watch it while you work |
 | `watch_seconds` | `5` | Watching your screen: a look when it changed, at most this often (2 to 60) |
+| `watch_live` | `true` | Watching live: a look as soon as a change settles (`false`: at most every `watch_seconds`) |
+| `draw_on_screen` | `true` | Claude may point, circle and draw on the screen it looked at |
+| `ink_color` | `cyan` | What it draws with: `cyan`, `violet`, `green`, `amber`, `pink`, `white`, `blue`, `teal`, `orange`, `red`, `yellow` |
+| `ink_seconds` | `15` | How long a mark stays before it fades (3 to 120) |
 | `watch_minutes` | `20` | ... and the watch ends after this many minutes without a word from you (0 = never) |
 | `claude.allow_self_edit` | `true` | Let Claude make, change and delete your commands, modes and roles when you ask ("undo that" puts it back) |
 | `claude.actions` | all seventeen | What Claude may do: `open_url`, `open_app`, `play_youtube`, `media`, `timer`, `volume`, `brightness`, `app_volume`, `remind`, `note`, `mode`, `displays`, `audio_output`, `dark_mode`, `lamp`, `window`, `power` (lock the computer or turn the screens off; sleep and shutdown only when you say so to Abdoh, which asks first) |
@@ -1971,6 +2009,11 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- Drawing on the screen is Windows only, and marks don't show over a game in exclusive full
+  screen. Keeping them out of screenshots needs Windows 10 version 2004 or later. Some apps
+  (games, a few drawn-by-hand ones) don't list their buttons to Windows: there Claude points by
+  the picture alone, which is usually within a few pixels.
 
 - **Abdoh's browser is tried live for a day, not yet over days.** The owner used it from source
   with the real CMS, the university webmail and Amazon: signing in in the window, watching,
