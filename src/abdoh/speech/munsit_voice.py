@@ -101,29 +101,34 @@ class Growing:
         self.finished.set()
 
 
-def _stream(url: str, headers: dict, body: dict, timeout: float):
-    """(response, its chunks, close) for a streamed request."""
-    import httpx  # comes with anthropic
+_HTTP_LOCK = threading.Lock()
+_HTTP_CLIENT = None
 
-    client = httpx.Client(timeout=timeout)
-    try:
-        request = client.build_request("POST", url, headers=headers, json=body)
-        response = client.send(request, stream=True)
-    except Exception:
-        client.close()
-        raise
+
+def _http_client():
+    global _HTTP_CLIENT
+    with _HTTP_LOCK:
+        if _HTTP_CLIENT is None:
+            import httpx  # comes with anthropic
+
+            _HTTP_CLIENT = httpx.Client(timeout=TIMEOUT_SECONDS)
+        return _HTTP_CLIENT
+
+
+def _stream(url: str, headers: dict, body: dict, timeout: float):
+    """(response, its chunks, close) for a streamed request using a pooled HTTP client."""
+    client = _http_client()
+    request = client.build_request("POST", url, headers=headers, json=body, timeout=timeout)
+    response = client.send(request, stream=True)
 
     def close() -> None:
         response.close()
-        client.close()
 
     return response, response.iter_bytes(), close
 
 
 def _post(url: str, headers: dict, body: dict, timeout: float):
-    import httpx
-
-    return httpx.post(url, headers=headers, json=body, timeout=timeout)
+    return _http_client().post(url, headers=headers, json=body, timeout=timeout)
 
 
 class MunsitVoice:

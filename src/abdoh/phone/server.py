@@ -308,10 +308,13 @@ class PhoneApp:
         if method == "GET" and route == "/api/clipboard":
             return answer({"ok": True, "text": self.hub.clipboard()})
         if method == "GET" and route.startswith("/api/audio/"):
-            wav = self.hub.audio(route.rsplit("/", 1)[-1])
-            if wav is None:
+            from abdoh.phone.hub import is_mp3
+
+            audio_bytes = self.hub.audio(route.rsplit("/", 1)[-1])
+            if audio_bytes is None:
                 return error(404, "That reply's sound is gone.")
-            return Response(200, wav, "audio/wav", {"Cache-Control": "no-store"})
+            mime = "audio/mpeg" if is_mp3(audio_bytes) else "audio/wav"
+            return Response(200, audio_bytes, mime, {"Cache-Control": "no-store"})
         if method != "POST":
             return error(405 if route in _ROUTES else 404, "Not found.")
         if route == "/api/text":

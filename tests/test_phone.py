@@ -715,3 +715,52 @@ def test_a_control_that_fails_says_why():
     daemon = make_daemon(router, bus=bus)
     daemon.handle_request("phone_control", {"kind": "media", "value": "next"})
     assert seen.of("history") == ["Abdoh: Media keys only work on Windows for now."]
+
+
+def test_real_wav_is_compressed_to_mp3_and_rendered_without_blocking_events(tmp_path):
+    import io
+    import time
+    import wave
+
+    import numpy as np
+
+    pytest.importorskip("lameenc")
+    sr = 22050
+    pcm = (np.sin(np.linspace(0, 60, sr, dtype=np.float32)) * 8000).astype(np.int16).tobytes()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm)
+    wav_bytes = buf.getvalue()
+
+    def slow_voice(text):
+        time.sleep(0.15)
+        return wav_bytes
+
+    bus, hub, phones, app = make_app(tmp_path, voice=slow_voice)
+    key = paired(app, phones)
+    hub._speak = True
+    hub.start()
+    try:
+        t0 = time.perf_counter()
+        bus.emit("phone_say", "Hello from your laptop.")
+        bus.emit("board", {"id": 1, "text": "# Quick board"})
+        events = []
+        after = 0
+        deadline = time.perf_counter() + 2.0
+        while len(events) < 2 and time.perf_counter() < deadline:
+            batch = hub.events(after, wait=0.02)["events"]
+            for e in batch:
+                events.append(e)
+                after = e["seq"]
+        elapsed = time.perf_counter() - t0
+        # Board and say events arrive immediately without waiting 150ms for TTS synthesis!
+        assert elapsed < 0.12
+        audio_id = next(e["audio"] for e in events if e["type"] == "say")
+        resp, _ = call(app, "GET", f"/api/audio/{audio_id}", key=key)
+        assert resp.status == 200 and resp.type == "audio/mpeg"
+        assert len(resp.body) < len(wav_bytes) // 3
+    finally:
+        hub.close()

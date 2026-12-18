@@ -41,12 +41,15 @@ says so when it goes to the background, and its long poll stops), what's for tha
 goes to its notifications: the answer to its request, a question, Codoh needing it, a file.
 """
 
+import concurrent.futures
+import io
 import logging
 import queue
 import re
 import secrets
 import threading
 import time
+import wave
 from collections import OrderedDict, deque
 from collections.abc import Callable
 from datetime import date
@@ -238,8 +241,11 @@ class PhoneHub:
         self._hidden: set[str] = set()
         self._earlier: tuple[float, list[Path]] = (0.0, [])  # files sent alone, lately
         self.quiet = False  # the last ask was only files: nothing will be answered
-        self._audio: OrderedDict[str, tuple[bytes, float]] = OrderedDict()
+        self._audio: OrderedDict[str, tuple[bytes | concurrent.futures.Future, float]] = (
+            OrderedDict()
+        )
         self._audio_lock = threading.Lock()
+        self._audio_pool: concurrent.futures.ThreadPoolExecutor | None = None
         self._queue: queue.Queue = queue.Queue()
         self._closed = False
         self._worker: threading.Thread | None = None
@@ -247,6 +253,9 @@ class PhoneHub:
     # ----- running -----
 
     def start(self) -> None:
+        self._audio_pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="abdoh-phone-audio"
+        )
         self._worker = threading.Thread(target=self._work, name="abdoh-phone-hub", daemon=True)
         self._worker.start()
         self.bus.listen(self.on_event)
@@ -257,6 +266,9 @@ class PhoneHub:
             self._closed = True
             self._cond.notify_all()
         self._queue.put(None)
+        pool, self._audio_pool = self._audio_pool, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def on_event(self, kind: str, value) -> None:
         """From the bus (the emitting thread): queued for the worker."""
@@ -1187,9 +1199,7 @@ class PhoneHub:
 
     # ----- the replies' audio -----
 
-    def _render(self, text: str, always: bool = False) -> str | None:
-        if not (self._speak or always) or self._voice is None:
-            return None
+    def _synth_audio(self, text: str) -> bytes | None:
         try:
             wav = self._voice(text)
         except Exception:
@@ -1197,10 +1207,28 @@ class PhoneHub:
             return None
         if not wav:
             return None
+        return _compress_phone_audio(wav)
+
+    def _render(self, text: str, always: bool = False) -> str | None:
+        if not (self._speak or always) or self._voice is None:
+            return None
         key = secrets.token_hex(8)
         now = self._clock()
+        pool = self._audio_pool
+        if pool is not None:
+            # Render off the event worker thread so text, board, and step events reach the
+            # phone immediately; GET /api/audio/<key> awaits this future when fetched.
+            fut = pool.submit(self._synth_audio, text)
+            with self._audio_lock:
+                self._audio[key] = (fut, now)
+                while len(self._audio) > MAX_AUDIO:
+                    self._audio.popitem(last=False)
+            return key
+        data = self._synth_audio(text)
+        if not data:
+            return None
         with self._audio_lock:
-            self._audio[key] = (wav, now)
+            self._audio[key] = (data, now)
             while len(self._audio) > MAX_AUDIO:
                 self._audio.popitem(last=False)
         return key
@@ -1211,7 +1239,56 @@ class PhoneHub:
             for old in [k for k, (_, at) in self._audio.items() if now - at > AUDIO_SECONDS]:
                 del self._audio[old]
             found = self._audio.get(key)
-        return found[0] if found else None
+        if found is None:
+            return None
+        payload, at = found
+        if isinstance(payload, concurrent.futures.Future):
+            try:
+                data = payload.result(timeout=15.0)
+            except Exception:
+                log.debug("Phone audio rendering failed for %s", key, exc_info=True)
+                data = None
+            with self._audio_lock:
+                if data:
+                    self._audio[key] = (data, at)
+                else:
+                    self._audio.pop(key, None)
+            return data
+        return payload
+
+
+def _compress_phone_audio(data: bytes) -> bytes:
+    """Compress valid 16-bit mono PCM WAV to 48 kbps MP3 (~7x smaller over mobile/Tailscale).
+    Non-WAV blobs (fake bytes in tests or already-compressed audio) are returned unchanged."""
+    if not data.startswith(b"RIFF") or len(data) < 44:
+        return data
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wf:
+            if wf.getsampwidth() != 2 or wf.getnchannels() != 1:
+                return data
+            rate = wf.getframerate()
+            pcm = wf.readframes(wf.getnframes())
+    except Exception:
+        return data
+    if not pcm:
+        return data
+    try:
+        import lameenc
+
+        enc = lameenc.Encoder()
+        enc.set_bit_rate(48)
+        enc.set_in_sample_rate(rate)
+        enc.set_channels(1)
+        enc.set_quality(7)
+        mp3 = bytes(enc.encode(pcm) + enc.flush())
+        return mp3 if mp3 else data
+    except Exception:
+        return data
+
+
+def is_mp3(data: bytes) -> bool:
+    """True when `data` begins with an ID3 tag or MPEG audio frame sync header."""
+    return len(data) >= 3 and (data[:3] == b"ID3" or (data[0] == 0xFF and (data[1] & 0xE0) == 0xE0))
 
 
 def _too_quiet_for_call(audio: bytes) -> bool:
