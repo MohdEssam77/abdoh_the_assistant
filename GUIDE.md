@@ -328,9 +328,11 @@ Then you can say:
   one with the window in front, not Abdoh's own window) with your question.
 - **Watching your screen while you work**: "Abdoh, watch me fill in this form and tell me if I
   get anything wrong", "look at my screen while I set this up". Claude starts a watch and says
-  so ("I'm watching your screen now, go ahead"). Abdoh then looks at your screen whenever it
-  changes (at most every 5 seconds, Settings → Conversation → **Watching your screen**) and
-  shows it to Claude, which stays quiet while you do fine and speaks up when you make a mistake,
+  so ("I'm watching your screen now, go ahead"). Abdoh then watches live: it checks your screen
+  several times a second while you use the computer (once a second when you don't) and shows it
+  to Claude as soon as what you did has settled, about half a second later, saying where on the
+  screen it changed (Settings → Conversation → **Watching your screen**: Live, or at most every
+  3 to 20 seconds). Claude stays quiet while you do fine and speaks up when you make a mistake,
   are about to, or get stuck. Want ideas too? "Watch the screen while I shop and give me
   suggestions": Claude then also speaks up when it sees something worth it (a cheaper or better
   rated choice, a warning, a useful tip). When you don't say, Claude picks what suits the task
@@ -346,6 +348,40 @@ Then you can say:
   ".com", and said nothing once they were fixed. On a drawn shop page it pointed out, unasked,
   a cheaper pair with better reviews, answered "is mine better?", and kept quiet after "stop
   suggesting for now".
+- **Abdoh draws on your screen.** When Claude looks at your screen it can show you, not just
+  tell you: a glowing pointer flies from your mouse to the button to click, and it can circle,
+  box, underline, highlight, draw arrows, number steps and write short notes, right on the
+  screen you're using (any of your monitors). "Where do I change the language?", "which one
+  should I pick?", "teach me how to make a pivot table". To teach, it points at one step at a
+  time: **click where it points** and the mark bursts green, Abdoh looks again as soon as what
+  you clicked has opened, and Claude points at the next step (or says you're done). While it
+  watches you, the same happens within the watch. **Esc twice** clears the marks and stops
+  Abdoh (talking and watching). The marks are on a see-through layer: clicks go straight
+  through to what's under them, and they stay out of screenshots and screen sharing (so
+  Claude never sees its own ink). Marks land exactly on the things you can click: with each
+  picture Abdoh reads the window's buttons, boxes and links (Windows UI Automation, about 15
+  ms), Claude can name one ("point #12") instead of guessing pixels, and a guess close to a
+  button snaps onto it. Settings → Conversation → **Draw on your screen** turns it off,
+  **Show me** draws a sample, and **Ink** sets the colour and how long marks stay (15 seconds).
+  Works with every AI that can see pictures (Claude, ChatGPT, Gemini, OpenRouter).
+- **Abdoh uses your mouse and keyboard (Control Mode & Watch Mode).** Turn on **Control Mode**
+  by saying *"control my laptop"* / *"turn on control mode"* or clicking **Control** in the top
+  bar (turns into a cyan **Controlling your screen** chip): Abdoh listens hands-free with no
+  wake word, follows whichever monitor you move your mouse or switch windows to, sends a fresh
+  screenshot + UI Automation `#n` elements right away on Turn 1, and finishes single-step tasks
+  in one fast round without cluttering the chat. Say *"stop controlling"*, click **✕**, or
+  press **Esc twice** to exit. You can also ask Abdoh to click or type while **Watch Mode** is
+  watching you work or shop, or in any normal turn. Your AI clicks, types (any language,
+  including Arabic and German, through Unicode `SendInput`), scrolls, drags and presses
+  shortcuts right away with no preview pause. Two zero-cost safeguards are always on: **your
+  mouse wins** (touch your mouse or keyboard to stop the current steps immediately: *"Okay,
+  it's yours"*) and **Esc twice** stops everything at once. **Ask first** always applies:
+  before anything that sends, deletes, pays, buys, posts, submits or installs (checked both in
+  the AI's instructions and in Abdoh's own code in English, German and Arabic, plus
+  `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter / `\n` in chat apps and Delete in File
+  Explorer), Abdoh releases your mouse and asks you; your *"yes"* does that step and continues.
+  Permissions → **Use your mouse and keyboard** (`claude.allow_control`, needs
+  `claude.allow_screen`) turns it off; enabling it by voice always asks for your yes.
 - "Abdoh, translate what's on my screen" (into `translate_target`, default English), or
   "translate my screen to Arabic"
 - "Abdoh, summarize my screen"
@@ -1067,11 +1103,14 @@ teacher, Math teacher, Programming teacher). Each role has:
   (or "save the board" while the role is on) keeps everything the board showed, drawings,
   math and pictures included, as a PDF in `Documents\Abdoh\Boards` and opens it. A short card
   stays on one page; a long one starts right under the title and goes on over the next pages
-  (a drawing, a code block or a table row is never split). Edge makes it
+  (a drawing, a code block or a table row is never split). The PDF is named after what the
+  board is about, by Abdoh's AI as it names Codoh's chats ("FRACTRAN exercise E9.2 solution
+  2026-12-17 00-54.pdf"; in a role, the role is part of what it reads); with no AI, after the
+  board's first heading. Edge makes it
   in the background (it's on every Windows 11 PC); without Edge, or when Edge makes no PDF
   (it tries twice), the print dialog opens instead ("Microsoft Print to PDF"). Asked by voice,
   Abdoh says where the PDF went or why it couldn't (an empty board, Edge, the window not
-  answering within 45 s), and every step is in the log, so "why didn't it save?" has an answer.
+  answering within 60 s), and every step is in the log, so "why didn't it save?" has an answer.
 - **Keeps listening in a lesson**: while a role is on, Abdoh's window is open, the board shows
   something and you're talking with it (less than 2 minutes since either of you last spoke),
   you don't need "Hey Abdoh": just talk, also to answer its questions, and take your time to
@@ -1766,6 +1805,21 @@ What stays in memory on the card is mostly the graphics driver itself (about 400
 switches it off right away. If the card fails (a driver update, say), Abdoh goes back to the
 processor until it restarts. A download that was interrupted continues the next time.
 
+**Looking at your screen** (2026-12-17, Claude Code on a Pro plan, "what's on my screen?"):
+
+| | Before | Now |
+|---|---|---|
+| Taking the picture | 0.25 s, a 424 KB PNG | 0.06 s, a 77 KB JPEG at the size Claude reads (1568 px) |
+| How it reaches Claude Code | a file Claude had to open with a tool | inside the question |
+| Claude's first words | 2.75 s | 0.9 to 1.6 s |
+| A reply that points at something on the screen | - | first words 1.25 to 1.35 s, all its marks within 2 s |
+| Watching: from a change to Claude seeing it | up to 5 s (`watch_seconds`) | about 0.8 s (settled 0.4 s, then sent) |
+| Reading the window's buttons and boxes | - | about 15 ms, while the picture is on its way |
+| Drawing a frame of the marks | - | 1 to 17 ms, only while something moves |
+
+Checking the screen while watching costs about 20 ms (Windows copies it out of its compositor
+into a 64 x 36 sketch), seven times a second only while you're using the computer.
+
 Developers can measure this themselves without a microphone:
 `python scripts/measure_latency.py "Hey Abdoh, what time is it?"`.
 
@@ -1860,7 +1914,12 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.allow_files` | `true` | Let Claude work with the files in your user folder and run PowerShell; it asks before deleting or overwriting (Claude Code) |
 | `claude.folders` | `[]` | Only these folders for Claude's file work; empty means your whole user folder |
 | `claude.allow_screen` | `true` | Let Claude look at the screen you're using when you ask about it, and watch it while you work |
+| `claude.allow_control` | `true` | Let the AI click, type, scroll and press shortcuts on the screen it sees (needs `claude.allow_screen`; stops if you touch the mouse/keyboard or press Esc twice; asks first before sending, deleting, paying or installing) |
 | `watch_seconds` | `5` | Watching your screen: a look when it changed, at most this often (2 to 60) |
+| `watch_live` | `true` | Watching live: a look as soon as a change settles (`false`: at most every `watch_seconds`) |
+| `draw_on_screen` | `true` | Claude may point, circle and draw on the screen it looked at |
+| `ink_color` | `cyan` | What it draws with: `cyan`, `violet`, `green`, `amber`, `pink`, `white`, `blue`, `teal`, `orange`, `red`, `yellow` |
+| `ink_seconds` | `15` | How long a mark stays before it fades (3 to 120) |
 | `watch_minutes` | `20` | ... and the watch ends after this many minutes without a word from you (0 = never) |
 | `claude.allow_self_edit` | `true` | Let Claude make, change and delete your commands, modes and roles when you ask ("undo that" puts it back) |
 | `claude.actions` | all seventeen | What Claude may do: `open_url`, `open_app`, `play_youtube`, `media`, `timer`, `volume`, `brightness`, `app_volume`, `remind`, `note`, `mode`, `displays`, `audio_output`, `dark_mode`, `lamp`, `window`, `power` (lock the computer or turn the screens off; sleep and shutdown only when you say so to Abdoh, which asks first) |
@@ -1968,6 +2027,13 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- Drawing on the screen and AI mouse/keyboard control are Windows only, and marks don't show
+  over a game in exclusive full screen. Keeping marks out of screenshots needs Windows 10
+  version 2004 or later. Some apps (games, a few drawn-by-hand ones) don't list their buttons to
+  Windows: there the AI points and clicks by the picture alone, which is usually within a few
+  pixels. Windows UIPI blocks sending mouse/keyboard input into windows running as Administrator
+  unless Abdoh itself runs elevated.
 
 - **Abdoh's browser is tried live for a day, not yet over days.** The owner used it from source
   with the real CMS, the university webmail and Amazon: signing in in the window, watching,

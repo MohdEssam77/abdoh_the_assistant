@@ -2203,6 +2203,19 @@ function addLine(line, fresh = false) {
   if (!match) return note(line);
   const [, who, text] = match;
   if (who === "Abdoh") {
+    // If a push-notification note with the same text just landed above this chat bubble,
+    // drop the duplicate gray background note so the message only appears once.
+    const items = [...document.querySelectorAll("#messages > .msg:not(#typing)")].filter(
+      (item) => item !== S.live,
+    );
+    const prev = items[items.length - 1];
+    if (prev && prev.classList.contains("note")) {
+      const prevText = same(prev.textContent || "");
+      const curText = same(text);
+      if (prevText && (prevText === curText || prevText.endsWith(`: ${curText}`))) {
+        prev.remove();
+      }
+    }
     if (S.live) {  // the reply grew sentence by sentence: now it's whole
       S.live.querySelector(".text").textContent = text;
       S.live = null;
@@ -2264,6 +2277,13 @@ function place(content, classes) {
 
 function note(text) {
   if (!text || !text.trim()) return null;
+  const items = [...document.querySelectorAll("#messages > .msg:not(#typing)")];
+  const prev = items[items.length - 1];
+  if (prev && prev.classList.contains("abdoh")) {
+    const prevText = same(prev.querySelector(".text")?.textContent || prev.textContent || "");
+    const curText = same(text);
+    if (prevText && (curText === prevText || curText.endsWith(`: ${prevText}`))) return null;
+  }
   return bubble("note", text);
 }
 

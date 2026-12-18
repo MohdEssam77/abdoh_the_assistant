@@ -85,7 +85,7 @@ def test_claude_is_told_and_sees_it(tmp_path):
     prompt, image = router.brain.asked[0]
     assert f"They're showing you their phone's camera: {picture}" in prompt
     shown = Image.open(io.BytesIO(image))
-    assert shown.format == "PNG" and max(shown.size) <= 1600
+    assert shown.format == "JPEG" and max(shown.size) <= 1568  # as the screen's (story 265)
 
 
 def test_without_the_camera_nothing_is_shown(tmp_path):

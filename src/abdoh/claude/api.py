@@ -14,6 +14,7 @@ from abdoh.claude.brain import (
     UNREACHABLE,
     Brain,
     BrainError,
+    image_type,
     system_prompt,
 )
 from abdoh.config import Config
@@ -53,7 +54,7 @@ class ApiBrain(Brain):
         content: list[dict] = []
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
-            source = {"type": "base64", "media_type": "image/png", "data": data}
+            source = {"type": "base64", "media_type": image_type(image_png), "data": data}
             content.append({"type": "image", "source": source})
         state = self.state_now()  # the mode that's on, ... (abdoh.about.state_line)
         text = f"[Abdoh now: {state}]\n{prompt}" if state else prompt

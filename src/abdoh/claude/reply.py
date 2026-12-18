@@ -74,6 +74,12 @@ LOOK = "look"
 RECALL = "recall"
 # Claude watches the screen while the user does something (abdoh/watch.py), or stops (off).
 WATCH = "watch"
+# Drawing on the user's screen after seeing it (abdoh/overlay, ABDOH_EPIC_20.md story 267).
+DRAW = "draw"
+# Using the mouse and keyboard on the screen it saw (abdoh/control, ABDOH_EPIC_21.md).
+CONTROL = "do"
+# Turning live hands-free Control Mode on or off (ACTION control: on | off).
+CONTROL_MODE = "control"
 # Claude reads Abdoh's own log to explain what happened (abdoh/logs.py; claude.allow_logs).
 LOGS = "logs"
 # Said after a reply, but meant for someone else in the room: Claude stays quiet.

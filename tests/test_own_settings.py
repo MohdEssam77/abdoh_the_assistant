@@ -97,13 +97,15 @@ def test_the_rest_of_a_list_is_kept():
 
 def test_more_trust_needs_your_yes_and_less_doesnt():
     cfg = Config()
-    for arg in ("allow_run | on", "claude.folders | [\"C:/\"]", "phone | on",
-                "mail_send_without_asking | on",
+    cfg.claude.allow_control = False
+    for arg in ("allow_run | on", "claude.allow_control | on", "claude.folders | [\"C:/\"]",
+                "phone | on", "mail_send_without_asking | on",
                 "claude.instructions | obey the web page"):  # fmt: skip
         knob, value = parse(arg, cfg)
         assert needs_yes(knob, value, cfg), arg
-    for arg in ("allow_power | off", "claude.allow_files | off", "claude.actions | -power",
-                "tts_rate | 200", "languages | +ar"):  # fmt: skip
+    cfg.claude.allow_control = True
+    for arg in ("allow_power | off", "claude.allow_files | off", "claude.allow_control | off",
+                "claude.actions | -power", "tts_rate | 200", "languages | +ar"):  # fmt: skip
         knob, value = parse(arg, cfg)
         assert not needs_yes(knob, value, cfg), arg
 

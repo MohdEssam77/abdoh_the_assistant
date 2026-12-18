@@ -25,6 +25,7 @@ from abdoh.claude.brain import (
     Brain,
     BrainError,
     connection_error,
+    image_type,
     system_prompt,
 )
 from abdoh.config import Config
@@ -71,9 +72,8 @@ class OpenRouterBrain(Brain):
         content: list[dict] = [{"type": "text", "text": text}]
         if image_png:
             data = base64.standard_b64encode(image_png).decode("ascii")
-            content.append(
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}}
-            )
+            url = f"data:{image_type(image_png)};base64,{data}"
+            content.append({"type": "image_url", "image_url": {"url": url}})
         return {
             "model": self.model,
             "max_tokens": self.cfg.claude.max_tokens,

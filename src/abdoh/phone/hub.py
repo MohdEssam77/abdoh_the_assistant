@@ -408,11 +408,13 @@ class PhoneHub:
             title = str(value.get("title") or "Abdoh")
             phone = str(value.get("for") or "")
             tag = str(value.get("tag") or "abdoh")
+            show_note = value.get("note", True)
             for each in [phone] if phone else self._own_phones():
                 self.notify(each, {"title": title, "body": text, "tag": tag,
                                    "open": "chat"})  # fmt: skip
-                note = text if title in ("Abdoh", "") else f"{title}: {text}"
-                self._add({"type": "note", "text": note, "for": each})
+                if show_note:
+                    note = text if title in ("Abdoh", "") else f"{title}: {text}"
+                    self._add({"type": "note", "text": note, "for": each})
         elif kind == "phone_reminder":  # {"text", "title", "tag"}: said on the computer by
             # itself (a reminder, an event soon): it rings on every phone too (story 185)
             value = value if isinstance(value, dict) else {}

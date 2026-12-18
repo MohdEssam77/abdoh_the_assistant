@@ -106,6 +106,18 @@ KNOBS: tuple[Knob, ...] = (
     Knob("watch_seconds", "Watching your screen", "Conversation",
          "While it watches your screen, how often it looks at most.", "number", low=2, high=60,
          unit="seconds"),
+    Knob("watch_live", "Watch live", "Conversation",
+         "While it watches your screen, look as soon as what you did settles (off: at most every "
+         "few seconds).", "bool"),
+    Knob("draw_on_screen", "Draw on your screen", "Conversation",
+         "When it looks at your screen, point, circle and draw arrows on it to show you things.",
+         "bool"),
+    Knob("ink_color", "Ink colour", "Conversation", "The colour of what it draws on your screen.",
+         "choice", (("cyan", "Cyan"), ("violet", "Violet"), ("green", "Green"),
+                    ("amber", "Amber"), ("pink", "Pink"), ("white", "White"))),
+    Knob("ink_seconds", "How long marks stay", "Conversation",
+         "How long what it draws on your screen stays before it fades.", "number", low=3,
+         high=120, step=1, unit="seconds"),
     Knob("codoh_notify", "Proactive Codoh alerts", "Conversation",
          "Abdoh speaks up automatically when Codoh finishes or needs your approval while you are "
          "using another app or page.", "bool"),
@@ -151,9 +163,9 @@ _FIXED = {"config_version", "setup_done"}
 TRUSTED = {
     "allow_run", "allow_power", "phone", "phone_control", "phone_port", "log_file",
     "mail_send_without_asking", "wake_word_model", "claude.backend", "claude.code_path",
-    "claude.allow_web", "claude.allow_files", "claude.allow_screen", "claude.allow_self_edit",
-    "claude.allow_logs", "claude.actions", "claude.folders", "claude.instructions",
-    "claude.connectors",
+    "claude.allow_web", "claude.allow_files", "claude.allow_screen", "claude.allow_control",
+    "claude.allow_self_edit", "claude.allow_logs", "claude.actions", "claude.folders",
+    "claude.instructions", "claude.connectors",
 }  # fmt: skip
 # Where the window shows the others: (its page, its card).
 _PLACES = {

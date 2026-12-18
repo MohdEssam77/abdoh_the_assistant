@@ -92,6 +92,8 @@ def test_new_settings_are_added_when_the_file_is_old(app_dir):
         ({"claude": {"actions": ["open_url", "hack"]}}, "unknown choice 'hack'"),
         ({"claude": {"backend": "cloud"}}, "must be one of"),
         ({"claude": "off"}, "group"),
+        ({"ink_color": "rainbow"}, "must be one of"),
+        ({"ink_seconds": 1}, "between 3 and 120"),
     ],
 )
 def test_bad_values_are_refused_and_nothing_is_written(app_dir, changes, message):

@@ -72,6 +72,7 @@ claude:
                                  # it asks before deleting or overwriting anything
   folders: []                    # where Claude may work with files; [] = your home folder
   allow_screen: true             # let Claude look at your screen when you ask about it
+  allow_control: true            # let the AI click and type on the screen it sees (needs allow_screen)
   allow_logs: true               # let Claude read Abdoh's log to explain what happened
   allow_browser: false           # Abdoh's own browser (turned on the first time you open it)
   # What Claude may do on the computer (turn them on and off on the Permissions page):

@@ -81,6 +81,8 @@ class UiState:
         self._gpu = ""  # how speech recognition on the graphics card is going (Settings)
         self._voice_download = None  # a natural voice downloading: {voice, language, percent}
         self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
+        self._ai_control = False  # the AI using the mouse and keyboard (ABDOH_EPIC_21.md)
+        self._control_mode = False  # live hands-free Control Mode (ABDOH_EPIC_21.md)
         self._history: deque[str] = deque(maxlen=self.HISTORY)
         self._jobs: list[dict] = []  # work going on in the background (story 187)
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
@@ -160,6 +162,10 @@ class UiState:
                 self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
                 self._remote = dict(value) if value and value.get("on") else None
+            elif kind == "ai_control":  # the AI uses the mouse and keyboard, or stopped
+                self._ai_control = bool(value)
+            elif kind == "control_mode":  # live hands-free Control Mode on or off
+                self._control_mode = bool(value)
             self._pending.append((kind, value))
 
     def mail(self, key: str) -> dict | None:
@@ -201,6 +207,8 @@ class UiState:
                 "jobs": [dict(j) for j in self._jobs],
                 "watching": [dict(w) for w in self._watching],
                 "remote": dict(self._remote) if self._remote else None,
+                "ai_control": self._ai_control,
+                "control_mode": self._control_mode,
             }
 
 
@@ -596,6 +604,14 @@ class AppApi:
         """Stop watching the screen (the chip's stop button)."""
         self._bus.request("stop_watching")
 
+    def toggle_control_mode(self) -> None:
+        """Turn live hands-free Control Mode on or off (header button)."""
+        self._bus.request("toggle_control_mode")
+
+    def stop_control_mode(self) -> None:
+        """Turn live hands-free Control Mode off (the chip's stop button)."""
+        self._bus.request("stop_control_mode")
+
     def keep_listening(self, on) -> None:
         """While a role is on: listen without the wake word (True), or only after it."""
         self._bus.request("keep_listening", bool(on))
@@ -605,12 +621,18 @@ class AppApi:
         Documents\\Abdoh\\Boards and open it. `spoken`: Claude was asked ("save the board"):
         Abdoh says where it is, or why not. `phone`: for the phone (ABDOH_EPIC_11.md, story
         154): it's sent there, not opened or talked about here."""
-        from abdoh.board_pdf import BoardPdfError, save
+        from abdoh.board_pdf import BoardPdfError, name, role_of, save
 
         cards = [str(c) for c in cards or []]
         log.info("Saving the board as a PDF (%d cards%s)", len(cards), ", asked" if spoken else "")
         try:
-            path = save(cards, str(title or "Board"))
+            # named by Abdoh's AI from what the board says, as Codoh's chats are
+            title = str(title or "Board")
+            ask = getattr(self._daemon, "_ask_ai", None) if self._daemon is not None else None
+            named = name(cards, title, ask) if cards else title
+            role = role_of(title)
+            log.info("The board's PDF is named %r", named)
+            path = save(cards, named, kind=f"{role} board, Abdoh" if role else "Abdoh's board")
         except Exception as e:  # BoardPdfError, or anything else: said and in the log
             message = str(e) if isinstance(e, BoardPdfError) else "The PDF couldn't be made."
             if not isinstance(e, BoardPdfError):
@@ -874,6 +896,14 @@ class AppApi:
             self._bus.request("say_sample", SAMPLES.get(language))
             return True
         return daemon.speak_sample(language=language if language in SAMPLES else "")
+
+    def show_drawing(self) -> bool:
+        """Settings -> Show me: Abdoh draws a few marks on the screen you're using (story 271)."""
+        daemon = self._daemon
+        if daemon is None:
+            self._bus.request("show_drawing", None)
+            return True
+        return daemon.show_drawing()
 
     def munsit_voices(self) -> dict:
         """Munsit's Arabic voices, for Settings → Voice (asked once, then kept)."""

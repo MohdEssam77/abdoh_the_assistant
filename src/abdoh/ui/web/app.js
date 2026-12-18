@@ -825,11 +825,13 @@ function hideBanner(source) {
 /* ---------- status ---------- */
 
 const STATUS = {
-  "Listening": ["listening", "Listening", () => (App.watch
-    ? "Just talk: no “Hey Abdoh” needed while I watch"
-    : App.listening && App.listening.now
-      ? "Just talk: no “Hey Abdoh” needed in this lesson"
-      : `Say “Hey Abdoh” or press ${hotkeyText(App.settings.hotkey)}`)],
+  "Listening": ["listening", "Listening", () => (App.controlMode
+    ? "Just talk: tell me what to click or type (Esc twice or “stop controlling” ends it)"
+    : App.watch
+      ? "Just talk: no “Hey Abdoh” needed while I watch"
+      : App.listening && App.listening.now
+        ? "Just talk: no “Hey Abdoh” needed in this lesson"
+        : `Say “Hey Abdoh” or press ${hotkeyText(App.settings.hotkey)}`)],
   "Paused": ["idle", "Paused", () => "Not listening for the wake word. The hotkey still works."],
   "Hotkey only": ["listening", "Hotkey only", () => `The wake word couldn't start. Press ${hotkeyText(App.settings.hotkey)} to talk.`],
   "Listening to you...": ["hearing", "Listening to you", () => "Go ahead, I'm listening"],
@@ -1196,6 +1198,24 @@ function setWatch(watch) {
   if (App.status === "Listening") setStatus(App.status);
 }
 
+/* Live hands-free Control Mode: Abdoh listens without the wake word and acts on your screen. */
+function setControlMode(on) {
+  App.controlMode = Boolean(on);
+  const chip = $("#control-chip");
+  const btn = $("#control-quick-btn");
+  if (chip) {
+    chip.hidden = !App.controlMode;
+    chip.title = App.controlMode
+      ? "Control mode is on: just talk to tell Abdoh what to click or type. Move your mouse to interrupt a step, or press Esc twice / ✕ to exit."
+      : "";
+  }
+  if (btn) {
+    btn.hidden = App.controlMode;
+    btn.classList.toggle("active", App.controlMode);
+  }
+  if (App.status === "Listening") setStatus(App.status);
+}
+
 function setRole(name) {
   App.role = name || "";
   const chip = $("#role-chip");
@@ -1244,6 +1264,8 @@ const HANDLERS = {
   codoh_open: (chat) => { if (window.Codoh) window.Codoh.open(chat || ""); },  // by voice
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
+  ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)
+  control_mode: setControlMode,  // live hands-free Control Mode (epic 21)
 };
 
 /* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
@@ -1253,6 +1275,14 @@ function setRemote(value) {
     showBanner("info", `${value.phone || "Your phone"} is using this computer: its taps click and its typing types here.`, "remote",
       { label: "Stop", run: () => { call("stop_phone_remote"); hideBanner("remote"); } });
   } else hideBanner("remote");
+}
+
+/* While Abdoh's AI uses this computer's mouse and keyboard: a banner with Stop. */
+function setAiControl(on) {
+  if (on) {
+    showBanner("info", "Abdoh is using your mouse and keyboard — move your mouse, press Esc twice, or click Stop.", "ai-control",
+      { label: "Stop", run: () => { call("stop_speaking"); hideBanner("ai-control"); } });
+  } else hideBanner("ai-control");
 }
 
 function handleEvent([kind, value]) {
@@ -1389,7 +1419,9 @@ async function start() {
   setMode(state.mode);
   setRole(state.role);
   setWatch(state.watch);
+  setControlMode(state.control_mode);
   if (state.remote) setRemote(state.remote);
+  if (state.ai_control) setAiControl(state.ai_control);
   App.listening = state.listening || { on: false, now: false };
   App.board = state.board || [];
   App.boardPictures = state.pictures || {};
@@ -1404,6 +1436,25 @@ async function start() {
     setWatch(null);
     toast("Stopped watching your screen.");
   });
+  const controlBtn = $("#control-quick-btn");
+  if (controlBtn) {
+    controlBtn.addEventListener("click", async () => {
+      const claude = (App.settings && App.settings.claude) || {};
+      if (claude.allow_screen === false || claude.allow_control === false) {
+        toast("Turn on “Look at your screen” and “Use your mouse and keyboard” in Permissions first.", true);
+        return;
+      }
+      await call("toggle_control_mode");
+    });
+  }
+  const controlEnd = $("#control-chip-end");
+  if (controlEnd) {
+    controlEnd.addEventListener("click", async () => {
+      await call("stop_control_mode");
+      setControlMode(false);
+      toast("Control mode is off.");
+    });
+  }
   loadLamps(); // for the lamp pickers in commands and modes
   for (const page of Object.values(App.pages)) if (page.boot) page.boot(boot);
   showPage(params.get("page") || store("abdoh.page") || "home");

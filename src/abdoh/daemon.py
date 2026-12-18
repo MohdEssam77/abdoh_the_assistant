@@ -105,7 +105,7 @@ PHONE_SHOT_SECONDS = 2.5  # (kept for older callers: an opening's wait)
 DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
 # a few seconds: drawings, then Edge).
-BOARD_PDF_SECONDS = 45.0
+BOARD_PDF_SECONDS = 60.0  # Abdoh's AI names it first (up to 15 s), then Edge prints
 BOARD_PDF_SILENT = (
     "I couldn't save the board: my window didn't answer. Try the Save as PDF button on the "
     "Act as page."
@@ -341,6 +341,24 @@ class Daemon:
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
         router.on_watch = self._watch_changed  # watching the screen began or ended
+        self._ink = None  # the overlay Abdoh draws on (abdoh/overlay), made when first needed
+        router.on_draw = self._draw_on_screen  # ACTION draw (ABDOH_EPIC_20.md story 267)
+        router.on_looked = self._looked_at_screen
+        router.picture_note = self._picture_note
+        # The mouse and keyboard (ABDOH_EPIC_21.md)
+        from abdoh.claude.screen import capture_screen
+        from abdoh.control import Controller
+
+        self._hands = Controller()
+        if getattr(router, "_capture", None) is capture_screen:
+            router._capture = self._capture_screen
+        router.on_control = self._control_step
+        router.on_control_session = self._control_session
+        router.on_control_settle = self._control_settle
+        router.control_stopped = lambda: self._hands.why if self._hands.stopped else ""
+        router.on_control_mode = self._control_mode_changed
+        self._monitor_follow_gen = 0
+        self._quiet_turn = False
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
         router.codoh_note = self._codoh_note  # what Codoh does, while its page shows
         router.codoh = self._codoh  # ACTION codoh: chats in Codoh by voice
@@ -393,6 +411,379 @@ class Daemon:
             brain.close()
         self._phone_off()
         self._close_browser()
+        if self._hands.active:
+            self._hands.stop("quit")
+        if self._ink is not None:
+            self._ink.close()
+
+    # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md) -----
+
+    def _overlay(self):
+        if self._ink is None:
+            from abdoh.overlay import Overlay
+
+            self._ink = Overlay(life=float(self.cfg.ink_seconds))
+        self._ink.on_done = self._mark_done
+        self._ink.on_cleared = self._marks_cleared
+        return self._ink
+
+    def _mark_done(self, mark) -> None:
+        """You clicked where Abdoh marked (story 270): while watching, the next picture says so;
+        after a look, Abdoh looks again and shows the next step. (The overlay's thread: no
+        waiting here.)"""
+        if mark.id in getattr(self, "_shown", ()):
+            return  # Settings' "Show me": no AI to ask for a next step
+        if self._hands.active:
+            return  # Abdoh's own click
+        label = mark.label or (f"step {mark.step}" if mark.step else "")
+        watch = getattr(self.router, "watch", None)
+        if self.router.watching and watch is not None:
+            watch.clicked(label)
+            return
+        threading.Thread(
+            target=self._next_step, args=(label,), name="abdoh-next-step", daemon=True
+        ).start()
+
+    def _next_step(self, label: str) -> None:
+        """The screen again once what the click opened is drawn, and what the AI says next."""
+        from abdoh import watch as watching
+        from abdoh.claude.screen import capture_screen, front_window
+
+        watching.wait_still()
+        if self.paused or self._watch_busy():
+            return  # you're talking: that comes first
+        try:
+            window = front_window()
+            image = capture_screen()
+        except Exception as e:  # locked, ...
+            log.warning("Couldn't look at the screen for the next step: %s", e)
+            return
+        self._speak_about_screen(
+            lambda: self.router.step_done(
+                image, label, getattr(window, "title", ""), getattr(window, "program", "")
+            )
+        )
+
+    def _marks_cleared(self) -> None:
+        """Esc twice (story 270): the marks went; Abdoh stops talking and watching."""
+        if time.monotonic() - self._hands.escape_sent_at < 1.0:
+            return  # Abdoh pressed Esc itself
+        log.info("Esc twice: the screen's marks cleared, Abdoh stops")
+        if self._hands.active:
+            self._hands.stop("esc")
+        if self._handle_lock.locked():
+            self.stop_speaking()
+        if self.router.watching:
+            self.router.end_watch()
+        if getattr(self.router, "control_mode", False):
+            self.router.end_control_mode()
+
+    def _draw_on_screen(self, arg: str, first: bool) -> None:
+        """ACTION draw: the AI's mark on the picture it saw, put on that screen. A reply's first
+        mark takes the last reply's away."""
+        from abdoh.claude.screen import last_seen
+        from abdoh.overlay.marks import DrawError, parse
+
+        if not self.cfg.draw_on_screen:
+            return
+        seen = last_seen()
+        if seen is None:
+            log.info("Asked to draw before any look at the screen: %s", arg)
+            return
+        scale = seen.monitor[2] / max(1, seen.size[0])
+        try:
+            snap = getattr(self, "_elements", None)
+            marks = parse(arg, seen.to_screen, self._element_box, scale, snap)
+        except DrawError as e:
+            log.info("Couldn't draw %r: %s", arg, e)
+            return
+        if marks is None:
+            self._overlay().clear()
+            log.info("Cleared the screen's marks")
+            return
+        self._put_marks(marks, first)
+        log.info("Drawing on the screen: %s", arg)
+
+    def _put_marks(self, marks: list, first: bool) -> list:
+        """Marks in your ink colour, for as long as you chose; a pointer flies from the mouse."""
+        from abdoh.claude.screen import mouse_point
+        from abdoh.overlay.ink import COLORS, INK
+
+        ink = COLORS.get(str(self.cfg.ink_color).lower(), INK)
+        mouse = mouse_point()
+        for mark in marks:
+            mark.life = float(self.cfg.ink_seconds)
+            if mark.color == INK:
+                mark.color = ink
+            if mark.kind == "point" and mouse is not None:
+                mark.start = mouse  # the pointer flies from where the mouse is
+        return self._overlay().draw(marks, replace=first)
+
+    # Settings -> "Show me" (story 271): what drawing looks like, on a screen 1000 x 1000.
+    SHOW_ME = (
+        "text 90,140 | This is how Abdoh shows you things",
+        "green underline 90,196 268,196",
+        "circle 260,470 70 | What it means",
+        "arrow 360,700 590,520 | Look here",
+        "point 640,450 | Where to click",
+        "step 1 820,640 | Then this",
+        "text 90,860 | Esc twice clears it",
+    )
+
+    def show_drawing(self) -> bool:
+        """Settings -> Show me (story 271): a few marks on the screen you're using, so you see
+        what Abdoh's drawing looks like (no AI involved). False if there's no screen to show."""
+        from abdoh.claude.screen import grab_place
+        from abdoh.overlay.marks import parse
+
+        place = grab_place()
+        if place is None:
+            return False
+        left, top, width, height = place
+
+        def to_screen(x: float, y: float) -> tuple[int, int]:
+            return round(left + x * width / 1000), round(top + y * height / 1000)
+
+        marks = [m for line in self.SHOW_ME for m in parse(line, to_screen, scale=width / 1000)]
+        drawn = self._put_marks(marks, True)
+        self._shown = {mark.id for mark in drawn}  # a click on these isn't a lesson's step
+        return True
+
+    def _element_box(self, number: int):
+        """Element `number` of the last picture's list (story 268), on the screen."""
+        elements = getattr(self, "_elements", None)
+        return elements.box(number) if elements is not None else None
+
+    def _looked_at_screen(self) -> None:
+        """A picture of the screen was just taken: a band of light goes down that screen (not
+        while watching or controlling: its edge glows instead), and the things you can click on it
+        are read (story 268) while the picture goes on its way."""
+        from abdoh.claude.screen import foreground_center, front_window, last_seen, mouse_point
+        from abdoh.overlay import elements
+
+        seen = last_seen()
+        if seen is None or not self._sees_elements():
+            return
+        left, top, width, height = seen.monitor
+
+        def on_seen(pt) -> bool:
+            return pt is not None and left <= pt[0] < left + width and top <= pt[1] < top + height
+
+        mouse = mouse_point()
+        fg = foreground_center()
+        fw = front_window().center
+        candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
+        target = next((p for p in candidates if on_seen(p)), None) or (
+            left + width // 2,
+            top + height // 2,
+        )
+        self._elements_job = elements.begin(target)
+        if not self.cfg.draw_on_screen:
+            return
+        controlling = self._hands.active or getattr(self.router, "control_mode", False)
+        if controlling or self.router.watching:
+            self._overlay().watching(seen.monitor)  # edge glow follows the active monitor
+        else:
+            self._overlay().looked(seen.monitor)
+
+    def _sees_elements(self) -> bool:
+        """The things you can click go with each picture: for drawing, or for the mouse."""
+        claude = self.cfg.claude
+        return bool(self.cfg.draw_on_screen or (claude.allow_control and claude.allow_screen))
+
+    # ----- the mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md) -----
+
+    SNAP = 18  # px: a click this close to a button lands on it
+
+    def _capture_screen(self) -> bytes:
+        """During mouse/keyboard control, capture the front window's monitor so the picture
+        always matches the UI Automation element list (even across multiple monitors)."""
+        from abdoh.claude.screen import capture_screen
+
+        return capture_screen(which="window" if self._hands.active else "active")
+
+    def _control_step(self, arg: str, confirmed: bool):
+        """ACTION do: one step, now. Asks first (an Outcome "ask") when it would send,
+        delete, pay or install and you didn't just say yes."""
+        from abdoh.claude.screen import front_window, last_seen
+        from abdoh.control import Outcome, risky
+        from abdoh.control.steps import StepError, parse
+
+        seen = last_seen()
+        try:
+            step = parse(arg, seen.to_screen if seen else None, self._element_box)
+        except StepError as e:
+            log.info("Couldn't do %r: %s", arg, e)
+            return Outcome("error", str(e))
+        elements = getattr(self, "_elements", None)
+        name = ""
+        if elements is not None and step.point is not None:
+            hit = elements.get(step.element) if step.element else None
+            if hit is None:
+                hit = elements.at(step.point, reach=self.SNAP)
+                if hit is not None and step.verb in ("click", "type"):
+                    x0, y0, x1, y1 = hit.box
+                    x, y = step.point
+                    if not (x0 <= x <= x1 and y0 <= y <= y1):  # a near miss lands on it
+                        step.point = hit.center
+            name = hit.name if hit is not None else ""
+        if not confirmed:
+            needs_program = step.verb == "keys" or (step.verb == "type" and "\n" in step.text)
+            program = front_window().program if needs_program else ""
+            what = risky(step, name, program)
+            if what:
+                log.info("Asking first before: %s", what)
+                return Outcome("ask", what)
+        outcome = self._hands.run(step)
+        if outcome.kind == "done":
+            log.info("Did: %s", outcome.text)
+            if step.point is not None and step.verb in ("click", "type", "drag"):
+                self._tap(step.point)
+        return outcome
+
+    def _tap(self, point) -> None:
+        """A ring where Abdoh clicked: you see what it did, at no cost."""
+        if not self.cfg.draw_on_screen:
+            return
+        from abdoh.overlay.ink import COLORS, INK, Mark
+
+        try:
+            ink = COLORS.get(str(self.cfg.ink_color).lower(), INK)
+            self._overlay().draw([Mark("tap", [tuple(point)], color=ink, life=0.55)])
+        except Exception:
+            log.debug("Couldn't show the click", exc_info=True)
+
+    def _control_session(self, on: bool) -> None:
+        """Abdoh takes the mouse and keyboard (the screen's edge glows), or lets go. While it has
+        them, touching them yourself or pressing Esc twice stops it."""
+        hands = self._hands
+        if on:
+            if hands.active:
+                return
+            hands.start()
+            self.bus.emit("ai_control", True)
+            if self.cfg.draw_on_screen:
+                from abdoh.claude.screen import grab_place, last_seen
+
+                seen = last_seen()
+                rect = seen.monitor if seen is not None else grab_place()
+                if rect is not None:
+                    self._overlay().watching(rect)
+            threading.Thread(target=self._your_mouse_wins, name="abdoh-hands", daemon=True).start()
+            return
+        if not hands.active:
+            return
+        hands.end()
+        self.bus.emit("ai_control", False)
+        keep_glow = self.router.watching or getattr(self.router, "control_mode", False)
+        if self._ink is not None and not keep_glow:
+            self._ink.watching(None)
+
+    def _control_mode_on(self) -> bool:
+        return bool(getattr(self.router, "control_mode", False)) and not self.paused
+
+    def _control_mode_changed(self, on: bool) -> None:
+        """Live hands-free Control Mode began or ended: update UI, listening, and monitor glow."""
+        self.bus.emit("control_mode", bool(on))
+        if self.cfg.draw_on_screen and (self._ink is not None or on):
+            from abdoh.claude.screen import grab_place
+
+            keep = on or self.router.watching or self._hands.active
+            self._overlay().watching(grab_place() if keep else None)
+        if on:
+            self._start_monitor_follow()
+        self._show_listening()
+
+    def _start_monitor_follow(self) -> None:
+        """Keep the overlay edge glow smoothly following whichever monitor you're using while
+        Watch Mode or Control Mode is active (zero AI calls)."""
+        self._monitor_follow_gen += 1
+        gen = self._monitor_follow_gen
+        threading.Thread(
+            target=self._monitor_follow_loop,
+            args=(gen,),
+            name="abdoh-monitor-follow",
+            daemon=True,
+        ).start()
+
+    def _monitor_follow_loop(self, gen: int) -> None:
+        from abdoh.claude.screen import grab_place
+
+        last_rect = None
+        while not self.stop_event.wait(0.25):
+            if self._monitor_follow_gen != gen:
+                return
+            watching = self._watch_on()
+            controlling = self._control_mode_on()
+            if not watching and not controlling:
+                return
+            if controlling:
+                if self.paused:
+                    self.router.end_control_mode()
+                    return
+                limit = float(self.cfg.watch_minutes) * 60
+                quiet_for = getattr(self.router, "control_quiet_for", lambda: 0.0)()
+                if limit > 0 and quiet_for > limit:
+                    log.info("Control mode timed out after quiet minutes")
+                    self.router.end_control_mode()
+                    return
+            if self.cfg.draw_on_screen and not self._hands.active:
+                rect = grab_place()
+                if rect is not None and rect != last_rect:
+                    last_rect = rect
+                    self._overlay().watching(rect)
+
+    def _your_mouse_wins(self) -> None:
+        hands = self._hands
+        prev_esc = hands.escape_pressed()
+        last_esc = -1e9
+        while hands.active and not hands.stopped and not self.stop_event.is_set():
+            esc = hands.escape_pressed()
+            now = time.monotonic()
+            if esc and not prev_esc and now - hands.escape_sent_at >= 1.0:
+                if now - last_esc < 0.6:
+                    hands.stop("esc")
+                    self._interrupted.set()
+                    self.speaker.stop()
+                    return
+                last_esc = now
+            prev_esc = esc
+            if hands.user_moved():
+                hands.stop("you")
+                self._interrupted.set()  # what it was saying stops too
+                self.speaker.stop()
+                return
+            time.sleep(0.03)
+
+    def _control_settle(self) -> None:
+        """Until the screen is still after the last steps (what they opened, drawn)."""
+        from abdoh import watch as watching
+        from abdoh.claude import screen
+
+        active = self._hands.active
+        watching.wait_still(
+            timeout=3.0,
+            sketch=(lambda: screen.sketch(which="window")) if active else None,
+            settle=0.25,
+            poll=0.06,
+            stop=self._hands.stop_event if active else self._interrupted,
+        )
+
+    def _picture_note(self) -> str:
+        """What goes with a picture of the screen for drawing on it: its size (and story 268:
+        the elements on it)."""
+        from abdoh.claude.screen import last_seen
+        from abdoh.overlay import elements
+
+        seen = last_seen()
+        if seen is None or not self._sees_elements():
+            return ""
+        job, self._elements_job = getattr(self, "_elements_job", None), None
+        self._elements = elements.collect(job, seen.monitor)
+        if self._elements.items:
+            log.info("%d things you can click went with the picture", len(self._elements.items))
+        return (f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
+                + self._elements.note(seen.to_picture))  # fmt: skip
 
     # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
 
@@ -641,7 +1032,8 @@ class Daemon:
             self.bus.emit("browser_approval", paused.view())
             text = (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on "
                     "the Browser page.")  # fmt: skip
-            self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone})
+            self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
+                                           "note": False})  # fmt: skip
             self.say_later(text, sound="notice")
             return
         ok = bool(res.get("ok"))
@@ -776,7 +1168,13 @@ class Daemon:
         if text in QUIET_ACTIVITY:
             return  # shown only: a command does what you asked, quietly
         if not self._spoke and not self._phone_turn:  # the phone shows it as its status
-            self._say_aside(f"{text}.")
+            if text == "Looking at your screen":
+                # Speak asynchronously so screenshot capture + AI streaming start right away.
+                threading.Thread(
+                    target=self._say_aside, args=(f"{text}.",), name="abdoh-aside", daemon=True
+                ).start()
+            else:
+                self._say_aside(f"{text}.")
 
     def _step(self, text: str) -> None:
         """One of Claude's steps ("Reading CV.pdf"): the phone shows it, for its requests."""
@@ -1132,7 +1530,12 @@ class Daemon:
 
     def _still_working(self) -> None:
         """Claude has been quiet for a while: say that Abdoh is on it."""
-        if self._spoke or not self._handle_lock.locked():
+        if (
+            self._spoke
+            or not self._handle_lock.locked()
+            or self._hands.active
+            or self._control_mode_on()
+        ):
             return
         if getattr(self.router, "ignoring", False):
             return  # it wasn't meant for Abdoh: nothing to say
@@ -1224,6 +1627,12 @@ class Daemon:
             from abdoh.phone.remote import OFF
 
             remote.stop(OFF)
+        claude = self.cfg.claude
+        if not (claude.allow_control and claude.allow_screen):
+            if self._hands.active:
+                self._hands.stop("said")
+            if getattr(self.router, "control_mode", False):
+                self.router.end_control_mode()
         if kept_clips and not self.cfg.keep_unclear_clips:
             from abdoh.audio.unclear import delete_all
 
@@ -1366,7 +1775,8 @@ class Daemon:
     def say(self, text: str) -> None:
         """Show text in the history and speak it (if voice replies are on). Never raises."""
         log.info("Abdoh: %s", text)
-        self.bus.emit("history", f"Abdoh: {text}")
+        if not self._quiet_turn or isinstance(text, Question):
+            self.bus.emit("history", f"Abdoh: {text}")
         self._speak(text)
 
     def _speak(self, text: str) -> bool:
@@ -1424,6 +1834,9 @@ class Daemon:
                 if item is NOTHING:
                     if self._interrupted.is_set():
                         break  # don't wait for (or read) the rest of the answer
+                    if self._hands.active:
+                        last = time.monotonic()  # actively clicking/typing: never detach
+                        continue
                     slow = after > 0 and time.monotonic() - last >= after
                     if self._detach_asked or slow:
                         detached = self._detach(pump, spoken)
@@ -1459,7 +1872,9 @@ class Daemon:
         text = " ".join(spoken)
         if text:
             log.info("Abdoh: %s", text)
-            self.bus.emit("history", f"Abdoh: {text}")
+            asked = getattr(self.router, "_yes_asked", None) is not None
+            if not self._quiet_turn or asked:
+                self.bus.emit("history", f"Abdoh: {text}")
         if first is not None:
             total = time.perf_counter() - started
             log.info("Timing: Claude began after %.1fs, reply spoken after %.1fs", first, total)
@@ -1475,6 +1890,9 @@ class Daemon:
         """The reply goes on in the background: its AI's conversation leaves with it, Abdoh
         listens again. False when it can't (too many jobs already)."""
         asked, self._detach_asked = self._detach_asked, ""
+        if self._hands.active:
+            log.info("Abdoh is using the mouse and keyboard: keeping this reply in the foreground")
+            return False
         if self.jobs.too_many():
             log.info("Too much going on in the background: this reply waits")
             return False
@@ -1544,7 +1962,8 @@ class Daemon:
         if done is not None:
             done(job.title, answer, board)  # the next question knows what came of it
         self._keep_exchange(f"(in the background) {job.title}", answer, typed=True)
-        self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone})
+        self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
+                                       "note": False})  # fmt: skip
         self.say_later(text, sound="notice")
 
     def stop_jobs(self, words: str = "") -> str:
@@ -1731,6 +2150,8 @@ class Daemon:
         """Interrupt the current reply."""
         log.info("Stop speaking")
         self._interrupted.set()
+        if self._hands.active:
+            self._hands.stop("said")
         self.earcons.stop_ticking()
         self.speaker.stop()
         stop_work = getattr(self.router, "stop_work", None)
@@ -1805,8 +2226,10 @@ class Daemon:
         self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False
     ) -> str:
         self._interrupted.clear()
+        self._hands.reset()  # a previous turn's stop must never block a new request
         self._you_stopped = False
         self._floor.set()
+        self._quiet_turn = bool(voice and not phone and getattr(self.router, "control_mode", False))
         # A new reply: the voice watch starts afresh. It fired for the one you just talked
         # over, and the next reply can follow straight on, with no idle moment to reset it.
         self._watching = False
@@ -1822,7 +2245,8 @@ class Daemon:
         you = "You (phone)" if phone else "You"
         log.info("%s: %s", you, text)
         event_kind = "history_replace" if replace_you and not phone else "history"
-        self.bus.emit(event_kind, f"{you}: {text}")
+        if not self._quiet_turn:
+            self.bus.emit(event_kind, f"{you}: {text}")
         self.bus.emit("status", "Thinking...")
         started = time.perf_counter()
         watcher = self._watch_reply() if voice else None
@@ -1872,6 +2296,7 @@ class Daemon:
                 if voice and not getattr(turn, "failed", False):  # not after "the limit"
                     self._listen_for_more(reply, acted)
         finally:
+            self._quiet_turn = False
             if watcher is not None:
                 watcher()
             done = getattr(self.voice_watch, "reply_done", None)
@@ -2528,7 +2953,8 @@ class Daemon:
         self.earcons.stop_ticking()
         if text:
             log.info("Abdoh (done): %s", text)
-            self.bus.emit("history", f"Abdoh: {text}")
+            if not self._quiet_turn:
+                self.bus.emit("history", f"Abdoh: {text}")
         if self.voice_enabled and not self._phone_turn:
             self.earcons.play("done")
 
@@ -2753,6 +3179,23 @@ class Daemon:
             if end_watch is not None:
                 end_watch()
             return
+        if kind == "stop_control_mode":
+            if self._hands.active:
+                self._hands.stop("said")
+            end_control = getattr(self.router, "end_control_mode", None)
+            if end_control is not None:
+                end_control()
+            return
+        if kind == "toggle_control_mode":
+            if getattr(self.router, "control_mode", False):
+                if self._hands.active:
+                    self._hands.stop("said")
+                self.router.end_control_mode()
+            else:
+                start_control = getattr(self.router, "start_control_mode", None)
+                if start_control is not None:
+                    start_control()
+            return
         if kind == "text":
             if value and value.strip():
                 self.handle_text(value.strip())
@@ -2793,6 +3236,8 @@ class Daemon:
             from abdoh.config import load_config
 
             self.apply_settings(load_config(self.cfg.app_dir))
+        elif kind == "show_drawing":  # Settings -> Show me (story 271)
+            self.show_drawing()
         elif kind == "say_sample":  # the app's "test voice" button, even with voice replies off
             threading.Thread(
                 target=self._speak_sample, args=(value or SAMPLE,), daemon=True
@@ -3312,8 +3757,8 @@ class Daemon:
         to stop listening), Abdoh's window is open, the board shows something, and you or Abdoh
         said something in the last lesson_listen_seconds (a setting; 0 = never). Otherwise, as
         usual: the wake word."""
-        if self._watch_on():
-            return True  # watching the screen: the user talks to Abdoh as they work
+        if self._watch_on() or self._control_mode_on():
+            return True  # watching or controlling the screen: talk directly, no wake word
         acting = self.acting
         quiet = float(self.cfg.lesson_listen_seconds or 0)
         return bool(
@@ -3331,11 +3776,18 @@ class Daemon:
         now = self.keeps_listening()
         if now != self._listening_now:
             watching = self._watch_on()
+            controlling = self._control_mode_on()
+            why = (
+                "Control mode"
+                if controlling
+                else "Watching the screen"
+                if watching
+                else "In a lesson"
+            )
             log.info(
-                ("Watching the screen" if watching else "In a lesson")
-                + ": listening without the wake word"
+                f"{why}: listening without the wake word"
                 if now
-                else "No lesson or watch going on: the wake word again"
+                else "No lesson, watch or control mode going on: the wake word again"
             )
         self._listening_now = now
         on = bool(acting is not None and acting.keeps_listening and self.cfg.lesson_listen_seconds)
@@ -3421,8 +3873,13 @@ class Daemon:
         """A watch began (Claude: ACTION watch), changed or ended: look every few seconds while
         it's on (one loop per watch), and show it in the window."""
         watch = getattr(self.router, "watch", None)
+        if self.cfg.draw_on_screen and (self._ink is not None or on):
+            from abdoh.claude.screen import grab_place
+
+            self._overlay().watching(grab_place() if on else None)  # its edge glows
         if on and watch is not None:
             self.bus.emit("watch", {"goal": watch.goal, "suggest": watch.suggest})
+            self._start_monitor_follow()
             if self._watch_looks == watch.generation:
                 return  # the same watch, changed: its loop goes on
             self._watch_looks = watch.generation
@@ -3438,15 +3895,27 @@ class Daemon:
         self._show_listening()
 
     def _watch_busy(self) -> bool:
-        """Someone is talking (Abdoh, or the user): no picture now."""
-        return bool(self._handle_lock.locked() or self._recording or self._heard_for > 0)
+        """Someone is talking or Abdoh is actively clicking/typing: no background look now."""
+        return bool(
+            self._handle_lock.locked()
+            or self._recording
+            or self._heard_for > 0
+            or self._hands.active
+        )
 
     def _watch_loop(self, generation: int) -> None:
         """Every watch_seconds while the watch is on: a picture of the screen when it changed
         and nobody is talking. Ends with the watch, "stop listening", or after watch_minutes
         without a word from the user."""
+        from abdoh.claude.screen import idle_seconds
+        from abdoh.watch import ACTIVE, LIVE_POLL, RESTING_POLL, SETTLE
+
         watch = self.router.watch
-        while not self.stop_event.wait(max(self.WATCH_MIN_SECONDS, float(self.cfg.watch_seconds))):
+        live = bool(self.cfg.watch_live)  # story 269: as soon as a change settles
+        every = LIVE_POLL if live else max(self.WATCH_MIN_SECONDS, float(self.cfg.watch_seconds))
+        while not self.stop_event.wait(every):
+            if live:  # quick while you're doing something, slower while you aren't
+                every = LIVE_POLL if idle_seconds() < ACTIVE else RESTING_POLL
             if watch.generation != generation or not watch.active:
                 return  # ended, or a new watch took over
             if self.paused:
@@ -3459,7 +3928,7 @@ class Daemon:
             if self._watch_busy():
                 continue
             try:
-                shot = watch.look()
+                shot = watch.look(SETTLE if live else 0.0)
             except Exception as e:  # the screen can't be captured right now (locked, ...)
                 log.warning("Couldn't take a picture of the screen: %s", e)
                 continue
@@ -3469,34 +3938,43 @@ class Daemon:
     def _watch_frame(self, image: bytes, window) -> None:
         """Show Claude the screen; say what it says (usually nothing: the user is doing fine).
         Skipped when a request took the floor meanwhile."""
+        said = self._speak_about_screen(
+            lambda: self.router.watch_frame(
+                image, getattr(window, "title", ""), getattr(window, "program", "")
+            ),
+            watching=True,
+        )
+        if said:
+            watch = self.router.watch
+            if watch is not None:
+                watch.note(said)
+
+    def _speak_about_screen(self, ask: Callable, watching: bool = False) -> str:
+        """Say what the AI says about the screen, nobody having asked (a watch, a step done):
+        what was said. Skipped when a request took the floor meanwhile."""
         if not self._handle_lock.acquire(blocking=False):
-            return
+            return ""
         said = ""
         try:
-            if self.paused or not self.router.watching:
-                return
+            if self.paused or (watching and not self.router.watching):
+                return ""
             self._interrupted.clear()
             self._you_stopped = False
             self._floor.set()
             self._watching = False  # the voice watch follows this reply afresh
             self._spoke = self._answered = False
             self._request = ""
-            sentences = self.router.watch_frame(
-                image, getattr(window, "title", ""), getattr(window, "program", "")
-            )
-            said = self._speak_stream(sentences, time.perf_counter())
+            said = self._speak_stream(ask(), time.perf_counter())
         except Exception:
-            log.exception("Error while watching the screen")
+            log.exception("Error while speaking about the screen")
         finally:
             self.earcons.stop_ticking()  # talked over meanwhile: no tick left on after it
             self._handle_lock.release()
         if said:
-            watch = self.router.watch
-            if watch is not None:
-                watch.note(said)
             self._unduck_unless_listening()
             self._quiet_for_hearing()
             self._status_idle()
+        return said
 
     def _watch_timed_out(self) -> None:
         minutes = float(self.cfg.watch_minutes)

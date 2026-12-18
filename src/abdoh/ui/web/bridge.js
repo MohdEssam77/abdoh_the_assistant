@@ -15,16 +15,17 @@ const Bridge = (() => {
     const queue = [];
     const push = (kind, value) => queue.push([kind, value]);
     let paused = false;
+    let demoControl = false;
     const settings = {
       wake_words: ["abdoh", "hey abdoh", "ya abdoh"], wake_word_aliases: ["abdo", "abdul"],
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
       whisper_model: "small", languages: ["en"], speech_engine: "auto", arabic_speech: "whisper", has_munsit_key: false, match_threshold: 85,
-      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, use_gpu: true, reminders_to_phone: true, calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
+      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, watch_live: true, draw_on_screen: true, ink_color: "cyan", ink_seconds: 15, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, use_gpu: true, reminders_to_phone: true, calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
       allow_run: false, allow_power: true, phone_control: false, check_updates: true, theme: "system", codoh_notify: true, setup_done: true, log_file: "~/.abdoh/abdoh.log",
       has_api_key: false,
       claude: {
         backend: "auto", code_path: "", code_model: "", model: "claude-opus-5-5", max_tokens: 4000,
-        effort: "low", allow_web: true, allow_files: true, allow_screen: true, allow_self_edit: true, allow_logs: true,
+        effort: "low", allow_web: true, allow_files: true, allow_screen: true, allow_control: true, allow_self_edit: true, allow_logs: true,
         actions: ["open_url", "open_app", "play_youtube", "media", "timer", "volume", "brightness", "app_volume", "remind", "note", "mode", "displays", "audio_output", "dark_mode", "lamp", "window"], folders: [], connectors: ["Gmail", "Google Calendar"],
         instructions: "", timeout_seconds: 120, followup_seconds: 60, listen_after_question: true,
         translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", gemini_model: "", gemini_key_model: "gemini-flash-latest", fallback: true,
@@ -750,6 +751,7 @@ function demoRoute(chat, text, route) {
         current: settings.tts_voice,
       }),
       test_voice: async () => {},
+      show_drawing: async () => true,
       lamps: async () => ({ lamps: demoLamps, options: demoLampOptions }),
       board_pdf: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Abdoh\\Boards\\Board.pdf" }),
       board_pdf_failed: async () => null,
@@ -1172,6 +1174,8 @@ function demoRoute(chat, text, route) {
       codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
       page_shown: async () => null,
       stop_watching: async () => { push("watch", null); return null; },
+      toggle_control_mode: async () => { demoControl = !demoControl; push("control_mode", demoControl); return null; },
+      stop_control_mode: async () => { demoControl = false; push("control_mode", false); return null; },
       claude_test: async () => ({ ok: true, reply: "OK", via: settings.claude.backend === "chatgpt" ? "ChatGPT" : "Claude Code" }),
       refresh_claude: async () => {},
       check_update: async () => (params.get("update")
@@ -1365,6 +1369,8 @@ function demoRoute(chat, text, route) {
       routines_list: async () => [],
       browser_deadlines: async () => [],
       stop_watching: none,
+      toggle_control_mode: none,
+      stop_control_mode: none,
     };
   }
 

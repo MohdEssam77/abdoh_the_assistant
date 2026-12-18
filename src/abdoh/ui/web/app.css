@@ -207,7 +207,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* ----- switches ----- */
-.switch-row { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
+.switch-row { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; flex-shrink: 0; }
 input.switch {
   appearance: none;
   width: 36px;
@@ -975,7 +975,12 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .watch-chip .mode-chip-end:hover { background: var(--danger-soft); }
 .watch-dot { width: 8px; height: 8px; margin-left: 11px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 0 var(--danger); animation: watch-pulse 1.8s ease-out infinite; flex: none; }
 @keyframes watch-pulse { 0% { box-shadow: 0 0 0 0 rgba(210, 59, 59, .45); } 70% { box-shadow: 0 0 0 8px rgba(210, 59, 59, 0); } 100% { box-shadow: 0 0 0 0 rgba(210, 59, 59, 0); } }
-@media (prefers-reduced-motion: reduce) { .watch-dot { animation: none; } }
+.control-chip { background: rgba(45, 226, 230, .14); color: #2de2e6; }
+.control-chip .mode-chip-name { padding-left: 6px; cursor: default; }
+.control-chip .mode-chip-end:hover { background: rgba(45, 226, 230, .2); }
+.control-dot { width: 8px; height: 8px; margin-left: 11px; border-radius: 50%; background: #2de2e6; box-shadow: 0 0 0 0 #2de2e6; animation: control-pulse 1.8s ease-out infinite; flex: none; }
+@keyframes control-pulse { 0% { box-shadow: 0 0 0 0 rgba(45, 226, 230, .45); } 70% { box-shadow: 0 0 0 8px rgba(45, 226, 230, 0); } 100% { box-shadow: 0 0 0 0 rgba(45, 226, 230, 0); } }
+@media (prefers-reduced-motion: reduce) { .watch-dot, .control-dot { animation: none; } }
 
 /* Settings → Updates: the download's progress */
 .update-bar { width: 220px; height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
@@ -1023,7 +1028,7 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 @media print { .board-picture-actions { display: none; } }
 
 /* Abdoh's Private Browser & Routines (Epic 16) */
-.browser-quick-btn { display: inline-flex; align-items: center; gap: 6px; }
+.browser-quick-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0; }
 .browser-launcher { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
 .browser-launcher-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .browser-url-form { display: flex; gap: 6px; flex: 1; min-width: 220px; }

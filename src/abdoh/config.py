@@ -39,6 +39,9 @@ AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 # Who turns Arabic into text: Whisper on this computer, or Munsit (CNTXT AI) in the cloud.
 ARABIC_SPEECH = ("whisper", "munsit")
+# The ink colours Abdoh draws with (abdoh/overlay/ink.py COLORS has their RGB).
+INK_COLORS = ("cyan", "violet", "green", "amber", "pink", "white", "blue", "teal", "orange",
+              "red", "yellow")  # fmt: skip
 THEMES = ("system", "light", "dark")
 WAKE_MEDIA_ACTIONS = ("nothing", "duck", "pause")
 WAKE_CALL_ACTIONS = ("nothing", "duck")
@@ -131,6 +134,8 @@ class ClaudeConfig:
     allow_browser: bool = False  # Abdoh's own private browser (Epic 16; enabled on first open)
     actions: list[str] = field(default_factory=lambda: list(CLAUDE_ACTIONS))  # it may do these
     folders: list[str] = field(default_factory=list)  # where it may work with files; [] = home
+    # Use the mouse and keyboard on the screen it saw (ABDOH_EPIC_21.md); needs allow_screen.
+    allow_control: bool = True
     instructions: str = ""  # your own instructions, sent with every request
     # claude.ai connectors Claude Code may use (connect them at claude.ai → Settings → Connectors)
     connectors: list[str] = field(default_factory=lambda: ["Gmail", "Google Calendar"])
@@ -188,6 +193,14 @@ class Config:
     # the watch ends after this many minutes without a word from you (0 = only when told).
     watch_seconds: float = 5.0
     watch_minutes: float = 20.0
+    # Live (story 269): checked several times a second, a picture as soon as a change settles
+    # (watch_seconds is then not used).
+    watch_live: bool = True
+    # Drawing on the screen it sees (ABDOH_EPIC_20.md): pointing, circling, arrows, labels, on
+    # the screen you're using; the ink's colour and how long a mark stays (seconds).
+    draw_on_screen: bool = True
+    ink_color: str = "cyan"
+    ink_seconds: float = 15.0
     wake_word_interrupts: bool = True  # saying the wake word stops a reply
     keep_unclear_clips: bool = False  # keep "heard you but no words" recordings for a day
     voice_interrupts: bool = True  # just start talking to stop a reply (no wake word)

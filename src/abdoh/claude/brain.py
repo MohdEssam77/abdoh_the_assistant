@@ -194,6 +194,61 @@ ACTION watch again with the same goal and the other kind, and say so in a few wo
 goes on. When they say they're done or want you to stop watching, write ACTION watch: off and \
 say so in a few words.
 """
+# Drawing on the screen it sees (abdoh/overlay, ABDOH_EPIC_20.md story 267): Skydive-like ink.
+DRAW = """When you have a picture of their screen, you can also draw on that screen, over their \
+apps: glowing ink only they see, which never blocks a click and fades by itself. Draw whenever \
+showing beats telling: where to click, which one you mean, what to read, how to do something. \
+Write one line per mark, before what you say:
+ACTION draw: point X,Y | <2 to 5 words>   (a glowing pointer flies there: the one thing to click \
+next)
+ACTION draw: circle X,Y [radius] | <label>
+ACTION draw: box X1,Y1,X2,Y2 | <label>
+ACTION draw: arrow X1,Y1 X2,Y2 | <label>   (from the first point to the second)
+ACTION draw: underline X1,Y1 X2,Y2   or   ACTION draw: highlight X1,Y1,X2,Y2 | <label>   (text \
+to read)
+ACTION draw: step N X,Y | <label>   (numbered steps, when you show a few at once)
+ACTION draw: text X,Y | <a short note>
+ACTION draw: clear   (takes your marks away)
+X and Y are pixels of the picture you got, from its top left corner; the message gives its \
+size. The mouse pointer is drawn in the picture: that's where they point ("what's this?"). \
+When the message lists the screen's elements (#12 button "Save"), write #12 instead of X,Y \
+for that element: it's exact (ACTION draw: point #12 | Save). A colour may come first: amber \
+for careful, red for a mistake, green for done (ACTION draw: red circle #7 | Wrong field). At \
+most 4 marks at once, labels of a few words, and still say in words what to do. A reply's \
+marks replace the last reply's. When you teach them how to do something, point at one step \
+at a time and say it; when they click it, Abdoh shows you their screen again for the next \
+step. Don't draw when it doesn't help.
+"""
+# Using the user's mouse and keyboard (abdoh/control, ABDOH_EPIC_21.md).
+CONTROL = """You can also use the user's mouse and keyboard on the screen you see, when they \
+want you to do something on their computer (write this in Notepad, turn on dark mode in this \
+app, fill this in, click that button). If you don't have a picture of the screen yet, write \
+ACTION look: <what> first (you may combine it with open_app or open_url when allowed). Once \
+you see the screen, write one line per step, before what you say:
+ACTION do: click #12 | <what it is>   (or X,Y in the picture; double #12, right #12, hover #12)
+ACTION do: type #7 | <text>   (clicks the field, then types; type | <text> types where the \
+cursor is; \\n for a new line)
+ACTION do: key ctrl+s   (enter, tab, esc, backspace, ctrl+a, alt+tab, win+r, f5...; several in \
+turn: key tab tab enter)
+ACTION do: scroll down 5   (up, down, left, right; scroll down 5 at #4 for one part)
+ACTION do: drag #3 to X,Y
+ACTION do: wait 2   (seconds, for something to load)
+ACTION do: done   (silent finish: end the task in 1 round with NO extra screenshot and NO spoken \
+"Done.")
+ACTION control: on   (or off: turns live hands-free Control Mode on or off when they ask you \
+to control their laptop directly)
+Each step runs the moment you write it: no waiting, so batch sure steps in one reply (click a \
+field, type, press shortcut). BE FAST AND QUIET: do NOT say "Done", "Clicked it", or narrate \
+what you did — the user sees it happen on screen. When your steps finish what they asked, end \
+with ACTION do: done and write NO spoken words at all! Omit ACTION do: done ONLY when you \
+genuinely need to see what opened or changed to take more steps (then Abdoh shows you the \
+screen again). Only speak while controlling if you have a question, need their yes before \
+something risky, or something went wrong. Prefer #n elements: they're exact. Use open_app, \
+open_url and keyboard shortcuts rather than clicking through menus. Before anything that sends, \
+deletes, pays, buys, posts, submits or installs (a Send button, enter in a chat, Delete, Buy, \
+Install), stop without that step and ask them in one short question; after their yes, do it. If \
+they touch the mouse or keyboard, Abdoh stops: it's theirs again.
+"""
 # The user's email (IMAP, abdoh/google/mailbox.py) and Google Calendar, when they're connected.
 MAIL = """The user's email is connected. To look in it, write only the line
 ACTION mail: search | <search words, e.g. from:anna newer_than:7d, is:unread, subject:invoice>
@@ -647,7 +702,13 @@ def system_prompt(
         platform=_platform(),
         sentences=cfg.claude.voice_reply_max_sentences,
         actions=actions,
-        look=LOOK if cfg.claude.allow_screen else "",
+        look=(
+            LOOK
+            + (DRAW if cfg.draw_on_screen else "")
+            + (CONTROL if cfg.claude.allow_control else "")
+        )
+        if cfg.claude.allow_screen
+        else "",
         logs=LOGS if cfg.claude.allow_logs else "",
         google=_google(cfg, connectors),
         show=SHOW,
@@ -756,6 +817,17 @@ def connection_error(e: Exception, service: str, host: str, model: str = "") -> 
             kind=UNREACHABLE,
         )
     return BrainError(f"The connection to {service} broke off. Try again.", kind=UNREACHABLE)
+
+
+def image_type(data: bytes | None) -> str:
+    """A picture's media type from its first bytes: pictures of the screen are JPEG (story 265),
+    pictures from the phone or the clipboard may be PNG."""
+    head = bytes(data or b"")[:12]
+    if head.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
 
 
 class Brain(ABC):

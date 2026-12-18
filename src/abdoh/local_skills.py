@@ -275,6 +275,44 @@ def stop_watching(text: str) -> bool:
     return bool(_STOP_WATCHING.search(words))
 
 
+_CONTROL_DEVICE = r"(?:my |the )?(?:laptop|computer|pc|screen|desktop|mouse|keyboard)"
+_START_CONTROL = re.compile(
+    r"^(?:(?:please|okay|ok|alright|hey|now|just|i want you to|can you|could you) )*"
+    r"(?:"
+    rf"(?:start )?controll?ing {_CONTROL_DEVICE}"
+    rf"|control {_CONTROL_DEVICE}"
+    rf"|take control(?: of {_CONTROL_DEVICE})?"
+    r"|(?:turn on|enable|start|enter|activate) control mode"
+    r"|control mode(?: on)?"
+    r")(?: for me| now| please)*$"
+)
+_STOP_CONTROL = re.compile(
+    r"\b(?:stop|end|quit|exit|leave|cancel|close|turn off|disable|enough|no more|done)\b"
+    r"(?: \w+){0,3} "
+    r"(?:controll?(?:ing)?|control mode"
+    r"|using (?:my |the )?(?:mouse|keyboard|laptop|computer|screen))"
+    r"\b|\bcontrol mode off\b"
+)
+
+
+def start_control(text: str) -> bool:
+    """Turn live Control Mode on ("control my laptop", "turn on control mode", "take control
+    of my screen"): instant local switch, no AI wait."""
+    words = normalize(text)
+    if not words or len(words.split()) > 11 or _ASKS.match(words):
+        return False
+    return bool(_START_CONTROL.fullmatch(words))
+
+
+def stop_control(text: str) -> bool:
+    """While Control Mode is on: told to stop controlling ("stop controlling", "turn off control
+    mode", "you can stop using my mouse")."""
+    words = normalize(text)
+    if not words or len(words.split()) > 14 or _ASKS.match(words):
+        return False
+    return bool(_STOP_CONTROL.search(words))
+
+
 def start_request(text: str) -> bool:
     """ "Start listening" (after "stop listening"), in any words."""
     return bool(_START_LISTENING.fullmatch(normalize(text)))

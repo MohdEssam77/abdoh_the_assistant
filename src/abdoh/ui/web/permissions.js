@@ -132,6 +132,10 @@
         row("Look at your screen when you ask",
           `When what you say is about something on your screen (“what does this error mean?”, “read this to me”), ${ai()} asks to see it, and Abdoh sends a picture of the screen you're using. Abdoh always says when it looks. When you ask it to watch you work (“tell me if I get this wrong”), it looks whenever the screen changes until you say “stop watching”.`,
           claudeSwitch("allow_screen")),
+        el("div", { class: (App.settings.claude || {}).allow_screen ? "" : "off" },
+          row("Use your mouse and keyboard",
+            `When you ask ${ai()} to do something on your screen (“write this in Notepad”, “turn on dark mode in this app”), Abdoh clicks, types, scrolls and presses shortcuts for you — with any AI that sees pictures. Touch your mouse or keyboard (or press Esc twice) and it stops at once. Always asks you first before anything that sends, deletes, pays or installs. Needs “Look at your screen”.`,
+            claudeSwitch("allow_control"))),
         row("Work with your files and run PowerShell",
           (ai() === "Claude" ? "" : `Only with Claude (Claude Code): ${ai()} can't use your files. `)
             + "Create, read, change and sort files. Claude asks before deleting or overwriting anything, and deletes to the Recycle Bin.",

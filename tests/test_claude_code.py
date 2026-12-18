@@ -1,5 +1,6 @@
 """Claude Code backend with a fake `claude` process (no Claude Code, no network)."""
 
+import base64
 import json
 import shutil
 import subprocess
@@ -72,10 +73,27 @@ class FakeStdin:
     @property
     def prompts(self):
         """What was asked, without the date and time stamp in front."""
+        asked = []
+        for line in self.lines:
+            message = json.loads(line)
+            if message["type"] != "user":
+                continue
+            content = message["message"]["content"]
+            if isinstance(content, list):  # a picture with it (story 265): the text part
+                content = next(b["text"] for b in content if b["type"] == "text")
+            asked.append(content.split("\n", 1)[1])
+        return asked
+
+    @property
+    def images(self):
+        """The pictures sent inline, as (media type, base64 data)."""
         return [
-            json.loads(line)["message"]["content"].split("\n", 1)[1]
+            (b["source"]["media_type"], b["source"]["data"])
             for line in self.lines
             if json.loads(line)["type"] == "user"
+            and isinstance(json.loads(line)["message"]["content"], list)
+            for b in json.loads(line)["message"]["content"]
+            if b["type"] == "image"
         ]
 
     @property
@@ -547,18 +565,17 @@ def tool_start(name):
     return json.dumps({"type": "stream_event", "event": event})
 
 
-def test_reading_the_screenshot_is_not_looking_at_a_file(tmp_path):
-    """Watching the screen: Claude reads screenshot.png each time, and Abdoh kept saying
-    "Looking at a file". Reading the screenshot is quiet; a file read after it is still said."""
-    lines = [tool_start("Read"), delta("Nice chair."), result()]
-    popen = FakePopen(lines + [tool_start("Read"), tool_start("Read"), delta("Done."), result()])
+def test_a_file_read_after_a_picture_is_said(tmp_path):
+    """The picture comes inline now (story 265): a Read is always one of the user's files."""
+    lines = [delta("Nice chair."), result()]
+    popen = FakePopen(lines + [tool_start("Read"), delta("Done."), result()])
     brain = make_brain(tmp_path, popen)
     seen = []
     brain.on_activity = seen.append
     assert "".join(brain.stream("what's this?", image_png=b"PNG")) == "Nice chair."
     assert seen == []
     assert "".join(brain.stream("and that file?", image_png=b"PNG")) == "Done."
-    assert seen == ["Looking at a file"]  # the screenshot first, then a real file
+    assert seen == ["Looking at a file"]
     brain.close()
 
 
@@ -572,14 +589,15 @@ def test_a_file_read_without_a_screenshot_is_said(tmp_path):
     brain.close()
 
 
-def test_screenshot_is_given_as_a_file_and_removed(tmp_path):
+def test_the_picture_goes_inline_with_the_question(tmp_path):
+    """Story 265: no file to read with a tool (a round trip), the picture is in the message."""
+    jpeg = b"\xff\xd8\xff\xe0 a jpeg"
     popen = FakePopen([delta("It shows a cat."), result()])
     brain = make_brain(tmp_path, popen)
-    stream = brain.stream("Summarize", image_png=b"PNG")
-    assert next(stream) == "It shows a cat."
-    assert (tmp_path / "work" / SCREENSHOT).read_bytes() == b"PNG"  # there while Claude works
-    assert list(stream) == []
-    assert SCREENSHOT in popen.procs[0].stdin.prompts[0]
+    assert "".join(brain.stream("Summarize", image_png=jpeg)) == "It shows a cat."
+    stdin = popen.procs[0].stdin
+    assert stdin.prompts == ["Summarize"]
+    assert stdin.images == [("image/jpeg", base64.standard_b64encode(jpeg).decode())]
     assert not (tmp_path / "work" / SCREENSHOT).exists()
     brain.close()
 
