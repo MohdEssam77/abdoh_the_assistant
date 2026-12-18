@@ -284,11 +284,14 @@ AS_AGENT = (
 
 
 class GeminiPlanBrain(Brain):
-    """Gemini through `agy acp` as an agent, kept running between requests (a new session for
-    each)."""
+    """Gemini through `agy acp` as an agent, keeping a persistent session between requests
+    (and a dedicated session inside `apart()`)."""
 
     name = "Gemini plan"
     account_id = "gemini"
+    remembers = True
+    MAX_TURNS = 20
+    IDLE_SECONDS = 25 * 60
 
     def __init__(self, cfg: Config, setup=None, popen=None):
         from abdoh.codoh.agents import agy_setup
@@ -297,11 +300,20 @@ class GeminiPlanBrain(Brain):
         self.setup = setup or agy_setup.shared(cfg.app_dir)
         self._popen = popen
         self._agent = None
-        self._lock = threading.Lock()  # one question at a time
-        self._pieces: queue.Queue | None = None
-        self._session = ""
-        self._calls: set[str] = set()  # the tool calls already shown
+        self._lock = threading.Lock()  # guards agent start and session maps
+        self._main_lock = threading.Lock()  # serializes main conversation turns
+        self._pieces_by_session: dict[str, queue.Queue] = {}
+        self._calls_by_session: dict[str, set[str]] = {}
+        self._session = ""  # active main session id (for stop_now / legacy fallback)
+        self._main_sid = ""
+        self._main_turns = 0
+        self._main_model = ""
+        self._main_folder = None
+        self._main_last_at = 0.0
+        self._main_active = False
         self._raw_sessions: set[str] = set()  # tool-free apart(raw=True) sessions
+        self._apart_tls = threading.local()
+        self._closed = False
 
     @property
     def only(self) -> list:
@@ -362,8 +374,9 @@ class GeminiPlanBrain(Brain):
     def _on_update(self, session_id: str, update: dict) -> None:
         from abdoh.codoh.agents.acp import text_of
 
-        pieces = self._pieces
-        if pieces is None or session_id != self._session:
+        with self._lock:
+            pieces = self._pieces_by_session.get(session_id)
+        if pieces is None:
             return
         kind = update.get("sessionUpdate")
         if kind == "agent_message_chunk":
@@ -371,17 +384,19 @@ class GeminiPlanBrain(Brain):
             if text:
                 pieces.put(text)
         elif kind == "tool_call":
-            self._shown(update)
+            self._shown(session_id, update)
 
-    def _shown(self, call: dict) -> None:
+    def _shown(self, session_id: str, call: dict) -> None:
         """A tool it started: the status ("Searching the web") and the phone's steps."""
         from abdoh.claude.code import activity
         from abdoh.codoh.agents.acp import tool_of
 
         call_id = str(call.get("toolCallId") or "")
-        if call_id in self._calls or call.get("kind") in ("think", "switch_mode"):
-            return
-        self._calls.add(call_id)
+        with self._lock:
+            calls = self._calls_by_session.setdefault(session_id, set())
+            if call_id in calls or call.get("kind") in ("think", "switch_mode"):
+                return
+            calls.add(call_id)
         name, data = tool_of(call, self.folder())
         log.info("Gemini plan is using %s", name)
         for notify, value in ((self.on_activity, lambda: activity(name)),
@@ -392,16 +407,23 @@ class GeminiPlanBrain(Brain):
                 except Exception:
                     log.debug("Couldn't report Gemini's step", exc_info=True)
 
-    def blocks(self, prompt: str, image_png: bytes | None, images: bool) -> list[dict]:
+    def blocks(
+        self, prompt: str, image_png: bytes | None, images: bool, *, first_turn: bool = True
+    ) -> list[dict]:
         from abdoh.codoh.agents.acp import image_block
 
         if self._raw_mode():
             text = prompt
         else:
             state = self.state_now()
-            rules = self.instructions()
             said = f"[Abdoh now: {state}]\n{prompt}" if state else prompt
-            text = f"{AS_AGENT}\n\n<abdoh_instructions>\n{rules}\n</abdoh_instructions>\n\n{said}"
+            if first_turn:
+                rules = self.instructions()
+                text = (
+                    f"{AS_AGENT}\n\n<abdoh_instructions>\n{rules}\n</abdoh_instructions>\n\n{said}"
+                )
+            else:
+                text = said
         out = [{"type": "text", "text": text}]
         if image_png and images:
             out.append(image_block(image_png, image_type(image_png)))
@@ -424,35 +446,118 @@ class GeminiPlanBrain(Brain):
             only=self.only if files else None,
         )
 
+    @contextmanager
+    def apart(self, seconds: float, *, raw: bool = False):
+        """Run this thread's questions in a dedicated ACP session reused across steps inside
+        this block (never touching the user's main conversation)."""
+        prev_active = getattr(self._apart_tls, "active", False)
+        prev_raw = getattr(self._apart_tls, "raw", False)
+        prev_sec = getattr(self._apart_tls, "seconds", None)
+        prev_sid = getattr(self._apart_tls, "sid", "")
+        prev_turns = getattr(self._apart_tls, "turns", 0)
+        self._apart_tls.active = True
+        self._apart_tls.raw = bool(raw)
+        self._apart_tls.seconds = seconds
+        self._apart_tls.sid = ""
+        self._apart_tls.turns = 0
+        try:
+            yield
+        finally:
+            sid = getattr(self._apart_tls, "sid", "")
+            if sid:
+                with self._lock:
+                    self._raw_sessions.discard(sid)
+                    self._calls_by_session.pop(sid, None)
+            self._apart_tls.active = prev_active
+            self._apart_tls.raw = prev_raw
+            self._apart_tls.seconds = prev_sec
+            self._apart_tls.sid = prev_sid
+            self._apart_tls.turns = prev_turns
+
+    def _new_session(self, agent, folder, *, raw: bool = False) -> str:
+        from abdoh.codoh.agents.appserver import AppServerError
+
+        session = agent.new_session(folder, 60.0)
+        sid = str(session.get("sessionId") or "")
+        if raw and sid:
+            with self._lock:
+                self._raw_sessions.add(sid)
+        if self.model:
+            try:
+                agent.set_model(sid, self.model)
+            except AppServerError as e:
+                log.info("Gemini plan: no model %s (%s)", self.model, e)
+        return sid
+
+    def _acquire_main_session(self, agent) -> tuple[str, bool]:
+        """Return (session_id, is_first_turn) for the persistent main conversation."""
+        folder = self.folder()
+        now = time.monotonic()
+        stale = (
+            not self._main_sid
+            or self._main_turns >= self.MAX_TURNS
+            or (self._main_last_at and now - self._main_last_at > self.IDLE_SECONDS)
+            or self._main_model != self.model
+            or self._main_folder != folder
+        )
+        if stale:
+            sid = self._new_session(agent, folder, raw=False)
+            self._main_sid = sid
+            self._main_turns = 0
+            self._main_model = self.model
+            self._main_folder = folder
+            self._session = sid
+            return sid, True
+        self._session = self._main_sid
+        return self._main_sid, False
+
+    def _reset_main_session(self) -> None:
+        self._main_sid = ""
+        self._main_turns = 0
+        self._main_last_at = 0.0
+
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
         from abdoh.codoh.agents.appserver import AppServerError
 
+        in_apart = bool(getattr(self._apart_tls, "active", False))
         raw = self._raw_mode()
-        with self._lock:
+        limit = (getattr(self._apart_tls, "seconds", None) if in_apart else None) or ANSWER_SECONDS
+
+        lock = self._main_lock if not in_apart else None
+        if lock is not None:
+            lock.acquire()
+        sid = ""
+        ok = False
+        try:
             try:
-                agent = self._start()
-                self._calls = set()
-                session = agent.new_session(self.folder(), 60.0)
-                self._session = str(session.get("sessionId") or "")
-                if raw and self._session:
-                    self._raw_sessions.add(self._session)
-                if self.model:
-                    try:
-                        agent.set_model(self._session, self.model)
-                    except AppServerError as e:
-                        log.info("Gemini plan: no model %s (%s)", self.model, e)
-                blocks = self.blocks(prompt, image_png, agent.takes_images())
+                with self._lock:
+                    agent = self._start()
+                if in_apart:
+                    sid = getattr(self._apart_tls, "sid", "")
+                    first_turn = not sid
+                    if first_turn:
+                        sid = self._new_session(agent, self.folder(), raw=raw)
+                        self._apart_tls.sid = sid
+                else:
+                    sid, first_turn = self._acquire_main_session(agent)
+                    self._main_active = True
+                blocks = self.blocks(prompt, image_png, agent.takes_images(), first_turn=first_turn)
             except AppServerError as e:
-                if raw and self._session:
-                    self._raw_sessions.discard(self._session)
+                if in_apart:
+                    self._apart_tls.sid = ""
+                else:
+                    self._reset_main_session()
                 raise self._problem(e) from e
+
             pieces: queue.Queue = queue.Queue()
-            self._pieces = pieces
+            with self._lock:
+                self._pieces_by_session[sid] = pieces
+                self._calls_by_session[sid] = set()
             done: dict = {}
 
             def turn() -> None:
                 try:
-                    done["reason"] = agent.prompt(self._session, blocks, ANSWER_SECONDS)
+                    done["reason"] = agent.prompt(sid, blocks, limit)
                 except AppServerError as e:
                     done["error"] = e
                 pieces.put(None)
@@ -460,21 +565,61 @@ class GeminiPlanBrain(Brain):
             threading.Thread(target=turn, name="abdoh-gemini-plan", daemon=True).start()
             try:
                 while True:
-                    piece = pieces.get(timeout=ANSWER_SECONDS + 5)
+                    piece = pieces.get(timeout=limit + 5)
                     if piece is None:
                         break
                     yield piece
             except queue.Empty:
-                agent.cancel(self._session)
+                agent.cancel(sid)
                 raise BrainError(PLAN_SLOW, kind=UNREACHABLE) from None
             finally:
-                self._pieces = None
-                if raw and self._session:
-                    self._raw_sessions.discard(self._session)
+                with self._lock:
+                    self._pieces_by_session.pop(sid, None)
+                    self._calls_by_session.pop(sid, None)
             if "error" in done:
                 raise self._problem(done["error"])
             if done.get("reason") == "refusal":
                 raise BrainError("Gemini wouldn't answer that.")
+            ok = True
+        finally:
+            if not in_apart:
+                self._main_active = False
+                if ok:
+                    self._main_turns += 1
+                    self._main_last_at = time.monotonic()
+                else:
+                    self._reset_main_session()
+                if lock is not None:
+                    lock.release()
+            elif ok:
+                self._apart_tls.turns = getattr(self._apart_tls, "turns", 0) + 1
+            else:
+                self._apart_tls.sid = ""
+
+    def stop_now(self) -> None:
+        """Cancel the active main Gemini turn immediately (barge-in or 'stop')."""
+        agent = self._agent
+        sid = self._main_sid
+        if agent is not None and sid and self._main_active:
+            try:
+                agent.cancel(sid)
+            except Exception:
+                log.debug("Couldn't cancel Gemini plan turn", exc_info=True)
+
+    def warm_up(self) -> None:
+        """Start `agy acp` in the background so the first request doesn't pay for startup."""
+        if self._closed:
+            return
+
+        def boot() -> None:
+            try:
+                with self._lock:
+                    if not self._closed:
+                        self._start()
+            except Exception:
+                log.debug("Gemini plan warm-up didn't start", exc_info=True)
+
+        threading.Thread(target=boot, name="abdoh-gemini-warmup", daemon=True).start()
 
     def _problem(self, e) -> BrainError:
         from abdoh.codoh.agents.acp import needs_sign_in, used_up
@@ -501,6 +646,8 @@ class GeminiPlanBrain(Brain):
         return f"Gemini plan ({self.model})" if self.model else "Gemini plan"
 
     def close(self) -> None:
+        self._closed = True
+        self._reset_main_session()
         agent, self._agent = self._agent, None
         if agent is not None:
             agent.close()
