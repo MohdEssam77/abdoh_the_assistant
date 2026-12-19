@@ -53,6 +53,10 @@ NO_WORDS_RETRIES = 2
 SPEECH_PRE_ROLL_SECONDS = 1.0
 THINKING_PAUSE_SECONDS = 1.2
 LONG_ANSWER_SECONDS = 30.0
+# Hands-free Control Mode: dispatch each spoken word/sentence as soon as it finishes without
+# waiting for a 1.2 s lesson thinking pause.
+CONTROL_PRE_ROLL_SECONDS = 0.45
+CONTROL_SILENCE_SECONDS = 0.40
 
 
 def listen_for_request(
@@ -75,6 +79,8 @@ def listen_for_request(
     hear: Callable[[bytes], bool] | None = None,
     on_speech: Callable[[], None] = lambda: None,
     on_missed: Callable[[bytes], None] = lambda audio: None,
+    fast_speech: Callable[[], bool] = lambda: False,
+    on_speech_end: Callable[[], None] = lambda: None,
 ) -> str | None:
     """Wait for the wake word and return the request that was said, or None if stopped.
 
@@ -102,7 +108,15 @@ def listen_for_request(
         return None
     if trigger == "speech":
         on_speech()
-        return _after_speech(mic, engine, transcriber, cfg, vad)
+        return _after_speech(
+            mic,
+            engine,
+            transcriber,
+            cfg,
+            vad,
+            fast=bool(fast_speech()),
+            on_speech_end=on_speech_end,
+        )
     if trigger == "voice":
         text = on_voice(mic)
         mic.clear()
@@ -173,23 +187,48 @@ def _after_wake_word(
     return text
 
 
-def _after_speech(mic, engine, transcriber, cfg: Config, vad) -> str:
+def _after_speech(
+    mic,
+    engine,
+    transcriber,
+    cfg: Config,
+    vad,
+    *,
+    fast: bool = False,
+    on_speech_end: Callable[[], None] = lambda: None,
+) -> str:
     """You started talking while Abdoh keeps listening: what you said, from a moment before it
-    was noticed. You may pause to think for longer than usual."""
-    keep = round(SPEECH_PRE_ROLL_SECONDS * BYTES_PER_SECOND) // 2 * 2
+    was noticed. Lessons allow a longer pause to think; Control Mode (`fast=True`) dispatches
+    each phrase as soon as it finishes (~0.40 s pause) and triggers `on_speech_end` so capture
+    and UIA run in parallel with STT."""
+    pre_roll = CONTROL_PRE_ROLL_SECONDS if fast else SPEECH_PRE_ROLL_SECONDS
+    silence = (
+        min(cfg.silence_seconds, CONTROL_SILENCE_SECONDS)
+        if fast
+        else max(cfg.silence_seconds, THINKING_PAUSE_SECONDS)
+    )
+    wait = CONTROL_SILENCE_SECONDS if fast else THINKING_PAUSE_SECONDS
+    max_len = cfg.max_record_seconds if fast else max(cfg.max_record_seconds, LONG_ANSWER_SECONDS)
+    keep = round(pre_roll * BYTES_PER_SECOND) // 2 * 2
     before = mic.recent()[-keep:]
     # The VAD warms up on what you've said so far; the loudness fallback would take your speech
     # for the room's noise, so it starts from its usual level instead.
     audio = before + record_until_silence(
         mic.read,
         speech_detector(vad, before if vad is not None else b""),
-        max(cfg.silence_seconds, THINKING_PAUSE_SECONDS),
-        max(cfg.max_record_seconds, LONG_ANSWER_SECONDS),
-        wait_seconds=THINKING_PAUSE_SECONDS,
+        silence,
+        max_len,
+        wait_seconds=wait,
     )
+    if fast and audio:
+        try:
+            on_speech_end()
+        except Exception:
+            log.debug("on_speech_end hook failed", exc_info=True)
     text = _transcribe(transcriber, audio)
     mic.clear()
-    engine.reset()
+    if not fast:
+        engine.reset()
     if not text:
         log.info("Heard a sound but no words; still listening")
     return text

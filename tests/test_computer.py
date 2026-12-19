@@ -145,6 +145,37 @@ def test_missing_app_reloads_the_list_only_when_stale(monkeypatch):
     assert len(loads) == 2
 
 
+def test_find_cached_never_blocks_on_stale_refresh(monkeypatch):
+    import threading
+    import time
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow_loader():
+        calls.append(1)
+        if len(calls) > 1:
+            started.set()
+            release.wait(2.0)
+        return [App("Calculator", "Calc")]
+
+    idx = AppIndex(loader=slow_loader, launch=lambda a: None)
+    idx.load()
+    monkeypatch.setattr(AppIndex, "REFRESH_SECONDS", -1)
+
+    t0 = time.perf_counter()
+    assert idx.find_cached("controlling my screen again") is None
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.2  # returns immediately without waiting for slow_loader
+    assert started.wait(1.0)
+    # Concurrent call while refreshing does not spawn a second load.
+    assert idx.find_cached("still unknown") is None
+    release.set()
+    time.sleep(0.05)
+    assert len(calls) == 2
+
+
 def test_loader_failure_means_no_apps():
     def broken():
         raise OSError("powershell missing")

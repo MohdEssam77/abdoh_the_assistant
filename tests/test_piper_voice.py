@@ -342,3 +342,14 @@ def test_a_sentence_as_a_wav_file_for_the_phone():
 def test_no_wav_without_a_natural_voice_yet():
     voice = speaker(installed=())  # still downloading: the phone's own voice says it
     assert voice.render("Hello there.") is None
+
+
+def test_prepare_and_play_prepared_speaks_pre_synthesized_audio():
+    output = Output()
+    voice = speaker(output=output)
+    prepared = voice.prepare("Hello there.")
+    assert prepared is not None
+    assert output.written == []  # prepare does not play yet
+    voice.play_prepared(prepared)
+    assert len(output.samples()) == len("Hello there.") * 100
+    assert voice.prepare("   ") is None

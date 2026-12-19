@@ -59,6 +59,8 @@ log = logging.getLogger(__name__)
 
 PUMP_SECONDS = 0.5  # how often the worker lets Playwright deliver events while a window is open
 SESSION_IDLE_SECONDS = 15 * 60  # a session nobody used for this long is closed
+HEADLESS_IDLE_SECONDS = 120.0  # keep a headless browser warm between tasks for instant follow-ups
+HEADLESS_SKIP_RESOURCES = frozenset({"image", "media", "font"})
 NAV_TIMEOUT_MS = 30_000
 MAX_ELEMENTS = 120
 MAX_TAB_STEPS = 200  # where one tab of the user's window went, the latest
@@ -274,7 +276,7 @@ class BrowserBackend:
     def goto(self, sid: str, url: str, wait_ms: int = 1200) -> PageSnapshot:
         raise NotImplementedError
 
-    def act(self, sid: str, action: dict, wait_ms: int = 800) -> PageSnapshot:
+    def act(self, sid: str, action: dict, wait_ms: int = 350) -> PageSnapshot:
         """Do one action ({"action": "click", "id": 3}, type, select, press, scroll, download)
         on the element numbered in the last snapshot; the page after it."""
         raise NotImplementedError
@@ -362,6 +364,9 @@ class _Context:
     session_cookies: list | None = None  # the window's, as last seen (it can't be asked on close)
     cookies_seen: float = 0.0
     navigated: bool = False  # since session_cookies were last taken
+    idle_since: float = (
+        0.0  # when a headless context became idle (closed after HEADLESS_IDLE_SECONDS)
+    )
 
 
 @dataclass
@@ -411,8 +416,8 @@ class PlaywrightBackend(BrowserBackend):
                 self._thread.start()
 
     def _busy(self) -> bool:
-        """Something open that needs Playwright's events (a window) or tidying (sessions)."""
-        return any(not c.headless for c in self._contexts.values()) or bool(self._sessions)
+        """Something open that needs Playwright events (a window) or idle tidying."""
+        return bool(self._contexts) or bool(self._sessions)
 
     def _loop(self) -> None:
         while True:
@@ -459,6 +464,15 @@ class PlaywrightBackend(BrowserBackend):
             if now - s.used > SESSION_IDLE_SECONDS:
                 log.info("Closed a browser session nobody used for a while")
                 self._close_session_now(sid)
+        for key, c in list(self._contexts.items()):
+            if (
+                c.headless
+                and not c.sessions
+                and c.idle_since
+                and now - c.idle_since > HEADLESS_IDLE_SECONDS
+            ):
+                log.debug("Closing idle headless browser context after %.0fs", now - c.idle_since)
+                self._close_context(key)
         self._after_events()
 
     def _after_events(self) -> None:
@@ -682,6 +696,8 @@ class PlaywrightBackend(BrowserBackend):
                 # Every request of a headless browser goes through its session's rules; a tab
                 # nobody opened (a link with target=_blank) gets nothing.
                 ctx.route("**/*", lambda route: self._route(key, route))
+            else:
+                c.idle_since = 0.0
             reuse = c.headless and not c.sessions and c.ctx.pages
             page = c.ctx.pages[0] if reuse else c.ctx.new_page()
             sid = secrets.token_hex(6)
@@ -711,6 +727,14 @@ class PlaywrightBackend(BrowserBackend):
     def _check(s: _Session, route) -> None:
         req = route.request
         navigation = req.is_navigation_request()
+        if (
+            s.can_sign_in
+            and s.read_only
+            and not navigation
+            and req.resource_type in HEADLESS_SKIP_RESOURCES
+        ):
+            route.abort()
+            return
         allowed, read_only = s.allowed, s.read_only
         if s.signing_in > time.monotonic():  # Abdoh's own code signs in: the site's sign-in
             origin = normalize_origin(req.url)  # pages, and the forms sent there and back
@@ -830,7 +854,7 @@ class PlaywrightBackend(BrowserBackend):
             return PageSnapshot(url=url, error=f"Couldn't open {url}: {exc}")
         if wait_ms > 0:
             try:
-                s.page.wait_for_load_state("networkidle", timeout=min(wait_ms * 4, 8000))
+                s.page.wait_for_load_state("networkidle", timeout=min(wait_ms * 2, 2500))
             except Exception:
                 pass  # pages that keep talking: read what's there
         return self._read(s)
@@ -986,7 +1010,7 @@ class PlaywrightBackend(BrowserBackend):
             page.wait_for_timeout(400)
         return form
 
-    def act(self, sid: str, action: dict, wait_ms: int = 800) -> PageSnapshot:
+    def act(self, sid: str, action: dict, wait_ms: int = 350) -> PageSnapshot:
         def work() -> PageSnapshot:
             s = self._session(sid)
             kind = str(action.get("action") or "").lower()
@@ -1049,7 +1073,19 @@ class PlaywrightBackend(BrowserBackend):
             c.sessions.discard(sid)
         try:
             if c is not None and c.headless and not c.sessions:
-                self._close_context(s.key)  # the profile is free again
+                # Keep the headless browser warm for fast follow-ups (closed on idle TTL or when
+                # open_interactive opens the user's window). Persist refreshed session cookies now.
+                try:
+                    self._keep_session_cookies(c, _session_only(c.ctx.cookies()))
+                except Exception:
+                    pass
+                pages = list(getattr(c.ctx, "pages", ()) or ())
+                for extra in pages[1:]:
+                    try:
+                        extra.close()
+                    except Exception:
+                        pass
+                c.idle_since = time.monotonic()
             else:
                 s.page.close()
         except Exception:

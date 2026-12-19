@@ -176,6 +176,10 @@ class Daemon:
     # (a cough or a click is shorter), and not until Abdoh's own voice has died away.
     HEAR_ONSET_SECONDS = 0.3
     HEAR_AFTER_SPEAKING_SECONDS = 0.8
+    # Hands-free Control Mode: faster onset and zero cooldown after silent turns.
+    CONTROL_ONSET_SECONDS = 0.15
+    CONTROL_SILENT_COOLDOWN = 0.0
+    PRE_CAPTURE_MAX_AGE = 1.5
     WATCH_MIN_SECONDS = 1.0  # watching the screen: never look more often than this
 
     def __init__(
@@ -355,8 +359,11 @@ class Daemon:
         router.on_control = self._control_step
         router.on_control_session = self._control_session
         router.on_control_settle = self._control_settle
+        router.on_control_external = self._control_external
         router.control_stopped = lambda: self._hands.why if self._hands.stopped else ""
         router.on_control_mode = self._control_mode_changed
+        router.control_elements = self._fresh_control_elements
+        self._control_monitor: tuple[int, int, int, int] | None = None
         self._monitor_follow_gen = 0
         self._quiet_turn = False
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
@@ -490,10 +497,12 @@ class Daemon:
         if seen is None:
             log.info("Asked to draw before any look at the screen: %s", arg)
             return
-        scale = seen.monitor[2] / max(1, seen.size[0])
+        norm = getattr(self, "_last_picture_norm", False)
+        to_screen = seen.to_screen_norm if norm else seen.to_screen
+        scale = seen.monitor[2] / (1000 if norm else max(1, seen.size[0]))
         try:
             snap = getattr(self, "_elements", None)
-            marks = parse(arg, seen.to_screen, self._element_box, scale, snap)
+            marks = parse(arg, to_screen, self._element_box, scale, snap)
         except DrawError as e:
             log.info("Couldn't draw %r: %s", arg, e)
             return
@@ -554,6 +563,27 @@ class Daemon:
         elements = getattr(self, "_elements", None)
         return elements.box(number) if elements is not None else None
 
+    def _fresh_control_elements(self):
+        """Return freshly collected UIA elements if a speculative Control Mode capture just
+        finished (within PRE_CAPTURE_MAX_AGE), without blocking for an unrelated capture."""
+        from abdoh.claude.screen import last_seen
+        from abdoh.overlay import elements
+
+        pre = getattr(self, "_pre_capture", None)
+        if pre is not None and time.monotonic() - pre[0] <= self.PRE_CAPTURE_MAX_AGE:
+            try:
+                pre[1].result(timeout=0.35)
+            except Exception:
+                pass
+        seen = last_seen()
+        if seen is None or time.monotonic() - seen.at > self.PRE_CAPTURE_MAX_AGE:
+            return None
+        job = getattr(self, "_elements_job", None)
+        if job is not None:
+            self._elements_job = None
+            self._elements = elements.collect(job, seen.monitor)
+        return getattr(self, "_elements", None)
+
     def _looked_at_screen(self) -> None:
         """A picture of the screen was just taken: a band of light goes down that screen (not
         while watching or controlling: its edge glows instead), and the things you can click on it
@@ -572,12 +602,21 @@ class Daemon:
         mouse = mouse_point()
         fg = foreground_center()
         fw = front_window().center
-        candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
+        pinned = self._pinned_control_point()
+        if pinned is not None and on_seen(pinned):
+            candidates = (mouse, pinned, fg, fw)
+        else:
+            candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
         target = next((p for p in candidates if on_seen(p)), None) or (
             left + width // 2,
             top + height // 2,
         )
-        self._elements_job = elements.begin(target)
+        # Reuse a UIA read already started in parallel by _capture_screen() if it targeted this
+        # same monitor; otherwise start a fresh one now.
+        pre_target = getattr(self, "_elements_target", None)
+        if getattr(self, "_elements_job", None) is None or not on_seen(pre_target):
+            self._elements_job = elements.begin(target)
+        self._elements_target = None
         if not self.cfg.draw_on_screen:
             return
         controlling = self._hands.active or getattr(self.router, "control_mode", False)
@@ -595,26 +634,164 @@ class Daemon:
 
     SNAP = 18  # px: a click this close to a button lands on it
 
+    def _on_control_speech_end(self) -> None:
+        """Speech just ended in Control Mode: speculatively capture the screen + start UIA in
+        parallel while STT runs so both are ready the instant transcription finishes."""
+        if not self._control_mode_on():
+            return
+        from concurrent.futures import Future
+
+        fut: Future = Future()
+        self._pre_capture = (time.monotonic(), fut)
+
+        def grab_now() -> None:
+            try:
+                fut.set_result(self._capture_screen_fresh())
+            except Exception as exc:
+                fut.set_exception(exc)
+
+        threading.Thread(target=grab_now, name="abdoh-pre-capture", daemon=True).start()
+
+    def _pinned_control_point(self) -> tuple[int, int] | None:
+        """Target point on a monitor explicitly selected via `ACTION do: screen` / `focus` during
+        an active control run, so follow-up screenshots and UIA stay on that monitor even if the
+        previous foreground window lives on another screen."""
+        rect = getattr(self, "_control_monitor", None)
+        if not self._hands.active or rect is None:
+            return None
+        from abdoh.claude.screen import mouse_point
+
+        left, top, width, height = rect
+        mouse = mouse_point()
+        if mouse is not None and left <= mouse[0] < left + width and top <= mouse[1] < top + height:
+            return mouse
+        return left + width // 2, top + height // 2
+
+    def _control_external(self, kind: str, before: bool) -> None:
+        """Guard synthetic Win32 input from non-`do` actions (window/focus_app/open_app) during
+        an active control run so `user_moved()` never mistakes them for the user taking over."""
+        if not self._hands.active:
+            return
+        if before:
+            self._hands.busy = True
+            return
+        self._hands.mark_own_input()
+        self._hands.busy = False
+        if kind in ("window", "focus_app", "open_app"):
+            self._control_monitor = None
+            self._pre_capture = None
+            self._elements_job = None
+            self._elements_target = None
+
+    def _resolve_monitor(self, target: str) -> tuple[tuple[int, int, int, int], str] | None:
+        """Resolve a monitor name/number/spatial position ('2', 'middle', 'left', 'TV', 'next')
+        to its physical `(left, top, width, height)` rect and readable label."""
+        from abdoh.claude.screen import grab_place, last_seen
+        from abdoh.displays import resolve_display
+
+        displays = self._workspace_displays()
+        if not displays:
+            return None
+        seen = last_seen()
+        current_rect = (
+            getattr(self, "_control_monitor", None)
+            or (seen.monitor if seen is not None else None)
+            or grab_place()
+        )
+        found = resolve_display(displays, target, current_rect)
+        if found is None or found.rect is None:
+            return None
+        label = (
+            f"screen {found.number} ({found.label})"
+            if found.label and found.label.lower() != f"monitor {found.number}"
+            else f"screen {found.number}"
+        )
+        return found.rect, label
+
+    def _switch_active_monitor(
+        self, rect: tuple[int, int, int, int], point: tuple[int, int]
+    ) -> None:
+        """Update active monitor tracking, invalidate stale captures, and move the overlay glow."""
+        from abdoh.claude.screen import set_active_point
+
+        self._control_monitor = rect
+        set_active_point(point)
+        self._pre_capture = None
+        self._elements_job = None
+        self._elements_target = None
+        if self.cfg.draw_on_screen:
+            self._overlay().watching(rect)
+
+    def _capture_screen_fresh(self) -> bytes:
+        from abdoh.claude.screen import capture_screen, foreground_center, front_window, mouse_point
+        from abdoh.overlay import elements
+
+        pinned = self._pinned_control_point()
+        if pinned is not None:
+            if self._sees_elements():
+                try:
+                    self._elements_job = elements.begin(pinned)
+                    self._elements_target = pinned
+                except Exception:
+                    pass
+            return capture_screen(point=pinned)
+        if self._sees_elements():
+            try:
+                mouse = mouse_point()
+                fg = foreground_center()
+                fw = front_window().center
+                candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
+                target = next((p for p in candidates if p is not None), None)
+                if target is not None:
+                    self._elements_job = elements.begin(target)
+                    self._elements_target = target
+            except Exception:
+                pass
+        return capture_screen(which="window" if self._hands.active else "active")
+
     def _capture_screen(self) -> bytes:
         """During mouse/keyboard control, capture the front window's monitor so the picture
-        always matches the UI Automation element list (even across multiple monitors)."""
-        from abdoh.claude.screen import capture_screen
-
-        return capture_screen(which="window" if self._hands.active else "active")
+        always matches the UI Automation element list (even across multiple monitors). Reuses
+        a fresh speculative capture started in parallel with STT when available."""
+        pre, self._pre_capture = getattr(self, "_pre_capture", None), None
+        if pre is not None:
+            started_at, fut = pre
+            if time.monotonic() - started_at <= self.PRE_CAPTURE_MAX_AGE:
+                try:
+                    return fut.result(timeout=2.0)
+                except Exception:
+                    log.debug("Speculative screen capture failed; capturing fresh", exc_info=True)
+        return self._capture_screen_fresh()
 
     def _control_step(self, arg: str, confirmed: bool):
         """ACTION do: one step, now. Asks first (an Outcome "ask") when it would send,
         delete, pay or install and you didn't just say yes."""
         from abdoh.claude.screen import front_window, last_seen
         from abdoh.control import Outcome, risky
-        from abdoh.control.steps import StepError, parse
+        from abdoh.control.steps import Step, StepError, parse
 
         seen = last_seen()
+        norm = getattr(self, "_last_picture_norm", False)
+        to_screen = (seen.to_screen_norm if norm else seen.to_screen) if seen else None
         try:
-            step = parse(arg, seen.to_screen if seen else None, self._element_box)
+            step = parse(arg, to_screen, self._element_box)
         except StepError as e:
             log.info("Couldn't do %r: %s", arg, e)
             return Outcome("error", str(e))
+        if step.verb == "screen":
+            resolved = self._resolve_monitor(step.text)
+            if resolved is None:
+                return Outcome("error", f"I couldn't find screen '{step.text}'.")
+            rect, label = resolved
+            cx, cy = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
+            outcome = self._hands.run(Step("move", (cx, cy), label=label))
+            if outcome.kind == "done":
+                self._switch_active_monitor(rect, (cx, cy))
+                log.info("Did: moved mouse to %s (%d,%d)", label, cx, cy)
+                return Outcome("done", f"moved the mouse to {label}")
+            return outcome
+        if step.verb == "focus":
+            return self._control_focus(step.text)
         elements = getattr(self, "_elements", None)
         name = ""
         if elements is not None and step.point is not None:
@@ -627,19 +804,65 @@ class Daemon:
                     if not (x0 <= x <= x1 and y0 <= y <= y1):  # a near miss lands on it
                         step.point = hit.center
             name = hit.name if hit is not None else ""
+        program = front_window().program if step.verb in ("keys", "type") else ""
         if not confirmed:
-            needs_program = step.verb == "keys" or (step.verb == "type" and "\n" in step.text)
-            program = front_window().program if needs_program else ""
             what = risky(step, name, program)
             if what:
                 log.info("Asking first before: %s", what)
                 return Outcome("ask", what)
-        outcome = self._hands.run(step)
+        outcome = self._hands.run(step, program=program)
         if outcome.kind == "done":
             log.info("Did: %s", outcome.text)
             if step.point is not None and step.verb in ("click", "type", "drag"):
                 self._tap(step.point)
         return outcome
+
+    def _control_focus(self, app_name: str):
+        """Focus an open application window, move the mouse onto it, and follow its monitor."""
+        from abdoh.commands.actions import ActionError
+        from abdoh.control import Outcome
+        from abdoh.control.steps import Step
+        from abdoh.displays import _display_for_rect
+
+        if self._hands.stopped:
+            return Outcome("stopped", self._hands.why)
+        if self._hands.user_moved():
+            self._hands.stop("you")
+            return Outcome("stopped", "you")
+        computer = getattr(self.router, "computer", None)
+        if computer is None:
+            return Outcome("error", f"I couldn't focus {app_name}.")
+        self._hands.busy = True
+        try:
+            computer.focus_app(app_name)
+        except ActionError as e:
+            return Outcome("error", str(e))
+        finally:
+            self._hands.mark_own_input()
+            self._hands.busy = False
+        # Move the mouse onto the focused window so the pointer and active monitor match it.
+        try:
+            system = computer._on_system()
+            query = "Abdoh" if computer.is_abdoh(app_name) else app_name
+            wins = system.app_windows(query, own=True)
+            if wins:
+                wrect = system.window_rect(wins[0][0])
+                wx, wy = wrect[0] + wrect[2] // 2, wrect[1] + wrect[3] // 2
+                displays = self._workspace_displays()
+                owner = _display_for_rect(wrect, displays) if displays else None
+                mon_rect = owner.rect if owner is not None and owner.rect else wrect
+                left, top, width, height = mon_rect
+                if width > 0 and height > 0:
+                    wx = max(left + 10, min(left + width - 10, wx))
+                    wy = max(top + 10, min(top + height - 10, wy))
+                outcome = self._hands.run(Step("move", (wx, wy), label=app_name))
+                if outcome.kind != "done":
+                    return outcome
+                self._switch_active_monitor(mon_rect, (wx, wy))
+        except Exception:
+            log.debug("Focused %s but couldn't move mouse to its window", app_name, exc_info=True)
+        log.info("Did: focused %s", app_name)
+        return Outcome("done", f"focused {app_name}")
 
     def _tap(self, point) -> None:
         """A ring where Abdoh clicked: you see what it did, at no cost."""
@@ -673,6 +896,7 @@ class Daemon:
             return
         if not hands.active:
             return
+        self._control_monitor = None
         hands.end()
         self.bus.emit("ai_control", False)
         keep_glow = self.router.watching or getattr(self.router, "control_mode", False)
@@ -761,17 +985,88 @@ class Daemon:
         from abdoh.claude import screen
 
         active = self._hands.active
+        pinned = self._pinned_control_point()
+        sketch_fn = (
+            (lambda: screen.sketch(point=pinned))
+            if pinned is not None
+            else ((lambda: screen.sketch(which="window")) if active else None)
+        )
         watching.wait_still(
-            timeout=3.0,
-            sketch=(lambda: screen.sketch(which="window")) if active else None,
-            settle=0.25,
-            poll=0.06,
+            timeout=1.5,
+            sketch=sketch_fn,
+            settle=0.10,
+            poll=0.03,
             stop=self._hands.stop_event if active else self._interrupted,
         )
 
+    def _uses_norm_coords(self) -> bool:
+        """Gemini vision models natively ground points/boxes on a 0..1000 grid rather than raw
+        image pixels; matching their native coordinate space prevents left/vertical drift."""
+        brain = getattr(self.router, "brain", None)
+        active = getattr(brain, "current", None) or brain
+        ai = getattr(active, "ai", None)
+        if callable(ai) and ai() == "Gemini":
+            return True
+        model = str(getattr(active, "model", "") or "").lower()
+        return "gemini" in model
+
+    def _workspace_displays(self) -> list:
+        """Active displays (using Abdoh's Displays registry when available, else screen rects)."""
+        from abdoh.displays import Display
+
+        computer = getattr(self.router, "computer", None)
+        displays = getattr(computer, "displays", None)
+        if displays is not None:
+            try:
+                found = [d for d in displays.all() if d.active and d.rect]
+                if found:
+                    return found
+            except Exception:
+                log.debug("Couldn't read displays for workspace note", exc_info=True)
+        from abdoh.claude.screen import active_monitors
+
+        rects = active_monitors()
+        return [
+            Display(
+                id=f"mon-{i + 1}",
+                name=f"Monitor {i + 1}",
+                internal=False,
+                active=True,
+                primary=(r[0] == 0 and r[1] == 0),
+                rect=r,
+                number=i + 1,
+            )
+            for i, r in enumerate(rects)
+        ]
+
+    def _workspace_note(self, seen_monitor: tuple[int, int, int, int] | None) -> str:
+        """Multi-monitor layout + open windows per monitor for the AI."""
+        from abdoh.displays import format_workspace
+
+        try:
+            active = self._workspace_displays()
+            if not active:
+                return ""
+            computer = getattr(self.router, "computer", None)
+            windows = []
+            if computer is not None:
+                system = getattr(computer, "_system", None)
+                if system is None:
+                    try:
+                        system = computer._on_system()
+                    except Exception:
+                        system = None
+                reader = getattr(system, "open_windows", None) if system is not None else None
+                if callable(reader):
+                    windows = reader() or []
+            return format_workspace(active, windows, seen_monitor)
+        except Exception:
+            log.debug("Couldn't build workspace note", exc_info=True)
+            return ""
+
     def _picture_note(self) -> str:
-        """What goes with a picture of the screen for drawing on it: its size (and story 268:
-        the elements on it)."""
+        """What goes with a picture of the screen for drawing on it: its coordinate range (and
+        story 268: the elements on it), plus monitors and open windows across all screens."""
         from abdoh.claude.screen import last_seen
         from abdoh.overlay import elements
 
@@ -782,8 +1077,18 @@ class Daemon:
         self._elements = elements.collect(job, seen.monitor)
         if self._elements.items:
             log.info("%d things you can click went with the picture", len(self._elements.items))
+        norm = self._uses_norm_coords()
+        self._last_picture_norm = norm
+        workspace = self._workspace_note(seen.monitor)
+        if norm:
+            header = (
+                "\n(Coordinates for this picture are normalized 0 to 1000 from top-left: "
+                "X=0..1000 left to right, Y=0..1000 top to bottom; screen center is 500,500. "
+                "Use 0..1000 for all X,Y in ACTION draw: and ACTION do:.)"
+            )
+            return header + workspace + self._elements.note(seen.to_picture_norm)
         return (f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
-                + self._elements.note(seen.to_picture))  # fmt: skip
+                + workspace + self._elements.note(seen.to_picture))  # fmt: skip
 
     # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
 
@@ -1779,7 +2084,7 @@ class Daemon:
             self.bus.emit("history", f"Abdoh: {text}")
         self._speak(text)
 
-    def _speak(self, text: str) -> bool:
+    def _speak(self, text: str, prepared=None) -> bool:
         """Say it, after you've finished talking and in one voice with everything else. False
         if it wasn't said (stopped meanwhile, or voice replies are off)."""
         self.earcons.stop_ticking()
@@ -1799,7 +2104,10 @@ class Daemon:
             self.bus.emit("status", "Speaking")
             self._duck()  # the others stay down while Abdoh talks (also for typed requests)
             try:
-                self.speaker.say(text)
+                if prepared is not None:
+                    self.speaker.play_prepared(prepared)
+                else:
+                    self.speaker.say(text)
             except Exception:
                 log.exception("Could not speak")
                 return False
@@ -1827,23 +2135,42 @@ class Daemon:
         after = float(self.cfg.claude.background_after_seconds or 0)
         last = time.monotonic()
         detached = False
+        can_prefetch = (
+            not self._phone_turn
+            and self.voice_enabled
+            and callable(getattr(self.speaker, "prepare", None))
+            and callable(getattr(self.speaker, "play_prepared", None))
+        )
+        pending_item = NOTHING
+        pending_audio = None
+        asked_next = False
         try:
             pump.ask()
+            asked_next = True
             while True:
-                item = pump.get(STREAM_POLL_SECONDS)
-                if item is NOTHING:
-                    if self._interrupted.is_set():
-                        break  # don't wait for (or read) the rest of the answer
-                    if self._hands.active:
-                        last = time.monotonic()  # actively clicking/typing: never detach
+                if pending_item is not NOTHING:
+                    item, prepared = pending_item, pending_audio
+                    pending_item, pending_audio = NOTHING, None
+                else:
+                    if not asked_next:
+                        pump.ask()
+                        asked_next = True
+                    item = pump.get(STREAM_POLL_SECONDS)
+                    prepared = None
+                    if item is NOTHING:
+                        if self._interrupted.is_set():
+                            break  # don't wait for (or read) the rest of the answer
+                        if self._hands.active:
+                            last = time.monotonic()  # actively clicking/typing: never detach
+                            continue
+                        slow = after > 0 and time.monotonic() - last >= after
+                        if self._detach_asked or slow:
+                            detached = self._detach(pump, spoken)
+                            if detached:
+                                break
+                            last = time.monotonic()  # it couldn't go: wait on
                         continue
-                    slow = after > 0 and time.monotonic() - last >= after
-                    if self._detach_asked or slow:
-                        detached = self._detach(pump, spoken)
-                        if detached:
-                            break
-                        last = time.monotonic()  # it couldn't go: wait on
-                    continue
+                    asked_next = False
                 if item is END:
                     break
                 if isinstance(item, BaseException):
@@ -1853,7 +2180,44 @@ class Daemon:
                     first = time.perf_counter() - started
                     self._answered = True
                 spoken.append(sentence)
-                self._speak(sentence)
+                # While sentence N plays, prefetch & pre-synthesize sentence N+1 in parallel so
+                # the gap between consecutive sentences drops to ~0ms.
+                pf_thread = None
+                pf_cancel = threading.Event()
+                pf_result: list = []
+                if can_prefetch and not self._interrupted.is_set() and not self._detach_asked:
+                    pump.ask()
+                    asked_next = True
+
+                    def _prefetch(cancel=pf_cancel, out=pf_result) -> None:
+                        while not cancel.is_set() and not self._interrupted.is_set():
+                            nxt = pump.get(0.02)
+                            if nxt is NOTHING:
+                                continue
+                            if isinstance(nxt, str):
+                                if cancel.is_set() or self._interrupted.is_set():
+                                    out.append((nxt, None))
+                                    return
+                                try:
+                                    prep = self.speaker.prepare(nxt)
+                                except Exception:
+                                    prep = None
+                                out.append((nxt, prep))
+                                return
+                            out.append((nxt, None))
+                            return
+
+                    pf_thread = threading.Thread(
+                        target=_prefetch, name="abdoh-tts-prefetch", daemon=True
+                    )
+                    pf_thread.start()
+                self._speak(sentence, prepared=prepared)
+                if pf_thread is not None:
+                    pf_cancel.set()
+                    pf_thread.join(timeout=2.0)
+                    if pf_result:
+                        pending_item, pending_audio = pf_result[0]
+                        asked_next = False
                 last = time.monotonic()
                 if self._interrupted.is_set():
                     break
@@ -1861,12 +2225,15 @@ class Daemon:
                     detached = self._detach(pump, spoken)
                     if detached:
                         break
-                pump.ask()
         except Exception:
             log.exception("Error while speaking a streamed reply")
             spoken.append(SORRY)
             self._speak(SORRY)
         finally:
+            if pending_audio is not None and isinstance(pending_audio, tuple):
+                stop_src = getattr(pending_audio[0], "stop", None)
+                if stop_src is not None:
+                    stop_src()
             if not detached:
                 pump.close(wait=CLOSE_WAIT_SECONDS)  # stops Claude if we were interrupted
         text = " ".join(spoken)
@@ -2626,6 +2993,7 @@ class Daemon:
             items = store.list_routines()
             if not items:
                 return "You don't have any routines yet."
+
             def line(r) -> str:
                 notes = f", notes: {r.notes[:80]}" if r.notes else ""
                 return f"{r.name} ({r.schedule}, {r.status}{notes})"
@@ -3097,6 +3465,11 @@ class Daemon:
             false_alarm = getattr(watch, "false_alarm", None)
             if false_alarm is not None:
                 false_alarm()  # it took Abdoh's voice (or a noise) for you: be harder to fool
+        if kind == "request" and self._hands.active:
+            from abdoh.local_skills import is_keep_going
+
+            if is_keep_going(text):
+                kind = "backchannel"
         log.info("Heard %r over the reply (%s)", text, kind)
         if kind in ("nothing", "backchannel", "fragment", "echo"):
             if paused:
@@ -3112,11 +3485,7 @@ class Daemon:
         straight_on = began - self._last_exchange < CONTINUE_SECONDS
         if kind == "request" and not self._answered:
             too_long = len(self._request) > MAX_CONTINUE_CHARS and not straight_on
-            if (
-                self._turn_uncertain_wake
-                or self._merged_count >= MAX_CONTINUE_MERGES
-                or too_long
-            ):
+            if self._turn_uncertain_wake or self._merged_count >= MAX_CONTINUE_MERGES or too_long:
                 log.info(
                     "Ignoring speech while thinking (uncertain=%s, merges=%d, len=%d)",
                     self._turn_uncertain_wake,
@@ -4003,7 +4372,12 @@ class Daemon:
             self._show_listening()  # a lesson began or ended (the window, the board, quiet)
         if self.paused or self._handle_lock.locked() or not self._listening_now:
             self._hearing, self._heard_for = False, 0.0
-            self._hear_from = now + self.HEAR_AFTER_SPEAKING_SECONDS
+            cooldown = (
+                self.CONTROL_SILENT_COOLDOWN
+                if self._control_mode_on() and not getattr(self, "_spoke", False)
+                else self.HEAR_AFTER_SPEAKING_SECONDS
+            )
+            self._hear_from = now + cooldown
             return False
         vad = self._hearing_vad()
         if vad is None or now < self._hear_from:
@@ -4015,18 +4389,24 @@ class Daemon:
             self._heard_for += len(block) / BYTES_PER_SECOND
         else:
             self._heard_for = 0.0  # a click or a cough: not talking yet
-        if self._heard_for < self.HEAR_ONSET_SECONDS:
+        onset = self.CONTROL_ONSET_SECONDS if self._control_mode_on() else self.HEAR_ONSET_SECONDS
+        if self._heard_for < onset:
             return False
         self._hearing = False  # the recording resets it; afterwards, start afresh
         return True
 
     def _quiet_for_hearing(self) -> None:
-        """Abdoh just answered: while it keeps listening, its own voice dies away first. The
-        lesson's quiet minutes count from here, not from your question (a long explanation
-        would use them up)."""
+        """Abdoh just answered: while it keeps listening, its own voice dies away first. In
+        Control Mode when Abdoh stayed silent, re-listen immediately with zero cooldown."""
         self._hearing = False
-        self._hear_from = time.monotonic() + self.HEAR_AFTER_SPEAKING_SECONDS
-        self._last_exchange = time.monotonic()
+        now = time.monotonic()
+        cooldown = (
+            self.CONTROL_SILENT_COOLDOWN
+            if self._control_mode_on() and not getattr(self, "_spoke", False)
+            else self.HEAR_AFTER_SPEAKING_SECONDS
+        )
+        self._hear_from = now + cooldown
+        self._last_exchange = now
 
     def _on_speech(self) -> None:
         """You started talking while Abdoh keeps listening: hear you out (no chime: you're
@@ -4109,6 +4489,8 @@ class Daemon:
                 on_missed=self._missed_after_wake,
                 hear=self._hear,
                 on_speech=self._on_speech,
+                fast_speech=self._control_mode_on,
+                on_speech_end=self._on_control_speech_end,
             )
         except MicrophoneError:
             raise
@@ -4142,7 +4524,8 @@ class Daemon:
             log.debug("Latency: wake word to reply spoken %.2fs", time.perf_counter() - self._woke)
         self._status_idle()
         mic.clear()  # don't react to our own voice
-        self.engine.reset()
+        if not self._control_mode_on():
+            self.engine.reset()
 
     # ----- your voice check (audio/voicecheck.py) -----
 
@@ -4335,11 +4718,7 @@ class Daemon:
                 chunks, size = request["chunks"], 0  # the live text reads them as they come
                 limit = BYTES_PER_SECOND * 120
                 stop_req = request["stop"]
-                while (
-                    size < limit
-                    and not stop_req.is_set()
-                    and not self.stop_event.is_set()
-                ):
+                while size < limit and not stop_req.is_set() and not self.stop_event.is_set():
                     block = mic.read()
                     chunks.append(block)
                     size += len(block)

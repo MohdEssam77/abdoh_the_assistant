@@ -17,24 +17,26 @@ log = logging.getLogger(__name__)
 FOLLOW_SECONDS = 1.0  # how often the mixer is checked while the others are down
 
 # Known voice/video call programs (lowercase, without .exe): live calls are never paused.
-CALL_PROGRAMS = frozenset({
-    "teams",
-    "ms-teams",
-    "msteams",
-    "zoom",
-    "zoommeetings",
-    "discord",
-    "whatsapp",
-    "skype",
-    "slack",
-    "telegram",
-    "webex",
-    "cisco-webex",
-    "signal",
-    "viber",
-    "phoneexperiencehost",
-    "facetime",
-})
+CALL_PROGRAMS = frozenset(
+    {
+        "teams",
+        "ms-teams",
+        "msteams",
+        "zoom",
+        "zoommeetings",
+        "discord",
+        "whatsapp",
+        "skype",
+        "slack",
+        "telegram",
+        "webex",
+        "cisco-webex",
+        "signal",
+        "viber",
+        "phoneexperiencehost",
+        "facetime",
+    }
+)
 
 
 def is_call_session(session, capture_pids: set[int] | None = None, own_pid: int = 0) -> bool:
@@ -134,7 +136,10 @@ class Ducker:
             self._call_action = call_action
             self._paused_media = False
             sessions = self._sessions()
-            caps = self._safe_capture_pids()
+            need_caps = self._media_action != self._call_action and any(
+                s.playing and s.pid != self._own and not s.muted and s.volume > 0 for s in sessions
+            )
+            caps = self._safe_capture_pids() if need_caps else set()
             lowered, paused = self._apply(sessions, caps)
             # Only the apps that make sound (a dozen silent, nameless ones were listed each time)
             playing = [s for s in sessions if s.pid != self._own and s.playing and s.program]
@@ -161,7 +166,11 @@ class Ducker:
         with self._lock:
             if self._lowered is None:
                 return 0
-            lowered = self._lower(self._sessions(), self._safe_capture_pids())
+            sessions = self._sessions()
+            need_caps = self._media_action != self._call_action and any(
+                s.playing and s.pid != self._own and not s.muted and s.volume > 0 for s in sessions
+            )
+            lowered = self._lower(sessions, self._safe_capture_pids() if need_caps else set())
             if lowered:
                 log.info("Lowered %d more app(s) that started playing", lowered)
             return lowered

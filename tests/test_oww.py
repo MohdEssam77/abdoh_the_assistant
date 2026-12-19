@@ -218,3 +218,12 @@ def test_every_moment_of_the_second_try_can_convince_the_voice_check():
     oww = scripted(scores)
     oww.voice_check = SureLater()
     assert run(oww, len(scores)) == [27]
+
+
+def test_reset_reuses_cached_noise_embeddings():
+    oww, mel, _ = engine()
+    initial = len(mel.lengths)
+    assert initial == 1  # computed once during __init__
+    oww.reset()
+    oww.reset()
+    assert len(mel.lengths) == initial  # zero ONNX calls on reset()

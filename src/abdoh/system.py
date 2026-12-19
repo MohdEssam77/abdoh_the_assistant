@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
@@ -282,6 +283,123 @@ def press_keys(text: str, send=None) -> None:
 # ----- other programs' windows -----
 
 
+@dataclass(frozen=True)
+class OpenWindow:
+    """A visible top-level window on the desktop (Z-order, physical pixels)."""
+
+    hwnd: int
+    title: str
+    program: str
+    rect: tuple[int, int, int, int]  # left, top, width, height
+    minimized: bool = False
+    foreground: bool = False
+
+
+_IGNORED_TITLES = frozenset({"program manager", "windows input experience", "default ime"})
+
+
+def open_windows(include_own: bool = False) -> list[OpenWindow]:
+    """Visible top-level application windows in Z-order (front-most first), with physical pixel
+    bounds matching monitor rects (per-monitor DPI aware). Empty on non-Windows."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    from abdoh.claude.screen import per_monitor_dpi
+    from abdoh.winaudio import process_name
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    user32 = ctypes.windll.user32
+    dwmapi = getattr(ctypes.windll, "dwmapi", None)
+    user32.MonitorFromWindow.restype = ctypes.c_void_p
+    fg_hwnd = int(user32.GetForegroundWindow() or 0)
+    me = os.getpid()
+    pid_names: dict[int, str] = {}
+    found: list[OpenWindow] = []
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cloaked(hwnd: int) -> bool:
+        if dwmapi is None:
+            return False
+        cloaked = ctypes.c_int(0)
+        try:
+            hr = dwmapi.DwmGetWindowAttribute(
+                ctypes.c_void_p(hwnd), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+            )
+            return hr == 0 and bool(cloaked.value)
+        except Exception:
+            return False
+
+    def visit(hwnd, _):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        ex_style = user32.GetWindowLongW(hwnd, -20)
+        if ex_style & 0x80:  # WS_EX_TOOLWINDOW
+            return True
+        if (ex_style & 0x80020) == 0x80020:  # WS_EX_LAYERED | WS_EX_TRANSPARENT (click-through)
+            return True
+        if _cloaked(hwnd):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == me and not include_own:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if not title or title.lower() in _IGNORED_TITLES:
+            return True
+        minimized = bool(user32.IsIconic(hwnd))
+        if minimized:
+            hmon = user32.MonitorFromWindow(ctypes.c_void_p(hwnd), 2)
+            if not hmon:
+                return True
+            info = MonitorInfo()
+            info.cbSize = ctypes.sizeof(MonitorInfo)
+            if not user32.GetMonitorInfoW(ctypes.c_void_p(hmon), ctypes.byref(info)):
+                return True
+            r = info.rcMonitor
+            rect = (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        else:
+            r = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+                return True
+            w, h = r.right - r.left, r.bottom - r.top
+            if w < 40 or h < 40:
+                return True
+            rect = (r.left, r.top, w, h)
+        prog = pid_names.get(pid.value)
+        if prog is None:
+            prog = "Abdoh" if pid.value == me else process_name(pid.value)
+            pid_names[pid.value] = prog
+        found.append(
+            OpenWindow(
+                hwnd=int(hwnd),
+                title=title,
+                program=prog,
+                rect=rect,
+                minimized=minimized,
+                foreground=(int(hwnd) == fg_hwnd),
+            )
+        )
+        return True
+
+    with per_monitor_dpi():
+        user32.EnumWindows(callback_type(visit), 0)
+    return found
+
+
 def app_windows(name: str, own: bool = False, titles: bool = True) -> list[tuple[int, str, str]]:
     """Visible windows of a program you named: (handle, title, program), front first. Abdoh's
     own window only with `own` (to move or bring it up, not to close it), and then before the
@@ -399,43 +517,62 @@ def front_window_handle() -> int | None:
 
 
 def window_rect(hwnd: int) -> tuple[int, int, int, int]:
-    """A window's (left, top, width, height)."""
+    """A window's (left, top, width, height) in physical pixels."""
     import ctypes
     from ctypes import wintypes
 
+    from abdoh.claude.screen import per_monitor_dpi
+
     rect = wintypes.RECT()
-    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    with per_monitor_dpi():
+        ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
     return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
 
 
 def move_window(hwnd: int, rect: tuple[int, int, int, int], how: str = "maximized") -> None:
     """Put a window on the monitor at `rect` (left, top, width, height): maximized, on its
-    left or right half, or just inside it ("keep")."""
+    left or right half, or just inside it ("keep"), and bring it to the foreground."""
     import ctypes
     from ctypes import wintypes
+
+    from abdoh.claude.screen import per_monitor_dpi
 
     class MonitorInfo(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
                     ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]  # fmt: skip
 
     user32 = ctypes.windll.user32
-    left, top, width, height = rect
-    center = wintypes.POINT(left + width // 2, top + height // 2)
-    user32.MonitorFromPoint.restype = ctypes.c_void_p
-    monitor = user32.MonitorFromPoint(center, 2)  # MONITOR_DEFAULTTONEAREST
-    info = MonitorInfo()
-    info.cbSize = ctypes.sizeof(MonitorInfo)
-    user32.GetMonitorInfoW(ctypes.c_void_p(monitor), ctypes.byref(info))
-    work = info.rcWork
-    w, h = work.right - work.left, work.bottom - work.top
-    user32.ShowWindow(hwnd, 9)  # restore first: a maximized window won't move
-    if how in ("left", "right"):
-        x = work.left if how == "left" else work.left + w // 2
-        user32.SetWindowPos(hwnd, 0, x, work.top, w // 2, h, 0x0004 | 0x0040)
-        return
-    user32.SetWindowPos(hwnd, 0, work.left + 40, work.top + 40, w * 3 // 4, h * 3 // 4, 0x0044)
-    if how == "maximized":
-        user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+    with per_monitor_dpi():
+        left, top, width, height = rect
+        center = wintypes.POINT(left + width // 2, top + height // 2)
+        user32.MonitorFromPoint.restype = ctypes.c_void_p
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        monitor = user32.MonitorFromPoint(center, 2)  # MONITOR_DEFAULTTONEAREST
+        current_mon = user32.MonitorFromWindow(ctypes.c_void_p(hwnd), 2)
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(MonitorInfo)
+        user32.GetMonitorInfoW(ctypes.c_void_p(monitor), ctypes.byref(info))
+        work = info.rcWork
+        w, h = work.right - work.left, work.bottom - work.top
+        was_maximized = bool(user32.IsZoomed(hwnd))
+        if how == "keep" and current_mon == monitor:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)
+        else:
+            user32.ShowWindow(hwnd, 9)  # restore first: a maximized window won't move
+            if how in ("left", "right"):
+                x = work.left if how == "left" else work.left + w // 2
+                user32.SetWindowPos(hwnd, 0, x, work.top, w // 2, h, 0x0004 | 0x0040)
+            else:
+                user32.SetWindowPos(
+                    hwnd, 0, work.left + 40, work.top + 40, w * 3 // 4, h * 3 // 4, 0x0044
+                )
+                if how == "maximized" or (how == "keep" and was_maximized):
+                    user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+    try:
+        focus_window(hwnd)
+    except Exception:
+        log.debug("Couldn't focus moved window", exc_info=True)
 
 
 # ----- folders -----

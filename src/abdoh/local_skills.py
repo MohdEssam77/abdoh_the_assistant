@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timedelta
 
 from abdoh.commands.actions import ActionError
-from abdoh.commands.matcher import normalize
+from abdoh.commands.matcher import normalize, strip_leading_fillers, strip_leading_fillers_raw
 from abdoh.computer import _NUMBERS, parse_duration
 from abdoh.desk import calculate, clock_text, find_day, parse_clock, time_on
 from abdoh.system_skills import Done
@@ -109,12 +109,13 @@ _LAMP_FILLER = re.compile(
 )
 # Abdoh's name however speech recognition wrote it ("abdo", "abdu", "abdou", "abdul").
 _NAME = r"(?:(?:hey|ya) )?ab ?d(?:oh?|oo|ou|u|ul)"
-_DONE = re.compile(
-    r"(?:no |okay |ok )?(?:thanks|thank you|thanks a lot|thank you very much|thats all|thats it"
-    r"|never mind|nevermind|nothing|no|nope|stop|cancel|goodbye|bye|okay|ok|alright|all right"
-    r"|great|perfect|cool|awesome|got it|good|nice|done|thats great|thats perfect|sounds good)"
-    rf"(?: (?:thanks|thank you))?(?: {_NAME})?"
+_DONE_PART = (
+    r"thanks a lot|thank you very much|thank you|thanks|thats all|thats it"
+    r"|never mind|nevermind|nothing|nope|no|stop|cancel|goodbye|bye|okay|ok"
+    r"|alright|all right|great|perfect|cool|awesome|i got it|got it|good|nice"
+    r"|done|thats great|thats perfect|sounds good"
 )
+_DONE = re.compile(rf"(?:oh )?(?:{_DONE_PART})(?: (?:{_DONE_PART})){{0,4}}(?: {_NAME})?")
 # What you might say while Abdoh is talking: sounds, "I'm listening", and "be quiet".
 _FILLER = re.compile(r"(?:(?:uh|um|umm|hmm|hm|mm|mmm|ah|er|erm|oh|heh|hehe|ha|haha|hah)\s*)+")
 _BACKCHANNEL = re.compile(
@@ -277,14 +278,16 @@ def stop_watching(text: str) -> bool:
 
 _CONTROL_DEVICE = r"(?:my |the )?(?:laptop|computer|pc|screen|desktop|mouse|keyboard)"
 _START_CONTROL = re.compile(
-    r"^(?:(?:please|okay|ok|alright|hey|now|just|i want you to|can you|could you) )*"
+    r"^(?:(?:uh|um|umm|er|well|so|yo|please|okay|ok|alright|all right|hey|now|just|"
+    r"go ahead and|lets|i want you to|can you|could you) )*"
     r"(?:"
     rf"(?:start )?controll?ing {_CONTROL_DEVICE}"
     rf"|control {_CONTROL_DEVICE}"
     rf"|take control(?: of {_CONTROL_DEVICE})?"
     r"|(?:turn on|enable|start|enter|activate) control mode"
-    r"|control mode(?: on)?"
-    r")(?: for me| now| please)*$"
+    r"|turn control mode(?: back)? on"
+    r"|control mode(?: back)?(?: on)?"
+    r")(?: for me| again| right now| now| please| thanks| thank you)*$"
 )
 _STOP_CONTROL = re.compile(
     r"\b(?:stop|end|quit|exit|leave|cancel|close|turn off|disable|enough|no more|done)\b"
@@ -311,6 +314,20 @@ def stop_control(text: str) -> bool:
     if not words or len(words.split()) > 14 or _ASKS.match(words):
         return False
     return bool(_STOP_CONTROL.search(words))
+
+
+_KEEP_GOING = re.compile(
+    r"^(?:(?:no|hey|dude|bro|come on|please|just|why are you stopping|dont stop|do not stop) )*"
+    r"(?:continue|keep going|keep continuing|keep typing|keep doing it|go on|dont stop|do not stop)"
+    r"(?: please| now| doing it)*$"
+)
+
+
+def is_keep_going(text: str) -> bool:
+    """Pure encouragement ("continue", "why are you stopping, continue!", "don't stop") while
+    Abdoh is already running a multi-round control loop: keep going instead of aborting."""
+    words = normalize(text)
+    return bool(words and _KEEP_GOING.fullmatch(words))
 
 
 def start_request(text: str) -> bool:
@@ -474,8 +491,10 @@ class LocalSkills:
         `request` is normalized text (lowercase, no punctuation, wake words removed);
         `original` is the same request as it was said (for notes, typing and sums).
         """
+        request = strip_leading_fillers(request)
         request = _POLITE.sub("", request).strip()
-        original = (original or request).strip()
+        request = strip_leading_fillers(request)
+        original = strip_leading_fillers_raw((original or request).strip())
         try:
             reply = self._handle(request, original)
         except ActionError as e:
@@ -527,8 +546,12 @@ class LocalSkills:
         if reply is not None:
             return reply
         found = _OPEN.fullmatch(request)
-        if found and computer.apps.find(found.group("app")):
-            return Done(f"Opening {computer.open_app(found.group('app'))}.")
+        if found:
+            candidate = found.group("app")
+            if len(candidate.split()) <= 5:
+                finder = getattr(computer.apps, "find_cached", computer.apps.find)
+                if finder(candidate):
+                    return Done(f"Opening {computer.open_app(candidate)}.")
         return None
 
     def _sound(self, request: str, original: str) -> str | None:

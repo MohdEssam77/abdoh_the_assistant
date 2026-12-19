@@ -69,14 +69,17 @@ class OpenWakeWord(WakeWordEngine):
         self.voice_threshold = 0.5
         self.last_score = 0.0
         self.last_wake: tuple[float, float | None] | None = None  # the last time it woke
+        self._base_embeddings: np.ndarray | None = None
         self.reset()
 
     def reset(self) -> None:
         self._previous = np.zeros(0, dtype=np.int16)  # end of the last step, for the mel context
         self._pending = np.zeros(0, dtype=np.int16)  # samples not yet making a full step
         self._mel_buffer = np.ones((MEL_WINDOW, 32), dtype=np.float32)
-        noise = np.random.randint(-1000, 1000, 16000 * 4).astype(np.int16)
-        self._embeddings = self._embed_clip(noise)  # start from noise, as openWakeWord does
+        if self._base_embeddings is None:
+            noise = np.random.randint(-1000, 1000, 16000 * 4).astype(np.int16)
+            self._base_embeddings = self._embed_clip(noise)  # computed once; reused on reset
+        self._embeddings = self._base_embeddings.copy()
         self.last_window = self._embeddings[-self._wake_frames :]
         self._steps = 0
         self._trying = False  # a near miss is going on right now

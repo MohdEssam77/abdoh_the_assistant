@@ -665,3 +665,383 @@ def test_active_point_follows_both_mouse_and_window_switches(monkeypatch):
     # Moving the mouse on Monitor 1 switches right back to Monitor 1.
     state["mouse"] = (150, 120)
     assert screen._active_point() == (150, 120)
+
+
+def test_control_mode_fast_endpointing_and_speculative_capture(tmp_path):
+    from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_block
+
+    from abdoh.audio.listener import CONTROL_SILENCE_SECONDS, listen_for_request
+    from abdoh.speech.tts import FakeSpeaker
+
+    # 3 blocks of speech (0.3s) + 5 blocks of silence (0.5s > 0.40s control silence, < 1.2s lesson)
+    blocks = [tone_block()] * 3 + [silent_block()] * 5 + [tone_block()] * 20
+    mic = FakeMic(blocks)
+    events = []
+
+    class TrackingTranscriber(FakeTranscriber):
+        def transcribe(self, audio):
+            events.append("transcribe")
+            return super().transcribe(audio)
+
+    class TrackingWake(FakeWakeWord):
+        def __init__(self):
+            super().__init__(fire_on=None)
+            self.resets = 0
+
+        def reset(self):
+            self.resets += 1
+
+    wake = TrackingWake()
+    stt = TrackingTranscriber(["scroll down"])
+    cfg = Config(app_dir=tmp_path, silence_seconds=0.8)
+    heard_once = [False]
+
+    def hear(block):
+        if not heard_once[0]:
+            heard_once[0] = True
+            return True
+        return False
+
+    text = listen_for_request(
+        mic,
+        wake,
+        stt,
+        FakeSpeaker(),
+        cfg,
+        hear=hear,
+        fast_speech=lambda: True,
+        on_speech_end=lambda: events.append("speech_end"),
+    )
+    assert text == "scroll down"
+    assert events == ["speech_end", "transcribe"]  # speculative capture starts before STT!
+    assert wake.resets == 0  # skipped wake-word reset while in Control Mode
+    # Stopped right after ~0.4s silence instead of consuming the trailing 20 blocks.
+    assert len(mic.blocks) >= 15
+    assert CONTROL_SILENCE_SECONDS == 0.40
+
+    # Silent Control Mode turns clear the 0.8s post-speech cooldown immediately, and speculative
+    # captures are reused by _capture_screen().
+    daemon, router, _, _ = make_daemon(tmp_path)
+    daemon.cfg.draw_on_screen = False
+    router.start_control_mode()
+    daemon._spoke = False
+    before = time.monotonic()
+    daemon._quiet_for_hearing()
+    assert daemon._hear_from <= before + 0.05
+
+    fresh_calls = []
+    daemon._capture_screen_fresh = lambda: (fresh_calls.append(1), b"PRE_JPG")[1]
+    daemon._on_control_speech_end()
+    assert daemon._capture_screen() == b"PRE_JPG"
+    assert len(fresh_calls) == 1  # reused the speculative capture without capturing twice!
+    router.end_control_mode()
+
+
+def test_control_mode_direct_fast_path_skips_llm_and_keeps_risky_guard(tmp_path):
+    from abdoh.control.fast import direct_step
+
+    # Direct step parser handles unambiguous scroll, keys, shortcuts, and direct typing.
+    assert direct_step("scroll down") == "scroll down 3"
+    assert direct_step("scroll up a lot") == "scroll up 8"
+    assert direct_step("scroll down 6") == "scroll down 6"
+    assert direct_step("press enter") == "key enter"
+    assert direct_step("copy") == "key ctrl+c"
+    assert direct_step("undo") == "key ctrl+z"
+    assert direct_step("new tab") == "key ctrl+t"
+    assert direct_step("open a new tab") == "key ctrl+t"
+    assert direct_step("Uh open a new tab.") == "key ctrl+t"
+    assert direct_step("Ah okay got it. Okay now close that tab.") == "key ctrl+w"
+    assert direct_step("press ctrl s") == "key ctrl+s"
+    assert direct_step("type hello world", "type Hello World") == "type | Hello World"
+    # Targeted or ambiguous requests MUST fall through to the vision LLM.
+    assert direct_step("write hello in notepad", "write hello in notepad") is None
+    assert direct_step("write it") is None
+    assert direct_step("save it") is None
+    assert direct_step("click save") is None
+
+    # End-to-end in Control Mode: zero LLM calls and zero screenshots for direct commands!
+    router, brain, shots, _ = make_router(tmp_path, "SHOULD NOT BE CALLED")
+    hooks = Hooks(router, ask={"key delete"})
+    router.start_control_mode()
+    assert router.handle("scroll down") == ""
+    assert router.handle("press enter") == ""
+    assert router.handle("type Hello there") == ""
+    assert [s for s, _ in hooks.steps] == ["scroll down 3", "key enter", "type | Hello there"]
+    assert brain.asked == [] and shots == []
+
+    # Risky direct commands (like Delete in Explorer / Enter in chat) still ask first!
+    assert router.handle("press delete") == "Should I click Send?"
+    assert router.handle("yes") == ""
+    assert hooks.steps[-1] == ("key delete", True)
+    router.end_control_mode()
+
+
+def test_control_mode_compound_fast_path_and_exact_uia_click(tmp_path):
+    from abdoh.control.fast import direct_element_step, direct_steps
+
+    els = Elements(
+        [
+            Element(1, "button", "Settings", (10, 10, 90, 40)),
+            Element(2, "button", "Edit", (100, 10, 150, 40)),
+            Element(3, "button", "Edit", (200, 10, 250, 40)),  # ambiguous duplicate
+            Element(4, "button", "Send", (300, 10, 360, 40)),
+            Element(5, "text", "Status", (10, 50, 90, 70)),  # non-clickable plain text
+        ]
+    )
+    assert direct_element_step("click Settings", els) == "click #1 | Settings"
+    assert direct_element_step("double click the settings button", els) == "double #1 | Settings"
+    assert direct_element_step("click Edit", els) is None  # ambiguous -> LLM
+    assert direct_element_step("click Status", els) is None  # plain text -> LLM
+    assert direct_steps("select all and copy") == ["key ctrl+a", "key ctrl+c"]
+    assert direct_steps("type hello and press enter", "type Hello and press enter") == [
+        "type | Hello",
+        "key enter",
+    ]
+    # Natural English with "and" inside typed text stays a single type step!
+    assert direct_steps("type cats and dogs", "type cats and dogs") == ["type | cats and dogs"]
+
+    router, brain, shots, _ = make_router(tmp_path, "SHOULD NOT BE CALLED")
+    hooks = Hooks(router, ask={"click #4 | Send"})
+    router.control_elements = lambda: els
+    router.start_control_mode()
+    assert router.handle("click Settings") == ""
+    assert router.handle("select all and copy") == ""
+    assert [s for s, _ in hooks.steps] == ["click #1 | Settings", "key ctrl+a", "key ctrl+c"]
+    assert brain.asked == [] and shots == []
+    # Risky UIA fast-click ("Send") still asks first!
+    assert router.handle("click Send") == "Should I click Send?"
+    assert router.handle("yes") == ""
+    assert hooks.steps[-1] == ("click #4 | Send", True)
+    router.end_control_mode()
+
+
+def test_fast_batched_typing_for_browsers_and_safe_per_char_for_notepad(monkeypatch):
+    import threading
+
+    from abdoh.control import Controller
+    from abdoh.control import hands as hands_mod
+    from abdoh.control.steps import Step
+
+    calls = []
+
+    class StubApi:
+        def send(self, events):
+            calls.append(len(events))
+
+        def press(self, vk):
+            return [("key", vk, False), ("key", vk, True)]
+
+        def unicode(self, ch):
+            return [("unicode", ch)]
+
+        def cursor(self):
+            return (0, 0)
+
+        def tick(self):
+            return 1000
+
+        def last_input(self):
+            return 1000
+
+    monkeypatch.setattr(hands_mod, "_api", lambda: StubApi())
+    monkeypatch.setattr(hands_mod.sys, "platform", "win32")
+    monkeypatch.setattr(hands_mod.time, "sleep", lambda _: None)
+
+    wh = hands_mod.Win32Hands()
+    ctrl = Controller(hands=wh, sleep=lambda _: None)
+    ctrl.start()
+
+    # Browser ("msedge"): 24 chars sent in 3 batches of 8 (15-30x faster in real time).
+    calls.clear()
+    assert ctrl.run(Step("type", text="a" * 24), program="msedge").kind == "done"
+    assert calls == [8, 8, 8]
+
+    # Win11 Notepad ("notepad"): stays 1 char per SendInput call to avoid WinUI 3 drops.
+    calls.clear()
+    assert ctrl.run(Step("type", text="hello"), program="notepad").kind == "done"
+    assert calls == [1, 1, 1, 1, 1]
+
+    # Fast mode still honors stop_event cleanly between batches.
+    calls.clear()
+    stop = threading.Event()
+    stop.set()
+    wh.type("a" * 24, stop=stop, fast=True)
+    assert calls == []
+
+
+def test_control_mode_does_not_split_compound_instructions_into_two_turns(tmp_path):
+    router, brain, shots, _ = make_router(
+        tmp_path,
+        "ACTION do: key tab enter\nACTION do: done\n",
+        "SHOULD NOT BE CALLED",
+    )
+    hooks = Hooks(router)
+    router.start_control_mode()
+    list(router.handle("Start a new test and do it again, don't stop."))
+    # Handled in ONE Turn-1 screen call instead of splitting on " and " into 2 turns.
+    assert len(brain.asked) == 1
+    assert brain.asked[0][1] == b"PNG"
+    assert "Start a new test and do it again" in brain.asked[0][0]
+    assert hooks.steps == [("key tab enter", False)]
+    router.end_control_mode()
+
+
+def test_keep_going_encouragement_does_not_abort_active_control():
+    from abdoh.local_skills import is_keep_going
+
+    assert is_keep_going("Continue.")
+    assert is_keep_going("Keep continuing!")
+    assert is_keep_going("No, continue.")
+    assert is_keep_going("Why are you stopping? Continue!")
+    assert is_keep_going("Don't stop, keep going.")
+    assert not is_keep_going("Stop")
+    assert not is_keep_going("Stop controlling")
+    assert not is_keep_going("Click the submit button")
+    assert not is_keep_going("Type hello")
+
+
+def test_parse_screen_and_focus_steps():
+    s = parse("screen 2", None)
+    assert s.verb == "screen" and s.text == "2" and s.said() == "moved the mouse to screen 2"
+    assert parse("monitor middle", None).verb == "screen"
+    assert parse("display left", None).text == "left"
+    assert parse("move to the middle monitor", None) == parse("screen middle", None)
+    assert parse("move to screen 3", None).text == "3"
+    assert parse("switch to the left screen", None).verb == "screen"
+    f = parse("focus Brave", None)
+    assert f.verb == "focus" and f.text == "Brave" and f.said() == "focused Brave"
+    assert parse("switch to Notepad", None).verb == "focus"
+    with pytest.raises(StepError):
+        parse("screen", None)
+    with pytest.raises(StepError):
+        parse("focus", None)
+
+
+def test_direct_control_fast_path_for_screen_switching(tmp_path):
+    from abdoh.control.fast import direct_steps
+
+    assert direct_steps("go to screen 2") == ["screen 2"]
+    assert direct_steps("go with the mouse to the middle monitor") == ["screen middle"]
+    assert direct_steps("move the mouse to the left screen") == ["screen left"]
+    assert direct_steps("switch to the laptop monitor") == ["screen laptop"]
+    assert direct_steps("next monitor") == ["screen next"]
+    assert direct_steps("previous screen") == ["screen previous"]
+    assert direct_steps("screen 3") == ["screen 3"]
+
+    # UI screens, window moves, display power, and compound tasks stay on the AI / system skills.
+    assert direct_steps("go to the login screen") is None
+    assert direct_steps("go to the settings screen") is None
+    assert direct_steps("go to the middle monitor and open a new tab") is None
+    assert direct_steps("turn off screen 2") is None
+    assert direct_steps("move chrome to screen 2") is None
+
+    # Unknown monitor nickname falls back to the LLM cleanly instead of failing.
+    router, brain, _, _ = make_router(tmp_path, "ACTION do: click 500,500\nACTION do: done\n")
+    hooks = Hooks(router)
+    orig_control = hooks.control
+
+    def control_with_unknown_screen(line, confirmed):
+        if line == "screen unknownbox":
+            return Outcome("error", "I couldn't find screen 'unknownbox'.")
+        return orig_control(line, confirmed)
+
+    router.on_control = control_with_unknown_screen
+    router.start_control_mode()
+    list(router.handle("go to the unknownbox screen"))
+    assert len(brain.asked) == 1
+    router.end_control_mode()
+
+
+def test_daemon_moves_mouse_across_monitors_and_reports_open_windows(tmp_path, monkeypatch):
+    from abdoh.displays import Displays, Monitor
+    from abdoh.system import OpenWindow
+
+    m1 = Monitor("m1", "", True, True, False, (-3840, 0, 1920, 1080), r"\\.\DISPLAY1")
+    m2 = Monitor("m2", "HP 32f", False, True, False, (-1920, 0, 1920, 1080), r"\\.\DISPLAY5")
+    m3 = Monitor("m3", "C34H89x", False, True, True, (0, 0, 3440, 1440), r"\\.\DISPLAY6")
+
+    class FakeDisplayBackend:
+        def monitors(self):
+            return [m1, m2, m3]
+
+    class FakeSystem:
+        def __init__(self):
+            self.focused = []
+
+        def open_windows(self):
+            return [
+                OpenWindow(
+                    10, "Editor - VS Code", "code", (-3800, 10, 1800, 1000), foreground=True
+                ),
+                OpenWindow(20, "Amazon.de - Brave", "brave", (-1920, 0, 1920, 1040)),
+            ]
+
+        def app_windows(self, name, own=False, titles=True):
+            if "brave" in name.lower():
+                return [(20, "Amazon.de - Brave", "brave")]
+            return []
+
+        def focus_app(self, name):
+            self.focused.append(name)
+            return "Amazon.de - Brave"
+
+        def window_rect(self, hwnd):
+            return (-1920, 0, 1920, 1040)
+
+    from abdoh.computer import Computer
+
+    daemon, _, _, _ = make_daemon(tmp_path)
+    fake_sys = FakeSystem()
+    daemon.router.computer = Computer(
+        displays=Displays(tmp_path / "displays.json", FakeDisplayBackend()),
+        system=fake_sys,
+    )
+    watched = []
+
+    class FakeOverlay:
+        def watching(self, rect):
+            watched.append(rect)
+
+        def draw(self, marks):
+            pass
+
+    daemon._ink = FakeOverlay()
+    monkeypatch.setattr(screen, "_seen", Seen(m1.rect, (1568, 882)))
+    monkeypatch.setattr(screen, "mouse_point", lambda: (-3000, 500))
+    hands = FakeHands()
+    daemon._hands = Controller(hands, sleep=lambda s: None)
+    daemon._hands.start()
+
+    # 1. Picture note includes all 3 monitors, spatial roles, which one is shown, and open apps.
+    note = daemon._picture_note()
+    assert "Screen 1 (left, Laptop screen) [SHOWING THIS SCREEN]:" in note
+    assert 'VS Code "Editor" [active]' in note
+    assert 'Screen 2 (middle, HP 32f): Brave "Amazon.de"' in note
+    assert "Screen 3 (right, C34H89x): desktop" in note
+
+    # 2. `ACTION do: screen middle` moves mouse to middle monitor center and pins active capture.
+    outcome = daemon._control_step("screen middle", False)
+    assert outcome.kind == "done" and "screen 2" in outcome.text.lower()
+    assert hands.done[-1] == ("move", -960, 540)
+    assert daemon._control_monitor == m2.rect
+    assert daemon._pinned_control_point() == (-960, 540)
+    assert watched[-1] == m2.rect
+
+    # 3. `ACTION do: focus Brave` focuses Brave, moves mouse onto it, and keeps glow on Screen 2.
+    outcome = daemon._control_step("focus Brave", False)
+    assert outcome.kind == "done" and "Brave" in outcome.text
+    assert fake_sys.focused == ["Brave"]
+    assert hands.done[-1] == ("move", -960, 520)
+    assert not daemon._hands.user_moved()
+
+    # 4. External window action guards synthetic input and clears pinned monitor for next capture.
+    daemon._control_external("window", True)
+    assert daemon._hands.busy is True
+    daemon._control_external("window", False)
+    assert daemon._hands.busy is False
+    assert daemon._control_monitor is None
+
+    # 5. Ending control session cleans up pinned monitor state.
+    daemon._control_monitor = m3.rect
+    daemon._control_session(False)
+    assert daemon._control_monitor is None

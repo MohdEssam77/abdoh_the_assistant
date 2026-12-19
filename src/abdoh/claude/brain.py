@@ -1,9 +1,13 @@
 """The Claude "brain": one interface for Claude Code (subscription) and the API (key)."""
 
 import logging
+import os
 import sys
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -209,8 +213,8 @@ to read)
 ACTION draw: step N X,Y | <label>   (numbered steps, when you show a few at once)
 ACTION draw: text X,Y | <a short note>
 ACTION draw: clear   (takes your marks away)
-X and Y are pixels of the picture you got, from its top left corner; the message gives its \
-size. The mouse pointer is drawn in the picture: that's where they point ("what's this?"). \
+X and Y follow the coordinate range given with each picture, from its top left corner. \
+The mouse pointer is drawn in the picture: that's where they point ("what's this?"). \
 When the message lists the screen's elements (#12 button "Save"), write #12 instead of X,Y \
 for that element: it's exact (ACTION draw: point #12 | Save). A colour may come first: amber \
 for careful, red for a mistake, green for done (ACTION draw: red circle #7 | Wrong field). At \
@@ -232,6 +236,10 @@ ACTION do: key ctrl+s   (enter, tab, esc, backspace, ctrl+a, alt+tab, win+r, f5.
 turn: key tab tab enter)
 ACTION do: scroll down 5   (up, down, left, right; scroll down 5 at #4 for one part)
 ACTION do: drag #3 to X,Y
+ACTION do: screen 2   (moves the mouse to another monitor: number, left, middle, right, next, \
+previous, or its name; omit ACTION do: done if you still need to see or click on that screen next)
+ACTION do: focus Brave   (brings an open app on any monitor to the front and moves the mouse \
+onto it)
 ACTION do: wait 2   (seconds, for something to load)
 ACTION do: done   (silent finish: end the task in 1 round with NO extra screenshot and NO spoken \
 "Done.")
@@ -657,6 +665,78 @@ def stamp(prompt: str, now: datetime | None = None, state: str = "") -> str:
     return f"[{_date(now)}, {_time(now)}{extra}]\n{prompt}"
 
 
+def stamped_user(
+    prompt: str,
+    state: str = "",
+    *,
+    now: datetime | None = None,
+    before_state: bool = False,
+) -> str:
+    """Attach the current clock stamp and Abdoh's live state to a user message so the system
+    prompt stays 100% static and prefix-cacheable across turns."""
+    now = now or datetime.now()
+    clock = f"[{_date(now)}, {_time(now)}]"
+    if not state:
+        return f"{clock}\n{prompt}"
+    if before_state:
+        return f"{clock}\n[Abdoh now: {state}]\n{prompt}"
+    return f"[Abdoh now: {state}]\n{clock}\n{prompt}"
+
+
+_PROMPT_CACHE_LOCK = threading.Lock()
+_PROMPT_CACHE: dict[tuple, str] = {}
+_PROMPT_CACHE_MAX = 24
+
+
+def _file_stamp(path: Path) -> tuple[int, int]:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def _prompt_cache_key(
+    cfg: Config,
+    web: bool,
+    now_key: str,
+    home: Path | None,
+    folders: dict[str, Path] | None,
+    only: list[Path] | None,
+    stamped: bool,
+    connectors: list[str] | None,
+    about: str,
+    work: str,
+) -> tuple:
+    app = cfg.app_dir
+    files = (
+        _file_stamp(cfg.commands_path),
+        _file_stamp(app / "modes.yaml"),
+        _file_stamp(app / "roles.yaml"),
+        _file_stamp(app / "memory.yaml"),
+        _file_stamp(app / "displays.json"),
+        _file_stamp(app / "repeats.json"),
+        _file_stamp(app / "google" / "account.json"),
+        _file_stamp(app / "google" / "tokens.bin"),
+        _file_stamp(app / "mail" / "account.json"),
+        _file_stamp(app / "mail" / "password.bin"),
+    )
+    return (
+        sys.platform,
+        repr(asdict(cfg)),
+        files,
+        bool(web),
+        now_key,
+        str(home) if home is not None else "",
+        tuple((k, str(v)) for k, v in sorted((folders or {}).items())),
+        tuple(str(p) for p in (only or ())),
+        bool(stamped),
+        tuple(connectors or ()),
+        about,
+        work,
+    )
+
+
 def system_prompt(
     cfg: Config,
     web: bool = False,
@@ -674,6 +754,14 @@ def system_prompt(
     folder, or with `only`, just in those folders. `work`: the agent that does the work of an
     AI without tools (ACTION work), by name."""
     now = now or datetime.now()
+    now_key = "" if stamped else f"{_date(now)}|{_time(now)}"
+    cache_key = _prompt_cache_key(
+        cfg, web, now_key, home, folders, only, stamped, connectors, about, work
+    )
+    with _PROMPT_CACHE_LOCK:
+        cached = _PROMPT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
     files = ""
     if work and home is None:
         can = [WORK_FILES] if cfg.claude.allow_files else []
@@ -698,7 +786,7 @@ def system_prompt(
     else:
         actions = NO_ACTIONS.format(limits=limits)
     instructions = cfg.claude.instructions.strip()
-    return SYSTEM_PROMPT.format(
+    built = SYSTEM_PROMPT.format(
         platform=_platform(),
         sentences=cfg.claude.voice_reply_max_sentences,
         actions=actions,
@@ -732,6 +820,11 @@ def system_prompt(
         about=about,
         instructions=INSTRUCTIONS.format(text=instructions) if instructions else "",
     )
+    with _PROMPT_CACHE_LOCK:
+        if len(_PROMPT_CACHE) >= _PROMPT_CACHE_MAX:
+            _PROMPT_CACHE.clear()
+        _PROMPT_CACHE[cache_key] = built
+    return built
 
 
 # OpenRouter's model ids start with their maker: what to call the AI then.
@@ -830,6 +923,27 @@ def image_type(data: bytes | None) -> str:
     return "image/png"
 
 
+RAW_SYSTEM = "Follow the instructions in the user message precisely."
+
+
+def enter_apart(brain, seconds: float, *, raw: bool = False):
+    """Enter `brain.apart(seconds, raw=raw)` if supported, falling back cleanly for custom/fake
+    brains whose `apart(seconds)` does not take `raw`, or nullcontext when absent."""
+    import inspect
+    from contextlib import nullcontext
+
+    apart = getattr(brain, "apart", None)
+    if not callable(apart):
+        return nullcontext()
+    try:
+        params = inspect.signature(apart).parameters
+        if "raw" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return apart(seconds, raw=raw)
+    except (TypeError, ValueError):
+        pass
+    return apart(seconds)
+
+
 class Brain(ABC):
     name = "Claude"
     # Which AI account answers (abdoh.claude.health's names: code, api, openrouter, ...).
@@ -842,6 +956,28 @@ class Brain(ABC):
     on_step = None
     # How Abdoh is right now ("mode on: Work; voice replies on"), sent with every message.
     state = None
+
+    def _raw_mode(self) -> bool:
+        tls = getattr(self, "_apart_tls", None)
+        return bool(getattr(tls, "raw", False))
+
+    @contextmanager
+    def apart(self, seconds: float, *, raw: bool = False):
+        """Run this thread's questions apart from the main conversation. With `raw=True`
+        (e.g. Abdoh's browser agent), send only the caller's prompt without Abdoh's voice
+        system prompt or host tools."""
+        tls = getattr(self, "_apart_tls", None)
+        if tls is None:
+            tls = self._apart_tls = threading.local()
+        prev_raw = getattr(tls, "raw", False)
+        prev_sec = getattr(tls, "seconds", None)
+        tls.raw = bool(raw)
+        tls.seconds = seconds
+        try:
+            yield
+        finally:
+            tls.raw = prev_raw
+            tls.seconds = prev_sec
 
     def state_now(self) -> str:
         try:

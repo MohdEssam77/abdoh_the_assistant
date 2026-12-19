@@ -133,3 +133,59 @@ def test_the_registry_survives_a_broken_file(tmp_path):
     path = tmp_path / "displays.json"
     path.write_text("{not json")
     assert numbers(Displays(path, FakeBackend()).all()) == [1, 2, 3]
+
+
+def test_spatial_roles_and_finding_monitors_by_position(displays):
+    from abdoh.displays import spatial_roles
+
+    found = displays.all()
+    assert spatial_roles(found) == {
+        "path-laptop": "left",
+        "path-hp": "middle",
+        "path-wide": "right",
+    }
+    assert numbers(displays.find("left")) == [1]
+    assert numbers(displays.find("the middle monitor")) == [2]
+    assert numbers(displays.find("mid screen")) == [2]
+    assert numbers(displays.find("the right one")) == [3]
+    assert numbers(displays.find("primary")) == [3]
+    assert "(on, left)" in displays.summary()
+    assert "(on, middle)" in displays.summary()
+    assert "(on, right)" in displays.summary()
+
+
+def test_resolve_handles_relative_and_spatial_targets(displays):
+    found = displays.all()
+    left, mid, right = found[0], found[1], found[2]
+    assert displays.resolve("middle", left.rect).id == mid.id
+    assert displays.resolve("to the right monitor", left.rect).id == right.id
+    assert displays.resolve("next", left.rect).id == mid.id
+    assert displays.resolve("next", right.rect).id == left.id
+    assert displays.resolve("previous", left.rect).id == right.id
+    assert displays.resolve("current", mid.rect).id == mid.id
+    assert displays.resolve("screen 2", left.rect).id == mid.id
+    assert displays.resolve("laptop", right.rect).id == left.id
+
+
+def test_format_workspace_maps_windows_to_monitors(displays):
+    from abdoh.displays import format_workspace
+    from abdoh.system import OpenWindow
+
+    active = displays.all()
+    windows = [
+        OpenWindow(
+            1,
+            "abdoh_the_assistant - Antigravity",
+            "Antigravity",
+            (-3800, 20, 1800, 1000),
+            foreground=True,
+        ),  # fmt: skip
+        OpenWindow(2, "Amazon.de - Brave", "brave", (-1900, 0, 1900, 1040)),
+        OpenWindow(3, "notes.txt - Notepad", "notepad", (-1700, 100, 800, 600), minimized=True),
+    ]
+    note = format_workspace(active, windows, current_monitor=active[0].rect)
+    assert "Screen 1 (left, Laptop screen) [SHOWING THIS SCREEN]:" in note
+    assert 'Antigravity "abdoh_the_assistant" [active]' in note
+    assert 'Screen 2 (middle, HP 32f): Brave "Amazon.de", Notepad "notes.txt" (minimized)' in note
+    assert "Screen 3 (right, C34H89x): desktop" in note
+    assert "ACTION do: screen" in note

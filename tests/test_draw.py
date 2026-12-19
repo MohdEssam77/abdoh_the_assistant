@@ -183,6 +183,42 @@ def test_the_picture_note_says_its_size(tmp_path, monkeypatch):
     assert daemon._picture_note() == ""
 
 
+def test_gemini_uses_native_normalized_0_to_1000_coordinates(tmp_path, monkeypatch):
+    from abdoh.control import Controller
+    from abdoh.control.hands import FakeHands
+
+    daemon, _, _, _ = make_daemon(tmp_path)
+    overlay = daemon._ink = Overlay(threaded=False)
+
+    class GeminiStub:
+        def ai(self):
+            return "Gemini"
+
+    daemon.router.brain = GeminiStub()
+    mon = (0, 0, 1920, 1080)
+    seen = Seen(mon, (1568, 882))
+    monkeypatch.setattr(screen, "_seen", seen)
+
+    note = daemon._picture_note()
+    assert "normalized 0 to 1000" in note
+    assert "1568 x 882" not in note
+
+    # Exact Amazon box from live log: 500,305,645,870 maps cleanly onto 50%..64.5% x 30.5%..87%.
+    daemon._draw_on_screen("box 500,305,645,870 | 8.39€", True)
+    overlay.tick()
+    (box,) = overlay.marks()
+    assert box.points == [(960, 329), (1238, 940)]
+
+    # Exact Excel Dezember click: 688,920 maps cleanly onto 68.8% x 92.0% of the monitor.
+    hands = FakeHands()
+    daemon._hands = Controller(hands=hands, sleep=lambda _: None)
+    daemon._hands.start()
+    outcome = daemon._control_step("click 688,920 | Dezember tab", True)
+    assert outcome.kind == "done"
+    assert hands.done == [("click", 1321, 994, "left", 1)]
+    overlay.close()
+
+
 # ----- teaching step by step (story 270) -----
 
 

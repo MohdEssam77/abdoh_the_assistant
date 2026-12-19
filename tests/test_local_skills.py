@@ -381,6 +381,19 @@ def test_what_can_you_do(skills):
     assert skills.handle("what can you do") == HELP
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "i got it i got it thanks",
+        "oh no okay okay got it",
+        "okay thanks bye",
+        "alright got it thank you",
+    ],
+)
+def test_compound_closers_are_handled_locally(skills, text):
+    assert skills.handle(text) == ""
+
+
 # ----- what you say while Abdoh is talking -----
 
 
@@ -523,3 +536,50 @@ def test_a_reminder_asked_for_politely_is_set(skills):
     said = "Uh can you remind me on the seventeenth of December to call my sister?"
     reply = skills.handle(said.lower(), said)
     assert reply == "Okay, I'll remind you to call your sister on Thursday, December 17 at 9 AM."
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Uh start controlling my screen.",
+        "Start controlling my screen again.",
+        "Um, control my laptop again please",
+        "Turn control mode back on",
+        "Go ahead and control my computer now",
+    ],
+)
+def test_start_control_matches_spoken_fillers_and_again(phrase):
+    from abdoh.local_skills import start_control
+
+    assert start_control(phrase) is True
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Why are you controlling my screen?",
+        "Don't control the monitor",
+        "Stop controlling my screen",
+    ],
+)
+def test_start_control_rejects_questions_and_stops(phrase):
+    from abdoh.local_skills import start_control
+
+    assert start_control(phrase) is False
+
+
+def test_leading_hesitation_fillers_still_hit_local_skills(skills):
+    from abdoh.commands.matcher import strip_leading_fillers
+
+    assert strip_leading_fillers("uh play the music") == "play the music"
+    assert strip_leading_fillers("um uh turn off the lamps") == "turn off the lamps"
+    assert strip_leading_fillers("uh") == "uh"
+    assert strip_leading_fillers("uh hmm") == "uh hmm"
+    assert strip_leading_fillers("uh huh") == "uh huh"
+
+    assert skills.handle("uh play the music", "Uh play the music.") == ""
+    assert skills.computer.calls[-1] == ("media", "play_pause")
+    assert skills.handle("can you uh pause the music", "Can you uh pause the music?") == ""
+    assert skills.computer.calls[-1] == ("media", "play_pause")
+    assert skills.handle("um type hello world", "Um, type hello world") == ""
+    assert skills.computer.calls[-1] == ("type", "hello world")

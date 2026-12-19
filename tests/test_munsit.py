@@ -237,3 +237,31 @@ def test_the_key_and_choice_are_read_from_the_app_folder(tmp_path):
 def test_an_unknown_choice_goes_back_to_whisper(tmp_path):
     (tmp_path / "config.yaml").write_text('arabic_speech: "siri"\n', encoding="utf-8")
     assert load_config(tmp_path).arabic_speech == "whisper"
+
+
+def test_clear_english_and_german_skip_munsit_cloud_while_arabic_and_codeswitch_still_call_it(
+    tmp_path,
+):
+    from abdoh.audio.stt import clearly_non_arabic
+
+    assert clearly_non_arabic("What do I have to do today?")
+    assert clearly_non_arabic("Wie spät ist es heute?")
+    assert clearly_non_arabic("scroll down")
+    assert clearly_non_arabic("okay")
+    # Arabic phonetics and code-switched Arabic+English must NOT skip Munsit.
+    assert not clearly_non_arabic("Kay if hallak")
+    assert not clearly_non_arabic("shu il waqt")
+    assert not clearly_non_arabic("ifta Spotify")
+    assert not clearly_non_arabic("Spotify")
+    assert not clearly_non_arabic("")
+
+    calls = []
+
+    class EnParakeet:
+        def recognize(self, samples, sample_rate):
+            return "What do I have to do today?"
+
+    tr = ParakeetTranscriber(tmp_path, make_model=lambda *a, **k: EnParakeet())
+    tr.arabic = munsit_with({"text": "What do I have to do today?"}, calls=calls)
+    assert tr.transcribe(SPEECH) == "What do I have to do today?"
+    assert calls == []  # zero Munsit cloud calls for clear English!

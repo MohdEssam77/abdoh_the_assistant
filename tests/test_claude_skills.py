@@ -111,3 +111,27 @@ def test_screen_skill_keywords():
     assert not is_translate_request({"translate", "hello"})
     assert is_summarize_request({"summarise", "the", "screen"})
     assert not is_summarize_request({"summarize", "this", "article"})
+
+
+def test_wants_screen_detects_explicit_look_draw_and_recent_followups():
+    from abdoh.claude.skills import wants_screen
+
+    # Explicit screen/page/draw requests attach on Turn 1.
+    assert wants_screen("point at me what should i do in this page to merge the pull request")
+    assert wants_screen("what is on my screen right now")
+    assert wants_screen("look at my screen and tell me the error")
+    assert wants_screen("draw an arrow to the merge button", can_draw=True)
+    assert wants_screen("circle the submit button", can_draw=True)
+    assert wants_screen("show me where to click to export", can_draw=True)
+
+    # Recent-look follow-ups attach on Turn 1 only when recent_screen=True.
+    assert not wants_screen("okay im already down can you check it now", recent_screen=False)
+    assert wants_screen("okay im already down can you check it now", recent_screen=True)
+    assert wants_screen("how about now", recent_screen=True)
+
+    # Watch-mode setup, AI picture drawing, and normal questions stay text-only.
+    assert not wants_screen("look at my screen while i shop and suggest better options")
+    assert not wants_screen("watch my screen while i fill this form")
+    assert not wants_screen("draw a picture of a cool coffee mug")
+    assert not wants_screen("what does this error mean")
+    assert not wants_screen("what is the capital of japan")

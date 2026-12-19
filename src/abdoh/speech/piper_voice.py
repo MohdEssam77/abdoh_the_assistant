@@ -285,6 +285,40 @@ class PiperSpeaker(Speaker):
 
     # ----- speaking -----
 
+    def prepare(self, text: str):
+        """Synthesize `text` ahead of playback so sentence N+1 is ready the instant sentence N
+        finishes playing. Returns `(audio_or_source, rate)`, or `None` to fall back to `say()`."""
+        if not text.strip():
+            return None
+        language = text_language(text, self.language)
+        voice = self._voice_for(language)
+        if voice is None:
+            return None
+        streamed = getattr(voice, "stream_audio", None)
+        if streamed is not None:
+            try:
+                return streamed(text, self._length_scale())
+            except Exception as e:
+                log.warning("%s; the voice on this computer says it", e)
+                voice = self._voice_named(DEFAULT_VOICES.get(language))
+                if voice is None:
+                    return None
+        try:
+            own = getattr(voice, "synthesize_audio", None)
+            scale = self._length_scale()
+            return own(text, scale) if own else self._synthesize(voice, text, scale)
+        except Exception:
+            log.exception("Piper couldn't prepare that; falling back to say()")
+            return None
+
+    def play_prepared(self, prepared) -> None:
+        """Play audio previously synthesized by `prepare()`."""
+        if prepared is None:
+            return
+        self._stop.clear()
+        audio, rate = prepared
+        self._play(audio, rate)
+
     def say(self, text: str) -> None:
         if not text.strip():
             return

@@ -104,10 +104,18 @@ class Displays:
 
     def summary(self) -> str:
         """Which screens are connected and on, for Claude with every message:
-        "1 laptop (on), 2 HP 32f (off); not connected: 3 C34H89x"."""
+        "1 laptop (on, left), 2 HP 32f (on, right); not connected: 3 C34H89x"."""
         connected = self.all()
+        roles = spatial_roles(connected)
         ids = {d.id for d in connected}
-        text = ", ".join(f"{d.number} {d.label} ({'on' if d.active else 'off'})" for d in connected)
+
+        def _tag(d: Display) -> str:
+            if not d.active:
+                return "off"
+            role = roles.get(d.id)
+            return f"on, {role}" if role else "on"
+
+        text = ", ".join(f"{d.number} {d.label} ({_tag(d)})" for d in connected)
         missing = sorted((e for e in self._load() if e["id"] not in ids),
                          key=lambda e: e.get("number", 99))  # fmt: skip
         if missing:
@@ -158,6 +166,14 @@ class Displays:
             if match not in chosen:
                 chosen.append(match)
         return chosen
+
+    def resolve(
+        self, target: str, current_rect: tuple[int, int, int, int] | None = None
+    ) -> Display | None:
+        """Find one active display with a rect from a spoken/AI target: number ("2"), spatial
+        position ("left", "middle", "right"), relative ("next", "previous", "current"), or name
+        ("laptop", "TV")."""
+        return resolve_display(self.all(), target, current_rect)
 
     def numbers(self, displays: list[Display]) -> str:
         """Spoken: "screen 2", "screens 1 and 3"."""
@@ -244,6 +260,199 @@ def _gdi_number(gdi: str) -> int:
     return int(found.group(1)) if found else 99
 
 
+_SPATIAL_WORDS = {
+    "left": "left",
+    "leftmost": "left",
+    "left side": "left",
+    "middle": "middle",
+    "mid": "middle",
+    "center": "middle",
+    "centre": "middle",
+    "right": "right",
+    "rightmost": "right",
+    "right side": "right",
+    "top": "top",
+    "upper": "top",
+    "bottom": "bottom",
+    "lower": "bottom",
+}
+
+
+def spatial_roles(displays: list[Display]) -> dict[str, str]:
+    """Spatial labels ("left", "middle", "right", or "top"/"bottom") by display id for active
+    monitors that report coordinates. Empty when fewer than 2 active monitors have rects."""
+    on = [d for d in displays if d.active and d.rect]
+    if len(on) < 2:
+        return {}
+    centers = {
+        d.id: (d.rect[0] + d.rect[2] / 2.0, d.rect[1] + d.rect[3] / 2.0) for d in on if d.rect
+    }
+    xs = [c[0] for c in centers.values()]
+    ys = [c[1] for c in centers.values()]
+    horizontal = (max(xs) - min(xs)) >= (max(ys) - min(ys))
+    ordered = sorted(on, key=lambda d: centers[d.id] if horizontal else centers[d.id][::-1])
+    first, last = ("left", "right") if horizontal else ("top", "bottom")
+    roles: dict[str, str] = {ordered[0].id: first, ordered[-1].id: last}
+    if len(ordered) >= 3:
+        for mid in ordered[1:-1]:
+            roles[mid.id] = "middle"
+    return roles
+
+
+def resolve_display(
+    displays: list[Display],
+    target: str,
+    current_rect: tuple[int, int, int, int] | None = None,
+) -> Display | None:
+    """Resolve one active display with a rect from `displays` by number, spatial position
+    ("left", "middle", "right"), relative word ("next", "previous", "current"), or name."""
+    on = [d for d in displays if d.active and d.rect]
+    if not on:
+        return None
+    cleaned = re.sub(r"^(?:to|on|at)\s+", "", " ".join((target or "").lower().split()))
+    if not cleaned:
+        return None
+    ordered = sorted(on, key=lambda d: (d.rect[0] + d.rect[2] / 2.0, d.rect[1] + d.rect[3] / 2.0))
+    current = _display_for_rect(current_rect, ordered) if current_rect else None
+    rel = re.sub(r"\b(?:the|my|monitors?|screens?|displays?|one)\b", " ", cleaned)
+    rel = " ".join(rel.split())
+    if rel in ("current", "this", "here", "same"):
+        return current or ordered[0]
+    if rel in ("next", "other", "another"):
+        if len(ordered) < 2:
+            return ordered[0]
+        idx = ordered.index(current) if current in ordered else 0
+        return ordered[(idx + 1) % len(ordered)]
+    if rel in ("prev", "previous", "back", "last"):
+        if len(ordered) < 2:
+            return ordered[0]
+        idx = ordered.index(current) if current in ordered else 0
+        return ordered[(idx - 1) % len(ordered)]
+    stripped = re.sub(r"\b(?:the|my|monitors?|screens?|displays?|number|no)\b", " ", cleaned)
+    stripped = " ".join(stripped.split())
+    if not stripped:
+        return None
+    match = _find_one(stripped, on)
+    return match if match is not None and match.active and match.rect else None
+
+
+def _display_for_rect(rect: tuple[int, int, int, int], displays: list[Display]) -> Display | None:
+    if not displays:
+        return None
+    for d in displays:
+        if d.rect == rect:
+            return d
+    cx = rect[0] + rect[2] / 2.0
+    cy = rect[1] + rect[3] / 2.0
+
+    def _dist(d: Display) -> float:
+        dl, dt, dw, dh = d.rect or (0, 0, 0, 0)
+        dx = max(dl - cx, 0.0, cx - (dl + dw))
+        dy = max(dt - cy, 0.0, cy - (dt + dh))
+        return dx * dx + dy * dy
+
+    return min(displays, key=_dist)
+
+
+_PRETTY_PROGRAMS = {
+    "msedge": "Edge",
+    "code": "VS Code",
+    "winword": "Word",
+    "excel": "Excel",
+    "powerpnt": "PowerPoint",
+    "windowsterminal": "Terminal",
+    "wt": "Terminal",
+    "ms-teams": "Teams",
+    "explorer": "File Explorer",
+    "applicationframehost": "",
+}
+
+
+def _window_summary(win) -> str:
+    """Compact label for one open window: 'Brave "Amazon.de" [active]' or 'Notepad (minimized)'."""
+    raw_prog = (getattr(win, "program", "") or "").strip()
+    low = raw_prog.lower()
+    if low in _PRETTY_PROGRAMS:
+        app = _PRETTY_PROGRAMS[low]
+    elif raw_prog:
+        app = raw_prog[:1].upper() + raw_prog[1:]
+    else:
+        app = ""
+    title = " ".join((getattr(win, "title", "") or "").split())
+    # Drop trailing " - Brave" / " — Visual Studio Code" when the app name is already shown.
+    if app and title:
+        for sep in (" - ", " — ", " – ", " | "):
+            head, found, tail = title.rpartition(sep)
+            if found and head and (tail.lower() == app.lower() or tail.lower() == low):
+                title = head.strip()
+                break
+    if len(title) > 42:
+        title = title[:39].rstrip() + "..."
+    if app and title and title.lower() != app.lower():
+        text = f'{app} "{title}"'
+    else:
+        text = title or app or "Window"
+    if getattr(win, "foreground", False):
+        text += " [active]"
+    elif getattr(win, "minimized", False):
+        text += " (minimized)"
+    return text
+
+
+def format_workspace(
+    displays: list[Display],
+    windows: list,
+    current_monitor: tuple[int, int, int, int] | None = None,
+) -> str:
+    """Compact summary of active monitors (with left/middle/right roles and which monitor is in
+    the current screenshot) and the visible windows on each monitor, for the AI prompt."""
+    active = [d for d in displays if d.active and d.rect]
+    if not active:
+        return ""
+    roles = spatial_roles(active)
+    current = _display_for_rect(current_monitor, active) if current_monitor else None
+    buckets: dict[str, list] = {d.id: [] for d in active}
+    for win in windows or ():
+        rect = getattr(win, "rect", None)
+        if not rect:
+            continue
+        owner = _display_for_rect(rect, active)
+        if owner is not None:
+            buckets[owner.id].append(win)
+
+    def _pick_windows(items: list) -> str:
+        visible = [w for w in items if not getattr(w, "minimized", False)][:4]
+        minimized = [w for w in items if getattr(w, "minimized", False)][:2]
+        chosen = visible + minimized
+        return ", ".join(_window_summary(w) for w in chosen) if chosen else "desktop"
+
+    if len(active) == 1:
+        items = buckets[active[0].id]
+        if not items:
+            return ""
+        return (
+            f"\n(Open windows: {_pick_windows(items)}. "
+            "Use ACTION do: focus <app> to switch windows.)"
+        )
+
+    lines = ["\n(Screens & open windows:"]
+    for d in sorted(active, key=lambda x: x.number):
+        tags = []
+        role = roles.get(d.id)
+        if role:
+            tags.append(role)
+        if d.label:
+            tags.append(d.label)
+        tag_str = f" ({', '.join(tags)})" if tags else ""
+        here = " [SHOWING THIS SCREEN]" if current is not None and d.id == current.id else ""
+        lines.append(f"- Screen {d.number}{tag_str}{here}: {_pick_windows(buckets[d.id])}")
+    lines.append(
+        "To move the mouse to another screen and view it, use "
+        "ACTION do: screen <N|left|middle|right|name> (or ACTION do: focus <app>).)"
+    )
+    return "\n".join(lines)
+
+
 def _find_one(part: str, displays: list[Display]) -> Display | None:
     words = part.split()
     if len(words) == 1 and (words[0].isdigit() or words[0] in _ORDINALS):
@@ -256,6 +465,13 @@ def _find_one(part: str, displays: list[Display]) -> Display | None:
         if any(part == n or part in n.split() or (len(part) >= 3 and n.startswith(part))
                for n in names):  # fmt: skip
             return d
+    spatial = part[:-4].strip() if part.endswith(" one") else part
+    if spatial in ("primary", "main"):
+        return next((d for d in displays if d.active and d.primary), None)
+    wanted_role = _SPATIAL_WORDS.get(spatial)
+    if wanted_role:
+        roles = spatial_roles(displays)
+        return next((d for d in displays if d.active and roles.get(d.id) == wanted_role), None)
     return None
 
 

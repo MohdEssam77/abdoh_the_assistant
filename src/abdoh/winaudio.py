@@ -463,7 +463,7 @@ def app_sessions() -> list[AppSession]:
         return []
 
 
-def sounding_ids(seconds: float = 0.2, gap: float = 0.02) -> set[str]:
+def sounding_ids(seconds: float = 0.08, gap: float = 0.015) -> set[str]:
     """The mixer's sessions that really make sound now: their level isn't zero during
     `seconds`. A paused player (Brave, Spotify) stays "active" in Windows for a while, so
     that alone doesn't say it plays. Raises AudioError when it can't be read."""

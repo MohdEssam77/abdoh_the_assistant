@@ -234,7 +234,7 @@ def _launch(app: App) -> None:
 class AppIndex:
     """Finds an installed app by spoken name. Loaded once, refreshed when a name isn't found."""
 
-    REFRESH_SECONDS = 600
+    REFRESH_SECONDS = 1800
 
     def __init__(self, loader: Callable[[], list[App]] = load_start_apps, launch=_launch):
         self._loader = loader
@@ -242,6 +242,7 @@ class AppIndex:
         self._apps: list[App] | None = None
         self._loaded_at = 0.0
         self._lock = threading.Lock()
+        self._refreshing = False
 
     def load(self) -> None:
         try:
@@ -250,10 +251,14 @@ class AppIndex:
             log.warning("Couldn't list installed apps", exc_info=True)
             apps = []
         with self._lock:
-            self._apps, self._loaded_at = apps, time.monotonic()
+            self._apps, self._loaded_at, self._refreshing = apps, time.monotonic(), False
         log.info("Found %d installed apps", len(apps))
 
     def load_in_background(self) -> None:
+        with self._lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
         threading.Thread(target=self.load, name="abdoh-apps", daemon=True).start()
 
     def find(self, spoken: str) -> App | None:
@@ -263,6 +268,19 @@ class AppIndex:
             self.load()  # maybe it was installed since
             found = self._find(spoken)
         return found
+
+    def find_cached(self, spoken: str) -> App | None:
+        """Non-blocking lookup for speculative local-skill matching: never stalls the hot voice
+        path on a 2s PowerShell Start-Apps scan when an already-loaded index is stale."""
+        found = self._find(spoken)
+        if found is not None:
+            return found
+        if self._apps is None:
+            self.load()
+            return self._find(spoken)
+        if time.monotonic() - self._loaded_at > self.REFRESH_SECONDS:
+            self.load_in_background()
+        return None
 
     def _find(self, spoken: str) -> App | None:
         apps = self._apps or []

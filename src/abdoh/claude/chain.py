@@ -30,6 +30,7 @@ from abdoh.claude.brain import (
     UNREACHABLE,
     Brain,
     BrainError,
+    enter_apart,
 )
 
 log = logging.getLogger(__name__)
@@ -108,6 +109,7 @@ class ChainBrain(Brain):
         self._answering = self.accounts[0]
         # (account, back): another account answers now; back: one before it in the order
         self.on_switch: Callable[[str, bool], None] | None = None
+        self._apart_tls = threading.local()
 
     # ----- what the daemon sets on a brain goes to every account -----
 
@@ -226,12 +228,23 @@ class ChainBrain(Brain):
 
     # ----- asking -----
 
+    def _ensure_apart(self, brain: Brain) -> None:
+        active = getattr(self._apart_tls, "active", None)
+        if active is None:
+            return
+        seconds, raw, stack, entered = active
+        if id(brain) in entered:
+            return
+        entered.add(id(brain))
+        stack.enter_context(enter_apart(brain, seconds, raw=raw))
+
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
         failed: list[tuple[str, BrainError]] = []
         for account in self._order():
             brain = self.link(account)
             if brain is None:
                 continue
+            self._ensure_apart(brain)
             said = False
             inner = brain.stream(prompt, image_png)
             try:
@@ -327,14 +340,19 @@ class ChainBrain(Brain):
                 stop()
 
     @contextmanager
-    def apart(self, seconds: float):
-        """Each account that can asks this thread's questions in a conversation of its own."""
+    def apart(self, seconds: float, *, raw: bool = False):
+        """Each account (including any created lazily on fallback) asks this thread's questions
+        in a conversation of its own."""
+        prev = getattr(self._apart_tls, "active", None)
         with ExitStack() as stack:
-            for brain in self._each():
-                apart = getattr(brain, "apart", None)
-                if apart is not None:
-                    stack.enter_context(apart(seconds))
-            yield
+            entered: set[int] = set()
+            self._apart_tls.active = (seconds, bool(raw), stack, entered)
+            try:
+                for brain in self._each():
+                    self._ensure_apart(brain)
+                yield
+            finally:
+                self._apart_tls.active = prev
 
     def detach(self, seconds: float):
         """The reply being worked on goes on in the background (story 187): whichever

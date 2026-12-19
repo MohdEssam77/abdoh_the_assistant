@@ -40,10 +40,10 @@ def to_mp3(audio: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
     import lameenc
 
     encoder = lameenc.Encoder()
-    encoder.set_bit_rate(64)
+    encoder.set_bit_rate(32)  # 16 kHz mono speech: crisp for ASR, half the upload size
     encoder.set_in_sample_rate(sample_rate)
     encoder.set_channels(1)
-    encoder.set_quality(2)  # 2: high quality (7: fastest); short requests encode in milliseconds
+    encoder.set_quality(7)  # fastest LAME preset: encodes 3 s of speech in ~3 ms
     pcm = np.frombuffer(audio, dtype=np.int16).tobytes()
     return bytes(encoder.encode(pcm) + encoder.flush())
 
@@ -78,10 +78,22 @@ def is_arabic(text: str) -> bool:
     return len(_ARABIC.findall(text)) / len(letters) >= 0.25
 
 
-def _post(url: str, headers: dict, files: dict, data: dict, timeout: float):
-    import httpx  # comes with anthropic
+_HTTP_LOCK = threading.Lock()
+_HTTP_CLIENT = None
 
-    return httpx.post(url, headers=headers, files=files, data=data, timeout=timeout)
+
+def _http_client():
+    global _HTTP_CLIENT
+    with _HTTP_LOCK:
+        if _HTTP_CLIENT is None:
+            import httpx  # comes with anthropic
+
+            _HTTP_CLIENT = httpx.Client(timeout=TIMEOUT_SECONDS)
+        return _HTTP_CLIENT
+
+
+def _post(url: str, headers: dict, files: dict, data: dict, timeout: float):
+    return _http_client().post(url, headers=headers, files=files, data=data, timeout=timeout)
 
 
 class Munsit:

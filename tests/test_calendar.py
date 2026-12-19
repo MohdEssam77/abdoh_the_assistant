@@ -408,3 +408,26 @@ def test_the_ai_is_told_which_events_repeat(tmp_path):
     google.answer(EVENTS, Response(200, {"items": [lecture()]}))
     _, text = calendar_lookup(calendar, "list | 2026-12-21", now=NOW)
     assert "se lec | repeats" in text
+
+
+def test_events_cache_hits_and_invalidates_on_write(tmp_path):
+    calendar, google = calendar_at(tmp_path)
+    google.answer(EVENTS, Response(200, {"items": [event()]}), Response(200, {"items": []}))
+    start = datetime(2026, 12, 10, 0, 0, tzinfo=NOW.tzinfo)
+    end = datetime(2026, 12, 11, 0, 0, tzinfo=NOW.tzinfo)
+    assert len(calendar.events(start, end)) == 1
+    assert len(calendar.events(start, end)) == 1  # served from 30s TTL cache
+    assert len(google.sent) == 1
+    google.answer(f"{EVENTS}/e1", Response(204))
+    calendar.delete("e1", tell_guests=False)
+    assert calendar.events(start, end) == []  # invalidated on write
+    assert [s[0] for s in google.sent] == ["GET", "DELETE", "GET"]
+
+
+def test_today_schedule_prefetches_calendar_for_single_llm_round(tmp_path):
+    router, google, brain, _ = calendar_router(tmp_path, ["You have Dentist at 3 PM."])
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    reply = said(router, "What do I have to do today?")
+    assert reply == "You have Dentist at 3 PM."
+    assert len(brain.asked) == 1  # answered in 1 LLM round instead of 2
+    assert "<found>" in brain.asked[0] and "Dentist" in brain.asked[0]
