@@ -45,6 +45,11 @@ abdoh = "abdoh.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"abdoh_core.web" = [
+    "*.js", "*.css",
+    "vendor/katex/*", "vendor/katex/fonts/*", "vendor/katex/contrib/*",
+    "vendor/viz/*", "vendor/mermaid/*",
+]
 "abdoh.phone" = ["web/*"]
 "abdoh.ui" = [
     "web/*", "web/vendor/katex/*", "web/vendor/katex/fonts/*", "web/vendor/katex/contrib/*",
