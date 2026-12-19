@@ -520,9 +520,13 @@ def test_the_demo_has_the_lamp_choices_abdoh_has():
 
 
 def test_every_file_the_page_loads_exists():
+    from abdoh_core.web import SHARED_WEB_DIR
+    from abdoh_core.webview_util import LocalAssetServer
+
+    assets = LocalAssetServer(WEB_DIR, SHARED_WEB_DIR)
     html = INDEX.read_text(encoding="utf-8")
     for ref in re.findall(r'(?:src|href)="([^":#?]+)"', html):
-        assert (WEB_DIR / ref).is_file(), ref
+        assert assets.resolve_asset(ref) is not None, ref
     assert Path(WEB_DIR / "app.css").is_file()
 
 

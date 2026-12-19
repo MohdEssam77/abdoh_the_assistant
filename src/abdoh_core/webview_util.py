@@ -7,11 +7,36 @@ import logging
 import os
 import shutil
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from abdoh_core.web import SHARED_WEB_DIR
 
 log = logging.getLogger(__name__)
 
 WEBVIEW2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+ASSET_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".map": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+}
 
 
 def page_stamp(version: str, *web_dirs: Path) -> str:
@@ -123,3 +148,154 @@ def apply_window_theme(window, dark: bool, title: str = "Abdoh") -> None:
             dwm(ctypes.c_void_p(hwnd), 19, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
         log.debug("Couldn't update the window titlebar theme", exc_info=True)
+
+
+def _safe_join(root: Path, parts: list[str]) -> Path | None:
+    """Resolve ``parts`` under ``root``, rejecting traversal, hidden files, and symlinks outside."""
+    if not parts:
+        return None
+    for part in parts:
+        if (
+            not part
+            or part in (".", "..")
+            or part.startswith(".")
+            or "\\" in part
+            or "\x00" in part
+        ):
+            return None
+    base = root.resolve()
+    try:
+        candidate = base.joinpath(*parts).resolve()
+    except OSError:
+        return None
+    if not candidate.is_relative_to(base) or not candidate.is_file():
+        return None
+    return candidate
+
+
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        err = sys.exc_info()[1]
+        if isinstance(err, ConnectionError | TimeoutError):
+            log.debug("Local asset client disconnected: %s", err)
+        else:
+            log.debug("Local asset server error", exc_info=True)
+
+
+class LocalAssetServer:
+    """Tiny localhost static file server for desktop pywebview windows.
+
+    Serves ``app_web_dir`` first, falling back to ``shared_web_dir`` (``abdoh_core/web``) for
+    both root filenames (e.g. ``/markdown.js``, ``/vendor/katex/katex.min.js``) and ``/shared/*``.
+    Binds strictly to ``127.0.0.1:0`` (OS-assigned ephemeral port).
+    """
+
+    def __init__(
+        self,
+        app_web_dir: Path,
+        shared_web_dir: Path | None = None,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+    ) -> None:
+        self.app_web_dir = Path(app_web_dir)
+        self.shared_web_dir = Path(SHARED_WEB_DIR if shared_web_dir is None else shared_web_dir)
+        self.host = host
+        self._requested_port = port
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port: int = 0
+
+    def resolve_asset(self, url_path: str) -> Path | None:
+        """Map a request path to a safe file inside ``app_web_dir`` or ``shared_web_dir``."""
+        raw = unquote(urlsplit(url_path).path or "/")
+        if "\x00" in raw or "\\" in raw:
+            return None
+        trimmed = raw.lstrip("/") or "index.html"
+        parts = [p for p in trimmed.split("/") if p != ""]
+        if not parts:
+            parts = ["index.html"]
+        # Explicit /shared/... prefix serves directly from shared_web_dir
+        if parts[0] == "shared" and len(parts) > 1:
+            found = _safe_join(self.shared_web_dir, parts[1:])
+        else:
+            found = _safe_join(self.app_web_dir, parts)
+            if found is None:
+                found = _safe_join(self.shared_web_dir, parts)
+        if found is None or found.suffix.lower() not in ASSET_TYPES:
+            return None
+        return found
+
+    def start(self) -> str:
+        """Start serving in a background daemon thread and return the base URL."""
+        if self._server is not None:
+            return self.url("")
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            server_version = "AbdohLocal"
+            sys_version = ""
+
+            def log_message(self, fmt, *args) -> None:
+                log.debug("Assets: " + fmt, *args)
+
+            def _serve(self, head_only: bool = False) -> None:
+                path = owner.resolve_asset(self.path)
+                if path is None:
+                    body = b"Not found."
+                    self.send_response(404)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    if not head_only:
+                        self.wfile.write(body)
+                    return
+                data = path.read_bytes()
+                ctype = ASSET_TYPES[path.suffix.lower()]
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(data)
+
+            def do_GET(self) -> None:  # noqa: N802
+                self._serve(head_only=False)
+
+            def do_HEAD(self) -> None:  # noqa: N802
+                self._serve(head_only=True)
+
+        server = _QuietThreadingHTTPServer((self.host, self._requested_port), Handler)
+        self._server = server
+        self.port = int(server.server_address[1])
+        self._thread = threading.Thread(
+            target=server.serve_forever, name="abdoh-assets", daemon=True
+        )
+        self._thread.start()
+        return self.url("")
+
+    def url(self, path: str = "index.html") -> str:
+        if not self.port:
+            self.start()
+        rel = path.lstrip("/")
+        return f"http://{self.host}:{self.port}/{rel}"
+
+    def stop(self) -> None:
+        server, self._server = self._server, None
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        self.port = 0
+
+    def __enter__(self) -> LocalAssetServer:
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.stop()

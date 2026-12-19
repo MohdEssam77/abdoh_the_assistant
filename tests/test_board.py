@@ -346,7 +346,9 @@ def test_the_typist_writes_on_where_it_was():
 
 
 def test_katex_is_bundled_and_loaded_before_the_board():
-    katex = WEB / "vendor" / "katex"
+    from abdoh_core.web import SHARED_WEB_DIR
+
+    katex = SHARED_WEB_DIR / "vendor" / "katex"
     assert (katex / "katex.min.js").stat().st_size > 100_000
     assert (katex / "katex.min.css").exists() and (katex / "LICENSE").exists()
     assert len(list((katex / "fonts").glob("*.woff2"))) == 20
@@ -405,7 +407,9 @@ def test_what_a_drawing_attribute_may_be(name, value, allowed):
 
 
 def test_the_drawing_libraries_are_bundled_and_load_only_when_needed():
-    vendor = WEB / "vendor"
+    from abdoh_core.web import SHARED_WEB_DIR
+
+    vendor = SHARED_WEB_DIR / "vendor"
     assert (vendor / "viz" / "viz-global.js").stat().st_size > 1_000_000
     assert (vendor / "mermaid" / "mermaid.min.js").stat().st_size > 1_000_000
     assert (vendor / "mermaid" / "LICENSE").exists() and (vendor / "viz" / "README.md").exists()

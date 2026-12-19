@@ -29,12 +29,14 @@ from abdoh.phone.hub import (
 from abdoh.phone.media import SHOWN
 from abdoh.phone.remote import MAX_TEXT as MAX_INPUT_TEXT
 from abdoh.phone.remote import PhoneRefused, Remote
+from abdoh_core.web import SHARED_WEB_DIR
 
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-# The window's board (board.js and the libraries it draws with): the phone draws the same board.
-SHARED_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
+# Shared web assets live in abdoh_core/web; board.js stays in abdoh/ui/web.
+UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
+SHARED_DIR = SHARED_WEB_DIR
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HOST = "127.0.0.1"
 MAX_JSON = 64 * 1024
@@ -139,6 +141,7 @@ class PhoneApp:
         codoh=None,
         settings=None,
         remote=None,
+        ui_web: Path = UI_WEB_DIR,
     ):
         self.hub = hub
         self.phones = phones
@@ -147,6 +150,7 @@ class PhoneApp:
         self.codoh = codoh  # the app's Codoh, when it's there (a function: made when needed)
         self.web = Path(web)
         self.shared = Path(shared)
+        self.ui_web = Path(ui_web)
 
     def handle(self, method: str, path: str, headers: dict, body: bytes = b"") -> Response:
         """One request. `headers` with lowercase names."""
@@ -529,10 +533,14 @@ class PhoneApp:
         if method not in ("GET", "HEAD"):
             return error(405, "Not allowed.")
         name = "index.html" if route in ("", "/") else route.lstrip("/")
-        if name in SHARED or name.startswith("vendor/"):  # the window's own (stories 150, 241)
+        if name in SHARED or name.startswith("vendor/"):  # shared libs (abdoh_core/web) + board.js
             parts = name.split("/")
+            if not all(_PART.fullmatch(p) for p in parts):
+                return Response(404, b"Not found.", "text/plain; charset=utf-8")
             path = self.shared.joinpath(*parts)
-            if not all(_PART.fullmatch(p) for p in parts) or not path.is_file():
+            if not path.is_file() and name == "board.js":
+                path = self.ui_web / name
+            if not path.is_file():
                 return Response(404, b"Not found.", "text/plain; charset=utf-8")
         else:
             path = self.web / name

@@ -51,10 +51,7 @@ where = ["src"]
     "vendor/viz/*", "vendor/mermaid/*",
 ]
 "abdoh.phone" = ["web/*"]
-"abdoh.ui" = [
-    "web/*", "web/vendor/katex/*", "web/vendor/katex/fonts/*", "web/vendor/katex/contrib/*",
-    "web/vendor/viz/*", "web/vendor/mermaid/*",
-]
+"abdoh.ui" = ["web/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "abdoh.__version__" }

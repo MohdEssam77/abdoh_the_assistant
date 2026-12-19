@@ -3,11 +3,12 @@
 import json
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "abdoh" / "ui" / "web" / "split.js"
+from abdoh_core.web import SHARED_WEB_DIR
+
+SRC = SHARED_WEB_DIR / "split.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
 

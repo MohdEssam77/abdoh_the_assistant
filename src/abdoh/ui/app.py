@@ -13,8 +13,10 @@ from abdoh.config import Config
 from abdoh.events import Bus
 from abdoh.ui.api import AppApi, UiState
 from abdoh_core import webview_util as _wv
+from abdoh_core.web import SHARED_WEB_DIR
 from abdoh_core.webview_util import (
     WEBVIEW2_CLIENT,  # noqa: F401
+    LocalAssetServer,
     _registry_value,  # noqa: F401
     apply_window_theme,
     forget_old_page,
@@ -31,10 +33,14 @@ INDEX = WEB_DIR / "index.html"
 STORAGE = Path.home() / ".abdoh" / "webview"  # the page's own small storage (e.g. the theme)
 
 
-def page_stamp(version: str, web_dir: Path = WEB_DIR) -> str:
+def page_stamp(version: str, web_dir: Path | None = None, *extra_dirs: Path) -> str:
     """The version plus a fingerprint of the page's files: it changes with any change to the
     page, also when running from source between releases (the version stays the same then)."""
-    return _wv.page_stamp(version, web_dir)
+    if web_dir is None:
+        dirs = (WEB_DIR, SHARED_WEB_DIR, *extra_dirs)
+    else:
+        dirs = (web_dir, *extra_dirs)
+    return _wv.page_stamp(version, *dirs)
 
 
 POLL_SECONDS = 0.1
@@ -71,9 +77,11 @@ class WebWindow:
         self.restart_requested = False  # the page's Restart button
         self.api = AppApi(bus, self.state, cfg, window=self)
         self._theme = getattr(cfg, "theme", "system") or "system"
+        self._assets = LocalAssetServer(WEB_DIR, SHARED_WEB_DIR)
+        page_url = self._assets.url("index.html")
         self.window = webview.create_window(
             "Abdoh",
-            url=str(INDEX),
+            url=page_url,
             js_api=self.api,
             width=1100,
             height=740,
@@ -219,10 +227,12 @@ class WebWindow:
         elif kind == "quit":
             self._quitting.set()
             self.window.destroy()
+            self._stop_assets()
         elif kind == "restart":  # Abdoh restarts itself, when you said yes (a setting)
             self.restart_requested = True
             self._quitting.set()
             self.window.destroy()
+            self._stop_assets()
         else:
             if (
                 kind == "setting_changed"
@@ -242,10 +252,18 @@ class WebWindow:
                     log.exception("Couldn't show event %r", kind)
             self._quitting.wait(POLL_SECONDS)
 
+    def _stop_assets(self) -> None:
+        assets = getattr(self, "_assets", None)
+        if assets is not None:
+            assets.stop()
+
     def mainloop(self) -> None:
         from abdoh import __version__
 
         forget_old_page(STORAGE, page_stamp(__version__))
         gui = "edgechromium" if sys.platform == "win32" else None
-        self._webview.start(self._pump, gui=gui, private_mode=False, storage_path=str(STORAGE))
-        self._quitting.set()
+        try:
+            self._webview.start(self._pump, gui=gui, private_mode=False, storage_path=str(STORAGE))
+        finally:
+            self._quitting.set()
+            self._stop_assets()
