@@ -19,22 +19,28 @@ log = logging.getLogger(__name__)
 
 FOLDER = "models/parakeet-tdt-0.6b-v3-gpu"
 REPO = "istupakov/parakeet-tdt-0.6b-v3-onnx"
-REVISION = "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce"
+REVISION = "12905fe4f1766394867ef901b8ef4673a1f4fe2b"
 URL = "https://huggingface.co/{repo}/resolve/{revision}/{name}"
 # The full-size files: name -> (bytes, sha256).
 FILES = {
     "encoder-model.onnx": (
-        41770866,
-        "98a74b21b4cc0017c1e7030319a4a96f4a9506e50f0708f3a516d02a77c96bb1",
+        3410015,
+        "81107a685fe531b58219307cc59d10028d9253c65eade7aafac4f5c1827c86e9",
     ),
     "encoder-model.onnx.data": (
-        2435420160,
-        "9a22d372c51455c34f13405da2520baefb7125bd16981397561423ed32d24f36",
+        2476376064,
+        "81b62fa5b3f59c1efa380f7f8cf7ad58b524b77b1a7a4885b0f215212d0fc949",
     ),
     "decoder_joint-model.onnx": (
-        72520893,
-        "e978ddf6688527182c10fde2eb4b83068421648985ef23f7a86be732be8706c1",
+        72520894,
+        "71908bef686a06e9be1c75479cc9137bd577709ad1384bd197e432c1dc1da583",
     ),
+}
+# Earlier pinned revision (8f23f0c0) sizes so existing installs keep their already-downloaded model.
+_PREVIOUS_SIZES = {
+    "encoder-model.onnx": 41770866,
+    "encoder-model.onnx.data": 2435420160,
+    "decoder_joint-model.onnx": 72520893,
 }
 # The same in both models: copied from the compact one that ships with Abdoh.
 FROM_COMPACT = ("config.json", "vocab.txt", "nemo128.onnx")
@@ -58,7 +64,9 @@ def ready(folder: Path) -> bool:
     folder = Path(folder)
     if not all((folder / name).is_file() for name in FROM_COMPACT):
         return False
-    return all(_size(folder / name) == size for name, (size, _) in FILES.items())
+    if all(_size(folder / name) == size for name, (size, _) in FILES.items()):
+        return True
+    return all(_size(folder / name) == size for name, size in _PREVIOUS_SIZES.items())
 
 
 def _size(path: Path) -> int:

@@ -41,7 +41,7 @@ WHISPER_FILES = ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"]
 PARAKEET_DIR = MODELS_DIR / "parakeet-tdt-0.6b-v3"
 PARAKEET_URL = (
     "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/"
-    "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/{name}"
+    "12905fe4f1766394867ef901b8ef4673a1f4fe2b/{name}"
 )
 PARAKEET_FILES = [
     "config.json",
