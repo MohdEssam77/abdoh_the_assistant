@@ -40,6 +40,7 @@ build = ["pyinstaller>=6.0"]
 
 [project.scripts]
 abdoh = "abdoh.cli:main"
+codoh = "codoh.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -52,6 +53,8 @@ where = ["src"]
 ]
 "abdoh.phone" = ["web/*"]
 "abdoh.ui" = ["web/*"]
+"codoh.phone" = ["web/*"]
+"codoh.ui" = ["web/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "abdoh.__version__" }
