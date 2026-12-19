@@ -9,14 +9,9 @@ paired phone (`Authorization: Bearer <key>`).
 import json
 import logging
 import re
-import sys
-import threading
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from abdoh.phone.devices import FILE, SHORTCUTS, Phones, phone_name
 from abdoh.phone.files import MAX_UPLOAD
 from abdoh.phone.hub import (
     CAMERA_FOLDER,
@@ -29,6 +24,29 @@ from abdoh.phone.hub import (
 from abdoh.phone.media import SHOWN
 from abdoh.phone.remote import MAX_TEXT as MAX_INPUT_TEXT
 from abdoh.phone.remote import PhoneRefused, Remote
+from abdoh_core.phone.devices import FILE, SHORTCUTS, Phones
+from abdoh_core.phone.http_base import (
+    _NAME,  # noqa: F401
+    CHUNK,  # noqa: F401
+    HOST,
+    MAX_JSON,
+    MAX_VOICE,
+    MEDIA_SECURITY,
+    NOT_PAIRED,
+    OLD_CODE,
+    SECURITY,  # noqa: F401
+    TYPES,  # noqa: F401
+    BadRequestError,
+    PhoneHTTPBase,
+    PhoneHTTPServer,
+    Response,
+    _QuietThreadingHTTPServer,
+    answer,
+    bearer_token,
+    error,
+    make_handler,
+    parse_json,
+)
 from abdoh_core.web import SHARED_WEB_DIR
 
 log = logging.getLogger(__name__)
@@ -37,78 +55,20 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 # Shared web assets live in abdoh_core/web; board.js stays in abdoh/ui/web.
 UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
-_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-HOST = "127.0.0.1"
-MAX_JSON = 64 * 1024
 # the window's scripts, for the phone
 SHARED = ("board.js", "markdown.js", "mentions.js", "graph.js", "logos.js")
-MAX_VOICE = 60 * 16000 * 2  # a minute of 16 kHz 16-bit audio
-TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".webmanifest": "application/manifest+json",
-    ".json": "application/json",
-    ".png": "image/png",
-    ".svg": "image/svg+xml",
-    ".woff2": "font/woff2",
-    ".woff": "font/woff",
-    ".ttf": "font/ttf",
-}
-SECURITY = {
-    "Content-Security-Policy": (
-        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
-        "style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; "
-        "connect-src 'self'; "
-        "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-    ),
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "X-Frame-Options": "DENY",
-}
-# A picture or file behind a secret link: never run as a page of this site.
-MEDIA_SECURITY = {
-    "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; "
-    "style-src 'unsafe-inline'",
-    "Cache-Control": "private, max-age=3600",
-}
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
-CHUNK = 256 * 1024
-NOT_PAIRED = "This phone isn't paired with Abdoh. Scan the code in Settings → Phone again."
-OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone."
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
 # its key is gone.
 SHORTCUT_ROUTES = frozenset({"/api/ask", "/api/share", "/api/look"})
 SHORTCUT_GONE = ("Abdoh doesn't know this Shortcut any more. Set it up again: Add to Siri, in "
                  "Abdoh on your phone.")  # fmt: skip
 ONLY_ASKS = "A Shortcut may only ask Abdoh things."
-_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
-
-
-@dataclass
-class Response:
-    status: int
-    body: bytes = b""
-    type: str = "application/json"
-    headers: dict = field(default_factory=dict)
-    path: Path | None = None  # a file sent from disk instead of `body`: from `start`, `size` bytes
-    start: int = 0
-    size: int = 0
-
-
-def answer(data, status: int = 200) -> Response:
-    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-    return Response(status, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
-
-
-def error(status: int, message: str) -> Response:
-    return answer({"error": message}, status)
 
 
 def _bearer(headers: dict) -> str | None:
-    value = headers.get("authorization") or ""
-    return value[7:].strip() if value[:7].lower() == "bearer " else None
+    return bearer_token(headers)
 
 
 def _spoken(response: Response, text: str = "") -> Response:
@@ -123,15 +83,12 @@ def _spoken(response: Response, text: str = "") -> Response:
 
 def _json(body: bytes) -> dict:
     try:
-        data = json.loads(body.decode("utf-8") or "{}")
-    except (UnicodeDecodeError, ValueError):
-        raise PhoneError("That request wasn't readable.") from None
-    if not isinstance(data, dict):
-        raise PhoneError("That request wasn't readable.")
-    return data
+        return parse_json(body, 0)
+    except BadRequestError as e:
+        raise PhoneError(str(e)) from None
 
 
-class PhoneApp:
+class PhoneApp(PhoneHTTPBase):
     def __init__(
         self,
         hub: PhoneHub,
@@ -143,27 +100,43 @@ class PhoneApp:
         remote=None,
         ui_web: Path = UI_WEB_DIR,
     ):
+        super().__init__(
+            phones,
+            web,
+            shared_dir=shared,
+            extra_web_dirs=(ui_web,),
+            shared_names=SHARED,
+            app_name="Abdoh",
+            not_paired_message=NOT_PAIRED,
+            old_code_message=OLD_CODE,
+        )
         self.hub = hub
-        self.phones = phones
         self.remote = remote  # the phone as a remote control (remote.py), or None
         self.settings = settings  # (view(), change(key, value)): Abdoh's own settings
         self.codoh = codoh  # the app's Codoh, when it's there (a function: made when needed)
-        self.web = Path(web)
-        self.shared = Path(shared)
         self.ui_web = Path(ui_web)
+
+    def _push_store(self):
+        return self.hub.push
+
+    def handle_non_api(
+        self, method: str, route: str, query: dict, headers: dict
+    ) -> Response | None:
+        media = _MEDIA.fullmatch(route)
+        if media:
+            return self._media(method, media.group(1), query, headers)
+        if method == "POST" and route == "/share":  # Android's share sheet, without the app's
+            return Response(303, b"", "text/plain", {"Location": "/?shared=0"})  # service worker
+        return None
 
     def handle(self, method: str, path: str, headers: dict, body: bytes = b"") -> Response:
         """One request. `headers` with lowercase names."""
         url = urlsplit(path)
         route = url.path
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
-        media = _MEDIA.fullmatch(route)
-        if media:
-            return self._media(method, media.group(1), query, headers)
-        if method == "POST" and route == "/share":  # Android's share sheet, without the app's
-            return Response(303, b"", "text/plain", {"Location": "/?shared=0"})  # service worker
         if not route.startswith("/api/"):
-            return self._static(method, route)
+            custom = self.handle_non_api(method, route, query, headers)
+            return custom if custom is not None else self.serve_static(method, route)
         response = self._checked(method, route, query, headers, body)
         if route in SHORTCUT_ROUTES and response.status >= 400:  # Siri says why
             return _spoken(response, SHORTCUT_GONE if response.status == 401 else "")
@@ -174,27 +147,21 @@ class PhoneApp:
             if route == "/api/pair":
                 if method != "POST":
                     return error(405, "Not allowed.")
-                return self._pair(headers, body)
-            phone = self.phones.check(_bearer(headers))
+                return self.pair_request(headers, body)
+            phone = self.authenticate(headers)
             if phone is None:
-                return error(401, NOT_PAIRED)
+                return error(401, self.not_paired_message)
             if phone.get("kind") == SHORTCUTS and route not in SHORTCUT_ROUTES:
                 return error(403, ONLY_ASKS)
             return self._api(method, route, query, body, phone)
+        except BadRequestError as e:
+            return error(400, str(e))
         except PhoneGone as e:
             return error(410, str(e))
         except PhoneRefused as e:
             return error(403, str(e))
         except PhoneError as e:
             return error(400, str(e))
-
-    def _pair(self, headers: dict, body: bytes) -> Response:
-        data = _json(body[:MAX_JSON])
-        name = data.get("name") or phone_name(headers.get("user-agent", ""))
-        key = self.phones.pair(str(data.get("code") or ""), str(name))
-        if key is None:
-            return error(403, OLD_CODE)
-        return answer({"key": key})
 
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         """Codoh from the phone (phone/codoh.py)."""
@@ -275,8 +242,12 @@ class PhoneApp:
             return answer(self.hub.commands())
         if method == "GET" and route == "/api/lamps":  # the lamps, as they are now (story 161)
             return answer(self.hub.lamps())
+        if route == "/api/push/key":
+            if method != "GET":
+                return error(405, "Not allowed.")
+            return self.push_key_request(phone)
         if route == "/api/push":  # notifications on this phone (story 158)
-            return self._push(method, body, phone)
+            return self.push_request(method, body, phone)
         if route == "/api/settings":  # the phone's Settings (story 157)
             if self.settings is None:
                 raise PhoneError("Abdoh's settings can't be changed from here.")
@@ -423,33 +394,10 @@ class PhoneApp:
                              bool(data.get("speak")), phone["id"])  # fmt: skip
             return answer({"ok": True})
         if route == "/api/forget":
-            self.phones.remove(phone["id"])
             if self.remote is not None:
                 self.remote.forget(phone["id"])  # unpaired mid-use: the mouse is let go
-            return answer({"ok": True})
+            return self.forget_request(phone)
         return error(404, "Not found.")
-
-    def _push(self, method: str, body: bytes, phone: dict) -> Response:
-        """GET: the key the page subscribes with, and whether this phone gets notifications.
-        POST {subscription}: on; {off: true}: off."""
-        from abdoh.phone.push import PushProblem
-
-        push = self.hub.push
-        if push is None:
-            raise PhoneError("Abdoh can't send notifications from here.")
-        if method == "GET":
-            return answer({"ok": True, "key": push.key(), "on": push.has(phone["id"])})
-        if method != "POST":
-            return error(405, "Not allowed.")
-        data = _json(body[:MAX_JSON])
-        if data.get("off"):
-            push.unsubscribe(phone["id"])
-            return answer({"ok": True, "on": False})
-        try:
-            push.subscribe(phone["id"], data.get("subscription"))
-        except PushProblem as e:
-            raise PhoneError(str(e)) from e
-        return answer({"ok": True, "on": True})
 
     def upload(self, headers: dict, path: str, reader, length: int) -> Response:
         """POST /api/upload?name=...: a file from the phone, its bytes read from `reader` a
@@ -530,178 +478,56 @@ class PhoneApp:
         return Response(status, b"", kind, extra, path=found.path, start=start, size=length)
 
     def _static(self, method: str, route: str) -> Response:
-        if method not in ("GET", "HEAD"):
-            return error(405, "Not allowed.")
-        name = "index.html" if route in ("", "/") else route.lstrip("/")
-        if name in SHARED or name.startswith("vendor/"):  # shared libs (abdoh_core/web) + board.js
-            parts = name.split("/")
-            if not all(_PART.fullmatch(p) for p in parts):
-                return Response(404, b"Not found.", "text/plain; charset=utf-8")
-            path = self.shared.joinpath(*parts)
-            if not path.is_file() and name == "board.js":
-                path = self.ui_web / name
-            if not path.is_file():
-                return Response(404, b"Not found.", "text/plain; charset=utf-8")
-        else:
-            path = self.web / name
-            if not _NAME.fullmatch(name) or not path.is_file():
-                return Response(404, b"Not found.", "text/plain; charset=utf-8")
-        kind = TYPES.get(path.suffix)
-        if kind is None:
-            return Response(404, b"Not found.", "text/plain; charset=utf-8")
-        return Response(200, path.read_bytes(), kind, {"Cache-Control": "no-cache"})
+        return self.serve_static(method, route)
 
 
 _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", "/api/forget",
            "/api/controls", "/api/control", "/api/call", "/api/screen", "/api/clipboard",
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
-           "/api/settings", "/api/push", "/api/presence", "/api/input",
+           "/api/settings", "/api/push", "/api/push/key", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
            "/api/shortcut", "/api/camera", "/api/where", "/api/look"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-        server_version = "Abdoh"
-        sys_version = ""
-        timeout = 60
+    streams = {
+        "/api/upload": lambda h, p, r, n: app.upload(h, p, r, n),
+        "/api/share": lambda h, _p, r, n: app.share(h, r, n),
+        "/api/look": lambda h, _p, r, n: app.look(h, r, n),
+    }
+    base = make_handler(
+        app,
+        server_name="Abdoh",
+        max_body=MAX_VOICE + MAX_JSON,
+        stream_routes=streams,
+        max_drain=MAX_UPLOAD,
+    )
 
-        def log_message(self, fmt, *args) -> None:  # not on the console
-            log.debug("Phone: " + fmt, *args)
-
-        def _serve(self, method: str) -> None:
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                length = -1
-            if method == "POST" and urlsplit(self.path).path == "/api/upload" and length >= 0:
-                self._upload(length)
-                return
-            if method == "POST" and urlsplit(self.path).path == "/api/share" and length >= 0:
-                self._upload(length, share=True)  # a file from the share sheet, a piece at a time
-                return
-            if method == "POST" and urlsplit(self.path).path == "/api/look" and length >= 0:
-                self._upload(length, look=True)  # the phone's screenshot, a piece at a time
-                return
-            if length < 0 or length > MAX_VOICE + MAX_JSON:
-                self.close_connection = True
-                self._send(error(413, "That's too big."), method)
-                return
-            body = self.rfile.read(length) if length else b""
-            headers = {k.lower(): v for k, v in self.headers.items()}
-            try:
-                response = app.handle(method, self.path, headers, body)
-            except Exception:
-                log.exception("The phone page's request failed: %s %s", method, self.path)
-                response = error(500, "Something went wrong on your computer.")
-            self._send(response, method)
-
+    class Handler(base):
         def _upload(self, length: int, share: bool = False, look: bool = False) -> None:
-            headers = {k.lower(): v for k, v in self.headers.items()}
-            reader = _Counted(self.rfile)
-            try:
-                if look:
-                    response = app.look(headers, reader, length)
-                elif share:
-                    response = app.share(headers, reader, length)
-                else:
-                    response = app.upload(headers, self.path, reader, length)
-            except Exception:
-                log.exception("A file from the phone couldn't be saved")
-                response = error(500, "Something went wrong on your computer.")
-            if response.status != 200:
-                left = length - reader.count
-                if response.status != 401 and 0 < left <= MAX_UPLOAD:  # so the phone hears why
-                    while left > 0 and (piece := self.rfile.read(min(CHUNK, left))):
-                        left -= len(piece)
-                self.close_connection = True
-            self._send(response, "POST")
-
-        def _send(self, response: Response, method: str) -> None:
-            self.send_response(response.status)
-            for name, value in {**SECURITY, **response.headers}.items():
-                self.send_header(name, value)
-            self.send_header("Content-Type", response.type)
-            size = response.size if response.path is not None else len(response.body)
-            self.send_header("Content-Length", str(size))
-            self.end_headers()
-            if method == "HEAD":
-                return
-            if response.path is None:
-                self.wfile.write(response.body)
-                return
-            with open(response.path, "rb") as file:  # a piece at a time, never all of it
-                file.seek(response.start)
-                left = response.size
-                while left > 0:
-                    piece = file.read(min(CHUNK, left))
-                    if not piece:
-                        break
-                    self.wfile.write(piece)
-                    left -= len(piece)
-
-        def do_GET(self) -> None:  # noqa: N802 - http.server's names
-            self._serve("GET")
-
-        def do_HEAD(self) -> None:  # noqa: N802
-            self._serve("HEAD")
-
-        def do_POST(self) -> None:  # noqa: N802
-            self._serve("POST")
+            route = "/api/look" if look else ("/api/share" if share else "/api/upload")
+            self._stream(streams[route], length)
 
     return Handler
 
 
-class _Counted:
-    """A reader that counts what was read (an upload: what's left of it)."""
-
-    def __init__(self, raw):
-        self.raw = raw
-        self.count = 0
-
-    def read(self, size: int = -1) -> bytes:
-        piece = self.raw.read(size)
-        self.count += len(piece)
-        return piece
+class _Server(_QuietThreadingHTTPServer):
+    logger = log
 
 
-class _Server(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def handle_error(self, request, client_address) -> None:
-        """To the log, not the console (the app has none). A phone that hung up (it went to
-        the background, or lost its network) is normal."""
-        error = sys.exc_info()[1]
-        if isinstance(error, ConnectionError | TimeoutError):
-            log.debug("The phone hung up: %s", error)
-        else:
-            log.exception("The phone page's connection failed")
-
-
-class PhoneServer:
+class PhoneServer(PhoneHTTPServer):
     """The HTTP server around a PhoneApp, on its own thread."""
 
     def __init__(self, app: PhoneApp, port: int, host: str = HOST):
-        self.app = app
-        self.port = port
-        self.host = host
-        self._server: ThreadingHTTPServer | None = None
-
-    def start(self) -> None:
-        """Raises OSError if the port is taken."""
-        server = _Server((self.host, self.port), _handler(self.app))
-        self._server = server
-        thread = threading.Thread(target=server.serve_forever, name="abdoh-phone", daemon=True)
-        thread.start()
-        log.info("The phone page is on http://%s:%d", self.host, self.port)
-
-    def stop(self) -> None:
-        server, self._server = self._server, None
-        if server is not None:
-            server.shutdown()
-            server.server_close()
-            log.info("The phone page stopped")
+        super().__init__(
+            app,
+            port,
+            host=host,
+            server_name="Abdoh",
+            thread_name="abdoh-phone",
+            handler_class=_handler(app),
+            server_class=_Server,
+        )
 
 
 class PhoneService:
@@ -713,11 +539,11 @@ class PhoneService:
                  alarms=None, cancel_alarm=None, remote_allowed=None, lamps=None,
                  commands=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
-        from abdoh.phone.push import KEYS_FILE, Notifications
+        from abdoh_core.phone.push import KEYS_FILE, PushStore
 
         self.port = cfg.phone_port
         self.phones = Phones(cfg.app_dir / FILE)
-        self.push = Notifications(self.phones, cfg.app_dir / KEYS_FILE)
+        self.push = PushStore(self.phones, cfg.app_dir / KEYS_FILE)
         self.hub = PhoneHub(bus, hear=hear, voice=voice, modes=modes, screen=screen,
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
                             set_clipboard=set_clipboard, live=live, push=self.push,

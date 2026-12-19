@@ -395,13 +395,14 @@ def make_handler(
 
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    logger = log
 
     def handle_error(self, request, client_address) -> None:
         err = sys.exc_info()[1]
         if isinstance(err, ConnectionError | TimeoutError):
-            log.debug("The phone hung up: %s", err)
+            self.logger.debug("The phone hung up: %s", err)
         else:
-            log.exception("The phone page's connection failed")
+            self.logger.exception("The phone page's connection failed")
 
 
 class PhoneHTTPServer:
@@ -416,6 +417,7 @@ class PhoneHTTPServer:
         server_name: str = "Abdoh",
         thread_name: str = "abdoh-phone",
         handler_class=None,
+        server_class=_QuietThreadingHTTPServer,
     ):
         self.app = app
         self.port = int(port)
@@ -423,12 +425,13 @@ class PhoneHTTPServer:
         self.server_name = server_name
         self.thread_name = thread_name
         self._handler_class = handler_class
+        self._server_class = server_class
         self._server: ThreadingHTTPServer | None = None
 
     def start(self) -> None:
         """Bind `self.host:self.port` and start serving in a daemon thread. Raises OSError."""
         handler = self._handler_class or make_handler(self.app, server_name=self.server_name)
-        server = _QuietThreadingHTTPServer((self.host, self.port), handler)
+        server = self._server_class((self.host, self.port), handler)
         self.port = int(server.server_address[1])
         self._server = server
         thread = threading.Thread(target=server.serve_forever, name=self.thread_name, daemon=True)

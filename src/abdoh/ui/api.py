@@ -30,10 +30,36 @@ log = logging.getLogger(__name__)
 MIC_VOLUME = 90  # what "turn my microphone up" sets it to
 DANGEROUS_ATTACHMENT_EXTENSIONS = frozenset(
     {
-        ".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe",
-        ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".scr", ".msi", ".msp",
-        ".pif", ".reg", ".cpl", ".dll", ".jar", ".msc", ".vb", ".sct", ".inf",
-        ".url", ".application", ".appref-ms",
+        ".exe",
+        ".bat",
+        ".cmd",
+        ".com",
+        ".ps1",
+        ".psm1",
+        ".psd1",
+        ".vbs",
+        ".vbe",
+        ".js",
+        ".jse",
+        ".wsf",
+        ".wsh",
+        ".hta",
+        ".lnk",
+        ".scr",
+        ".msi",
+        ".msp",
+        ".pif",
+        ".reg",
+        ".cpl",
+        ".dll",
+        ".jar",
+        ".msc",
+        ".vb",
+        ".sct",
+        ".inf",
+        ".url",
+        ".application",
+        ".appref-ms",
     }
 )
 
@@ -1512,9 +1538,9 @@ class AppApi:
 
     def _tailscale(self):
         if getattr(self, "_tailscale_cli", None) is None:
-            from abdoh.phone.tailscale import Tailscale
+            from abdoh_core.phone.tailscale import Tailscale
 
-            self._tailscale_cli = Tailscale()
+            self._tailscale_cli = Tailscale(https_port=443)
         return self._tailscale_cli
 
     def _phones(self):
@@ -1528,7 +1554,7 @@ class AppApi:
 
     def phone_state(self) -> dict:
         """Settings → Phone: the switch, Tailscale's state, the paired phones."""
-        from abdoh.phone.tailscale import DOWNLOAD
+        from abdoh_core.phone.tailscale import DOWNLOAD
 
         cfg = self._config()
         service = getattr(self._daemon, "phone", None)
@@ -1552,9 +1578,8 @@ class AppApi:
 
     def phone_pair(self) -> dict:
         """A one-time pairing link for a new phone, and its QR code (SVG)."""
-        import segno
-
-        from abdoh.phone.devices import CODE_SECONDS
+        from abdoh_core.phone.devices import CODE_SECONDS
+        from abdoh_core.phone.http_base import qr_svg
 
         service = getattr(self._daemon, "phone", None)
         if service is None:
@@ -1564,7 +1589,7 @@ class AppApi:
             return {"ok": False, "error": "Finish the Tailscale steps above first."}
         code = service.phones.new_code()
         url = f"{tailscale['address']}/#pair={code}"
-        qr = segno.make(url, error="m").svg_inline(scale=5, border=2, dark="#111", light="#fff")
+        qr = qr_svg(url)
         return {"ok": True, "url": url, "code": code, "qr": qr, "minutes": CODE_SECONDS // 60}
 
     def phone_remove(self, phone_id) -> dict:
