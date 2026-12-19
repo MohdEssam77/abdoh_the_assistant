@@ -62,7 +62,7 @@ window.PhoneCodoh = (() => {
 
   const P = {
     open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
-    chatId: "", chat: null, rev: 0, items: new Map(), order: [], running: false, status: "", seconds: 0, queue: [], paused: false,
+    chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", seconds: 0, queue: [], paused: false,
     route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
     models: null, control: null, term: { id: "", since: 0, timer: null },
   };
@@ -764,6 +764,8 @@ window.PhoneCodoh = (() => {
       }
       nodes.push(known.node);
     }
+    const pending = P.sending.filter((s) => s.chatId === P.chatId);
+    for (const s of pending) nodes.push(s.node);
     if (!nodes.length) nodes.push(el("div", { class: "pc-start" }, icon("code"), el("b", {}, "Nothing here yet"), el("small", {}, "Tell Codoh what to build, fix or explain.")));
     if (P.running) nodes.push(workingLine());
     thread.replaceChildren(...nodes);
@@ -1129,19 +1131,42 @@ window.PhoneCodoh = (() => {
     composerState();
   }
 
+  function pendingNode(text, attachments) {
+    const parts = splitQuote(text);
+    return el("div", { class: "pc-msg user deciding sending" },
+      el("div", { class: "pc-bubble" }, parts.quote ? el("div", { class: "pc-quote" }, parts.quote) : null, parts.rest,
+        (attachments || []).length ? el("div", { class: "pc-msg-atts" }, attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
+      el("div", { class: "pc-react deciding" }, el("span", { class: "pc-react-e" }, "…"), "Deciding…"));
+  }
+
   async function send(text, route) {
     text = String(text || "").trim();
     if (!text && !P.attachments.length) return;
+    const chatId = P.chatId;
     const box = document.getElementById("pc-input");
-    const atts = P.attachments;
-    const body = { id: P.chatId, text, attachments: atts, route: P.running ? route : "" };
+    const atts = [...P.attachments];
+    const body = { id: chatId, text, attachments: atts, route: P.running ? route : "" };
     if (box) { box.value = ""; box.style.height = "auto"; }
     P.attachments = [];
     composerState();
+    const entry = { chatId, node: pendingNode(text, atts) };
+    P.sending.push(entry);
+    drawThread();
+    toEnd(true);
     const r = await tryCall("POST", "/api/codoh/send", body);
-    if (!r || !r.ok) { if (box && !box.value) box.value = text; P.attachments = atts; composerState(); return; }
+    P.sending = P.sending.filter((s) => s !== entry);
+    if (!r || !r.ok) {
+      if (P.chatId === chatId) {
+        if (box && !box.value) box.value = text;
+        P.attachments = atts;
+        composerState();
+        drawThread();
+      }
+      return;
+    }
     if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");
     P.atEnd = true;
+    drawThread();
   }
 
   async function stop() {

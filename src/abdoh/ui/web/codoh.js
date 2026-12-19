@@ -100,7 +100,7 @@
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
     state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
-    rev: 0, nodes: new Map(), items: new Map(), running: false, status: "", seconds: 0,
+    rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), quote: null,
@@ -1220,7 +1220,7 @@
     const input = el("input", { class: "cx-find-input", type: "text", value: query, spellcheck: "false",
       placeholder: scope === "preview" ? "Find in this file" : "Find in this chat", "aria-label": scope === "preview" ? "Find in this file" : "Find in this chat" });
     const count = el("small", { class: "cx-find-count", "aria-live": "polite" });
-    const bar = el("div", { class: "cx-find", id: "cx-find", role: "search" }, icon("search", "small"), input, count,
+    const bar = el("div", { class: "cx-findbar", id: "cx-find", role: "search" }, icon("search", "small"), input, count,
       el("button", { class: "cx-icon-btn", type: "button", title: "Previous (Shift+Enter)", onclick: () => findStep(-1) }, el("span", { class: "cx-find-up" }, icon("down", "small"))),
       el("button", { class: "cx-icon-btn", type: "button", title: "Next (Enter)", onclick: () => findStep(1) }, icon("down", "small")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Close (Esc)", onclick: () => closeFind() }, icon("x", "small")));
@@ -3836,6 +3836,31 @@
     }));
   }
 
+  function pendingNode(text, attachments = []) {
+    const parts = splitQuote(text);
+    return el("div", { class: "cx-msg user routed deciding sending" },
+      el("div", { class: "cx-bubble" },
+        parts.quote ? quoteNode(parts.quote) : null,
+        userText(parts.rest),
+        attachments.length
+          ? el("div", { class: "cx-msg-atts" }, attachments.map((a) => el("span", { class: "cx-msg-att" },
+            icon(a.kind === "image" ? "image" : "file", "small"), a.name)))
+          : null),
+      el("div", { class: "cx-react deciding" },
+        el("span", { class: "cx-react-emoji", "aria-hidden": "true" }, "…"),
+        el("span", {}, "Deciding…")));
+  }
+
+  function placeSending(thread) {
+    if (!thread) return;
+    const work = $("#cx-working");
+    for (const entry of C.sending) {
+      if (entry.chatId !== C.chatId) continue;
+      if (work && work.parentNode === thread) thread.insertBefore(entry.node, work);
+      else thread.append(entry.node);
+    }
+  }
+
   function apply(result, first = false) {
     const thread = $("#cx-thread");
     if (!thread) return;
@@ -3886,6 +3911,13 @@
     const touchedBoards = new Set();
     const touchedPanes = new Set();
     // all of them first: a card can show what comes after it (an approval's notes, story 240)
+    // Drop optimistic pre-send bubbles whose backend call finished right before inserting real items.
+    if (C.sending.some((s) => s.done && s.chatId === C.chatId)) {
+      C.sending = C.sending.filter((s) => {
+        if (s.done && s.chatId === C.chatId) { s.node.remove(); return false; }
+        return true;
+      });
+    }
     const before = new Map(result.items.map((item) => [item.id, C.items.get(item.id)]));
     for (const item of result.items) C.items.set(item.id, item);
     const sideParents = new Set();
@@ -3964,10 +3996,12 @@
       }
     }
     groupAllSteps();
+    const hasSending = C.sending.some((s) => s.chatId === C.chatId);
     const start = $("#cx-start");
-    if (!C.items.size && !start) thread.append(emptyThread());
-    if (C.items.size && start) start.remove();
+    if (!C.items.size && !hasSending && !start) thread.append(emptyThread());
+    if ((C.items.size || hasSending) && start) start.remove();
     working(thread);
+    placeSending(thread);
     C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
     if (wasRunning !== C.running) {
@@ -4105,31 +4139,88 @@
   }
 
   async function send(text, route = "") {
-    text = String(text || "").trim();
-    if ((!text && !C.attachments.length) || !C.chatId) return;
+    const raw = String(text || "").trim();
+    if ((!raw && !C.attachments.length) || !C.chatId) return;
+    const chatId = C.chatId;
     const quote = C.quote;
-    text = withQuote(text, quote);
+    const fullText = withQuote(raw, quote);
     const input = $("#cx-input");
+    const prevInput = input ? input.value : "";
     const attachments = [...C.attachments];
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
     const how = C.running && !target && route && route !== "auto" ? route : "";
-    const result = await call("codoh_send", C.chatId, text, attachments, target, how);
-    if (!result) return;
-    if (!result.ok && (result.choices || []).length) { whichModel(result, text); return; }
-    if (!result.ok) { toast(result.error, true); poll(true); return; }
+
+    // Move the prompt out of the input box right away into a dotted "Deciding…" bubble until
+    // the backend returns the real sent item, plan box, or route.
+    if (input) { input.value = ""; input.style.height = "auto"; typedChanged(input); }
     C.attachments = [];
     renderAttachments();
     if (quote) setQuote(null);
-    if (result.chat) {  // "@opus" alone: the chat goes on with it
-      C.chat = { ...C.chat, ...result.chat };
-      if (input) { input.value = ""; input.style.height = "auto"; }
-      configured();
+    updateSend();
+
+    const bareMention = !attachments.length && !quote && /^@\S+$/.test(raw);
+    const entry = bareMention ? null : { chatId, node: pendingNode(fullText, attachments), done: false };
+    const removeEntry = () => {
+      if (!entry) return;
+      C.sending = C.sending.filter((s) => s !== entry);
+      entry.node.remove();
+    };
+    const restoreComposer = () => {
+      if (C.chatId !== chatId) return;
+      const box = $("#cx-input");
+      if (box && !box.value) {
+        box.value = prevInput || raw;
+        box.style.height = "auto";
+        box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+        typedChanged(box);
+      }
+      if (!C.attachments.length && attachments.length) { C.attachments = attachments; renderAttachments(); }
+      if (!C.quote && quote) setQuote(quote);
+      const thread = $("#cx-thread");
+      if (thread && !C.items.size && !C.sending.some((s) => s.chatId === chatId) && !$("#cx-start")) {
+        thread.append(emptyThread());
+      }
+      updateSend();
+    };
+    if (entry) {
+      C.sending.push(entry);
+      const start = $("#cx-start");
+      if (start) start.remove();
+      placeSending($("#cx-thread"));
+      const scroller = $("#cx-scroll");
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    }
+
+    const result = await call("codoh_send", chatId, fullText, attachments, target, how);
+    if (!result) { removeEntry(); restoreComposer(); return; }
+    if (!result.ok && (result.choices || []).length) {
+      removeEntry();
+      restoreComposer();
+      whichModel(result, fullText);
       return;
     }
-    if (input) { input.value = ""; input.style.height = "auto"; }
-    C.running = true;
-    updateSend();
-    poll(true);
+    if (!result.ok) {
+      removeEntry();
+      restoreComposer();
+      toast(result.error, true);
+      poll(true);
+      return;
+    }
+    if (result.chat) {  // "@opus" alone: the chat goes on with it
+      removeEntry();
+      if (C.chatId === chatId) {
+        C.chat = { ...C.chat, ...result.chat };
+        configured();
+      }
+      return;
+    }
+    if (entry) entry.done = true;
+    if (C.chatId === chatId && !result.steps && !result.queued) {
+      C.running = true;
+      updateSend();
+    }
+    await poll(true);
+    removeEntry();
     refreshState();
   }
 
