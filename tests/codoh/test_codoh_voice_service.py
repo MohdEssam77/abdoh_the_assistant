@@ -1,0 +1,421 @@
+"""Offline unit tests for CodohVoiceService (handoff, fallback, mic lease, downloads)."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from abdoh_core.audio.mic import BYTES_PER_SECOND
+from abdoh_core.audio.stt import PARAKEET_FILES
+from codoh.config import CodohConfig
+from codoh.voice_service import CodohVoiceService
+
+
+class FakeIpcClient:
+    """In-memory LocalBridgeClient stand-in recording POST calls."""
+
+    def __init__(self, responses: dict[str, dict | None] | None = None) -> None:
+        self.responses = dict(responses or {})
+        self.calls: list[tuple[str, dict]] = []
+
+    def post(self, path: str, payload: dict | None = None, timeout: float = 5.0):
+        self.calls.append((path, dict(payload or {})))
+        val = self.responses.get(path)
+        if callable(val):
+            return val(payload)
+        return val
+
+
+class FakeSpeaker:
+    def __init__(self, delay: float = 0.0) -> None:
+        self.spoken: list[str] = []
+        self.stopped = 0
+        self.delay = delay
+        self.configured: list[dict] = []
+
+    def say(self, text: str) -> None:
+        if self.delay:
+            time.sleep(self.delay)
+        self.spoken.append(text)
+
+    def stop(self) -> None:
+        self.stopped += 1
+
+    def configure(self, **kwargs) -> None:
+        self.configured.append(kwargs)
+
+
+class FakeMic:
+    def __init__(self, blocks: list[bytes] | None = None, fail_start: bool = False) -> None:
+        self._blocks = list(blocks or [])
+        self._fail_start = fail_start
+        self.started = False
+        self.stopped = False
+
+    def start(self) -> None:
+        if self._fail_start:
+            raise RuntimeError("No microphone found")
+        self.started = True
+
+    def read(self, timeout: float = 0.5) -> bytes:
+        if self._blocks:
+            return self._blocks.pop(0)
+        time.sleep(0.02)
+        raise TimeoutError()
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+class FakeTranscriber:
+    def __init__(self, text: str = "hello codoh", fail: bool = False) -> None:
+        self.text = text
+        self.fail = fail
+        self.calls: list[bytes] = []
+
+    def transcribe(self, audio: bytes) -> str:
+        self.calls.append(audio)
+        if self.fail:
+            raise RuntimeError("decode failed")
+        return self.text
+
+
+def _speech_block(seconds: float = 0.25, amplitude: int = 4000) -> bytes:
+    n = int(16000 * seconds)
+    t = np.arange(n, dtype=np.float32)
+    wave = (amplitude * np.sin(2 * np.pi * 440 * t / 16000)).astype(np.int16)
+    return wave.tobytes()
+
+
+def _isolate_models(tmp_path: Path, monkeypatch, models_dir: Path | None = None) -> Path:
+    """Isolate model lookup from the repo's real models/ and host AppData directories."""
+    import codoh.config as codoh_cfg
+    import codoh.voice_service as vs
+
+    target = models_dir if models_dir is not None else (tmp_path / "models_cache")
+    empty_bundle = tmp_path / "empty_bundle"
+    empty_bundle.mkdir(exist_ok=True)
+    monkeypatch.setenv("ABDOH_MODELS_DIR", str(target))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setattr(codoh_cfg, "BUNDLE_DIR", empty_bundle)
+    monkeypatch.setattr(vs, "BUNDLE_DIR", empty_bundle)
+    return target
+
+
+# ----- Spoken notices & Abdoh handoff -----
+
+
+def test_speak_notice_hands_off_to_abdoh_without_loading_local_speaker(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, voice_notify=True, abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/speak": {"ok": True, "spoken": True}})
+    factory_called = []
+
+    def factory(_cfg):
+        factory_called.append(True)
+        return FakeSpeaker()
+
+    svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=factory)
+    try:
+        assert svc.speak_notice("Codoh finished the tests.") is True
+        assert ipc.calls == [
+            ("/ipc/speak", {"text": "Codoh finished the tests.", "source": "codoh"})
+        ]
+        assert factory_called == []  # local Piper never loaded!
+    finally:
+        svc.close()
+
+
+def test_speak_notice_falls_back_to_local_speaker_when_abdoh_offline_or_refuses(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, voice_notify=True, abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/speak": None})
+    speaker = FakeSpeaker()
+
+    svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=lambda _c: speaker)
+    try:
+        assert svc.speak_notice("Build succeeded.") is True
+        assert svc.wait_idle(2.0)
+        assert speaker.spoken == ["Build succeeded."]
+        assert len(ipc.calls) == 1
+    finally:
+        svc.close()
+
+
+def test_speak_notice_respects_mute_tts_off_and_still_predicate(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, voice_notify=False, abdoh_bridge=False)
+    speaker = FakeSpeaker()
+    svc = CodohVoiceService(cfg, ipc_client=FakeIpcClient(), speaker_factory=lambda _c: speaker)
+    try:
+        assert svc.speak_notice("Muted notice.") is False
+        cfg.voice_notify = True
+        cfg.tts_engine = "off"
+        assert svc.speak_notice("TTS off.") is False
+
+        cfg.tts_engine = "piper"
+        assert svc.speak_notice("Already stale.", still=lambda: False) is False
+
+        # Test worker-time staleness: first item blocks the worker while second becomes stale.
+        gate = threading.Event()
+        alive = [True]
+
+        class BlockingSpeaker(FakeSpeaker):
+            def say(self, text: str) -> None:
+                if text == "first":
+                    gate.wait(2.0)
+                super().say(text)
+
+        blk = BlockingSpeaker()
+        svc._speaker = blk
+        assert svc.speak_notice("first") is True
+        assert svc.speak_notice("second", still=lambda: alive[0]) is True
+        alive[0] = False
+        gate.set()
+        assert svc.wait_idle(2.0)
+        assert blk.spoken == ["first"]
+    finally:
+        svc.close()
+
+
+# ----- Live dictation & Abdoh mic lease -----
+
+
+def test_dictate_returns_needs_download_when_no_stt_model_on_disk(tmp_path: Path, monkeypatch):
+    _isolate_models(tmp_path, monkeypatch, tmp_path / "empty_models")
+    cfg = CodohConfig(app_dir=tmp_path / "codoh", abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/mic": {"ok": True}})
+    svc = CodohVoiceService(cfg, ipc_client=ipc)
+    try:
+        res = svc.dictate_start()
+        assert res["ok"] is False
+        assert res["needs_download"] is True
+        assert "download" in res["error"].lower()
+        # Never even leased the mic since no model was present
+        assert ipc.calls == []
+    finally:
+        svc.close()
+
+
+def test_dictate_acquires_and_releases_abdoh_mic_lease_on_stop_and_cancel(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/mic": {"ok": True}})
+    transcriber = FakeTranscriber("run pytest now")
+
+    def make_mic(_cfg):
+        return FakeMic([_speech_block(0.4), _speech_block(0.4)])
+
+    svc = CodohVoiceService(
+        cfg,
+        ipc_client=ipc,
+        mic_factory=make_mic,
+        transcriber_factory=lambda _c: transcriber,
+    )
+    try:
+        started = svc.dictate_start()
+        assert started == {"ok": True}
+        assert ipc.calls == [("/ipc/mic", {"busy": True, "owner": "codoh"})]
+
+        # Wait briefly so fake blocks are captured
+        time.sleep(0.08)
+        live = svc.dictate_text()
+        assert live["ok"] is True
+
+        stopped = svc.dictate_stop(cancel=False)
+        assert stopped == {"ok": True, "text": "run pytest now"}
+        assert ipc.calls[-1] == ("/ipc/mic", {"busy": False, "owner": "codoh"})
+
+        # Now test cancel path
+        ipc.calls.clear()
+        assert svc.dictate_start() == {"ok": True}
+        cancelled = svc.dictate_stop(cancel=True)
+        assert cancelled == {"ok": True, "text": ""}
+        assert ipc.calls == [
+            ("/ipc/mic", {"busy": True, "owner": "codoh"}),
+            ("/ipc/mic", {"busy": False, "owner": "codoh"}),
+        ]
+    finally:
+        svc.close()
+
+
+def test_dictate_releases_mic_lease_on_mic_open_error_and_transcribe_error(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/mic": {"ok": True}})
+
+    # Case 1: microphone fails to open
+    svc_fail_mic = CodohVoiceService(
+        cfg,
+        ipc_client=ipc,
+        mic_factory=lambda _c: FakeMic(fail_start=True),
+        transcriber_factory=lambda _c: FakeTranscriber(),
+    )
+    try:
+        res = svc_fail_mic.dictate_start()
+        assert res["ok"] is False
+        assert ipc.calls == [
+            ("/ipc/mic", {"busy": True, "owner": "codoh"}),
+            ("/ipc/mic", {"busy": False, "owner": "codoh"}),
+        ]
+    finally:
+        svc_fail_mic.close()
+
+    # Case 2: transcription throws an error on stop
+    ipc.calls.clear()
+    svc_fail_stt = CodohVoiceService(
+        cfg,
+        ipc_client=ipc,
+        mic_factory=lambda _c: FakeMic([_speech_block(0.5)]),
+        transcriber_factory=lambda _c: FakeTranscriber(fail=True),
+    )
+    try:
+        assert svc_fail_stt.dictate_start() == {"ok": True}
+        time.sleep(0.08)
+        res = svc_fail_stt.dictate_stop(cancel=False)
+        assert res["ok"] is False
+        assert ipc.calls == [
+            ("/ipc/mic", {"busy": True, "owner": "codoh"}),
+            ("/ipc/mic", {"busy": False, "owner": "codoh"}),
+        ]
+    finally:
+        svc_fail_stt.close()
+
+
+def test_transcribe_audio_uses_loaded_transcriber(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path)
+    svc = CodohVoiceService(
+        cfg,
+        ipc_client=FakeIpcClient(),
+        transcriber_factory=lambda _c: FakeTranscriber("fix the failing test"),
+    )
+    try:
+        short = svc.transcribe_audio(b"\x00" * (BYTES_PER_SECOND // 8))
+        assert short == {"ok": True, "text": ""}
+        res = svc.transcribe_audio(_speech_block(0.5))
+        assert res == {"ok": True, "text": "fix the failing test"}
+    finally:
+        svc.close()
+
+
+# ----- On-demand Piper & STT model manager -----
+
+
+def test_voice_models_status_detects_shared_cache_models(tmp_path: Path, monkeypatch):
+    shared_dir = _isolate_models(tmp_path, monkeypatch, tmp_path / "shared_models")
+
+    # Populate a fake Piper English voice and a fake Parakeet v3 model in the shared cache
+    piper_dir = shared_dir / "piper"
+    piper_dir.mkdir(parents=True)
+    (piper_dir / "en_US-lessac-medium.onnx").write_bytes(b"onnx")
+    (piper_dir / "en_US-lessac-medium.onnx.json").write_text("{}", encoding="utf-8")
+
+    pk_dir = shared_dir / "parakeet-tdt-0.6b-v3"
+    pk_dir.mkdir(parents=True)
+    for fname in PARAKEET_FILES:
+        (pk_dir / fname).write_bytes(b"data")
+
+    cfg = CodohConfig(app_dir=tmp_path / "codoh")
+    svc = CodohVoiceService(cfg, ipc_client=FakeIpcClient())
+    try:
+        status = svc.voice_models_status()
+        assert status["piper_ready"] is True
+        assert status["piper_source"] == "shared"
+        assert status["piper_shared"] is True
+        assert status["stt_ready"] is True
+        assert status["stt_source"] == "shared"
+        assert status["stt_shared"] is True
+        assert status["stt_active_id"] == "parakeet-v3"
+        assert status["download"]["state"] == "idle"
+    finally:
+        svc.close()
+
+
+def test_download_voice_models_tracks_progress_and_writes_to_writable_dir(
+    tmp_path: Path, monkeypatch
+):
+    shared_dir = _isolate_models(tmp_path, monkeypatch, tmp_path / "writable_models")
+
+    cfg = CodohConfig(app_dir=tmp_path / "codoh")
+    events: list[dict] = []
+    piper_targets: list[tuple[str, Path]] = []
+    stt_targets: list[tuple[str, Path]] = []
+
+    def fake_piper_dl(voice_name: str, target_dir: Path, progress=None):
+        piper_targets.append((voice_name, target_dir))
+        if progress:
+            progress(50, 100)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / f"{voice_name}.onnx").write_bytes(b"onnx")
+        (target_dir / f"{voice_name}.onnx.json").write_text("{}", encoding="utf-8")
+        if progress:
+            progress(100, 100)
+        return target_dir / f"{voice_name}.onnx"
+
+    def fake_stt_dl(spec, target_dir: Path, on_progress=None, stop=None):
+        stt_targets.append((spec.folder, target_dir))
+        if on_progress:
+            on_progress(40, 100)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for fname, _, _ in spec.files:
+            (target_dir / fname).write_bytes(b"model")
+        if on_progress:
+            on_progress(100, 100)
+
+    svc = CodohVoiceService(
+        cfg,
+        ipc_client=FakeIpcClient(),
+        piper_downloader=fake_piper_dl,
+        stt_downloader=fake_stt_dl,
+        on_download=events.append,
+    )
+    try:
+        # 1. Download Piper English voice
+        r1 = svc.download_voice_model("piper", "en_US-lessac-medium")
+        assert r1["ok"] is True
+        assert svc.wait_download(3.0)
+        assert piper_targets == [("en_US-lessac-medium", shared_dir / "piper")]
+        assert svc.voice_models_status()["piper_ready"] is True
+        assert svc.voice_models_status()["download"]["state"] == "ready"
+        assert any(e.get("percent") == 50 for e in events)
+
+        # 2. Download STT model (whisper-base)
+        events.clear()
+        r2 = svc.download_voice_model("stt", "whisper-base")
+        assert r2["ok"] is True
+        assert svc.wait_download(3.0)
+        assert len(stt_targets) == 1
+        assert stt_targets[0][1] == shared_dir / "faster-whisper-base.en"
+        assert svc.voice_models_status()["download"]["state"] == "ready"
+        assert any(e.get("percent") == 40 for e in events)
+    finally:
+        svc.close()
+
+
+def test_auto_downloads_piper_when_speaking_locally_and_voice_missing(tmp_path: Path, monkeypatch):
+    _isolate_models(tmp_path, monkeypatch, tmp_path / "models_cache")
+
+    cfg = CodohConfig(app_dir=tmp_path / "codoh", abdoh_bridge=False, tts_engine="piper")
+    speaker = FakeSpeaker()
+    downloaded: list[str] = []
+
+    def fake_piper_dl(voice_name: str, target_dir: Path, progress=None):
+        downloaded.append(voice_name)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / f"{voice_name}.onnx").write_bytes(b"onnx")
+        (target_dir / f"{voice_name}.onnx.json").write_text("{}", encoding="utf-8")
+        return target_dir / f"{voice_name}.onnx"
+
+    svc = CodohVoiceService(
+        cfg,
+        ipc_client=FakeIpcClient(),
+        speaker_factory=lambda _c: speaker,
+        piper_downloader=fake_piper_dl,
+    )
+    try:
+        assert svc.speak_notice("Codoh needs your approval.") is True
+        assert svc.wait_idle(2.0)
+        assert svc.wait_download(3.0)
+        assert speaker.spoken == ["Codoh needs your approval."]
+        assert downloaded == ["en_US-lessac-medium"]
+    finally:
+        svc.close()
