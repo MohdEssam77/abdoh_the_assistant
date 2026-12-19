@@ -1,0 +1,835 @@
+"""Desktop pywebview JavaScript API bridge for standalone Codoh.
+
+Every public method on :class:`CodohApi` is exposed to the desktop page as
+``window.pywebview.api.<name>(...)``. All internal state is kept on ``_underscore`` attributes so
+pywebview never serializes private objects. Methods return plain JSON-serializable data and never
+raise to the UI for expected user or environment errors.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from collections.abc import Callable
+from pathlib import Path
+
+from abdoh_core import autostart as core_autostart
+from abdoh_core import updates as core_updates
+from abdoh_core.ai import accounts as ai_accounts
+from abdoh_core.ai.agents import agy_setup, codex_setup
+from abdoh_core.audio.mic import input_devices
+from abdoh_core.env import MUNSIT_KEY, save_api_key
+from abdoh_core.events import Bus
+from abdoh_core.ipc import LocalBridgeClient
+from abdoh_core.proc import NO_WINDOW
+from codoh import __version__
+from codoh.config import CodohConfig, save_config
+from codoh.engine import workspace
+from codoh.engine.manager import CodohManager
+from codoh.ui import autostart_config
+from codoh.voice_service import CodohVoiceService
+
+log = logging.getLogger(__name__)
+
+UPDATE_CLOSE_SECONDS = 1.5
+CODOH_UPDATE_ASSET = "Codoh-Setup.exe"
+CODOH_EXE_NAME = "Codoh.exe"
+
+
+def _default_open_path(path: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(str(path))
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+def _installed_abdoh_exe() -> Path | None:
+    if sys.platform == "win32":
+        candidate = (
+            Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+            / "Programs"
+            / "Abdoh"
+            / "Abdoh.exe"
+        )
+        if candidate.is_file():
+            return candidate
+    found = shutil.which("abdoh")
+    return Path(found) if found else None
+
+
+class CodohUiState:
+    """Thread-safe event buffer polled by the standalone Codoh desktop webview."""
+
+    def __init__(self, *, voice_notify: bool = True, theme: str = "system") -> None:
+        self._lock = threading.Lock()
+        self._pending: list[tuple[str, object]] = []
+        self._status = "idle"
+        self._voice_notify = bool(voice_notify)
+        self._theme = str(theme or "system")
+        self._update: dict = {"state": "idle"}
+        self._download: dict = {"state": "idle"}
+
+    def feed(self, kind: str, value=None) -> None:
+        with self._lock:
+            if kind == "status":
+                self._status = str(value or "idle")
+            elif kind == "voice":
+                self._voice_notify = bool(value)
+            elif kind == "update" and isinstance(value, dict):
+                self._update = dict(value)
+            elif kind == "download" and isinstance(value, dict):
+                self._download = dict(value)
+            elif (
+                kind == "setting_changed"
+                and isinstance(value, dict)
+                and value.get("key") == "theme"
+            ):
+                self._theme = str(value.get("value") or "system")
+            self._pending.append((kind, value))
+
+    def drain(self) -> list[tuple[str, object]]:
+        with self._lock:
+            events, self._pending = self._pending, []
+            return events
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "status": self._status,
+                "voice_notify": self._voice_notify,
+                "theme": self._theme,
+                "update": dict(self._update),
+                "download": dict(self._download),
+            }
+
+
+class CodohApi:
+    """Standalone desktop JS bridge for Codoh."""
+
+    def __init__(
+        self,
+        cfg: CodohConfig,
+        manager: CodohManager,
+        voice: CodohVoiceService,
+        bus: Bus | None = None,
+        state: CodohUiState | None = None,
+        *,
+        window=None,
+        phone_server=None,
+        abdoh_client: LocalBridgeClient | None = None,
+        on_bridge_toggle: Callable[[bool], None] | None = None,
+        on_phone_toggle: Callable[[bool], None] | None = None,
+        open_url: Callable[[str], None] = webbrowser.open,
+        open_path: Callable[[Path], None] = _default_open_path,
+        check_for_update: Callable | None = None,
+        autostart_mod=core_autostart,
+        popen=subprocess.Popen,
+    ) -> None:
+        self._cfg = cfg
+        self._manager = manager
+        self._voice = voice
+        self._bus = bus if bus is not None else Bus()
+        self._state = (
+            state
+            if state is not None
+            else CodohUiState(voice_notify=cfg.voice_notify, theme=cfg.theme)
+        )
+        self._window = window
+        self._phone = phone_server
+        self._abdoh = abdoh_client if abdoh_client is not None else LocalBridgeClient("abdoh")
+        self._on_bridge_toggle = on_bridge_toggle
+        self._on_phone_toggle = on_phone_toggle
+        self._open_url = open_url
+        self._open_path = open_path
+        self._check_for_update = check_for_update
+        self._autostart = autostart_mod
+        self._popen = popen
+        self._updater = None
+        self._focused = True
+
+    def _autostart_cfg(self):
+        return autostart_config(self._cfg.app_dir)
+
+    def _update_state_path(self) -> Path:
+        return Path(self._cfg.app_dir) / "update.json"
+
+    def _codex(self):
+        return codex_setup.shared(self._cfg.app_dir)
+
+    def _agy(self):
+        return agy_setup.shared(self._cfg.app_dir)
+
+    def _sync_manager_cfg(self) -> None:
+        self._manager.cfg = self._cfg
+
+    # ----- Event polling & window state -----
+
+    def snapshot(self) -> dict:
+        return self._state.snapshot()
+
+    def poll(self) -> list[list]:
+        return [[kind, value] for kind, value in self._state.drain()]
+
+    def page_shown(self, name: str = "codoh") -> None:
+        self._manager.page_open = str(name or "codoh") == "codoh"
+
+    def window_focused(self, focused: bool) -> None:
+        self._focused = bool(focused)
+        self._bus.request("window_focused", self._focused)
+
+    # ----- Codoh workspace & chat methods (100% parity with abdoh/ui/api.py) -----
+
+    def codoh_state(self) -> dict:
+        return self._manager.state()
+
+    def codoh_models(self, refresh: bool = False) -> dict:
+        return self._manager.models(bool(refresh))
+
+    def pick_folder(self) -> str | None:
+        if self._window is None or not hasattr(self._window, "pick_folder"):
+            return None
+        return self._window.pick_folder()
+
+    def codoh_open_folder_dialog(self) -> dict:
+        return self.codoh_open_folder(None)
+
+    def codoh_open_folder(self, path=None) -> dict:
+        if not path:
+            path = self.pick_folder()
+            if not path:
+                return {"ok": False, "cancelled": True}
+        return self._manager.open_folder(str(path))
+
+    def codoh_folder(self, path: str) -> dict:
+        return self._manager.folder_info(str(path))
+
+    def codoh_forget_folder(self, path: str) -> dict:
+        return self._manager.forget_folder(str(path))
+
+    def codoh_remove_project(self, path: str) -> dict:
+        return self._manager.remove_project(str(path))
+
+    def codoh_new_chat(
+        self, folder: str, account: str = "", model: str = "", mode: str = ""
+    ) -> dict:
+        return self._manager.new_chat(str(folder), str(account), str(model), str(mode))
+
+    def codoh_chat(self, chat_id: str, since: int = 0) -> dict:
+        return self._manager.chat(str(chat_id), int(since or 0))
+
+    def codoh_send(
+        self,
+        chat_id: str,
+        text: str,
+        attachments=None,
+        target: str = "",
+        route: str = "",
+    ) -> dict:
+        return self._manager.send(
+            str(chat_id),
+            str(text or ""),
+            attachments=list(attachments or []),
+            target=str(target or ""),
+            route=str(route or ""),
+        )
+
+    def codoh_reroute(self, chat_id: str, item_id: str, route: str) -> dict:
+        return self._manager.reroute(str(chat_id or ""), str(item_id or ""), str(route or ""))
+
+    def codoh_side_to_agent(self, chat_id: str, card_id: str, how: str) -> dict:
+        return self._manager.side_to_agent(str(chat_id or ""), str(card_id or ""), str(how or ""))
+
+    def codoh_queue_edit(self, chat_id: str, entry_id: str, text: str) -> dict:
+        return self._manager.queue_edit(str(chat_id or ""), str(entry_id or ""), str(text or ""))
+
+    def codoh_queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
+        return self._manager.queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))
+
+    def codoh_queue_move(self, chat_id: str, entry_id: str, index) -> dict:
+        try:
+            idx = int(index)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Where to?"}
+        return self._manager.queue_move(str(chat_id or ""), str(entry_id or ""), idx)
+
+    def codoh_queue_send_now(self, chat_id: str, entry_id: str) -> dict:
+        return self._manager.queue_send_now(str(chat_id or ""), str(entry_id or ""))
+
+    def codoh_queue_resume(self, chat_id: str) -> dict:
+        return self._manager.queue_resume(str(chat_id or ""))
+
+    def codoh_queue_remove(self, chat_id: str, item_id: str) -> dict:
+        return self._manager.queue_remove(str(chat_id or ""), str(item_id or ""))
+
+    def codoh_queue_clear(self, chat_id: str) -> dict:
+        return self._manager.queue_clear(str(chat_id or ""))
+
+    def codoh_pick_files(self, chat_id: str) -> dict:
+        if self._window is None or not hasattr(self._window, "pick_files"):
+            return {"ok": False, "error": "File picker isn't available here."}
+        chat = self._manager.chat(str(chat_id or ""), look=False)
+        folder = (chat.get("chat") or {}).get("folder", "") if chat.get("ok") else ""
+        chosen = self._window.pick_files(directory=folder, allow_multiple=True)
+        if not chosen:
+            return {"ok": False, "cancelled": True}
+        return self._manager.attach_paths(str(chat_id or ""), chosen)
+
+    def codoh_attach_project_file(self, chat_id: str, rel_path: str) -> dict:
+        return self._manager.attach_project_file(str(chat_id or ""), str(rel_path or ""))
+
+    def codoh_attachment_view(self, chat_id: str, att_id: str) -> dict:
+        return self._manager.attachment_view(str(chat_id or ""), str(att_id or ""))
+
+    def codoh_attachment_open(self, chat_id: str, att_id: str) -> dict:
+        return self._manager.attachment_open(str(chat_id or ""), str(att_id or ""))
+
+    def codoh_attach_data(self, chat_id: str, name: str, data_b64: str, mime: str = "") -> dict:
+        return self._manager.attach_data(
+            str(chat_id or ""), str(name or ""), str(data_b64 or ""), str(mime or "")
+        )
+
+    def codoh_dictate_start(self) -> dict:
+        return self._voice.dictate_start()
+
+    def codoh_dictate_text(self) -> dict:
+        return self._voice.dictate_text()
+
+    def codoh_dictate_stop(self, cancel: bool = False) -> dict:
+        return self._voice.dictate_stop(cancel=bool(cancel))
+
+    def codoh_stop(self, chat_id: str) -> dict:
+        return self._manager.stop(str(chat_id))
+
+    def codoh_steps_edit(self, chat_id: str, n, changes) -> dict:
+        return self._manager.steps_edit(str(chat_id), int(n), dict(changes or {}))
+
+    def codoh_steps_action(self, chat_id: str, action: str) -> dict:
+        return self._manager.steps_action(str(chat_id), str(action))
+
+    def codoh_steps_at_once(self, on: bool) -> dict:
+        return self.save_settings({"steps_at_once": bool(on)})
+
+    def codoh_answer(self, chat_id: str, item_id: str, decision: str, answers=None) -> dict:
+        return self._manager.answer(str(chat_id), str(item_id), str(decision), dict(answers or {}))
+
+    def codoh_configure(self, chat_id: str, changes) -> dict:
+        return self._manager.configure(str(chat_id), dict(changes or {}))
+
+    def codoh_set_model(self, chat_id: str, account: str, model: str) -> dict:
+        return self._manager.configure(
+            str(chat_id), {"account": str(account or ""), "model": str(model or "")}
+        )
+
+    def codoh_set_mode(self, chat_id: str, mode: str) -> dict:
+        return self._manager.configure(str(chat_id), {"mode": str(mode or "")})
+
+    def codoh_set_effort(self, chat_id: str, effort: str) -> dict:
+        return self._manager.configure(str(chat_id), {"effort": str(effort or "")})
+
+    def codoh_rename(self, chat_id: str, title: str) -> dict:
+        return self._manager.rename(str(chat_id), str(title or ""))
+
+    def codoh_name_with_ai(self, chat_id: str) -> dict:
+        return self._manager.name_with_ai(str(chat_id))
+
+    def codoh_delete(self, chat_id: str) -> dict:
+        return self._manager.delete(str(chat_id))
+
+    def codoh_changes(self, folder: str, repo: str = "") -> dict:
+        return self._manager.changes(str(folder), str(repo or ""))
+
+    def codoh_diff(self, folder: str, path: str, repo: str = "") -> dict:
+        return self._manager.diff(str(folder), str(path), str(repo or ""))
+
+    def codoh_tree(self, folder: str, rel: str = "") -> dict:
+        return self._manager.tree(str(folder or ""), str(rel or ""))
+
+    def codoh_read_doc(self, folder: str, path: str) -> dict:
+        return self._manager.read_document(str(folder or ""), str(path or ""))
+
+    def codoh_read_image(self, folder: str, path: str) -> dict:
+        return self._manager.read_image(str(folder or ""), str(path or ""))
+
+    def codoh_git(self, folder: str, repo: str = "", op: str = "status", args=None) -> dict:
+        parsed = args if isinstance(args, dict) else {}
+        return self._manager.git_op(str(folder or ""), str(repo or ""), str(op or ""), parsed)
+
+    def codoh_paths(self, folder: str) -> dict:
+        return self._manager.paths(str(folder or ""))
+
+    def codoh_find_files(self, folder: str, query: str = "") -> dict:
+        return self._manager.find_files(str(folder or ""), str(query or ""))
+
+    def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
+        return self._manager.read_file(
+            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
+        )
+
+    def codoh_term_list(self, chat_id: str) -> dict:
+        return self._manager.term_list(str(chat_id or ""))
+
+    def codoh_term_new(self, chat_id: str, name: str = "") -> dict:
+        return self._manager.term_new(str(chat_id or ""), str(name or ""))
+
+    def codoh_term_close(self, chat_id: str, term_id: str) -> dict:
+        return self._manager.term_close(str(chat_id or ""), str(term_id or ""))
+
+    def codoh_term_run(self, chat_id: str, command: str, term_id: str = "") -> dict:
+        return self._manager.term_run(str(chat_id or ""), str(command or ""), str(term_id or ""))
+
+    def codoh_term_poll(self, chat_id: str, since: int = 0, term_id: str = "") -> dict:
+        return self._manager.term_poll(str(chat_id or ""), int(since or 0), str(term_id or ""))
+
+    def codoh_term_stop(self, chat_id: str, term_id: str = "") -> dict:
+        return self._manager.term_stop(str(chat_id or ""), str(term_id or ""))
+
+    def codoh_term_clear(self, chat_id: str, term_id: str = "") -> dict:
+        return self._manager.term_clear(str(chat_id or ""), str(term_id or ""))
+
+    def codoh_reveal(self, path: str) -> bool:
+        target = Path(str(path or ""))
+        if not target.exists():
+            return False
+        self._open_path(target if target.is_dir() else target.parent)
+        return True
+
+    def codoh_open_editor(self, folder: str, path: str = "", line: int = 0) -> dict:
+        return workspace.open_in_editor(
+            Path(str(folder or "")),
+            str(path or ""),
+            int(line or 0),
+            open_path=self._open_path,
+        )
+
+    # ----- AI Accounts & Orchestrator -----
+
+    def ai_accounts_state(self) -> dict:
+        summary = ai_accounts.accounts_summary(
+            self._cfg.app_dir,
+            code_path=self._cfg.code_path,
+        )
+        credit = None
+        if self._cfg.openrouter_api_key:
+            try:
+                credit = ai_accounts.openrouter_credits(self._cfg.openrouter_api_key)
+            except Exception:
+                credit = None
+        return {
+            "accounts": summary,
+            "ai_order": list(self._cfg.ai_order),
+            "fallback": bool(self._cfg.fallback),
+            "orchestrator_account": str(self._cfg.orchestrator_account or ""),
+            "orchestrator_model": str(self._cfg.orchestrator_model or ""),
+            "steps_at_once": bool(self._cfg.steps_at_once),
+            "openrouter_credit": credit,
+        }
+
+    def claude_install(self) -> dict:
+        try:
+            ai_accounts.install_claude_code()
+            return {"ok": True}
+        except ai_accounts.AccountSetupError as e:
+            return {"ok": False, "error": str(e)}
+
+    def claude_sign_in(self) -> dict:
+        info = ai_accounts.claude_status(self._cfg.code_path)
+        if not info.get("installed") or not info.get("exe"):
+            return {"ok": False, "error": "Claude Code isn't installed yet."}
+        try:
+            url = ai_accounts.sign_in_claude_code(Path(info["exe"]))
+            if url:
+                self.open_link(url)
+            return {"ok": True, "url": url}
+        except ai_accounts.AccountSetupError as e:
+            return {"ok": False, "error": str(e)}
+
+    def claude_sign_out(self) -> dict:
+        info = ai_accounts.claude_status(self._cfg.code_path)
+        if not info.get("installed") or not info.get("exe"):
+            return {"ok": False, "error": "Claude Code isn't installed."}
+        try:
+            ai_accounts.sign_out_claude_code(Path(info["exe"]))
+            return {"ok": True}
+        except ai_accounts.AccountSetupError as e:
+            return {"ok": False, "error": str(e)}
+
+    def codex_status(self) -> dict:
+        return self._codex().status()
+
+    def codex_setup(self) -> dict:
+        return self._codex().setup()
+
+    def codex_sign_in(self) -> dict:
+        return self._codex().sign_in()
+
+    def codex_cancel(self) -> dict:
+        return self._codex().cancel()
+
+    def codex_sign_out(self) -> dict:
+        return self._codex().sign_out()
+
+    def gemini_status(self) -> dict:
+        return self._agy().status()
+
+    def gemini_setup(self) -> dict:
+        return self._agy().setup()
+
+    def gemini_sign_in(self) -> dict:
+        return self._agy().sign_in()
+
+    def gemini_cancel(self) -> dict:
+        return self._agy().cancel()
+
+    def gemini_sign_out(self) -> dict:
+        return self._agy().sign_out()
+
+    def save_openrouter_key(self, key: str) -> dict:
+        try:
+            note = ai_accounts.save_openrouter_key(self._cfg.env_path, str(key or ""))
+            cleaned = (key or "").strip()
+            self._cfg.openrouter_api_key = cleaned or None
+            self._sync_manager_cfg()
+            return {"ok": True, "has_key": bool(cleaned), "note": note}
+        except ai_accounts.AccountSetupError as e:
+            return {"ok": False, "error": str(e)}
+
+    def save_anthropic_key(self, key: str) -> dict:
+        try:
+            note = ai_accounts.save_anthropic_key(self._cfg.env_path, str(key or ""))
+            cleaned = (key or "").strip()
+            self._cfg.anthropic_api_key = cleaned or None
+            self._sync_manager_cfg()
+            return {"ok": True, "has_key": bool(cleaned), "note": note}
+        except ai_accounts.AccountSetupError as e:
+            return {"ok": False, "error": str(e)}
+
+    def save_gemini_key(self, key: str) -> dict:
+        try:
+            note = ai_accounts.save_gemini_key(self._cfg.env_path, str(key or ""))
+            cleaned = (key or "").strip()
+            self._cfg.gemini_api_key = cleaned or None
+            self._sync_manager_cfg()
+            return {"ok": True, "has_key": bool(cleaned), "note": note}
+        except ai_accounts.AccountSetupError as e:
+            return {"ok": False, "error": str(e)}
+
+    def save_munsit_key(self, key: str) -> dict:
+        cleaned = str(key or "").strip()
+        try:
+            save_api_key(self._cfg.env_path, cleaned, MUNSIT_KEY)
+            self._cfg.munsit_api_key = cleaned or None
+            return {"ok": True, "has_key": bool(cleaned)}
+        except OSError as e:
+            return {"ok": False, "error": f"Couldn't save Munsit key: {e}"}
+
+    def set_orchestrator(self, account: str = "", model: str = "") -> dict:
+        return self.save_settings(
+            {
+                "orchestrator_account": str(account or "").strip(),
+                "orchestrator_model": str(model or "").strip(),
+            }
+        )
+
+    # ----- Settings & Voice -----
+
+    def get_settings(self) -> dict:
+        data = self._cfg.to_yaml_dict()
+        data["has_api_key"] = self._cfg.has_api_key
+        data["has_openrouter_key"] = self._cfg.has_openrouter_key
+        data["has_gemini_key"] = self._cfg.has_gemini_key
+        data["has_munsit_key"] = self._cfg.has_munsit_key
+        data["app_dir"] = str(self._cfg.app_dir)
+        data["version"] = __version__
+        try:
+            data["autostart"] = bool(self._autostart.is_installed(self._autostart_cfg()))
+        except Exception:
+            data["autostart"] = False
+        return data
+
+    def save_settings(self, patch) -> dict:
+        if not isinstance(patch, dict):
+            return {"ok": False, "error": "Invalid settings payload."}
+        before_theme = self._cfg.theme
+        before_voice = self._cfg.voice_notify
+        before_bridge = self._cfg.abdoh_bridge
+        before_phone = self._cfg.phone
+        try:
+            save_config(self._cfg, patch)
+        except Exception as e:
+            log.exception("Couldn't save Codoh settings")
+            return {"ok": False, "error": str(e)}
+
+        self._sync_manager_cfg()
+        self._voice.reconfigure()
+
+        if self._cfg.theme != before_theme:
+            if self._window is not None and hasattr(self._window, "set_theme"):
+                self._window.set_theme(self._cfg.theme)
+            self._bus.emit("setting_changed", {"key": "theme", "value": self._cfg.theme})
+            self._state.feed("setting_changed", {"key": "theme", "value": self._cfg.theme})
+
+        if self._cfg.voice_notify != before_voice:
+            self._bus.emit("voice", self._cfg.voice_notify)
+            self._state.feed("voice", self._cfg.voice_notify)
+
+        if self._cfg.abdoh_bridge != before_bridge and self._on_bridge_toggle is not None:
+            try:
+                self._on_bridge_toggle(bool(self._cfg.abdoh_bridge))
+            except Exception:
+                log.exception("Couldn't toggle Codoh IPC bridge")
+
+        if self._cfg.phone != before_phone and self._on_phone_toggle is not None:
+            try:
+                self._on_phone_toggle(bool(self._cfg.phone))
+            except Exception:
+                log.exception("Couldn't toggle Codoh phone server")
+
+        return {"ok": True, "settings": self.get_settings()}
+
+    def set_voice_notify(self, on: bool) -> dict:
+        return self.save_settings({"voice_notify": bool(on)})
+
+    def microphones(self) -> list[dict]:
+        try:
+            return input_devices()
+        except Exception:
+            log.debug("Couldn't list microphones", exc_info=True)
+            return []
+
+    def voice_models_status(self) -> dict:
+        return self._voice.voice_models_status()
+
+    def download_voice_model(self, kind: str, model_id: str = "") -> dict:
+        return self._voice.download_voice_model(str(kind or ""), str(model_id or ""))
+
+    def test_voice(self, text: str = "Codoh voice is ready.") -> dict:
+        return self._voice.test_voice(str(text or "Codoh voice is ready."))
+
+    # ----- Phone PWA hooks (plugged in cleanly by Story 285's CodohPhoneServer) -----
+
+    def phone_state(self) -> dict:
+        if self._phone is not None and hasattr(self._phone, "state"):
+            try:
+                return dict(self._phone.state())
+            except Exception as e:
+                log.warning("Codoh phone_state failed: %s", e)
+        tailscale = {"installed": False, "signed_in": False, "shared": False, "address": ""}
+        try:
+            from abdoh_core.phone.tailscale import Tailscale
+
+            tailscale = Tailscale(https_port=self._cfg.phone_https_port).state(self._cfg.phone_port)
+        except Exception:
+            pass
+        return {
+            "available": self._phone is not None,
+            "enabled": bool(self._cfg.phone),
+            "running": bool(getattr(self._phone, "running", False)),
+            "port": int(self._cfg.phone_port),
+            "https_port": int(self._cfg.phone_https_port),
+            "phone_terminal": bool(self._cfg.phone_terminal),
+            "phones": [],
+            "tailscale": tailscale,
+        }
+
+    def phone_toggle(self, on: bool) -> dict:
+        res = self.save_settings({"phone": bool(on)})
+        if not res.get("ok"):
+            return res
+        return {"ok": True, "phone": self.phone_state()}
+
+    def phone_pair_code(self) -> dict:
+        if self._phone is None or not hasattr(self._phone, "pair_code"):
+            return {"ok": False, "error": "Enable Codoh Phone App first."}
+        try:
+            return dict(self._phone.pair_code())
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def phone_unpair(self, phone_id: str) -> dict:
+        if self._phone is None or not hasattr(self._phone, "unpair"):
+            return {"ok": False, "error": "Phone server isn't running."}
+        try:
+            return dict(self._phone.unpair(str(phone_id or "")))
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def phone_tailscale_share(self) -> dict:
+        if self._phone is not None and hasattr(self._phone, "tailscale_share"):
+            try:
+                return dict(self._phone.tailscale_share())
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+        try:
+            from abdoh_core.phone.tailscale import Tailscale
+
+            ts = Tailscale(https_port=self._cfg.phone_https_port)
+            address = ts.share(self._cfg.phone_port)
+            return {"ok": True, "address": address, "phone": self.phone_state()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def phone_tailscale_unshare(self) -> dict:
+        if self._phone is not None and hasattr(self._phone, "tailscale_unshare"):
+            try:
+                return dict(self._phone.tailscale_unshare())
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+        try:
+            from abdoh_core.phone.tailscale import Tailscale
+
+            ts = Tailscale(https_port=self._cfg.phone_https_port)
+            ts.unshare()
+            return {"ok": True, "phone": self.phone_state()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    # ----- Abdoh Link -----
+
+    def abdoh_link_state(self) -> dict:
+        exe = _installed_abdoh_exe()
+        installed = exe is not None or not getattr(sys, "frozen", False)
+        enabled = bool(self._cfg.abdoh_bridge)
+        record = self._abdoh.info() if enabled else None
+        connected = False
+        version = ""
+        listening = False
+        if record is not None:
+            version = record.version
+            pong = self._abdoh.get("/ipc/ping", timeout=0.8)
+            if isinstance(pong, dict) and pong.get("ok"):
+                connected = True
+                version = str(pong.get("version") or version)
+                listening = bool(pong.get("listening", False))
+        return {
+            "enabled": enabled,
+            "connected": connected,
+            "running": record is not None,
+            "version": version,
+            "listening": listening,
+            "installed": installed,
+            "exe": str(exe) if exe else "",
+        }
+
+    def launch_abdoh(self) -> dict:
+        exe = _installed_abdoh_exe()
+        if exe is not None:
+            cmd = [str(exe), "run", "--show"]
+        elif not getattr(sys, "frozen", False):
+            cmd = [sys.executable, "-m", "abdoh", "run", "--show"]
+        else:
+            return {"ok": False, "error": "Abdoh isn't installed on this computer."}
+        try:
+            self._popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=NO_WINDOW,
+            )
+            return {"ok": True, "launched": True}
+        except OSError as e:
+            return {"ok": False, "error": f"Couldn't launch Abdoh: {e}"}
+
+    # ----- App lifecycle, updates, autostart -----
+
+    def app_info(self) -> dict:
+        try:
+            auto = bool(self._autostart.is_installed(self._autostart_cfg()))
+        except Exception:
+            auto = False
+        return {
+            "app": "Codoh",
+            "version": __version__,
+            "app_dir": str(self._cfg.app_dir),
+            "theme": self._cfg.theme,
+            "autostart": auto,
+            "frozen": bool(getattr(sys, "frozen", False)),
+        }
+
+    def check_update(self, force: bool = False) -> dict:
+        if not force and not self._cfg.check_updates:
+            return {"available": False, "current": __version__}
+        checker = self._check_for_update
+        if checker is None:
+            latest = core_updates.check_for_update(
+                __version__,
+                state_path=self._update_state_path(),
+                force=bool(force),
+                asset=CODOH_UPDATE_ASSET,
+            )
+        else:
+            latest = checker(force=bool(force))
+        if not latest:
+            return {"available": False, "current": __version__}
+        return {
+            "available": True,
+            "current": __version__,
+            **latest,
+            "installing": self._update_job().status,
+        }
+
+    def _update_job(self) -> core_updates.Updater:
+        if self._updater is None:
+            self._updater = core_updates.Updater(
+                on_status=lambda st: self._state.feed("update", st),
+                on_ready=self._close_for_update,
+                display_name="Codoh",
+                exe_name=CODOH_EXE_NAME,
+                asset_prefix="Codoh-Setup",
+            )
+        return self._updater
+
+    def install_update(self) -> dict:
+        check = self.check_update(force=False)
+        if not check.get("available"):
+            return {"state": "failed", "error": "You already have the latest version."}
+        return self._update_job().install(check)
+
+    def update_status(self) -> dict:
+        return dict(self._update_job().status)
+
+    def _close_for_update(self) -> None:
+        def close() -> None:
+            time.sleep(UPDATE_CLOSE_SECONDS)
+            self._bus.emit("quit")
+
+        threading.Thread(target=close, name="codoh-update-close", daemon=True).start()
+
+    def autostart_set(self, on: bool) -> dict:
+        wanted = bool(on)
+        cfg = self._autostart_cfg()
+        try:
+            msg = self._autostart.install(cfg) if wanted else self._autostart.uninstall(cfg)
+            return {"ok": True, "enabled": wanted, "message": msg}
+        except Exception as e:
+            log.exception("Couldn't change Codoh autostart")
+            return {"ok": False, "error": str(e)}
+
+    def restart_app(self) -> dict:
+        if self._window is not None:
+            self._window.restart_requested = True
+        self._bus.emit("restart")
+        return {"ok": True}
+
+    def quit_app(self) -> dict:
+        self._bus.emit("quit")
+        return {"ok": True}
+
+    def hide_window(self) -> None:
+        if self._window is not None and hasattr(self._window, "hide"):
+            self._window.hide()
+
+    def open_link(self, url: str) -> bool:
+        target = str(url or "").strip()
+        if not target.lower().startswith(("https://", "http://")):
+            return False
+        self._open_url(target)
+        return True
