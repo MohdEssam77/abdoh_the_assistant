@@ -362,6 +362,10 @@ def _api():
                 ny = round((y - top) * 65535 / (height - 1))
                 self.send([self.mouse(nx, ny, 0x1 | 0x8000 | 0x4000)])  # move, absolute, desk
                 user32.SetCursorPos(int(x), int(y))  # to the exact pixel
+                # Cross-DPI monitor jumps on Windows can clamp on the first SetCursorPos; retry.
+                pos = self.cursor()
+                if pos is not None and (abs(pos[0] - int(x)) > 2 or abs(pos[1] - int(y)) > 2):
+                    user32.SetCursorPos(int(x), int(y))
 
         def cursor(self):
             point = wintypes.POINT()

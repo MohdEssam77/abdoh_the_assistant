@@ -435,7 +435,40 @@ def _active_point(window: FrontWindow | None = None) -> tuple[int, int] | None:
     return mouse or foreground_center() or (window.center if window is not None else None)
 
 
-def sketch(window: FrontWindow | None = None, which: str = "active"):
+def set_active_point(point: tuple[int, int]) -> None:
+    """Explicitly point active-monitor tracking at `point` (e.g. after Abdoh moves the mouse to
+    another monitor) so the next capture and edge glow follow that monitor immediately."""
+    global _track_mouse, _track_hwnd, _track_source
+    fg_hwnd = 0
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            fg_hwnd = int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        except Exception:
+            fg_hwnd = 0
+    with _track_lock:
+        _track_mouse = (int(point[0]), int(point[1]))
+        _track_source = "mouse"
+        if fg_hwnd:
+            _track_hwnd = fg_hwnd
+
+
+def active_monitors() -> list[tuple[int, int, int, int]]:
+    """Physical (left, top, width, height) rects of all active monitors."""
+    try:
+        with per_monitor_dpi():
+            return [(m["left"], m["top"], m["width"], m["height"]) for m in _monitors()]
+    except Exception:
+        log.debug("Couldn't list active monitors", exc_info=True)
+        return []
+
+
+def sketch(
+    window: FrontWindow | None = None,
+    which: str = "active",
+    point: tuple[int, int] | None = None,
+):
     """A tiny grey picture (SKETCH, numpy) of the screen you're using, made by Windows itself
     (StretchBlt into a 64 x 36 bitmap): about a millisecond, where a full picture takes tens.
     Watching live checks the screen with it several times a second (story 269). None when it
@@ -448,16 +481,18 @@ def sketch(window: FrontWindow | None = None, which: str = "active"):
 
     try:
         with per_monitor_dpi():
-            if which == "window":
-                point = (
+            if point is not None:
+                target = point
+            elif which == "window":
+                target = (
                     (window.center if window is not None else None)
                     or foreground_center()
                     or front_window().center
                     or mouse_point()
                 )
             else:
-                point = _active_point(window)
-            monitor = pick_monitor(_monitors(), point)
+                target = _active_point(window)
+            monitor = pick_monitor(_monitors(), target)
             user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
             gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
             gdi32.CreateDIBSection.restype = ctypes.c_void_p
@@ -522,24 +557,30 @@ def grab_place(which: str = "active") -> tuple[int, int, int, int] | None:
         return None
 
 
-def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Image:
+def grab(
+    which: str = "active",
+    window: FrontWindow | None = None,
+    point: tuple[int, int] | None = None,
+) -> Image.Image:
     """A picture of the screen you're using ("active": follows your mouse AND foreground window
     switches across monitors; "window": prefers the current foreground window), or of all of
-    them ("all"). Its info says where it is ("monitor": left, top, width, height) and where the
-    pointer is in it ("pointer")."""
+    them ("all"), or the monitor holding `point`. Its info says where it is ("monitor": left,
+    top, width, height) and where the pointer is in it ("pointer")."""
     with per_monitor_dpi():  # real pixels: window places match the screens
         sct = _sct()
         mouse = mouse_point()
         if which == "all":
             monitor = sct.monitors[0]
+        elif point is not None:
+            monitor = pick_monitor(sct.monitors[1:], point)
         elif which == "window":
-            point = (
+            target = (
                 (window.center if window is not None else None)
                 or foreground_center()
                 or front_window().center
                 or mouse
             )
-            monitor = pick_monitor(sct.monitors[1:], point)
+            monitor = pick_monitor(sct.monitors[1:], target)
         else:
             monitor = pick_monitor(sct.monitors[1:], _active_point(window))
         shot = sct.grab(monitor)
@@ -553,11 +594,11 @@ def grab(which: str = "active", window: FrontWindow | None = None) -> Image.Imag
     return image
 
 
-def capture_screen(grab=grab, which: str = "active") -> bytes:
+def capture_screen(grab=grab, which: str = "active", point: tuple[int, int] | None = None) -> bytes:
     """A picture of the screen you're using for the AI (`picture`: JPEG, long side <=
     MAX_SIDE px, with the pointer)."""
     try:
-        img = grab(which)
+        img = grab(which, point=point) if point is not None else grab(which)
     except Exception as e:
         log.exception("Screen capture failed")
         raise ScreenCaptureError("I couldn't capture your screen.") from e
