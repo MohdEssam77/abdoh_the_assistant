@@ -88,8 +88,11 @@ _SHORTCUTS: dict[str, str] = {
     "save file": "key ctrl+s",
     "new tab": "key ctrl+t",
     "open new tab": "key ctrl+t",
+    "open a new tab": "key ctrl+t",
     "close tab": "key ctrl+w",
     "close this tab": "key ctrl+w",
+    "close that tab": "key ctrl+w",
+    "close the tab": "key ctrl+w",
     "reopen tab": "key ctrl+shift+t",
     "reopen closed tab": "key ctrl+shift+t",
     "next tab": "key ctrl+tab",
@@ -98,7 +101,9 @@ _SHORTCUTS: dict[str, str] = {
     "refresh": "key ctrl+r",
     "reload": "key ctrl+r",
     "refresh page": "key ctrl+r",
+    "refresh the page": "key ctrl+r",
     "reload page": "key ctrl+r",
+    "reload the page": "key ctrl+r",
     "go back": "key alt+left",
     "go forward": "key alt+right",
     "zoom in": "key ctrl+plus",
@@ -122,9 +127,16 @@ _MOD_ALIASES = {
 }
 
 
+_LEADING_CONTROL_FILLER = re.compile(
+    r"^(?:(?:uh+|um+|uhm+|er+m?|ah+|eh+|hm+|mm+|oh|okay|ok|alright|all right|"
+    r"got it|now|just|please)[\s,.!?-]+)+",
+    re.IGNORECASE,
+)
+
+
 def _clean_phrase(text: str) -> str:
     s = re.sub(r"[.,!?;:]+$", "", (text or "").strip())
-    s = re.sub(r"^please\s+", "", s, flags=re.IGNORECASE)
+    s = _LEADING_CONTROL_FILLER.sub("", s)
     s = re.sub(r"\s+please$", "", s, flags=re.IGNORECASE)
     return " ".join(s.lower().split())
 
@@ -171,7 +183,7 @@ def direct_step(request: str, original: str = "") -> str | None:
             except StepError:
                 pass
 
-    src = (original or request or "").strip()
+    src = _LEADING_CONTROL_FILLER.sub("", (original or request or "").strip()).strip()
     m = _TYPE.match(src)
     if m:
         body = m.group(1).strip()

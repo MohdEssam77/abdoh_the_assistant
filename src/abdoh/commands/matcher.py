@@ -10,12 +10,31 @@ from abdoh.commands.registry import PLACEHOLDER, Command
 
 _PUNCT = re.compile(r"[^\w\s']")
 _SPACES = re.compile(r"\s+")
+_HESITATION_WORD = r"(?:uh+(?!\s+huh\b)|um+|uhm+|er+m?|ah+|eh+|hm+|mm+)"
+_LEADING_HESITATION = re.compile(rf"^(?:{_HESITATION_WORD}\s+)+", re.I)
+_LEADING_HESITATION_RAW = re.compile(rf"^(?:{_HESITATION_WORD}[\s,.!?-]+)+", re.I)
+_ONLY_HESITATION = re.compile(rf"^{_HESITATION_WORD}(?:\s+{_HESITATION_WORD})*$", re.I)
 
 
 def normalize(text: str) -> str:
     """Lowercase, drop punctuation, collapse whitespace."""
     text = _PUNCT.sub(" ", text.lower()).replace("'", "")
     return _SPACES.sub(" ", text).strip()
+
+
+def strip_leading_fillers(text: str) -> str:
+    """Drop leading vocal hesitations ('uh play the music' -> 'play the music') while leaving
+    pure-filler utterances ('um', 'uh hmm', 'uh huh') intact."""
+    if not text or _ONLY_HESITATION.fullmatch(text):
+        return text
+    return _LEADING_HESITATION.sub("", text).strip() or text
+
+
+def strip_leading_fillers_raw(text: str) -> str:
+    """Same as strip_leading_fillers(), preserving case and punctuation of the remainder."""
+    if not text or _ONLY_HESITATION.fullmatch(normalize(text)):
+        return text
+    return _LEADING_HESITATION_RAW.sub("", text).strip() or text
 
 
 def strip_wake_words(text: str, wake_words: list[str]) -> str:

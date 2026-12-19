@@ -748,6 +748,9 @@ def test_control_mode_direct_fast_path_skips_llm_and_keeps_risky_guard(tmp_path)
     assert direct_step("copy") == "key ctrl+c"
     assert direct_step("undo") == "key ctrl+z"
     assert direct_step("new tab") == "key ctrl+t"
+    assert direct_step("open a new tab") == "key ctrl+t"
+    assert direct_step("Uh open a new tab.") == "key ctrl+t"
+    assert direct_step("Ah okay got it. Okay now close that tab.") == "key ctrl+w"
     assert direct_step("press ctrl s") == "key ctrl+s"
     assert direct_step("type hello world", "type Hello World") == "type | Hello World"
     # Targeted or ambiguous requests MUST fall through to the vision LLM.

@@ -62,6 +62,7 @@ from abdoh.commands.matcher import (
     match_command,
     normalize,
     remove_wake_words,
+    strip_leading_fillers,
     strip_wake_words,
 )
 from abdoh.commands.registry import Command, CommandRegistry
@@ -576,7 +577,7 @@ class Router:
 
     def builtin_name(self, text: str) -> str | None:
         """Name of the built-in command this text asks for, if any."""
-        request = strip_wake_words(text, self.wake_words)
+        request = strip_leading_fillers(strip_wake_words(text, self.wake_words))
         found = match(request, self._builtin_commands, self.cfg.match_threshold)
         return found[0].name if found else None
 
@@ -598,7 +599,7 @@ class Router:
         (score, voice check or None)). Claude decides in both cases."""
         prefix = COMMANDS_FILE_ERROR if self.registry.refresh() else ""
         self.ignoring = False
-        request = strip_wake_words(text, self.wake_words)
+        request = strip_leading_fillers(strip_wake_words(text, self.wake_words))
         if not request:
             return prefix
         self._requests += 1
@@ -971,7 +972,7 @@ class Router:
         log.info("Several things, one by one: %s", " | ".join(steps))
         parts = []
         for step in steps:
-            request = strip_wake_words(step, self.wake_words)
+            request = strip_leading_fillers(strip_wake_words(step, self.wake_words))
             if request:
                 parts.append((request, remove_wake_words(step, self.wake_words) or request))
         replies: list[str] = []

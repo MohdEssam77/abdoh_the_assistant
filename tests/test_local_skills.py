@@ -566,3 +566,20 @@ def test_start_control_rejects_questions_and_stops(phrase):
     from abdoh.local_skills import start_control
 
     assert start_control(phrase) is False
+
+
+def test_leading_hesitation_fillers_still_hit_local_skills(skills):
+    from abdoh.commands.matcher import strip_leading_fillers
+
+    assert strip_leading_fillers("uh play the music") == "play the music"
+    assert strip_leading_fillers("um uh turn off the lamps") == "turn off the lamps"
+    assert strip_leading_fillers("uh") == "uh"
+    assert strip_leading_fillers("uh hmm") == "uh hmm"
+    assert strip_leading_fillers("uh huh") == "uh huh"
+
+    assert skills.handle("uh play the music", "Uh play the music.") == ""
+    assert skills.computer.calls[-1] == ("media", "play_pause")
+    assert skills.handle("can you uh pause the music", "Can you uh pause the music?") == ""
+    assert skills.computer.calls[-1] == ("media", "play_pause")
+    assert skills.handle("um type hello world", "Um, type hello world") == ""
+    assert skills.computer.calls[-1] == ("type", "hello world")

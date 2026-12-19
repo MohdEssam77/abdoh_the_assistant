@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timedelta
 
 from abdoh.commands.actions import ActionError
-from abdoh.commands.matcher import normalize
+from abdoh.commands.matcher import normalize, strip_leading_fillers, strip_leading_fillers_raw
 from abdoh.computer import _NUMBERS, parse_duration
 from abdoh.desk import calculate, clock_text, find_day, parse_clock, time_on
 from abdoh.system_skills import Done
@@ -491,8 +491,10 @@ class LocalSkills:
         `request` is normalized text (lowercase, no punctuation, wake words removed);
         `original` is the same request as it was said (for notes, typing and sums).
         """
+        request = strip_leading_fillers(request)
         request = _POLITE.sub("", request).strip()
-        original = (original or request).strip()
+        request = strip_leading_fillers(request)
+        original = strip_leading_fillers_raw((original or request).strip())
         try:
             reply = self._handle(request, original)
         except ActionError as e:
