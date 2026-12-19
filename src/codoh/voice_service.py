@@ -13,12 +13,15 @@ import logging
 import queue
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
+from abdoh_core import download as core_download
 from abdoh_core.audio import models as speech_models
 from abdoh_core.audio.live_text import LiveText
 from abdoh_core.audio.mic import BYTES_PER_SECOND, Microphone
 from abdoh_core.audio.stt import (
     ENGLISH_FALLBACK,
+    download_model_path,
     is_complete,
     load_transcriber,
     local_config,
@@ -28,7 +31,17 @@ from abdoh_core.audio.stt import (
     resolve_model_path,
 )
 from abdoh_core.ipc import LocalBridgeClient
-from abdoh_core.speech.piper_voice import make_voice
+from abdoh_core.paths import legacy_abdoh_models_dir, shared_models_dir, writable_models_dir
+from abdoh_core.speech import kokoro_voice as kokoro
+from abdoh_core.speech.piper_voice import (
+    DEFAULT_VOICES,
+    ENGLISH_VOICES,
+    GERMAN_VOICES,
+    VOICES_DIR,
+    ensure_piper_voice,
+    make_voice,
+)
+from codoh.config import BUNDLE_DIR
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +54,7 @@ _NO_STT_MODEL_ERROR = (
 
 
 class CodohVoiceService:
-    """Manages Codoh's spoken notices (and, in subsequent steps, dictation and voice models)."""
+    """Manages Codoh's spoken notices, live dictation, and on-demand voice/STT models."""
 
     def __init__(
         self,
@@ -51,12 +64,18 @@ class CodohVoiceService:
         speaker_factory: Callable | None = None,
         mic_factory: Callable | None = None,
         transcriber_factory: Callable | None = None,
+        piper_downloader: Callable | None = None,
+        stt_downloader: Callable | None = None,
+        on_download: Callable[[dict], None] | None = None,
     ) -> None:
         self.cfg = cfg
         self._ipc = ipc_client if ipc_client is not None else LocalBridgeClient("abdoh")
         self._speaker_factory = speaker_factory
         self._mic_factory = mic_factory
         self._transcriber_factory = transcriber_factory
+        self._piper_downloader = piper_downloader
+        self._stt_downloader = stt_downloader
+        self._on_download = on_download
 
         self._speaker = None
         self._speaker_lock = threading.Lock()
@@ -69,6 +88,12 @@ class CodohVoiceService:
         self._transcriber_lock = threading.Lock()
         self._dictation: dict | None = None
         self._dictation_lock = threading.Lock()
+
+        self._dl_lock = threading.Lock()
+        self._dl_thread: threading.Thread | None = None
+        self._dl_stop = threading.Event()
+        self._dl_state: dict = {"state": "idle", "kind": "", "model": "", "percent": 0, "error": ""}
+        self._auto_piper_tried: set[str] = set()
 
     def _ensure_worker(self) -> None:
         with self._worker_lock:
@@ -219,6 +244,7 @@ class CodohVoiceService:
                         log.debug("Notice staleness check failed in worker", exc_info=True)
                         continue
                 try:
+                    self._maybe_auto_download_piper()
                     speaker = self._get_speaker()
                     speaker.say(text)
                 except Exception:
@@ -474,6 +500,304 @@ class CodohVoiceService:
             return {"ok": False, "error": "Couldn't transcribe that recording."}
         return {"ok": True, "text": text}
 
+    # ----- on-demand Piper & STT model manager -----
+
+    def _model_source(self, path: Path | None) -> str:
+        """Identify where an installed model path lives: shared, abdoh, local, bundled, external."""
+        if path is None or not Path(path).exists():
+            return ""
+        try:
+            resolved = Path(path).resolve()
+        except OSError:
+            return ""
+
+        candidates = [
+            ("shared", shared_models_dir()),
+            ("abdoh", legacy_abdoh_models_dir()),
+            ("local", Path(getattr(self.cfg, "app_dir", Path.home() / ".codoh"))),
+            ("bundled", BUNDLE_DIR),
+        ]
+        for label, base in candidates:
+            try:
+                if resolved.is_relative_to(Path(base).resolve()):
+                    return label
+            except OSError:
+                continue
+        return "external"
+
+    def _piper_voice_entry(self, voice_name: str) -> dict:
+        if kokoro.is_kokoro(voice_name):
+            folder = resolve_model_path(self.cfg, kokoro.FOLDER)
+            ready = kokoro.ready(folder)
+            path = kokoro.voice_file(folder, voice_name) if ready else folder
+        else:
+            path = resolve_model_path(self.cfg, f"{VOICES_DIR}/{voice_name}.onnx")
+            ready = path.is_file() and path.with_name(path.name + ".json").is_file()
+        source = self._model_source(path) if ready else ""
+        return {
+            "id": voice_name,
+            "ready": ready,
+            "source": source,
+            "shared": source in ("shared", "abdoh"),
+            "path": str(path) if ready else "",
+        }
+
+    def _default_stt_download_id(self) -> str:
+        langs = list(getattr(local_config(self.cfg), "languages", ["en"]) or ["en"])
+        return "parakeet-v2" if langs == ["en"] else "whisper-small"
+
+    def _maybe_auto_download_piper(self) -> None:
+        """If Codoh speaks locally with Piper and no English Piper voice exists on disk yet,
+        kick off a background download into the shared models cache while Windows SAPI speaks."""
+        if getattr(self.cfg, "tts_engine", "piper") != "piper":
+            return
+        if self._speaker_factory is not None and self._piper_downloader is None:
+            return
+        voice = str(getattr(self.cfg, "piper_voice_en", "") or DEFAULT_VOICES["en"]).strip()
+        if not voice or voice in self._auto_piper_tried:
+            return
+        if self._piper_voice_entry(voice)["ready"]:
+            return
+        self._auto_piper_tried.add(voice)
+        self.download_voice_model("piper", voice)
+
+    def _set_download_state(self, **patch) -> dict:
+        with self._dl_lock:
+            self._dl_state.update(patch)
+            snap = dict(self._dl_state)
+        cb = self._on_download
+        if cb is not None:
+            try:
+                cb(snap)
+            except Exception:
+                log.debug("on_download callback failed", exc_info=True)
+        return snap
+
+    def voice_models_status(self) -> dict:
+        """Report Piper voice and STT model readiness, shared-cache origin, and download state."""
+        local = local_config(self.cfg)
+        en_voice = str(getattr(self.cfg, "piper_voice_en", "") or DEFAULT_VOICES["en"]).strip()
+        de_voice = str(getattr(self.cfg, "piper_voice_de", "") or DEFAULT_VOICES["de"]).strip()
+        ar_voice = str(getattr(self.cfg, "piper_voice_ar", "") or DEFAULT_VOICES["ar"]).strip()
+
+        en_info = self._piper_voice_entry(en_voice)
+        piper_voices = [self._piper_voice_entry(v) for v in ENGLISH_VOICES]
+        german_voices = [self._piper_voice_entry(v) for v in GERMAN_VOICES]
+
+        recommended = speech_models.recommended_id(local)
+        chosen = speech_models.chosen(local)
+        stt_items: list[dict] = []
+        active_stt: dict | None = None
+
+        for model in speech_models.SPEECH_MODELS:
+            fits = model.fits(local.languages)
+            ready = speech_models.is_ready(local, model)
+            folder = speech_models.folder_of(local, model)
+            source = self._model_source(folder) if ready else ""
+            spec = model.download_for(local.languages)
+            entry = {
+                "id": model.id,
+                "name": model.name,
+                "line": model.line,
+                "size_mb": model.size_mb,
+                "fits": fits,
+                "ready": ready,
+                "recommended": model.id == recommended,
+                "chosen": chosen is not None and model.id == chosen.id,
+                "downloadable": spec is not None,
+                "source": source,
+                "shared": source in ("shared", "abdoh"),
+                "path": str(folder) if ready and folder is not None else "",
+            }
+            stt_items.append(entry)
+            if ready and active_stt is None and (entry["chosen"] or entry["recommended"] or fits):
+                active_stt = entry
+
+        if active_stt is None:
+            active_stt = next((m for m in stt_items if m["ready"]), None)
+
+        with self._dl_lock:
+            dl_snap = dict(self._dl_state)
+
+        target_models_dir = getattr(self.cfg, "writable_models_dir", None)
+        if target_models_dir is None:
+            target_models_dir = writable_models_dir(self.cfg.app_dir)
+
+        return {
+            "piper_voice": en_voice,
+            "piper_ready": en_info["ready"],
+            "piper_source": en_info["source"],
+            "piper_shared": en_info["shared"],
+            "piper_selected": {
+                "en": en_info,
+                "de": self._piper_voice_entry(de_voice),
+                "ar": self._piper_voice_entry(ar_voice),
+            },
+            "piper_voices": piper_voices,
+            "german_voices": german_voices,
+            "stt_ready": active_stt is not None,
+            "stt_source": active_stt["source"] if active_stt else "",
+            "stt_shared": active_stt["shared"] if active_stt else False,
+            "stt_active_id": active_stt["id"] if active_stt else "",
+            "stt_default_download_id": self._default_stt_download_id(),
+            "stt_models": stt_items,
+            "writable_models_dir": str(target_models_dir),
+            "download": dl_snap,
+        }
+
+    def download_voice_model(self, kind: str, model_id: str = "") -> dict:
+        """Download a Piper voice or STT model on a background thread into writable_models_dir."""
+        if self._closed.is_set():
+            return {"ok": False, "error": "Voice service is closed."}
+
+        norm_kind = str(kind or "").strip().lower()
+        if norm_kind not in ("piper", "stt"):
+            return {"ok": False, "error": f"Unknown model kind: {kind!r}"}
+
+        with self._dl_lock:
+            if self._dl_thread is not None and self._dl_thread.is_alive():
+                return {
+                    "ok": True,
+                    "already_running": True,
+                    "download": dict(self._dl_state),
+                }
+
+        if norm_kind == "piper":
+            target_id = str(
+                model_id or getattr(self.cfg, "piper_voice_en", "") or DEFAULT_VOICES["en"]
+            ).strip()
+            if not target_id:
+                return {"ok": False, "error": "No Piper voice selected."}
+            if self._piper_voice_entry(target_id)["ready"]:
+                snap = self._set_download_state(
+                    state="ready", kind="piper", model=target_id, percent=100, error=""
+                )
+                return {"ok": True, "already_ready": True, "download": snap}
+            job = lambda stop: self._run_piper_download(target_id, stop)  # noqa: E731
+        else:
+            local = local_config(self.cfg)
+            requested_id = str(model_id or "").strip() or self._default_stt_download_id()
+            model = speech_models.find(requested_id)
+            if model is None:
+                return {"ok": False, "error": f"Unknown speech model: {requested_id}"}
+            if speech_models.is_ready(local, model):
+                snap = self._set_download_state(
+                    state="ready", kind="stt", model=model.id, percent=100, error=""
+                )
+                return {"ok": True, "already_ready": True, "download": snap}
+            spec = model.download_for(local.languages)
+            if spec is None:
+                fallback_id = self._default_stt_download_id()
+                model = speech_models.find(fallback_id)
+                spec = model.download_for(local.languages) if model is not None else None
+            if model is None or spec is None:
+                return {"ok": False, "error": f"{requested_id} cannot be downloaded automatically."}
+            target_id = model.id
+            target_dir = download_model_path(self.cfg, spec.folder)
+            job = lambda stop, s=spec, d=target_dir, m=target_id: self._run_stt_download(  # noqa: E731
+                m, s, d, stop
+            )
+
+        with self._dl_lock:
+            self._dl_stop = threading.Event()
+            stop_ev = self._dl_stop
+            self._dl_state = {
+                "state": "downloading",
+                "kind": norm_kind,
+                "model": target_id,
+                "percent": 0,
+                "error": "",
+            }
+            snap = dict(self._dl_state)
+            self._dl_thread = threading.Thread(
+                target=job,
+                args=(stop_ev,),
+                name=f"codoh-dl-{norm_kind}",
+                daemon=True,
+            )
+            self._dl_thread.start()
+
+        if self._on_download is not None:
+            try:
+                self._on_download(snap)
+            except Exception:
+                log.debug("on_download callback failed", exc_info=True)
+        return {"ok": True, "download": snap}
+
+    def _run_piper_download(self, voice_name: str, stop: threading.Event) -> None:
+        shown = [-1]
+
+        def progress(done: int, total: int) -> None:
+            if stop.is_set():
+                raise core_download.Stopped()
+            pct = min(99, int(done * 100 / total)) if total else 0
+            if pct != shown[0]:
+                shown[0] = pct
+                self._set_download_state(percent=pct)
+
+        try:
+            if self._piper_downloader is not None:
+                target_dir = download_model_path(
+                    self.cfg, kokoro.FOLDER if kokoro.is_kokoro(voice_name) else VOICES_DIR
+                )
+                self._piper_downloader(voice_name, target_dir, progress=progress)
+            else:
+                ensure_piper_voice(self.cfg, voice_name, progress=progress)
+            if stop.is_set():
+                self._set_download_state(state="idle", percent=0, error="")
+                return
+            self._set_download_state(state="ready", percent=100, error="")
+            log.info("Downloaded voice model %s", voice_name)
+        except core_download.Stopped:
+            self._set_download_state(state="idle", percent=0, error="")
+        except Exception as e:
+            log.warning("Couldn't download voice model %s: %s", voice_name, e)
+            self._set_download_state(state="failed", error=str(e))
+
+    def _run_stt_download(
+        self,
+        model_id: str,
+        spec: core_download.Download,
+        target_dir: Path,
+        stop: threading.Event,
+    ) -> None:
+        shown = [-1]
+
+        def progress(done: int, total: int) -> None:
+            pct = min(99, int(done * 100 / total)) if total else 0
+            if pct != shown[0] and not stop.is_set():
+                shown[0] = pct
+                self._set_download_state(percent=pct)
+
+        try:
+            downloader = self._stt_downloader or core_download.fetch
+            downloader(spec, target_dir, on_progress=progress, stop=stop)
+            if stop.is_set():
+                self._set_download_state(state="idle", percent=0, error="")
+                return
+            self._reset_transcriber()
+            self._set_download_state(state="ready", percent=100, error="")
+            log.info("Downloaded speech model %s into %s", model_id, target_dir)
+        except core_download.Stopped:
+            self._set_download_state(state="idle", percent=0, error="")
+        except Exception as e:
+            log.warning("Couldn't download speech model %s: %s", model_id, e)
+            self._set_download_state(state="failed", error=str(e))
+
+    def cancel_download(self) -> None:
+        """Stop an in-flight model download, if any."""
+        with self._dl_lock:
+            self._dl_stop.set()
+
+    def wait_download(self, timeout: float = 5.0) -> bool:
+        """Wait for any in-flight model download thread to finish (for tests)."""
+        with self._dl_lock:
+            thread = self._dl_thread
+        if thread is None:
+            return True
+        thread.join(timeout=timeout)
+        return not thread.is_alive()
+
     def wait_idle(self, timeout: float = 5.0) -> bool:
         """Wait until all queued local speech items have finished (for tests/shutdown)."""
         done = threading.Event()
@@ -487,10 +811,11 @@ class CodohVoiceService:
         return done.wait(timeout)
 
     def close(self) -> None:
-        """Shut down active dictation and the local speech worker cleanly."""
+        """Shut down active downloads, dictation, and the local speech worker cleanly."""
         if self._closed.is_set():
             return
         self._closed.set()
+        self.cancel_download()
         with self._dictation_lock:
             active = self._dictation is not None
         if active:
