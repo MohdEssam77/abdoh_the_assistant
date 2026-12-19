@@ -18,12 +18,12 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 
-from abdoh.claude import health
 from abdoh.claude.brain import (
     Brain,
     BrainError,
     enter_apart,
 )
+from abdoh_core.ai import health
 from abdoh_core.ai.chain_util import ALL_FAILED, KEY_NAME, SERVICE, WHO, clock, why  # noqa: F401
 
 log = logging.getLogger(__name__)

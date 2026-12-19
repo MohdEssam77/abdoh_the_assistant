@@ -25,11 +25,11 @@ from abdoh.codoh import questions as codoh_questions
 from abdoh.codoh import side as codoh_side
 from abdoh.codoh import steps as runs
 from abdoh.codoh import titles as chat_titles
-from abdoh.codoh.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
-from abdoh.codoh.agents import models as model_list
-from abdoh.codoh.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh.codoh.store import FOLDER, CodohStore, new_id
 from abdoh.config import Config
+from abdoh_core.ai.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
+from abdoh_core.ai.agents import models as model_list
+from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ VERBS = {"read": "read", "search": "searched", "list": "listed", "edit": "edited
 
 
 def clock(epoch: float) -> str:
-    from abdoh.claude.chain import clock as fmt
+    from abdoh_core.ai.chain_util import clock as fmt
 
     return fmt(epoch)
 
@@ -344,15 +344,15 @@ class Codoh:
         git_module=git,
         clock_fn=time.time,
     ):
-        from abdoh.claude import openrouter
-        from abdoh.claude.code import find_claude_code
-        from abdoh.codoh.agents import agy_setup, codex_setup
-        from abdoh.codoh.agents import opencode as opencode_module
-        from abdoh.codoh.agents.antigravity import AntigravityChat
-        from abdoh.codoh.agents.claude import ClaudeChat
-        from abdoh.codoh.agents.claude import probe as probe_claude
-        from abdoh.codoh.agents.codex import CodexChat
         from abdoh.codoh.terminal import TerminalManager
+        from abdoh_core.ai import openrouter_api as openrouter
+        from abdoh_core.ai.agents import agy_setup, codex_setup
+        from abdoh_core.ai.agents import opencode as opencode_module
+        from abdoh_core.ai.agents.antigravity import AntigravityChat
+        from abdoh_core.ai.agents.claude import ClaudeChat
+        from abdoh_core.ai.agents.claude import probe as probe_claude
+        from abdoh_core.ai.agents.codex import CodexChat
+        from abdoh_core.proc import find_claude_code
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
@@ -467,7 +467,7 @@ class Codoh:
 
     def _resting(self, account: str) -> dict | None:
         """The account's problem while it can't work (its limit, signed out), or None."""
-        from abdoh.claude import health
+        from abdoh_core.ai import health
 
         problem = health.resting(HEALTH.get(account, account), self._now)
         return problem if problem and problem["kind"] in MOVES_ON else None
@@ -493,7 +493,7 @@ class Codoh:
     def models(self, refresh: bool = False) -> dict:
         """Every account's models: Claude's from Claude Code (asked once in the background),
         the ChatGPT plan's from Codex (asked now and then in the background)."""
-        from abdoh.codoh.agents.claude import MODELS
+        from abdoh_core.ai.agents.claude import MODELS
 
         self._probe_claude()
         if refresh:
@@ -525,7 +525,7 @@ class Codoh:
     def _list_openrouter_models(self) -> None:
         """OpenRouter's models that can use tools (its list says), asked in the background:
         each runs in the agent of its maker."""
-        from abdoh.codoh.agents.opencode import runner_for
+        from abdoh_core.ai.agents.opencode import runner_for
 
         with self._lock:
             if self.openrouter_models or self._listing:
@@ -1266,7 +1266,7 @@ class Codoh:
 
     def _openrouter_agent(self, chat: Chat, kind: str, folder: Path, on_event):
         """An OpenRouter model's agent, with the key in its own environment only."""
-        from abdoh.codoh.agents import opencode
+        from abdoh_core.ai.agents import opencode
 
         data, key = chat.data, self.cfg.openrouter_api_key
         if not key:
@@ -1343,7 +1343,7 @@ class Codoh:
         self, chat: Chat, model: dict, mode: str, on_event, effort: str | None = None
     ):
         """Create an independent agent process for one parallel worker (no shared session)."""
-        from abdoh.codoh.agents import opencode
+        from abdoh_core.ai.agents import opencode
 
         folder = Path(chat.data["folder"])
         account = model["account"]
@@ -3059,7 +3059,7 @@ class Codoh:
     def _after_step(self, chat: Chat, run: dict, n: int, header: dict):
         """A step is done: the next one begins (its handoff, or launches a parallel stage),
         or the run ends (None)."""
-        from abdoh.claude import health
+        from abdoh_core.ai import health
 
         health.worked(HEALTH.get(chat.data["account"], ""))
         self._bump_card(chat, header)
@@ -3463,8 +3463,8 @@ class Codoh:
 
     def _moved_text(self, account: str, target: str) -> str:
         """ "Claude's limit is used up until 8 PM, so your ChatGPT plan continues this chat."."""
-        from abdoh.claude import health
-        from abdoh.claude.chain import WHO, why
+        from abdoh_core.ai import health
+        from abdoh_core.ai.chain_util import WHO, why
 
         name = HEALTH.get(account, account)
         problem = health.of(name, self._now) or {"kind": "limit", "resets_at": 0.0}
@@ -3474,7 +3474,7 @@ class Codoh:
 
     def _rest(self, account: str, event: dict) -> None:
         """The account's plan reached its limit: it rests, for Abdoh's Automatic too."""
-        from abdoh.claude import health
+        from abdoh_core.ai import health
 
         resets = event.get("resets_at")
         until = health.rest_until("limit", resets, self._now)
@@ -3679,7 +3679,7 @@ class Codoh:
         else:
             self._text_questions(chat)
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
-            from abdoh.claude import health
+            from abdoh_core.ai import health
 
             health.worked(HEALTH.get(chat.data["account"], ""))  # its plan works again
         chat.bump()

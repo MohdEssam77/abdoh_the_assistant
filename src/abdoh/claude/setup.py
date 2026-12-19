@@ -48,8 +48,8 @@ def using(cfg: Config, exe: Path | None) -> str | None:
     """Which account answers first: "code" (your Claude account), "api" (your key),
     "openrouter" (your OpenRouter key), "chatgpt" (your ChatGPT plan), or None. In Automatic,
     the first one there in `claude.order` that isn't resting."""
-    from abdoh.claude import health
     from abdoh.claude.brain import auto_accounts
+    from abdoh_core.ai import health
 
     backend = cfg.claude.backend
     if backend == "code":
@@ -63,7 +63,7 @@ def using(cfg: Config, exe: Path | None) -> str | None:
 
         return "chatgpt" if Account.of(cfg).connected else None
     if backend == "gemini":
-        from abdoh.codoh.agents import agy_setup
+        from abdoh_core.ai.agents import agy_setup
 
         return "gemini" if agy_setup.shared(cfg.app_dir).exe() else None
     if backend == "gemini_key":
@@ -115,10 +115,11 @@ def claude_state(cfg: Config, find=find_claude_code, status=auth_status) -> dict
         summary = f"Connected with your Gemini API key ({cfg.claude.gemini_key_model})."
     else:
         summary = "Not connected."
-    from abdoh.claude import chatgpt, health
+    from abdoh.claude import chatgpt
     from abdoh.claude.brain import auto_accounts
-    from abdoh.codoh.agents import agy_setup
     from abdoh.config import ai_order
+    from abdoh_core.ai import health
+    from abdoh_core.ai.agents import agy_setup
 
     gemini = agy_setup.shared(cfg.app_dir).status()
     signed = {
@@ -355,7 +356,7 @@ def anthropic_key_works(key: str, http=None) -> bool:
 def set_api_key(cfg: Config, key: str, check=None) -> str:
     """Save your own Anthropic API key (or remove it with "") in Abdoh's .env file. Returns a
     note for the page ("" when there's nothing to add)."""
-    from abdoh.claude import health
+    from abdoh_core.ai import health
 
     key = _clean_key(key, KEY_PREFIX, "Anthropic API")
     check = anthropic_key_works if check is None else check
@@ -368,7 +369,8 @@ def set_api_key(cfg: Config, key: str, check=None) -> str:
 def set_openrouter_key(cfg: Config, key: str, check=None) -> str:
     """Save your own OpenRouter key (or remove it with "") in Abdoh's .env file. Returns a
     note for the page ("" when there's nothing to add)."""
-    from abdoh.claude import health, openrouter
+    from abdoh.claude import openrouter
+    from abdoh_core.ai import health
 
     key = _clean_key(key, openrouter.KEY_PREFIX, "OpenRouter")
     check = openrouter.key_works if check is None else check
@@ -381,7 +383,8 @@ def set_openrouter_key(cfg: Config, key: str, check=None) -> str:
 def set_gemini_key(cfg: Config, key: str, check=None) -> str:
     """Save your own Gemini API key (Google AI Studio; or remove it with "") in Abdoh's .env
     file. Returns a note for the page ("" when there's nothing to add)."""
-    from abdoh.claude import gemini, health
+    from abdoh.claude import gemini
+    from abdoh_core.ai import health
 
     key = _clean_key(key, "", "Gemini API")
     if key.startswith(gemini.NOT_GEMINI):
@@ -396,7 +399,7 @@ def set_gemini_key(cfg: Config, key: str, check=None) -> str:
 def gemini_models(cfg: Config) -> dict:
     """The Gemini models to pick from in Settings: the plan's (Antigravity's) and the key's."""
     from abdoh.claude import gemini
-    from abdoh.codoh.agents import agy_setup
+    from abdoh_core.ai.agents import agy_setup
 
     out = {"ok": True, "plan": agy_setup.shared(cfg.app_dir).models(), "key": []}
     if cfg.gemini_api_key:
@@ -450,8 +453,8 @@ def picture_price(model: str) -> dict:
 def check_connection(cfg: Config, which: str = "", make=make_brain, make_for=None) -> dict:
     """Ask the AI for one word. Uses a tiny bit of your plan or key. `which`: one account
     (abdoh.claude.health's names), whatever "Use" says; "" is the one that answers now."""
-    from abdoh.claude import health
     from abdoh.claude.brain import brain_for
+    from abdoh_core.ai import health
 
     if which:
         brain = (make_for or brain_for)(cfg, which, chosen=True)

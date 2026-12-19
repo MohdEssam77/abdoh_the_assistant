@@ -134,9 +134,7 @@ def inside_folders(
     return True
 
 
-def allowed(
-    cfg: Config, tool: str, data: dict | None = None, base: Path | None = None
-) -> bool:
+def allowed(cfg: Config, tool: str, data: dict | None = None, base: Path | None = None) -> bool:
     """An approval the agent asks for, answered by Abdoh's settings (and claude.folders)."""
     if str(tool or "").strip().lower() in WEB_TOOLS:
         return bool(cfg.claude.allow_web)
@@ -157,8 +155,8 @@ def worker_for(
     """The agent that does the work of an account's AI, or None: Claude Code's own account
     (it has its tools), or when the agent isn't there (yet: OpenCode downloads in the
     background the first time, with `download`). Never waits."""
-    from abdoh.codoh.agents import agy_setup, codex_setup
-    from abdoh.codoh.agents import opencode as oc
+    from abdoh_core.ai.agents import agy_setup, codex_setup
+    from abdoh_core.ai.agents import opencode as oc
 
     if not wanted(cfg) or account in ("", "code"):
         return None
@@ -180,21 +178,21 @@ def worker_for(
                                                 app_dir=app_dir))  # fmt: skip
 
     if account == "chatgpt":
-        from abdoh.codoh.agents.codex import CodexChat
+        from abdoh_core.ai.agents.codex import CodexChat
 
         setup = codex or codex_setup.shared(app_dir)
         if setup.status()["state"] != "ready":
             return None
         return Worker(account, "Codex", chat(CodexChat, setup.exe()))
     if account == "gemini":
-        from abdoh.codoh.agents.antigravity import AntigravityChat
+        from abdoh_core.ai.agents.antigravity import AntigravityChat
 
         setup = agy or agy_setup.shared(app_dir)
         if not setup.ready():
             return None
         return Worker(account, "Antigravity", chat(AntigravityChat, setup.exe()))
     if account == "api":
-        from abdoh.codoh.agents.claude import ClaudeChat
+        from abdoh_core.ai.agents.claude import ClaudeChat
 
         exe = find_code(cfg.claude.code_path)
         if not exe or not cfg.anthropic_api_key:
@@ -213,8 +211,8 @@ def worker_for(
 
 def _openrouter(cfg: Config, find_code, codex, opencode_chat) -> Worker | None:
     """OpenRouter's model works in its maker's agent, as in Codoh (agents/opencode.py)."""
-    from abdoh.codoh.agents import codex_setup
-    from abdoh.codoh.agents import opencode as oc
+    from abdoh_core.ai.agents import codex_setup
+    from abdoh_core.ai.agents import opencode as oc
 
     key = cfg.openrouter_api_key
     if not key:
@@ -222,7 +220,7 @@ def _openrouter(cfg: Config, find_code, codex, opencode_chat) -> Worker | None:
     slug = cfg.claude.openrouter_model.strip() or "openrouter/auto"
     runner = oc.runner_for(slug)
     if runner == "claude":
-        from abdoh.codoh.agents.claude import ClaudeChat
+        from abdoh_core.ai.agents.claude import ClaudeChat
 
         exe = find_code(cfg.claude.code_path)
         if exe:
@@ -231,7 +229,7 @@ def _openrouter(cfg: Config, find_code, codex, opencode_chat) -> Worker | None:
             )
             return Worker("openrouter", "Claude Code", make)
     if runner == "codex":
-        from abdoh.codoh.agents.codex import CodexChat
+        from abdoh_core.ai.agents.codex import CodexChat
 
         exe = (codex or codex_setup.shared(Path(cfg.app_dir))).exe()
         if exe is not None:
