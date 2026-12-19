@@ -981,7 +981,7 @@ window.PhoneCodoh = (() => {
     const steps = run.steps || [];
     const stages = new Map();
     steps.forEach((s, n) => { const k = s.stage === undefined ? n : s.stage; if (!stages.has(k)) stages.set(k, []); stages.get(k).push([s, n]); });
-    return el("div", { class: "pc-card steps" },
+    return el("div", { class: "pc-card pc-steps" },
       el("div", { class: "pc-steps-head" }, icon("history"), el("b", {}, `${plural(steps.length, "step")}`), el("span", { class: `pc-tag ${run.state === "failed" ? "bad" : ""}` }, run.state || "")),
       el("ol", { class: "pc-stepper" }, [...stages.values()].map((group) => group.length === 1
         ? stepLi(group[0][0], group[0][1])
