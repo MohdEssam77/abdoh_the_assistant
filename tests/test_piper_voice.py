@@ -353,3 +353,27 @@ def test_prepare_and_play_prepared_speaks_pre_synthesized_audio():
     voice.play_prepared(prepared)
     assert len(output.samples()) == len("Hello there.") * 100
     assert voice.prepare("   ") is None
+
+
+def test_prepare_skips_streamed_cloud_voices_to_avoid_concurrency_limits():
+    calls = []
+
+    class CloudStreamVoice:
+        def stream_audio(self, text, length_scale=1.0):
+            calls.append(text)
+            return np.ones(200, dtype=np.int16), RATE
+
+    output = Output()
+    voice = speaker(
+        voices={"ar": "munsit:ar-test"},
+        installed=("munsit:ar-test", "ar_JO-kareem-medium"),
+        output=output,
+    )
+    voice._load = lambda path: CloudStreamVoice() if "munsit:" in str(path) else str(path)
+    # Prefetch returns None instead of opening a second concurrent cloud stream.
+    assert voice.prepare("مرحبا بالعالم") is None
+    assert calls == []
+    # Normal playback still uses the cloud voice directly.
+    voice.say("مرحبا بالعالم")
+    assert calls == ["مرحبا بالعالم"]
+    assert len(output.samples()) == 200

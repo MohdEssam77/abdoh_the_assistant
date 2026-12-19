@@ -81,11 +81,11 @@ class Growing:
         except Exception as e:
             log.warning("Munsit's speech broke off: %s", e)
         finally:
-            self.finished.set()
             try:
                 self._close()
             except Exception:
                 pass
+            self.finished.set()
 
     def __len__(self) -> int:
         with self._lock:

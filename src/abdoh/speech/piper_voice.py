@@ -294,15 +294,11 @@ class PiperSpeaker(Speaker):
         voice = self._voice_for(language)
         if voice is None:
             return None
-        streamed = getattr(voice, "stream_audio", None)
-        if streamed is not None:
-            try:
-                return streamed(text, self._length_scale())
-            except Exception as e:
-                log.warning("%s; the voice on this computer says it", e)
-                voice = self._voice_named(DEFAULT_VOICES.get(language))
-                if voice is None:
-                    return None
+        # Cloud-streamed voices (e.g. Munsit) often enforce a strict 1-concurrent-request limit:
+        # skip background prefetch so sentence N+1 never overlaps sentence N's open HTTP stream
+        # and triggers a 429 fallback to the local/Windows voice.
+        if getattr(voice, "stream_audio", None) is not None:
+            return None
         try:
             own = getattr(voice, "synthesize_audio", None)
             scale = self._length_scale()
