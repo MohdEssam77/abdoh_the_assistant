@@ -21,6 +21,7 @@ from abdoh_core.env import (
     save_api_key,  # noqa: F401
 )
 from abdoh_core.files import write_atomic  # noqa: F401
+from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
 
 log = logging.getLogger(__name__)
 
@@ -288,12 +289,24 @@ class Config:
     def env_path(self) -> Path:
         return self.app_dir / ".env"
 
+    @property
+    def writable_models_dir(self) -> Path:
+        return writable_models_dir(self.app_dir)
+
+    def resolve_model(self, path: str) -> Path:
+        """Resolve a model path across ABDOH_MODELS_DIR, app dir, shared suite cache, legacy dir,
+        and BUNDLE_DIR."""
+        return resolve_model(path, self.app_dir, BUNDLE_DIR)
+
     def resolve(self, path: str) -> Path:
-        """Resolve a path from config relative to the app dir (and expand ~). If it isn't
-        there, a copy that ships with Abdoh (e.g. models bundled in Abdoh.exe) is used."""
+        """Resolve a path from config relative to the app dir (and expand ~). For ``models/*``
+        paths, also checks the shared suite models cache and legacy Abdoh cache before falling
+        back to BUNDLE_DIR."""
         p = Path(path).expanduser()
         if p.is_absolute():
             return p
+        if is_models_path(p):
+            return self.resolve_model(path)
         own, bundled = self.app_dir / p, BUNDLE_DIR / p
         return bundled if not own.exists() and bundled.exists() else own
 

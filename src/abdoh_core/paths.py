@@ -42,7 +42,7 @@ def shared_models_dir(
     override = (env_map.get(MODELS_ENV) or "").strip()
     if override:
         return Path(override).expanduser()
-    return suite_data_dir(env=env_map, platform=platform) / "models"
+    return suite_data_dir(env=env, platform=platform) / "models"
 
 
 def legacy_abdoh_models_dir(
@@ -70,7 +70,7 @@ def ipc_dir(
     override = (env_map.get(IPC_ENV) or "").strip()
     if override:
         return Path(override).expanduser()
-    return suite_data_dir(env=env_map, platform=platform) / "ipc"
+    return suite_data_dir(env=env, platform=platform) / "ipc"
 
 
 def writable_models_dir(
@@ -98,7 +98,7 @@ def writable_models_dir(
     if is_frozen and not (app_dir / "pyproject.toml").is_file():
         if shared_dir is not None:
             return Path(shared_dir)
-        return shared_models_dir(env=env_map, platform=platform)
+        return shared_models_dir(env=env, platform=platform)
     return app_dir / "models"
 
 
@@ -158,14 +158,14 @@ def resolve_model(
         suite_models = (
             Path(shared_dir)
             if shared_dir is not None
-            else (suite_data_dir(env=env_map, platform=platform) / "models")
+            else (suite_data_dir(env=env, platform=platform) / "models")
         )
         candidates.append(_join_sub(suite_models, sub))
 
         legacy_models = (
             Path(legacy_dir)
             if legacy_dir is not None
-            else legacy_abdoh_models_dir(env=env_map, platform=platform)
+            else legacy_abdoh_models_dir(env=env, platform=platform)
         )
         candidates.append(_join_sub(legacy_models, sub))
 
@@ -183,7 +183,7 @@ def resolve_model(
         target_root = writable_models_dir(
             app_dir,
             frozen=frozen,
-            env=env_map,
+            env=env,
             shared_dir=shared_dir,
             platform=platform,
         )
