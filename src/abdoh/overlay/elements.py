@@ -27,7 +27,7 @@ from dataclasses import dataclass
 log = logging.getLogger(__name__)
 
 DEADLINE = 0.45
-MOST = 60  # elements in the list
+MOST = 100  # elements in the list (spread across vertical bands so chrome never starves content)
 SMALLEST = 6  # px: smaller ones aren't clickable things
 BIGGEST = 0.25  # of the screen's area: bigger ones are panes, not targets
 # UI Automation control types worth pointing at, and the word the AI reads.
@@ -129,11 +129,13 @@ def _overlap(a, b) -> float:
 def pick(raw: list[tuple[int, str, tuple[int, int, int, int]]],
          monitor: tuple[int, int, int, int], most: int = MOST) -> Elements:  # fmt: skip
     """The elements worth listing from UI Automation's (control type, name, box) on a monitor
-    (left, top, width, height): on it, the right size, named; at most `most`, top to bottom."""
+    (left, top, width, height): on it, the right size, named; at most `most`, spread across
+    vertical bands so top browser toolbars don't starve page buttons or bottom sheet tabs."""
     left, top, width, height = monitor
     area = width * height
     seen: set[tuple] = set()
-    chosen = []
+    interactive = []
+    texts = []
     for control, name, box in raw:
         kind = KINDS.get(control)
         if kind is None:
@@ -147,14 +149,39 @@ def pick(raw: list[tuple[int, str, tuple[int, int, int, int]]],
             continue
         if x1 <= left or y1 <= top or x0 >= left + width or y0 >= top + height:
             continue
-        if kind == "text" and len(chosen) > most // 2:
-            continue  # plain text only while there's room
         key = (kind, name, box)
         if key in seen:
             continue
         seen.add(key)
-        chosen.append((kind, name, box))
-    chosen.sort(key=lambda c: (c[2][1] // 12, c[2][0]))
+        (texts if kind == "text" else interactive).append((kind, name, box))
+    interactive.sort(key=lambda c: (c[2][1] // 12, c[2][0]))
+    if len(interactive) > most:
+        # Spread selection across 4 vertical screen bands (round-robin) so bottom controls
+        # (e.g. Excel sheet tabs, Amazon Add-to-basket buttons) are never cut off by top chrome.
+        band_h = max(1.0, height / 4.0)
+        bands: list[list] = [[], [], [], []]
+        for item in interactive:
+            cy = (item[2][1] + item[2][3]) / 2.0
+            idx = max(0, min(3, int((cy - top) / band_h)))
+            bands[idx].append(item)
+        chosen = []
+        pos = [0, 0, 0, 0]
+        while len(chosen) < most:
+            progressed = False
+            for idx in range(4):
+                if pos[idx] < len(bands[idx]) and len(chosen) < most:
+                    chosen.append(bands[idx][pos[idx]])
+                    pos[idx] += 1
+                    progressed = True
+            if not progressed:
+                break
+        chosen.sort(key=lambda c: (c[2][1] // 12, c[2][0]))
+    else:
+        chosen = list(interactive)
+        if len(chosen) < most and texts:
+            texts.sort(key=lambda c: (c[2][1] // 12, c[2][0]))
+            chosen.extend(texts[: most - len(chosen)])
+            chosen.sort(key=lambda c: (c[2][1] // 12, c[2][0]))
     return Elements([Element(i + 1, k, n, b) for i, (k, n, b) in enumerate(chosen[:most])])
 
 
@@ -238,7 +265,7 @@ class _Uia:
         window = self.auto.ElementFromHandle(root)
         found = window.FindAllBuildCache(self.ui.TreeScope_Descendants, self.condition, self.cache)
         out = []
-        for i in range(min(found.Length, 600)):
+        for i in range(min(found.Length, 1200)):
             element = found.GetElement(i)
             r = element.CachedBoundingRectangle
             out.append((element.CachedControlType, element.CachedName,

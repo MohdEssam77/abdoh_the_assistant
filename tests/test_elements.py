@@ -73,3 +73,27 @@ def test_a_slow_read_doesnt_hold_the_picture_up():
     ready.put(RAW)
     assert len(elements.collect(ready, MONITOR).items) == 4
     assert elements.collect(None, MONITOR).items == []
+
+
+def test_vertical_band_selection_keeps_bottom_tabs_even_with_heavy_top_chrome():
+    # 120 toolbar/bookmark buttons at the top (y=20..80) plus bottom Excel sheet tabs (y=980).
+    raw = [
+        (
+            50000,
+            f"Bookmark {i}",
+            (
+                -1900 + (i % 20) * 80,
+                20 + (i // 20) * 12,
+                -1840 + (i % 20) * 80,
+                30 + (i // 20) * 12,
+            ),
+        )
+        for i in range(120)
+    ]
+    raw.append((50019, "Dezember", (-620, 980, -540, 1010)))
+    raw.append((50000, "Add to basket", (-900, 820, -780, 855)))
+    found = pick(raw, MONITOR, most=60)
+    names = {e.name for e in found.items}
+    assert len(found.items) == 60
+    assert "Dezember" in names
+    assert "Add to basket" in names
