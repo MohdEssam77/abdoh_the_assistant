@@ -1,9 +1,9 @@
 # CLAUDE.md
 
 Abdoh (called Xanthos, then Krekos, for a while; the code always used the `abdoh` package name)
-is a simple, voice-first personal assistant. `ABDOH_EPIC_19.md` is the current source of truth:
-work through its stories in order. Epics 1 to 18 (`ABDOH_EPIC.md` to `ABDOH_EPIC_18.md`) are done; their architecture still
-applies unless epic 19 changes it.
+is a simple, voice-first personal assistant. `ABDOH_EPIC_22.md` is the current source of truth:
+work through its stories in order. Epics 1 to 21 (`ABDOH_EPIC.md` to `ABDOH_EPIC_21.md`) are done; their architecture still
+applies unless epic 22 changes it.
 
 ## Working rules
 
