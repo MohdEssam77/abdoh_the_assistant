@@ -13,6 +13,50 @@ import re
 
 from abdoh.control.steps import StepError, parse
 
+_SCREEN_NAV = re.compile(
+    r"^(?:please\s+)?(?:"
+    r"(?:go(?:\s+with\s+(?:the\s+)?(?:mouse|cursor|pointer))?"
+    r"|move(?:\s+(?:the\s+)?(?:mouse|cursor|pointer))?"
+    r"|switch|jump|hop)\s+(?:over\s+)?to\s+"
+    r"(?:the\s+|my\s+)?(?:(?:screen|monitor|display)\s+(?P<after>[a-z0-9][a-z0-9 -]{0,24})"
+    r"|(?P<before>[a-z0-9][a-z0-9 -]{0,24})\s+(?:screen|monitor|display))"
+    r"|(?P<rel>next|other|previous|prev|left|right|middle|mid|center|centre|primary|main|laptop)\s+"
+    r"(?:screen|monitor|display)"
+    r"|(?:screen|monitor|display)\s+"
+    r"(?P<bare>\d+|one|two|three|four|five|six|first|second|third|fourth|fifth|sixth|"
+    r"left|right|middle|mid|center|centre|next|previous|prev)"
+    r")(?:\s+please)?$",
+    re.IGNORECASE,
+)
+_NON_MONITOR_TARGETS = frozenset(
+    {
+        "home",
+        "login",
+        "log in",
+        "sign in",
+        "signin",
+        "settings",
+        "setting",
+        "start",
+        "lock",
+        "welcome",
+        "loading",
+        "splash",
+        "full",
+        "split",
+        "share",
+        "sharing",
+        "title",
+        "menu",
+        "help",
+        "about",
+        "profile",
+        "account",
+        "search",
+        "checkout",
+        "payment",
+    }
+)
 _SCROLL = re.compile(
     r"^(?:please\s+)?scroll\s+(up|down|left|right)(?:\s+(a bit|a little|slightly|more|a lot|way|"
     r"far|\d+))?(?:\s+please)?$",
@@ -152,6 +196,14 @@ def direct_step(request: str, original: str = "") -> str | None:
     if shortcut is not None:
         return shortcut
 
+    m = _SCREEN_NAV.match(norm)
+    if m:
+        target = (
+            m.group("after") or m.group("before") or m.group("rel") or m.group("bare") or ""
+        ).strip()
+        if target and target not in _NON_MONITOR_TARGETS and " and " not in f" {target} ":
+            return f"screen {target}"
+
     m = _SCROLL.match(norm)
     if m:
         way = m.group(1).lower()
@@ -234,7 +286,7 @@ def direct_steps(request: str, original: str = "", elements=None) -> list[str] |
             one = direct_step(p_norm, part)
             if one is None and idx == len(parts_orig) - 1:
                 one = direct_element_step(p_norm, elements)
-            if one is None or (idx > 0 and one.startswith("type |")):
+            if one is None or (idx > 0 and one.startswith("type |")) or one.startswith("screen "):
                 steps = []
                 break
             steps.append(one)

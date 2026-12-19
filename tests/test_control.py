@@ -898,3 +898,150 @@ def test_keep_going_encouragement_does_not_abort_active_control():
     assert not is_keep_going("Stop controlling")
     assert not is_keep_going("Click the submit button")
     assert not is_keep_going("Type hello")
+
+
+def test_parse_screen_and_focus_steps():
+    s = parse("screen 2", None)
+    assert s.verb == "screen" and s.text == "2" and s.said() == "moved the mouse to screen 2"
+    assert parse("monitor middle", None).verb == "screen"
+    assert parse("display left", None).text == "left"
+    assert parse("move to the middle monitor", None) == parse("screen middle", None)
+    assert parse("move to screen 3", None).text == "3"
+    assert parse("switch to the left screen", None).verb == "screen"
+    f = parse("focus Brave", None)
+    assert f.verb == "focus" and f.text == "Brave" and f.said() == "focused Brave"
+    assert parse("switch to Notepad", None).verb == "focus"
+    with pytest.raises(StepError):
+        parse("screen", None)
+    with pytest.raises(StepError):
+        parse("focus", None)
+
+
+def test_direct_control_fast_path_for_screen_switching(tmp_path):
+    from abdoh.control.fast import direct_steps
+
+    assert direct_steps("go to screen 2") == ["screen 2"]
+    assert direct_steps("go with the mouse to the middle monitor") == ["screen middle"]
+    assert direct_steps("move the mouse to the left screen") == ["screen left"]
+    assert direct_steps("switch to the laptop monitor") == ["screen laptop"]
+    assert direct_steps("next monitor") == ["screen next"]
+    assert direct_steps("previous screen") == ["screen previous"]
+    assert direct_steps("screen 3") == ["screen 3"]
+
+    # UI screens, window moves, display power, and compound tasks stay on the AI / system skills.
+    assert direct_steps("go to the login screen") is None
+    assert direct_steps("go to the settings screen") is None
+    assert direct_steps("go to the middle monitor and open a new tab") is None
+    assert direct_steps("turn off screen 2") is None
+    assert direct_steps("move chrome to screen 2") is None
+
+    # Unknown monitor nickname falls back to the LLM cleanly instead of failing.
+    router, brain, _, _ = make_router(tmp_path, "ACTION do: click 500,500\nACTION do: done\n")
+    hooks = Hooks(router)
+    orig_control = hooks.control
+
+    def control_with_unknown_screen(line, confirmed):
+        if line == "screen unknownbox":
+            return Outcome("error", "I couldn't find screen 'unknownbox'.")
+        return orig_control(line, confirmed)
+
+    router.on_control = control_with_unknown_screen
+    router.start_control_mode()
+    list(router.handle("go to the unknownbox screen"))
+    assert len(brain.asked) == 1
+    router.end_control_mode()
+
+
+def test_daemon_moves_mouse_across_monitors_and_reports_open_windows(tmp_path, monkeypatch):
+    from abdoh.displays import Displays, Monitor
+    from abdoh.system import OpenWindow
+
+    m1 = Monitor("m1", "", True, True, False, (-3840, 0, 1920, 1080), r"\\.\DISPLAY1")
+    m2 = Monitor("m2", "HP 32f", False, True, False, (-1920, 0, 1920, 1080), r"\\.\DISPLAY5")
+    m3 = Monitor("m3", "C34H89x", False, True, True, (0, 0, 3440, 1440), r"\\.\DISPLAY6")
+
+    class FakeDisplayBackend:
+        def monitors(self):
+            return [m1, m2, m3]
+
+    class FakeSystem:
+        def __init__(self):
+            self.focused = []
+
+        def open_windows(self):
+            return [
+                OpenWindow(
+                    10, "Editor - VS Code", "code", (-3800, 10, 1800, 1000), foreground=True
+                ),
+                OpenWindow(20, "Amazon.de - Brave", "brave", (-1920, 0, 1920, 1040)),
+            ]
+
+        def app_windows(self, name, own=False, titles=True):
+            if "brave" in name.lower():
+                return [(20, "Amazon.de - Brave", "brave")]
+            return []
+
+        def focus_app(self, name):
+            self.focused.append(name)
+            return "Amazon.de - Brave"
+
+        def window_rect(self, hwnd):
+            return (-1920, 0, 1920, 1040)
+
+    from abdoh.computer import Computer
+
+    daemon, _, _, _ = make_daemon(tmp_path)
+    fake_sys = FakeSystem()
+    daemon.router.computer = Computer(
+        displays=Displays(tmp_path / "displays.json", FakeDisplayBackend()),
+        system=fake_sys,
+    )
+    watched = []
+
+    class FakeOverlay:
+        def watching(self, rect):
+            watched.append(rect)
+
+        def draw(self, marks):
+            pass
+
+    daemon._ink = FakeOverlay()
+    monkeypatch.setattr(screen, "_seen", Seen(m1.rect, (1568, 882)))
+    monkeypatch.setattr(screen, "mouse_point", lambda: (-3000, 500))
+    hands = FakeHands()
+    daemon._hands = Controller(hands, sleep=lambda s: None)
+    daemon._hands.start()
+
+    # 1. Picture note includes all 3 monitors, spatial roles, which one is shown, and open apps.
+    note = daemon._picture_note()
+    assert "Screen 1 (left, Laptop screen) [SHOWING THIS SCREEN]:" in note
+    assert 'VS Code "Editor" [active]' in note
+    assert 'Screen 2 (middle, HP 32f): Brave "Amazon.de"' in note
+    assert "Screen 3 (right, C34H89x): desktop" in note
+
+    # 2. `ACTION do: screen middle` moves mouse to middle monitor center and pins active capture.
+    outcome = daemon._control_step("screen middle", False)
+    assert outcome.kind == "done" and "screen 2" in outcome.text.lower()
+    assert hands.done[-1] == ("move", -960, 540)
+    assert daemon._control_monitor == m2.rect
+    assert daemon._pinned_control_point() == (-960, 540)
+    assert watched[-1] == m2.rect
+
+    # 3. `ACTION do: focus Brave` focuses Brave, moves mouse onto it, and keeps glow on Screen 2.
+    outcome = daemon._control_step("focus Brave", False)
+    assert outcome.kind == "done" and "Brave" in outcome.text
+    assert fake_sys.focused == ["Brave"]
+    assert hands.done[-1] == ("move", -960, 520)
+    assert not daemon._hands.user_moved()
+
+    # 4. External window action guards synthetic input and clears pinned monitor for next capture.
+    daemon._control_external("window", True)
+    assert daemon._hands.busy is True
+    daemon._control_external("window", False)
+    assert daemon._hands.busy is False
+    assert daemon._control_monitor is None
+
+    # 5. Ending control session cleans up pinned monitor state.
+    daemon._control_monitor = m3.rect
+    daemon._control_session(False)
+    assert daemon._control_monitor is None
