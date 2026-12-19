@@ -236,6 +236,10 @@ ACTION do: key ctrl+s   (enter, tab, esc, backspace, ctrl+a, alt+tab, win+r, f5.
 turn: key tab tab enter)
 ACTION do: scroll down 5   (up, down, left, right; scroll down 5 at #4 for one part)
 ACTION do: drag #3 to X,Y
+ACTION do: screen 2   (moves the mouse to another monitor: number, left, middle, right, next, \
+previous, or its name; omit ACTION do: done if you still need to see or click on that screen next)
+ACTION do: focus Brave   (brings an open app on any monitor to the front and moves the mouse \
+onto it)
 ACTION do: wait 2   (seconds, for something to load)
 ACTION do: done   (silent finish: end the task in 1 round with NO extra screenshot and NO spoken \
 "Done.")

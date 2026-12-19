@@ -7,6 +7,8 @@
     ACTION do: key ctrl+s                  (several: key tab tab enter)
     ACTION do: scroll down 5 [at #4]       (up, down, left, right)
     ACTION do: drag #3 to 800,400          (or drag X1,Y1 X2,Y2)
+    ACTION do: screen 2                    (move mouse to a monitor: 2, left, middle, right, name)
+    ACTION do: focus Brave                 (bring an open window to the front and move mouse there)
     ACTION do: wait 2                      (seconds, for something to load; at most WAIT_MOST)
 
 `parse` turns one line into a Step in the screen's pixels, or raises StepError.
@@ -29,6 +31,10 @@ CLICKS = {
 }  # fmt: skip
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 _POINT = re.compile(r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)")
+_SCREEN_TARGET = re.compile(
+    r"^(?:to\s+)?(?:the\s+)?(?:(?:screen|monitor|display)\s+(.+)|(.+?)\s+(?:screen|monitor|display))$",
+    re.IGNORECASE,
+)
 
 
 class StepError(ValueError):
@@ -69,6 +75,14 @@ class Step:
             return f"dragged{what}"
         if self.verb == "move":
             return f"moved the mouse to{what}"
+        if self.verb == "screen":
+            target = self.label or self.text
+            low = target.lower()
+            if low.startswith(("screen ", "monitor ", "display ")):
+                return f"moved the mouse to {target}"
+            return f"moved the mouse to screen {target}"
+        if self.verb == "focus":
+            return f"focused {self.label or self.text}"
         return f"waited {self.seconds:g} s"
 
 
@@ -105,7 +119,28 @@ def parse(
             return to_screen(float(found.group(1)), float(found.group(2))), None
         raise StepError(f"not a place: {text!r} (#n or X,Y)")
 
+    if verb in ("screen", "monitor", "display"):
+        target = re.sub(r"^(?:to\s+)?(?:the\s+)?", "", rest, flags=re.IGNORECASE).strip()
+        if not target:
+            raise StepError("which screen?")
+        return Step("screen", text=target, label=label)
+    if verb in ("focus", "switch"):
+        target = re.sub(r"^(?:to\s+)?(?:the\s+)?", "", rest, flags=re.IGNORECASE).strip()
+        if not target:
+            raise StepError("which app or window?")
+        screen_match = _SCREEN_TARGET.fullmatch(rest)
+        if verb == "switch" and screen_match:
+            chosen = (screen_match.group(1) or screen_match.group(2) or "").strip()
+            if chosen:
+                return Step("screen", text=chosen, label=label)
+        return Step("focus", text=target, label=label)
     if verb in CLICKS or verb in ("hover", "move"):
+        if verb in ("hover", "move"):
+            screen_match = _SCREEN_TARGET.fullmatch(rest)
+            if screen_match:
+                chosen = (screen_match.group(1) or screen_match.group(2) or "").strip()
+                if chosen:
+                    return Step("screen", text=chosen, label=label)
         point, number = place(rest)
         if verb in ("hover", "move"):
             return Step("move", point, label=label, element=number)

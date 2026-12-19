@@ -522,6 +522,7 @@ class Router:
         self.on_control: Callable[[str, bool], object] | None = None
         self.on_control_session: Callable[[bool], None] = lambda on: None
         self.on_control_settle: Callable[[], None] = lambda: None
+        self.on_control_external: Callable[[str, bool], None] = lambda kind, before: None
         self.control_stopped: Callable[[], str] = lambda: ""
         self.control_mode: bool = False
         self.control_last_word: float = 0.0
@@ -1408,11 +1409,17 @@ class Router:
                 return
             if kind == "lamp":
                 self._lamps_before_role()
+            guard = bool(runs and runs[0].started)
+            if guard:
+                self.on_control_external(kind, True)
             try:
                 self._act(kind, arg, self.computer)
                 turn.actions.append((kind, arg))  # only what worked can be remembered
             except ActionError as e:
                 problems.append(str(e))
+            finally:
+                if guard:
+                    self.on_control_external(kind, False)
 
         allowed = list(self.cfg.claude.actions)
         if self.cfg.claude.allow_screen and not screen and not self.phone_camera:
@@ -1745,6 +1752,8 @@ class Router:
                     return question
                 if kind == "stopped":
                     return CONTROL_YOURS if text == "you" else ""
+                if idx == 0 and step.startswith("screen "):
+                    return None  # unknown screen name: let the AI handle it (e.g. a UI screen)
                 return text or None
             return ""  # silent completion in Control Mode
         finally:
@@ -2664,11 +2673,16 @@ class _ControlRun:
         if kind == CONTROL:
             self.step(arg)
             return
+        if self.started:
+            router.on_control_external(kind, True)
         try:
             router._act(kind, arg, router.computer)
             self.turn.actions.append((kind, arg))
         except ActionError as e:
             self.problems.append(str(e))
+        finally:
+            if self.started:
+                router.on_control_external(kind, False)
 
     def _over(self) -> bool:
         return bool(self.router._requests != self.mine or self.router.control_stopped())

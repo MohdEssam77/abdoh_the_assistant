@@ -359,9 +359,11 @@ class Daemon:
         router.on_control = self._control_step
         router.on_control_session = self._control_session
         router.on_control_settle = self._control_settle
+        router.on_control_external = self._control_external
         router.control_stopped = lambda: self._hands.why if self._hands.stopped else ""
         router.on_control_mode = self._control_mode_changed
         router.control_elements = self._fresh_control_elements
+        self._control_monitor: tuple[int, int, int, int] | None = None
         self._monitor_follow_gen = 0
         self._quiet_turn = False
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
@@ -600,7 +602,11 @@ class Daemon:
         mouse = mouse_point()
         fg = foreground_center()
         fw = front_window().center
-        candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
+        pinned = self._pinned_control_point()
+        if pinned is not None and on_seen(pinned):
+            candidates = (mouse, pinned, fg, fw)
+        else:
+            candidates = (fg, fw, mouse) if self._hands.active else (mouse, fg, fw)
         target = next((p for p in candidates if on_seen(p)), None) or (
             left + width // 2,
             top + height // 2,
@@ -646,10 +652,89 @@ class Daemon:
 
         threading.Thread(target=grab_now, name="abdoh-pre-capture", daemon=True).start()
 
+    def _pinned_control_point(self) -> tuple[int, int] | None:
+        """Target point on a monitor explicitly selected via `ACTION do: screen` / `focus` during
+        an active control run, so follow-up screenshots and UIA stay on that monitor even if the
+        previous foreground window lives on another screen."""
+        rect = getattr(self, "_control_monitor", None)
+        if not self._hands.active or rect is None:
+            return None
+        from abdoh.claude.screen import mouse_point
+
+        left, top, width, height = rect
+        mouse = mouse_point()
+        if mouse is not None and left <= mouse[0] < left + width and top <= mouse[1] < top + height:
+            return mouse
+        return left + width // 2, top + height // 2
+
+    def _control_external(self, kind: str, before: bool) -> None:
+        """Guard synthetic Win32 input from non-`do` actions (window/focus_app/open_app) during
+        an active control run so `user_moved()` never mistakes them for the user taking over."""
+        if not self._hands.active:
+            return
+        if before:
+            self._hands.busy = True
+            return
+        self._hands.mark_own_input()
+        self._hands.busy = False
+        if kind in ("window", "focus_app", "open_app"):
+            self._control_monitor = None
+            self._pre_capture = None
+            self._elements_job = None
+            self._elements_target = None
+
+    def _resolve_monitor(self, target: str) -> tuple[tuple[int, int, int, int], str] | None:
+        """Resolve a monitor name/number/spatial position ('2', 'middle', 'left', 'TV', 'next')
+        to its physical `(left, top, width, height)` rect and readable label."""
+        from abdoh.claude.screen import grab_place, last_seen
+        from abdoh.displays import resolve_display
+
+        displays = self._workspace_displays()
+        if not displays:
+            return None
+        seen = last_seen()
+        current_rect = (
+            getattr(self, "_control_monitor", None)
+            or (seen.monitor if seen is not None else None)
+            or grab_place()
+        )
+        found = resolve_display(displays, target, current_rect)
+        if found is None or found.rect is None:
+            return None
+        label = (
+            f"screen {found.number} ({found.label})"
+            if found.label and found.label.lower() != f"monitor {found.number}"
+            else f"screen {found.number}"
+        )
+        return found.rect, label
+
+    def _switch_active_monitor(
+        self, rect: tuple[int, int, int, int], point: tuple[int, int]
+    ) -> None:
+        """Update active monitor tracking, invalidate stale captures, and move the overlay glow."""
+        from abdoh.claude.screen import set_active_point
+
+        self._control_monitor = rect
+        set_active_point(point)
+        self._pre_capture = None
+        self._elements_job = None
+        self._elements_target = None
+        if self.cfg.draw_on_screen:
+            self._overlay().watching(rect)
+
     def _capture_screen_fresh(self) -> bytes:
         from abdoh.claude.screen import capture_screen, foreground_center, front_window, mouse_point
         from abdoh.overlay import elements
 
+        pinned = self._pinned_control_point()
+        if pinned is not None:
+            if self._sees_elements():
+                try:
+                    self._elements_job = elements.begin(pinned)
+                    self._elements_target = pinned
+                except Exception:
+                    pass
+            return capture_screen(point=pinned)
         if self._sees_elements():
             try:
                 mouse = mouse_point()
@@ -683,7 +768,7 @@ class Daemon:
         delete, pay or install and you didn't just say yes."""
         from abdoh.claude.screen import front_window, last_seen
         from abdoh.control import Outcome, risky
-        from abdoh.control.steps import StepError, parse
+        from abdoh.control.steps import Step, StepError, parse
 
         seen = last_seen()
         norm = getattr(self, "_last_picture_norm", False)
@@ -693,6 +778,20 @@ class Daemon:
         except StepError as e:
             log.info("Couldn't do %r: %s", arg, e)
             return Outcome("error", str(e))
+        if step.verb == "screen":
+            resolved = self._resolve_monitor(step.text)
+            if resolved is None:
+                return Outcome("error", f"I couldn't find screen '{step.text}'.")
+            rect, label = resolved
+            cx, cy = rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
+            outcome = self._hands.run(Step("move", (cx, cy), label=label))
+            if outcome.kind == "done":
+                self._switch_active_monitor(rect, (cx, cy))
+                log.info("Did: moved mouse to %s (%d,%d)", label, cx, cy)
+                return Outcome("done", f"moved the mouse to {label}")
+            return outcome
+        if step.verb == "focus":
+            return self._control_focus(step.text)
         elements = getattr(self, "_elements", None)
         name = ""
         if elements is not None and step.point is not None:
@@ -717,6 +816,53 @@ class Daemon:
             if step.point is not None and step.verb in ("click", "type", "drag"):
                 self._tap(step.point)
         return outcome
+
+    def _control_focus(self, app_name: str):
+        """Focus an open application window, move the mouse onto it, and follow its monitor."""
+        from abdoh.commands.actions import ActionError
+        from abdoh.control import Outcome
+        from abdoh.control.steps import Step
+        from abdoh.displays import _display_for_rect
+
+        if self._hands.stopped:
+            return Outcome("stopped", self._hands.why)
+        if self._hands.user_moved():
+            self._hands.stop("you")
+            return Outcome("stopped", "you")
+        computer = getattr(self.router, "computer", None)
+        if computer is None:
+            return Outcome("error", f"I couldn't focus {app_name}.")
+        self._hands.busy = True
+        try:
+            computer.focus_app(app_name)
+        except ActionError as e:
+            return Outcome("error", str(e))
+        finally:
+            self._hands.mark_own_input()
+            self._hands.busy = False
+        # Move the mouse onto the focused window so the pointer and active monitor match it.
+        try:
+            system = computer._on_system()
+            query = "Abdoh" if computer.is_abdoh(app_name) else app_name
+            wins = system.app_windows(query, own=True)
+            if wins:
+                wrect = system.window_rect(wins[0][0])
+                wx, wy = wrect[0] + wrect[2] // 2, wrect[1] + wrect[3] // 2
+                displays = self._workspace_displays()
+                owner = _display_for_rect(wrect, displays) if displays else None
+                mon_rect = owner.rect if owner is not None and owner.rect else wrect
+                left, top, width, height = mon_rect
+                if width > 0 and height > 0:
+                    wx = max(left + 10, min(left + width - 10, wx))
+                    wy = max(top + 10, min(top + height - 10, wy))
+                outcome = self._hands.run(Step("move", (wx, wy), label=app_name))
+                if outcome.kind != "done":
+                    return outcome
+                self._switch_active_monitor(mon_rect, (wx, wy))
+        except Exception:
+            log.debug("Focused %s but couldn't move mouse to its window", app_name, exc_info=True)
+        log.info("Did: focused %s", app_name)
+        return Outcome("done", f"focused {app_name}")
 
     def _tap(self, point) -> None:
         """A ring where Abdoh clicked: you see what it did, at no cost."""
@@ -750,6 +896,7 @@ class Daemon:
             return
         if not hands.active:
             return
+        self._control_monitor = None
         hands.end()
         self.bus.emit("ai_control", False)
         keep_glow = self.router.watching or getattr(self.router, "control_mode", False)
@@ -838,9 +985,15 @@ class Daemon:
         from abdoh.claude import screen
 
         active = self._hands.active
+        pinned = self._pinned_control_point()
+        sketch_fn = (
+            (lambda: screen.sketch(point=pinned))
+            if pinned is not None
+            else ((lambda: screen.sketch(which="window")) if active else None)
+        )
         watching.wait_still(
             timeout=1.5,
-            sketch=(lambda: screen.sketch(which="window")) if active else None,
+            sketch=sketch_fn,
             settle=0.10,
             poll=0.03,
             stop=self._hands.stop_event if active else self._interrupted,
@@ -857,9 +1010,63 @@ class Daemon:
         model = str(getattr(active, "model", "") or "").lower()
         return "gemini" in model
 
+    def _workspace_displays(self) -> list:
+        """Active displays (using Abdoh's Displays registry when available, else screen rects)."""
+        from abdoh.displays import Display
+
+        computer = getattr(self.router, "computer", None)
+        displays = getattr(computer, "displays", None)
+        if displays is not None:
+            try:
+                found = [d for d in displays.all() if d.active and d.rect]
+                if found:
+                    return found
+            except Exception:
+                log.debug("Couldn't read displays for workspace note", exc_info=True)
+        from abdoh.claude.screen import active_monitors
+
+        rects = active_monitors()
+        return [
+            Display(
+                id=f"mon-{i + 1}",
+                name=f"Monitor {i + 1}",
+                internal=False,
+                active=True,
+                primary=(r[0] == 0 and r[1] == 0),
+                rect=r,
+                number=i + 1,
+            )
+            for i, r in enumerate(rects)
+        ]
+
+    def _workspace_note(self, seen_monitor: tuple[int, int, int, int] | None) -> str:
+        """Multi-monitor layout + open windows per monitor for the AI."""
+        from abdoh.displays import format_workspace
+
+        try:
+            active = self._workspace_displays()
+            if not active:
+                return ""
+            computer = getattr(self.router, "computer", None)
+            windows = []
+            if computer is not None:
+                system = getattr(computer, "_system", None)
+                if system is None:
+                    try:
+                        system = computer._on_system()
+                    except Exception:
+                        system = None
+                reader = getattr(system, "open_windows", None) if system is not None else None
+                if callable(reader):
+                    windows = reader() or []
+            return format_workspace(active, windows, seen_monitor)
+        except Exception:
+            log.debug("Couldn't build workspace note", exc_info=True)
+            return ""
+
     def _picture_note(self) -> str:
         """What goes with a picture of the screen for drawing on it: its coordinate range (and
-        story 268: the elements on it)."""
+        story 268: the elements on it), plus monitors and open windows across all screens."""
         from abdoh.claude.screen import last_seen
         from abdoh.overlay import elements
 
@@ -872,15 +1079,16 @@ class Daemon:
             log.info("%d things you can click went with the picture", len(self._elements.items))
         norm = self._uses_norm_coords()
         self._last_picture_norm = norm
+        workspace = self._workspace_note(seen.monitor)
         if norm:
             header = (
                 "\n(Coordinates for this picture are normalized 0 to 1000 from top-left: "
                 "X=0..1000 left to right, Y=0..1000 top to bottom; screen center is 500,500. "
                 "Use 0..1000 for all X,Y in ACTION draw: and ACTION do:.)"
             )
-            return header + self._elements.note(seen.to_picture_norm)
+            return header + workspace + self._elements.note(seen.to_picture_norm)
         return (f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
-                + self._elements.note(seen.to_picture))  # fmt: skip
+                + workspace + self._elements.note(seen.to_picture))  # fmt: skip
 
     # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
 

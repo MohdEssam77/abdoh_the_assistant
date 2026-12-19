@@ -125,6 +125,12 @@ class Controller:
     def user_moved(self) -> bool:
         return self.active and not self.busy and self.hands.user_moved()
 
+    def mark_own_input(self) -> None:
+        """Record synthetic input Abdoh sent outside `run` (e.g. focusing a window) so
+        `user_moved()` doesn't mistake it for the user taking over."""
+        if self._hands is not None:
+            self._hands.begin()
+
     def escape_pressed(self) -> bool:
         check = getattr(self.hands, "escape_pressed", None)
         return bool(self.active and check is not None and check())
