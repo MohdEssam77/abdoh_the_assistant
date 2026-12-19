@@ -31,6 +31,7 @@ from codoh.engine import questions as codoh_questions
 from codoh.engine import side as codoh_side
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
+from codoh.engine.orchestrator import OrchestratorBrain
 from codoh.engine.store import FOLDER, CodohStore, new_id
 
 log = logging.getLogger(__name__)
@@ -427,6 +428,7 @@ class Codoh:
         git_module=git,
         clock_fn=time.time,
         runner: SessionRunner | None = None,
+        orchestrator: OrchestratorBrain | None = None,
     ):
         from abdoh_core.ai import openrouter_api as openrouter
         from abdoh_core.ai.agents import agy_setup, codex_setup
@@ -486,13 +488,13 @@ class Codoh:
         # The owner isn't at the computer (abdoh/away.py): what Codoh needs goes to the phones
         # too, for every chat. Set by the daemon.
         self.away = lambda: False
-        # Optional AI orchestrator planner callback (prompt: str -> raw JSON str), wired from
-        # Abdoh's active AI brain so messy natural/dictated prompts are understood accurately.
-        self.plan_with_ai = None
-        # One question to Abdoh's AI, answered apart from the user's conversation (prompt,
-        # seconds -> its answer, "" when no AI is ready): chat names, commit messages, where a
-        # message written during a run goes (ABDOH_EPIC_17.md). Set by the daemon.
-        self.ask_ai = None
+        # Codoh's own self-contained orchestrator AI helper (chat names, commit messages,
+        # message triage, side answers, spoken summaries, and multi-agent step planning).
+        self.orchestrator = orchestrator or OrchestratorBrain(
+            cfg, active_model=self._active_chat_model
+        )
+        self.plan_with_ai = self.orchestrator.plan_with_ai
+        self.ask_ai = self.orchestrator.ask_ai
         self.name_wait = 90.0  # how long a vague first message waits for the answer to start
         self.name_poll = 0.5
         self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
@@ -502,6 +504,19 @@ class Codoh:
         _ACTIVE = self
 
     # ----- what's there -----
+
+    def _active_chat_model(self) -> tuple[str, str] | None:
+        """(account, model) of the chat currently open in Codoh, or None."""
+        cid = self.viewing
+        if not cid:
+            return None
+        with self._lock:
+            chat = self._chats.get(cid)
+        if chat is None:
+            return None
+        account = str(chat.data.get("account") or "").strip()
+        model = str(chat.data.get("model") or "").strip()
+        return (account, model) if account else None
 
     def claude_exe(self):
         return self._find_code(_cfg_code_path(self.cfg))
