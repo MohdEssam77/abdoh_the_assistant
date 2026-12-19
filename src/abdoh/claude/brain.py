@@ -213,8 +213,8 @@ to read)
 ACTION draw: step N X,Y | <label>   (numbered steps, when you show a few at once)
 ACTION draw: text X,Y | <a short note>
 ACTION draw: clear   (takes your marks away)
-X and Y are pixels of the picture you got, from its top left corner; the message gives its \
-size. The mouse pointer is drawn in the picture: that's where they point ("what's this?"). \
+X and Y follow the coordinate range given with each picture, from its top left corner. \
+The mouse pointer is drawn in the picture: that's where they point ("what's this?"). \
 When the message lists the screen's elements (#12 button "Save"), write #12 instead of X,Y \
 for that element: it's exact (ACTION draw: point #12 | Save). A colour may come first: amber \
 for careful, red for a mistake, green for done (ACTION draw: red circle #7 | Wrong field). At \

@@ -495,10 +495,12 @@ class Daemon:
         if seen is None:
             log.info("Asked to draw before any look at the screen: %s", arg)
             return
-        scale = seen.monitor[2] / max(1, seen.size[0])
+        norm = getattr(self, "_last_picture_norm", False)
+        to_screen = seen.to_screen_norm if norm else seen.to_screen
+        scale = seen.monitor[2] / (1000 if norm else max(1, seen.size[0]))
         try:
             snap = getattr(self, "_elements", None)
-            marks = parse(arg, seen.to_screen, self._element_box, scale, snap)
+            marks = parse(arg, to_screen, self._element_box, scale, snap)
         except DrawError as e:
             log.info("Couldn't draw %r: %s", arg, e)
             return
@@ -684,8 +686,10 @@ class Daemon:
         from abdoh.control.steps import StepError, parse
 
         seen = last_seen()
+        norm = getattr(self, "_last_picture_norm", False)
+        to_screen = (seen.to_screen_norm if norm else seen.to_screen) if seen else None
         try:
-            step = parse(arg, seen.to_screen if seen else None, self._element_box)
+            step = parse(arg, to_screen, self._element_box)
         except StepError as e:
             log.info("Couldn't do %r: %s", arg, e)
             return Outcome("error", str(e))
@@ -842,9 +846,20 @@ class Daemon:
             stop=self._hands.stop_event if active else self._interrupted,
         )
 
+    def _uses_norm_coords(self) -> bool:
+        """Gemini vision models natively ground points/boxes on a 0..1000 grid rather than raw
+        image pixels; matching their native coordinate space prevents left/vertical drift."""
+        brain = getattr(self.router, "brain", None)
+        active = getattr(brain, "current", None) or brain
+        ai = getattr(active, "ai", None)
+        if callable(ai) and ai() == "Gemini":
+            return True
+        model = str(getattr(active, "model", "") or "").lower()
+        return "gemini" in model
+
     def _picture_note(self) -> str:
-        """What goes with a picture of the screen for drawing on it: its size (and story 268:
-        the elements on it)."""
+        """What goes with a picture of the screen for drawing on it: its coordinate range (and
+        story 268: the elements on it)."""
         from abdoh.claude.screen import last_seen
         from abdoh.overlay import elements
 
@@ -855,6 +870,15 @@ class Daemon:
         self._elements = elements.collect(job, seen.monitor)
         if self._elements.items:
             log.info("%d things you can click went with the picture", len(self._elements.items))
+        norm = self._uses_norm_coords()
+        self._last_picture_norm = norm
+        if norm:
+            header = (
+                "\n(Coordinates for this picture are normalized 0 to 1000 from top-left: "
+                "X=0..1000 left to right, Y=0..1000 top to bottom; screen center is 500,500. "
+                "Use 0..1000 for all X,Y in ACTION draw: and ACTION do:.)"
+            )
+            return header + self._elements.note(seen.to_picture_norm)
         return (f"\n(The picture is {seen.size[0]} x {seen.size[1]} pixels.)"
                 + self._elements.note(seen.to_picture))  # fmt: skip
 

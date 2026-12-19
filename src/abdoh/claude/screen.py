@@ -50,6 +50,17 @@ class Seen:
         return (round((x - left) * self.size[0] / max(1, width)),
                 round((y - top) * self.size[1] / max(1, height)))  # fmt: skip
 
+    def to_screen_norm(self, x: float, y: float) -> tuple[int, int]:
+        """Map normalized 0..1000 coordinates (Gemini's native vision grid) to monitor pixels."""
+        left, top, width, height = self.monitor
+        return (round(left + x * width / 1000), round(top + y * height / 1000))
+
+    def to_picture_norm(self, x: float, y: float) -> tuple[int, int]:
+        """Map monitor pixels to normalized 0..1000 coordinates."""
+        left, top, width, height = self.monitor
+        return (round((x - left) * 1000 / max(1, width)),
+                round((y - top) * 1000 / max(1, height)))  # fmt: skip
+
 
 _seen: Seen | None = None
 _seen_lock = threading.Lock()
