@@ -597,13 +597,27 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 > **Codoh is now its own app.** It lives in the same repository but runs separately:
 > `Codoh-Setup.exe`, or `python -m codoh run --show` from source. It has its own window and its own phone app
 > (port **8443**, next to Abdoh's on **443**; add each to the home screen separately). Both apps
-> share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once.
+> share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once. Either
+> installer puts Parakeet v3, the speech model, there.
 > Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
 > "tell Codoh to run the tests", "what is Codoh doing?", and spoken alerts when Codoh needs you
 > or is done (Settings → Codoh (Coding App) → Speak Codoh alerts through Abdoh). Where the text below says "the
 > Codoh page" or the phone's `</>` button, read: the Codoh app's window or its phone app.
 > The code is three packages: `abdoh_core` (shared), `abdoh` and `codoh`, which never import
 > each other.
+
+**The Codoh app's menu** is the three dots next to its name (above the chat while the chats list
+is hidden): the phone app, the link to Abdoh, spoken alerts on or off, themes, settings
+(**Ctrl+,**) and the version.
+
+**Themes** (Settings → Themes): five dark ones (Indigo Night, Abdoh Night, Neon Sunset, Deep Ocean,
+Ember), five light ones (Indigo Day, Abdoh Day, Cherry Blossom, Citrus, Lagoon), or follow Windows.
+A click colours the window and the phone app at once.
+
+**Dictation** (Settings → Voice & Dictation): pick the speech model (Parakeet v3 is recommended,
+and runs on the graphics card when Abdoh has downloaded the full-size model for it) and the
+microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
+listens with Windows' default one.
 
 **Codoh** is a coding assistant like
 Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "find and fix the
@@ -1725,9 +1739,11 @@ pip install -e .[build]
 python scripts/build_app.py        # about 3 minutes; creates dist/Abdoh/Abdoh.exe
 ```
 
-The folder (about 950 MB) contains Abdoh and the models in your `models/` folder (the
-openWakeWord files, your `hey_abdoh.onnx` and the Parakeet speech model, so nothing downloads
-on the first start). Double-click `Abdoh.exe` to start it. It keeps your
+The folder (about 600 MB) contains Abdoh and the models in your `models/` folder (the
+openWakeWord files, your `hey_abdoh.onnx` and the English voice). The Parakeet speech model isn't
+in the folder: the installer puts it in the models folder shared with Codoh
+(`%LOCALAPPDATA%\AbdohSuite\models`), so nothing downloads on the first start. Without the
+installer, copy `models\parakeet-tdt-0.6b-v3` there yourself. Double-click `Abdoh.exe` to start it. It keeps your
 `config.yaml`, `commands.yaml` and `.env` in `%APPDATA%\Abdoh` (created on first start), and a
 model you put in `%APPDATA%\Abdoh\models` is used instead of the bundled one. `Abdoh.exe install`
 adds the built app to the Start Menu.
@@ -1746,7 +1762,8 @@ python scripts/build_codoh_installer.py   # the same for Codoh: dist/Codoh-Setup
 ```
 
 Codoh's installer works the same way (its settings and chats in `%APPDATA%\Codoh` are kept), and
-neither installer touches the other app.
+neither installer touches the other app. Both put Parakeet v3 in the shared models folder (about
+670 MB, skipped when it's already there), and it stays when you uninstall one of them.
 
 **To publish a release**, bump `__version__` in both `src/abdoh/__init__.py` and
 `src/codoh/__init__.py` to the same version (for example `0.3.1`; the build stops when the tag and
@@ -1845,13 +1862,13 @@ Developers can measure this themselves without a microphone:
 
 **Choosing the models yourself: Settings → Advanced** (collapsed, at the end). The speech
 recognition models that understand your languages, each with one line on what it's good at and
-what it needs (graphics card or processor, download size): Parakeet v3 (recommended, inside the
+what it needs (graphics card or processor, download size): Parakeet v3 (recommended, comes with the
 app), Parakeet v2 (English only), Canary 180M Flash and Canary 1B v2 (NVIDIA; one language at a
 time, since they must be told which), Whisper base, small, medium, large-v3 turbo and large-v3
 (any language; the large ones need a strong computer). **Download and use** downloads
 it in the background with a progress bar (**Cancel** stops it) while Abdoh keeps listening with
 the model it has, switches as soon as it's ready (no restart), and deletes the model it replaced
-if Abdoh had downloaded it. Abdoh never deletes a model that's in use, what's inside the app, or a
+if Abdoh had downloaded it. Abdoh never deletes a model that's in use, Parakeet v3, or a
 folder it didn't download itself (it marks its downloads with `.abdoh-download`). The same card
 switches between the natural voices (Piper), **Kokoro for English** (more natural American and
 British voices, 330 MB once, about as quick as Piper; German stays with Piper; pick the voice
