@@ -573,6 +573,9 @@ class CodohApi:
         if self._cfg.theme != before_theme:
             if self._window is not None and hasattr(self._window, "set_theme"):
                 self._window.set_theme(self._cfg.theme)
+            hub = getattr(self._phone, "hub", None)
+            if hub is not None and hasattr(hub, "set_theme"):
+                hub.set_theme(self._cfg.theme)
             self._bus.emit("setting_changed", {"key": "theme", "value": self._cfg.theme})
             self._state.feed("setting_changed", {"key": "theme", "value": self._cfg.theme})
 
@@ -586,9 +589,15 @@ class CodohApi:
             except Exception:
                 log.exception("Couldn't toggle Codoh IPC bridge")
 
-        if self._cfg.phone != before_phone and self._on_phone_toggle is not None:
+        if self._cfg.phone != before_phone:
             try:
-                self._on_phone_toggle(bool(self._cfg.phone))
+                if self._on_phone_toggle is not None:
+                    self._on_phone_toggle(bool(self._cfg.phone))
+                elif self._phone is not None:
+                    if self._cfg.phone and hasattr(self._phone, "start"):
+                        self._phone.start()
+                    elif not self._cfg.phone and hasattr(self._phone, "stop"):
+                        self._phone.stop()
             except Exception:
                 log.exception("Couldn't toggle Codoh phone server")
 

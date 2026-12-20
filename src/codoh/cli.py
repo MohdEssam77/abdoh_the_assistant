@@ -9,6 +9,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.away import Presence
 from abdoh_core.events import Bus
 from abdoh_core.instance import InstanceLock, ask_running_instance_to_show
 from codoh import __version__
@@ -109,6 +110,7 @@ def run_codoh(
             window_open=is_window_open,
             window_focused=is_window_focused,
         )
+        manager.away = Presence().away
         manager.page_open = not headless
 
         make_phone = phone_factory if phone_factory is not None else _default_phone_server
@@ -224,10 +226,13 @@ def cmd_run(cfg: CodohConfig, args: argparse.Namespace) -> int:
 
 
 def cmd_phone_check(cfg: CodohConfig, args: argparse.Namespace) -> int:
+    from abdoh_core.phone.devices import FILE, Phones
     from abdoh_core.phone.tailscale import Tailscale
 
     ts = Tailscale(https_port=cfg.phone_https_port)
     state = ts.state(cfg.phone_port)
+    paired = len(Phones(cfg.app_dir / FILE).own())
+    print(f"Phone app enabled: {cfg.phone} (paired phones: {paired})")
     print(f"Phone port: 127.0.0.1:{cfg.phone_port} (HTTPS :{cfg.phone_https_port})")
     print(f"Tailscale installed: {state.get('installed')}, signed_in: {state.get('signed_in')}")
     if state.get("address"):
