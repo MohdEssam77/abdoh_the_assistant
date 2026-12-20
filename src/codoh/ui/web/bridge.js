@@ -522,7 +522,7 @@ function demoRoute(chat, text, route) {
       if (changes.where !== undefined) chat.where = changes.where;
       return { ok: true, chat: summaryOf(chat) };
     },
-    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", agent: "claude", setup: "Sign in there once and connect GitHub." }),
+    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", agent: "claude", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." }),
     codoh_where_hint: async (id, text) => (/migrate|every (page|file)|whole project/i.test(text) ? { where: "cloud", reason: "This looks like a long job: in the cloud it goes on without your computer." } : {}),
     codoh_cloud: async (id, what) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "cloud");
@@ -531,7 +531,7 @@ function demoRoute(chat, text, route) {
     },
     codoh_cloud_setup: async () => ({ ok: true }),
     codoh_cloud_agents: async () => [
-      { agent: "claude", name: "Claude Code", why: "", setup: "Sign in there once and connect GitHub." },
+      { agent: "claude", name: "Claude Code", why: "", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." },
       { agent: "codex", name: "Codex", why: "", setup: "Connect GitHub there once and make an environment." },
       { agent: "antigravity", name: "Antigravity", why: "Antigravity isn't installed.", setup: "Opens Antigravity in a window: finish its first questions and sign in." },
     ],

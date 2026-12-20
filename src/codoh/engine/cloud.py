@@ -41,7 +41,10 @@ AGENTS = ("claude", "codex", "antigravity")
 NAMES = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity"}
 # The page that gets an agent's cloud ready (once), and what to do there.
 SETUP = {
-    "claude": ("https://claude.ai/code", "Sign in there once and connect GitHub."),
+    "claude": (
+        "https://claude.ai/code",
+        "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude).",
+    ),
     "codex": ("https://chatgpt.com/codex", "Connect GitHub there once and make an environment."),
     "antigravity": (
         "https://antigravity.google/docs/remote-agents",
@@ -72,8 +75,9 @@ FIRST_QUESTIONS = (
     "answer them, then close that window."
 )
 NOT_CONNECTED = (
-    "Claude can't reach this project on GitHub yet, so nothing was started. Choose Set up the "
-    "cloud, connect GitHub on claude.ai and allow this repository there. Then try again."
+    "Claude's GitHub app isn't on this repository yet, so nothing was started. Install it once on "
+    "https://github.com/apps/claude and allow this repository (signing in with GitHub isn't "
+    "enough). Then try again."
 )
 STILL_THERE = "Codoh stopped waiting. It may still be working there: open the task to stop it."
 NO_CHANGES = "The cloud task is done. It pushed no changes; open the task to read its answer."

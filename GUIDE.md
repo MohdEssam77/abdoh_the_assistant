@@ -656,7 +656,7 @@ cloud, says what's missing and opens the right page or window):
 
 | Agent | Set up | Good to know |
 |---|---|---|
-| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and connect GitHub, allowing this repository; if you only used it in VS Code, answer its first questions in the window Codoh opens | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
+| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
 | Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | its answer shows in the chat |
 | Antigravity | finish its first questions and sign in, in the window Codoh opens | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
 
