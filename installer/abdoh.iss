@@ -53,6 +53,13 @@ Type: files; Name: "{autodesktop}\Xanthos.lnk"
 
 [Files]
 Source: "..\dist\Abdoh\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Parakeet v3, the speech model, goes into the models folder Abdoh and Codoh share: no download on
+; the first start, and one copy for both. It stays when one of them is uninstalled.
+Source: "..\models\parakeet-tdt-0.6b-v3\config.json"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\models\parakeet-tdt-0.6b-v3\vocab.txt"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\models\parakeet-tdt-0.6b-v3\nemo128.onnx"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\models\parakeet-tdt-0.6b-v3\decoder_joint-model.int8.onnx"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\models\parakeet-tdt-0.6b-v3\encoder-model.int8.onnx"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\Abdoh"; Filename: "{app}\Abdoh.exe"; Parameters: "run --show"; Comment: "Abdoh, your voice assistant"

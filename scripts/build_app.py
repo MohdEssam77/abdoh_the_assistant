@@ -2,8 +2,8 @@
 
 Needs PyInstaller:  pip install -e .[build]
 Bundles the example files and the models in models/ (openWakeWord feature models, the trained
-wake word, and the Parakeet speech model, so nothing downloads on the first start). Run
-scripts/download_models.py first.
+wake word and the English voice). Run scripts/download_models.py first. The Parakeet speech model
+isn't inside: the installer puts it in the models folder shared with Codoh (installer/abdoh.iss).
 Usage: python scripts/build_app.py
 """
 
@@ -14,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLED_MODELS = [
     "openwakeword",
     "hey_abdoh.onnx",
-    "parakeet-tdt-0.6b-v3",  # speech recognition: no download on the first start
     "piper/en_US-lessac-medium.onnx",  # the natural English voice (others download when needed)
     "piper/en_US-lessac-medium.onnx.json",
 ]

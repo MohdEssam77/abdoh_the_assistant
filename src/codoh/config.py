@@ -21,7 +21,12 @@ from abdoh_core.env import (
     save_api_key,  # noqa: F401
 )
 from abdoh_core.files import write_atomic
-from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
+from abdoh_core.paths import (
+    installed_abdoh_models_dir,
+    is_models_path,
+    resolve_model,
+    writable_models_dir,
+)
 
 log = logging.getLogger(__name__)
 
@@ -182,8 +187,9 @@ class CodohConfig:
 
     def resolve_model(self, path: str) -> Path:
         """Resolve a model path across ABDOH_MODELS_DIR, app dir, shared suite cache, legacy
-        Abdoh models dir, and BUNDLE_DIR."""
-        return resolve_model(path, self.app_dir, BUNDLE_DIR)
+        Abdoh models dir, an installed Abdoh, and BUNDLE_DIR."""
+        abdoh = installed_abdoh_models_dir()
+        return resolve_model(path, self.app_dir, BUNDLE_DIR, (abdoh,) if abdoh else ())
 
     def resolve(self, path: str) -> Path:
         """Resolve a config path relative to app_dir (and expand ~). For ``models/*`` paths,

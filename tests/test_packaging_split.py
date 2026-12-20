@@ -71,6 +71,24 @@ def test_abdoh_and_codoh_installers_are_completely_isolated():
     assert "APPDATA" not in uninstall_section.upper()
 
 
+def test_both_installers_leave_parakeet_in_the_shared_models_folder():
+    """Neither app has to download it on the first start, and there's one copy for both."""
+    from abdoh_core.audio.models import PARAKEET_V3_FILES
+    from abdoh_core.audio.stt import PARAKEET_FILES
+
+    assert {name for name, _, _ in PARAKEET_V3_FILES} == set(PARAKEET_FILES)
+    assert set(_load_script("download_models").PARAKEET_FILES) == set(PARAKEET_FILES)
+    for app in ("abdoh", "codoh"):
+        iss = (ROOT / "installer" / f"{app}.iss").read_text(encoding="utf-8")
+        lines = [x for x in iss.splitlines() if "AbdohSuite\\models\\parakeet" in x]
+        assert {re.search(r'v3\\([^"\\]+)"; DestDir', x)[1] for x in lines} == set(PARAKEET_FILES)
+        for line in lines:
+            assert r"{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3" in line
+            # kept on uninstall (the other app uses it), not copied again on every update
+            assert "onlyifdoesntexist" in line and "uninsneveruninstall" in line
+    assert not any("parakeet" in m for m in _load_script("build_app").BUNDLED_MODELS)
+
+
 # ----- 2. PyInstaller build split configs -----
 
 

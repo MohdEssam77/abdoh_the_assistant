@@ -60,6 +60,21 @@ def legacy_abdoh_models_dir(
     return Path.home() / ".abdoh" / "models"
 
 
+def installed_abdoh_models_dir(
+    *,
+    env: Mapping[str, str] | None = None,
+    platform: str | None = None,
+) -> Path | None:
+    """The models inside an installed Abdoh (up to 0.22 it kept Parakeet v3 there), so Codoh can
+    use them too. None where Abdoh has no installer."""
+    env_map = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    base = env_map.get("LOCALAPPDATA")
+    if plat != "win32" or not base:
+        return None
+    return Path(base) / "Programs" / "Abdoh" / "_internal" / "models"
+
+
 def ipc_dir(
     *,
     env: Mapping[str, str] | None = None,
@@ -108,6 +123,14 @@ def is_models_path(rel_path: str | Path) -> bool:
     return not p.is_absolute() and bool(p.parts) and p.parts[0].lower() == "models"
 
 
+def _finished(path: Path) -> bool:
+    """A model that's there, and not a folder a download only started to fill."""
+    if not path.is_dir():
+        return path.exists()
+    names = [p.name for p in path.iterdir() if not p.name.startswith(".")]
+    return bool(names) and not any(n.endswith(".part") for n in names)
+
+
 def _join_sub(base: Path, sub: Path | None) -> Path:
     return base if sub is None else base / sub
 
@@ -134,6 +157,7 @@ def resolve_model(
     5. ``legacy_abdoh_models_dir() / <sub>``
     6. Each directory in ``extra_dirs`` (checked as ``d / <sub>`` then ``d / rel_path``)
     7. ``bundle_dir / rel_path``
+    A finished model wins over a folder with a half-finished download, wherever they are.
     If none exists yet, returns the preferred writable target path under
     ``writable_models_dir(app_dir)`` so downloads land in the right cache.
     """
@@ -176,9 +200,9 @@ def resolve_model(
 
         candidates.append(bundle_dir / p)
 
-        for candidate in candidates:
-            if candidate.exists():
-                return candidate
+        found = [c for c in candidates if c.exists()]
+        if found:
+            return next((c for c in found if _finished(c)), found[0])
 
         target_root = writable_models_dir(
             app_dir,
