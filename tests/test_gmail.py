@@ -254,7 +254,9 @@ def test_a_revoked_sign_in_is_said_in_the_look_up(tmp_path):
     assert SIGNED_OUT in brain.asked[1]
     router.gmail = None  # not connected at all: not offered, so the line does nothing
     router.brain.answers = [["ACTION mail: archive | m1\n"]]
-    assert said(router, "archive it") == "" and gmail.modified == []
+    from abdoh.router import REFUSED_SAID
+
+    assert said(router, "archive it") == REFUSED_SAID and gmail.modified == []
     assert router._mail_change("archive | m1", False) == NOT_CONNECTED
 
 
