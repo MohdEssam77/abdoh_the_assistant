@@ -374,6 +374,16 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Talk over Codoh on a call"),
+          el("small", {}, "Start speaking and it stops to listen. Turn off if it cuts itself off on speakers.")
+        ),
+        switchControl(settings.call_barge_in !== false, async (on) => {
+          await call("save_settings", { call_barge_in: Boolean(on) });
+          await refreshData();
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Voice engine"),
           el("small", {}, withAbdoh() ? "Piper downloads ~60 MB once and shares models with Abdoh." : "Piper downloads ~60 MB once.")
         ),

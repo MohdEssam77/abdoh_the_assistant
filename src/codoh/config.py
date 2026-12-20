@@ -113,6 +113,7 @@ class CodohConfig:
 
     # Voice & Dictation
     voice_notify: bool = True
+    call_barge_in: bool = True  # talking over Codoh on a call stops it
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"
     piper_voice_de: str = "de_DE-thorsten-medium"

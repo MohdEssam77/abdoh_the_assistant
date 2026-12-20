@@ -30,6 +30,7 @@ from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
 from abdoh_core.proc import NO_WINDOW
 from codoh import __version__
+from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
 from codoh.engine.manager import CodohManager
@@ -157,6 +158,13 @@ class CodohApi:
         self._snapshot = devices  # the microphones Windows has now
         self._updater = None
         self._focused = True
+        self._call = CodohCall(
+            voice,
+            manager,
+            lambda prompt, seconds=14.0: manager.ask_ai(prompt, seconds),
+            cfg,
+            lambda event: self._state.feed("call", event),
+        )
 
     def _autostart_cfg(self):
         return autostart_config(self._cfg.app_dir)
@@ -307,6 +315,18 @@ class CodohApi:
 
     def codoh_dictate_stop(self, cancel: bool = False) -> dict:
         return self._voice.dictate_stop(cancel=bool(cancel))
+
+    def call_start(self) -> dict:
+        return self._call.start()
+
+    def call_stop(self) -> dict:
+        return self._call.stop()
+
+    def call_mute(self, muted: bool = True) -> dict:
+        return self._call.mute(bool(muted))
+
+    def call_state(self) -> dict:
+        return self._call.state()
 
     def codoh_stop(self, chat_id: str) -> dict:
         return self._manager.stop(str(chat_id))

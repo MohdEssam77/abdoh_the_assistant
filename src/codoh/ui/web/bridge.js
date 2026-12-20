@@ -26,6 +26,7 @@
     default_mode: "ask",
     default_effort: "",
     voice_notify: true,
+    call_barge_in: true,
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
     mic_device: "",
@@ -692,6 +693,17 @@ function demoRoute(chat, text, route) {
       card.sent = how; touch(c, card);
       return demoRoute(c, how === "tell" ? `(I asked «${q.text}» and was told: «${card.text}»)` : q.text, how === "tell" ? "steer" : "after");
     },
+    call_start: async () => {
+      const say = (e) => window.CodohCall && window.CodohCall.onEvent(e);
+      setTimeout(() => say({ state: "listening", hearing: true }), 900);
+      setTimeout(() => say({ state: "thinking", you: "What is Codoh doing right now?" }), 2200);
+      setTimeout(() => say({ state: "speaking", codoh: "Working on the forecast tests.", timing: { heard: 1400, transcribe: 180, reply: 310, to_voice: 420 } }), 2700);
+      setTimeout(() => say({ state: "listening" }), 4600);
+      return { ok: true };
+    },
+    call_stop: async () => ({ ok: true }),
+    call_mute: async (muted) => ({ ok: true, muted: Boolean(muted) }),
+    call_state: async () => ({ on: false, state: "off" }),
     codoh_dictate_start: async () => ({ ok: true }),
     codoh_dictate_text: async () => {
       const words = "Add unit tests for the forecast helper".split(" ");

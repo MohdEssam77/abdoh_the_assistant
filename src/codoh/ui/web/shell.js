@@ -227,6 +227,8 @@ async function pollShellEvents() {
       const [kind, value] = entry || [];
       if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
         window.Codoh.open(value || "");
+      } else if (kind === "call" && window.CodohCall) {
+        window.CodohCall.onEvent(value);
       } else if (kind === "voice") {
         App.voiceOn = Boolean(value);
       } else if (kind === "devices" && window.CodohSettings && window.CodohSettings.onDevices) {

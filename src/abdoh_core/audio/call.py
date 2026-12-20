@@ -1,0 +1,318 @@
+"""A voice call: you talk, it listens, thinks and answers out loud, and you can talk over it.
+
+`CallEngine` is the turn-taking. It reads the microphone in 0.1 s blocks and:
+
+- hears you start (voice activity detection, or loudness without it) and keeps a little audio from
+  just before, so the first word isn't cut;
+- decides you're done after a short pause (`pause_seconds`), the biggest part of how fast a call
+  feels, and hands the recording to `transcribe`;
+- gives the words to `respond`, which returns what to say as sentences, and speaks the first one
+  while the rest are still being made;
+- keeps listening while it speaks. If you talk over it, it stops at once and your words are the
+  next turn (`barge_in`).
+
+Barge-in has to tell you from its own voice coming back into the microphone. Where an echo
+canceller isn't available it learns how loud its own voice is at the microphone (a quiet
+microphone, or headphones, learn nearly nothing) and only counts speech clearly louder than that.
+Hardware, models and the AI are handed in, so the whole thing is tested without any of them.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
+from abdoh_core.audio.mic import BYTES_PER_SECOND, MicrophoneError
+from abdoh_core.audio.recorder import rms
+
+log = logging.getLogger(__name__)
+
+BLOCK = BYTES_PER_SECOND // 10  # 0.1 s
+PRE_ROLL_BLOCKS = 3  # audio kept from before speech was noticed
+START_BLOCKS = 2  # this many speech blocks in a row start an utterance
+PAUSE_SECONDS = 0.55  # quiet after speech that ends the turn
+MIN_SPEECH_SECONDS = 0.3  # less than this is a cough, not a turn
+LONGEST_SECONDS = 40.0  # a turn is cut here anyway
+QUIETEST = 60.0  # the lowest loudness taken for talk
+# Barge-in: speech must be this many times louder than the echo learned so far, in this many of
+# the last blocks.
+ECHO_MARGIN = 2.2
+BARGE_BLOCKS = (3, 4)  # 3 of the last 4 blocks
+LEARN_BLOCKS = 8  # the first 0.8 s of its first reply can't be cut in on
+ECHO_KEEP = 40  # blocks of its own voice the echo level is learned from (4 s)
+
+LISTENING, THINKING, SPEAKING, MUTED = "listening", "thinking", "speaking", "muted"
+
+
+@dataclass
+class Reply:
+    """What to say, as sentences (any iterable: the next one may still be coming), and whether
+    the call is over afterwards."""
+
+    sentences: Iterable[str] = ()
+    hang_up: bool = False
+    text: str = ""  # all of it, for the transcript (filled in as it's spoken when empty)
+
+
+@dataclass
+class Timing:
+    """How long each part of a turn took, in seconds, for the window to show."""
+
+    heard: float = 0.0  # your speech
+    transcribe: float = 0.0
+    reply: float = 0.0  # until the first sentence was ready
+    to_voice: float = 0.0  # from the end of your speech to the first sound
+
+    def ms(self) -> dict:
+        return {k: round(v * 1000) for k, v in vars(self).items()}
+
+
+class EchoLevel:
+    """How loud its own voice is at the microphone, learned while it speaks."""
+
+    def __init__(self) -> None:
+        self.recent: deque[float] = deque(maxlen=ECHO_KEEP)
+        self.level = 0.0
+
+    def hear(self, loudness: float) -> None:
+        self.recent.append(loudness)
+        if len(self.recent) >= LEARN_BLOCKS:
+            ordered = sorted(self.recent)
+            high = ordered[int(len(ordered) * 0.85) - 1]
+            # up quickly, down slowly: a quiet moment of its own voice mustn't make it deaf to
+            # the louder ones
+            self.level = max(high, self.level * 0.97)
+
+    def forget_recent(self) -> None:
+        """You talked (it's not echo): drop what was just learned."""
+        self.recent.clear()
+
+
+class CallEngine:
+    def __init__(
+        self,
+        mic,
+        transcribe: Callable[[bytes], str],
+        respond: Callable[[str], Reply],
+        speak: Callable[[str], None],
+        stop_speaking: Callable[[], None],
+        on_event: Callable[[dict], None] = lambda event: None,
+        *,
+        vad=None,
+        barge_in: bool = True,
+        pause_seconds: float = PAUSE_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.mic = mic
+        self.transcribe = transcribe
+        self.respond = respond
+        self.speak = speak
+        self.stop_speaking = stop_speaking
+        self.on_event = on_event
+        self.vad = vad
+        self.barge_in = barge_in
+        self.pause_seconds = pause_seconds
+        self.clock = clock
+        self.muted = False
+        self.state = LISTENING
+        self.echo = EchoLevel()
+        self.timing = Timing()
+        self._noise = 0.0  # the room's own noise level
+        self._pre: deque[bytes] = deque(maxlen=PRE_ROLL_BLOCKS)
+        self._turns: deque[bytes] = deque()  # audio of speech heard while it was speaking
+        self._speaker: threading.Thread | None = None
+        self._speaking = threading.Event()
+        self._barged = threading.Event()
+        self._hang_up = threading.Event()
+        self._heard: list[bytes] = []  # while it speaks: the blocks that may be you
+        self._recent_hot: deque[bool] = deque(maxlen=BARGE_BLOCKS[1])
+
+    # ----- events -----
+
+    def _say(self, state: str | None = None, **more) -> None:
+        if state is not None and state != self.state:
+            self.state = state
+        self.on_event({"state": self.state, **more})
+
+    def mute(self, on: bool) -> None:
+        self.muted = bool(on)
+        self._say(MUTED if self.muted else LISTENING)
+
+    # ----- hearing -----
+
+    def _is_speech(self, block: bytes) -> bool:
+        loud = rms(block)
+        if loud < max(QUIETEST, self._noise * 2.0):
+            self._noise = loud if self._noise == 0 else self._noise * 0.95 + loud * 0.05
+            return False
+        if self.vad is not None:
+            try:
+                return bool(self.vad.is_speech(block))
+            except Exception:
+                log.debug("VAD failed; judging by loudness", exc_info=True)
+        return True
+
+    def _hot(self, block: bytes) -> bool:
+        """While it speaks: is this you, over its voice?"""
+        loud = rms(block)
+        if self.echo.level == 0.0 and len(self.echo.recent) < LEARN_BLOCKS:
+            self.echo.hear(loud)  # its first words of the call: learning how loud they are here
+            return False
+        if loud < max(QUIETEST, self.echo.level * ECHO_MARGIN, self._noise * 3.0):
+            self.echo.hear(loud)
+            return False
+        return self._is_speech(block)
+
+    def run(self, stop: threading.Event) -> None:
+        """The call, until `stop` is set, the microphone fails, or the reply hangs up."""
+        self._say(MUTED if self.muted else LISTENING)
+        heard: list[bytes] = []
+        spoke = 0
+        quiet = 0
+        started = 0.0
+        run_blocks = 0
+        try:
+            while not stop.is_set() and not self._hang_up.is_set():
+                try:
+                    block = self.mic.read(timeout=0.5)
+                except TimeoutError:
+                    continue
+                if not block or self.muted:
+                    continue
+                if self._speaking.is_set():
+                    if self._barge(block, heard):
+                        quiet, started, run_blocks, spoke = 0, self.clock(), 0, BARGE_BLOCKS[0]
+                    continue
+                speech = self._is_speech(block)
+                if not heard:
+                    self._pre.append(block)
+                    run_blocks = run_blocks + 1 if speech else 0
+                    if run_blocks >= START_BLOCKS:
+                        heard = list(self._pre)
+                        started = self.clock()
+                        quiet, spoke = 0, run_blocks
+                        self._say(LISTENING, hearing=True)
+                    continue
+                heard.append(block)
+                spoke += speech
+                quiet = 0 if speech else quiet + 1
+                long = len(heard) * BLOCK >= LONGEST_SECONDS * BYTES_PER_SECOND
+                if quiet * BLOCK / BYTES_PER_SECOND >= self.pause_seconds or long:
+                    audio = b"".join(heard[: len(heard) - quiet] if quiet else heard)
+                    ended = self.clock() - quiet * 0.1
+                    heard, quiet, run_blocks = [], 0, 0
+                    words, spoke = spoke, 0
+                    self._pre.clear()
+                    if self.vad is not None:
+                        self.vad.reset()
+                    self._turn(audio, ended, started, words)
+        except MicrophoneError as e:
+            log.warning("The microphone stopped during the call: %s", e)
+            self._say(error="The microphone stopped.")
+        finally:
+            self._stop_voice()
+            self._say(ended=True)
+
+    # ----- one turn -----
+
+    def _turn(self, audio: bytes, ended: float, started: float, spoke: int) -> None:
+        if spoke * BLOCK < MIN_SPEECH_SECONDS * BYTES_PER_SECOND:
+            self._say(LISTENING)
+            return
+        self.timing = Timing(heard=max(0.0, ended - started))
+        self._say(THINKING)
+        t = self.clock()
+        try:
+            text = (self.transcribe(audio) or "").strip()
+        except Exception:
+            log.exception("The call couldn't transcribe")
+            self._say(LISTENING, error="I couldn't make that out.")
+            return
+        self.timing.transcribe = self.clock() - t
+        if not text:
+            self._say(LISTENING)
+            return
+        self._say(THINKING, you=text)
+        t = self.clock()
+        try:
+            reply = self.respond(text)
+        except Exception:
+            log.exception("The call couldn't answer")
+            reply = Reply(["Sorry, something went wrong."])
+        self._start_speaking(reply, t, ended)
+
+    def _start_speaking(self, reply: Reply, asked: float, ended: float) -> None:
+        self._barged.clear()
+        self._speaking.set()
+        self.echo.forget_recent()
+        self._recent_hot.clear()
+        self._speaker = threading.Thread(
+            target=self._speak_all, args=(reply, asked, ended), name="codoh-call-voice", daemon=True
+        )
+        self._speaker.start()
+
+    def _speak_all(self, reply: Reply, asked: float, ended: float) -> None:
+        said: list[str] = []
+        first = True
+        try:
+            for sentence in reply.sentences:
+                sentence = str(sentence or "").strip()
+                if not sentence or self._barged.is_set():
+                    continue
+                if first:
+                    first = False
+                    self.timing.reply = self.clock() - asked
+                    self.timing.to_voice = self.clock() - ended
+                    self._say(SPEAKING, codoh=sentence, timing=self.timing.ms())
+                else:
+                    self._say(SPEAKING, codoh_more=sentence)
+                said.append(sentence)
+                self.speak(sentence)
+                if self._barged.is_set():
+                    break
+        except Exception:
+            log.exception("The call couldn't speak")
+        finally:
+            self._speaking.clear()
+            if reply.hang_up and not self._barged.is_set():
+                self._hang_up.set()
+            elif not self._barged.is_set():
+                self._say(LISTENING)
+
+    # ----- talking over it -----
+
+    def _barge(self, block: bytes, heard: list[bytes]) -> bool:
+        """It's speaking. True when you cut in: it stops, and `heard` holds what you've said."""
+        if not self.barge_in:
+            return False
+        hot = self._hot(block)
+        self._recent_hot.append(hot)
+        self._heard.append(block)
+        del self._heard[: -(PRE_ROLL_BLOCKS + BARGE_BLOCKS[1])]
+        if sum(self._recent_hot) < BARGE_BLOCKS[0]:
+            return False
+        self._barged.set()
+        self._stop_voice()
+        self.echo.forget_recent()
+        heard.clear()
+        heard.extend(self._heard)
+        self._heard = []
+        self._recent_hot.clear()
+        self._speaking.clear()
+        if self.vad is not None:
+            self.vad.reset()
+        self._say(LISTENING, hearing=True, interrupted=True)
+        return True
+
+    def _stop_voice(self) -> None:
+        try:
+            self.stop_speaking()
+        except Exception:
+            log.debug("Couldn't stop the voice", exc_info=True)
+        speaker = self._speaker
+        if speaker is not None and speaker is not threading.current_thread():
+            speaker.join(timeout=1.5)
