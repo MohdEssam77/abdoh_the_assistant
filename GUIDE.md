@@ -1282,7 +1282,8 @@ keys, card numbers or health details unless you explicitly ask.
 **Long work goes on in the background.** "Find out what fills my SSD", "go through my
 Downloads and sort the PDFs": when the AI sees that something takes more than a minute, it
 says it's on it, and Abdoh listens to you again at once; a strip above the chat shows the work
-("Working in the background · 3 min · Running a command") with **Stop**. A reply that runs on
+("Working in the background · 3 min · Running a command") with **Stop**. When it ends, its card
+stays for a minute and then leaves by itself (or press ×). A reply that runs on
 longer than `claude.background_after_seconds` (45) without a word moves there by itself. You
 can ask other things meanwhile (another conversation of the AI answers), ask "how's the
 analysis going?", or say "stop the analysis". When it's done, Abdoh says so, with the answer
@@ -1345,6 +1346,10 @@ While the window is open on a site's profile, its checks wait. Routines are list
 page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
 routine". "What are my deadlines?" is answered from what they last saw. Kept in
 `routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
+
+**Add a routine.** On the Browser page, **Add a routine** opens the same dialog as **Edit**: what
+it keeps track of, where it looks (one of your sites, or the web) and how often, and if you like a
+name, notes and a folder for its downloads.
 
 **Change a routine.** Every routine, the "Watch <site>" ones too, has an **Edit** button: its
 name, how often (a list from every 30 minutes to every week, or **Custom…** to type anything:
@@ -2127,9 +2132,10 @@ Developer scripts:
   is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
   speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
   speed comes from short answers and the instant ones above.
-- **Cloud tasks aren't tried with a real account yet.** What Codoh does itself is tested (the copy,
-  the branch, waiting, bringing back), with stand-ins for the agents' programs. A real run starts a
-  task on your plan and pushes a branch, so it waits for your first one.
+- **No cloud task has finished on a real account yet.** What Codoh does itself is tested (the copy,
+  the branch, waiting, bringing back), with stand-ins for the agents' programs. Real tries with
+  Claude Code stopped before the task began: Claude said its GitHub app isn't installed on the
+  repository, though GitHub lists it there. Codoh then removes the branch and says so.
 - **Switching a phone call between speaker and headphones** follows the phone's microphone list.
   Phones differ: where it doesn't move the sound, use the phone's own sound switch.
 
