@@ -79,6 +79,13 @@ NOT_CONNECTED = (
     "https://github.com/apps/claude and allow this repository (signing in with GitHub isn't "
     "enough). Then try again."
 )
+AGY_QUESTIONS = "Choose Set up the cloud, finish Antigravity's first questions, then try again."
+# Once it works: what a new project may still need.
+READY_LINES = {
+    "claude": "Each new project needs Claude's app on GitHub (github.com/apps/claude).",
+    "codex": "Each new project needs an environment on chatgpt.com/codex.",
+    "antigravity": "Signed in, and its first questions are answered.",
+}
 STILL_THERE = "Codoh stopped waiting. It may still be working there: open the task to stop it."
 NO_CHANGES = "The cloud task is done. It pushed no changes; open the task to read its answer."
 
@@ -253,8 +260,10 @@ def has_cloud(agent: str, exe: Path | None) -> bool:
 
 
 def new_to_terminal(agent: str, home: Path | None = None) -> bool:
-    """Claude Code signed in (by its VS Code extension) but never opened in a terminal: there it
-    would ask its first questions (colours, ...), which only you can answer."""
+    """Its first questions (colours, ...) weren't answered yet, which only you can do, in a
+    terminal. Claude Code can be signed in without them, by its VS Code extension."""
+    if agent == "antigravity":
+        return first_questions_done(home) is False
     if agent != "claude":
         return False
     folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home or Path.home())
@@ -263,6 +272,16 @@ def new_to_terminal(agent: str, home: Path | None = None) -> bool:
     except (OSError, ValueError):
         return False  # not known: starting it will tell
     return isinstance(found, dict) and not found.get("hasCompletedOnboarding")
+
+
+def first_questions_done(home: Path | None = None) -> bool | None:
+    """Antigravity's first questions, as it noted them itself (None: it didn't say)."""
+    path = (home or Path.home()) / ".gemini" / "antigravity-cli" / "cache" / "onboarding.json"
+    try:
+        found = json.loads(path.read_text(encoding="utf-8")).get("onboardingComplete")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return found if isinstance(found, bool) else None
 
 
 def open_terminal(exe: Path, folder: Path) -> None:
@@ -284,7 +303,7 @@ def why_not(agent: str, exe: Path | None, folder: Path | None = None) -> str:
     if not has_cloud(agent, exe):
         return f"This version of {NAMES[agent]} can't run in the cloud. Update it."
     if new_to_terminal(agent):
-        return FIRST_QUESTIONS
+        return AGY_QUESTIONS if agent == "antigravity" else FIRST_QUESTIONS
     if folder is not None:
         try:
             found = repo(folder)
@@ -334,17 +353,22 @@ def claude_task(said: str) -> dict | None:
     return {"id": session[1], "url": url[0] if url else f"https://claude.ai/code/{session[1]}"}
 
 
-def needs_you(said: str) -> str:
+def needs_you(said: str, agent: str = "claude") -> str:
     """The program asks something only you can answer ("" when it doesn't)."""
     low = said.lower()
     if "choose the text style" in low or "text style that looks best" in low:
         return FIRST_QUESTIONS
     if "choose your color scheme" in low or "welcome to antigravity cli" in low:
-        return "Choose Set up the cloud, finish Antigravity's first questions, then try again."
+        return AGY_QUESTIONS
     if re.search(
         r"do you trust|project you (created|trust)|trust this (folder|repository|project)",
         low,
     ):
+        if agent == "antigravity":
+            return (
+                "Antigravity asks once whether you trust this folder. Choose Set up the cloud in "
+                "this chat's Here / Cloud menu, answer it there, then try again."
+            )
         return "Open Claude Code in this folder once and say you trust it. Then try again."
     if re.search(r"not logged in|run /login|sign in to continue", low):
         return "It isn't signed in. Open it in a terminal once, sign in, then try again."
@@ -710,7 +734,7 @@ class CloudAgent:
             working, idle = text.rfind("esc to cancel"), text.rfind("? for shortcuts")
             screen["worked"] = screen["worked"] or working >= 0
             if not screen["worked"]:
-                return bool(needs_you(text))
+                return bool(needs_you(text, self.agent))
             return idle > working and time.monotonic() - screen["quiet"] > self.settle_seconds / 3
 
         def hold() -> None:
@@ -722,7 +746,7 @@ class CloudAgent:
                 read_id()
                 if not screen["worked"]:
                     why = f"Antigravity didn't start it: {last_lines(said)}"
-                    self._failure = needs_you(said) or why
+                    self._failure = needs_you(said, self.agent) or why
             except TerminalError as e:
                 self._failure = str(e)
             finally:

@@ -1433,17 +1433,26 @@ class Codoh:
         return cloud.why_not(agent, self._cloud_exe(agent), Path(folder) if folder else None)
 
     def cloud_agents(self) -> list[dict]:
-        """Each agent's cloud, for the settings: {agent, name, why, setup}."""
+        """Each agent's cloud, for the settings: {agent, name, ready, why, setup}. Ready: a task
+        has started there before, or the agent itself says it's set up (Antigravity). Whether
+        GitHub is connected can't be seen from here, so without either it's not known."""
         accounts = {a: info["account"] for a, info in AGENTS.items()}
-        return [
-            {
-                "agent": a,
-                "name": cloud.NAMES[a],
-                "why": self.cloud_why_not(a, accounts[a]),
-                "setup": cloud.SETUP[a][1],
-            }
-            for a in cloud.AGENTS
-        ]
+        worked = self.store.cloud_worked()
+        found = []
+        for a in cloud.AGENTS:
+            why = self.cloud_why_not(a, accounts[a])
+            set_up = a in worked or (a == "antigravity" and bool(cloud.first_questions_done()))
+            ready = not why and set_up
+            found.append(
+                {
+                    "agent": a,
+                    "name": cloud.NAMES[a],
+                    "ready": ready,
+                    "why": why,
+                    "setup": cloud.READY_LINES[a] if ready else cloud.SETUP[a][1],
+                }
+            )
+        return found
 
     def cloud_setup(self, agent: str, chat_id: str = "") -> dict:
         """What gets an agent's cloud ready: its own window when it has questions to ask there
@@ -1565,6 +1574,8 @@ class Codoh:
         task = data["cloud"]
         task.update(fields)
         data["cloud_running"] = task.get("state") == cloud.RUNNING
+        if fields.get("id") and task.get("agent"):  # it has started there: its cloud works
+            self.store.note_cloud_worked(task["agent"])
         card = chat.by_id.get(task.get("card", ""))
         if card is None:
             card = chat.add("cloud")
