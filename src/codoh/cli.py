@@ -104,12 +104,10 @@ def run_codoh(
             voice.speak_notice(text, still=still)
             bus.emit("codoh_notice", text)
 
-        manager = CodohManager(
-            cfg,
-            on_notice=on_notice,
-            window_open=is_window_open,
-            window_focused=is_window_focused,
-        )
+        manager = CodohManager(cfg)
+        manager.on_notice = on_notice
+        manager.window_open = is_window_open
+        manager.window_focused = is_window_focused
         manager.away = Presence().away
         manager.page_open = not headless
 
