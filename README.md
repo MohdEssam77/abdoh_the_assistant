@@ -29,16 +29,17 @@ your own Claude account (or your ChatGPT plan, or an API key).
   header to give direct commands without the wake word or cluttering chat; exact UI Automation
   buttons, no pause, your mouse always wins, Esc twice stops, and it always asks before sending,
   deleting, paying or installing).
-- **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
-  OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
+- **Codoh** (a separate, optional app in the same repo): hosts real coding agents (Claude Code,
+  Codex, Antigravity, OpenCode) on your own plans, with its own window and phone app. Abdoh
+  links to it when it runs ("tell Codoh to run the tests", "what is Codoh doing?"). Several models in one task ("plan with Opus, review with GPT,
   implement with Sonnet"), or let two of them discuss the plan; by typing or by voice. Talk to
-  it while it works, commit and push from its source control, and follow it all on your phone.
+  it while it works, commit and push from its source control, and follow it on your phone.
 - **Act as**: a German teacher, a math tutor, with a board for code, maths and drawings.
 - **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once.
 - **Memory**: it remembers what you tell it, and the week's conversations.
 - **Talk naturally**: interrupt it, keep talking without the wake word, "stop listening".
 - **On your phone**: talk, type or call it from anywhere, privately through Tailscale; see its
-  steps, the screen, the board and Codoh there, and send files both ways. Notifications and
+  steps, the screen and the board there, and send files both ways. Notifications and
   timers on the phone, tap and type on the screen, lamps, your commands, the camera,
   "Hey Siri, ask Abdoh", "where's my phone?", and a double-tap on the back of the iPhone for
   "Abdoh, look" at what's on its screen.
@@ -59,6 +60,7 @@ pip install -e .[dev]
 pip uninstall -y onnxruntime && pip install --no-deps onnxruntime-directml==1.24.4
 python scripts/download_models.py
 python -m abdoh run --show
+python -m codoh            # optional: the standalone coding app
 ```
 
 The onnxruntime swap lets speech recognition use a graphics card; redo it after every
@@ -73,8 +75,9 @@ edit them for you).
 ruff check . --fix && ruff format . && pytest -q
 ```
 
-Tests never need a microphone, speakers, network, API key or Claude Code. `CLAUDE.md` has the
-working rules. `scripts/build_installer.py` builds
+The repo holds three packages: `abdoh_core` (shared), `abdoh` and `codoh` (which never import
+each other). Tests never need a microphone, speakers, network, API key or Claude Code.
+`CLAUDE.md` has the working rules. `scripts/build_installer.py` builds
 `Abdoh-Setup.exe`; pushing a `v*` tag builds and publishes a release (see
 [GUIDE.md](GUIDE.md#6-install-it-like-an-app)).
 

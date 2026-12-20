@@ -594,7 +594,18 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 
 ### Codoh, the coding assistant
 
-**Codoh** (the `</>` page in the window, or "Abdoh, open Codoh") is a coding assistant like
+> **Codoh is now its own app.** It lives in the same repository but runs separately:
+> `python -m codoh` (see `python -m codoh --help`). It has its own window and its own phone app
+> (port **8443**, next to Abdoh's on **443**; add each to the home screen separately). Both apps
+> share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once.
+> Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
+> "tell Codoh to run the tests", "what is Codoh doing?", and spoken alerts when Codoh needs you
+> or is done (Settings → Conversation → Proactive Codoh alerts). Where the text below says "the
+> Codoh page" or the phone's `</>` button, read: the Codoh app's window or its phone app.
+> The code is three packages: `abdoh_core` (shared), `abdoh` and `codoh`, which never import
+> each other.
+
+**Codoh** is a coding assistant like
 Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "find and fix the
 bug in the forecast", "write tests for the parser", "review my uncommitted changes". The model
 reads and searches the code, changes files and runs commands (tests, builds, git) in that folder,
@@ -1497,7 +1508,8 @@ keep it, tap **Save as PDF** on the board, or just ask ("send me the board as a 
 keep this?"): the computer makes the PDF the way its window does, and it comes as a file card to
 open or download.
 
-**Codoh.** The **</>** button in the top bar (with a dot: blue while something works, amber
+**Codoh.** Codoh now has its own phone app (`https://<your computer>:8443`, from `python -m codoh`);
+what follows describes it. The **</>** button in the top bar (with a dot: blue while something works, amber
 when something needs you) opens Codoh full screen, built for the phone:
 
 - **Home**: what needs you first (approvals and questions, answered right on their cards), what's
