@@ -159,7 +159,7 @@ def _folder_in(notes: str) -> str:
 
 def _what_was_done(actions: list[tuple[str, str]]) -> str:
     """For the window, when Claude did something without a word: "Done: open app Spotify."."""
-    from abdoh.codoh.voice import done_words
+    from abdoh.codoh_bridge import done_words
 
     parts = [
         done_words(arg)
@@ -369,8 +369,11 @@ class Daemon:
         self._monitor_follow_gen = 0
         self._quiet_turn = False
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
-        router.codoh_note = self._codoh_note  # what Codoh does, while its page shows
-        router.codoh = self._codoh  # ACTION codoh: chats in Codoh by voice
+        from abdoh.codoh_bridge import CodohBridge
+
+        self.codoh_bridge = CodohBridge()
+        router.codoh_bridge = self.codoh_bridge
+        router.codoh_note = self._codoh_note  # what Codoh is doing when connected via IPC
         router.on_codoh = self._show_codoh
         router.add_builtin("show_window", ["show window", "open window"], self._show_window)
         router.add_builtin(
@@ -2077,7 +2080,12 @@ class Daemon:
             return "Something went wrong looking for your phone."
 
     def _open_codoh(self) -> str:
-        """ "Abdoh, open Codoh": the window, on the coding assistant page."""
+        """ "Abdoh, open Codoh": focus standalone Codoh via IPC, or launch it if installed."""
+        bridge = getattr(self, "codoh_bridge", None)
+        if bridge is not None:
+            if bridge.open_app():
+                return Done("Opening Codoh.")
+            return "Codoh isn't installed on this computer."
         self.bus.emit("show")
         self.bus.emit("page", "codoh")
         return Done("Opening Codoh.")
@@ -4266,16 +4274,22 @@ class Daemon:
         return self._ask_ai(prompt, 18.0)
 
     def _show_codoh(self, chat: str = "") -> None:
-        """The window, on the Codoh page, with this chat; for the phone, its Codoh view."""
+        """Focus standalone Codoh (with `chat` if given) via IPC, or fall back to legacy bus."""
         if getattr(self, "_phone_turn", False):
             self.bus.emit("phone_codoh", {"chat": chat, "open": True})
+            return
+        bridge = getattr(self, "codoh_bridge", None)
+        if bridge is not None:
+            bridge.open_app(chat)
             return
         self.bus.emit("show")
         self.bus.emit("codoh_open", chat)
 
     def _codoh_note(self) -> str:
-        """What Codoh is doing, for Claude, while its page is the one Abdoh's window shows
-        (like the board in a lesson: minimized, and Abdoh doesn't know)."""
+        """What Codoh is doing, for Claude, only when standalone Codoh is connected via IPC."""
+        bridge = getattr(self, "codoh_bridge", None)
+        if bridge is not None:
+            return bridge.brief()
         if not self._window_open:
             return ""
         from abdoh.codoh.manager import brief_for_abdoh
