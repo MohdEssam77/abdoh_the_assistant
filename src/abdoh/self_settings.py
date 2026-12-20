@@ -118,7 +118,7 @@ KNOBS: tuple[Knob, ...] = (
     Knob("ink_seconds", "How long marks stay", "Conversation",
          "How long what it draws on your screen stays before it fades.", "number", low=3,
          high=120, step=1, unit="seconds"),
-    Knob("codoh_notify", "Speak Codoh alerts through Abdoh", "Codoh",
+    Knob("codoh_notify", "Speak Codoh alerts through Abdoh", "Codoh (Coding App)",
          "Abdoh speaks forwarded alerts from standalone Codoh when Codoh finishes or needs your "
          "approval.", "bool"),
     Knob("claude.allow_browser", "Abdoh's private browser", "Permissions",

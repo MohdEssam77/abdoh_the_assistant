@@ -35,6 +35,7 @@
     conversation: "say",
     speech: "captions",
     lamps: "lamp",
+    codoh: "code",
     mail: "mail",
     phone: "phone",
   };
@@ -536,11 +537,81 @@
         duckRange.addEventListener("change", () => saveSettings({ duck_percent: Number(duckRange.value) }));
         return row("Lowered volume limit", duckText, duckRange);
       })() : null,
-      row("Proactive Codoh alerts",
-        "When Codoh is working and you switch to another app or page, Abdoh speaks up automatically when Codoh finishes or needs your approval.",
-        toggle(settings.codoh_notify !== false, (on, input) => save({ codoh_notify: on }, input, on), "Proactive Codoh alerts")),
       row("Interrupt with the wake word", "Say “Hey Abdoh” while Abdoh is talking to stop it and say something new.",
         toggle(settings.wake_word_interrupts, (on, input) => save({ wake_word_interrupts: on }, input, on), "Interrupt with the wake word")));
+  }
+
+  /* ---------- Codoh (standalone coding app connector) ---------- */
+
+  function codohCard() {
+    const settings = App.settings;
+    const statusBox = el("div", { class: "btn-row" }, el("span", { class: "tag" }, "Checking…"));
+    const statusHelp = el("small", {}, "Checking whether standalone Codoh is running on this computer…");
+    const draw = (st) => {
+      const connected = Boolean(st && (st.connected || st.running));
+      const installed = Boolean(st && st.installed);
+      const ver = st && st.version ? ` v${st.version}` : "";
+      let tag, help;
+      if (connected) {
+        tag = el("span", { class: "tag good" }, el("span", { html: svg("check"), style: "display:contents" }), `Connected${ver}`);
+        const extra = [];
+        if (st.running_chats) extra.push(`${st.running_chats} running`);
+        if (st.waiting_chats) extra.push(`${st.waiting_chats} waiting`);
+        help = extra.length
+          ? `Codoh is running and linked to Abdoh (${extra.join(", ")}). Say “what is Codoh doing?” or “tell Codoh …” anytime.`
+          : "Codoh is running and linked to Abdoh. Say “what is Codoh doing?” or “tell Codoh …” anytime.";
+      } else if (installed) {
+        tag = el("span", { class: "tag" }, "Installed (not running)");
+        help = "Codoh is installed on this computer. Open it to connect it with Abdoh over localhost.";
+      } else {
+        tag = el("span", { class: "tag" }, "Not installed");
+        help = "Codoh is Abdoh's separate multi-agent coding desktop app. Install it to connect coding workflows with Abdoh.";
+      }
+      statusHelp.textContent = help;
+      const buttons = [tag];
+      if (connected || installed) {
+        buttons.push(el("button", {
+          class: connected ? "btn small" : "btn small primary",
+          type: "button",
+          onclick: async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            const res = await call("open_codoh");
+            btn.disabled = false;
+            if (res && res.ok) {
+              toast(connected ? "Switched to Codoh." : "Opening Codoh…");
+              setTimeout(refresh, 1500);
+            } else if (res && res.error) {
+              toast(res.error, true);
+            }
+          },
+        }, "Open Codoh"));
+      }
+      statusBox.replaceChildren(...buttons);
+    };
+    const refresh = async () => {
+      const st = await call("codoh_link_state");
+      if (statusBox.isConnected || !statusBox.parentNode) draw(st);
+    };
+    refresh();
+    const statusRow = row("Status", null, statusBox);
+    statusRow.querySelector(".label").append(statusHelp);
+    const box = card(
+      "Codoh (Coding App)",
+      "Optional local link to standalone Codoh so you can ask Abdoh about active coding chats and hear alerts.",
+      statusRow,
+      row(
+        "Speak Codoh alerts through Abdoh",
+        "When Codoh finishes a task or needs your approval while you are away from Codoh, speak the alert through Abdoh's speaker queue.",
+        toggle(
+          settings.codoh_notify !== false,
+          (on, input) => saveSettings({ codoh_notify: on }).then((ok) => { if (!ok) input.checked = !on; }),
+          "Speak Codoh alerts through Abdoh",
+        ),
+      ),
+    );
+    box.id = "codoh-card";
+    return box;
   }
 
   /* ---------- speech recognition ---------- */
@@ -1001,6 +1072,7 @@
       makeCollapsible(conversationCard(), "conversation", false),
       makeCollapsible(speech, "speech", false),
       makeCollapsible(lampsCard(), "lamps", false),
+      makeCollapsible(codohCard(), "codoh", false),
       window.MailCard ? makeCollapsible(window.MailCard(), "mail", false) : null,
       window.PhoneCard ? makeCollapsible(window.PhoneCard(), "phone", false) : null,
       advancedCard(models),
