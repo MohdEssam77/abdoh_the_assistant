@@ -16,7 +16,7 @@ from abdoh.codoh import attachments
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
-CODOH_JS = Path(__file__).resolve().parents[1] / "src" / "abdoh" / "ui" / "web" / "codoh.js"
+CODOH_JS = Path(__file__).resolve().parents[1] / "src" / "codoh" / "ui" / "web" / "codoh.js"
 
 
 # ----- story 248: an attachment opens -----

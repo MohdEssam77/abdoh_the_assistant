@@ -103,7 +103,7 @@ def test_cards_store_relative_path_and_line_number(tmp_path):
 
 
 def test_codoh_scroll_is_not_smooth_animated():
-    css = (SRC / "ui" / "web" / "codoh.css").read_text(encoding="utf-8")
+    css = (SRC.parent / "codoh" / "ui" / "web" / "codoh.css").read_text(encoding="utf-8")
     assert "scroll-behavior: smooth" not in css
 
 

@@ -258,13 +258,10 @@ def test_the_prompt_has_codoh():
 
 def test_the_window_and_the_voice_share_one_codoh(tmp_path):
     from abdoh.config import Config
-    from abdoh.events import Bus
-    from abdoh.ui.api import AppApi, UiState
 
     cfg = Config(app_dir=tmp_path / "a")
     first = manager_module.shared(cfg)
     assert manager_module.shared(cfg) is first
-    assert AppApi(Bus(), UiState(), cfg)._codoh_manager() is first
     assert manager_module.shared(Config(app_dir=tmp_path / "b")) is not first
 
 

@@ -581,16 +581,30 @@ def test_the_window_api(tmp_path):
     from abdoh.events import Bus
     from abdoh.ui.api import AppApi, UiState
 
-    world = World(tmp_path)
-    opened = []
-    api = AppApi(Bus(), UiState(), world.cfg, codoh=world.codoh, open_path=opened.append)
-    assert api.codoh_open_folder(str(world.folder))["ok"]
-    assert api.codoh_open_folder()["cancelled"]  # no window to pick one in
-    chat_id = api.codoh_new_chat(str(world.folder))["chat"]["id"]
-    assert api.codoh_send(chat_id, "hi")["ok"]
-    assert api.codoh_chat(chat_id)["running"]
-    assert api.codoh_reveal(str(world.folder)) is True
-    assert opened == [world.folder]
+    class FakeBridge:
+        def __init__(self):
+            self.opened = []
+
+        def status(self):
+            return {
+                "installed": True,
+                "running": True,
+                "connected": True,
+                "version": "0.22.0",
+                "running_chats": 1,
+                "waiting_chats": 0,
+            }
+
+        def open_app(self, chat=""):
+            self.opened.append(chat)
+            return True
+
+    bridge = FakeBridge()
+    api = AppApi(Bus(), UiState(), Config(app_dir=tmp_path), codoh_bridge=bridge)
+    state = api.codoh_link_state()
+    assert state["connected"] is True and state["version"] == "0.22.0"
+    assert api.open_codoh("chat-1") == {"ok": True}
+    assert bridge.opened == ["chat-1"]
 
 
 def test_abdoh_open_codoh(tmp_path):
@@ -710,18 +724,6 @@ def test_abdoh_knows_codoh_only_while_its_page_shows(world):
     assert "fix the tests" in manager.brief_for_abdoh()
     codoh.page_open = False  # another page
     assert manager.brief_for_abdoh() == ""
-
-
-def test_the_window_says_which_page_it_shows(tmp_path):
-    from abdoh.events import Bus
-    from abdoh.ui.api import AppApi, UiState
-
-    world = World(tmp_path)
-    api = AppApi(Bus(), UiState(), world.cfg, codoh=world.codoh)
-    api.page_shown("codoh")
-    assert world.codoh.page_open
-    api.page_shown("settings")
-    assert not world.codoh.page_open
 
 
 def test_abdohs_claude_gets_the_brief(tmp_path):

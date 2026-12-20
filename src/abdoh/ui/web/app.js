@@ -786,7 +786,6 @@ function showPage(name) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $$(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   store("abdoh.page", name);
-  call("page_shown", name);  // while it's Codoh, Abdoh knows what Codoh does
   const page = App.pages[name];
   if (page && page.show) page.show();
 }
@@ -1261,7 +1260,6 @@ const HANDLERS = {
   gpu: (text) => { App.gpu = text || ""; },
   voice_download: (value) => { App.voiceDownload = value || null; },
   page: showPage,
-  codoh_open: (chat) => { if (window.Codoh) window.Codoh.open(chat || ""); },  // by voice
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
   ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)
