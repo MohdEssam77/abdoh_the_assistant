@@ -4,7 +4,8 @@ When Abdoh is running and the localhost bridge is enabled, Codoh hands spoken no
 Abdoh's speaker queue via ``POST /ipc/speak`` so Piper is never loaded twice in RAM and the
 two apps never talk over each other. During live dictation, Codoh notifies Abdoh via
 ``POST /ipc/mic`` (``busy: true`` / ``busy: false``) so Abdoh pauses wake-word listening
-while Codoh uses the microphone.
+while Codoh uses the microphone, and says so again every minute: Abdoh listens again by itself
+after 3 minutes without a word from Codoh (it may have crashed).
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ log = logging.getLogger(__name__)
 
 HANDOFF_TIMEOUT = 1.5
 DICTATION_TICK = 0.25
+MIC_LEASE_RENEW = 60.0  # seconds; well within Abdoh's MIC_LEASE_TTL (abdoh/ipc_server.py)
 _SENTINEL = object()
 _NO_STT_MODEL_ERROR = (
     "No speech-to-text model is downloaded yet. Download one in Settings → Voice & Dictation."
@@ -362,6 +364,7 @@ class CodohVoiceService:
             "lease_notified": lease_notified,
             "worker": None,
             "capture": None,
+            "lease": None,
         }
 
         with self._dictation_lock:
@@ -391,7 +394,21 @@ class CodohVoiceService:
         req["worker"] = worker
         capture.start()
         worker.start()
+        if lease_notified:
+            lease = threading.Thread(
+                target=self._lease_loop,
+                args=(req,),
+                name="codoh-dictate-lease",
+                daemon=True,
+            )
+            lease.start()
+            req["lease"] = lease  # once it runs: dictate_stop waits for it
         return {"ok": True}
+
+    def _lease_loop(self, req: dict) -> None:
+        """Tell Abdoh now and then that the microphone is still in use, until it isn't."""
+        while not req["done"].wait(MIC_LEASE_RENEW):
+            self._notify_abdoh_mic(True)
 
     def _capture_loop(self, req: dict) -> None:
         mic = req["mic"]
@@ -480,6 +497,10 @@ class CodohVoiceService:
             return {"ok": True, "text": text}
         finally:
             if req.get("lease_notified"):
+                req["done"].set()  # also when the microphone didn't finish in time
+                lease = req.get("lease")
+                if lease is not None:
+                    lease.join(timeout=2 * HANDOFF_TIMEOUT)  # a late "busy" would undo this
                 self._notify_abdoh_mic(False)
 
     def transcribe_audio(self, audio: bytes) -> dict:
