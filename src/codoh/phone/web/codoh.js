@@ -69,6 +69,7 @@ window.PhoneCodoh = (() => {
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
     stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>',
+    call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     clip: '<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
@@ -618,6 +619,99 @@ window.PhoneCodoh = (() => {
     return button;
   }
 
+  /* ---------- voice call: the phone listens and speaks, the computer thinks ---------- */
+
+  /* Speech starts above this loudness and ends after a pause; the phone's own echo
+     cancelling keeps Codoh's voice out of the microphone, so talking over it is loud enough. */
+  const CALL = { start: 0.035, over: 0.06, pause: 650, minTalk: 300, longest: 45000 };
+
+  async function startCall() {
+    let stream;
+    try { stream = await openMic(); } catch (error) { return toast(error.message || "The microphone isn't available."); }
+    const call_ = { on: true, state: "listening", muted: false, stream, chunks: [], talking: false, since: 0, last: 0, over: 0, busy: false, fresh: "1" };
+    const state = el("div", { class: "pc-call-state" }, "Listening");
+    const lines = el("div", { class: "pc-call-lines" });
+    const mute = el("button", { class: "pc-call-btn", type: "button" }, "Mute");
+    const orb = el("div", { class: "pc-call-orb" }, el("i"), el("i"), el("i"));
+    const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, lines, el("div", { class: "pc-call-row" }, mute,
+      el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
+    document.body.appendChild(root);
+    const show = (s) => { call_.state = s; root.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
+    const say = (who, text) => { lines.appendChild(el("p", { class: who }, el("b", {}, who === "you" ? "You" : "Codoh"), " ", text)); while (lines.children.length > 6) lines.firstChild.remove(); lines.scrollTop = lines.scrollHeight; };
+    mute.onclick = () => { call_.muted = !call_.muted; mute.textContent = call_.muted ? "Unmute" : "Mute"; call_.chunks = []; call_.talking = false; show(call_.state); };
+    let ctx = null, src = null, node = null;
+    function end() {
+      if (!call_.on) return;
+      call_.on = false;
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      if (node) { node.disconnect(); node.onaudioprocess = null; }
+      if (src) src.disconnect();
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      root.remove();
+    }
+    function speak(text) {
+      return new Promise((done) => {
+        if (!window.speechSynthesis || DEMO) return setTimeout(done, DEMO ? 1200 : 0);
+        const u = new SpeechSynthesisUtterance(text);
+        u.onend = u.onerror = () => done();
+        speechSynthesis.speak(u);
+      });
+    }
+    async function turn(pcm) {
+      call_.busy = true; show("thinking");
+      try {
+        const r = await call("POST", `/api/call/turn?new=${call_.fresh}`, pcm, { timeout: 60000 });
+        call_.fresh = "0";
+        if (!call_.on) return;
+        if (r && r.text) {
+          say("you", r.text);
+          if (r.reply) { say("codoh", r.reply); show("speaking"); call_.over = 0; await speak(r.reply); }
+          if (r.hang_up) return end();
+        }
+      } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
+      call_.busy = false;
+      if (call_.on) show("listening");
+    }
+    if (DEMO || !stream) {
+      show("listening");
+      setTimeout(() => call_.on && turn(new ArrayBuffer(32000)), 1200);
+      return;
+    }
+    ctx = audioContext();
+    src = ctx.createMediaStreamSource(stream);
+    node = ctx.createScriptProcessor(2048, 1, 1);
+    src.connect(node); node.connect(ctx.destination);
+    node.onaudioprocess = (e) => {
+      if (!call_.on || call_.muted) return;
+      const data = new Float32Array(e.inputBuffer.getChannelData(0));
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+      const level = Math.sqrt(sum / data.length), now = Date.now();
+      if (call_.busy) {
+        // Codoh is thinking or speaking: only clearly louder talking cuts in
+        if (call_.state === "speaking" && level > CALL.over && ++call_.over >= 4) {
+          if (window.speechSynthesis) speechSynthesis.cancel();
+          call_.busy = false; call_.over = 0; call_.chunks = []; show("listening");
+        }
+        return;
+      }
+      if (!call_.talking) {
+        call_.chunks.push(data);
+        if (call_.chunks.length > 4) call_.chunks.shift(); // a little before the first word
+        if (level > CALL.start) { call_.talking = true; call_.since = now; call_.last = now; }
+        return;
+      }
+      call_.chunks.push(data);
+      if (level > CALL.start) call_.last = now;
+      if (now - call_.last > CALL.pause || now - call_.since > CALL.longest) {
+        const spoke = call_.last - call_.since;
+        const pcm = spoke >= CALL.minTalk ? toPcm16k(call_.chunks, ctx.sampleRate) : null;
+        call_.chunks = []; call_.talking = false;
+        if (pcm) turn(pcm);
+      }
+    };
+  }
+
   /* ---------- chat view ---------- */
 
   function openChat(id, item = "") {
@@ -1116,6 +1210,7 @@ window.PhoneCodoh = (() => {
         el("div", { class: "pc-row" },
           el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
           dictateButton(box),
+          el("button", { class: "pc-btn", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
           el("button", { class: "pc-btn", type: "button", "aria-label": "Mention a file", onclick: () => {
             box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
           } }, icon("at")),

@@ -2,7 +2,7 @@
    opens instantly, and handles Web Push notifications opening directly to ./?chat=<id>. */
 "use strict";
 
-const CACHE = "codoh-phone-2";
+const CACHE = "codoh-phone-3";
 const PAGE = [
   "./",
   "index.html",

@@ -25,6 +25,7 @@ from abdoh_core.phone.http_base import (
 from abdoh_core.phone.push import KEYS_FILE, Notifications
 from abdoh_core.phone.tailscale import Tailscale
 from abdoh_core.web import SHARED_WEB_DIR
+from codoh.engine.calls import CallBrain
 from codoh.phone import views as desk
 from codoh.phone.hub import CodohPhoneHub
 
@@ -82,6 +83,7 @@ class CodohPhoneApp(PhoneHTTPBase):
         self.cfg = cfg
         self.manager = manager
         self.hub = hub
+        self._brains: dict[str, CallBrain] = {}
 
     def _push_store(self):
         return self.hub.push
@@ -93,6 +95,27 @@ class CodohPhoneApp(PhoneHTTPBase):
         if not res.get("ok"):
             return answer(res, 400)
         return answer({"ok": True, "text": str(res.get("text") or "")})
+
+    def _call_turn(self, body: bytes, phone_id: str, query: dict) -> Response:
+        """One thing said on a phone call: what was heard and what Codoh answers. The phone
+        speaks the answer itself, so nothing waits for the computer's speakers."""
+        if self.manager is None:
+            return error(400, desk.NO_CODOH)
+        brain = self._brains.get(phone_id)
+        if str(query.get("new") or "") == "1" or brain is None:
+            brain = self._brains[phone_id] = CallBrain(self.manager, self.manager.ask_ai)
+        if len(body) > MAX_VOICE:
+            return error(400, "That was too long: a minute at most.")
+        res = self.hub.transcribe(body)
+        if not res.get("ok"):
+            return answer(res, 400)
+        text = str(res.get("text") or "").strip()
+        if not text:
+            return answer({"ok": True, "text": ""})
+        reply = brain.respond(text)
+        return answer(
+            {"ok": True, "text": text, "reply": reply.text, "hang_up": bool(reply.hang_up)}
+        )
 
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         if self.manager is None:
@@ -199,6 +222,10 @@ class CodohPhoneApp(PhoneHTTPBase):
             if method != "POST":
                 return error(405, "Not allowed.")
             return self._transcribe_voice(body)
+        if route == "/api/call/turn":
+            if method != "POST":
+                return error(405, "Not allowed.")
+            return self._call_turn(body, phone["id"], query)
         return error(404, "Not found.")
 
 
