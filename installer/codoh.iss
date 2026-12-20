@@ -44,13 +44,6 @@ Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "..\dist\Codoh\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Parakeet v3, the speech model, goes into the models folder Abdoh and Codoh share: no download on
-; the first start, and one copy for both. It stays when one of them is uninstalled.
-Source: "..\models\parakeet-tdt-0.6b-v3\config.json"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "..\models\parakeet-tdt-0.6b-v3\vocab.txt"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "..\models\parakeet-tdt-0.6b-v3\nemo128.onnx"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "..\models\parakeet-tdt-0.6b-v3\decoder_joint-model.int8.onnx"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
-Source: "..\models\parakeet-tdt-0.6b-v3\encoder-model.int8.onnx"; DestDir: "{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\Codoh"; Filename: "{app}\Codoh.exe"; Parameters: "run --show"; Comment: "Codoh, your multi-agent coding workbench"
@@ -71,6 +64,8 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN Codoh /F"; Flags: runhi
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+#include "parakeet.iss"
+
 // Close a running Codoh instance before replacing files (never touches Abdoh).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var

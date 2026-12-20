@@ -1739,11 +1739,11 @@ pip install -e .[build]
 python scripts/build_app.py        # about 3 minutes; creates dist/Abdoh/Abdoh.exe
 ```
 
-The folder (about 600 MB) contains Abdoh and the models in your `models/` folder (the
+The folder (about 300 MB) contains Abdoh and the models in your `models/` folder (the
 openWakeWord files, your `hey_abdoh.onnx` and the English voice). The Parakeet speech model isn't
-in the folder: the installer puts it in the models folder shared with Codoh
-(`%LOCALAPPDATA%\AbdohSuite\models`), so nothing downloads on the first start. Without the
-installer, copy `models\parakeet-tdt-0.6b-v3` there yourself. Double-click `Abdoh.exe` to start it. It keeps your
+in the folder: the installer downloads it once into the models folder shared with Codoh
+(`%LOCALAPPDATA%\AbdohSuite\models`), unless it's already there, so nothing downloads on the
+first start. Without the installer, copy `models\parakeet-tdt-0.6b-v3` there yourself. Double-click `Abdoh.exe` to start it. It keeps your
 `config.yaml`, `commands.yaml` and `.env` in `%APPDATA%\Abdoh` (created on first start), and a
 model you put in `%APPDATA%\Abdoh\models` is used instead of the bundled one. `Abdoh.exe install`
 adds the built app to the Start Menu.
@@ -1762,8 +1762,11 @@ python scripts/build_codoh_installer.py   # the same for Codoh: dist/Codoh-Setup
 ```
 
 Codoh's installer works the same way (its settings and chats in `%APPDATA%\Codoh` are kept), and
-neither installer touches the other app. Both put Parakeet v3 in the shared models folder (about
-670 MB, skipped when it's already there), and it stays when you uninstall one of them.
+neither installer touches the other app. Setup downloads Parakeet v3 (about
+670 MB) into the shared models folder once, skipping what's already there (the other app's install,
+or an update), so the installers stay small. It stays when you uninstall one of them. If that
+download fails, the app still installs and downloads the model from Settings; a silent install
+(`/VERYSILENT`) leaves it to Settings too.
 
 **To publish a release**, bump `__version__` in both `src/abdoh/__init__.py` and
 `src/codoh/__init__.py` to the same version (for example `0.3.1`; the build stops when the tag and
