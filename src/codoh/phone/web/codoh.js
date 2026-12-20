@@ -69,6 +69,7 @@ window.PhoneCodoh = (() => {
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
     stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>',
+    call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     clip: '<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
@@ -86,7 +87,7 @@ window.PhoneCodoh = (() => {
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     arrow: '<path d="M12 5v14M6 13l6 6 6-6"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4.5V9h-4.5"/>',
-    code: '<path d="M8.4 7.2 3.2 12l5.2 4.8M14.2 5.4 9.8 18.6M15.6 7.2 20.8 12l-5.2 4.8"/>',
+    code: '<path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>',
     trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
     undo: '<path d="M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/>',
     save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
@@ -94,7 +95,7 @@ window.PhoneCodoh = (() => {
     history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4.5V9h4.5M12 8v4.5l3 1.5"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `pc-i ${cls}`, "aria-hidden": "true", html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[name] || ""}</svg>` });
-  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"><path d="M8.4 7.2 3.2 12l5.2 4.8"/><path d="M14.2 5.4 9.8 18.6"/><path d="M15.6 7.2 20.8 12l-5.2 4.8"/></svg>' });
+  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"><path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/></svg>' });
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
   const short = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || path;
   const agentName = (a) => AGENTS[a] || a || "Codoh";
@@ -618,6 +619,118 @@ window.PhoneCodoh = (() => {
     return button;
   }
 
+  /* ---------- voice call: the phone listens and speaks, the computer thinks ---------- */
+
+  /* Speech starts above this loudness and ends after a pause; the phone's own echo
+     cancelling keeps Codoh's voice out of the microphone, so talking over it is loud enough. */
+  /* `start`/`over`: the least loudness taken for talk (over Codoh's voice); `snr`/`overSnr`: how far
+     above the room it must be, which is measured all the time (a quiet microphone works too). */
+  const CALL = { start: 0.012, over: 0.04, snr: 3.5, overSnr: 6, pause: 650, minTalk: 300, longest: 45000, overFrames: 4 };
+
+  let callOn = false;
+
+  async function startCall() {
+    if (callOn) return;
+    callOn = true;
+    // an iPhone only lets a page make sound that was started by the tap itself
+    const ctx = DEMO ? null : audioContext();
+    if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (window.speechSynthesis && !DEMO) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+    let stream;
+    try { stream = await openMic(); } catch (error) { callOn = false; return toast(error.message || "The microphone isn't available."); }
+    const call_ = { on: true, state: "listening", muted: false, stream, chunks: [], talking: false, since: 0, last: 0, over: 0, turn: 0, busy: false, floor: 0.004, fresh: "1" };
+    const state = el("div", { class: "pc-call-state" }, "Listening");
+    const lines = el("div", { class: "pc-call-lines" });
+    const mute = el("button", { class: "pc-call-btn", type: "button" }, "Mute");
+    const orb = el("div", { class: "pc-call-orb" }, el("i"), el("i"), el("i"));
+    const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, lines, el("div", { class: "pc-call-row" }, mute,
+      el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
+    document.body.appendChild(root);
+    const show = (s) => { call_.state = s; root.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
+    const say = (who, text) => { lines.appendChild(el("p", { class: `pc-say-${who}` }, el("b", {}, who === "you" ? "You" : "Codoh"), " ", text)); while (lines.children.length > 6) lines.firstChild.remove(); lines.scrollTop = lines.scrollHeight; };
+    mute.onclick = () => { call_.muted = !call_.muted; mute.textContent = call_.muted ? "Unmute" : "Mute"; call_.chunks = []; call_.talking = false; show(call_.state); };
+    let src = null, node = null;
+    function end() {
+      if (!call_.on) return;
+      call_.on = callOn = false;
+      if (window.speechSynthesis) speechSynthesis.cancel();
+      if (node) { node.disconnect(); node.onaudioprocess = null; }
+      if (src) src.disconnect();
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      root.remove();
+    }
+    function speak(text) {
+      return new Promise((done) => {
+        if (!window.speechSynthesis || DEMO) return setTimeout(done, DEMO ? 1200 : 0);
+        const u = call_.voice = new SpeechSynthesisUtterance(text); // kept: some browsers drop it mid-word otherwise
+        u.onend = u.onerror = () => done();
+        speechSynthesis.speak(u);
+      });
+    }
+    async function turn(pcm) {
+      const mine = ++call_.turn, over = () => !call_.on || call_.turn !== mine; // you cut in: a newer turn
+      call_.busy = true; show("thinking");
+      try {
+        const r = await call("POST", `/api/call/turn?new=${call_.fresh}`, pcm, { timeout: 60000 });
+        call_.fresh = "0";
+        if (over()) return;
+        if (r && r.text) {
+          say("you", r.text);
+          if (r.reply) { say("codoh", r.reply); call_.chunks = []; call_.over = 0; show("speaking"); await speak(r.reply); }
+          if (over()) return;
+          if (r.hang_up) return end();
+        }
+      } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
+      if (over()) return;
+      call_.busy = false;
+      show("listening");
+    }
+    if (DEMO || !stream) {
+      show("listening");
+      setTimeout(() => call_.on && turn(new ArrayBuffer(32000)), 1200);
+      return;
+    }
+    for (const track of stream.getTracks()) track.addEventListener("ended", () => { if (call_.on) { end(); toast("The call ended: the microphone stopped."); } });
+    src = ctx.createMediaStreamSource(stream);
+    node = ctx.createScriptProcessor(2048, 1, 1);
+    src.connect(node); node.connect(ctx.destination);
+    node.onaudioprocess = (e) => {
+      if (!call_.on || call_.muted) return;
+      const data = new Float32Array(e.inputBuffer.getChannelData(0));
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+      const level = Math.sqrt(sum / data.length), now = Date.now();
+      const loud = level > Math.max(CALL.start, call_.floor * CALL.snr);
+      if (call_.busy) {
+        // Codoh is thinking or speaking: only clearly louder talking, for a moment, cuts in
+        if (call_.state !== "speaking") return;
+        call_.chunks.push(data);
+        if (call_.chunks.length > CALL.overFrames + 2) call_.chunks.shift();
+        call_.over = level > Math.max(CALL.over, call_.floor * CALL.overSnr) ? call_.over + 1 : 0;
+        if (call_.over < CALL.overFrames) return;
+        call_.turn++; // the turn being spoken is over: what you say now is the next one
+        if (window.speechSynthesis) speechSynthesis.cancel();
+        Object.assign(call_, { busy: false, over: 0, talking: true, since: now - 200, last: now });
+        show("listening");
+        return;
+      }
+      if (!call_.talking) {
+        call_.chunks.push(data);
+        if (call_.chunks.length > 4) call_.chunks.shift(); // a little before the first word
+        if (loud) { call_.talking = true; call_.since = now; call_.last = now; } else call_.floor += (level - call_.floor) * 0.05;
+        return;
+      }
+      call_.chunks.push(data);
+      if (loud) call_.last = now;
+      if (now - call_.last > CALL.pause || now - call_.since > CALL.longest) {
+        const spoke = call_.last - call_.since;
+        const pcm = spoke >= CALL.minTalk ? toPcm16k(call_.chunks, ctx.sampleRate) : null;
+        call_.chunks = []; call_.talking = false;
+        if (pcm) turn(pcm);
+      }
+    };
+  }
+
   /* ---------- chat view ---------- */
 
   function openChat(id, item = "") {
@@ -686,18 +799,43 @@ window.PhoneCodoh = (() => {
     }
   }
 
+  /* A cloud task: how it goes, and what to do with its work. */
+  const CLOUD_STATE = {
+    running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
+    stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+  };
+  function cloudCard(item) {
+    const act = (action, said) => async () => {
+      const r = await tryCall("POST", "/api/codoh/cloud", { id: P.chatId, action });
+      if (r && r.ok && said) toast(said);
+    };
+    const link = (href, text) => el("a", { class: "pc-route", href, target: "_blank", rel: "noopener" }, text);
+    const button = (text, run) => el("button", { class: "pc-route on", type: "button", onclick: run }, text);
+    return el("div", { class: "pc-card pc-cloud" },
+      el("b", {}, CLOUD_STATE[item.state] || "In the cloud"),
+      item.stat ? el("small", {}, item.stat) : null,
+      el("div", { class: "pc-cloud-row" },
+        ["ready", "stopped"].includes(item.state) ? button("Bring back", act("bring_back", "The changes are in your folder")) : null,
+        item.state === "running" ? button("Mark done", act("done")) : null,
+        item.url ? link(item.url, "Open") : null,
+        item.web && (item.commits || []).length ? link(`${item.web}/compare/${item.branch}?expand=1`, "Pull request") : null));
+  }
+
+  const RUNS = [["local", "On the computer", "In your folder"], ["cloud", "In the cloud", "Goes on while the computer is off, on a copy in a temporary GitHub branch"], ["auto", "Let Codoh choose", "Long jobs go to the cloud, quick ones stay on the computer"]];
+
   function chatMenu() {
     const c = P.chat || {};
     const mode = MODES.find((m) => m[0] === c.mode) || MODES[0];
     const effort = EFFORTS.find((e) => e[0] === (c.effort || "")) || EFFORTS[0];
     const set = async (changes) => {
       const r = await tryCall("POST", "/api/codoh/configure", { id: P.chatId, ...changes });
-      if (r && r.ok) { Object.assign(P.chat, changes); drawChatHead(); composerState(); toast("Changed"); }
+      if (r && r.ok) { const { where: runs, ...rest } = changes; Object.assign(P.chat, rest, runs ? { runs } : {}); drawChatHead(); composerState(); toast("Changed"); }
     };
     choose(c.title || "Chat", [
       { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(), c, (m) => m.model && set({ account: m.account, model: m.model })) },
       { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
+      { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
@@ -738,7 +876,7 @@ window.PhoneCodoh = (() => {
 
   function apply(data, cached = false) {
     const first = !P.order.length;
-    if (data.chat) { P.chat = { ...P.chat, ...data.chat }; P.chat.where = P.chat.where || short(P.chat.folder); }
+    if (data.chat) { P.chat = { ...P.chat, ...data.chat, runs: data.chat.where || "local" }; P.chat.where = short(P.chat.folder); }
     if (P.chat.folder && P.branchFor !== P.chat.folder) { P.branchFor = P.chat.folder; branchOf(); }
     if (!cached) {
       P.running = Boolean(data.running); P.status = data.status || ""; P.seconds = data.seconds || 0;
@@ -828,6 +966,7 @@ window.PhoneCodoh = (() => {
       case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
       case "error": return el("div", { class: "pc-card error" }, el("b", {}, "That didn't work"), el("p", {}, item.text),
         el("button", { class: "pc-b", type: "button", onclick: retry }, "Try again"));
+      case "cloud": return cloudCard(item);
       case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
@@ -1116,6 +1255,7 @@ window.PhoneCodoh = (() => {
         el("div", { class: "pc-row" },
           el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
           dictateButton(box),
+          el("button", { class: "pc-btn", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
           el("button", { class: "pc-btn", type: "button", "aria-label": "Mention a file", onclick: () => {
             box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
           } }, icon("at")),

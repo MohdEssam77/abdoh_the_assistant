@@ -419,3 +419,89 @@ def test_auto_downloads_piper_when_speaking_locally_and_voice_missing(tmp_path: 
         assert downloaded == ["en_US-lessac-medium"]
     finally:
         svc.close()
+
+
+def test_parakeet_v3_is_the_download_and_goes_into_the_shared_folder(tmp_path: Path, monkeypatch):
+    shared_dir = _isolate_models(tmp_path, monkeypatch, tmp_path / "shared_models")
+    got: list[tuple[str, Path]] = []
+
+    def fetch(spec, folder, on_progress=None, stop=None):
+        got.append((spec.folder, Path(folder)))
+        Path(folder).mkdir(parents=True)
+        for name in PARAKEET_FILES:
+            (Path(folder) / name).write_bytes(b"data")
+
+    svc = CodohVoiceService(
+        CodohConfig(app_dir=tmp_path / "codoh"), ipc_client=FakeIpcClient(), stt_downloader=fetch
+    )
+    try:
+        status = svc.voice_models_status()
+        v3 = next(m for m in status["stt_models"] if m["id"] == "parakeet-v3")
+        assert v3["downloadable"] is True and v3["ready"] is False
+        assert status["stt_default_download_id"] == "parakeet-v3"
+        assert svc.download_voice_model("stt")["ok"] is True
+        svc._dl_thread.join(5)
+        assert got == [("models/parakeet-tdt-0.6b-v3", shared_dir / "parakeet-tdt-0.6b-v3")]
+        assert svc.voice_models_status()["stt_active_id"] == "parakeet-v3"
+    finally:
+        svc.close()
+
+
+def test_codoh_finds_the_models_inside_an_installed_abdoh(tmp_path: Path, monkeypatch):
+    _isolate_models(tmp_path, monkeypatch, tmp_path / "shared_models")
+    inside = tmp_path / "Programs" / "Abdoh" / "_internal" / "models"
+    folder = inside / "parakeet-tdt-0.6b-v3"
+    folder.mkdir(parents=True)
+    for name in PARAKEET_FILES:
+        (folder / name).write_bytes(b"data")
+    monkeypatch.setattr("codoh.config.installed_abdoh_models_dir", lambda: inside)
+    monkeypatch.setattr("codoh.voice_service.installed_abdoh_models_dir", lambda: inside)
+    svc = CodohVoiceService(CodohConfig(app_dir=tmp_path / "codoh"), ipc_client=FakeIpcClient())
+    try:
+        status = svc.voice_models_status()
+        assert (status["stt_active_id"], status["stt_source"]) == ("parakeet-v3", "abdoh")
+    finally:
+        svc.close()
+
+
+def test_another_speech_model_is_loaded_for_the_next_dictation(tmp_path: Path):
+    made: list[str] = []
+
+    def factory(cfg):
+        made.append(cfg.speech_model)
+        return FakeTranscriber()
+
+    cfg = CodohConfig(app_dir=tmp_path)
+    svc = CodohVoiceService(cfg, ipc_client=FakeIpcClient(), transcriber_factory=factory)
+    try:
+        svc.transcribe_audio(_speech_block())
+        svc.reconfigure()  # something else was saved: the model stays loaded
+        svc.transcribe_audio(_speech_block())
+        cfg.speech_model = "whisper-small"
+        svc.reconfigure()
+        svc.transcribe_audio(_speech_block())
+        assert made == ["", "whisper-small"]
+    finally:
+        svc.close()
+
+
+def test_plugged_in_devices_are_read_again_before_the_next_recording(tmp_path: Path):
+    reloads: list[str] = []
+    svc = CodohVoiceService(
+        CodohConfig(app_dir=tmp_path),
+        ipc_client=FakeIpcClient(),
+        mic_factory=lambda cfg: FakeMic(),
+        transcriber_factory=lambda cfg: FakeTranscriber(),
+        reload_devices=lambda: reloads.append("read") or True,
+    )
+    try:
+        svc.dictate_start()
+        svc.dictate_stop(cancel=True)
+        assert reloads == []
+        svc.devices_changed()
+        for _ in range(2):
+            svc.dictate_start()
+            svc.dictate_stop(cancel=True)
+        assert reloads == ["read"]  # once: nothing changed after that
+    finally:
+        svc.close()

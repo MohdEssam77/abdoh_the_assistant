@@ -12,6 +12,7 @@ import pytest
 
 from abdoh_core.web import SHARED_WEB_DIR
 from abdoh_core.webview_util import LocalAssetServer
+from codoh import themes
 from codoh.ui.app import WEB_DIR
 
 SCRIPTS = sorted(WEB_DIR.glob("*.js"))
@@ -42,6 +43,67 @@ def test_codoh_desktop_script_parses(script: Path):
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
+
+
+def _page_themes() -> dict:
+    path = str(SHARED_WEB_DIR / "themes.js").replace("\\", "\\\\")
+    script = f"""
+global.window = {{}};
+eval(require("fs").readFileSync("{path}", "utf8"));
+const T = window.CodohThemes;
+const set = {{}}, attrs = {{}};
+const page = {{
+  style: {{ setProperty(k, v) {{ set[k] = v; }}, removeProperty(k) {{ delete set[k]; }} }},
+  setAttribute(k, v) {{ attrs[k] = v; }}, removeAttribute(k) {{ delete attrs[k]; }},
+}};
+const applied = {{}};
+for (const id of ["neon", "citrus", "dark", "system", "no-such-theme"]) {{
+  const now = T.apply(id, page);
+  applied[id] = [now, attrs["data-theme"] || "", set["--bg"] || ""];
+}}
+const pictures = [...T.list.map((t) => t.id), "system"].map(T.picture);
+console.log(JSON.stringify({{ list: T.list, applied, pictures }}));
+"""
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def _contrast(one: str, two: str) -> float:
+    def light(colour: str) -> float:
+        parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    low, high = sorted((light(one), light(two)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
+def test_themes_are_the_same_in_the_page_and_in_python():
+    page = _page_themes()
+    assert {t["id"]: (t["dark"], t["bg"]) for t in page["list"]} == themes.THEMES
+    assert len({t["name"] for t in page["list"]}) == len(page["list"])
+    assert page["applied"]["neon"] == ["neon", "dark", themes.THEMES["neon"][1]]
+    assert page["applied"]["citrus"] == ["citrus", "light", themes.THEMES["citrus"][1]]
+    # the two in app.css, following Windows, and an unknown name set no colours of their own
+    assert page["applied"]["dark"] == ["dark", "dark", ""]
+    assert page["applied"]["system"] == ["system", "", ""]
+    assert page["applied"]["no-such-theme"] == ["system", "", ""]
+    assert all("null" not in p and "undefined" not in p for p in page["pictures"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
+def test_every_theme_can_be_read():
+    for t in _page_themes()["list"]:
+        pairs = [("text", "bg"), ("text", "panel2"), ("muted", "bg"), ("muted", "panel2"),
+                 ("accentText", "panel"), ("onAccent", "accent")]  # fmt: skip
+        for front, back in pairs:
+            assert _contrast(t[front], t[back]) >= 4.5, f"{t['id']}: {front} on {back}"
+        for colour in t["brand"]:  # white words on the buttons and the logo
+            assert _contrast("#ffffff", colour) >= 4.5, f"{t['id']}: white on {colour}"
+        for colour in t["tokens"]:
+            assert _contrast(colour, t["code"]) >= 4.5, f"{t['id']}: code in {colour}"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")

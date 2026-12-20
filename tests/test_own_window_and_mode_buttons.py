@@ -88,9 +88,10 @@ def test_claude_and_your_commands(tmp_path):
     claude_action("window", "hide yourself", computer)
     claude_action("window", "maximize Chrome", computer)
     assert told == ["hide", "hide"] and windows.sized == [(7, "maximize")]
-    with pytest.raises(ActionError, match="can't close"):
-        claude_action("window", "close Chrome", computer)  # unsaved work
-    system_action("window", "close Chrome", computer)  # your own command may
+    with pytest.raises(ActionError, match="Say which app"):
+        claude_action("window", "close", computer)
+    claude_action("window", "close Chrome", computer)  # asked politely: the app offers to save
+    system_action("window", "close Chrome", computer)
 
 
 def test_the_window_does_it():
@@ -256,3 +257,20 @@ def test_the_page_says_how_the_call_went(tmp_path):
     assert bus.next_request(0) == ("phone_call_answer", {"id": 4, "outcome": "missed"})
     response, _ = call(app, "POST", "/api/call", key=key, body={"id": "x", "outcome": "missed"})
     assert response.status >= 400
+
+
+def test_close_camera_means_the_camera_app_not_a_tab_that_mentions_it():
+    from abdoh.system import closest_windows
+
+    windows = [
+        (1, "Camera", "applicationframehost"),
+        (2, "Camera setup guide - Chrome", "chrome"),
+        (3, "Camera", "windowscamera"),
+    ]
+    assert [w[0] for w in closest_windows(windows, "the camera app")] == [1, 3]
+    only_tabs = [(2, "Camera setup guide - Chrome", "chrome")]
+    assert closest_windows(only_tabs, "camera") == []  # a tab: the browser stays open
+    assert closest_windows(only_tabs, "chrome") == only_tabs
+    notes = [(6, "camera list - Notepad", "notepad"), (7, "old camera list - Word", "winword")]
+    assert [w[0] for w in closest_windows(notes, "camera")] == [6]
+    assert [w[0] for w in closest_windows([(5, "Notes", "notepad")], "notepad")] == [5]

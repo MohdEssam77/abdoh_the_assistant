@@ -382,8 +382,11 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
     d = data.get
     chat_id = str(d("id") or "")
     if route == "/api/codoh/configure":
-        changes = {k: str(d(k)) for k in ("account", "model", "mode", "effort") if d(k) is not None}
+        allowed = ("account", "model", "mode", "effort", "where")
+        changes = {k: str(d(k)) for k in allowed if d(k) is not None}
         return codoh.configure(chat_id, changes)
+    if route == "/api/codoh/cloud":
+        return codoh.cloud_do(chat_id, str(d("action") or ""))
     if route == "/api/codoh/rename":
         return codoh.rename(chat_id, str(d("title") or ""))
     if route == "/api/codoh/name":

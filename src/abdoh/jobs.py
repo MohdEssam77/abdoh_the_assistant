@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
 
-KEEP_DONE_SECONDS = 600.0  # a finished job stays in the list this long
+KEEP_DONE_SECONDS = 60.0  # a finished job stays in the list this long, then leaves by itself
 TITLE_CHARS = 80
 
 
@@ -62,9 +62,11 @@ class Jobs:
     MAX_RUNNING = 5
 
     def __init__(self, on_change: Callable[[list[dict]], None] = lambda items: None,
-                 clock: Callable[[], float] = time.time):  # fmt: skip
+                 clock: Callable[[], float] = time.time,
+                 later: Callable[[float, Callable[[], None]], None] | None = None):  # fmt: skip
         self._on_change = on_change
         self._clock = clock
+        self._later = later or _in_a_while  # (seconds, do this)
         self._lock = threading.Lock()
         self._jobs: list[Job] = []
 
@@ -88,6 +90,8 @@ class Jobs:
         log.info("Background work %s after %s: %s", status, minutes_text(job.ended - job.started),
                  job.title)  # fmt: skip
         self._changed()
+        # Nobody has to press ×: the list is told again once this one is old enough to leave it.
+        self._later(KEEP_DONE_SECONDS, lambda: self.remove(job.id))
 
     def running(self) -> list[Job]:
         with self._lock:
@@ -128,7 +132,8 @@ class Jobs:
         return found
 
     def remove(self, job_id: str) -> bool:
-        """The window's × on work that ended (done, failed or stopped): gone from the list.
+        """Work that ended (done, failed or stopped) leaves the list: the window's ×, or its
+        time is up.
         Running work isn't removed: it's stopped first."""
         with self._lock:
             kept = [j for j in self._jobs if j.id != job_id or j.status == "running"]
@@ -139,7 +144,7 @@ class Jobs:
         return removed
 
     def items(self) -> list[dict]:
-        """For the window: running jobs, and those that ended in the last few minutes."""
+        """For the window: running jobs, and those that ended in the last minute."""
         now = self._clock()
         with self._lock:
             self._jobs = [j for j in self._jobs if j.status == "running"
@@ -163,6 +168,12 @@ class Jobs:
             self._on_change(self.items())
         except Exception:
             log.exception("Couldn't show the background work")
+
+
+def _in_a_while(seconds: float, do: Callable[[], None]) -> None:
+    timer = threading.Timer(seconds, do)
+    timer.name, timer.daemon = "abdoh-job-leaves", True
+    timer.start()
 
 
 # ----- reading a reply in a thread of its own -----

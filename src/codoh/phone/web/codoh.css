@@ -486,3 +486,30 @@
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
 }
 .pc-best { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft, rgba(79, 70, 229, .18)); font-size: 10.5px; font-weight: 650; }
+
+/* ----- voice call ----- */
+.pc-call { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: var(--bg, #0f1115); color: var(--text, #eee); }
+.pc-call-orb { width: 110px; height: 110px; border-radius: 50%; border: 2px solid var(--accent, #6aa7ff); background: var(--accent-soft, rgba(106, 167, 255, 0.15)); display: flex; align-items: center; justify-content: center; gap: 7px; }
+.pc-call-orb i { display: block; width: 7px; height: 16px; border-radius: 4px; background: var(--accent, #6aa7ff); }
+.pc-call[data-state="listening"] .pc-call-orb { animation: pc-breathe 2.4s ease-in-out infinite; }
+.pc-call[data-state="thinking"] .pc-call-orb { animation: pc-breathe 0.9s ease-in-out infinite; }
+.pc-call[data-state="speaking"] .pc-call-orb i { animation: pc-bar 0.9s ease-in-out infinite; }
+.pc-call[data-state="speaking"] .pc-call-orb i:nth-child(2) { animation-delay: 0.15s; }
+.pc-call[data-state="speaking"] .pc-call-orb i:nth-child(3) { animation-delay: 0.3s; }
+.pc-call[data-state="muted"] .pc-call-orb { opacity: 0.5; }
+@keyframes pc-breathe { 50% { transform: scale(1.07); } }
+@keyframes pc-bar { 50% { height: 42px; } }
+.pc-call-state { font-size: 18px; font-weight: 650; }
+.pc-call-lines { width: min(420px, 100%); max-height: 36vh; overflow-y: auto; }
+.pc-call-lines p { margin: 6px 0; font-size: 15px; line-height: 1.4; opacity: 0.8; }
+.pc-call-lines p.pc-say-codoh { opacity: 1; }
+.pc-call-lines b { margin-right: 4px; }
+.pc-call-row { display: flex; gap: 12px; margin-top: 8px; }
+.pc-call-btn { height: 46px; padding: 0 24px; border-radius: 14px; border: 1px solid var(--border, #444); background: transparent; color: inherit; font: inherit; font-weight: 650; }
+.pc-call-btn.end { background: #d64545; border-color: #d64545; color: #fff; }
+
+/* ----- a cloud task ----- */
+.pc-cloud { display: flex; flex-direction: column; gap: 4px; }
+.pc-cloud small { color: var(--muted); }
+.pc-cloud-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pc-cloud-row a { text-decoration: none; }

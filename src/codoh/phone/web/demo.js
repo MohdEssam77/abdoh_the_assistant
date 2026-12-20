@@ -203,6 +203,7 @@
         return { boot: "demo", seq, events: [] };
       }
       if (path === "/api/push") return { ok: true, key: "demo", on: method === "POST" ? !body.off : kind === "notify" };
+      if (path.startsWith("/api/call/turn")) return { ok: true, text: "What is Codoh doing?", reply: "Working on the forecast tests.", hang_up: false };
       if (path === "/api/voice" || path === "/api/codoh/dictate") return { ok: true, text: "run the tests and check dark mode contrast" };
       if (path === "/api/presence" || path === "/api/forget") return { ok: true };
       if (path.startsWith("/api/codoh")) return codohApi(method, path, body);

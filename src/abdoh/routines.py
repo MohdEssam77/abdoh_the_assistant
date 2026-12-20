@@ -648,7 +648,8 @@ class RoutinesStore:
             return best
 
     def add(self, what: str, schedule: str = "every 2h", mode: str = "ongoing",
-            sources: list[str] | None = None, name: str = "") -> Routine:  # fmt: skip
+            sources: list[str] | None = None, name: str = "", notes: str = "",
+            save_to: str = "") -> Routine:  # fmt: skip
         """A new routine; its first check comes in a minute (it learns what's there)."""
         with self._lock:
             ts = self._now()
@@ -656,6 +657,7 @@ class RoutinesStore:
                               what=what.strip(), mode=mode if mode in MODES else "ongoing",
                               schedule=schedule.strip() or "every 2h",
                               sources=[s.strip() for s in sources or [] if s.strip()],
+                              notes=notes.strip()[:2000], save_to=save_to.strip(),
                               next_at=ts + 60, added=ts)  # fmt: skip
             self._routines.append(routine)
             self._routines = self._routines[-MAX_ROUTINES:]

@@ -2902,23 +2902,43 @@ class Daemon:
         store = self.routines_store()
         if store.get(routine_id) is None:
             return {"ok": False, "error": "No such routine."}
-        fields_ = ("name", "what", "schedule", "notes", "save_to")
-        changes = {k: v for k, v in dict(changes or {}).items() if k in fields_ and v is not None}
-        if "schedule" in changes:
-            schedule = self.routine_schedule(str(changes["schedule"]))
-            if not schedule:
-                return {"ok": False, "error": f"I couldn't read “{changes['schedule']}” as how "
-                        "often. Try “every 3 hours” or “weekdays at 07:00”."}  # fmt: skip
-            changes["schedule"] = schedule
-        if changes.get("save_to"):
-            folder = Path(str(changes["save_to"]).strip().strip('"')).expanduser()
-            if not folder.is_absolute():
-                return {"ok": False, "error": "Give the whole folder, like D:\\Uni\\Sheets."}
-            changes["save_to"] = str(folder)
+        try:
+            changes = self._routine_fields(changes)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
         r = store.update(routine_id, **changes)
         self._routines_changed()
         log.info("Changed the routine %s: %s", r.name, ", ".join(changes) or "nothing")
         return {"ok": True, "routine": r.to_dict()}
+
+    def add_routine(self, what: str, sources: list[str], fields: dict) -> dict:
+        """A new routine from the Browser page: what and where, and the same fields as
+        edit_routine."""
+        try:
+            fields = self._routine_fields({**fields, "what": what})
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        r = self.routines_store().add(sources=sources, **fields)
+        self._routines_changed()
+        return {"ok": True, "routine": r.to_dict()}
+
+    def _routine_fields(self, fields: dict) -> dict:
+        """What the routine dialog (or a voice command) gave, ready to keep. Raises ValueError
+        saying what's wrong with it."""
+        known = ("name", "what", "schedule", "notes", "save_to")
+        fields = {k: str(v) for k, v in dict(fields or {}).items() if k in known and v is not None}
+        if "schedule" in fields:
+            schedule = self.routine_schedule(fields["schedule"])
+            if not schedule:
+                raise ValueError(f"I couldn't read “{fields['schedule']}” as how often. Try "
+                                 "“every 3 hours” or “weekdays at 07:00”.")  # fmt: skip
+            fields["schedule"] = schedule
+        if fields.get("save_to", "").strip():
+            folder = Path(fields["save_to"].strip().strip('"')).expanduser()
+            if not folder.is_absolute():
+                raise ValueError("Give the whole folder, like D:\\Uni\\Sheets.")
+            fields["save_to"] = str(folder)
+        return fields
 
     def _routine_follow_up(self, routine, alerts) -> str:
         """A routine's notes ask for something done with what's new ("download new sheets"):

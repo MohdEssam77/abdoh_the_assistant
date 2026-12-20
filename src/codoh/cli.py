@@ -6,9 +6,11 @@ import argparse
 import logging
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.audio.devices import DeviceWatch
 from abdoh_core.away import Presence
 from abdoh_core.events import Bus
 from abdoh_core.instance import InstanceLock, ask_running_instance_to_show
@@ -110,6 +112,8 @@ def run_codoh(
         manager.window_focused = is_window_focused
         manager.away = Presence().away
         manager.page_open = not headless
+        # cloud tasks that went on while Codoh was closed
+        threading.Thread(target=manager.resume_cloud, name="codoh-cloud", daemon=True).start()
 
         make_phone = phone_factory if phone_factory is not None else _default_phone_server
         phone_server = make_phone(cfg, manager, voice)
@@ -151,6 +155,7 @@ def run_codoh(
         tray = None
         window = None
         restart = False
+        watch_stop = threading.Event()
         try:
             if headless:
                 lock.serve(lambda: bus.emit("show"))
@@ -186,11 +191,18 @@ def run_codoh(
                     on_phone_toggle=on_phone_toggle,
                 )
                 window_ref.append(window)
+
+                def on_devices(_old, _new) -> None:
+                    voice.devices_changed()
+                    bus.emit("devices")
+
+                DeviceWatch(on_devices).start(watch_stop)
                 lock.serve(lambda: bus.emit("show"))
                 tray.start()
                 window.mainloop()
                 restart = bool(window.restart_requested)
         finally:
+            watch_stop.set()
             if ipc_server is not None and hasattr(ipc_server, "stop"):
                 try:
                     ipc_server.stop()

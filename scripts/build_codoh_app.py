@@ -3,7 +3,8 @@
 Needs PyInstaller:  pip install -e .[build]
 Bundles Codoh's desktop/phone web UIs and the shared abdoh_core web assets. Deliberately leaves
 out Abdoh-only dependencies (playwright, livekit, openwakeword, google_client.json) and heavy
-bundled models: voice/STT models download on demand or reuse Abdoh's shared models cache.
+bundled models: the installer puts the Parakeet speech model in the models folder shared with Abdoh
+(installer/codoh.iss), and the others download on demand.
 Usage: python scripts/build_codoh_app.py
 """
 

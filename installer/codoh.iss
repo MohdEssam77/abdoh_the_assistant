@@ -64,6 +64,8 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN Codoh /F"; Flags: runhi
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+#include "parakeet.iss"
+
 // Close a running Codoh instance before replacing files (never touches Abdoh).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var

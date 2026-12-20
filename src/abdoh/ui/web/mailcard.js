@@ -95,10 +95,10 @@
       const dialog = openModal({
         title: "Connect Google Calendar",
         body: el("div", {},
-          el("p", {}, "Google's page opens in your browser. Pick your account and tick every box, so Abdoh can see and change your calendar."),
+          el("p", {}, "Google's page opens in your browser. Pick your account and tick every box, so Abdoh can see and change your calendar, and find people's addresses in your contacts."),
           el("p", {}, "Google may say ", el("b", {}, "“Google hasn't verified this app”"), ". To go on, click ",
             el("b", {}, "Advanced"), ", then ", el("b", {}, "Go to Abdoh"), "."),
-          el("p", { class: "muted" }, "What Abdoh reads in your calendar goes to the AI that answers you, like everything else you ask. Nothing of it is kept on this computer.")),
+          el("p", { class: "muted" }, "What Abdoh reads in your calendar goes to the AI that answers you, like everything else you ask. Your contact list doesn't: Abdoh looks names up itself. Nothing of either is kept on this computer.")),
         actions: [
           el("button", { class: "btn", type: "button", onclick: () => { dialog.close(); resolve(false); } }, "Cancel"),
           el("div", { class: "spacer" }),
@@ -256,7 +256,7 @@
           } }, "Disconnect"))));
       parts.push(headsUpRow());
       if (state.missing) parts.push(el("div", { class: "banner", "data-kind": "warn" }, el("div", { class: "text" },
-        `Google didn't allow everything, so ${state.missing} won't work. Press Reconnect and tick every box.`)));
+        `Abdoh doesn't have Google's permission for everything, so ${state.missing} won't work. Press Reconnect and tick every box.`)));
     } else if (waiting) {
       parts.push(row("Waiting for Google", "Finish in your browser: pick your account and allow Abdoh. This page updates by itself.",
         el("span", { class: "cx-orb small" })));

@@ -24,8 +24,9 @@ from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.away import Presence
+from abdoh_core.proc import child_env
 from codoh.config import AI_ORDER, CodohConfig, ai_order
-from codoh.engine import DEFAULT_MODE, EFFORTS, MODES, cards, git, triage
+from codoh.engine import DEFAULT_MODE, EFFORTS, MODES, cards, cloud, git, triage, where
 from codoh.engine import mentions as codoh_mentions
 from codoh.engine import questions as codoh_questions
 from codoh.engine import side as codoh_side
@@ -39,6 +40,9 @@ log = logging.getLogger(__name__)
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
+CLOUD_SUMMARY_CHARS = 8_000  # a cloud task's first words fit on a command line
+# What a cloud task's card in the chat shows (the rest is Codoh's own bookkeeping)
+CLOUD_CARD = ("agent", "state", "url", "web", "branch", "commits", "stat", "started")
 TITLE_CHARS = 60
 UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
 # "@<this>" names a model even when no connected account has it ("@gpt-6.2" without ChatGPT):
@@ -371,8 +375,8 @@ class Chat:
 
     def summary(self) -> dict:
         return {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
-                                               "account", "model", "mode", "effort", "created",
-                                               "updated")}  # fmt: skip
+                                               "account", "model", "mode", "effort", "where",
+                                               "where_note", "created", "updated")}  # fmt: skip
 
 
 def _copied(item: dict) -> dict:
@@ -429,6 +433,7 @@ class Codoh:
         clock_fn=time.time,
         runner: SessionRunner | None = None,
         orchestrator: OrchestratorBrain | None = None,
+        make_cloud=None,
     ):
         from abdoh_core.ai import openrouter_api as openrouter
         from abdoh_core.ai.agents import agy_setup, codex_setup
@@ -464,6 +469,7 @@ class Codoh:
             make_agy=lambda *a, **kw: self._make_agy(*a, **kw),
             make_opencode=lambda *a, **kw: self._make_opencode(*a, **kw),
         )
+        self._make_cloud = make_cloud or cloud.CloudAgent
         self._list_openrouter = openrouter_models or openrouter.models
         self.openrouter_models: list[dict] = []
         self._listing = False
@@ -1068,6 +1074,7 @@ class Codoh:
             "model": model,
             "mode": mode if mode in MODES else _cfg_default_mode(self.cfg),
             "effort": _cfg_default_effort(self.cfg),
+            "where": where.choice(getattr(self.cfg, "run_where", where.DEFAULT)),
             "created": now,
             "updated": now,
             "sessions": {},
@@ -1405,15 +1412,243 @@ class Codoh:
             on_event=on_event,
         )
 
-    def _agent(self, chat: Chat):
+    # ----- in the cloud (codoh/engine/cloud.py) -----
+
+    def _cloud_exe(self, agent: str) -> Path | None:
+        find = {
+            "claude": self.claude_exe,
+            "codex": self.codex.exe,
+            "antigravity": self.agy.exe,
+        }.get(agent)
+        exe = find() if find is not None else None
+        return Path(exe) if exe else None
+
+    def cloud_why_not(self, agent: str, account: str, folder: str | Path | None = None) -> str:
+        """Why this agent can't run in the cloud (with this folder), or "" when it can."""
+        if account == "openrouter":
+            return "The cloud needs the agent's own plan, not an OpenRouter key."
+        ready = self.accounts().get(account) or {}
+        if agent in cloud.AGENTS and not ready.get("ready"):
+            return str(ready.get("why") or f"{cloud.NAMES[agent]} isn't ready.")
+        return cloud.why_not(agent, self._cloud_exe(agent), Path(folder) if folder else None)
+
+    def cloud_agents(self) -> list[dict]:
+        """Each agent's cloud, for the settings: {agent, name, why, setup}."""
+        accounts = {a: info["account"] for a, info in AGENTS.items()}
+        return [
+            {
+                "agent": a,
+                "name": cloud.NAMES[a],
+                "why": self.cloud_why_not(a, accounts[a]),
+                "setup": cloud.SETUP[a][1],
+            }
+            for a in cloud.AGENTS
+        ]
+
+    def cloud_setup(self, agent: str, chat_id: str = "") -> dict:
+        """What gets an agent's cloud ready: its own window when it has questions to ask there
+        ({ok}), else the page to open ({ok, url})."""
+        if agent not in cloud.AGENTS:
+            return {"ok": False, "error": cloud.why_not(agent, None)}
+        exe = self._cloud_exe(agent)
+        if exe is not None and (agent == "antigravity" or cloud.new_to_terminal(agent)):
+            chat = self._chat(chat_id) if chat_id else None
+            folder = Path(chat.data["folder"]) if chat is not None else Path.home()
+            try:
+                cloud.open_terminal(exe, folder if folder.is_dir() else Path.home())
+            except OSError as e:
+                return {"ok": False, "error": f"Couldn't open {cloud.NAMES[agent]}: {e}"}
+            return {"ok": True}
+        return {"ok": True, "url": cloud.SETUP[agent][0]}
+
+    def where_info(self, chat_id: str) -> dict:
+        """For the "Where it runs" menu: {where, why_not, agent, setup}."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"where": where.DEFAULT, "why_not": "That chat is gone.", "setup": ""}
+        data = chat.data
+        return {
+            "where": where.choice(data.get("where")),
+            "why_not": self.cloud_why_not(data["agent"], data["account"], data["folder"]),
+            "agent": data["agent"],
+            "setup": cloud.SETUP.get(data["agent"], ("", ""))[1],
+        }
+
+    def where_hint(self, chat_id: str, text: str) -> dict:
+        """Would this request suit the cloud? {reason} for a chat set to run here, else {}."""
+        chat = self._chat(chat_id)
+        if chat is None or chat.running or where.choice(chat.data.get("where")) != "local":
+            return {}
+        data = chat.data
+        kind, why = where.judge(text, self.ask_ai)
+        if kind != where.CLOUD:
+            return {}
+        if self.cloud_why_not(data["agent"], data["account"], data["folder"]):
+            return {}
+        return {"where": where.CLOUD, "reason": why}
+
+    def _judge_where(self, chat: Chat, text: str) -> None:
+        """Auto: judged before the chat's lock is taken (the orchestrator may take a moment)."""
+        if chat.running or where.choice(chat.data.get("where")) != "auto":
+            return
+        if not cloud.going(chat.data.get("cloud"), chat.data["agent"]):
+            chat.judged = (text, *where.judge(text, self.ask_ai))
+
+    def _place(self, chat: Chat, text: str) -> tuple[str, str]:
+        """(local or cloud, what to tell the chat) for the message that goes now."""
+        data = chat.data
+        wanted = where.choice(data.get("where"))
+        if wanted == "local":
+            return where.LOCAL, ""
+        why = ""
+        if wanted == "auto" and not cloud.going(data.get("cloud"), data["agent"]):
+            judged, kind, why = getattr(chat, "judged", ("", "", ""))
+            if judged != text:
+                kind, why = where.judge(text)
+            if kind != where.CLOUD:
+                return where.LOCAL, ""
+        cant = self.cloud_why_not(data["agent"], data["account"], data["folder"])
+        if cant:
+            return where.LOCAL, f"This runs on your computer. {cant}" if wanted == "cloud" else ""
+        return where.CLOUD, why
+
+    def _go_to(self, chat: Chat, place: str) -> None:
+        """The chat goes on in the cloud, or here again (the lock is held). The agent there
+        hasn't this chat's session, so it gets a summary, like after a change of agent."""
+        data = chat.data
+        before = data.get("place", where.LOCAL)
+        fresh = place == where.CLOUD and not cloud.going(data.get("cloud"), data["agent"])
+        if place == before and not fresh:
+            return
+        users = [n for n, i in enumerate(chat.items) if i.get("kind") == "user"]
+        past = chat.items[: users[-1]] if users else []
+        session = data["sessions"].get(chat.key, {}).get("session")
+        if place == where.LOCAL and session and "handoff" not in data:
+            since = past[int(data.get("place_at", 0)) :]
+            if any(i.get("kind") == "user" for i in since):
+                data["handoff"] = summary(since, "the cloud", rejoin=True)
+        elif "handoff" not in data and any(i.get("kind") == "assistant" for i in past):
+            data["handoff"] = summary(past, who(chat.by), chars=CLOUD_SUMMARY_CHARS)
+        if place != before:
+            data["place"], data["place_at"] = place, len(past)
+
+    def _cloud_agent(self, chat: Chat):
+        from abdoh_core.ai.agents.agy_setup import plan_env
+
+        data = chat.data
+        agent = data["agent"]
+        exe = self._cloud_exe(agent)
+        if exe is None:
+            raise RuntimeError(f"{cloud.NAMES[agent]} isn't installed.")
+        env = child_env()
+        if agent == "codex":
+            env = {k: v for k, v in env.items() if k not in ("OPENAI_API_KEY", "OPENAI_BASE_URL")}
+        elif agent == "antigravity":
+            env = plan_env()
+        return self._make_cloud(
+            agent,
+            exe,
+            Path(data["folder"]),
+            lambda event: self._on_event(chat, event),
+            chat_id=data["id"],
+            task=data.get("cloud"),
+            model=data.get("model", ""),
+            env=env,
+        )
+
+    def _cloud_changed(self, chat: Chat, fields: dict) -> None:
+        """A cloud task said what changed: kept with the chat and shown in its card."""
+        data = chat.data
+        new = fields.pop("new", False)
+        if new or not data.get("cloud"):
+            data["cloud"] = {}
+        task = data["cloud"]
+        task.update(fields)
+        data["cloud_running"] = task.get("state") == cloud.RUNNING
+        card = chat.by_id.get(task.get("card", ""))
+        if card is None:
+            card = chat.add("cloud")
+            task["card"] = card["id"]
+            chat.writing = None  # what it says comes under the card
+        card.update({k: task.get(k) for k in CLOUD_CARD})
+        chat.bump(card)
+        self._save(chat)
+
+    def cloud_do(self, chat_id: str, action: str) -> dict:
+        """A cloud card's button: bring_back (its changes into the folder) or done (you read its
+        answer there; the wait ends)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            task = dict(chat.data.get("cloud") or {})
+            proc, running = chat.proc, chat.running
+        if not task.get("branch"):
+            return {"ok": False, "error": "There is no cloud task in this chat."}
+        if action == "done":
+            if running and getattr(proc, "place", "") == where.CLOUD:
+                proc.mark_done()
+            return {"ok": True}
+        if action != "bring_back":
+            return {"ok": False, "error": "That can't be done with a cloud task."}
+        if running:
+            return {"ok": False, "error": "It's still working. Wait until it's done, or stop it."}
+        try:
+            got = cloud.bring_back(task)
+        except cloud.CloudError as e:
+            return {"ok": False, "error": str(e)}
+        with chat.lock:
+            self._cloud_changed(chat, {"brought": got["brought"], "state": cloud.BROUGHT})
+            if getattr(chat.proc, "place", "") == where.CLOUD:
+                chat.proc.close()  # that task is over: the next message starts a new one
+                chat.proc = None
+            stat = got["stat"] or "nothing differs"
+            chat.add("note", text=f"The cloud's changes are in your folder now: {stat}.")
+            self._save(chat)
+        return {"ok": True, "stat": got["stat"]}
+
+    def resume_cloud(self) -> None:
+        """Cloud tasks that went on while Codoh was closed: wait for their work again."""
+        for entry in self.store.chats():
+            if not entry.get("cloud_running"):
+                continue
+            chat = self._chat(entry["id"])
+            if chat is None:
+                continue
+            with chat.lock:
+                task = chat.data.get("cloud") or {}
+                if chat.running or chat.proc is not None or task.get("state") != cloud.RUNNING:
+                    continue
+                if not task.get("id"):
+                    self._cloud_changed(chat, {"state": cloud.FAILED})
+                    continue
+                try:
+                    chat.proc = self._cloud_agent(chat)
+                except RuntimeError as e:
+                    log.info("Codoh: a cloud task can't be picked up: %s", e)
+                    continue
+                chat.running, chat.status = True, "Waiting for the cloud"
+                chat.started = task.get("started") or self._now()
+                chat.bump()
+                chat.proc.watch()
+
+    def _agent(self, chat: Chat, place: str = where.LOCAL):
         """The chat's agent, started for its account (RuntimeError when that isn't there),
-        with its own session in the chat."""
+        with its own session in the chat, here or in the cloud."""
         data = chat.data
         kind = data["agent"]
-        if chat.proc is not None and getattr(chat.proc, "agent", "") == kind:
+        if (
+            chat.proc is not None
+            and getattr(chat.proc, "agent", "") == kind
+            and getattr(chat.proc, "place", where.LOCAL) == place
+            and (place == where.LOCAL or chat.proc.alive())
+        ):
             return chat.proc
         if chat.proc is not None:
             chat.proc.close()
+        if place == where.CLOUD:
+            chat.proc = self._cloud_agent(chat)
+            return chat.proc
         on_event = lambda event: self._on_event(chat, event)  # noqa: E731
         target = chat.execution_target()
         if data["account"] == "openrouter":
@@ -1594,6 +1829,7 @@ class Codoh:
                         ai_decision = (mode, parsed_steps)
                 except Exception:
                     log.debug("Codoh AI planner fell back to local parser", exc_info=True)
+        self._judge_where(chat, text)
         with chat.lock:
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
@@ -1740,6 +1976,8 @@ class Codoh:
     def _route(self, chat: Chat, item: dict, route: str, by: str):
         """Send a message where `route` says (the lock is held). Returns the work to do
         without the lock, or None."""
+        if route == "steer" and getattr(chat.proc, "place", "") == where.CLOUD:
+            route = "after"  # a cloud task can't be added to while it works: a follow-up
         item["route"], item["route_by"] = route, by
         text = item.get("text", "")
         item_id = item["id"]
@@ -2182,8 +2420,15 @@ class Codoh:
         step: its handoff has what it needs)."""
         from codoh.engine import attachments as codoh_attachments
 
-        if join:
-            self._joins(chat)
+        place, told = where.LOCAL, ""
+        if join:  # steps work in your folder, one after the other
+            place, told = self._place(chat, text)
+            self._go_to(chat, place)
+            if place == where.LOCAL:
+                self._joins(chat)
+        if told and told != chat.data.get("where_note"):
+            chat.add("note", text=told)
+        chat.data["where_note"] = told
         handoff = chat.data.pop("handoff", "") if join else ""
         prompt, images = codoh_attachments.prepare_prompt(text, attachments)
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
@@ -2200,7 +2445,7 @@ class Codoh:
             refused = self._credit_first(chat)
             if refused:
                 raise RuntimeError(refused)
-            agent = self._agent(chat)
+            agent = self._agent(chat, place)
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
@@ -3488,6 +3733,9 @@ class Codoh:
                         data["model"] = model
                         if chat.proc is not None:
                             chat.proc.set_model(model)
+                if "where" in changes:
+                    data["where"] = where.choice(changes["where"], data.get("where", where.DEFAULT))
+                    data.pop("where_note", None)
                 if changes.get("agent") and changes["agent"] != data["agent"]:
                     refused = self._runner(chat, str(changes["agent"]))
                     if refused:
@@ -3664,6 +3912,9 @@ class Codoh:
                 return
             if kind == "note":  # the agent tells the chat something (a new session, ...)
                 chat.add("note", text=str(event.get("text") or ""))
+                return
+            if kind == "cloud":
+                self._cloud_changed(chat, dict(event.get("task") or {}))
                 return
             if kind == "status":
                 chat.status = event.get("text") or chat.status

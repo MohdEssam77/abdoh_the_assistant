@@ -138,7 +138,7 @@ def test_an_unticked_box_connects_with_a_warning(tmp_path):
     google.answer(TOKEN_URL, Response(200, tokens(scope="openid email")))
     google.answer(USERINFO_URL, Response(200, {"email": "you@gmail.com"}))
     come_back(sign_in, code="c")
-    assert sign_in.state == "done" and "the calendar won't work" in sign_in.warning
+    assert sign_in.state == "done" and "the calendar and finding people" in sign_in.warning
     assert not account(tmp_path).can(EVENTS_SCOPE)
 
 
@@ -242,4 +242,5 @@ def test_the_cards_state_has_no_secrets(tmp_path):
                      "scopes": ["openid", "email"]})  # fmt: skip
     state = auth.state(cfg)
     assert state == {"set_up": True, "connected": True, "email": "you@gmail.com",
-                     "missing": "the calendar", "send_without_asking": False}  # fmt: skip
+                     "missing": "the calendar and finding people in your contacts",
+                     "send_without_asking": False}  # fmt: skip

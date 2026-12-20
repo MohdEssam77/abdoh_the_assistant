@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from abdoh_core import download
+from abdoh_core.audio import gpu_model
 from abdoh_core.audio.stt import (
     PARAKEET_DIR,
     PARAKEET_LANGUAGES,
@@ -69,16 +70,16 @@ class SpeechModel:
     line: str  # one line for the list: what it's good at, what it needs
     kind: str  # "parakeet", "canary" (onnx-asr) or "whisper" (faster-whisper)
     languages: frozenset[str] | None  # None: any language
-    size_mb: int  # what it downloads (0: inside the app)
+    size_mb: int  # what it downloads
     gpu: bool = False  # can run on a graphics card
-    bundled: bool = False  # inside the app: nothing to download, never deleted
+    # The installers put it in the shared models folder: downloaded only if it's gone, and
+    # never deleted.
+    bundled: bool = False
     downloads: dict[str, Download] = field(default_factory=dict)  # "en" (English only), "any"
     size: str = ""  # for Whisper: base, small, medium, large-v3, large-v3-turbo
     onnx_name: str = ""  # for Canary: what onnx-asr calls its kind of model
 
     def download_for(self, languages: list[str]) -> Download | None:
-        if self.bundled:
-            return None
         if languages == ["en"] and "en" in self.downloads:
             return self.downloads["en"]
         return self.downloads.get("any")
@@ -95,6 +96,16 @@ class SpeechModel:
         return len(chosen) == 1 or self.kind != "parakeet" or chosen <= PARAKEET_MIXES
 
 
+# The same files as scripts/download_models.py gets for the installers.
+PARAKEET_V3_FILES = (
+    ("config.json", 221, ""),
+    ("vocab.txt", 93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+    ("nemo128.onnx", 138778, "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07"),
+    ("decoder_joint-model.int8.onnx", 30045854,
+     "f47653b884df8e3ff8fb8153140398c2e3cbc76ef90d1265e2051041e6822c2c"),
+    ("encoder-model.int8.onnx", 636386400,
+     "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642"),
+)  # fmt: skip
 PARAKEET_V2_FILES = (
     ("config.json", 97, ""),
     ("vocab.txt", 9384, ""),
@@ -109,9 +120,11 @@ SPEECH_MODELS: tuple[SpeechModel, ...] = (
     SpeechModel(
         "parakeet-v3", "Parakeet v3",
         "English, German and 23 more European languages, and the most accurate for its speed. "
-        "Inside the app. On a graphics card with 4 GB or more it runs there (downloads 2.4 GB "
-        "once), otherwise on the processor.",
-        "parakeet", PARAKEET_LANGUAGES, 0, gpu=True, bundled=True,
+        "Comes with the app. On a graphics card with 4 GB or more it runs there (downloads 2.4 "
+        "GB once), otherwise on the processor.",
+        "parakeet", PARAKEET_LANGUAGES, 670, gpu=True, bundled=True,
+        downloads={"any": Download(PARAKEET_DIR, gpu_model.REPO, gpu_model.REVISION,
+                                   PARAKEET_V3_FILES)},
     ),
     SpeechModel(
         "parakeet-v2", "Parakeet v2",
@@ -285,10 +298,12 @@ def transcriber_for(cfg, model: SpeechModel):
 
 
 def downloaded_folders(cfg) -> list[Path]:
-    """The catalog's models downloaded by the app, that are there now."""
+    """The catalog's models downloaded by the app, that are there now and may be deleted."""
     found: list[Path] = []
     seen: set[Path] = set()
     for model in SPEECH_MODELS:
+        if model.bundled:
+            continue  # Abdoh and Codoh both count on it
         for spec in model.downloads.values():
             for folder in (download_model_path(cfg, spec.folder), cfg.app_dir / spec.folder):
                 resolved = folder.resolve()

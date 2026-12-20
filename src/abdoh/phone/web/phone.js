@@ -1684,7 +1684,7 @@ function setupRemote() {
 /* A call while the screen is live or the board is up: the call is a bar on top
    (it goes on), and comes back when they close (or with a tap on the bar). */
 function dockCall() {
-  const docked = call.on && (live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on);
+  const docked = call.on && (call.minimized || live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on);
   $("#call").classList.toggle("docked", docked);
   $("#call-bar").hidden = !docked;
   document.body.classList.toggle("call-docked", docked);
@@ -1692,11 +1692,13 @@ function dockCall() {
 
 /* The bar's tap: back to the call (what's up over it closes). */
 function backToCall() {
+  call.minimized = false;
   if (live.open) closeLive();
   if (board.open) closeBoard();
   if (prefs.open) closeSettings();
   if (!$("#siri-view").hidden) closeSiri();
   if (camera.on) closeCamera();
+  dockCall();
 }
 
 /* ---------- pictures and files from the computer (stories 148, 149) ----------
@@ -2380,7 +2382,12 @@ const player = { ctx: null, queue: [], playing: false, source: null, turn: 0, un
 function audioContext() {
   if (!player.ctx) {
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (Context) player.ctx = new Context();
+    if (Context) {
+      player.ctx = new Context();
+      let saved = "";
+      try { saved = localStorage.getItem("abdoh.speaker") || ""; } catch (error) { /* private mode */ }
+      if (saved && typeof player.ctx.setSinkId === "function") player.ctx.setSinkId(saved).catch(() => {}); // the output you chose last time
+    }
   }
   return player.ctx;
 }
@@ -2463,6 +2470,83 @@ function duck(on) {
   if (player.gain) player.gain.gain.setTargetAtTime(on ? CALL.duck : 1, player.gain.context.currentTime, 0.05);
 }
 
+/* ---------- where Abdoh's voice plays ----------
+   During a call a phone ties the sound to the microphone in use: on Android the "Speakerphone",
+   "Headset earpiece" and Bluetooth entries of the microphone list are the real switch, and on an
+   iPhone the phone's own microphone plays on its speaker while a headset's plays in the headset.
+   So on a call we offer those and open the microphone again on the one you pick. Where only
+   outputs can be picked (a computer's browser) setSinkId does it. Not every phone allows either:
+   then the note says where the phone's own switch is. */
+
+const SINK_KEY = "abdoh.speaker";
+const CALL_MIC_KEY = "abdoh.callMic";
+const ROUTE_NAMES = [[/speaker ?phone/i, "Phone speaker"], [/earpiece/i, "Phone earpiece"], [/bluetooth|airpods|buds/i, ""],
+  [/wired|headset|headphone/i, "Headphones"], [/^(iphone|ipad).*mic/i, "Phone speaker"]];
+
+function kept(key) {
+  try { return localStorage.getItem(key) || ""; } catch (error) { return ""; }
+}
+function keep(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) { /* private mode */ }
+}
+
+function routeName(label) {
+  for (const [match, name] of ROUTE_NAMES) if (match.test(label)) return name || label;
+  return label;
+}
+
+/* What can be picked now: [{kind, id, label, on}]. */
+async function soundRoutes() {
+  if (DEMO) return [{ kind: "mic", id: "a", label: "Phone speaker", on: true }, { kind: "mic", id: "b", label: "Headphones" }];
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+  let all = [];
+  try { all = await navigator.mediaDevices.enumerateDevices(); } catch (error) { return []; }
+  const real = (kind) => all.filter((d) => d.kind === kind && d.label && !["default", "communications"].includes(d.deviceId));
+  const mics = real("audioinput");
+  if (call.on && call.stream && mics.length > 1 && /android|iphone|ipad|mobile/i.test(navigator.userAgent)) {
+    const track = call.stream.getAudioTracks()[0];
+    const now = track && track.getSettings ? track.getSettings().deviceId : "";
+    return mics.map((d) => ({ kind: "mic", id: d.deviceId, label: routeName(d.label), on: d.deviceId === now }));
+  }
+  const ctx = audioContext();
+  if (!ctx || typeof ctx.setSinkId !== "function") return [];
+  const now = typeof ctx.sinkId === "string" ? ctx.sinkId : "";
+  return real("audiooutput").map((d) => ({ kind: "output", id: d.deviceId, label: d.label, on: d.deviceId === now }));
+}
+
+async function useRoute(route) {
+  if (DEMO) return true;
+  if (route.kind === "mic") return changeCallMic(route.id);
+  try {
+    await audioContext().setSinkId(route.id);
+    keep(SINK_KEY, route.id);
+    return true;
+  } catch (error) { return false; }
+}
+
+async function openSpeakers() {
+  const sheet = $("#speaker-sheet");
+  const list = $("#speaker-list");
+  const note = $("#speaker-note");
+  sheet.hidden = false;
+  const routes = await soundRoutes();
+  const iphone = /iphone|ipad/i.test(navigator.userAgent);
+  const help = iphone
+    ? "If the sound doesn't move, open Control Center and choose the speaker or headphones in the sound box."
+    : "If the sound doesn't move, choose it in the phone's own sound settings (the volume button's menu).";
+  list.replaceChildren(...routes.map((route) => el("button", {
+    class: "opt", type: "button", role: "radio", "aria-checked": String(!!route.on),
+    onclick: async () => {
+      if (!await useRoute(route)) { note.textContent = `The browser wouldn't switch. ${help}`; return; }
+      sheet.hidden = true;
+      toast(`Sound on ${route.label}`);
+    },
+  }, el("span", {}, route.label), el("span", {}, route.on ? "✓" : ""))));
+  note.textContent = routes.length ? help : `Nothing to choose from here. ${iphone
+    ? "Open Control Center and choose the speaker or headphones in the sound box."
+    : "Connect headphones, or use the phone's own sound settings."}`;
+}
+
 function silence() {
   duck(false);
   player.turn += 1;
@@ -2486,12 +2570,13 @@ const NO_MIC = { shown: true, message: "The microphone can't be used here. Open 
 /* The microphone (null in the demo). Throws a message for people.
    On calls (`forCall`), disable browser autoGainControl so distant strangers in public aren't
    boosted during quiet pauses while echoCancellation + noiseSuppression stay on. */
-async function openMic({ forCall = false } = {}) {
+async function openMic({ forCall = false, device = "" } = {}) {
   if (DEMO) return null;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw NO_MIC;
   try {
     return await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: !forCall } });
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: !forCall,
+        ...(device ? { deviceId: { ideal: device } } : {}) } });
   } catch (error) {
     throw { shown: true, message: error && error.name === "NotAllowedError"
       ? "Abdoh may not use the microphone. Allow it for Abdoh (Settings → Safari → Microphone on an iPhone), then try again."
@@ -2640,7 +2725,7 @@ const CALL = {
   frame: 2048,
   preRollMs: 350, // kept from just before you started: the first word isn't cut off
   startMs: 150, // close-mic voice above ambient room hum: you're talking
-  endMs: 1200, // then this long quiet: your turn is over
+  endMs: 850, // then this long quiet: your turn is over (shorter: the answer starts sooner)
   minSpeechMs: 420, // less: a knock, cough or distant scrap, not words
   maxTurnMs: 45000,
   graceMs: 450, // after Abdoh's voice (or the microphone opening): its echo dies away
@@ -2664,7 +2749,7 @@ function savedCallMode() {
 const call = {
   on: false, state: "", mode: savedCallMode(), muted: false, stream: null, source: null, hp: null, lp: null, node: null, rate: 48000,
   ear: newEar(), pre: [], chunks: [], level: 0, fooled: 0, overOff: false, noisy: false,
-  armed: 0, idle: 0, started: 0, timer: null, demo: null, lock: null, you: "", abdoh: "", hint: "",
+  minimized: false, armed: 0, idle: 0, started: 0, timer: null, demo: null, lock: null, you: "", abdoh: "", hint: "",
 };
 
 /* The call's ear: how loud the room is (`floor`), and your turn so far. */
@@ -2724,7 +2809,7 @@ async function startCall() {
   $("#menu").hidden = true;
   let stream;
   try {
-    stream = await openMic({ forCall: true });
+    stream = await openMic({ forCall: true, device: kept(CALL_MIC_KEY) });
   } catch (error) {
     return failed(error);
   }
@@ -2752,15 +2837,52 @@ async function startCall() {
       call.source.connect(call.node);
     }
     call.node.connect(ctx.destination); // silent: it only runs while connected
-    for (const track of stream.getTracks()) {
-      track.addEventListener("ended", () => endCall("The call ended: the microphone stopped."));
-    }
+    watchMic(stream);
   }
   $("#call").hidden = false;
   dockCall(); // the screen, the board or Codoh is up: the call joins it as a bar
   call.timer = setInterval(showCall, 100);
   keepAwake(true);
   listen();
+}
+
+function watchMic(stream) {
+  for (const track of stream.getTracks()) {
+    track.addEventListener("ended", () => { if (call.stream === stream) endCall("The call ended: the microphone stopped."); });
+  }
+}
+
+/* The call goes on with another microphone, and the phone's sound follows it. A phone has one
+   microphone open at a time, so the old one is let go first; if the new one won't open, the call
+   takes the phone's usual one again. */
+async function changeCallMic(id) {
+  if (!call.on || !call.stream) return false;
+  const old = call.stream;
+  call.stream = null;
+  old.getTracks().forEach((track) => track.stop());
+  let stream = null, ok = true;
+  try {
+    stream = await openMic({ forCall: true, device: id });
+  } catch (error) {
+    ok = false;
+    try { stream = await openMic({ forCall: true }); } catch (again) { /* none at all */ }
+  }
+  if (!call.on) { // hung up meanwhile
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+    return ok;
+  }
+  if (!stream) { endCall("The call ended: the microphone stopped."); return false; }
+  const ctx = audioContext();
+  if (call.source) call.source.disconnect();
+  call.stream = stream;
+  call.source = ctx.createMediaStreamSource(stream);
+  call.source.connect(call.hp || call.node);
+  stream.getAudioTracks().forEach((track) => { track.enabled = !call.muted; });
+  if (ctx.state !== "running") ctx.resume().catch(() => {}); // a phone pauses it while the sound moves
+  watchMic(stream);
+  if (["listening", "hearing"].includes(call.state)) listen();
+  if (ok) keep(CALL_MIC_KEY, id);
+  return ok;
 }
 
 /* Your turn: wait for you to talk (hands-free) or wait for your tap (Public Tap-to-talk). */
@@ -2993,6 +3115,8 @@ function endCall(why = "") {
   silence();
   S.cut = S.asked;
   if (busy) api("POST", "/api/stop").catch(() => {});
+  call.minimized = false;
+  $("#speaker-sheet").hidden = true;
   $("#call").hidden = true;
   dockCall();
   note(why || `Call with Abdoh · ${clock(seconds)}`);
@@ -3203,6 +3327,10 @@ function setupMenu() {
   $("#open-settings").addEventListener("click", openSettings);
   $("#open-camera").addEventListener("click", openCamera);
   $("#call-camera").addEventListener("click", openCamera);
+  $("#call-min").addEventListener("click", () => { call.minimized = true; dockCall(); });
+  $("#call-speaker").addEventListener("click", openSpeakers);
+  $("#speaker-close").addEventListener("click", () => { $("#speaker-sheet").hidden = true; });
+  $("#speaker-sheet").addEventListener("click", (e) => { if (e.target.id === "speaker-sheet") e.target.hidden = true; });
   $("#camera-close").addEventListener("click", closeCamera);
   $("#camera-flip").addEventListener("click", flipCamera);
   $("#camera-keep").addEventListener("click", keepPhoto);

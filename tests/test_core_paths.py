@@ -215,3 +215,24 @@ def test_cross_app_reuse_without_redownload(tmp_path):
     )
     assert codoh_found == target
     assert codoh_found.exists()
+
+
+def test_a_half_finished_download_never_hides_a_finished_model(tmp_path: Path):
+    app, shared, bundle = tmp_path / "app", tmp_path / "shared", tmp_path / "bundle"
+    rel = "models/parakeet"
+    (bundle / rel).mkdir(parents=True)
+    (bundle / rel / "model.onnx").write_bytes(b"x")
+    half = shared / "parakeet"
+    half.mkdir(parents=True)
+    (half / ".abdoh-download").write_text("x", encoding="utf-8")
+
+    def find():
+        return resolve_model(
+            rel, app, bundle, env={}, shared_dir=shared, legacy_dir=tmp_path / "none"
+        )
+
+    assert find() == bundle / rel
+    (half / "model.onnx.part").write_bytes(b"x")
+    assert find() == bundle / rel
+    (half / "model.onnx.part").rename(half / "model.onnx")
+    assert find() == half

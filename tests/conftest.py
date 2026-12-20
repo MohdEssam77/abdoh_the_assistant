@@ -62,6 +62,7 @@ def no_bundled_models(tmp_path_factory, monkeypatch):
         shutil.copyfile(REPO / name, bundle / name)
     monkeypatch.setattr("abdoh.config.BUNDLE_DIR", bundle)
     monkeypatch.setattr("abdoh.settings.BUNDLE_DIR", bundle)
+    monkeypatch.setattr("codoh.config.installed_abdoh_models_dir", lambda: None)
     orig_suite = core_paths.suite_data_dir
     orig_legacy = core_paths.legacy_abdoh_models_dir
     monkeypatch.setattr(

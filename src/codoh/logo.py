@@ -1,4 +1,5 @@
-"""Codoh's logo: white `</>` code glyph on an indigo-to-blue tile.
+"""Codoh's logo: code brackets with three sound bars between them ("code that listens"), white on
+an indigo-to-blue tile.
 
 One drawing behind every bitmap icon: tray icon, executable & Start Menu shortcut icon, and
 phone PWA home-screen icons. Coordinates live in a 24-unit box matching `SVG`.
@@ -19,17 +20,17 @@ STATUS_COLORS: dict[str, tuple[int, int, int]] = {
     "error": (220, 38, 38),  # #dc2626 red
 }
 
-LEFT_CHEVRON = [(8.4, 7.2), (3.2, 12.0), (8.4, 16.8)]
-SLASH = [(14.2, 5.4), (9.8, 18.6)]
-RIGHT_CHEVRON = [(15.6, 7.2), (20.8, 12.0), (15.6, 16.8)]
+LEFT_BRACKET = [(6.2, 7.8), (2.6, 12.0), (6.2, 16.2)]
+RIGHT_BRACKET = [(17.8, 7.8), (21.4, 12.0), (17.8, 16.2)]
+BARS = [[(9.0, 10.6), (9.0, 13.4)], [(12.0, 8.6), (12.0, 15.4)], [(15.0, 10.2), (15.0, 13.8)]]
 STROKE_WIDTH = 2.5
 
 SVG = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" '
     'stroke-linejoin="round" stroke-width="2.5">'
-    '<path d="M8.4 7.2 3.2 12l5.2 4.8"/>'
-    '<path d="M14.2 5.4 9.8 18.6"/>'
-    '<path d="M15.6 7.2 20.8 12l-5.2 4.8"/>'
+    '<path d="M6.2 7.8 2.6 12l3.6 4.2"/>'
+    '<path d="M17.8 7.8 21.4 12l-3.6 4.2"/>'
+    '<path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>'
     "</svg>"
 )
 
@@ -74,7 +75,7 @@ def tile(
     offset = (big - 24 * unit) / 2
     draw = ImageDraw.Draw(image)
     white = (255, 255, 255, 255)
-    for points in (LEFT_CHEVRON, SLASH, RIGHT_CHEVRON):
+    for points in (LEFT_BRACKET, RIGHT_BRACKET, *BARS):
         scaled = [(offset + x * unit, offset + y * unit) for x, y in points]
         _stroke(draw, scaled, STROKE_WIDTH * unit, white)
     return image.resize((size, size), Image.LANCZOS)

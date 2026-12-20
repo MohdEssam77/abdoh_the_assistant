@@ -1,5 +1,5 @@
-"""Connect with Google (story 177): Google Calendar for Abdoh. (Mail is IMAP with an app
-password since story 183, mailbox.py: Gmail's own API needs a paid Google review.)
+"""Connect with Google (story 177): Google Calendar and Contacts for Abdoh. (Mail is IMAP with
+an app password since story 183, mailbox.py: Gmail's own API needs a paid Google review.)
 
 Like Continue with ChatGPT (claude/chatgpt.py): Google's page in the browser, which comes back
 to a page Abdoh serves on 127.0.0.1, with PKCE and a state. The tokens are kept encrypted for
@@ -43,7 +43,8 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 CALENDARS_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-SCOPES = ("openid", "email", EVENTS_SCOPE, CALENDARS_SCOPE)
+CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly"
+SCOPES = ("openid", "email", EVENTS_SCOPE, CALENDARS_SCOPE, CONTACTS_SCOPE)
 FOLDER = "google"  # in the app folder: account.json (the email, no secrets), tokens.bin
 SIGN_IN_SECONDS = 600.0
 REFRESH_EARLY_SECONDS = 120.0
@@ -190,7 +191,8 @@ def _token_record(answer: dict, now: float, old: dict | None = None) -> dict:
 
 def missing(scopes: list[str]) -> str:
     """What won't work without the scopes that weren't granted ("" when all were)."""
-    return "" if EVENTS_SCOPE in scopes else "the calendar"
+    parts = ((EVENTS_SCOPE, "the calendar"), (CONTACTS_SCOPE, "finding people in your contacts"))
+    return " and ".join(what for scope, what in parts if scope not in scopes)
 
 
 # ----- signing in -----

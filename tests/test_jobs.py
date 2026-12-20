@@ -43,7 +43,7 @@ def test_jobs_are_listed_found_and_stopped():
     assert [j["status"] for j in jobs.items()] == ["stopped", "running"]
     jobs.stop("all")
     assert stopped == ["ssd", "gpu"] and jobs.note() == ""
-    clock[0] += 601  # finished ones leave the list after a while
+    clock[0] += 61  # finished ones leave the list after a while
     assert jobs.items() == []
 
 
@@ -224,6 +224,32 @@ def test_work_that_ended_can_be_removed_from_the_list():
     assert jobs.remove(ended.id) is True and jobs.remove("nope") is False
     assert [j["title"] for j in jobs.items()] == ["check my SSD"]
     assert [j["title"] for j in shown[-1]] == ["check my SSD"]  # the window was told
+
+
+def test_work_that_ended_leaves_the_list_by_itself_after_a_minute():
+    shown, waiting = [], []
+    jobs = Jobs(on_change=shown.append, later=lambda seconds, do: waiting.append((seconds, do)))
+    running, ended = jobs.add("check my SSD"), jobs.add("check my mail")
+    jobs.finish(ended)
+    assert [j["title"] for j in shown[-1]] == ["check my SSD", "check my mail"]
+    [(seconds, leave)] = waiting  # only the one that ended; the other goes on
+    assert seconds == 60
+    leave()
+    assert [j["title"] for j in shown[-1]] == ["check my SSD"]  # nobody pressed the ×
+    told = len(shown)
+    jobs.finish(running, "failed")
+    jobs.remove(running.id)  # the × came first
+    waiting[1][1]()
+    assert shown[-1] == [] and len(shown) == told + 2
+
+
+def test_the_minute_is_kept_by_a_clock_of_its_own(monkeypatch):
+    monkeypatch.setattr("abdoh.jobs.KEEP_DONE_SECONDS", 0.05)
+    shown = []
+    gone = threading.Event()
+    jobs = Jobs(on_change=lambda items: (shown.append(items), items or gone.set()))
+    jobs.finish(jobs.add("check my mail"))
+    assert gone.wait(5) and shown[-1] == []
 
 
 def test_stopping_background_work():

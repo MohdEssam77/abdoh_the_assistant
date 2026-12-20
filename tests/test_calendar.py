@@ -206,6 +206,7 @@ def test_inviting_guests_asks_first(tmp_path):
 def test_a_guest_without_an_address_isnt_guessed(tmp_path):
     line = "ACTION calendar: add | Dinner | 2026-12-11 19:00 | | | Anna\n"
     router, google, _, _ = calendar_router(tmp_path, [line])
+    router._contacts = lambda: None  # Google Contacts not allowed
     assert said(router, "dinner with Anna") == "I need Anna's email address to invite them."
     assert google.sent == []
 

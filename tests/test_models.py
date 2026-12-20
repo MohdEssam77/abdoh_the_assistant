@@ -20,15 +20,25 @@ def test_every_model_has_a_line_and_what_it_downloads():
     assert len(models.BY_ID) == len(models.SPEECH_MODELS)
     for model in models.SPEECH_MODELS:
         assert model.name and len(model.line) > 40 and model.line.endswith(".")
-        if model.bundled:
-            assert model.download_for(["en"]) is None and model.size_mb == 0
-        else:
-            for spec in model.downloads.values():
-                assert spec.revision and len(spec.revision) == 40  # pinned
-                assert spec.folder.startswith("models/")
-                assert abs(spec.total / 1e6 - model.size_mb) < model.size_mb * 0.1
-            big = max(spec.files, key=lambda f: f[1])
-            assert len(big[2]) == 64  # the big file is checked
+        for spec in model.downloads.values():
+            assert spec.revision and len(spec.revision) == 40  # pinned
+            assert spec.folder.startswith("models/")
+            assert abs(spec.total / 1e6 - model.size_mb) < model.size_mb * 0.1
+        big = max(spec.files, key=lambda f: f[1])
+        assert len(big[2]) == 64  # the big file is checked
+
+
+def test_parakeet_v3_can_be_downloaded_but_is_never_deleted(tmp_path):
+    """The installers put it in the shared folder; a lost one can be fetched again, and neither
+    app deletes it when another model is chosen (the other app may be using it)."""
+    v3 = models.find("parakeet-v3")
+    spec = v3.download_for(["en"])
+    assert v3.bundled and spec is not None
+    cfg = Config(app_dir=tmp_path)
+    folder = models.download_model_path(cfg, spec.folder)
+    folder.mkdir(parents=True)
+    (folder / download.MARKER).write_text("x", encoding="utf-8")
+    assert models.downloaded_folders(cfg) == []
 
 
 def test_which_models_fit_your_languages():

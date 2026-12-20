@@ -174,13 +174,10 @@ function deviceName() {
 }
 
 function applyPhoneTheme(theme) {
-  if (params.get("theme")) return;
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
-  try { localStorage.setItem(THEME, theme || "system"); } catch (error) { /* private mode */ }
-  const dark = theme === "dark" || (theme !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const colour = dark ? "#0f1115" : "#f4f5f7";
-  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", colour);
+  const asked = params.get("theme"); // a link's theme stays (the screenshots)
+  const id = window.CodohThemes.apply(asked || theme);
+  if (!asked) try { localStorage.setItem(THEME, id); } catch (error) { /* private mode */ }
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", window.CodohThemes.current(id).bg);
 }
 
 function screen(title, ...body) {
@@ -481,10 +478,7 @@ async function openApp() {
 }
 
 async function start() {
-  if (params.get("theme")) document.documentElement.dataset.theme = params.get("theme");
-  else {
-    try { applyPhoneTheme(localStorage.getItem(THEME) || "system"); } catch (e) { /* private mode */ }
-  }
+  try { applyPhoneTheme(localStorage.getItem(THEME) || "system"); } catch (e) { applyPhoneTheme("system"); }
   if (DEMO) {
     await loadScript("demo.js");
     for (const [file, sym] of [
@@ -492,6 +486,7 @@ async function start() {
       ["mentions.js", "CodohMentions"],
       ["graph.js", "GitGraph"],
       ["logos.js", "Logos"],
+      ["themes.js", "CodohThemes"],
     ]) {
       if (!window[sym]) await loadScript(`../../../abdoh_core/web/${file}`);
     }

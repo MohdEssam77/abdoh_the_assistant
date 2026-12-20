@@ -39,7 +39,13 @@
   const DOING = { read: "Read", search: "Searched", list: "Listed", edit: "Edited", write: "Wrote", command: "Ran", web: "Looked up", task: "Delegated", todo: "Planned", other: "Used" };
   const RUNNING = { read: "Reading", search: "Searching", list: "Listing", edit: "Editing", write: "Writing", command: "Running", web: "Looking up", task: "Delegating", todo: "Planning", other: "Using" };
   const ICONS = {
-    codoh: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
+    codoh: '<path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>',
+    volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+    mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+    sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+    phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.4.3-2.6 1.8-2.6H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3z"/><path d="M7.5 12h.01M9.5 8h.01M14 7.2h.01M17.2 10h.01" stroke-width="2.6"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
     minus: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -87,6 +93,9 @@
     quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
     steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
+    call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    cloud: '<path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
@@ -611,6 +620,39 @@
     return node;
   }
 
+  /* A cloud task (engine/cloud.py): how it goes, and what to do with its work. */
+  const CLOUD_STATE = {
+    running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
+    stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+  };
+  const CLOUD_PAGE = { claude: "Open on claude.ai" };
+
+  function cloudNode(item) {
+    const state = item.state || "running";
+    const commits = item.commits || [];
+    const act = (what) => async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      const r = await call("codoh_cloud", C.chatId, what);
+      button.disabled = false;
+      if (!r || !r.ok) toast((r && r.error) || "That didn't work.", true);
+      else if (what === "bring_back") toast("The changes are in your folder. Look them over in Changes.");
+      poll(true);
+    };
+    const open = (url) => () => call("open_link", url);
+    const buttons = [];
+    if (state === "ready" || state === "stopped") buttons.push(el("button", { class: "btn small primary", type: "button", title: "Put its changes in your folder, uncommitted", onclick: act("bring_back") }, icon("monitor"), "Bring back"));
+    if (item.url) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(item.url) }, CLOUD_PAGE[item.agent] || "Open"));
+    if (item.web && commits.length) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(`${item.web}/compare/${item.branch}?expand=1`) }, "Open a pull request"));
+    if (state === "running") buttons.push(el("button", { class: "btn small", type: "button", title: "You read its answer there and it has nothing to push", onclick: act("done") }, "Mark done"));
+    return el("div", { class: `cx-cloud ${state}` },
+      el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || "")),
+      commits.length ? el("ul", {}, commits.slice(0, 5).map((c) => el("li", {}, c.title)), commits.length > 5 ? el("li", {}, `and ${commits.length - 5} more`) : null) : null,
+      state === "running" ? el("p", {}, "You can close Codoh: it goes on there, and Codoh picks it up again.") : null,
+      el("small", { class: "cx-cloud-branch" }, `Branch ${item.branch}`),
+      buttons.length ? el("div", { class: "cx-cloud-buttons" }, buttons) : null);
+  }
+
   function askNode(item) {
     if (item.tool === "AskUserQuestion") return questionNode(item);
     if (item.state !== "waiting") return answeredAskNode(item);
@@ -700,6 +742,8 @@
       case "error":
         return el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "That didn't work"), el("p", {}, item.text)),
           el("button", { class: "btn small", type: "button", onclick: retry }, "Try again"));
+      case "cloud":
+        return cloudNode(item);
       case "done":
         return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`);
       case "steps":
@@ -1404,6 +1448,33 @@
     applySizes();
   }
 
+  /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
+     name, and above the chat while the chats list is hidden. */
+  function appMenuButton(cls = "") {
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
+      "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
+  }
+
+  function appMenu(e) {
+    const phone = App.phoneState || {};
+    const link = App.abdohLink || {};
+    const shared = Boolean(phone.tailscale && phone.tailscale.shared);
+    const settings = (tab) => () => window.openCodohSettings(tab);
+    popover(e.currentTarget, [
+      { options: [
+        { label: "Phone app", icon: "phone", run: settings("phone"),
+          line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
+        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"),
+          line: link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : "Not running: Codoh works on its own" } : null,
+        { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
+          line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
+        { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
+        { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
+      ] },
+      { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
+    ], "down");
+  }
+
   function side() {
     const state = C.state || { folders: [], chats: [] };
     const filter = C.filter.toLowerCase();
@@ -1420,7 +1491,8 @@
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
-        el("div", {}, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        el("div", { class: "cx-brand-name" }, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        appMenuButton(),
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("label", { class: "cx-find" }, icon("search"), search),
@@ -1565,6 +1637,7 @@
     const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: rename }, chat.title || "New chat");
     const head = el("header", { class: "cx-head" },
       el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
+      appMenuButton("cx-app-menu-head"),
       el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
         icon("folder"), chat.folder.split(/[\\/]/).pop()),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
@@ -1841,12 +1914,15 @@
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
+      el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar" },
         modelPill,
         el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
           icon(mode[3]), mode[1], icon("down", "small")),
+        el("button", { class: "cx-pill", id: "cx-where-pill", type: "button", title: chat.where_note || "Where it runs", onclick: whereMenu },
+          icon(whereOf(chat)[3]), (chat.where || "local") === "local" ? "Here" : whereOf(chat)[0] === "cloud" ? "Cloud" : "Auto", icon("down", "small")),
         el("button", { class: "cx-pill", id: "cx-effort-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
           icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
@@ -1856,6 +1932,7 @@
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
           icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
+        el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value, C.running ? C.route : "")) }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
@@ -1932,6 +2009,7 @@
   /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
   function typedChanged(box) {
     updateSend();
+    cloudHint(box.value);
     const found = MN.spans(box.value, knownPath);
     const mirror = $("#cx-input-mirror");
     if (mirror) {
@@ -2098,7 +2176,7 @@
         menu.append(box, list);
         continue;
       }
-      for (const o of section.options || []) menu.append(item(o));
+      for (const o of (section.options || []).filter(Boolean)) menu.append(item(o));
     }
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();
@@ -2180,6 +2258,53 @@
     popover(e.currentTarget, [{ title: "How Codoh may act", options: MODES.map(([value, label, line, ic]) => ({
       label, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
     })) }]);
+  }
+
+  const WHERE = [
+    ["local", "On this computer", "Runs here, in your folder", "monitor"],
+    ["cloud", "In the cloud", "Goes on while your computer is off, on a copy of your work in a temporary GitHub branch", "cloud"],
+    ["auto", "Let Codoh choose", "Long jobs go to the cloud like that, quick ones stay here", "sparkle"],
+  ];
+  const whereOf = (chat) => WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
+
+  async function cloudSetup(agent) {
+    const r = await call("codoh_cloud_setup", agent, C.chatId);
+    if (r && !r.ok) toast(r.error, true);
+  }
+
+  async function whereMenu(e) {
+    const pill = e.currentTarget, id = C.chatId;
+    const info = (await call("codoh_where", id)) || {};
+    if (C.chatId !== id || !pill.isConnected) return;
+    const options = WHERE.map(([value, label, line, ic]) => ({
+      label, icon: ic, selected: (C.chat.where || "local") === value,
+      line: value === "cloud" && info.why_not ? info.why_not : line,
+      disabled: value === "cloud" && !!info.why_not,
+      run: () => configure({ where: value }),
+    }));
+    if (info.setup) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => cloudSetup(info.agent) });
+    popover(pill, [{ title: "Where it runs", options }]);
+  }
+
+  /* A long job typed for a chat that runs here: one tap sends it to the cloud instead. */
+  let hintTimer = 0, hintFor = "";
+  function cloudHint(text) {
+    const bar = $("#cx-cloud-hint");
+    if (!bar) return;
+    const asked = `${C.chatId}|${text.trim()}`;
+    if (asked === hintFor) return;
+    hintFor = asked;
+    clearTimeout(hintTimer);
+    bar.hidden = true;
+    if (text.trim().length < 12 || C.running || (C.chat && (C.chat.where || "local") !== "local")) return;
+    hintTimer = setTimeout(async () => {
+      const hint = await call("codoh_where_hint", C.chatId, text);
+      if (asked !== hintFor || !hint || !hint.reason || !bar.isConnected) return;
+      bar.replaceChildren(icon("cloud"), el("span", {}, hint.reason),
+        el("button", { class: "btn small", type: "button", onclick: () => { bar.hidden = true; configure({ where: "cloud" }); } }, "Run it in the cloud"),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Not now", onclick: () => { bar.hidden = true; } }, icon("x", "small")));
+      bar.hidden = false;
+    }, 900);
   }
 
   function effortMenu(e) {

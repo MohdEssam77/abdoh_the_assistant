@@ -26,6 +26,8 @@
     default_mode: "ask",
     default_effort: "",
     voice_notify: true,
+    call_barge_in: true,
+    run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
     mic_device: "",
@@ -115,6 +117,19 @@
     codoh.chats["demo-busy"] = { id: "demo-busy", title: "7-day forecast view", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", created: now - 900, updated: now - 5,
       items: busyItems, running: true, status: "Waiting for you", started: now - 96, ask: card,
       queue: [{ id: "q1", text: "after that, add the 7-day view to the README screenshots", route_by: "auto" }, { id: "q2", text: "bump the version to 2.4.0", route_by: "user" }] };
+  }
+  // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought)
+  if (params.get("chat") === "demo-cloud") {
+    const cloudState = params.get("cloud") || "ready";
+    const ended = cloudState !== "running";
+    codoh.chats["demo-cloud"] = { id: "demo-cloud", title: "Move every page to the new router", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", where: "cloud", created: now - 2400, updated: now - 5,
+      running: !ended, status: ended ? "" : "Claude Code is working in the cloud", started: ended ? 0 : now - 640,
+      items: [
+        item("user", { text: "Move every page to the new router, and keep the old links working." }),
+        item("cloud", { agent: "claude", state: cloudState, url: "https://claude.ai/code", web: "https://github.com/you/weather", branch: "claude/codoh-3fa1c0-9be21", started: now - 640,
+          commits: ended ? [{ sha: "a1b2c3d", title: "Redirect the old links" }, { sha: "b2c3d4e", title: "Move the pages to the new router" }] : [], stat: ended ? "14 files changed, 212 insertions(+), 180 deletions(-)" : "" }),
+        ...(ended ? [item("assistant", { by: BY.opus, text: "Back from the cloud: 14 files changed, 212 insertions(+), 180 deletions(-).\n\n- Redirect the old links\n- Move the pages to the new router" }), item("done", { seconds: 1260 })] : []),
+      ] };
   }
   // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
   const stepsState = params.get("steps") || "";
@@ -246,7 +261,7 @@
     const skip = Number(args.skip || 0);
     return { ok: true, commits: skip ? [] : found, width, more: false, head: commits[0].hash, upstream: "origin/fix/forecast-nan" };
   };
-  const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
+  const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -504,8 +519,22 @@ function demoRoute(chat, text, route) {
       }
       if (changes.mode) chat.mode = changes.mode;
       if (changes.effort !== undefined) chat.effort = changes.effort;
+      if (changes.where !== undefined) chat.where = changes.where;
       return { ok: true, chat: summaryOf(chat) };
     },
+    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", agent: "claude", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." }),
+    codoh_where_hint: async (id, text) => (/migrate|every (page|file)|whole project/i.test(text) ? { where: "cloud", reason: "This looks like a long job: in the cloud it goes on without your computer." } : {}),
+    codoh_cloud: async (id, what) => {
+      const card = codoh.chats[id].items.find((i) => i.kind === "cloud");
+      if (card) { card.state = what === "done" ? "done" : "brought"; touch(codoh.chats[id], card); }
+      return { ok: true };
+    },
+    codoh_cloud_setup: async () => ({ ok: true }),
+    codoh_cloud_agents: async () => [
+      { agent: "claude", name: "Claude Code", why: "", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." },
+      { agent: "codex", name: "Codex", why: "", setup: "Connect GitHub there once and make an environment." },
+      { agent: "antigravity", name: "Antigravity", why: "Antigravity isn't installed.", setup: "Opens Antigravity in a window: finish its first questions and sign in." },
+    ],
     codoh_steps_edit: async (id, n, changes) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "steps");
       const step = card.run.steps[n];
@@ -692,6 +721,17 @@ function demoRoute(chat, text, route) {
       card.sent = how; touch(c, card);
       return demoRoute(c, how === "tell" ? `(I asked «${q.text}» and was told: «${card.text}»)` : q.text, how === "tell" ? "steer" : "after");
     },
+    call_start: async () => {
+      const say = (e) => window.CodohCall && window.CodohCall.onEvent(e);
+      setTimeout(() => say({ state: "listening", hearing: true }), 900);
+      setTimeout(() => say({ state: "thinking", you: "What is Codoh doing right now?" }), 2200);
+      setTimeout(() => say({ state: "speaking", codoh: "Working on the forecast tests.", timing: { heard: 1400, transcribe: 180, reply: 310, to_voice: 420 } }), 2700);
+      setTimeout(() => say({ state: "listening" }), 4600);
+      return { ok: true };
+    },
+    call_stop: async () => ({ ok: true }),
+    call_mute: async (muted) => ({ ok: true, muted: Boolean(muted) }),
+    call_state: async () => ({ on: false, state: "off" }),
     codoh_dictate_start: async () => ({ ok: true }),
     codoh_dictate_text: async () => {
       const words = "Add unit tests for the forecast helper".split(" ");
@@ -740,7 +780,7 @@ function demoRoute(chat, text, route) {
     async get_settings() { return { ...settings }; },
     async save_settings(patch) { Object.assign(settings, patch || {}); return { ok: true, settings: { ...settings } }; },
     async set_voice_notify(on) { settings.voice_notify = Boolean(on); return { ok: true, settings: { ...settings } }; },
-    async microphones() { return [{ name: "Demo Microphone", default: true }]; },
+    async microphones() { return { devices: [{ name: "Demo Microphone", default: true, chosen: false }], current: "", connected: true }; },
     async voice_models_status() {
       return {
         piper_voice: settings.piper_voice_en,
@@ -752,9 +792,10 @@ function demoRoute(chat, text, route) {
         stt_source: "shared",
         stt_shared: true,
         stt_active_id: "parakeet-v3",
-        stt_default_download_id: "parakeet-v2",
+        stt_chosen_id: settings.speech_model || "",
+        stt_default_download_id: "parakeet-v3",
         stt_models: [
-          { id: "parakeet-v3", name: "Parakeet v3", size_mb: 0, ready: true, downloadable: false, source: "shared", shared: true },
+          { id: "parakeet-v3", name: "Parakeet v3", size_mb: 670, ready: true, recommended: true, on_gpu: true, downloadable: true, source: "shared", shared: true },
           { id: "parakeet-v2", name: "Parakeet v2", size_mb: 630, ready: false, downloadable: true, source: "", shared: false },
           { id: "whisper-small", name: "Whisper small", size_mb: 490, ready: false, downloadable: true, source: "", shared: false },
         ],

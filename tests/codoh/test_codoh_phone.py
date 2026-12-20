@@ -535,6 +535,7 @@ def test_static_assets_and_icons_served(tmp_path):
         "/mentions.js",
         "/graph.js",
         "/logos.js",
+        "/themes.js",
     ):
         resp = srv.app.handle("GET", asset, {})
         assert resp.status == 200, f"Expected 200 for {asset}, got {resp.status}"
@@ -606,3 +607,30 @@ def test_hub_long_poll_wakes_on_notify():
     assert not t.is_alive()
     assert result["events"][0]["text"] == "Needs approval"
     hub.close()
+
+
+def test_a_phone_call_turn_hears_and_answers(tmp_path):
+    project = tmp_path / "repo"
+    project.mkdir()
+    cfg = CodohConfig(app_dir=tmp_path / "codoh", phone=True)
+    mgr = FakeManager(project)
+    mgr.state = lambda: {"chats": []}
+    mgr.brief_for_abdoh = lambda: ""
+    mgr.ask_ai = lambda prompt, seconds=0: "It is idle."
+    texts = iter(["what's it doing", "bye"])
+
+    class Says:
+        def transcribe(self, audio):
+            return next(texts)
+
+    voice = CodohVoiceService(cfg, transcriber_factory=lambda _c: Says())
+    srv = CodohPhoneServer(cfg, mgr, voice=voice, tailscale=_fake_tailscale())
+    auth = _pair(srv.app, srv)
+    pcm = b"\x01\x02" * 8000
+
+    first = json.loads(srv.app.handle("POST", "/api/call/turn?new=1", auth, pcm).body)
+    assert first["ok"] and first["text"] == "what's it doing"
+    assert "Nothing is running" in first["reply"] and first["hang_up"] is False
+    again = json.loads(srv.app.handle("POST", "/api/call/turn", auth, pcm).body)
+    assert again["hang_up"] is True
+    voice.close()

@@ -432,7 +432,7 @@ FEATURES: list[dict] = [
         ],
         "steps": [
             "Settings → Email and calendar → connect your inbox with an app password.",
-            "Settings → Email and calendar → Connect with Google for Calendar.",
+            "Settings → Email and calendar → Connect with Google for Calendar and Contacts.",
         ],
         "where": {"page": "settings", "label": "Settings → Email and calendar"},
         "needs": "claude",

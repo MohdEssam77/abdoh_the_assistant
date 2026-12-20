@@ -107,7 +107,7 @@ console.log(JSON.stringify(result));
     got = json.loads(done.stdout)
     (start, began), (end, ended) = got["talk"]
     assert start == "start" and 1000 <= began <= 1200  # 120 ms into your words
-    assert end == "end" and 4150 <= ended <= 4300  # 1.2 s after you stopped
+    assert end == "end" and 3750 <= ended <= 3950  # 0.85 s after you stopped
     assert [kind for kind, _ in got["knock"]] == ["start", "drop"]  # a knock isn't words
     assert got["fan"] == [] and got["floor"] > 0.02  # a hum that comes up slowly isn't you
     assert [kind for kind, _ in got["overFan"]] == ["start", "end"]  # talking over it is
@@ -117,4 +117,4 @@ console.log(JSON.stringify(result));
     assert got["knockOver"] == []  # over Abdoh, a knock doesn't even start a turn
     (start, began), (end, ended) = got["talkOver"]
     assert start == "start" and 1250 <= began <= 1500  # about 0.3 s into your words
-    assert end == "end" and 4150 <= ended <= 4300
+    assert end == "end" and 3750 <= ended <= 3950

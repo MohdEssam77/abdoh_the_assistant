@@ -537,6 +537,9 @@ class Router:
         self.find_phone: Callable[[str], str] | None = None
         self.gmail = None  # the mailbox (abdoh/google/mailbox.py); None: the connected one
         self.calendar = None  # Google Calendar (abdoh/google/calendar.py), the same way
+        self.contacts = None  # Google Contacts (abdoh/google/contacts.py), the same way
+        self._contacts_client = None  # kept, so the contacts aren't fetched for every name
+        self._contacts_stamp = None
         self._calendar_client = None  # cached connected Calendar (keeps httpx pool & TTL cache)
         self._calendar_stamp: tuple = ()
         self.clock = None  # the calendar's now: a function giving a datetime (tests set it)
@@ -1926,6 +1929,17 @@ class Router:
         self._calendar_stamp = stamp
         return client
 
+    def _contacts(self):
+        if self.contacts is not None:
+            return self.contacts
+        stamp = self._calendar_files_stamp()
+        if self._contacts_client is None or self._contacts_stamp != stamp:
+            from abdoh.google.contacts import connected_contacts
+
+            self._contacts_client = connected_contacts(self.cfg)
+            self._contacts_stamp = stamp
+        return self._contacts_client
+
     def _prefetch_today_calendar(self, request: str) -> str:
         """Prefetch today & tomorrow's calendar events for simple schedule queries so the AI
         answers in 1 LLM round instead of 2."""
@@ -1973,7 +1987,8 @@ class Router:
         if calendar is None:
             return NOT_CONNECTED
         try:
-            return CalendarChange(calendar, self.ask_first, self._board(), now=self.clock).run(arg)
+            return CalendarChange(calendar, self.ask_first, self._board(), now=self.clock,
+                                  contacts=self._contacts()).run(arg)  # fmt: skip
         except Exception:  # never the end of the answer
             log.exception("ACTION calendar failed")
             return GOOGLE_FAILED.format(what="the calendar")
@@ -1986,7 +2001,8 @@ class Router:
         if gmail is None:
             return NOT_CONNECTED
         try:
-            return MailChange(self.cfg, gmail, self.ask_first, self._board()).run(arg, mail_read)
+            return MailChange(self.cfg, gmail, self.ask_first, self._board(),
+                              contacts=self._contacts()).run(arg, mail_read)  # fmt: skip
         except Exception:  # never the end of the answer
             log.exception("ACTION mail failed")
             return GOOGLE_FAILED.format(what="your email")

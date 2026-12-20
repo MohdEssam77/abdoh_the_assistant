@@ -1,0 +1,253 @@
+"""The call's turn-taking, with a scripted microphone and a fake voice: no hardware, no models."""
+
+import threading
+import time
+
+import numpy as np
+
+from abdoh_core.audio.call import BLOCK, CallEngine, Reply
+
+
+def block(amplitude: float) -> bytes:
+    t = np.arange(BLOCK // 2)
+    return (amplitude * np.sin(t * 0.3)).astype(np.int16).tobytes()
+
+
+SPEECH, ECHO, QUIET = block(6000), block(1500), block(4)
+
+
+class Script:
+    """A microphone that plays a list of blocks. ("wait",) holds back until the voice speaks."""
+
+    def __init__(self, items, engine=None):
+        self.items = list(items)
+        self.engine = engine
+
+    def read(self, timeout=0.5):
+        while self.items and self.items[0] == "wait":
+            if self.engine is None or self.engine._speaking.wait(0.01):
+                self.items.pop(0)
+        if not self.items:
+            time.sleep(0.01)
+            raise TimeoutError
+        time.sleep(0.001)
+        return self.items.pop(0)
+
+
+class Voice:
+    def __init__(self, seconds=3.0):
+        self.said, self.stopped = [], threading.Event()
+        self.seconds = seconds
+
+    def speak(self, text):
+        self.said.append(text)
+        self.stopped.wait(self.seconds)
+
+    def stop(self):
+        self.stopped.set()
+        self.stopped = threading.Event()  # the next sentence is a new one
+
+
+def call(items, respond, voice=None, **kw):
+    voice = voice or Voice(0.2)
+    events = []
+    heard = []
+    engine = CallEngine(
+        None,
+        lambda audio: heard.append(audio) or f"words{len(heard)}",
+        respond,
+        voice.speak,
+        voice.stop,
+        events.append,
+        pause_seconds=0.3,
+        **kw,
+    )
+    engine.mic = Script(items, engine)
+    stop = threading.Event()
+    thread = threading.Thread(target=engine.run, args=(stop,))
+    thread.start()
+    return engine, stop, thread, events, heard, voice
+
+
+def finish(stop, thread):
+    stop.set()
+    thread.join(5)
+    assert not thread.is_alive()
+
+
+def test_a_turn_is_heard_answered_and_spoken():
+    asked = []
+
+    def respond(text):
+        asked.append(text)
+        return Reply(["First.", "Second."])
+
+    items = [QUIET] * 3 + [SPEECH] * 10 + [QUIET] * 6 + ["wait"] + [QUIET] * 30
+    engine, stop, thread, events, heard, voice = call(items, respond)
+    deadline = time.time() + 5
+    while time.time() < deadline and voice.said != ["First.", "Second."]:
+        time.sleep(0.02)
+    finish(stop, thread)
+    assert asked == ["words1"] and voice.said == ["First.", "Second."]
+    states = [e["state"] for e in events]
+    assert states.index("thinking") < states.index("speaking")
+    assert any(e.get("you") == "words1" for e in events)
+    first = next(e for e in events if e.get("codoh") == "First.")
+    assert set(first["timing"]) == {"heard", "transcribe", "reply", "to_voice"}
+    # the recording has the speech and the little before it, not the pause after
+    assert 10 * BLOCK <= len(heard[0]) <= 16 * BLOCK
+
+
+def test_a_cough_is_not_a_turn():
+    items = [QUIET] * 3 + [SPEECH] * 2 + [QUIET] * 10
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["x"]))
+    time.sleep(0.5)
+    finish(stop, thread)
+    assert heard == [] and voice.said == []
+
+
+def test_talking_over_it_stops_it_and_starts_your_next_turn():
+    asked = []
+
+    def respond(text):
+        asked.append(text)
+        return Reply(["A long answer."] if len(asked) == 1 else ["Okay."])
+
+    first = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
+    # its own voice in the microphone (learned), then you, louder, then you finish
+    over = ["wait"] + [ECHO] * 14 + [SPEECH] * 8 + [QUIET] * 6 + ["wait"] + [QUIET] * 20
+    voice = Voice(seconds=10)
+    engine, stop, thread, events, heard, voice = call(first + over, respond, voice)
+    deadline = time.time() + 8
+    while time.time() < deadline and "Okay." not in voice.said:
+        time.sleep(0.02)
+    finish(stop, thread)
+    assert voice.said[0] == "A long answer." and "Okay." in voice.said
+    assert asked == ["words1", "words2"]
+    assert any(e.get("interrupted") for e in events)
+
+
+def test_its_own_voice_does_not_cut_it_off():
+    voice = Voice(seconds=0.6)
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6 + ["wait"] + [ECHO] * 40 + [QUIET] * 5
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["Hello."]), voice)
+    time.sleep(1.5)
+    finish(stop, thread)
+    assert voice.said == ["Hello."]
+    assert not any(e.get("interrupted") for e in events) and len(heard) == 1
+
+
+def test_without_barge_in_it_finishes_what_it_says():
+    voice = Voice(seconds=0.4)
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6 + ["wait"] + [SPEECH] * 12 + [QUIET] * 20
+    engine, stop, thread, events, heard, voice = call(
+        items, lambda t: Reply(["One.", "Two."]), voice, barge_in=False
+    )
+    time.sleep(1.5)
+    finish(stop, thread)
+    assert voice.said == ["One.", "Two."]
+    assert not any(e.get("interrupted") for e in events)
+
+
+def test_muted_it_hears_nothing_and_hanging_up_ends_the_call():
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
+    engine, stop, thread, events, heard, voice = call(
+        items, lambda t: Reply(["Bye."], hang_up=True)
+    )
+    thread.join(5)  # the reply hung up: the call ended by itself
+    assert not thread.is_alive() and voice.said == ["Bye."]
+    assert events[-1].get("ended") is True
+
+    engine = CallEngine(None, lambda a: "x", lambda t: Reply(), lambda s: None, lambda: None)
+    engine.mic = Script([SPEECH] * 20 + [QUIET] * 10)
+    engine.mute(True)
+    stop = threading.Event()
+    thread = threading.Thread(target=engine.run, args=(stop,))
+    thread.start()
+    time.sleep(0.4)
+    finish(stop, thread)
+    assert engine.state == "muted"
+
+
+def test_a_slow_answer_is_spoken_sentence_by_sentence():
+    gate = threading.Event()
+
+    def sentences():
+        yield "Quick start."
+        gate.wait(3)  # the rest isn't ready yet
+        yield "Then the rest."
+
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6 + ["wait"] + [QUIET] * 40
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(sentences()))
+    deadline = time.time() + 4
+    while time.time() < deadline and not voice.said:
+        time.sleep(0.01)
+    assert voice.said == ["Quick start."]  # spoken before the rest exists
+    gate.set()
+    while time.time() < deadline and len(voice.said) < 2:
+        time.sleep(0.01)
+    finish(stop, thread)
+    assert voice.said == ["Quick start.", "Then the rest."]
+
+
+def until(check, seconds=4):
+    deadline = time.time() + seconds
+    while time.time() < deadline and not check():
+        time.sleep(0.01)
+    assert check()
+
+
+SAID = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
+
+
+def test_ending_the_call_drops_the_rest_of_the_answer():
+    voice = Voice(seconds=10)
+    engine, stop, thread, events, heard, voice = call(
+        SAID, lambda t: Reply(["One.", "Two.", "Three."]), voice
+    )
+    until(lambda: voice.said)
+    finish(stop, thread)
+    time.sleep(0.1)
+    assert voice.said == ["One."]
+
+
+def test_ending_the_call_never_waits_for_the_ai_and_its_late_answer_stays_silent():
+    gate = threading.Event()
+
+    def slow(text):
+        gate.wait(5)
+        return Reply(["Too late."])
+
+    engine, stop, thread, events, heard, voice = call(SAID, slow)
+    until(lambda: any(e.get("you") for e in events))
+    before = time.time()
+    finish(stop, thread)
+    assert time.time() - before < 1 and events[-1].get("ended")
+    gate.set()
+    time.sleep(0.1)
+    assert voice.said == [] and events[-1].get("ended")
+
+
+def test_the_wait_for_its_voice_is_not_learned_as_its_voice():
+    """A voice that takes 1.2 s to make, then comes out of loudspeakers: it isn't cut off."""
+    voice = Voice(seconds=0.6)
+    items = SAID + ["wait"] + [QUIET] * 12 + [ECHO] * 40
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["Hello."]), voice)
+    time.sleep(1.2)
+    finish(stop, thread)
+    assert not any(e.get("interrupted") for e in events) and len(heard) == 1
+
+
+def test_muting_shows_in_every_event_and_drops_what_was_half_said():
+    items = [QUIET] * 2 + [SPEECH] * 6
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["x"]))
+    until(lambda: any(e.get("hearing") for e in events))
+    engine.mute(True)
+    assert events[-1]["muted"] is True and engine.state == "muted"
+    engine.mic.items += [QUIET] * 10
+    until(lambda: not engine.mic.items)
+    engine.mute(False)
+    engine.mic.items += [QUIET] * 10
+    until(lambda: not engine.mic.items)
+    finish(stop, thread)
+    assert heard == [] and events[-1]["muted"] is False

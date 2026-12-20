@@ -23,12 +23,14 @@ from abdoh_core import autostart as core_autostart
 from abdoh_core import updates as core_updates
 from abdoh_core.ai import accounts as ai_accounts
 from abdoh_core.ai.agents import agy_setup, codex_setup
-from abdoh_core.audio.mic import input_devices
+from abdoh_core.audio.devices import windows_snapshot
+from abdoh_core.audio.mic import input_devices, same_name
 from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
 from abdoh_core.proc import NO_WINDOW
 from codoh import __version__
+from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
 from codoh.engine.manager import CodohManager
@@ -132,6 +134,7 @@ class CodohApi:
         check_for_update: Callable | None = None,
         autostart_mod=core_autostart,
         popen=subprocess.Popen,
+        devices=windows_snapshot,
     ) -> None:
         self._cfg = cfg
         self._manager = manager
@@ -152,8 +155,16 @@ class CodohApi:
         self._check_for_update = check_for_update
         self._autostart = autostart_mod
         self._popen = popen
+        self._snapshot = devices  # the microphones Windows has now
         self._updater = None
         self._focused = True
+        self._call = CodohCall(
+            voice,
+            manager,
+            lambda prompt, seconds=14.0: manager.ask_ai(prompt, seconds),
+            cfg,
+            lambda event: self._state.feed("call", event),
+        )
 
     def _autostart_cfg(self):
         return autostart_config(self._cfg.app_dir)
@@ -304,6 +315,40 @@ class CodohApi:
 
     def codoh_dictate_stop(self, cancel: bool = False) -> dict:
         return self._voice.dictate_stop(cancel=bool(cancel))
+
+    def codoh_where_hint(self, chat_id: str, text: str) -> dict:
+        """Would this prompt suit the cloud? ({} when not, or when it can't run there)."""
+        return self._manager.where_hint(str(chat_id), str(text or ""))
+
+    def codoh_where(self, chat_id: str) -> dict:
+        """Can this chat run in the cloud, and if not, why?"""
+        return self._manager.where_info(str(chat_id))
+
+    def codoh_cloud(self, chat_id: str, action: str) -> dict:
+        """A cloud card's button: bring_back or done."""
+        return self._manager.cloud_do(str(chat_id), str(action))
+
+    def codoh_cloud_setup(self, agent: str, chat_id: str = "") -> dict:
+        """Open what gets an agent's cloud ready: its own window, or its page."""
+        found = self._manager.cloud_setup(str(agent), str(chat_id or ""))
+        if found.get("url"):
+            self.open_link(found["url"])
+        return found
+
+    def codoh_cloud_agents(self) -> list[dict]:
+        return self._manager.cloud_agents()
+
+    def call_start(self) -> dict:
+        return self._call.start()
+
+    def call_stop(self) -> dict:
+        return self._call.stop()
+
+    def call_mute(self, muted: bool = True) -> dict:
+        return self._call.mute(bool(muted))
+
+    def call_state(self) -> dict:
+        return self._call.state()
 
     def codoh_stop(self, chat_id: str) -> dict:
         return self._manager.stop(str(chat_id))
@@ -606,12 +651,31 @@ class CodohApi:
     def set_voice_notify(self, on: bool) -> dict:
         return self.save_settings({"voice_notify": bool(on)})
 
-    def microphones(self) -> list[dict]:
+    def microphones(self) -> dict:
+        """What's connected right now: {"devices": [{"name", "default", "chosen"}], "current":
+        your choice ("" = the default), "connected": is your choice plugged in?}. Windows is
+        asked each time: sounddevice keeps the list it read when Codoh started."""
+        current = str(getattr(self._cfg, "mic_device", "") or "")
         try:
-            return input_devices()
+            now = self._snapshot()
+        except Exception:
+            log.debug("Couldn't read Windows' microphones", exc_info=True)
+            now = None
+        try:
+            found = (
+                [{"name": n, "default": i == now.microphone} for i, n in now.microphones]
+                if now is not None
+                else input_devices()
+            )
         except Exception:
             log.debug("Couldn't list microphones", exc_info=True)
-            return []
+            found = []
+        devices = [{**d, "chosen": same_name(d["name"], current)} for d in found]
+        return {
+            "devices": devices,
+            "current": current,
+            "connected": not current or any(d["chosen"] for d in devices),
+        }
 
     def voice_models_status(self) -> dict:
         return self._voice.voice_models_status()

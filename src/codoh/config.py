@@ -21,14 +21,19 @@ from abdoh_core.env import (
     save_api_key,  # noqa: F401
 )
 from abdoh_core.files import write_atomic
-from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
+from abdoh_core.paths import (
+    installed_abdoh_models_dir,
+    is_models_path,
+    resolve_model,
+    writable_models_dir,
+)
+from codoh import themes
 
 log = logging.getLogger(__name__)
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 
 AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
-THEMES = ("system", "light", "dark")
 TTS_ENGINES = ("piper", "windows", "off")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 ARABIC_SPEECH = ("whisper", "munsit")
@@ -93,7 +98,7 @@ def ai_order(order) -> list[str]:
 @dataclass
 class CodohConfig:
     config_version: int = CONFIG_VERSION
-    theme: str = "system"  # system | light | dark
+    theme: str = "system"  # one of codoh.themes.NAMES
     setup_done: bool = False
 
     # AI & Orchestrator
@@ -108,6 +113,8 @@ class CodohConfig:
 
     # Voice & Dictation
     voice_notify: bool = True
+    run_where: str = "local"  # local | cloud | auto: where new chats run their agent
+    call_barge_in: bool = True  # talking over Codoh on a call stops it
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"
     piper_voice_de: str = "de_DE-thorsten-medium"
@@ -182,8 +189,9 @@ class CodohConfig:
 
     def resolve_model(self, path: str) -> Path:
         """Resolve a model path across ABDOH_MODELS_DIR, app dir, shared suite cache, legacy
-        Abdoh models dir, and BUNDLE_DIR."""
-        return resolve_model(path, self.app_dir, BUNDLE_DIR)
+        Abdoh models dir, an installed Abdoh, and BUNDLE_DIR."""
+        abdoh = installed_abdoh_models_dir()
+        return resolve_model(path, self.app_dir, BUNDLE_DIR, (abdoh,) if abdoh else ())
 
     def resolve(self, path: str) -> Path:
         """Resolve a config path relative to app_dir (and expand ~). For ``models/*`` paths,
@@ -208,9 +216,12 @@ class CodohConfig:
 
 
 def _validate(cfg: CodohConfig) -> CodohConfig:
-    if cfg.theme not in THEMES:
+    if cfg.theme not in themes.NAMES:
         log.warning("Unknown theme %r; using 'system'", cfg.theme)
         cfg.theme = "system"
+    if cfg.run_where not in ("local", "cloud", "auto"):
+        log.warning("Unknown run_where %r; using 'local'", cfg.run_where)
+        cfg.run_where = "local"
     if cfg.tts_engine not in TTS_ENGINES:
         log.warning("Unknown tts_engine %r; using 'piper'", cfg.tts_engine)
         cfg.tts_engine = "piper"

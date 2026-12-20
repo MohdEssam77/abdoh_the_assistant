@@ -17,12 +17,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core import download as core_download
+from abdoh_core.audio import devices as audio_devices
 from abdoh_core.audio import models as speech_models
 from abdoh_core.audio.live_text import LiveText
 from abdoh_core.audio.mic import BYTES_PER_SECOND, Microphone
 from abdoh_core.audio.stt import (
     ENGLISH_FALLBACK,
     download_model_path,
+    gpu_model_dir,
     is_complete,
     load_transcriber,
     local_config,
@@ -32,7 +34,12 @@ from abdoh_core.audio.stt import (
     resolve_model_path,
 )
 from abdoh_core.ipc import LocalBridgeClient
-from abdoh_core.paths import legacy_abdoh_models_dir, shared_models_dir, writable_models_dir
+from abdoh_core.paths import (
+    installed_abdoh_models_dir,
+    legacy_abdoh_models_dir,
+    shared_models_dir,
+    writable_models_dir,
+)
 from abdoh_core.speech import kokoro_voice as kokoro
 from abdoh_core.speech.piper_voice import (
     DEFAULT_VOICES,
@@ -50,6 +57,16 @@ HANDOFF_TIMEOUT = 1.5
 DICTATION_TICK = 0.25
 MIC_LEASE_RENEW = 60.0  # seconds; well within Abdoh's MIC_LEASE_TTL (abdoh/ipc_server.py)
 _SENTINEL = object()
+# Settings that decide which speech model listens: a change loads it again.
+_STT_SETTINGS = (
+    "speech_model",
+    "speech_engine",
+    "whisper_model",
+    "languages",
+    "use_gpu",
+    "arabic_speech",
+    "munsit_api_key",
+)
 _NO_STT_MODEL_ERROR = (
     "No speech-to-text model is downloaded yet. Download one in Settings → Voice & Dictation."
 )
@@ -69,6 +86,7 @@ class CodohVoiceService:
         piper_downloader: Callable | None = None,
         stt_downloader: Callable | None = None,
         on_download: Callable[[dict], None] | None = None,
+        reload_devices: Callable[[], bool] = audio_devices.reload_portaudio,
     ) -> None:
         self.cfg = cfg
         self._ipc = ipc_client if ipc_client is not None else LocalBridgeClient("abdoh")
@@ -78,6 +96,8 @@ class CodohVoiceService:
         self._piper_downloader = piper_downloader
         self._stt_downloader = stt_downloader
         self._on_download = on_download
+        self._reload_devices = reload_devices
+        self._devices_stale = False  # something was plugged in or out since they were read
 
         self._speaker = None
         self._speaker_lock = threading.Lock()
@@ -88,6 +108,7 @@ class CodohVoiceService:
 
         self._transcriber = None
         self._transcriber_lock = threading.Lock()
+        self._stt_settings = self._stt_now()
         self._dictation: dict | None = None
         self._dictation_lock = threading.Lock()
 
@@ -192,8 +213,15 @@ class CodohVoiceService:
             except Exception:
                 log.debug("Couldn't stop Codoh speaker", exc_info=True)
 
+    def _stt_now(self) -> tuple:
+        return tuple(repr(getattr(self.cfg, name, None)) for name in _STT_SETTINGS)
+
     def reconfigure(self) -> None:
-        """Apply updated voice/TTS settings from ``self.cfg`` to any loaded local speaker."""
+        """Apply updated voice and speech model settings from ``self.cfg`` to what's loaded."""
+        now = self._stt_now()
+        if now != self._stt_settings:
+            self._stt_settings = now
+            self._reset_transcriber()  # the next dictation loads the model chosen now
         with self._speaker_lock:
             speaker = self._speaker
             if speaker is None:
@@ -310,6 +338,20 @@ class CodohVoiceService:
         with self._transcriber_lock:
             self._transcriber = None
 
+    def devices_changed(self) -> None:
+        """A microphone came or went, or Windows' default changed: the devices are read again
+        before the next recording (sounddevice keeps the list it read first)."""
+        self._devices_stale = True
+
+    def _read_devices_again(self) -> None:
+        if not self._devices_stale:
+            return
+        try:
+            if self._reload_devices():  # not while something plays: the next recording tries again
+                self._devices_stale = False
+        except Exception:
+            log.exception("Couldn't read the audio devices again")
+
     def dictate_start(self) -> dict:
         """Start standalone live dictation, leasing the microphone cleanly from Abdoh."""
         if self._closed.is_set():
@@ -334,6 +376,7 @@ class CodohVoiceService:
 
         mic = None
         try:
+            self._read_devices_again()
             mic_factory = self._mic_factory
             if mic_factory is not None:
                 mic = mic_factory(self.cfg)
@@ -535,10 +578,13 @@ class CodohVoiceService:
         candidates = [
             ("shared", shared_models_dir()),
             ("abdoh", legacy_abdoh_models_dir()),
+            ("abdoh", installed_abdoh_models_dir()),
             ("local", Path(getattr(self.cfg, "app_dir", Path.home() / ".codoh"))),
             ("bundled", BUNDLE_DIR),
         ]
         for label, base in candidates:
+            if base is None:
+                continue
             try:
                 if resolved.is_relative_to(Path(base).resolve()):
                     return label
@@ -564,8 +610,18 @@ class CodohVoiceService:
         }
 
     def _default_stt_download_id(self) -> str:
+        """Parakeet v3, the one Abdoh and Codoh share, unless it can't hear your languages."""
         langs = list(getattr(local_config(self.cfg), "languages", ["en"]) or ["en"])
-        return "parakeet-v2" if langs == ["en"] else "whisper-small"
+        v3 = speech_models.find("parakeet-v3")
+        return v3.id if v3 is not None and v3.fits(langs) else "whisper-small"
+
+    def _on_gpu(self, local) -> bool:
+        """Does Parakeet v3 run on the graphics card here (the full model is there too)?"""
+        try:
+            return gpu_model_dir(local) is not None
+        except Exception:
+            log.debug("Couldn't look for a graphics card", exc_info=True)
+            return False
 
     def _maybe_auto_download_piper(self) -> None:
         """If Codoh speaks locally with Piper and no English Piper voice exists on disk yet,
@@ -626,16 +682,18 @@ class CodohVoiceService:
                 "recommended": model.id == recommended,
                 "chosen": chosen is not None and model.id == chosen.id,
                 "downloadable": spec is not None,
+                "on_gpu": bool(model.gpu and ready and self._on_gpu(local)),
                 "source": source,
                 "shared": source in ("shared", "abdoh"),
                 "path": str(folder) if ready and folder is not None else "",
             }
             stt_items.append(entry)
-            if ready and active_stt is None and (entry["chosen"] or entry["recommended"] or fits):
-                active_stt = entry
 
-        if active_stt is None:
-            active_stt = next((m for m in stt_items if m["ready"]), None)
+        # What listens now: your choice, else the recommended one, else whatever is there.
+        for wanted in ("chosen", "recommended", "fits", "ready"):
+            active_stt = next((m for m in stt_items if m["ready"] and m[wanted]), None)
+            if active_stt is not None:
+                break
 
         with self._dl_lock:
             dl_snap = dict(self._dl_state)
@@ -660,6 +718,7 @@ class CodohVoiceService:
             "stt_source": active_stt["source"] if active_stt else "",
             "stt_shared": active_stt["shared"] if active_stt else False,
             "stt_active_id": active_stt["id"] if active_stt else "",
+            "stt_chosen_id": chosen.id if chosen is not None else "",
             "stt_default_download_id": self._default_stt_download_id(),
             "stt_models": stt_items,
             "writable_models_dir": str(target_models_dir),

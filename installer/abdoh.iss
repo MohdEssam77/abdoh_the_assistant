@@ -75,6 +75,8 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN Abdoh /F"; Flags: runhi
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+#include "parakeet.iss"
+
 // Close a running Abdoh (or Krekos or Xanthos, names it had for a while) before its files are
 // replaced,
 // and remove the old names' start-at-sign-in tasks.

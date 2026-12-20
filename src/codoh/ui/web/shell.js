@@ -1,4 +1,4 @@
-/* Standalone Codoh desktop shell: shared DOM helpers, theme sync, topbar status, event polling,
+/* Standalone Codoh desktop shell: shared DOM helpers, the theme, the app's status, event polling,
    and immediate boot into window.Codoh (zero Abdoh sidebar). */
 "use strict";
 
@@ -153,10 +153,8 @@ function showPage(name) {
 }
 
 function applyTheme(theme) {
-  const norm = theme === "light" || theme === "dark" ? theme : "system";
-  if (norm === "system") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.setAttribute("data-theme", norm);
-  store("codoh.theme", norm);
+  App.theme = CodohThemes.apply(theme);
+  store("codoh.theme", App.theme);
 }
 
 /* Lazy Mermaid renderer compatible with codoh.js's Board.draw("mermaid", src) hook. */
@@ -192,61 +190,7 @@ window.Board = {
   },
 };
 
-/* ----- Top utility rail rendering ----- */
-
-function renderVoicePill() {
-  const btn = $("#shell-voice");
-  const ico = $("#shell-voice-ico");
-  const lbl = $("#shell-voice-label");
-  if (!btn || !ico || !lbl) return;
-  ico.innerHTML = svg(App.voiceOn ? "volume" : "mute");
-  lbl.textContent = App.voiceOn ? "Voice on" : "Muted";
-  btn.classList.toggle("on", App.voiceOn);
-  btn.classList.toggle("muted-state", !App.voiceOn);
-}
-
-function renderAbdohPill() {
-  const dot = $("#shell-abdoh-dot");
-  const lbl = $("#shell-abdoh-label");
-  const btn = $("#shell-abdoh");
-  if (!dot || !lbl || !btn) return;
-  const info = App.abdohLink || {};
-  if (info.connected) {
-    dot.className = "shell-dot good";
-    lbl.textContent = info.version ? `Abdoh v${info.version}` : "Abdoh linked";
-    btn.classList.add("on");
-  } else if (info.enabled) {
-    dot.className = "shell-dot";
-    lbl.textContent = "Standalone";
-    btn.classList.remove("on");
-  } else {
-    dot.className = "shell-dot";
-    lbl.textContent = "Bridge off";
-    btn.classList.remove("on");
-  }
-}
-
-function renderPhonePill() {
-  const dot = $("#shell-phone-dot");
-  const lbl = $("#shell-phone-label");
-  const btn = $("#shell-phone");
-  if (!dot || !lbl || !btn) return;
-  const info = App.phoneState || {};
-  const shared = Boolean(info.tailscale && info.tailscale.shared);
-  if (info.running && shared) {
-    dot.className = "shell-dot good";
-    lbl.textContent = "Phone live";
-    btn.classList.add("on");
-  } else if (info.running || info.enabled) {
-    dot.className = "shell-dot warn";
-    lbl.textContent = "Phone local";
-    btn.classList.remove("on");
-  } else {
-    dot.className = "shell-dot";
-    lbl.textContent = "Phone";
-    btn.classList.remove("on");
-  }
-}
+/* ----- What the menu next to "Codoh" shows (codoh.js appMenu) ----- */
 
 async function refreshShellStatus() {
   const [link, phone] = await Promise.all([
@@ -255,8 +199,14 @@ async function refreshShellStatus() {
   ]);
   if (link) App.abdohLink = link;
   if (phone) App.phoneState = phone;
-  renderAbdohPill();
-  renderPhonePill();
+}
+
+async function toggleVoice() {
+  const next = !App.voiceOn;
+  const res = await call("set_voice_notify", next);
+  if (!res || !res.ok) return;
+  App.voiceOn = next;
+  toast(next ? "Spoken alerts are on." : "Spoken alerts are muted.");
 }
 
 function openSettings(tab = "ai") {
@@ -277,9 +227,12 @@ async function pollShellEvents() {
       const [kind, value] = entry || [];
       if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
         window.Codoh.open(value || "");
+      } else if (kind === "call" && window.CodohCall) {
+        window.CodohCall.onEvent(value);
       } else if (kind === "voice") {
         App.voiceOn = Boolean(value);
-        renderVoicePill();
+      } else if (kind === "devices" && window.CodohSettings && window.CodohSettings.onDevices) {
+        window.CodohSettings.onDevices();
       } else if (kind === "setting_changed" && value && value.key === "theme") {
         applyTheme(value.value);
       } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {
@@ -305,9 +258,8 @@ function waitForApi() {
 }
 
 async function bootShell() {
-  applyTheme(store("codoh.theme") || "system");
-  const settingsIco = $("#shell-settings-ico");
-  if (settingsIco) settingsIco.innerHTML = svg("sliders");
+  // the window says which theme it is (?theme=), so the page doesn't start in another one
+  applyTheme(new URLSearchParams(location.search).get("theme") || store("codoh.theme") || "system");
 
   App.api = await waitForApi();
 
@@ -317,37 +269,12 @@ async function bootShell() {
   ]);
   if (info && info.version) {
     App.version = info.version;
-    const v = $("#shell-version");
-    if (v) v.textContent = `v${info.version}`;
   }
   if (settings) {
     App.settings = settings;
     App.voiceOn = Boolean(settings.voice_notify);
     applyTheme(settings.theme || "system");
   }
-  renderVoicePill();
-
-  const voiceBtn = $("#shell-voice");
-  if (voiceBtn) {
-    voiceBtn.addEventListener("click", async () => {
-      const next = !App.voiceOn;
-      App.voiceOn = next;
-      renderVoicePill();
-      const res = await call("set_voice_notify", next);
-      if (!res || !res.ok) {
-        App.voiceOn = !next;
-        renderVoicePill();
-      } else {
-        toast(next ? "Spoken notices enabled." : "Spoken notices muted.");
-      }
-    });
-  }
-  const phoneBtn = $("#shell-phone");
-  if (phoneBtn) phoneBtn.addEventListener("click", () => openSettings("phone"));
-  const abdohBtn = $("#shell-abdoh");
-  if (abdohBtn) abdohBtn.addEventListener("click", () => openSettings("general"));
-  const settingsBtn = $("#shell-settings");
-  if (settingsBtn) settingsBtn.addEventListener("click", () => openSettings("ai"));
 
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ",") {
@@ -362,14 +289,18 @@ async function bootShell() {
   await call("page_shown", "codoh");
   showPage("codoh");
   refreshShellStatus();
-  setInterval(pollShellEvents, 500);
+  // a call shows what it hears and says as it happens; otherwise twice a second is enough
+  const pollOn = async () => {
+    try { await pollShellEvents(); } catch (error) { /* the next one */ }
+    setTimeout(pollOn, window.CodohCall && CodohCall.active() ? 120 : 500);
+  };
+  pollOn();
   setInterval(refreshShellStatus, 10000);
 }
 
 window.CodohShell = {
   applyTheme,
   refreshStatus: refreshShellStatus,
-  renderVoicePill,
   openSettings,
 };
 

@@ -597,13 +597,71 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 > **Codoh is now its own app.** It lives in the same repository but runs separately:
 > `Codoh-Setup.exe`, or `python -m codoh run --show` from source. It has its own window and its own phone app
 > (port **8443**, next to Abdoh's on **443**; add each to the home screen separately). Both apps
-> share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once.
+> share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once. Either
+> installer puts Parakeet v3, the speech model, there.
 > Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
 > "tell Codoh to run the tests", "what is Codoh doing?", and spoken alerts when Codoh needs you
 > or is done (Settings → Codoh (Coding App) → Speak Codoh alerts through Abdoh). Where the text below says "the
 > Codoh page" or the phone's `</>` button, read: the Codoh app's window or its phone app.
 > The code is three packages: `abdoh_core` (shared), `abdoh` and `codoh`, which never import
 > each other.
+
+**The Codoh app's menu** is the three dots next to its name (above the chat while the chats list
+is hidden): the phone app, the link to Abdoh, spoken alerts on or off, themes, settings
+(**Ctrl+,**) and the version.
+
+**Themes** (Settings → Themes): five dark ones (Indigo Night, Abdoh Night, Neon Sunset, Deep Ocean,
+Ember), five light ones (Indigo Day, Abdoh Day, Cherry Blossom, Citrus, Lagoon), or follow Windows.
+A click colours the window and the phone app at once.
+
+**Dictation** (Settings → Voice & Dictation): pick the speech model (Parakeet v3 is recommended,
+and runs on the graphics card when Abdoh has downloaded the full-size model for it) and the
+microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
+listens with Windows' default one.
+
+**Voice calls** (the phone-handset button next to the microphone, and on the phone app next to
+its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
+over it. Quick things are answered at once without asking an AI: "what is Codoh doing?", "stop",
+"yes" or "no" when it is waiting for an approval, "hang up". Anything else goes to Codoh's
+orchestrator AI, which answers in a sentence or two and can act ("tell it to add a test"). Mute
+and End are on the call window; **Esc** ends it. Settings → Voice → "Talk over Codoh on a call"
+turns talking-over off (use it if Codoh cuts itself off on loud speakers; headphones are best).
+It needs a speech model (Settings → Voice & Dictation). On the desktop the call uses your
+microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
+only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
+
+**Where a chat runs** (the "Here / Cloud / Auto" button in the composer; Settings → General for
+new chats; the chat's menu on the phone): on this computer, in the cloud, or **Let Codoh choose**
+(a long job such as "migrate every page" goes to the cloud, a quick one stays; for a longer
+request the rule doesn't know, the orchestrator AI says). Typing a long job in a chat that runs
+here offers **Run it in the cloud**.
+
+In the cloud the chat's agent works on its maker's computers, with your own plan:
+
+1. Codoh pushes a copy of your folder as it is now, uncommitted work included, to a temporary
+   branch on the project's GitHub (`claude/codoh-…` or `codoh/cloud-…`). Your own branch and files
+   aren't touched. What `.gitignore` names stays here, and so do `.env` and key files. **In a
+   public repository that copy is public too.**
+2. The agent starts there and works on. Close Codoh or turn the computer off if you like: Codoh
+   picks the task up again when it's opened.
+3. When its work is back, the card offers **Bring back** (the changes go into your folder,
+   uncommitted: look them over in Changes), **Open a pull request**, and the task's own page. If
+   you changed the same lines meanwhile, nothing is put in and the card names the branch.
+
+More messages go on in the same task until you bring its work back. The temporary branch stays on
+GitHub until you delete it. Steps with several models always run on your computer.
+
+What each agent needs, once (**Set up the cloud** in the same menu, or Settings → AI → In the
+cloud, says what's missing and opens the right page or window):
+
+| Agent | Set up | Good to know |
+|---|---|---|
+| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
+| Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | its answer shows in the chat |
+| Antigravity | finish its first questions and sign in, in the window Codoh opens | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
+
+The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
+cloud runs here, and the chat says why.
 
 **Codoh** is a coding assistant like
 Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "find and fix the
@@ -1224,7 +1282,8 @@ keys, card numbers or health details unless you explicitly ask.
 **Long work goes on in the background.** "Find out what fills my SSD", "go through my
 Downloads and sort the PDFs": when the AI sees that something takes more than a minute, it
 says it's on it, and Abdoh listens to you again at once; a strip above the chat shows the work
-("Working in the background · 3 min · Running a command") with **Stop**. A reply that runs on
+("Working in the background · 3 min · Running a command") with **Stop**. When it ends, its card
+stays for a minute and then leaves by itself (or press ×). A reply that runs on
 longer than `claude.background_after_seconds` (45) without a word moves there by itself. You
 can ask other things meanwhile (another conversation of the AI answers), ask "how's the
 analysis going?", or say "stop the analysis". When it's done, Abdoh says so, with the answer
@@ -1288,6 +1347,10 @@ page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pa
 routine". "What are my deadlines?" is answered from what they last saw. Kept in
 `routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
 
+**Add a routine.** On the Browser page, **Add a routine** opens the same dialog as **Edit**: what
+it keeps track of, where it looks (one of your sites, or the web) and how often, and if you like a
+name, notes and a folder for its downloads.
+
 **Change a routine.** Every routine, the "Watch <site>" ones too, has an **Edit** button: its
 name, how often (a list from every 30 minutes to every week, or **Custom…** to type anything:
 "every 90 minutes", "twice a day", "weekdays at 8"; words Abdoh's own rules don't know go to the
@@ -1338,7 +1401,7 @@ app passwords: Abdoh then says so, and you connect again with a new one. **Send 
 asking** (`mail_send_without_asking`, off) lets Abdoh send without reading the email back first.
 
 **Calendar: Connect with Google.** Google's page opens in the browser; pick your account and
-tick every box (your calendar's events, and the list of your calendars). Google may say
+tick every box (your calendar's events, the list of your calendars, and your contacts). Google may say
 **"Google hasn't verified this app"**: click **Advanced**, then **Go to Abdoh**. The sign-in
 comes back to Abdoh on 127.0.0.1; the tokens are kept encrypted for your Windows user in
 `google/tokens.bin`, refreshed when they're used, never logged or shown. **Disconnect**
@@ -1396,6 +1459,14 @@ are one question that names them (the whole list goes in the chat), and your yes
 all. The calendar connected here is used with every AI. Claude Code with its own Google
 Calendar connector uses that one first, and this one when the connector isn't ready or fails.
 
+**People by name.** "Email Sam that I'm late", "invite Lea to dinner on Friday": Abdoh finds the
+address in your Google Contacts (the ones you saved, not everyone you ever wrote to), with every
+AI. When several people fit it asks which one, and when nobody does it offers names that sound
+like it. An email to an address it looked up is always read back first, also with **Send email
+without asking** on. The contact list itself isn't sent to the AI. Connected Google before this
+existed? Press **Reconnect** in Settings → Email and calendar once, and tick the contacts box.
+Claude Code's own Gmail and Calendar connectors don't use this look-up.
+
 **Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
 dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free
 (never over you or its own answer). A meeting link goes into the chat. Your phone gets it too.
@@ -1413,12 +1484,12 @@ and calendar connected, the brief is your reminders.
 **The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
 OAuth client; until it has one, the card says it isn't set up yet.
 1. In the Google Cloud console, make a project, and turn on the **Google Calendar API**
-   (APIs & Services → Library). Mail doesn't need Google's setup: it's IMAP with an app
+   and the **Google People API** (contacts) (APIs & Services → Library). Mail doesn't need Google's setup: it's IMAP with an app
    password.
 2. OAuth consent screen: **External**; the app's name (Abdoh), your email; add the scopes
-   `calendar.events` and `calendar.calendarlist.readonly`. Then **Publish app** to put it **In
+   `calendar.events`, `calendar.calendarlist.readonly` and `contacts.readonly`. Then **Publish app** to put it **In
    production**: in "Testing" every sign-in ends after 7 days. Unverified, up to 100 people can
-   use it; the calendar scopes are "sensitive", not "restricted", so Google's verification is
+   use it; these scopes are "sensitive", not "restricted", so Google's verification is
    free (a privacy policy page, a short video, a few days) and takes away the warning.
    The consent screen's Branding page needs the home page
    (`https://mohdessam77.github.io/abdoh_the_assistant/`), the privacy policy
@@ -1725,9 +1796,11 @@ pip install -e .[build]
 python scripts/build_app.py        # about 3 minutes; creates dist/Abdoh/Abdoh.exe
 ```
 
-The folder (about 950 MB) contains Abdoh and the models in your `models/` folder (the
-openWakeWord files, your `hey_abdoh.onnx` and the Parakeet speech model, so nothing downloads
-on the first start). Double-click `Abdoh.exe` to start it. It keeps your
+The folder (about 300 MB) contains Abdoh and the models in your `models/` folder (the
+openWakeWord files, your `hey_abdoh.onnx` and the English voice). The Parakeet speech model isn't
+in the folder: the installer downloads it once into the models folder shared with Codoh
+(`%LOCALAPPDATA%\AbdohSuite\models`), unless it's already there, so nothing downloads on the
+first start. Without the installer, copy `models\parakeet-tdt-0.6b-v3` there yourself. Double-click `Abdoh.exe` to start it. It keeps your
 `config.yaml`, `commands.yaml` and `.env` in `%APPDATA%\Abdoh` (created on first start), and a
 model you put in `%APPDATA%\Abdoh\models` is used instead of the bundled one. `Abdoh.exe install`
 adds the built app to the Start Menu.
@@ -1746,7 +1819,11 @@ python scripts/build_codoh_installer.py   # the same for Codoh: dist/Codoh-Setup
 ```
 
 Codoh's installer works the same way (its settings and chats in `%APPDATA%\Codoh` are kept), and
-neither installer touches the other app.
+neither installer touches the other app. Setup downloads Parakeet v3 (about
+670 MB) into the shared models folder once, skipping what's already there (the other app's install,
+or an update), so the installers stay small. It stays when you uninstall one of them. If that
+download fails, the app still installs and downloads the model from Settings; a silent install
+(`/VERYSILENT`) leaves it to Settings too.
 
 **To publish a release**, bump `__version__` in both `src/abdoh/__init__.py` and
 `src/codoh/__init__.py` to the same version (for example `0.3.1`; the build stops when the tag and
@@ -1845,13 +1922,13 @@ Developers can measure this themselves without a microphone:
 
 **Choosing the models yourself: Settings → Advanced** (collapsed, at the end). The speech
 recognition models that understand your languages, each with one line on what it's good at and
-what it needs (graphics card or processor, download size): Parakeet v3 (recommended, inside the
+what it needs (graphics card or processor, download size): Parakeet v3 (recommended, comes with the
 app), Parakeet v2 (English only), Canary 180M Flash and Canary 1B v2 (NVIDIA; one language at a
 time, since they must be told which), Whisper base, small, medium, large-v3 turbo and large-v3
 (any language; the large ones need a strong computer). **Download and use** downloads
 it in the background with a progress bar (**Cancel** stops it) while Abdoh keeps listening with
 the model it has, switches as soon as it's ready (no restart), and deletes the model it replaced
-if Abdoh had downloaded it. Abdoh never deletes a model that's in use, what's inside the app, or a
+if Abdoh had downloaded it. Abdoh never deletes a model that's in use, Parakeet v3, or a
 folder it didn't download itself (it marks its downloads with `.abdoh-download`). The same card
 switches between the natural voices (Piper), **Kokoro for English** (more natural American and
 British voices, 330 MB once, about as quick as Piper; German stays with Piper; pick the voice
@@ -2049,6 +2126,18 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- **Voice calls are tried only with test audio so far.** The turn-taking is tested with a scripted
+  microphone, not yet in a long real call. Codoh's talking-over check learns how loud its own voice
+  is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
+  speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
+  speed comes from short answers and the instant ones above.
+- **No cloud task has finished on a real account yet.** What Codoh does itself is tested (the copy,
+  the branch, waiting, bringing back), with stand-ins for the agents' programs. Real tries with
+  Claude Code stopped before the task began: Claude said its GitHub app isn't installed on the
+  repository, though GitHub lists it there. Codoh then removes the branch and says so.
+- **Switching a phone call between speaker and headphones** follows the phone's microphone list.
+  Phones differ: where it doesn't move the sound, use the phone's own sound switch.
 
 - Drawing on the screen and AI mouse/keyboard control are Windows only, and marks don't show
   over a game in exclusive full screen. Keeping marks out of screenshots needs Windows 10

@@ -71,6 +71,25 @@ def test_abdoh_and_codoh_installers_are_completely_isolated():
     assert "APPDATA" not in uninstall_section.upper()
 
 
+def test_both_installers_download_parakeet_once_into_the_shared_folder():
+    """Neither installer carries the model (one copy for both apps): setup downloads it only when
+    it isn't in the shared folder yet, checking every file."""
+    from abdoh_core.audio import gpu_model
+    from abdoh_core.audio.models import PARAKEET_V3_FILES
+
+    code = (ROOT / "installer" / "parakeet.iss").read_text(encoding="utf-8")
+    assert f"{gpu_model.REPO}/resolve/{gpu_model.REVISION}/" in code
+    assert r"{localappdata}\AbdohSuite\models\parakeet-tdt-0.6b-v3" in code
+    for name, size, sha in PARAKEET_V3_FILES:
+        assert f"'{name}', {size}" in code, name
+        assert sha == "" or sha in code, name
+    for app in ("abdoh", "codoh"):
+        iss = (ROOT / "installer" / f"{app}.iss").read_text(encoding="utf-8")
+        assert '#include "parakeet.iss"' in iss.split("[Code]", 1)[1]
+        assert "models" not in iss.split("[Files]", 1)[1].split("[Icons]", 1)[0]
+    assert not any("parakeet" in m for m in _load_script("build_app").BUNDLED_MODELS)
+
+
 # ----- 2. PyInstaller build split configs -----
 
 
