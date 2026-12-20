@@ -777,6 +777,7 @@
               state.tab = id;
               renderTabsBar();
               renderTab();
+              state.content.scrollTop = 0;
             },
           },
           label
@@ -806,8 +807,8 @@
       return;
     }
     state.tabBar = el("div", { class: "st-tabs" });
-    state.content = el("div", {}, el("p", { class: "muted" }, "Loading settings…"));
-    const wrap = el("div", {}, state.tabBar, el("div", { style: "padding-top:14px" }, state.content));
+    state.content = el("div", { class: "st-content" }, el("p", { class: "muted" }, "Loading settings…"));
+    const wrap = el("div", { class: "st-page" }, state.tabBar, state.content);
     renderTabsBar();
     state.dialog = openModal({
       title: "Codoh Settings",
