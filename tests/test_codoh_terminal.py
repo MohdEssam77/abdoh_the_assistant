@@ -52,7 +52,8 @@ def test_terminal_stop_terminates_running_process(tmp_path):
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
         snap = session.poll(0)
-        if any("started" in line["text"] for line in snap["lines"]):
+        # its output, not the command's own line: stopped earlier, Python hasn't started yet
+        if any(line["kind"] == "out" and "started" in line["text"] for line in snap["lines"]):
             break
         time.sleep(0.05)
     assert session.stop()["ok"] is True
