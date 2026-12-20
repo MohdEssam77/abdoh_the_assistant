@@ -1,0 +1,212 @@
+/* Offline demo backend for standalone Codoh Phone PWA (?demo, ?demo=pair, ?demo=install, ?demo=offline). */
+"use strict";
+
+(() => {
+  const kind = new URLSearchParams(location.search).get("demo") || "";
+  const now = Date.now() / 1000;
+  const PORTFOLIO = "C:/code/portfolio";
+  const NOTES = "C:/code/notes-app";
+  const CLAUDE = { agent: "claude", account: "claude", model: "opus" };
+  const CHATS = [
+    { id: "c1", title: "Add a dark mode", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "opus", mode: "ask", updated: now - 40, running: true, waiting: true },
+    { id: "c4", title: "Speed up the image loader", folder: PORTFOLIO, where: "portfolio", agent: "codex", account: "chatgpt", model: "gpt-5.5-codex", mode: "auto_edit", updated: now - 20, running: true },
+    { id: "c3", title: "Write tests for the parser", folder: NOTES, where: "notes-app", agent: "claude", account: "claude", model: "sonnet", mode: "ask", updated: now - 300, running: true, waiting: true },
+    { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false },
+  ];
+
+  const THEME_DIFF = "@@ -8,6 +8,12 @@ :root {\n :root {\n   --bg: #ffffff;\n   --text: #111827;\n+  --card: #f4f5f7;\n }\n+@media (prefers-color-scheme: dark) {\n+  :root { --bg: #0f1115; --text: #eceef3; }\n+}";
+  const HOOK_DIFF = "@@ -0,0 +1,10 @@\n+import { useState } from \"react\";\n+export function useTheme() {\n+  return useState(\"system\");\n+}";
+
+  function chatData(id) {
+    const base = { rev: 0, running: false, status: "", started: Date.now(), items: [], queue: [], paused: false };
+    if (id === "c1") {
+      return {
+        ...base,
+        running: true,
+        status: "Waiting for you",
+        started: Date.now() - 180000,
+        queue: [{ id: "q1", text: "Then update the README screenshot" }],
+        items: [
+          { id: "i1", kind: "user", text: "Add a dark mode that follows the system setting, with a toggle in the header." },
+          { id: "i2", kind: "assistant", by: CLAUDE, text: "I updated `src/styles/theme.css` and added `src/hooks/useTheme.ts`." },
+          { id: "i3", kind: "tool", kind_of: "edit", title: "src/styles/theme.css", status: "done", ok: true, diff: THEME_DIFF },
+          { id: "i4", kind: "approval", tool: "Bash", kind_of: "command", title: "npm test -- --watch=false", description: "Run the test suite", state: "waiting", suggestions: true, by: CLAUDE },
+        ],
+      };
+    }
+    if (id === "c3") {
+      return {
+        ...base,
+        running: true,
+        status: "Waiting for you",
+        started: Date.now() - 60000,
+        items: [
+          { id: "p1", kind: "user", text: "Write tests for the Markdown parser." },
+          { id: "p2", kind: "approval", tool: "AskUserQuestion", state: "waiting", by: { ...CLAUDE, model: "sonnet" }, questions: [
+            { header: "Test runner", question: "Which test runner should we use?", options: [
+              { label: "pytest (Recommended)", about: "Fast, concise tests" },
+              { label: "unittest", about: "Standard library" },
+            ] },
+          ] },
+        ],
+      };
+    }
+    return {
+      ...base,
+      items: [
+        { id: "x1", kind: "user", text: "Fix the double-submit bug in the contact form." },
+        { id: "x2", kind: "assistant", by: CLAUDE, text: "Disabled the submit button while sending and added a regression test." },
+        { id: "x3", kind: "done", seconds: 92 },
+      ],
+    };
+  }
+
+  const chats = new Map();
+  const chatOf = (id) => {
+    if (!chats.has(id)) {
+      const d = chatData(id);
+      d.items = d.items.map((item, n) => ({ ...item, rev: n + 1 }));
+      d.rev = d.items.length;
+      chats.set(id, d);
+    }
+    return chats.get(id);
+  };
+
+  let pulse = 1;
+  let seq = 0;
+  function change(id, item) {
+    const d = chatOf(id);
+    d.rev += 1;
+    pulse += 1;
+    const at = d.items.findIndex((i) => i.id === item.id);
+    const next = { ...(at >= 0 ? d.items[at] : {}), ...item, rev: d.rev };
+    if (at >= 0) d.items[at] = next;
+    else d.items.push(next);
+  }
+
+  const MODELS = [
+    { account: "claude", name: "Claude (Max plan)", ready: true, models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }] },
+    { account: "chatgpt", name: "ChatGPT (Plus)", ready: true, models: [{ id: "gpt-5.5-codex", name: "GPT-5.5 Codex" }] },
+  ];
+  const TREE = {
+    "": [["src", "dir"], ["README.md", 1240, "modified"], ["package.json", 820]],
+    src: [["theme.css", 940, "modified"], ["useTheme.ts", 320, "added"]],
+  };
+  const ALL_FILES = ["README.md", "package.json", "src/theme.css", "src/useTheme.ts"];
+  const CHANGES = {
+    branch: "feature/dark-mode",
+    ahead: 1,
+    behind: 0,
+    conflicts: [],
+    staged: [{ path: "src/useTheme.ts", status: "A" }],
+    unstaged: [{ path: "src/theme.css", status: "M" }],
+    untracked: [],
+  };
+  const DIFFS = { "src/theme.css": THEME_DIFF, "src/useTheme.ts": HOOK_DIFF };
+  let termLines = [{ n: 1, kind: "cmd", text: "› npm test" }, { n: 2, text: "✓ 48 passed" }];
+
+  function slim(c) {
+    const d = chatOf(c.id);
+    const waiting = d.items.find((i) => i.kind === "approval" && i.state === "waiting");
+    return { id: c.id, status: d.status, seconds: (Date.now() - d.started) / 1000, needs: waiting ? [waiting] : [] };
+  }
+
+  function codohApi(method, path, body = {}) {
+    const url = new URL(path, "http://demo");
+    const p = url.pathname;
+    const arg = (k) => url.searchParams.get(k) || "";
+    if (p === "/api/codoh") {
+      return {
+        ok: true,
+        chats: CHATS,
+        live: CHATS.filter((c) => c.running).map(slim),
+        pulse: String(pulse),
+        limited: "",
+        folders: [
+          { path: PORTFOLIO, name: "portfolio", chats: CHATS.filter((c) => c.folder === PORTFOLIO).length },
+          { path: NOTES, name: "notes-app", chats: CHATS.filter((c) => c.folder === NOTES).length },
+        ],
+      };
+    }
+    if (p === "/api/codoh/chat") {
+      const c = CHATS.find((x) => x.id === arg("id"));
+      if (!c) return { ok: false, error: "That chat is gone." };
+      const d = chatOf(c.id);
+      const since = Number(arg("since") || 0);
+      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, items: d.items.filter((i) => i.rev > since) };
+    }
+    if (p === "/api/codoh/folder") return { ok: true, git: { branch: "feature/dark-mode", changed: 2 } };
+    if (p === "/api/codoh/models") return { ok: true, accounts: MODELS };
+    if (p === "/api/codoh/find") {
+      if (arg("all")) return { ok: true, files: ALL_FILES, folders: ["src/"] };
+      const words = arg("q").toLowerCase();
+      return { ok: true, files: ALL_FILES.filter((f) => f.toLowerCase().includes(words)) };
+    }
+    if (p === "/api/codoh/tree") {
+      const rel = arg("rel");
+      return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
+    }
+    if (p === "/api/codoh/file") {
+      const file = arg("path");
+      if (arg("as") === "doc") return { ok: true, text: "# Portfolio\n\nStandalone Codoh Phone PWA demo." };
+      const lines = (DIFFS[file] || "// demo file").split("\n");
+      return { ok: true, lines, lang: file.split(".").pop(), start: 1, end: lines.length, total: lines.length, truncated: false };
+    }
+    if (p === "/api/codoh/changes") return { ok: true, ...CHANGES };
+    if (p === "/api/codoh/diff") return { ok: true, text: DIFFS[arg("path")] || THEME_DIFF };
+    if (p === "/api/codoh/log") return { ok: true, commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
+    if (p === "/api/codoh/show") return { ok: true, hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", message: "Add dark mode toggle", author: "You", time: now - 1200, files: [{ path: "src/theme.css", state: "M", added: 6, removed: 0 }] };
+    if (p === "/api/codoh/term/list") return { ok: true, terminals: [{ id: "t1", name: "shell" }], active_id: "t1" };
+    if (p === "/api/codoh/term/poll") return { ok: true, cwd: PORTFOLIO, lines: termLines.filter((l) => l.n > Number(arg("since") || 0)) };
+    if (p === "/api/codoh/term") {
+      if (body.op === "run") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› ${body.command}` }, { n: termLines.length + 2, text: "(demo output)" });
+      if (body.op === "clear") termLines = [];
+      return { ok: true, id: "t1" };
+    }
+    if (p === "/api/codoh/answer") {
+      change(body.id, { id: body.item, state: body.decision === "deny" ? "denied" : "allowed", answers: body.answers || {} });
+      const row = CHATS.find((c) => c.id === body.id);
+      if (row) row.waiting = false;
+      return { ok: true };
+    }
+    if (p === "/api/codoh/send") {
+      const d = chatOf(body.id);
+      change(body.id, { id: `u${d.rev + 1}`, kind: "user", text: body.text, attachments: body.attachments || [] });
+      d.running = true;
+      d.status = "Thinking";
+      return { ok: true };
+    }
+    if (p === "/api/codoh/stop") {
+      const d = chatOf(body.id);
+      d.running = false;
+      return { ok: true };
+    }
+    if (p === "/api/codoh/new") {
+      const id = `c${CHATS.length + 10}`;
+      CHATS.unshift({ id, title: body.text ? body.text.slice(0, 40) : "New chat", folder: body.folder, where: body.folder.split("/").pop(), agent: "claude", account: body.account || "claude", model: body.model || "opus", mode: body.mode || "ask", updated: Date.now() / 1000, running: Boolean(body.text) });
+      chats.set(id, { rev: 0, running: Boolean(body.text), status: "Thinking", started: Date.now(), items: [], queue: [], paused: false });
+      if (body.text) change(id, { id: "n1", kind: "user", text: body.text });
+      return { ok: true, chat: id };
+    }
+    return { ok: true };
+  }
+
+  window.CodohDemo = {
+    key: () => (kind === "pair" || kind === "install" ? null : "demo-codoh-key"),
+    async api(method, path, body) {
+      await new Promise((r) => setTimeout(r, 40));
+      if (path === "/api/pair") return { key: "demo-codoh-key" };
+      if (path === "/api/state") return { app: "Codoh", boot: "demo", seq, theme: "system", phone: "iPhone", phone_id: "demo-phone" };
+      if (path.startsWith("/api/events")) {
+        if (kind === "offline") throw new TypeError("Failed to fetch");
+        await new Promise((r) => setTimeout(r, 1000));
+        return { boot: "demo", seq, events: [] };
+      }
+      if (path === "/api/push") return { ok: true, key: "demo", on: method === "POST" ? !body.off : kind === "notify" };
+      if (path === "/api/voice" || path === "/api/codoh/dictate") return { ok: true, text: "run the tests and check dark mode contrast" };
+      if (path === "/api/presence" || path === "/api/forget") return { ok: true };
+      if (path.startsWith("/api/codoh")) return codohApi(method, path, body);
+      return { ok: true };
+    },
+  };
+})();

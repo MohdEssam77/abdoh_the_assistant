@@ -1,0 +1,1684 @@
+/* Standalone Codoh Phone PWA workspace view: opens straight into Codoh's chats & projects home,
+   live chat thread (long polls), Markdown rendering, message routing, new chats with model/mode,
+   dictation via /api/voice, and workspace tabs (Changes, Files, History, Terminal). */
+"use strict";
+
+window.PhoneCodoh = (() => {
+  let MD = window.AbdohMarkdown;
+  let MN = window.CodohMentions;
+  let GG = window.GitGraph;
+  const WAIT = 25;
+  const CACHE = "codoh.phone.";
+  const LANES = 5;
+  const AGENTS = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", chatgpt: "ChatGPT" };
+  const MODES = [
+    ["ask", "Ask first", "It asks before it changes files or runs commands"],
+    ["auto_edit", "Auto-edit", "It changes files by itself, asks before commands"],
+    ["plan", "Plan only", "It reads and plans, changes nothing"],
+    ["full", "Full access", "It does everything without asking"],
+  ];
+  const EFFORTS = [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
+  const ROUTES = {
+    auto: ["Auto", "Codoh picks"],
+    steer: ["Add to task", "The agent gets it now"],
+    side: ["Ask on the side", "Answered here, not disturbing it"],
+    after: ["Send after", "When this reply ends"],
+    noted: ["Noted", "Just a 👍"],
+    stop: ["Stop & send", "Stops, then sends this"],
+  };
+  const CAPTIONS = {
+    deciding: "Deciding…",
+    pending: "Adding it at the next pause",
+    on_card: "With the approval",
+    delivered: "Added to the task",
+    done: "Added to the task",
+    answering: "Answering on the side…",
+    answered: "Answered on the side",
+    noted: "Noted",
+    not_sent: "Not sent",
+  };
+  const MOVABLE = ["deciding", "pending", "on_card", "noted", "not_sent", "answered"];
+  const DID = {
+    read: ["Read", "file", "files"],
+    search: ["Searched", "time", "times"],
+    list: ["Looked in", "folder", "folders"],
+    edit: ["Edited", "file", "files"],
+    write: ["Wrote", "file", "files"],
+    command: ["Ran", "command", "commands"],
+    web: ["Looked up", "page", "pages"],
+    task: ["Ran", "task", "tasks"],
+    todo: ["Planned", "list", "lists"],
+    other: ["Used", "tool", "tools"],
+  };
+  const DOING = {
+    read: "Reading",
+    search: "Searching",
+    list: "Looking in",
+    edit: "Editing",
+    write: "Writing",
+    command: "Running",
+    web: "Looking up",
+    task: "Working on",
+    todo: "Planning",
+    other: "Using",
+  };
+  const I = {
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+    send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>',
+    mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    clip: '<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+    folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+    file: '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5"/>',
+    branch: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-11 6"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    down: '<path d="M6 9l6 6 6-6"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+    sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/>',
+    chev: '<path d="M9 6l6 6-6 6"/>',
+    term: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
+    up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    arrow: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4.5V9h-4.5"/>',
+    code: '<path d="M8.4 7.2 3.2 12l5.2 4.8M14.2 5.4 9.8 18.6M15.6 7.2 20.8 12l-5.2 4.8"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+    undo: '<path d="M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/>',
+    save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
+    at: '<circle cx="12" cy="12" r="3.6"/><path d="M15.6 12v1.5a2.6 2.6 0 0 0 5.2 0V12a8.8 8.8 0 1 0-3.4 7"/>',
+    history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4.5V9h4.5M12 8v4.5l3 1.5"/>',
+  };
+  const icon = (name, cls = "") => el("span", { class: `pc-i ${cls}`, "aria-hidden": "true", html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[name] || ""}</svg>` });
+  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"><path d="M8.4 7.2 3.2 12l5.2 4.8"/><path d="M14.2 5.4 9.8 18.6"/><path d="M15.6 7.2 20.8 12l-5.2 4.8"/></svg>' });
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
+  const short = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || path;
+  const agentName = (a) => AGENTS[a] || a || "Codoh";
+  const modelName = (c) => (c && c.model ? String(c.model).replace(/^claude-/, "").replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()) : agentName(c && c.agent));
+  const clock = (s) => { s = Math.max(0, Math.round(s || 0)); return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+  const ago = (t) => { const s = Date.now() / 1000 - (t || 0); return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+  const store = {
+    get: (k, d = null) => { try { const v = localStorage.getItem(CACHE + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: (k, v) => { try { localStorage.setItem(CACHE + k, JSON.stringify(v)); } catch (e) { /* storage full */ } },
+  };
+
+  const P = {
+    open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
+    chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", seconds: 0, queue: [], paused: false,
+    route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
+    models: null, control: null, term: { id: "", since: 0, timer: null },
+  };
+
+  async function call(method, path, body, opts) {
+    try {
+      return await api(method, path, body, opts);
+    } catch (error) {
+      if (error instanceof Unpaired) { unpaired(); throw error; }
+      throw error;
+    }
+  }
+  async function tryCall(method, path, body, what = "") {
+    try {
+      const r = await call(method, path, body);
+      if (r && r.ok === false && r.error) toast(r.error);
+      return r;
+    } catch (error) {
+      if (!(error instanceof Unpaired)) toast(error.shown ? error.message : what || "Can't reach Codoh right now.");
+      return null;
+    }
+  }
+  const q = (params) => Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+
+  /* ---------- view stack ---------- */
+
+  const root = () => document.getElementById("codoh-view");
+
+  function push(view, { replace = false } = {}) {
+    const box = root();
+    if (replace) for (const v of P.views.splice(0)) v.node.remove();
+    view.node.classList.add("pc-view");
+    if (P.views.length) view.node.classList.add("pc-in");
+    box.append(view.node);
+    P.views.push(view);
+    requestAnimationFrame(() => view.node.classList.remove("pc-in"));
+    if (view.shown) view.shown();
+    return view;
+  }
+
+  function pop() {
+    if (P.views.length <= 1) return;
+    const view = P.views.pop();
+    if (view.gone) view.gone();
+    view.node.classList.add("pc-out");
+    setTimeout(() => view.node.remove(), 260);
+    const top = P.views[P.views.length - 1];
+    if (top && top.back) top.back();
+  }
+
+  function edgeSwipe(box) {
+    let start = null;
+    box.addEventListener("touchstart", (e) => {
+      const t = e.touches[0];
+      start = t.clientX < 22 && P.views.length > 1 ? { x: t.clientX, y: t.clientY, view: P.views[P.views.length - 1].node } : null;
+    }, { passive: true });
+    box.addEventListener("touchmove", (e) => {
+      if (!start) return;
+      const dx = e.touches[0].clientX - start.x;
+      if (Math.abs(e.touches[0].clientY - start.y) > 60 && dx < 30) { start = null; return; }
+      start.view.style.transform = `translateX(${Math.max(0, dx)}px)`;
+      start.dx = dx;
+    }, { passive: true });
+    box.addEventListener("touchend", () => {
+      if (!start) return;
+      const { view, dx } = start;
+      view.style.transform = "";
+      if (dx > 90) pop();
+      start = null;
+    });
+  }
+
+  function header({ title, sub = "", back = true, right = [] }) {
+    return el("header", { class: "pc-head" },
+      back ? el("button", { class: "pc-btn", type: "button", "aria-label": "Back", onclick: pop }, icon("back")) : brandLogo(),
+      el("div", { class: "pc-head-title" },
+        el("b", {}, title),
+        back ? (sub ? el("small", {}, sub) : null)
+          : el("small", {}, el("i", { class: `dot ${S.online === false ? "off" : "on"}`, id: "pc-conn-dot" }), el("span", { id: "pc-conn-text" }, S.online === false ? "Offline — trying again…" : sub || "Connected to your computer"))
+      ),
+      ...right);
+  }
+
+  function sheet(title, body, { actions = null, tall = false } = {}) {
+    const back = el("div", { class: "pc-sheet-back", onclick: (e) => { if (e.target === back) shut(); } });
+    const box = el("div", { class: `pc-sheet${tall ? " tall" : ""}`, role: "dialog", "aria-label": title },
+      el("div", { class: "pc-grip" }), title ? el("h3", {}, title) : null, body, actions ? el("div", { class: "pc-sheet-actions" }, actions) : null);
+    back.append(box);
+    root().append(back);
+    requestAnimationFrame(() => back.classList.add("on"));
+    let y0 = null;
+    box.addEventListener("touchstart", (e) => { y0 = box.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+    box.addEventListener("touchmove", (e) => { if (y0 !== null) { const d = e.touches[0].clientY - y0; if (d > 0) box.style.transform = `translateY(${d}px)`; } }, { passive: true });
+    box.addEventListener("touchend", (e) => {
+      if (y0 === null) return;
+      const d = (e.changedTouches[0] || {}).clientY - y0;
+      box.style.transform = "";
+      if (d > 110) shut();
+      y0 = null;
+    });
+    function shut() { back.classList.remove("on"); setTimeout(() => back.remove(), 260); }
+    return { shut, box };
+  }
+
+  function choose(title, options) {
+    const s = sheet(title, el("div", { class: "pc-choices" }, options.map((o) => el("button", {
+      class: `pc-choice${o.danger ? " danger" : ""}${o.on ? " on" : ""}`, type: "button",
+      onclick: () => { s.shut(); o.run(); },
+    }, o.icon ? icon(o.icon) : null, el("span", {}, el("b", {}, o.label), o.line ? el("small", {}, o.line) : null), o.on ? icon("check") : null))));
+    return s;
+  }
+
+  function confirmSheet(title, text, yes, run, danger = true) {
+    const s = sheet(title, el("p", { class: "pc-muted" }, text), {
+      actions: [
+        el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "Cancel"),
+        el("button", { class: `pc-b ${danger ? "danger" : "primary"}`, type: "button", onclick: () => { s.shut(); run(); } }, yes),
+      ],
+    });
+  }
+
+  function ask(title, value = "", placeholder = "") {
+    return new Promise((done) => {
+      const input = el("input", { class: "pc-input", value, placeholder, "aria-label": title });
+      const s = sheet(title, input, {
+        actions: [
+          el("button", { class: "pc-b", type: "button", onclick: () => { s.shut(); done(null); } }, "Cancel"),
+          el("button", { class: "pc-b primary", type: "button", onclick: () => { s.shut(); done(input.value.trim()); } }, "OK"),
+        ],
+      });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { s.shut(); done(input.value.trim()); } });
+      setTimeout(() => input.focus(), 250);
+    });
+  }
+
+  const skeleton = (n = 4) => el("div", { class: "pc-skel" }, Array.from({ length: n }, (_, i) => el("i", { style: `width:${90 - (i % 3) * 18}%` })));
+  const empty = (text) => el("p", { class: "pc-empty" }, text);
+
+  /* ---------- open & close ---------- */
+
+  function open(chat = "", item = "") {
+    const box = root();
+    if (!box) return;
+    P.open = true;
+    MD = window.AbdohMarkdown;
+    MN = window.CodohMentions;
+    GG = window.GitGraph;
+    box.hidden = false;
+    if (!box.dataset.ready) { box.dataset.ready = "1"; edgeSwipe(box); }
+    if (!P.views.length) push(homeView(), { replace: true });
+    if (chat) openChat(chat, item);
+  }
+
+  function close() {
+    P.open = false;
+    P.gen++; P.homeGen++; P.chatGen++;
+    clearInterval(P.term.timer);
+    for (const v of P.views.splice(0)) { if (v.gone) v.gone(); v.node.remove(); }
+    const box = root();
+    if (box) box.replaceChildren();
+  }
+
+  /* ---------- home ---------- */
+
+  function homeView() {
+    const list = el("div", { class: "pc-scroll", id: "pc-home" });
+    const search = el("input", { class: "pc-search", type: "search", placeholder: "Search chats", "aria-label": "Search chats" });
+    const view = {
+      node: el("section", { class: "pc-home" },
+        header({
+          title: "Codoh",
+          sub: "Connected to your computer",
+          back: false,
+          right: [
+            el("button", { class: "pc-btn", type: "button", "aria-label": "Phone settings", onclick: () => window.CodohPhoneShell && window.CodohPhoneShell.openMenu() }, icon("dots")),
+            el("button", { class: "pc-btn accent", type: "button", "aria-label": "New chat", onclick: () => newChatSheet() }, icon("plus")),
+          ],
+        }),
+        el("label", { class: "pc-searchbar" }, icon("search"), search),
+        list
+      ),
+      shown: () => { drawHome(); homeLoop(); },
+      back: () => { drawHome(); homeLoop(); },
+      gone: () => { P.homeGen++; },
+    };
+    search.addEventListener("input", () => drawHome());
+    pullToRefresh(list, async () => { P.pulse = ""; await loadHome(); });
+    view.search = search;
+    return view;
+  }
+
+  async function loadHome(wait = 0) {
+    const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
+    if (!data || !data.ok) return;
+    P.home = data;
+    P.pulse = data.pulse || "";
+    store.set("home", data);
+    drawHome();
+  }
+
+  async function homeLoop() {
+    const gen = ++P.homeGen;
+    let wait = 0;
+    while (P.open && gen === P.homeGen) {
+      try {
+        await loadHome(wait);
+        wait = WAIT;
+        if (DEMO) await sleep(2500);
+      } catch (error) {
+        if (error instanceof Unpaired) return;
+        const list = document.getElementById("pc-home");
+        if (list && !P.home) list.replaceChildren(empty(error.shown ? error.message : "Can't reach Codoh right now."));
+        await sleep(3000);
+      }
+    }
+  }
+
+  function drawHome() {
+    const list = document.getElementById("pc-home");
+    if (!list) return;
+    const h = P.home;
+    if (!h) { list.replaceChildren(skeleton(6)); return; }
+    const view = P.views[0];
+    const words = (view && view.search ? view.search.value : "").toLowerCase().split(/\s+/).filter(Boolean);
+    const match = (c) => words.every((w) => `${c.title} ${c.where}`.toLowerCase().includes(w));
+    const chats = (h.chats || []).filter(match);
+    const live = new Map((h.live || []).map((l) => [l.id, l]));
+    const nodes = [];
+    if (h.limited) nodes.push(el("p", { class: "pc-banner warn" }, `Rate limit reached ${h.limited}.`));
+    const needs = chats.filter((c) => (live.get(c.id) || { needs: [] }).needs.length);
+    if (needs.length) {
+      nodes.push(el("h4", { class: "pc-section warn" }, "Needs you"));
+      for (const c of needs) for (const card of live.get(c.id).needs) nodes.push(needCard(c, card));
+    }
+    const working = chats.filter((c) => c.running && !needs.includes(c));
+    if (working.length) {
+      nodes.push(el("h4", { class: "pc-section" }, "Working now"));
+      for (const c of working) nodes.push(chatRow(c, live.get(c.id)));
+    }
+    const folders = h.folders || [];
+    nodes.push(el("h4", { class: "pc-section" }, "Projects"));
+    if (!folders.length) nodes.push(empty("Open a project in Codoh on your computer first; then its chats show here."));
+    const shut = store.get("shut", {});
+    for (const f of folders) {
+      const mine = chats.filter((c) => c.folder === f.path);
+      if (words.length && !mine.length) continue;
+      const isShut = shut[f.path] && !words.length;
+      const head = el("button", { class: `pc-project${isShut ? " shut" : ""}`, type: "button" },
+        icon("down", "pc-caret"), icon("folder"), el("b", {}, f.name), el("small", { class: "pc-git", "data-folder": f.path }, ""),
+        el("span", { class: "pc-count" }, plural(f.chats || mine.length, "chat")));
+      head.addEventListener("click", () => { const s = store.get("shut", {}); s[f.path] = !s[f.path]; store.set("shut", s); drawHome(); });
+      longPress(head, () => projectMenu(f));
+      nodes.push(head);
+      if (!isShut) {
+        if (!mine.length) nodes.push(el("p", { class: "pc-empty small" }, "No chats yet."));
+        for (const c of mine) nodes.push(chatRow(c, live.get(c.id)));
+        nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), `New chat in ${f.name}`));
+      }
+    }
+    list.replaceChildren(...nodes);
+    for (const f of folders) folderGit(f.path);
+  }
+
+  const gitCache = new Map();
+  async function folderGit(path) {
+    const show = (g) => {
+      const node = document.querySelector(`.pc-git[data-folder="${CSS.escape(path)}"]`);
+      if (node && g) node.textContent = g.branch ? `⎇ ${g.branch}${g.changed ? ` · ${g.changed} changed` : ""}` : "";
+    };
+    const known = gitCache.get(path);
+    if (known && Date.now() - known.at < 30000) return show(known.git);
+    gitCache.set(path, { at: Date.now(), git: known ? known.git : null });
+    try {
+      const info = await api("GET", `/api/codoh/folder?${q({ folder: path })}`);
+      const g = info && (info.git || info);
+      const git = g && g.branch ? { branch: g.branch, changed: g.changed || g.changes || 0 } : null;
+      gitCache.set(path, { at: Date.now(), git });
+      show(git);
+    } catch (e) { /* no git line */ }
+  }
+
+  function chatRow(c, live) {
+    const state = c.waiting ? "needs" : c.running ? "running" : "";
+    const line = live && live.status ? `${live.status} · ${clock(live.seconds)}` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
+    const row = el("div", { class: "pc-swipe" },
+      el("div", { class: "pc-swipe-actions" },
+        el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
+        el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
+      el("button", { class: `pc-chat ${state}`, type: "button", onclick: () => openChat(c.id) },
+        logo({ agent: c.agent, account: c.account, model: c.model }),
+        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title), el("small", {}, line)),
+        el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null, el("small", {}, ago(c.updated)))));
+    swipeRow(row);
+    return row;
+  }
+
+  function swipeRow(row) {
+    const front = row.lastChild;
+    let x0 = null, dx = 0;
+    front.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; dx = 0; front.style.transition = "none"; }, { passive: true });
+    front.addEventListener("touchmove", (e) => {
+      if (x0 === null) return;
+      dx = Math.min(0, e.touches[0].clientX - x0 + (row.classList.contains("open") ? -150 : 0));
+      row.classList.add("drag");
+      front.style.transform = `translateX(${Math.max(-170, dx)}px)`;
+    }, { passive: true });
+    front.addEventListener("touchend", () => {
+      front.style.transition = ""; front.style.transform = "";
+      setTimeout(() => row.classList.remove("drag"), 320);
+      if (x0 === null) return;
+      x0 = null;
+      const wasOpen = row.classList.contains("open");
+      if (dx < -60) {
+        document.querySelectorAll(".pc-swipe.open").forEach((r) => r !== row && r.classList.remove("open"));
+        row.classList.add("open");
+      } else if (wasOpen || dx > -8) row.classList.remove("open");
+    });
+    front.addEventListener("click", (e) => { if (row.classList.contains("open")) { e.stopImmediatePropagation(); row.classList.remove("open"); } }, true);
+  }
+
+  function longPress(node, run) {
+    let timer = null;
+    node.addEventListener("touchstart", () => { timer = setTimeout(() => { timer = null; if (navigator.vibrate) navigator.vibrate(12); run(); }, 550); }, { passive: true });
+    for (const kind of ["touchend", "touchmove", "touchcancel"]) node.addEventListener(kind, () => clearTimeout(timer), { passive: true });
+    node.addEventListener("contextmenu", (e) => { e.preventDefault(); run(); });
+  }
+
+  function pullToRefresh(scroll, run) {
+    let y0 = null, d = 0;
+    const tip = el("div", { class: "pc-pull" }, icon("refresh"));
+    scroll.before(tip);
+    scroll.addEventListener("touchstart", (e) => { y0 = scroll.scrollTop <= 0 ? e.touches[0].clientY : null; d = 0; }, { passive: true });
+    scroll.addEventListener("touchmove", (e) => {
+      if (y0 === null) return;
+      d = Math.max(0, Math.min(110, e.touches[0].clientY - y0));
+      tip.style.height = `${d * 0.6}px`;
+      tip.classList.toggle("ready", d > 80);
+    }, { passive: true });
+    scroll.addEventListener("touchend", async () => {
+      if (y0 === null) return;
+      y0 = null;
+      if (d > 80) { tip.classList.add("busy"); try { await run(); } catch (e) { /* retry loop handles */ } }
+      tip.classList.remove("busy", "ready");
+      tip.style.height = "0";
+    });
+  }
+
+  function needCard(c, card) {
+    return el("div", { class: "pc-need" },
+      el("button", { class: "pc-need-head", type: "button", onclick: () => openChat(c.id, card.id) },
+        icon("folder"), el("small", {}, `${c.where} · ${c.title}`), icon("chev")),
+      askBody(c.id, card, true));
+  }
+
+  function projectMenu(f) {
+    choose(f.name, [
+      { label: "New chat here", icon: "plus", run: () => newChatSheet(f.path) },
+      { label: "Remove project", line: "Its chats are deleted; the folder stays", icon: "trash", danger: true,
+        run: () => confirmSheet(`Remove ${f.name}?`, `Codoh forgets this project and deletes its ${plural(f.chats || 0, "chat")}. The folder and its files stay on your computer.`,
+          "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { toast(`${f.name} removed`); P.pulse = ""; loadHome(); } }) },
+    ]);
+  }
+
+  async function renameChat(c) {
+    const title = await ask("Rename chat", c.title);
+    if (!title) return;
+    const r = await tryCall("POST", "/api/codoh/rename", { id: c.id, title });
+    if (r && r.ok) { c.title = title; if (P.chat && P.chat.id === c.id) { P.chat.title = title; drawChatHead(); } P.pulse = ""; drawHome(); }
+  }
+
+  function deleteChat(c) {
+    confirmSheet("Delete this chat?", `“${c.title}” goes, with its messages. Nothing in the project changes.`, "Delete", async () => {
+      const r = await tryCall("POST", "/api/codoh/delete", { id: c.id });
+      if (r && r.ok) {
+        if (P.chatId === c.id) pop();
+        P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);
+        drawHome();
+      }
+    });
+  }
+
+  /* ---------- new chat ---------- */
+
+  async function loadModels() {
+    if (P.models) return P.models;
+    try { const r = await call("GET", "/api/codoh/models"); P.models = (r && r.accounts) || []; } catch (e) { P.models = []; }
+    return P.models;
+  }
+
+  function newChatSheet(folder = "") {
+    const h = P.home || { folders: [] };
+    const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), files: [] };
+    if (!(h.folders || []).some((f) => f.path === pick.folder)) pick.folder = ((h.folders || [])[0] || {}).path || "";
+    const text = el("textarea", { class: "pc-input pc-prompt", rows: 4, placeholder: "What should Codoh do?", "aria-label": "What should Codoh do?" });
+    const chips = el("div", { class: "pc-chips" });
+    const files = el("div", { class: "pc-atts" });
+    const draw = () => {
+      const f = (h.folders || []).find((x) => x.path === pick.folder);
+      const mode = MODES.find((m) => m[0] === pick.mode) || MODES[0];
+      chips.replaceChildren(
+        el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.path, icon: "folder", on: x.path === pick.folder, run: () => { pick.folder = x.path; draw(); } }))) }, icon("folder"), f ? f.name : "Pick a project"),
+        el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(), pick, (m) => { Object.assign(pick, m); draw(); }) }, icon("sparkle"), pick.name),
+        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; draw(); } }))) }, mode[1]));
+      files.replaceChildren(...pick.files.map((x, n) => el("span", { class: "pc-att" }, icon("file"), x.name,
+        el("button", { type: "button", "aria-label": `Remove ${x.name}`, onclick: () => { pick.files.splice(n, 1); draw(); } }, icon("x")))));
+    };
+    draw();
+    const s = sheet("New chat", el("div", { class: "pc-new" }, chips, text, files,
+      el("div", { class: "pc-row" },
+        el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles((got) => { pick.files.push(...got); draw(); }) }, icon("clip")),
+        dictateButton(text), el("span", { class: "pc-spacer" }),
+        el("button", { class: "pc-b primary", type: "button", onclick: async (e) => {
+          if (!pick.folder) return toast("Pick a project first.");
+          e.currentTarget.disabled = true;
+          store.set("lastFolder", pick.folder); store.set("mode", pick.mode);
+          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, text: pick.files.length ? "" : text.value.trim() });
+          e.currentTarget.disabled = false;
+          if (!made || !made.ok) return;
+          s.shut();
+          if (pick.files.length && (text.value.trim() || pick.files.length)) {
+            const sent = [];
+            for (const f of pick.files) { const a = await tryCall("POST", "/api/codoh/attach", { id: made.chat, ...f }); if (a && a.ok) sent.push(a.attachment); }
+            await tryCall("POST", "/api/codoh/send", { id: made.chat, text: text.value.trim(), attachments: sent });
+          }
+          P.pulse = "";
+          openChat(made.chat);
+        } }, "Start"))), { tall: true });
+    setTimeout(() => text.focus(), 300);
+  }
+
+  function modelSheet(groups, current, done) {
+    const options = [{ label: "Default model", line: "The one Codoh picks for the plan", on: !current.model, run: () => done({ account: "", model: "", name: "Default model" }) }];
+    for (const g of groups) {
+      if (!g.ready) continue;
+      for (const m of g.models.slice(0, 30)) options.push({ label: m.name, line: g.name, on: current.model === m.id && current.account === g.account, run: () => done({ account: g.account, model: m.id, name: m.name }) });
+    }
+    if (options.length === 1) options.push({ label: "No other models are ready", line: "Set them up in Codoh on your computer", run: () => {} });
+    choose("Model", options);
+  }
+
+  function pickFiles(done) {
+    const input = el("input", { type: "file", multiple: true, accept: "image/*,.txt,.md,.pdf,.json,.csv,.log,.py,.js,.ts,.html,.css" });
+    input.addEventListener("change", async () => {
+      const out = [];
+      for (const file of input.files) {
+        try { out.push(await readFile(file)); } catch (e) { toast(e.message || `Couldn't read ${file.name}.`); }
+      }
+      if (out.length) done(out);
+    });
+    input.click();
+  }
+
+  async function readFile(file) {
+    if (file.type.startsWith("image/") && file.type !== "image/gif") {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const canvas = el("canvas", { width: Math.round(img.width * scale), height: Math.round(img.height * scale) });
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const data = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+      return { name: file.name.replace(/\.\w+$/, "") + ".jpg", data, mime: "image/jpeg" };
+    }
+    if (file.size > 1400000) throw new Error(`${file.name} is too big to send from the phone.`);
+    const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = bad; r.readAsDataURL(file); });
+    return { name: file.name, data, mime: file.type || "application/octet-stream" };
+  }
+
+  /* Dictation via standalone Codoh /api/voice (CodohVoiceService STT). */
+  function dictateButton(box) {
+    const state = { on: false, stream: null, node: null, src: null, chunks: [], rate: 16000 };
+    const button = el("button", { class: "pc-btn", type: "button", "aria-label": "Dictate" }, icon("mic"));
+    button.addEventListener("click", async () => {
+      if (!state.on) {
+        try {
+          state.stream = await openMic();
+        } catch (error) { return toast(error.message || "The microphone isn't available."); }
+        state.chunks = [];
+        if (state.stream) {
+          const ctx = audioContext();
+          state.rate = ctx.sampleRate;
+          state.src = ctx.createMediaStreamSource(state.stream);
+          state.node = ctx.createScriptProcessor(4096, 1, 1);
+          state.node.onaudioprocess = (e) => state.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+          state.src.connect(state.node);
+          state.node.connect(ctx.destination);
+        }
+        state.on = true;
+        button.classList.add("rec");
+        return;
+      }
+      state.on = false;
+      button.classList.remove("rec");
+      if (state.node) { state.node.disconnect(); state.node.onaudioprocess = null; }
+      if (state.src) state.src.disconnect();
+      if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+      const pcm = DEMO ? new ArrayBuffer(32000) : toPcm16k(state.chunks, state.rate);
+      button.classList.add("busy");
+      try {
+        const r = await call("POST", "/api/voice", pcm, { timeout: 60000 });
+        if (r && r.text) { box.value = `${box.value.trim() ? `${box.value.trimEnd()} ` : ""}${r.text}`; box.dispatchEvent(new Event("input")); }
+        else toast("Nothing heard.");
+      } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
+      button.classList.remove("busy");
+    });
+    return button;
+  }
+
+  /* ---------- chat view ---------- */
+
+  function openChat(id, item = "") {
+    while (P.views.length > 1) { const v = P.views.pop(); if (v.gone) v.gone(); v.node.remove(); }
+    P.chatId = id;
+    P.chat = (P.home && (P.home.chats || []).find((c) => c.id === id)) || { id, title: "Codoh", agent: "claude" };
+    P.chat = { ...P.chat };
+    P.rev = 0; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto"; P.attachments = [];
+    P.tab = "chat"; P.fresh = 0; P.atEnd = true; P.focus = item; P.running = false; P.status = ""; P.control = null;
+    P.branch = ""; P.branchFor = ""; P.filesRel = ""; P.hist = null;
+    blockNodes.clear();
+    const cached = store.get(`chat.${id}`);
+    push(chatView());
+    if (cached && cached.items) apply(cached, true);
+    else document.getElementById("pc-thread").replaceChildren(skeleton(7));
+    chatLoop();
+  }
+
+  async function branchOf() {
+    if (!P.chat || !P.chat.folder) return;
+    try {
+      const info = await api("GET", `/api/codoh/folder?${q({ folder: P.chat.folder })}`);
+      if (info && info.git && info.git.branch) { P.branch = info.git.branch; drawChatHead(); }
+    } catch (e) { /* no branch */ }
+  }
+
+  function chatView() {
+    const node = el("section", { class: "pc-chatview" },
+      el("header", { class: "pc-head" },
+        el("button", { class: "pc-btn", type: "button", "aria-label": "Back", onclick: pop }, icon("back")),
+        el("div", { class: "pc-head-title", id: "pc-chat-title" }),
+        el("span", { class: "pc-pill", id: "pc-state" }),
+        el("button", { class: "pc-btn", type: "button", "aria-label": "Chat menu", onclick: chatMenu }, icon("dots"))),
+      el("nav", { class: "pc-tabs", role: "tablist" }, [["chat", "Chat"], ["changes", "Changes"], ["files", "Files"], ["history", "History"], ["terminal", "Terminal"]].map(([k, label]) =>
+        el("button", { class: `pc-tab${k === "chat" ? " on" : ""}`, type: "button", role: "tab", "data-tab": k, onclick: () => showTab(k) }, label))),
+      el("div", { class: "pc-pane on", id: "pc-pane-chat" },
+        el("div", { class: "pc-scroll pc-thread", id: "pc-thread" }),
+        el("button", { class: "pc-jump needs", id: "pc-needs", type: "button", hidden: true, onclick: () => scrollToNeeds() }, "Needs you ", icon("arrow")),
+        el("button", { class: "pc-jump", id: "pc-latest", type: "button", hidden: true, onclick: () => toEnd(true) }, icon("arrow"), el("span", { id: "pc-latest-n" })),
+        composer()),
+      el("div", { class: "pc-pane", id: "pc-pane-changes" }),
+      el("div", { class: "pc-pane", id: "pc-pane-files" }),
+      el("div", { class: "pc-pane", id: "pc-pane-history" }),
+      el("div", { class: "pc-pane", id: "pc-pane-terminal" }));
+    const thread = node.querySelector("#pc-thread");
+    thread.addEventListener("scroll", () => {
+      P.atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+      if (P.atEnd) P.fresh = 0;
+      jumpButtons();
+    }, { passive: true });
+    setTimeout(() => drawChatHead(), 0);
+    return { node, gone: () => { P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
+  }
+
+  function drawChatHead() {
+    const title = document.getElementById("pc-chat-title");
+    if (!title || !P.chat) return;
+    const c = P.chat;
+    const where = c.where || short(c.folder);
+    title.replaceChildren(el("b", {}, c.title || "Codoh"), el("small", {}, [where, P.branch ? `⎇ ${P.branch}` : "", modelName(c)].filter(Boolean).join(" · ")));
+    const pill = document.getElementById("pc-state");
+    if (pill) {
+      const waiting = P.status === "Waiting for you";
+      pill.className = `pc-pill ${waiting ? "needs" : P.running ? "running" : ""}`;
+      pill.textContent = waiting ? "Needs you" : P.running ? `● ${clock(P.seconds)}` : "Idle";
+    }
+  }
+
+  function chatMenu() {
+    const c = P.chat || {};
+    const mode = MODES.find((m) => m[0] === c.mode) || MODES[0];
+    const effort = EFFORTS.find((e) => e[0] === (c.effort || "")) || EFFORTS[0];
+    const set = async (changes) => {
+      const r = await tryCall("POST", "/api/codoh/configure", { id: P.chatId, ...changes });
+      if (r && r.ok) { Object.assign(P.chat, changes); drawChatHead(); composerState(); toast("Changed"); }
+    };
+    choose(c.title || "Chat", [
+      { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(), c, (m) => m.model && set({ account: m.account, model: m.model })) },
+      { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
+      { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
+      { label: "Rename", icon: "file", run: () => renameChat(c) },
+      { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
+      P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
+      { label: "Delete chat", icon: "trash", danger: true, run: () => deleteChat(c) },
+    ].filter(Boolean));
+  }
+
+  function showTab(k) {
+    P.tab = k;
+    document.querySelectorAll(".pc-tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === k));
+    document.querySelectorAll(".pc-chatview .pc-pane").forEach((p) => p.classList.toggle("on", p.id === `pc-pane-${k}`));
+    clearInterval(P.term.timer);
+    if (k === "changes") drawChanges();
+    if (k === "files") drawFiles(P.filesRel || "");
+    if (k === "history") drawHistory();
+    if (k === "terminal") drawTerminal();
+    if (k === "chat") toEnd(false);
+  }
+
+  async function chatLoop() {
+    const gen = ++P.chatGen;
+    const id = P.chatId;
+    let wait = 0;
+    while (P.open && gen === P.chatGen && id === P.chatId) {
+      try {
+        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "" })}`, undefined, { timeout: (wait + 8) * 1000 });
+        if (gen !== P.chatGen || id !== P.chatId) return;
+        if (!data.ok) { document.getElementById("pc-thread").replaceChildren(empty(data.error || "That chat is gone.")); return; }
+        apply(data);
+        wait = WAIT;
+        if (DEMO) await sleep(1500);
+      } catch (error) {
+        if (error instanceof Unpaired) return;
+        await sleep(2500);
+      }
+    }
+  }
+
+  function apply(data, cached = false) {
+    const first = !P.order.length;
+    if (data.chat) { P.chat = { ...P.chat, ...data.chat }; P.chat.where = P.chat.where || short(P.chat.folder); }
+    if (P.chat.folder && P.branchFor !== P.chat.folder) { P.branchFor = P.chat.folder; branchOf(); }
+    if (!cached) {
+      P.running = Boolean(data.running); P.status = data.status || ""; P.seconds = data.seconds || 0;
+      P.queue = data.queue_items || (data.queued || []).map((t) => ({ id: "", text: t }));
+      P.paused = Boolean(data.paused);
+    }
+    let added = 0;
+    for (const item of data.items || []) {
+      if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user") added++; }
+      P.items.set(item.id, item);
+    }
+    if (!cached) P.rev = data.rev || P.rev;
+    drawChatHead();
+    drawThread();
+    drawQueue();
+    composerState();
+    if (!cached && P.order.length) store.set(`chat.${P.chatId}`, { chat: P.chat, items: P.order.slice(-150).map((i) => P.items.get(i)) });
+    if (P.focus === "needs" && !cached) {
+      const card = [...P.items.values()].find((i) => i.kind === "approval" && i.state === "waiting");
+      P.focus = card ? card.id : "";
+    }
+    if (P.focus && P.items.has(P.focus)) { const f = P.focus; P.focus = ""; setTimeout(() => scrollToItem(f), 80); return; }
+    if (first || P.atEnd) toEnd(false);
+    else if (added) { P.fresh += added; jumpButtons(); }
+  }
+
+  function logo(by) {
+    const key = window.Logos ? window.Logos.of(by || {}) : "claude";
+    return el("span", { class: `pc-avatar logo-${key}`, html: window.Logos ? window.Logos.svg(key) : "" });
+  }
+
+  const blockNodes = new Map();
+  function blocks() {
+    const out = [];
+    for (const id of P.order) {
+      const item = P.items.get(id);
+      if (!item || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;
+      const last = out[out.length - 1];
+      const asked = item.kind === "side" && out.find((b) => b.kind === "user" && b.key === item.parent);
+      if (asked) asked.items.push(item);
+      else if (item.kind === "tool" && last && last.kind === "tools" && last.section === (item.section || "")) last.items.push(item);
+      else if (item.kind === "tool") out.push({ kind: "tools", key: `g${id}`, section: item.section || "", items: [item] });
+      else if (item.kind === "approval") out.push({ kind: item.kind, key: id, items: [item], extra: (item.notes || []).map((n) => (P.items.get(n) || {}).rev).join() });
+      else out.push({ kind: item.kind, key: id, items: [item] });
+    }
+    return out;
+  }
+
+  function drawThread() {
+    const thread = document.getElementById("pc-thread");
+    if (!thread) return;
+    const nodes = [];
+    for (const b of blocks()) {
+      const sig = `${b.items.map((i) => `${i.id}:${i.rev}`).join(",")}|${b.extra || ""}|${P.wrap}`;
+      let known = blockNodes.get(b.key);
+      if (!known || known.sig !== sig) {
+        const open = known && known.node.tagName === "DETAILS" && known.node.open;
+        known = { sig, node: blockNode(b) };
+        if (open) known.node.open = true;
+        blockNodes.set(b.key, known);
+      }
+      nodes.push(known.node);
+    }
+    const pending = P.sending.filter((s) => s.chatId === P.chatId);
+    for (const s of pending) nodes.push(s.node);
+    if (!nodes.length) nodes.push(el("div", { class: "pc-start" }, icon("code"), el("b", {}, "Nothing here yet"), el("small", {}, "Tell Codoh what to build, fix or explain.")));
+    if (P.running) nodes.push(workingLine());
+    thread.replaceChildren(...nodes);
+    jumpButtons();
+  }
+
+  function workingLine() {
+    const waiting = P.status === "Waiting for you";
+    return el("div", { class: `pc-working${waiting ? " needs" : ""}` }, el("i", { class: "pc-orb" }),
+      el("span", { class: "pc-shimmer" }, waiting ? "Waiting for your answer above" : `${P.status || "Working"}…`), el("small", {}, clock(P.seconds)));
+  }
+
+  function blockNode(b) {
+    const item = b.items[0];
+    switch (b.kind) {
+      case "tools": return toolGroup(b.items);
+      case "user": return userNode(item, b.items.slice(1));
+      case "assistant": return el("div", { class: "pc-msg ai" }, logo(item.by && item.by.agent ? item.by : P.chat),
+        el("div", { class: "pc-ai" }, markdown(item.text || "")));
+      case "side": return sideNode(item);
+      case "approval": return el("div", { class: `pc-card ask ${item.state}`, "data-id": item.id }, askBody(P.chatId, item, false));
+      case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
+      case "error": return el("div", { class: "pc-card error" }, el("b", {}, "That didn't work"), el("p", {}, item.text),
+        el("button", { class: "pc-b", type: "button", onclick: retry }, "Try again"));
+      case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
+      case "steps": return stepsCard(item.run || {});
+      case "step": return stepNode(item);
+      case "plan": return el("div", { class: "pc-card plan" }, el("b", {}, item.agreed ? "The plan they agreed on" : "The plan, and what's still open"), markdown(item.text || ""));
+      default: return el("div");
+    }
+  }
+
+  function splitQuote(text) {
+    const m = String(text || "").match(/^((?:>[^\n]*(?:\n|$))+)\n*/);
+    if (!m) return { quote: "", rest: String(text || "") };
+    return { quote: m[1].split("\n").map((l) => l.replace(/^> ?/, "")).join("\n").trim(), rest: String(text).slice(m[0].length) };
+  }
+
+  function userNode(item, sides = []) {
+    const parts = splitQuote(item.text);
+    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}`, "data-id": item.id },
+      el("div", { class: "pc-bubble" }, parts.quote ? el("div", { class: "pc-quote" }, parts.quote) : null, parts.rest,
+        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
+      ...sides.map((side) => sideNode(side, true)));
+    const caption = CAPTIONS[item.state];
+    if (caption) {
+      const react = el("div", { class: `pc-react ${item.state}` }, el("span", { class: "pc-react-e" }, item.reaction || ""), caption);
+      if (item.state === "not_sent") react.append(el("button", { type: "button", onclick: () => reroute(item, "steer") }, "Send now"));
+      else if (MOVABLE.includes(item.state)) react.append(el("button", { type: "button", onclick: () => routeSheet(item.route, (r) => reroute(item, r), true) }, "Change"));
+      node.append(react);
+    }
+    return node;
+  }
+
+  function sideNode(item, attached = false) {
+    const thinking = item.state === "thinking";
+    return el("div", { class: `pc-side ${item.state}${attached ? " joined" : ""}` },
+      el("div", { class: "pc-side-head" }, icon("bubble"), el("b", {}, "Side answer"), el("small", {}, item.tier === "helper" ? "read the project" : "didn't interrupt Codoh")),
+      thinking && !item.text ? el("div", { class: "pc-shimmer" }, item.tier === "helper" ? "Reading the project…" : "Thinking…") : markdown(item.text || ""),
+      thinking ? null : el("div", { class: "pc-side-actions" },
+        item.sent ? el("small", {}, icon("check"), item.sent === "tell" ? "Told the agent" : "Asked the agent")
+          : [item.state === "done" ? el("button", { class: "pc-b small", type: "button", onclick: () => sideTo(item, "tell") }, "Tell the agent too") : null,
+            el("button", { class: "pc-b small", type: "button", onclick: () => sideTo(item, "ask") }, "Ask the agent")],
+        el("span", { class: "pc-spacer" }),
+        el("button", { class: "pc-btn", type: "button", "aria-label": "Copy", onclick: () => copyText(item.text) }, icon("copy"))));
+  }
+
+  async function sideTo(item, how) {
+    const r = await tryCall("POST", "/api/codoh/side", { id: P.chatId, card: item.id, how });
+    if (r && r.ok) toast(how === "tell" ? "Added to Codoh's task" : "Codoh gets the question next");
+  }
+
+  async function reroute(item, route) {
+    await tryCall("POST", "/api/codoh/route", { id: P.chatId, item: item.id, route });
+  }
+
+  function routeSheet(current, run, moving = false) {
+    const keys = moving ? ["steer", "side", "after", "noted", "stop"] : ["auto", "steer", "side", "after", "stop"];
+    choose(moving ? "Move it to" : "While Codoh works, Send will", keys.map((k) => ({ label: ROUTES[k][0], line: ROUTES[k][1], on: k === current, danger: k === "stop", run: () => run(k) })));
+  }
+
+  function toolGroup(items) {
+    const counts = new Map();
+    for (const t of items) counts.set(t.kind_of || "other", (counts.get(t.kind_of || "other") || 0) + 1);
+    const parts = [...counts].map(([k, n], i) => {
+      const d = DID[k] || DID.other;
+      const line = `${d[0]} ${n} ${n === 1 ? d[1] : d[2]}`;
+      return i ? line.charAt(0).toLowerCase() + line.slice(1) : line;
+    });
+    const live = items.find((t) => t.status === "running" || t.status === "waiting");
+    const failed = items.some((t) => t.ok === false);
+    return el("details", { class: `pc-tools${live ? " live" : ""}${failed ? " failed" : ""}` },
+      el("summary", {}, live ? el("i", { class: "pc-spin" }) : icon(failed ? "x" : "check"),
+        el("span", { class: "pc-tools-line" }, live ? `${DOING[live.kind_of] || "Working"} ${live.title}` : parts.join(" · ")),
+        icon("down", "pc-caret")),
+      el("div", { class: "pc-tool-list" }, items.map((t) => el("button", { class: `pc-tool ${t.status || ""}${t.ok === false ? " failed" : ""}`, type: "button", onclick: () => toolSheet(t) },
+        el("span", { class: "pc-tool-kind" }, (DID[t.kind_of] || DID.other)[0]), el("span", { class: "pc-tool-title" }, t.title || ""),
+        t.diff ? el("small", { class: "pc-plusminus" }, plusMinus(t.diff)) : null, icon("chev")))));
+  }
+
+  function plusMinus(diff) {
+    let a = 0, r = 0;
+    for (const line of String(diff || "").split("\n")) {
+      if (line.startsWith("+") && !line.startsWith("+++")) a++;
+      else if (line.startsWith("-") && !line.startsWith("---")) r++;
+    }
+    return `+${a} −${r}`;
+  }
+
+  function toolSheet(t) {
+    const body = el("div", { class: "pc-tool-detail" },
+      t.detail ? el("p", { class: "pc-muted" }, t.detail) : null,
+      t.diff ? diffBlock(t.diff) : null,
+      t.output ? el("pre", { class: "pc-output" }, t.output) : null,
+      !t.diff && !t.output ? el("p", { class: "pc-muted" }, t.status === "running" ? "Still working…" : "Nothing more to show.") : null);
+    sheet(`${(DID[t.kind_of] || DID.other)[0]} ${t.title || ""}`, body, { tall: true });
+  }
+
+  function diffBlock(text, { hunk = null } = {}) {
+    const lines = el("div", { class: `pc-diff${P.wrap ? " wrap" : ""}` });
+    let n = -1;
+    for (const line of String(text || "").split("\n")) {
+      if (/^(---|\+\+\+|diff |index )/.test(line)) continue;
+      if (line.startsWith("@@")) {
+        n++;
+        lines.append(el("div", { class: "pc-dl hunk" }, el("span", {}, line.replace(/^@@ (.*?) @@.*/, "$1")), hunk ? hunk(n) : null));
+        continue;
+      }
+      const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+      lines.append(el("div", { class: `pc-dl ${kind}` }, line || " "));
+    }
+    const wrap = el("button", { class: "pc-b small", type: "button", onclick: () => {
+      P.wrap = !P.wrap; store.set("wrap", P.wrap);
+      lines.classList.toggle("wrap", P.wrap);
+      wrap.textContent = P.wrap ? "No wrap" : "Wrap";
+    } }, P.wrap ? "No wrap" : "Wrap");
+    return el("div", { class: "pc-diffbox" }, el("div", { class: "pc-diff-bar" }, el("small", {}, plusMinus(text)), wrap), lines);
+  }
+
+  function askBody(chatId, item, small) {
+    const waiting = item.state === "waiting";
+    const body = el("div", { class: "pc-ask" });
+    if (item.tool === "AskUserQuestion") return questionBody(chatId, item, body);
+    const verb = { command: "run", edit: "change", write: "create", web: "look up", read: "read" }[item.kind_of] || "use";
+    body.append(el("div", { class: "pc-ask-head" }, icon(item.kind_of === "command" ? "term" : "file"),
+      el("b", {}, `${agentName((item.by || {}).agent || (P.chat || {}).agent)} wants to ${verb}`),
+      waiting ? el("span", { class: "pc-tag warn" }, "Needs you") : el("span", { class: `pc-tag ${item.state === "denied" ? "bad" : ""}` },
+        { allowed: "Allowed", always: "Allowed for this chat", denied: "Denied", expired: "Not answered" }[item.state] || item.state)));
+    if (item.kind_of === "command") body.append(el("pre", { class: "pc-cmd" }, `› ${item.title}`));
+    else body.append(el("div", { class: "pc-ask-file" }, icon("file"), item.title || item.path || ""));
+    if (item.description && item.description !== item.title) body.append(el("p", { class: "pc-muted" }, item.description));
+    if (item.diff && !small) body.append(diffBlock(item.diff));
+    const notesList = (item.notes || []).map((n) => P.items.get(n)).filter(Boolean);
+    if (notesList.length && waiting) body.append(el("div", { class: "pc-ask-notes" }, notesList.map((n) => el("div", {}, icon("bubble"), n.text))));
+    if (waiting) {
+      const plus = (item.notes || []).length && !small ? " + note" : "";
+      const answer = async (decision, button) => {
+        body.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+        button.classList.add("busy");
+        const r = await tryCall("POST", "/api/codoh/answer", { id: chatId, item: item.id, decision });
+        if (!r || !r.ok) body.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+        else { P.pulse = ""; if (small) toast(decision === "deny" ? "Denied" : "Allowed"); }
+      };
+      body.append(el("div", { class: "pc-ask-actions" },
+        el("button", { class: "pc-b primary big", type: "button", onclick: (e) => answer("allow", e.currentTarget) }, `Allow${plus}`),
+        item.suggestions ? el("button", { class: "pc-b big", type: "button", onclick: (e) => answer("always", e.currentTarget) }, "Always") : null,
+        el("button", { class: "pc-b danger big", type: "button", onclick: (e) => answer("deny", e.currentTarget) }, `Deny${plus}`)));
+    }
+    return body;
+  }
+
+  function questionBody(chatId, item, body) {
+    const waiting = item.state === "waiting";
+    const picked = {};
+    body.classList.add("pc-question");
+    for (const qn of item.questions || []) {
+      const box = el("div", { class: "pc-q" }, qn.header ? el("small", {}, qn.header) : null, el("b", {}, qn.question));
+      for (const o of qn.options || []) {
+        const chosen = (item.answers || {})[qn.question] === o.label;
+        const b = el("button", { class: `pc-q-opt${chosen ? " on" : ""}`, type: "button", disabled: !waiting, onclick: () => {
+          picked[qn.question] = o.label;
+          box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.toggle("on", x === b));
+        } }, el("b", {}, o.label.replace(/\s*\((?:recommended|empfohlen)\)\s*$/i, ""),
+          /\((?:recommended|empfohlen)\)\s*$/i.test(o.label) ? el("span", { class: "pc-best" }, "Recommended") : null), o.about ? el("small", {}, o.about) : null);
+        box.append(b);
+      }
+      if (waiting) {
+        const own = el("input", { class: "pc-input", placeholder: "Or your own answer", "aria-label": `Your own answer to: ${qn.question}` });
+        own.addEventListener("input", () => { picked[qn.question] = own.value; box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.remove("on")); });
+        box.append(own);
+      }
+      body.append(box);
+    }
+    if (waiting) {
+      body.append(el("div", { class: "pc-ask-actions" },
+        el("button", { class: "pc-b primary big", type: "button", onclick: async () => {
+          if (!Object.keys(picked).length) return toast("Pick an answer first.");
+          const r = await tryCall("POST", "/api/codoh/answer", { id: chatId, item: item.id, decision: "allow", answers: picked });
+          if (r && r.ok) P.pulse = "";
+        } }, "Send answers"),
+        el("button", { class: "pc-b big", type: "button", onclick: () => tryCall("POST", "/api/codoh/answer", { id: chatId, item: item.id, decision: "deny" }) }, "Skip")));
+    }
+    return body;
+  }
+
+  const MARK = { done: "✓", running: "●", failed: "✕", skipped: "–", stopped: "■", moved: "→" };
+  function stepsCard(run) {
+    const steps = run.steps || [];
+    const stages = new Map();
+    steps.forEach((s, n) => { const k = s.stage === undefined ? n : s.stage; if (!stages.has(k)) stages.set(k, []); stages.get(k).push([s, n]); });
+    return el("div", { class: "pc-card pc-steps" },
+      el("div", { class: "pc-steps-head" }, icon("history"), el("b", {}, `${plural(steps.length, "step")}`), el("span", { class: `pc-tag ${run.state === "failed" ? "bad" : ""}` }, run.state || "")),
+      el("ol", { class: "pc-stepper" }, [...stages.values()].map((group) => group.length === 1
+        ? stepLi(group[0][0], group[0][1])
+        : el("li", { class: "pc-stage" }, el("small", {}, `${group.length} at the same time · swipe`),
+          el("div", { class: "pc-stage-tabs" }, group.map(([s, n]) => el("div", { class: "pc-stage-tab" }, stepLi(s, n))))))));
+  }
+
+  function stepLi(s, n) {
+    const who = s.name || (s.model && (s.model.name || s.model.model)) || `Step ${n + 1}`;
+    return el("div", { class: `pc-stepli ${s.state || ""}` }, el("i", {}, MARK[s.state] || String(n + 1)),
+      el("span", {}, el("b", {}, who), el("small", {}, s.task || "")));
+  }
+
+  function stepNode(item) {
+    return el("div", { class: `pc-step ${item.state || ""}` }, el("i", {}, MARK[item.state] || item.n),
+      el("span", {}, el("b", {}, `Step ${item.n} of ${item.of} · ${item.name || ""}`), el("small", {}, item.summary || item.error || item.task || "")));
+  }
+
+  function markdown(text) {
+    const box = el("div", { class: "pc-md" });
+    if (!MD) { box.textContent = text; return box; }
+    box.append(MD.render(MD.parse(text), { tableClass: "pc-table", heading: (l) => `h${Math.min(l + 2, 6)}`, code: codeBlock, inline: (t) => MD.inline(t) }));
+    for (const code of box.querySelectorAll("code")) {
+      if (code.closest("pre")) continue;
+      const m = /^([\w./\\-]+\.\w{1,8})(?::(\d+))?$/.exec(code.textContent.trim());
+      if (m) { code.classList.add("pc-file-link"); code.addEventListener("click", () => openFile(m[1].replace(/\\/g, "/"), Number(m[2] || 1))); }
+    }
+    return box;
+  }
+
+  function codeBlock(text, lang) {
+    return el("div", { class: "pc-code" }, el("div", { class: "pc-code-bar" }, el("small", {}, lang || "code"),
+      el("button", { type: "button", onclick: () => copyText(text) }, icon("copy"), "Copy")),
+    el("pre", {}, el("code", {}, MD.highlight(text, lang))));
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { toast("Couldn't copy."); }
+  }
+
+  function retry() {
+    const last = [...P.order].reverse().map((i) => P.items.get(i)).find((i) => i && i.kind === "user");
+    if (last) send(last.text, "");
+  }
+
+  function toEnd(smooth) {
+    const thread = document.getElementById("pc-thread");
+    if (!thread) return;
+    requestAnimationFrame(() => thread.scrollTo({ top: thread.scrollHeight, behavior: smooth ? "smooth" : "auto" }));
+    P.fresh = 0; P.atEnd = true;
+    jumpButtons();
+  }
+
+  function scrollToItem(id) {
+    const node = document.querySelector(`#pc-thread [data-id="${CSS.escape(id)}"]`);
+    if (!node) return;
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+    node.classList.add("pc-flash");
+    setTimeout(() => node.classList.remove("pc-flash"), 1600);
+  }
+
+  function scrollToNeeds() {
+    const card = document.querySelector("#pc-thread .pc-card.ask.waiting");
+    if (card) scrollToItem(card.dataset.id);
+  }
+
+  function jumpButtons() {
+    const latest = document.getElementById("pc-latest");
+    const needs = document.getElementById("pc-needs");
+    const thread = document.getElementById("pc-thread");
+    if (!latest || !thread) return;
+    latest.hidden = P.atEnd;
+    const foot = thread.parentNode.querySelector(".pc-composer");
+    if (foot) latest.style.bottom = `${foot.offsetHeight + 12}px`;
+    document.getElementById("pc-latest-n").textContent = P.fresh ? ` ${P.fresh} new` : "";
+    const card = thread.querySelector(".pc-card.ask.waiting");
+    let off = false;
+    if (card) { const r = card.getBoundingClientRect(), t = thread.getBoundingClientRect(); off = r.bottom < t.top + 10 || r.top > t.bottom - 10; }
+    needs.hidden = !off;
+    needs.classList.toggle("below", off && card.getBoundingClientRect().top > thread.getBoundingClientRect().bottom - 10);
+  }
+
+  /* ---------- composer ---------- */
+
+  function composer() {
+    const box = el("textarea", { id: "pc-input", rows: 1, placeholder: "Tell Codoh… (@ for files)", "aria-label": "Message Codoh", enterkeyhint: "send" });
+    const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
+    box.addEventListener("input", () => { grow(); mentionList(box); composerState(); });
+    box.addEventListener("focus", () => loadPaths());
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); send(box.value, P.route); }
+    });
+    return el("footer", { class: "pc-composer" },
+      el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
+      el("div", { class: "pc-mentions", id: "pc-mentions", hidden: true }),
+      el("div", { class: "pc-routes", id: "pc-routes", hidden: true }),
+      el("div", { class: "pc-atts", id: "pc-atts", hidden: true }),
+      el("div", { class: "pc-box" }, box,
+        el("div", { class: "pc-row" },
+          el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
+          dictateButton(box),
+          el("button", { class: "pc-btn", type: "button", "aria-label": "Mention a file", onclick: () => {
+            box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
+          } }, icon("at")),
+          el("button", { class: "pc-chip small", id: "pc-model-chip", type: "button", onclick: chatMenu }, icon("sparkle"), el("span", { id: "pc-model-name" }, "")),
+          el("span", { class: "pc-spacer" }),
+          el("button", { class: "pc-send", id: "pc-send", type: "button", "aria-label": "Send", onclick: () => {
+            const typed = box.value.trim() || P.attachments.length;
+            if (P.running && !typed) stop(); else send(box.value, P.route);
+          } }, icon("send")))));
+  }
+
+  function composerState() {
+    const box = document.getElementById("pc-input");
+    const button = document.getElementById("pc-send");
+    if (!box || !button) return;
+    const typed = Boolean(box.value.trim() || P.attachments.length);
+    const stopping = P.running && !typed;
+    button.classList.toggle("stop", stopping);
+    button.replaceChildren(icon(stopping ? "stop" : "send"));
+    button.setAttribute("aria-label", stopping ? "Stop" : P.running ? ROUTES[P.route][0] : "Send");
+    box.placeholder = P.running ? "Codoh is working… add, ask, or queue" : "Tell Codoh… (@ for files)";
+    const name = document.getElementById("pc-model-name");
+    if (name) name.textContent = modelName(P.chat);
+    const routes = document.getElementById("pc-routes");
+    if (!P.running) P.route = "auto";
+    routes.hidden = !P.running;
+    if (P.running) {
+      routes.replaceChildren(...["auto", "steer", "side", "after", "stop"].map((k) => el("button", {
+        class: `pc-route${P.route === k ? " on" : ""}${k === "stop" ? " danger" : ""}`, type: "button",
+        onclick: () => { P.route = k; composerState(); },
+      }, k === "auto" ? icon("sparkle") : null, ROUTES[k][0])));
+    }
+    const atts = document.getElementById("pc-atts");
+    atts.hidden = !P.attachments.length;
+    atts.replaceChildren(...P.attachments.map((a, n) => el("span", { class: "pc-att" }, icon("file"), a.name,
+      el("button", { type: "button", "aria-label": `Remove ${a.name}`, onclick: () => { P.attachments.splice(n, 1); composerState(); } }, icon("x")))));
+  }
+
+  async function attachAll(files) {
+    for (const f of files) {
+      const r = await tryCall("POST", "/api/codoh/attach", { id: P.chatId, ...f });
+      if (r && r.ok) P.attachments.push(r.attachment || { name: f.name });
+    }
+    composerState();
+  }
+
+  function pendingNode(text, attachments) {
+    const parts = splitQuote(text);
+    return el("div", { class: "pc-msg user deciding sending" },
+      el("div", { class: "pc-bubble" }, parts.quote ? el("div", { class: "pc-quote" }, parts.quote) : null, parts.rest,
+        (attachments || []).length ? el("div", { class: "pc-msg-atts" }, attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
+      el("div", { class: "pc-react deciding" }, el("span", { class: "pc-react-e" }, "…"), "Deciding…"));
+  }
+
+  async function send(text, route) {
+    text = String(text || "").trim();
+    if (!text && !P.attachments.length) return;
+    const chatId = P.chatId;
+    const box = document.getElementById("pc-input");
+    const atts = [...P.attachments];
+    const body = { id: chatId, text, attachments: atts, route: P.running ? route : "" };
+    if (box) { box.value = ""; box.style.height = "auto"; }
+    P.attachments = [];
+    composerState();
+    const entry = { chatId, node: pendingNode(text, atts) };
+    P.sending.push(entry);
+    drawThread();
+    toEnd(true);
+    const r = await tryCall("POST", "/api/codoh/send", body);
+    P.sending = P.sending.filter((s) => s !== entry);
+    if (!r || !r.ok) {
+      if (P.chatId === chatId) {
+        if (box && !box.value) box.value = text;
+        P.attachments = atts;
+        composerState();
+        drawThread();
+      }
+      return;
+    }
+    if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");
+    P.atEnd = true;
+    drawThread();
+  }
+
+  async function stop() {
+    await tryCall("POST", "/api/codoh/stop", { id: P.chatId });
+  }
+
+  function drawQueue() {
+    const strip = document.getElementById("pc-queue");
+    if (!strip) return;
+    strip.hidden = !P.queue.length;
+    if (!P.queue.length) { strip.replaceChildren(); return; }
+    const op = (body) => tryCall("POST", "/api/codoh/queue", { id: P.chatId, ...body });
+    strip.replaceChildren(
+      el("div", { class: "pc-queue-head" }, icon(P.paused ? "stop" : "clock"),
+        el("span", {}, P.paused ? `Stopped · ${plural(P.queue.length, "message")} waiting` : `${plural(P.queue.length, "message")} after this reply`),
+        el("span", { class: "pc-spacer" }),
+        P.paused ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
+        el("button", { class: "pc-b small", type: "button", onclick: () => op({ op: "clear" }) }, "Clear")),
+      ...P.queue.map((e, n) => el("div", { class: "pc-queued" },
+        el("small", {}, e.now ? "Next" : `#${n + 1}`), el("span", {}, e.text),
+        e.id ? el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose(e.text.slice(0, 60), [
+          P.running ? { label: "Send now", line: "Add it to the running task", icon: "up", run: () => op({ op: "send_now", entry: e.id }) } : null,
+          { label: "Edit", icon: "file", run: async () => {
+            await op({ op: "hold", entry: e.id });
+            const t = await ask("Edit the message", e.text);
+            if (t && t.trim() && t.trim() !== e.text) op({ op: "edit", entry: e.id, text: t });
+            else op({ op: "release", entry: e.id });
+          } },
+          n > 0 ? { label: "Move up", icon: "up", run: () => op({ op: "move", entry: e.id, index: n - 1 }) } : null,
+          n < P.queue.length - 1 ? { label: "Move down", icon: "arrow", run: () => op({ op: "move", entry: e.id, index: n + 1 }) } : null,
+          { label: "Remove", icon: "trash", danger: true, run: () => op({ op: "remove", entry: e.id }) },
+        ].filter(Boolean)) }, icon("dots")) : null)));
+  }
+
+  async function loadPaths(force = false) {
+    if (!P.chat || !P.chat.folder) return null;
+    if (P.paths && !force && P.paths.folder === P.chat.folder && Date.now() - P.paths.at < 15000) return P.paths;
+    try {
+      const r = await call("GET", `/api/codoh/find?${q({ folder: P.chat.folder, all: 1 })}`);
+      if (r && r.ok) P.paths = { folder: P.chat.folder, at: Date.now(), files: r.files || [], folders: r.folders || [] };
+    } catch (e) { /* no list */ }
+    return P.paths;
+  }
+
+  async function mentionList(box) {
+    const list = document.getElementById("pc-mentions");
+    const at = MN ? MN.tokenAt(box.value, box.selectionStart) : null;
+    if (!at) { list.hidden = true; return; }
+    const paths = await loadPaths();
+    if (!paths) return;
+    const entries = [...paths.folders.map((p) => ({ path: p, kind: "folder" })), ...paths.files.map((p) => ({ path: p, kind: "file" }))];
+    const found = MN.rank(at.query, entries, {}, 8).map((e) => e.path);
+    list.hidden = !found.length;
+    list.replaceChildren(...found.map((p) => el("button", { class: "pc-mention", type: "button", onclick: () => {
+      box.setRangeText(`${MN.token(p)} `, at.start, at.end, "end");
+      list.hidden = true;
+      box.focus();
+      box.dispatchEvent(new Event("input"));
+    } }, icon(p.endsWith("/") ? "folder" : "file"), el("span", {}, short(p.replace(/\/$/, ""))), el("small", {}, p))));
+  }
+
+  function mention(path) {
+    showTab("chat");
+    const box = document.getElementById("pc-input");
+    if (!box) return;
+    box.value = `${box.value.trimEnd()}${box.value.trim() ? " " : ""}${MN ? MN.token(path) : `@${path}`} `;
+    box.dispatchEvent(new Event("input"));
+    box.focus();
+  }
+
+  /* ---------- Changes ---------- */
+
+  const git = (op, args = {}) => tryCall("POST", "/api/codoh/git", { folder: P.chat.folder, op, args });
+
+  async function drawChanges() {
+    const pane = document.getElementById("pc-pane-changes");
+    if (!pane || !P.chat.folder) return;
+    if (!pane.children.length) pane.replaceChildren(skeleton(6));
+    let st;
+    try { st = await call("GET", `/api/codoh/changes?${q({ folder: P.chat.folder })}`); } catch (e) { return pane.replaceChildren(empty("Can't reach Codoh right now.")); }
+    if (!st || !st.ok) return pane.replaceChildren(empty((st && st.error) || "This project isn't a git repository."));
+    P.scm = st;
+    if (st.branch) { P.branch = st.branch; drawChatHead(); }
+    const files = [
+      ...(st.conflicts || []).map((f) => ({ ...f, group: "conflicts" })),
+      ...(st.staged || []).map((f) => ({ ...f, group: "staged" })),
+      ...(st.unstaged || []).map((f) => ({ ...f, group: "unstaged" })),
+      ...(st.untracked || []).map((f) => ({ ...f, group: "untracked", status: "?" })),
+    ];
+    P.scmFiles = files;
+    const msg = el("textarea", { class: "pc-input pc-commit-msg", rows: 2, placeholder: `Message (commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
+    msg.value = P.commitMsg || "";
+    msg.addEventListener("input", () => { P.commitMsg = msg.value; });
+    const commit = async (push) => {
+      const message = msg.value.trim();
+      if (!message) return toast("Write a message first (or tap ✨).");
+      const all = !(st.staged || []).length;
+      const r = await git("commit", { message, all });
+      if (!r || !r.ok) return gitTrouble(r);
+      P.commitMsg = "";
+      toast(`Committed: ${r.subject || message.split("\n")[0]}`);
+      if (push) { const p = await git("push", {}); if (p && !p.ok) gitTrouble(p, "push"); else if (p) toast("Pushed"); }
+      drawChanges();
+    };
+    const group = (title, list, k) => list.length ? [
+      el("div", { class: "pc-group-head" }, el("b", {}, title), el("span", { class: "pc-count" }, String(list.length)),
+        el("span", { class: "pc-spacer" }),
+        k === "staged" ? el("button", { class: "pc-b small", type: "button", onclick: async () => { await git("unstage", { all: true }); drawChanges(); } }, "Unstage all")
+          : k !== "conflicts" ? el("button", { class: "pc-b small", type: "button", onclick: async () => { await git("stage", { all: true }); drawChanges(); } }, "Stage all") : null),
+      ...list.map((f) => fileRow(f)),
+    ] : [];
+    const changed = files.filter((f) => f.group !== "staged");
+    pane.replaceChildren(el("div", { class: "pc-scroll pc-scm" },
+      el("div", { class: "pc-scm-head" },
+        el("button", { class: "pc-chip", type: "button", onclick: branchSheet }, icon("branch"), st.branch || "(no branch)"),
+        st.ahead ? el("span", { class: "pc-tag" }, `↑${st.ahead}`) : null, st.behind ? el("span", { class: "pc-tag warn" }, `↓${st.behind}`) : null,
+        el("span", { class: "pc-spacer" }),
+        el("button", { class: "pc-btn", type: "button", "aria-label": "Fetch", onclick: async () => { const r = await git("fetch"); if (r && r.ok) toast("Fetched"); drawChanges(); } }, icon("refresh")),
+        el("button", { class: "pc-b small", type: "button", onclick: async () => { const r = await git("pull"); if (r && !r.ok) gitTrouble(r, "pull"); else if (r) toast("Pulled"); drawChanges(); } }, "Pull"),
+        el("button", { class: "pc-b small", type: "button", onclick: async () => { const r = await git("push"); if (r && !r.ok) gitTrouble(r, "push"); else if (r) toast("Pushed"); drawChanges(); } }, "Push")),
+      el("div", { class: "pc-commit" }, msg,
+        el("div", { class: "pc-row" },
+          el("button", { class: "pc-btn", type: "button", "aria-label": "Write the message with AI", onclick: async (e) => {
+            e.currentTarget.classList.add("busy");
+            msg.placeholder = "Codoh is writing the message…";
+            const r = await git("ai_message");
+            e.currentTarget.classList.remove("busy");
+            msg.placeholder = "Message";
+            if (r && r.ok && r.message) { msg.value = P.commitMsg = r.message; }
+          } }, icon("sparkle")),
+          el("span", { class: "pc-spacer" }),
+          el("button", { class: "pc-b", type: "button", onclick: () => commit(true) }, "Commit & Push"),
+          el("button", { class: "pc-b primary", type: "button", onclick: () => commit(false) }, (st.staged || []).length ? "Commit" : "Commit all"))),
+      files.length ? null : el("div", { class: "pc-start" }, icon("check"), el("b", {}, "No changes"), el("small", {}, "Everything is committed.")),
+      ...group("Conflicts", files.filter((f) => f.group === "conflicts"), "conflicts"),
+      ...group("Staged", files.filter((f) => f.group === "staged"), "staged"),
+      ...group("Changes", changed.filter((f) => f.group !== "conflicts"), "unstaged")));
+  }
+
+  function fileRow(f) {
+    const staged = f.group === "staged";
+    const name = short(f.path);
+    const dir = f.path.slice(0, Math.max(0, f.path.length - name.length - 1));
+    const row = el("div", { class: "pc-swipe" },
+      el("div", { class: "pc-swipe-actions" },
+        staged ? null : el("button", { class: "pc-sw delete", type: "button", onclick: () => discard(f) }, "Discard"),
+        el("button", { class: "pc-sw rename", type: "button", onclick: () => stageFile(f) }, staged ? "Unstage" : "Stage")),
+      el("button", { class: `pc-file ${f.group}`, type: "button", onclick: () => openDiff(f) },
+        el("span", { class: `pc-st s-${(f.status || "M")[0]}` }, (f.status || "M")[0]),
+        el("span", { class: "pc-file-main" }, el("b", {}, name), dir ? el("small", {}, dir) : null),
+        el("span", { class: "pc-file-act", role: "button", "aria-label": staged ? "Unstage" : "Stage", onclick: (e) => { e.stopPropagation(); stageFile(f); } }, icon(staged ? "x" : "plus"))));
+    swipeRow(row);
+    return row;
+  }
+
+  async function stageFile(f) {
+    await git(f.group === "staged" ? "unstage" : "stage", { paths: [f.path] });
+    drawChanges();
+  }
+
+  function discard(f) {
+    confirmSheet(`Discard changes to ${short(f.path)}?`, f.group === "untracked" ? "The new file is deleted. You can undo it right after." : "Its changes go. You can undo it right after.", "Discard", async () => {
+      const r = await git("discard", { paths: [f.path] });
+      if (r && r.busy) return confirmSheet("Codoh is working here", r.error, "Discard anyway", async () => { const again = await git("discard", { paths: [f.path], force_busy: true }); undoToast(again); drawChanges(); });
+      undoToast(r);
+      drawChanges();
+    });
+  }
+
+  function undoToast(r) {
+    if (!r || !r.ok || !r.undo) return;
+    const bar = el("div", { class: "pc-undo" }, el("span", {}, "Discarded"), el("button", { type: "button", onclick: async () => { bar.remove(); await git("undo_discard", { key: r.undo }); drawChanges(); toast("Back again"); } }, icon("undo"), "Undo"));
+    root().append(bar);
+    setTimeout(() => bar.remove(), 8000);
+  }
+
+  function gitTrouble(r, op = "") {
+    if (!r) return;
+    const actions = [];
+    if (r.code === "behind" && op === "push") actions.push(el("button", { class: "pc-b primary", type: "button", onclick: async () => { s.shut(); const p = await git("pull"); if (p && p.ok) { const again = await git("push"); if (again && again.ok) toast("Pulled and pushed"); else gitTrouble(again); } else gitTrouble(p); drawChanges(); } }, "Pull, then push"));
+    if (r.code === "dirty" && op === "pull") actions.push(el("button", { class: "pc-b primary", type: "button", onclick: async () => { s.shut(); const p = await git("stash_pull"); if (p && p.ok) toast("Pulled, your changes kept"); else gitTrouble(p); drawChanges(); } }, "Stash, pull, put back"));
+    actions.unshift(el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "OK"));
+    const s = sheet("Git said no", el("div", {}, el("p", {}, r.error || "That didn't work."), r.hint ? el("p", { class: "pc-muted" }, r.hint) : null), { actions });
+  }
+
+  async function branchSheet() {
+    const r = await git("branches");
+    if (!r || !r.ok) return;
+    const local = (r.local || r.branches || []).map((b) => (typeof b === "string" ? { name: b } : b));
+    choose("Branches", [
+      { label: "New branch…", icon: "plus", run: async () => { const name = await ask("New branch", "", "feature/name"); if (name) { const c = await git("create_branch", { name }); if (c && c.ok) toast(`On ${name}`); drawChanges(); branchOf(); } } },
+      ...local.map((b) => ({ label: b.name, line: b.upstream || "", icon: "branch", on: b.current || b.name === (P.scm || {}).branch,
+        run: async () => { const s2 = await git("switch", { name: b.name }); if (s2 && s2.busy) return toast(s2.error); if (s2 && !s2.ok) return gitTrouble(s2); toast(`On ${b.name}`); drawChanges(); branchOf(); } })),
+    ]);
+  }
+
+  function openDiff(f) {
+    const list = P.scmFiles || [f];
+    let at = Math.max(0, list.findIndex((x) => x.path === f.path && x.group === f.group));
+    const body = el("div", { class: "pc-scroll pc-diffview" });
+    const title = el("div", { class: "pc-head-title" });
+    const view = { node: el("section", { class: "pc-sub" }, el("header", { class: "pc-head" },
+      el("button", { class: "pc-btn", type: "button", "aria-label": "Back", onclick: () => { pop(); drawChanges(); } }, icon("back")), title,
+      el("button", { class: "pc-btn", type: "button", "aria-label": "Mention in chat", onclick: () => { pop(); mention(list[at].path); } }, icon("at"))), body) };
+    const draw = async () => {
+      const cur = list[at];
+      const staged = cur.group === "staged";
+      title.replaceChildren(el("b", {}, short(cur.path)), el("small", {}, `${at + 1} of ${list.length} · ${staged ? "staged" : cur.group === "untracked" ? "new file" : "changed"}`));
+      body.replaceChildren(skeleton(8));
+      let d;
+      try { d = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: cur.path, staged: staged ? 1 : "" })}`); } catch (e) { d = null; }
+      const text = d && (d.text || d.diff) || "";
+      const hunk = (n) => el("span", { class: "pc-hunk-act" },
+        el("button", { type: "button", onclick: async () => { await git(staged ? "hunk_unstage" : "hunk_stage", { path: cur.path, index: n }); draw(); } }, staged ? "Unstage" : "Stage"),
+        staged ? null : el("button", { type: "button", class: "danger", onclick: async () => { const r = await git("hunk_discard", { path: cur.path, index: n }); undoToast(r); draw(); } }, "Discard"));
+      body.replaceChildren(
+        el("div", { class: "pc-row pc-diff-actions" },
+          el("button", { class: "pc-b small", type: "button", onclick: async () => { await stageFile(cur); pop(); } }, staged ? "Unstage file" : "Stage file"),
+          staged ? null : el("button", { class: "pc-b small danger", type: "button", onclick: () => { pop(); discard(cur); } }, "Discard file")),
+        text ? diffBlock(text, { hunk: cur.group === "untracked" ? null : hunk }) : empty(d && d.error ? d.error : "Nothing to show (a binary file?)."));
+    };
+    let x0 = null;
+    body.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX > 30 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+    body.addEventListener("touchend", (e) => {
+      if (!x0) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - x0[0], dy = t.clientY - x0[1];
+      x0 = null;
+      if (Math.abs(dx) < 80 || Math.abs(dy) > 50) return;
+      const next = at + (dx < 0 ? 1 : -1);
+      if (next >= 0 && next < list.length) { at = next; draw(); }
+    });
+    push(view);
+    draw();
+  }
+
+  /* ---------- Files ---------- */
+
+  async function drawFiles(rel = "") {
+    const pane = document.getElementById("pc-pane-files");
+    if (!pane) return;
+    P.filesRel = rel;
+    const search = el("input", { class: "pc-search", type: "search", placeholder: "Find a file", "aria-label": "Find a file", value: P.fileQuery || "" });
+    const list = el("div", { class: "pc-scroll pc-files" }, skeleton(8));
+    const parts = rel ? rel.split("/") : [];
+    const bar = el("nav", { class: "pc-pathbar" },
+      el("button", { type: "button", onclick: () => drawFiles("") }, icon("folder"), P.chat.where || short(P.chat.folder)),
+      ...parts.map((p, n) => [el("span", {}, "/"), el("button", { type: "button", onclick: () => drawFiles(parts.slice(0, n + 1).join("/")) }, p)]));
+    pane.replaceChildren(el("label", { class: "pc-searchbar" }, icon("search"), search), bar, list);
+    let timer = null;
+    search.addEventListener("input", () => { P.fileQuery = search.value; clearTimeout(timer); timer = setTimeout(() => fill(), 220); });
+    const fill = async () => {
+      const words = search.value.trim();
+      try {
+        if (words) {
+          const r = await call("GET", `/api/codoh/find?${q({ folder: P.chat.folder, q: words, limit: 60 })}`);
+          const found = (r && (r.files || r.results)) || [];
+          list.replaceChildren(...(found.length ? found.map((f) => { const path = typeof f === "string" ? f : f.path; return entryRow({ name: short(path), path, kind: "file" }, path); }) : [empty("No file is called that.")]));
+          return;
+        }
+        const r = await call("GET", `/api/codoh/tree?${q({ folder: P.chat.folder, rel })}`);
+        if (!r || !r.ok) return list.replaceChildren(empty((r && r.error) || "Couldn't read that folder."));
+        list.replaceChildren(...(r.entries.length ? r.entries.map((e) => entryRow(e)) : [empty("This folder is empty.")]));
+      } catch (e) { list.replaceChildren(empty("Can't reach Codoh right now.")); }
+    };
+    fill();
+  }
+
+  function entryRow(e, line = "") {
+    const dir = e.kind === "dir";
+    return el("button", { class: `pc-entry${e.state ? ` ${e.state}` : ""}`, type: "button", onclick: () => (dir ? drawFiles(e.path) : openFile(e.path)) },
+      icon(dir ? "folder" : "file", dir ? "dir" : ""), el("span", {}, el("b", {}, e.name), line ? el("small", {}, line) : null),
+      e.state ? el("i", { class: "pc-changed" }) : null, dir ? icon("chev") : el("small", {}, e.size ? sizeOf(e.size) : ""));
+  }
+
+  const sizeOf = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
+  const MARKDOWN = /\.(md|markdown|mdx)$/i;
+
+  async function openFile(path, line = 1) {
+    const body = el("div", { class: "pc-scroll pc-viewer" }, skeleton(10));
+    const seg = el("div", { class: "pc-seg", hidden: true });
+    const view = { node: el("section", { class: "pc-sub" },
+      header({ title: short(path), sub: path, right: [seg,
+        el("button", { class: "pc-btn", type: "button", "aria-label": "File actions", onclick: () => choose(short(path), [
+          { label: "Mention in chat", icon: "at", run: () => { pop(); mention(path); } },
+          { label: "Save to phone", icon: "save", run: () => saveFile(path) },
+          { label: "Copy path", icon: "copy", run: () => copyText(path) },
+        ]) }, icon("dots"))] }), body) };
+    push(view);
+    const folder = P.chat.folder;
+    try {
+      if (IMAGE.test(path)) {
+        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "image" })}`);
+        return body.replaceChildren(r && r.ok ? el("img", { class: "pc-img", src: r.url, alt: path }) : empty((r && r.error) || "Couldn't open it."));
+      }
+      if (MARKDOWN.test(path)) {
+        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
+        if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
+        let mode = store.get("mdView", "preview");
+        const draw = () => {
+          seg.replaceChildren(...[["preview", "Preview"], ["source", "Source"]].map(([k, label]) => el("button", { class: k === mode ? "on" : "", type: "button", onclick: () => { mode = k; store.set("mdView", k); draw(); } }, label)));
+          body.replaceChildren(mode === "preview" ? el("article", { class: "pc-doc" }, markdown(r.text)) : codeLines(r.text.split("\n"), "markdown", 1, 0));
+        };
+        seg.hidden = false;
+        return draw();
+      }
+      const r = await call("GET", `/api/codoh/file?${q({ folder, path, line, limit: 600 })}`);
+      if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
+      if (r.binary) return body.replaceChildren(empty(`A binary file (${sizeOf(r.size || 0)}): nothing to read here.`));
+      body.replaceChildren(r.truncated ? el("p", { class: "pc-banner" }, `Lines ${r.start}–${r.end} of ${r.total}`) : null, codeLines(r.lines, r.lang, r.start, line > 1 ? line : 0));
+      if (line > 1) setTimeout(() => { const n = body.querySelector(".pc-ln.focus"); if (n) n.scrollIntoView({ block: "center" }); }, 50);
+    } catch (e) { body.replaceChildren(empty("Can't reach Codoh right now.")); }
+  }
+
+  function codeLines(lines, lang, start, focus) {
+    const box = el("div", { class: "pc-lines" });
+    lines.forEach((text, n) => {
+      const no = start + n;
+      box.append(el("div", { class: `pc-ln${no === focus ? " focus" : ""}` }, el("i", {}, String(no)), el("code", {}, MD ? MD.highlight(text, lang) : text)));
+    });
+    return box;
+  }
+
+  async function saveFile(path) {
+    try {
+      const folder = P.chat.folder;
+      let blob;
+      if (IMAGE.test(path)) {
+        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "image" })}`);
+        blob = await (await fetch(r.url)).blob();
+      } else {
+        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
+        if (!r || !r.ok) return toast((r && r.error) || "Couldn't save it.");
+        blob = new Blob([r.text], { type: "text/plain" });
+      }
+      const file = new File([blob], short(path), { type: blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file] });
+      const a = el("a", { href: URL.createObjectURL(blob), download: short(path) });
+      document.body.append(a); a.click(); a.remove();
+    } catch (e) { toast("Couldn't save it."); }
+  }
+
+  /* ---------- History ---------- */
+
+  async function drawHistory(more = false) {
+    const pane = document.getElementById("pc-pane-history");
+    if (!pane) return;
+    if (!more) P.hist = { commits: [], more: false, search: (P.hist && P.hist.search) || "" };
+    const h = P.hist;
+    if (!more) {
+      const search = el("input", { class: "pc-search", type: "search", placeholder: "Search message, author or hash", value: h.search, "aria-label": "Search commits" });
+      let timer = null;
+      search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { P.hist.search = search.value.trim(); drawHistory(); }, 300); });
+      pane.replaceChildren(el("label", { class: "pc-searchbar" }, icon("search"), search), el("div", { class: "pc-scroll pc-hist", id: "pc-hist" }, skeleton(10)));
+    }
+    let r;
+    try { r = await call("GET", `/api/codoh/log?${q({ folder: P.chat.folder, skip: h.commits.length, limit: 60, search: h.search })}`); } catch (e) { r = null; }
+    const list = document.getElementById("pc-hist");
+    if (!list) return;
+    if (!r || !r.ok) return list.replaceChildren(empty((r && r.error) || "No history here (not a git repository?)."));
+    h.commits.push(...(r.commits || []));
+    h.more = r.more;
+    const lanes = Math.min(LANES, Math.max(1, r.width || 1));
+    list.replaceChildren(...(h.commits.length ? h.commits.map((c) => commitRow(c, lanes)) : [empty("No commits yet.")]),
+      h.more ? el("button", { class: "pc-b pc-more", type: "button", onclick: () => drawHistory(true) }, "Older commits") : null);
+  }
+
+  const fold = (pairs) => {
+    const seen = new Set(), out = [];
+    for (const [lane, colour] of pairs || []) { const l = Math.min(lane, LANES - 1); if (!seen.has(l)) { seen.add(l); out.push([l, colour]); } }
+    return out;
+  };
+
+  function commitRow(c, lanes) {
+    const g = c.graph || { lane: 0, colour: 0 };
+    const row = { lane: Math.min(g.lane, LANES - 1), through: fold(g.through), up: fold(g.up), down: fold(g.down) };
+    const w = GG ? GG.width(lanes) : 20;
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("width", w); svg.setAttribute("height", 44); svg.setAttribute("class", "pc-graph");
+    if (GG) for (const p of GG.paths(row, 44)) { const path = document.createElementNS(ns, "path"); path.setAttribute("d", p.d); path.setAttribute("class", `ln c${p.colour % 8}`); svg.append(path); }
+    const dotNode = document.createElementNS(ns, "circle");
+    dotNode.setAttribute("cx", GG ? GG.x(row.lane) : 9); dotNode.setAttribute("cy", 22); dotNode.setAttribute("r", c.head ? 5 : 4);
+    dotNode.setAttribute("class", `dot c${g.colour % 8}${c.head ? " head" : ""}`);
+    svg.append(dotNode);
+    const refs = (c.refs || []).slice(0, 3).map((r) => el("span", { class: `pc-ref ${r.kind || ""}` }, r.name || r));
+    return el("button", { class: "pc-commit-row", type: "button", onclick: () => openCommit(c) }, svg,
+      el("span", { class: "pc-commit-main" }, el("b", {}, ...refs, c.subject), el("small", {}, `${c.author || ""} · ${ago(c.time)} · ${c.short || String(c.hash).slice(0, 7)}${c.unpushed ? " · ↑" : ""}`)));
+  }
+
+  async function openCommit(c) {
+    const body = el("div", { class: "pc-scroll pc-commitview" }, skeleton(8));
+    push({ node: el("section", { class: "pc-sub" }, header({ title: c.subject, sub: `${c.short || String(c.hash).slice(0, 7)} · ${c.author || ""}` }), body) });
+    let r;
+    try { r = await call("GET", `/api/codoh/show?${q({ folder: P.chat.folder, commit: c.hash })}`); } catch (e) { r = null; }
+    if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't read that commit."));
+    body.replaceChildren(
+      el("div", { class: "pc-card" }, el("pre", { class: "pc-message" }, r.message || c.subject),
+        el("small", { class: "pc-muted" }, `${r.author || c.author} · ${new Date((r.time || c.time) * 1000).toLocaleString()}`),
+        el("div", { class: "pc-row" }, el("button", { class: "pc-b small", type: "button", onclick: () => copyText(r.hash) }, icon("copy"), "Copy hash"),
+          el("button", { class: "pc-b small", type: "button", onclick: () => { pop(); mention(""); const box = document.getElementById("pc-input"); if (box) { box.value += `commit ${r.short || r.hash.slice(0, 7)} `; box.dispatchEvent(new Event("input")); } } }, icon("at"), "Ask about it"))),
+      el("h4", { class: "pc-section" }, plural((r.files || []).length, "file")),
+      ...(r.files || []).map((f) => el("button", { class: "pc-file", type: "button", onclick: () => commitFile(r, f) },
+        el("span", { class: `pc-st s-${(f.state || "M")[0]}` }, (f.state || "M")[0]), el("span", { class: "pc-file-main" }, el("b", {}, short(f.path)), el("small", {}, f.path)),
+        el("small", { class: "pc-plusminus" }, `+${f.added || 0} −${f.removed || 0}`))));
+  }
+
+  async function commitFile(commit, f) {
+    const body = el("div", { class: "pc-scroll pc-diffview" }, skeleton(8));
+    push({ node: el("section", { class: "pc-sub" }, header({ title: short(f.path), sub: `${commit.short || commit.hash.slice(0, 7)} · ${f.path}` }), body) });
+    let r;
+    try { r = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: f.path, commit: commit.hash })}`); } catch (e) { r = null; }
+    const text = r && (r.text || r.diff);
+    body.replaceChildren(text ? diffBlock(text) : empty((r && r.error) || "Nothing to show."));
+  }
+
+  /* ---------- Terminal (gated by phone_terminal) ---------- */
+
+  async function drawTerminal() {
+    const pane = document.getElementById("pc-pane-terminal");
+    if (!pane) return;
+    let r;
+    try { r = await call("GET", `/api/codoh/term/list?${q({ id: P.chatId })}`); } catch (error) {
+      if (error.status === 403) {
+        return pane.replaceChildren(el("div", { class: "pc-start" }, icon("term"), el("b", {}, "The terminal is off on the phone"),
+          el("small", {}, error.message || "Turn on “Allow terminal from phone” in Settings → Phone App on your computer.")));
+      }
+      return pane.replaceChildren(empty("Can't reach Codoh right now."));
+    }
+    const tabs = (r && r.terminals) || [];
+    if (!P.term.id || !tabs.some((t) => t.id === P.term.id)) P.term.id = r && r.active_id || (tabs[0] || {}).id || "";
+    P.term.since = 0;
+    const out = el("div", { class: "pc-term-out", id: "pc-term-out" });
+    const input = el("input", { class: "pc-term-in", type: "text", placeholder: "Run a command here", autocapitalize: "off", autocorrect: "off", spellcheck: "false", "aria-label": "Command" });
+    const recent = store.get("recentCommands", []);
+    const run = async (command) => {
+      command = command.trim();
+      if (!command) return;
+      input.value = "";
+      store.set("recentCommands", [command, ...store.get("recentCommands", []).filter((c) => c !== command)].slice(0, 8));
+      await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "run", term: P.term.id, command });
+      termPoll();
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(input.value); });
+    pane.replaceChildren(
+      el("div", { class: "pc-term-tabs" }, ...tabs.map((t) => el("button", { class: `pc-chip small${t.id === P.term.id ? " on" : ""}`, type: "button", onclick: () => { P.term.id = t.id; drawTerminal(); } }, icon("term"), t.name || "Terminal")),
+        el("button", { class: "pc-btn", type: "button", "aria-label": "New terminal", onclick: async () => { const n = await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "new" }); if (n && n.ok) { P.term.id = n.id || (n.terminal || {}).id || ""; drawTerminal(); } } }, icon("plus"))),
+      out,
+      recent.length ? el("div", { class: "pc-chips pc-recent" }, recent.map((c) => el("button", { class: "pc-chip small mono", type: "button", onclick: () => run(c) }, c))) : null,
+      el("div", { class: "pc-term-bar" }, el("span", { class: "pc-prompt-sign" }, "›"), input,
+        el("button", { class: "pc-b small", type: "button", onclick: () => tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "stop", term: P.term.id }) }, "Stop"),
+        el("button", { class: "pc-b small", type: "button", onclick: async () => { await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "clear", term: P.term.id }); P.term.since = 0; out.replaceChildren(); } }, "Clear")));
+    termPoll();
+    clearInterval(P.term.timer);
+    P.term.timer = setInterval(() => { if (P.tab === "terminal" && P.open) termPoll(); }, DEMO ? 2000 : 700);
+  }
+
+  async function termPoll() {
+    const out = document.getElementById("pc-term-out");
+    if (!out) return;
+    let r;
+    try { r = await call("GET", `/api/codoh/term/poll?${q({ id: P.chatId, term: P.term.id, since: P.term.since })}`); } catch (e) { return; }
+    if (!r || !r.ok) return;
+    if (r.reset) { out.replaceChildren(); P.term.since = 0; }
+    const end = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
+    for (const line of r.lines || []) { out.append(el("div", { class: `pc-tl ${line.kind || ""}` }, line.text)); P.term.since = Math.max(P.term.since, line.n || 0); }
+    if (!out.children.length) out.append(el("div", { class: "pc-tl dim" }, `${r.cwd || ""} · ready`));
+    if (end) out.scrollTop = out.scrollHeight;
+  }
+
+  function event(e) {
+    if (P.open && P.chatId === e.chat) return;
+    P.pulse = "";
+    if (P.home) {
+      const c = (P.home.chats || []).find((x) => x.id === e.chat);
+      if (c) c.waiting = true;
+      drawHome();
+    }
+    if (e.text) toast(e.text);
+  }
+
+  return { open, close, event, isOpen: () => P.open };
+})();

@@ -1,0 +1,537 @@
+/* Standalone Codoh Phone PWA shell: pairing, Bearer auth, connection indicator, push toggle,
+   long-poll events (/api/events), mic PCM capture helpers, and booting straight into Codoh. */
+"use strict";
+
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ["append", "prepend", "replaceChildren", "before", "after", "replaceWith"]) {
+    const original = proto[name];
+    if (typeof original !== "function") continue;
+    proto[name] = function (...nodes) {
+      return original.apply(this, nodes.filter((n) => n != null && n !== false));
+    };
+  }
+}
+
+const KEY = "codoh.phone.key";
+const THEME = "codoh.phone.theme";
+const params = new URLSearchParams(location.search);
+const DEMO = params.has("demo");
+const WAIT_MS = 35000;
+const RETRY_MS = [1000, 2000, 4000, 8000];
+const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
+const NO_MIC = { shown: true, message: "The microphone can't be used here. Open Codoh from your Home Screen (or over https)." };
+
+const S = {
+  key: null,
+  me: "",
+  boot: "",
+  seq: 0,
+  online: null,
+  polling: false,
+  retry: 0,
+  wake: null,
+};
+
+const notes = { key: "", on: false };
+const audioState = { ctx: null };
+
+const $ = (selector) => document.querySelector(selector);
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === "html") node.innerHTML = value;
+    else if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, value === true ? "" : value);
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+class Unpaired extends Error {}
+
+function toast(text) {
+  const box = $("#toast");
+  if (!box) return;
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(box.timer);
+  box.timer = setTimeout(() => { box.hidden = true; }, 2000);
+}
+
+function online(ok) {
+  S.online = Boolean(ok);
+  const banner = $("#offline");
+  if (banner) banner.hidden = Boolean(ok);
+  const dot = $("#pc-conn-dot");
+  if (dot) dot.className = `dot ${ok ? "on" : "off"}`;
+  const lbl = $("#pc-conn-text");
+  if (lbl) lbl.textContent = ok ? "Connected to your computer" : "Offline — trying again…";
+}
+
+async function api(method, path, body, { timeout = 20000, keepalive = false } = {}) {
+  if (DEMO) return window.CodohDemo.api(method, path, body);
+  const headers = {};
+  if (S.key) headers.Authorization = `Bearer ${S.key}`;
+  let payload;
+  if (body instanceof Blob || body instanceof ArrayBuffer) payload = body;
+  else if (body !== undefined) {
+    payload = JSON.stringify(body);
+    headers["Content-Type"] = "application/json";
+  }
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeout);
+  let response;
+  try {
+    response = await fetch(path, { method, headers, body: payload, cache: "no-store", signal: abort.signal, keepalive });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (response.status === 401 && path !== "/api/pair") throw new Unpaired();
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `Your computer answered ${response.status}.`);
+    error.shown = true;
+    error.status = response.status;
+    throw error;
+  }
+  if (S.online === false && path !== "/api/pair") {
+    online(true);
+    S.retry = 0;
+    if (S.wake) {
+      const wake = S.wake;
+      S.wake = null;
+      wake();
+    }
+  }
+  return data;
+}
+
+/* ---------- microphone capture (16 kHz mono int16 PCM for /api/voice) ---------- */
+
+function audioContext() {
+  if (!audioState.ctx) {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (Context) audioState.ctx = new Context();
+  }
+  if (audioState.ctx && audioState.ctx.state === "suspended") audioState.ctx.resume();
+  return audioState.ctx;
+}
+
+async function openMic() {
+  if (DEMO) return null;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw NO_MIC;
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (error) {
+    throw {
+      shown: true,
+      message: error && error.name === "NotAllowedError"
+        ? "Codoh may not use the microphone. Allow microphone access in your browser settings, then try again."
+        : "The microphone isn't available right now.",
+    };
+  }
+}
+
+function toPcm16k(chunks, rate) {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const all = new Float32Array(total);
+  let at = 0;
+  for (const chunk of chunks) { all.set(chunk, at); at += chunk.length; }
+  const step = rate / 16000;
+  const out = new Int16Array(Math.floor(total / step));
+  for (let i = 0; i < out.length; i++) {
+    const from = Math.floor(i * step);
+    const to = Math.max(from + 1, Math.min(total, Math.floor((i + 1) * step)));
+    let sum = 0;
+    for (let j = from; j < to; j++) sum += all[j];
+    out[i] = Math.round(Math.max(-1, Math.min(1, sum / (to - from))) * 32767);
+  }
+  return out.buffer;
+}
+
+/* ---------- pairing & theme ---------- */
+
+function pairCode() { return new URLSearchParams(location.hash.slice(1)).get("pair") || ""; }
+function forgetCode() { history.replaceState(null, "", location.pathname + location.search); }
+function standalone() { return navigator.standalone === true || matchMedia("(display-mode: standalone)").matches; }
+function iPhone() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
+
+function needsInstall() {
+  if (DEMO) return params.get("demo") === "install";
+  return iPhone() && !standalone() && !params.has("browser");
+}
+
+function deviceName() {
+  const agent = navigator.userAgent;
+  if (/iPad/.test(agent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "iPad";
+  if (/iPhone/.test(agent)) return "iPhone";
+  if (/Android/.test(agent)) return "Android phone";
+  return "Phone";
+}
+
+function applyPhoneTheme(theme) {
+  if (params.get("theme")) return;
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem(THEME, theme || "system"); } catch (error) { /* private mode */ }
+  const dark = theme === "dark" || (theme !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const colour = dark ? "#0f1115" : "#f4f5f7";
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", colour);
+}
+
+function screen(title, ...body) {
+  $("#app").hidden = true;
+  $("#screen").hidden = false;
+  $("#screen-title").textContent = title;
+  $("#screen-body").replaceChildren(...body.flat().filter(Boolean));
+}
+
+function pairScreen(error = "") {
+  const input = el("input", {
+    class: "code-input",
+    placeholder: "K7MX-2Q9P",
+    autocapitalize: "characters",
+    autocomplete: "off",
+    autocorrect: "off",
+    spellcheck: "false",
+    maxlength: 12,
+    "aria-label": "Pairing code",
+  });
+  const button = el("button", { class: "wide", type: "button" }, "Pair");
+  const go = () => {
+    const code = input.value.trim();
+    if (!code) return input.focus();
+    button.disabled = true;
+    button.textContent = "Pairing…";
+    pair(code);
+  };
+  button.addEventListener("click", go);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  screen(
+    "Pair with Codoh",
+    el("p", {}, "On your computer, open Codoh, then Settings → Phone App → Pair phone. Scan the QR code or type the pairing code:"),
+    input,
+    error ? el("p", { class: "error", role: "alert" }, error) : null,
+    button
+  );
+}
+
+function installScreen(code) {
+  screen(
+    "Add Codoh to your Home Screen",
+    el("p", {}, "Then it opens like an app with its own icon, notifications, and pairing."),
+    el("ol", { class: "steps" },
+      el("li", {}, el("span", { class: "n" }, "1"), el("span", { html: `Tap ${SHARE_ICON} <b>Share</b> in Safari.` })),
+      el("li", {}, el("span", { class: "n" }, "2"), el("span", { html: "Tap <b>Add to Home Screen</b>, then <b>Add</b>." })),
+      el("li", {}, el("span", { class: "n" }, "3"), el("span", { html: "Open <b>Codoh</b> from your Home Screen." }))
+    ),
+    el("button", { class: "link", type: "button", onclick: () => pair(code) }, "Use it in Safari instead")
+  );
+}
+
+async function pair(code) {
+  try {
+    const data = await api("POST", "/api/pair", { code, name: deviceName() });
+    S.key = data.key;
+    if (!DEMO) localStorage.setItem(KEY, data.key);
+    forgetCode();
+    openApp();
+  } catch (error) {
+    pairScreen(error.shown ? error.message : "Can't reach Codoh on your computer. Check Tailscale and try again.");
+  }
+}
+
+function unpaired(message = "This phone isn't paired any more. Pair it again to use Codoh.") {
+  S.key = null;
+  S.polling = false;
+  if (!DEMO) localStorage.removeItem(KEY);
+  $("#menu").hidden = true;
+  if (window.PhoneCodoh) window.PhoneCodoh.close();
+  pairScreen(message);
+}
+
+/* ---------- Web Push notifications ---------- */
+
+function keyBytes(b64) {
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+function sameKey(subscription, expectedB64) {
+  try {
+    const cur = subscription.options && subscription.options.applicationServerKey;
+    if (!cur || !expectedB64) return true;
+    const a = new Uint8Array(cur);
+    const b = keyBytes(expectedB64);
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  } catch (e) {
+    return true;
+  }
+}
+
+function pushProblem() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    return "This browser doesn't support web push notifications.";
+  }
+  if (location.protocol !== "https:") return "Notifications require HTTPS (Tailscale Share).";
+  if (iPhone() && !standalone()) return "Add Codoh to your Home Screen to enable iPhone notifications.";
+  return "";
+}
+
+async function pushWorker() {
+  if (!("serviceWorker" in navigator)) return null;
+  return navigator.serviceWorker.ready;
+}
+
+function showPush(problem = "") {
+  const toggle = $("#notify");
+  const note = $("#notify-note");
+  if (!toggle || !note) return;
+  toggle.checked = notes.on;
+  const issue = problem || (!DEMO ? pushProblem() : "");
+  toggle.disabled = Boolean(issue && !notes.on);
+  note.textContent = issue || "Get notified when Codoh needs approval, asks a question, or finishes.";
+}
+
+async function refreshPush() {
+  let data;
+  try { data = await api("GET", "/api/push"); } catch (error) { return showPush(); }
+  notes.key = data.key || "";
+  notes.on = Boolean(data.on);
+  if (!DEMO && !pushProblem()) {
+    try {
+      const worker = await pushWorker();
+      let subscription = worker && await worker.pushManager.getSubscription();
+      if (subscription && !sameKey(subscription, notes.key)) {
+        await subscription.unsubscribe();
+        subscription = Notification.permission === "granted"
+          ? await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(notes.key) })
+          : null;
+      }
+      if (subscription && Notification.permission === "granted") {
+        await api("POST", "/api/push", { subscription: subscription.toJSON() });
+        notes.on = true;
+      } else if (notes.on) {
+        await api("POST", "/api/push", { off: true });
+        notes.on = false;
+      }
+    } catch (error) { /* retry next time */ }
+  }
+  showPush();
+}
+
+async function togglePush(want) {
+  if (DEMO) {
+    await api("POST", "/api/push", want ? { subscription: {} } : { off: true });
+    notes.on = want;
+    showPush();
+    toast(want ? "Notifications enabled" : "Notifications turned off");
+    return;
+  }
+  if (!want) {
+    try {
+      const worker = await pushWorker();
+      const sub = worker && await worker.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe();
+      await api("POST", "/api/push", { off: true });
+      notes.on = false;
+      showPush();
+      toast("Notifications turned off");
+    } catch (error) {
+      showPush(error.message || "Couldn't turn off notifications.");
+    }
+    return;
+  }
+  const issue = pushProblem();
+  if (issue) return showPush(issue);
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") {
+      notes.on = false;
+      showPush("Notifications were denied in browser settings.");
+      return;
+    }
+    const worker = await pushWorker();
+    const sub = await worker.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: keyBytes(notes.key),
+    });
+    await api("POST", "/api/push", { subscription: sub.toJSON() });
+    notes.on = true;
+    showPush();
+    toast("Notifications enabled");
+  } catch (error) {
+    notes.on = false;
+    showPush(error.message || "Couldn't enable notifications.");
+  }
+}
+
+/* ---------- presence & long-poll event loop ---------- */
+
+function tellPresence() {
+  if (!S.key || DEMO) return;
+  api("POST", "/api/presence", { visible: !document.hidden }, { timeout: 5000, keepalive: true }).catch(() => {});
+}
+
+async function loadState() {
+  const state = await api("GET", "/api/state");
+  S.boot = state.boot || "";
+  S.seq = state.seq || 0;
+  S.me = state.phone_id || "";
+  if (state.theme) applyPhoneTheme(state.theme);
+  online(true);
+}
+
+async function poll() {
+  if (S.polling) return;
+  S.polling = true;
+  while (S.polling && S.key) {
+    try {
+      const hidden = document.hidden ? "1" : "0";
+      const data = await api("GET", `/api/events?after=${S.seq}&hidden=${hidden}`, undefined, { timeout: WAIT_MS });
+      if (!S.polling) return;
+      S.retry = 0;
+      if (S.online !== true) online(true);
+      if (data.reset || (S.boot && data.boot && data.boot !== S.boot)) {
+        await loadState();
+        continue;
+      }
+      S.seq = data.seq || S.seq;
+      for (const ev of data.events || []) {
+        if (ev.type === "setting" && ev.key === "theme" && ev.value) applyPhoneTheme(ev.value);
+        if (ev.type === "codoh" && window.PhoneCodoh) window.PhoneCodoh.event(ev);
+      }
+    } catch (error) {
+      if (error instanceof Unpaired) return unpaired();
+      online(false);
+      const delay = RETRY_MS[Math.min(S.retry++, RETRY_MS.length - 1)];
+      await new Promise((resolve) => {
+        S.wake = resolve;
+        setTimeout(resolve, delay);
+      });
+    }
+  }
+}
+
+/* ---------- menu & viewport ---------- */
+
+function openPhoneMenu() {
+  $("#menu").hidden = false;
+  showPush();
+}
+
+function closePhoneMenu() {
+  $("#menu").hidden = true;
+}
+
+function fitToScreen() {
+  const view = window.visualViewport;
+  const fit = () => {
+    const app = $("#app");
+    if (!app) return;
+    app.style.setProperty("--app-height", `${view ? view.height : window.innerHeight}px`);
+    app.style.top = view ? `${view.offsetTop}px` : "0px";
+  };
+  fit();
+  if (view) {
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+  } else {
+    window.addEventListener("resize", fit);
+  }
+}
+
+function loadScript(src) {
+  return new Promise((resolve) => document.head.append(el("script", { src, onload: resolve, onerror: resolve })));
+}
+
+function openFromNotification(data) {
+  if (!data || !data.chat) return;
+  if (params.has("chat")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  if (window.PhoneCodoh) window.PhoneCodoh.open(String(data.chat), String(data.item || "needs"));
+}
+
+async function openApp() {
+  $("#screen").hidden = true;
+  $("#app").hidden = false;
+  $("#where").textContent = DEMO ? "laptop.tail1234.ts.net:8443" : location.host;
+  try {
+    await loadState();
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    online(false);
+  }
+  const initialChat = params.get("chat") || "";
+  const initialItem = params.get("item") || (initialChat ? "needs" : "");
+  if (window.PhoneCodoh) window.PhoneCodoh.open(initialChat, initialItem);
+  poll();
+  if ("serviceWorker" in navigator && !DEMO && location.protocol === "https:") {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => openFromNotification(e.data || {}));
+  }
+  refreshPush();
+  tellPresence();
+}
+
+async function start() {
+  if (params.get("theme")) document.documentElement.dataset.theme = params.get("theme");
+  else {
+    try { applyPhoneTheme(localStorage.getItem(THEME) || "system"); } catch (e) { /* private mode */ }
+  }
+  if (DEMO) {
+    await loadScript("demo.js");
+    for (const [file, sym] of [
+      ["markdown.js", "AbdohMarkdown"],
+      ["mentions.js", "CodohMentions"],
+      ["graph.js", "GitGraph"],
+      ["logos.js", "Logos"],
+    ]) {
+      if (!window[sym]) await loadScript(`../../../abdoh_core/web/${file}`);
+    }
+  }
+  fitToScreen();
+  S.key = DEMO ? window.CodohDemo.key() : localStorage.getItem(KEY);
+  const code = pairCode() || (DEMO && params.get("demo") === "install" ? "K7MX-2Q9P" : "");
+  if (S.key) {
+    if (code) forgetCode();
+    return openApp();
+  }
+  if (code && needsInstall()) return installScreen(code);
+  if (code) return pair(code);
+  pairScreen();
+}
+
+window.CodohPhoneShell = {
+  openMenu: openPhoneMenu,
+  closeMenu: closePhoneMenu,
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  const menu = $("#menu");
+  const menuClose = $("#menu-close");
+  const notify = $("#notify");
+  const unpairBtn = $("#unpair");
+  if (menu) menu.addEventListener("click", (e) => { if (e.target === menu) closePhoneMenu(); });
+  if (menuClose) menuClose.addEventListener("click", closePhoneMenu);
+  if (notify) notify.addEventListener("change", () => togglePush(notify.checked));
+  if (unpairBtn) {
+    unpairBtn.addEventListener("click", async () => {
+      try { await api("POST", "/api/forget"); } catch (e) { /* already forgotten */ }
+      unpaired("Unpaired this phone. Pair it again whenever you like.");
+    });
+  }
+  start();
+});
+
+document.addEventListener("visibilitychange", () => {
+  tellPresence();
+  if (!document.hidden && S.wake) S.wake();
+  if (!document.hidden && S.boot) refreshPush();
+});
