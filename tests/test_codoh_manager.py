@@ -594,7 +594,7 @@ def test_the_window_api(tmp_path):
 
 
 def test_abdoh_open_codoh(tmp_path):
-    """ "Abdoh, open Codoh": the window comes up on the page."""
+    """ "Abdoh, open Codoh": opens standalone Codoh via CodohBridge."""
     from fakes import FakeTranscriber, FakeWakeWord
 
     from abdoh.commands.registry import CommandRegistry
@@ -606,11 +606,14 @@ def test_abdoh_open_codoh(tmp_path):
     cfg = Config(app_dir=tmp_path)
     bus = Bus()
     router = Router(cfg, CommandRegistry(tmp_path / "none.yaml"))
-    Daemon(cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]), bus=bus)
+    daemon = Daemon(
+        cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]), bus=bus
+    )
+    opened: list[str] = []
+    daemon.codoh_bridge.open_app = lambda chat="": opened.append(chat) or True
     assert router.handle("open codoh") == "Opening Codoh."
     assert router.handle("open kodo") == "Opening Codoh."  # as speech recognition writes it
-    events = bus.pending_events()
-    assert ("show", None) in events and ("page", "codoh") in events
+    assert opened == ["", ""]
 
 
 # ----- the chat's mode answers what Claude Code asks anyway; Claude's questions -----

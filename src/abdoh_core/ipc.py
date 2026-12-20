@@ -284,9 +284,12 @@ class LocalBridgeServer:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
+                if self.close_connection:
+                    self.send_header("Connection", "close")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
+                self.wfile.flush()
 
             def _handle(self, method: str) -> None:
                 if not bridge._authorized(self.headers.get("Authorization") or ""):
@@ -300,6 +303,14 @@ class LocalBridgeServer:
                     length = -1
 
                 if length < 0 or length > MAX_BODY:
+                    # Drain bounded overages so Windows TCP doesn't RST before the client reads 413.
+                    if 0 < length <= MAX_BODY * 2:
+                        left = length
+                        while left > 0:
+                            chunk = self.rfile.read(min(65536, left))
+                            if not chunk:
+                                break
+                            left -= len(chunk)
                     self.close_connection = True
                     self._send_json(413, {"ok": False, "error": "Payload too large."})
                     return
