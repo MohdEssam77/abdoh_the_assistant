@@ -2160,6 +2160,8 @@
 
   /* ---------- menus ---------- */
 
+  /* `where`: "up", "down" (moved up when there's no room), or "list": a box's own list, always
+     under it, as wide as it, and only as high as there's room. */
   function popover(anchor, sections, where = "up") {
     closeMenu();
     const menu = el("div", { class: "cx-menu", role: "menu" });
@@ -2191,16 +2193,23 @@
       for (const o of (section.options || []).filter(Boolean)) menu.append(item(o));
     }
     document.body.append(menu);
+    if (where === "list") {
+      const room = () => window.innerHeight - anchor.getBoundingClientRect().bottom - 14;
+      if (room() < 300) anchor.scrollIntoView({ block: "start" });
+      menu.style.width = menu.style.maxWidth = `${anchor.offsetWidth}px`;
+      menu.style.maxHeight = `${Math.max(120, Math.min(420, room()))}px`;
+    }
     const r = anchor.getBoundingClientRect();
     const m = menu.getBoundingClientRect();
     const left = Math.min(Math.max(8, r.left), window.innerWidth - m.width - 8);
-    const top = where === "up" ? Math.max(8, r.top - m.height - 8) : Math.min(r.bottom + 6, window.innerHeight - m.height - 8);
+    const top = where === "list" ? r.bottom + 6 : where === "up" ? Math.max(8, r.top - m.height - 8) : Math.min(r.bottom + 6, window.innerHeight - m.height - 8);
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
-    const away = (e) => { if (!menu.contains(e.target) && e.target !== anchor) closeMenu(); };
-    const key = (e) => { if (e.key === "Escape") closeMenu(); };
-    setTimeout(() => { document.addEventListener("mousedown", away); document.addEventListener("keydown", key); }, 0);
-    C.menu = { menu, away, key };
+    const away = (e) => { if (!menu.contains(e.target) && !(anchor.contains && anchor.contains(e.target))) closeMenu(); };
+    // first: Escape closes the menu only, not the window it's in
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); } };
+    setTimeout(() => { if (!menu.isConnected) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
+    C.menu = { menu, anchor, away, key };
     const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-item");
     if (first) first.focus();
   }
@@ -2209,7 +2218,7 @@
     if (!C.menu) return;
     C.menu.menu.remove();
     document.removeEventListener("mousedown", C.menu.away);
-    document.removeEventListener("keydown", C.menu.key);
+    document.removeEventListener("keydown", C.menu.key, true);
     C.menu = null;
   }
 
@@ -4481,6 +4490,9 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    /* Codoh's own list for a box outside this page (Settings): again closes it. */
+    list: (anchor, sections) => { if (C.menu && C.menu.anchor === anchor) closeMenu(); else popover(anchor, sections, "list"); },
+    closeList: closeMenu,
     open: (id) => {
       if (id) {
         C.chatId = id;

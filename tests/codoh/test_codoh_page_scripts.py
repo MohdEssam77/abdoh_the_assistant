@@ -159,3 +159,45 @@ eval(code);
     assert out["phone_running_after_toggle"] is True
     assert out["pair_ok"] is True
     assert out["bridge_enabled"] is True
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
+def test_the_orchestrators_list_has_the_models_of_every_ready_plan(tmp_path):
+    from types import SimpleNamespace
+
+    from codoh.config import CodohConfig
+    from codoh.engine.manager import CodohManager
+
+    def setup(state, models):
+        return SimpleNamespace(
+            exe=lambda: None,
+            models=lambda: models,
+            refresh=lambda: None,
+            status=lambda: {"state": state, "error": "", "progress": 0, "plan": "Plus",
+                            "version": "", "note": ""},
+        )  # fmt: skip
+
+    manager = CodohManager(
+        CodohConfig(app_dir=tmp_path),
+        codex=setup("ready", [{"id": "gpt-x", "name": "GPT X", "line": ""}]),
+        agy=setup("missing", [{"id": "gem", "name": "Gem", "line": ""}]),
+    )
+    manager._probe_claude = lambda: None
+    try:
+        found = manager.models()  # what the page really gets
+    finally:
+        manager.close_all()
+    path = str(WEB_DIR / "settings.js").replace("\\", "\\\\")
+    script = f"""
+global.window = {{}};
+eval(require("fs").readFileSync("{path}", "utf8"));
+const groups = window.CodohSettings.modelGroups({json.dumps(found)});
+console.log(JSON.stringify([groups, window.CodohSettings.modelGroups(null)]));
+"""
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    groups, nothing = json.loads(done.stdout)
+    models = [m for g in groups for m in g["models"]]
+    assert {"value": "chatgpt::gpt-x", "name": "GPT X"} in models
+    assert "gemini::gem" not in [m["value"] for m in models]  # that plan isn't set up
+    assert nothing == []
