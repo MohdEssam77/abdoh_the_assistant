@@ -1,5 +1,5 @@
 /* Standalone Codoh Settings drawer: 5 tabs (AI & Orchestrator, Voice & Dictation, Phone App,
-   Themes, Abdoh Link & General). Uses globals from shell.js (el, call, toast, openModal, App, svg). */
+   Themes, General, Abdoh). Uses globals from shell.js (el, call, toast, openModal, App, svg). */
 "use strict";
 
 (() => {
@@ -8,7 +8,8 @@
     ["voice", "Voice & Dictation"],
     ["phone", "Phone App"],
     ["themes", "Themes"],
-    ["general", "Abdoh Link & General"],
+    ["general", "General"],
+    ["abdoh", "Abdoh"],
   ];
 
   const ACCOUNT_LABELS = {
@@ -36,8 +37,15 @@
     return el("span", { class: cls }, ok ? yesLabel : noLabel);
   }
 
+  /* Abdoh is only mentioned where Codoh runs on its own, until Abdoh is on this computer and
+     switched on (its own tab, which is where that's done). */
+  const withAbdoh = () => {
+    const link = state.data.link || {};
+    return Boolean(link.installed && link.enabled);
+  };
+
   function sharedBadge(info) {
-    if (!info || !info.shared) return null;
+    if (!withAbdoh() || !info || !info.shared) return null;
     const text = info.source === "abdoh" ? "Shared from Abdoh" : "Shared with Abdoh";
     return el("span", { class: "tag info" }, text);
   }
@@ -353,7 +361,7 @@
 
     const piperCard = el("div", { class: "card" },
       el("h3", {}, "Spoken notices", sharedBadge({ shared: vm.piper_shared, source: vm.piper_source })),
-      el("p", { class: "lead" }, "Short spoken alerts when an agent needs approval or finishes work. Hands off to Abdoh automatically when linked."),
+      el("p", { class: "lead" }, "Short spoken alerts when an agent needs approval or finishes work." + (withAbdoh() ? " Hands off to Abdoh automatically when linked." : "")),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Spoken alerts"),
@@ -367,7 +375,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Voice engine"),
-          el("small", {}, "Piper downloads ~60 MB once and shares models with Abdoh.")
+          el("small", {}, withAbdoh() ? "Piper downloads ~60 MB once and shares models with Abdoh." : "Piper downloads ~60 MB once.")
         ),
         engineSelect
       ),
@@ -444,7 +452,7 @@
 
     const sttCard = el("div", { class: "card" },
       el("h3", {}, "Live dictation", sharedBadge({ shared: vm.stt_shared, source: vm.stt_source })),
-      el("p", { class: "lead" }, "Speak directly into the composer. Models are stored in the shared cache so Abdoh and Codoh never download them twice."),
+      el("p", { class: "lead" }, "Speak directly into the composer." + (withAbdoh() ? " Models are stored in the shared cache so Abdoh and Codoh never download them twice." : "")),
       el("div", { class: "row stack" },
         el("div", { class: "btn-row" },
           el("b", {}, "Speech-to-text model"),
@@ -622,25 +630,26 @@
     }
   }
 
-  /* ---------- Tab 5: Abdoh Link & General ---------- */
+  /* ---------- Tab 5: General, and Tab 6: Abdoh ---------- */
 
-  function renderGeneralTab() {
+  function renderAbdohTab() {
     const d = state.data;
     const settings = d.settings || {};
     const link = d.link || {};
-    const info = d.info || {};
 
     const linkLabel = link.connected
       ? `Connected to Abdoh${link.version ? ` v${link.version}` : ""}`
       : link.enabled ? "Running standalone" : "Bridge disabled";
 
     const linkCard = el("div", { class: "card" },
-      el("h3", {}, "Abdoh Link", statusTag(Boolean(link.connected), linkLabel, linkLabel)),
-      el("p", { class: "lead" }, "Optional authenticated localhost bridge so Abdoh can report on Codoh, share one speaker queue, and pause its wake word while you dictate."),
+      el("h3", {}, "Abdoh", link.installed ? statusTag(Boolean(link.connected), linkLabel, linkLabel) : null),
+      el("p", { class: "lead" }, link.installed
+        ? "Abdoh is your voice assistant for the PC. Linked to Codoh, it can tell you what Codoh is doing, take your orders by voice, say when Codoh needs you, and share one speaker queue and speech models with it."
+        : "Abdoh is a separate voice assistant for the PC. It isn't installed on this computer. Codoh works fine without it; install it and it can link to Codoh here."),
       el("div", { class: "row" },
         el("div", { class: "label" },
-          el("b", {}, "Enable Abdoh bridge"),
-          el("small", {}, "Allow Codoh and Abdoh to coordinate over localhost when both are running.")
+          el("b", {}, "Link with Abdoh"),
+          el("small", {}, "Let Codoh and Abdoh talk to each other on this computer when both are running.")
         ),
         switchControl(settings.abdoh_bridge, async (on) => {
           await call("save_settings", { abdoh_bridge: on });
@@ -661,6 +670,13 @@
           )
         : null
     );
+    return el("div", {}, linkCard);
+  }
+
+  function renderGeneralTab() {
+    const d = state.data;
+    const settings = d.settings || {};
+    const info = d.info || {};
 
     const upd = state.updateInfo;
     const generalCard = el("div", { class: "card" },
@@ -707,7 +723,7 @@
       )
     );
 
-    return el("div", {}, linkCard, generalCard);
+    return el("div", {}, generalCard);
   }
 
   function renderTabsBar() {
@@ -738,6 +754,7 @@
     else if (state.tab === "voice") body = renderVoiceTab();
     else if (state.tab === "phone") body = renderPhoneTab();
     else if (state.tab === "themes") body = renderThemesTab();
+    else if (state.tab === "abdoh") body = renderAbdohTab();
     else body = renderGeneralTab();
     state.content.replaceChildren(body);
   }

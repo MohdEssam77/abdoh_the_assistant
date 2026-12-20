@@ -20,7 +20,7 @@ PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
                "settings=voice", "settings=phone", "settings=themes",
-               "settings=general"]  # fmt: skip
+               "settings=general", "settings=abdoh"]  # fmt: skip
 CODOH_PHONE_VIEWS = ["", "chat=c1"]
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")
 LEAST = 40  # characters of text: fewer means the page's scripts didn't run

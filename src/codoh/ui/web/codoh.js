@@ -1426,8 +1426,8 @@
       { options: [
         { label: "Phone app", icon: "phone", run: settings("phone"),
           line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
-        { label: "Abdoh", icon: "link", run: settings("general"),
-          line: link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : link.enabled ? "Not running: Codoh works on its own" : "Link off" },
+        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"),
+          line: link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : "Not running: Codoh works on its own" } : null,
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
@@ -2133,7 +2133,7 @@
         menu.append(box, list);
         continue;
       }
-      for (const o of section.options || []) menu.append(item(o));
+      for (const o of (section.options || []).filter(Boolean)) menu.append(item(o));
     }
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();
