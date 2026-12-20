@@ -522,17 +522,18 @@ function demoRoute(chat, text, route) {
       if (changes.where !== undefined) chat.where = changes.where;
       return { ok: true, chat: summaryOf(chat) };
     },
-    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", url: "https://claude.ai/code", setup: "Sign in there once and connect GitHub." }),
+    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", agent: "claude", setup: "Sign in there once and connect GitHub." }),
     codoh_where_hint: async (id, text) => (/migrate|every (page|file)|whole project/i.test(text) ? { where: "cloud", reason: "This looks like a long job: in the cloud it goes on without your computer." } : {}),
     codoh_cloud: async (id, what) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "cloud");
       if (card) { card.state = what === "done" ? "done" : "brought"; touch(codoh.chats[id], card); }
       return { ok: true };
     },
+    codoh_cloud_setup: async () => ({ ok: true }),
     codoh_cloud_agents: async () => [
-      { agent: "claude", name: "Claude Code", why: "", url: "https://claude.ai/code", setup: "Sign in there once and connect GitHub." },
-      { agent: "codex", name: "Codex", why: "", url: "https://chatgpt.com/codex", setup: "Connect GitHub there once and make an environment." },
-      { agent: "antigravity", name: "Antigravity", why: "Antigravity isn't installed.", url: "https://antigravity.google/docs/remote-agents", setup: "Open a terminal once, run agy and finish its first questions." },
+      { agent: "claude", name: "Claude Code", why: "", setup: "Sign in there once and connect GitHub." },
+      { agent: "codex", name: "Codex", why: "", setup: "Connect GitHub there once and make an environment." },
+      { agent: "antigravity", name: "Antigravity", why: "Antigravity isn't installed.", setup: "Opens Antigravity in a window: finish its first questions and sign in." },
     ],
     codoh_steps_edit: async (id, n, changes) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "steps");

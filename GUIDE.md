@@ -651,13 +651,14 @@ In the cloud the chat's agent works on its maker's computers, with your own plan
 More messages go on in the same task until you bring its work back. The temporary branch stays on
 GitHub until you delete it. Steps with several models always run on your computer.
 
-What each agent needs, once (Settings → AI → In the cloud says what's missing):
+What each agent needs, once (**Set up the cloud** in the same menu, or Settings → AI → In the
+cloud, says what's missing and opens the right page or window):
 
 | Agent | Set up | Good to know |
 |---|---|---|
-| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and connect GitHub | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
+| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and connect GitHub; if you only used it in VS Code, answer its first questions in the window Codoh opens | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
 | Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | its answer shows in the chat |
-| Antigravity | run `agy` once in a terminal, finish its first questions and sign in | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
+| Antigravity | finish its first questions and sign in, in the window Codoh opens | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
 
 The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
 cloud runs here, and the chat says why.

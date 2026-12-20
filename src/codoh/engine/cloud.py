@@ -45,7 +45,7 @@ SETUP = {
     "codex": ("https://chatgpt.com/codex", "Connect GitHub there once and make an environment."),
     "antigravity": (
         "https://antigravity.google/docs/remote-agents",
-        "Open a terminal once, run agy and finish its first questions.",
+        "Opens Antigravity in a window: finish its first questions and sign in.",
     ),
 }
 FLAGS = {  # how a program says in its help that it can do this
@@ -66,6 +66,10 @@ RUNNING, READY, DONE, STOPPED, FAILED, BROUGHT = (
     "running", "ready", "done", "stopped", "failed", "brought",
 )  # fmt: skip
 
+FIRST_QUESTIONS = (
+    "Claude Code asks its first questions once, in a window of its own. Choose Set up the cloud, "
+    "answer them, then close that window."
+)
 STILL_THERE = "Codoh stopped waiting. It may still be working there: open the task to stop it."
 NO_CHANGES = "The cloud task is done. It pushed no changes; open the task to read its answer."
 
@@ -238,6 +242,29 @@ def has_cloud(agent: str, exe: Path | None) -> bool:
     return _helps[key]
 
 
+def new_to_terminal(agent: str, home: Path | None = None) -> bool:
+    """Claude Code signed in (by its VS Code extension) but never opened in a terminal: there it
+    would ask its first questions (colours, ...), which only you can answer."""
+    if agent != "claude":
+        return False
+    folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home or Path.home())
+    try:
+        found = json.loads((folder / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False  # not known: starting it will tell
+    return isinstance(found, dict) and not found.get("hasCompletedOnboarding")
+
+
+def open_terminal(exe: Path, folder: Path) -> None:
+    """The agent's program in a window of its own, for what it asks only there."""
+    subprocess.Popen(
+        [str(exe)],
+        cwd=folder,
+        env=child_env(),
+        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+    )
+
+
 def why_not(agent: str, exe: Path | None, folder: Path | None = None) -> str:
     """Why a chat with this agent (in this folder) can't run in the cloud, or "" when it can."""
     if agent not in AGENTS:
@@ -246,6 +273,8 @@ def why_not(agent: str, exe: Path | None, folder: Path | None = None) -> str:
         return f"{NAMES[agent]} isn't installed."
     if not has_cloud(agent, exe):
         return f"This version of {NAMES[agent]} can't run in the cloud. Update it."
+    if new_to_terminal(agent):
+        return FIRST_QUESTIONS
     if folder is not None:
         try:
             found = repo(folder)
@@ -298,8 +327,10 @@ def claude_task(said: str) -> dict | None:
 def needs_you(said: str) -> str:
     """The program asks something only you can answer ("" when it doesn't)."""
     low = said.lower()
+    if "choose the text style" in low or "text style that looks best" in low:
+        return FIRST_QUESTIONS
     if "choose your color scheme" in low or "welcome to antigravity cli" in low:
-        return "Open a terminal, run agy once and finish its first questions. Then try again."
+        return "Choose Set up the cloud, finish Antigravity's first questions, then try again."
     if re.search(r"do you trust|is this a project you (created|trust)|trust this folder", low):
         return "Open Claude Code in this folder once and say you trust it. Then try again."
     if re.search(r"not logged in|run /login|sign in to continue", low):

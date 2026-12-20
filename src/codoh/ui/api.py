@@ -328,6 +328,13 @@ class CodohApi:
         """A cloud card's button: bring_back or done."""
         return self._manager.cloud_do(str(chat_id), str(action))
 
+    def codoh_cloud_setup(self, agent: str, chat_id: str = "") -> dict:
+        """Open what gets an agent's cloud ready: its own window, or its page."""
+        found = self._manager.cloud_setup(str(agent), str(chat_id or ""))
+        if found.get("url"):
+            self.open_link(found["url"])
+        return found
+
     def codoh_cloud_agents(self) -> list[dict]:
         return self._manager.cloud_agents()
 

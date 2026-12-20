@@ -2267,6 +2267,11 @@
   ];
   const whereOf = (chat) => WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
 
+  async function cloudSetup(agent) {
+    const r = await call("codoh_cloud_setup", agent, C.chatId);
+    if (r && !r.ok) toast(r.error, true);
+  }
+
   async function whereMenu(e) {
     const pill = e.currentTarget, id = C.chatId;
     const info = (await call("codoh_where", id)) || {};
@@ -2277,7 +2282,7 @@
       disabled: value === "cloud" && !!info.why_not,
       run: () => configure({ where: value }),
     }));
-    if (info.url) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => call("open_link", info.url) });
+    if (info.setup) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => cloudSetup(info.agent) });
     popover(pill, [{ title: "Where it runs", options }]);
   }
 

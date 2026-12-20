@@ -408,7 +408,7 @@ def test_antigravity_that_asks_its_first_questions_says_what_to_do(project):
         return "Welcome to Antigravity CLI!\nChoose your color scheme:"
 
     agent("antigravity", project, events, terminal=terminal).send("Fix it")
-    assert "run agy once" in events.last()["error"]
+    assert "Antigravity's first questions" in events.last()["error"]
 
 
 # ----- can it? -----
@@ -417,6 +417,7 @@ def test_antigravity_that_asks_its_first_questions_says_what_to_do(project):
 def test_why_not(project, monkeypatch, tmp_path):
     exe = tmp_path / "claude.exe"
     exe.write_text("", encoding="utf-8")
+    monkeypatch.setattr(cloud, "new_to_terminal", lambda a: False)
     assert "OpenCode" not in cloud.why_not("opencode", exe)
     assert "installed" in cloud.why_not("codex", None)
     monkeypatch.setattr(cloud, "has_cloud", lambda a, e: False)
@@ -612,3 +613,28 @@ def test_the_phone_can_choose_the_cloud_and_bring_the_work_back(cloudy):
     assert cloudy.codoh._chat(cid).data["where"] == "cloud"
     got = views.post(cloudy.codoh, "/api/codoh/cloud", {"id": cid, "action": "bring_back"}, False)
     assert not got["ok"] and "no cloud task" in got["error"]
+
+
+def test_claude_that_was_never_in_a_terminal_asks_its_questions_in_a_window(
+    world, monkeypatch, tmp_path
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    assert not cloud.new_to_terminal("claude", home)  # not known
+    (home / ".claude.json").write_text('{"oauthAccount": {}}', encoding="utf-8")
+    assert cloud.new_to_terminal("claude", home) and not cloud.new_to_terminal("codex", home)
+    (home / ".claude.json").write_text('{"hasCompletedOnboarding": true}', encoding="utf-8")
+    assert not cloud.new_to_terminal("claude", home)
+    assert "first questions" in cloud.needs_you("Choose the text style that looks best")
+
+    opened = []
+    monkeypatch.setattr(cloud, "open_terminal", lambda exe, folder: opened.append(folder))
+    monkeypatch.setattr(cloud, "has_cloud", lambda a, e: True)
+    monkeypatch.setattr(cloud, "new_to_terminal", lambda a: a == "claude")
+    cid = world.new_chat()
+    assert "first questions" in world.codoh.where_info(cid)["why_not"]
+    assert world.codoh.cloud_setup("claude", cid) == {"ok": True} and opened == [world.project]
+    monkeypatch.setattr(cloud, "new_to_terminal", lambda a: False)
+    assert world.codoh.cloud_setup("claude", cid)["url"] == "https://claude.ai/code"
+    assert len(opened) == 1 and not world.codoh.cloud_setup("opencode")["ok"]

@@ -148,7 +148,7 @@
     const draw = (agents) => rows.replaceChildren(...agents.map((a) => el("div", { class: "row" },
       el("div", { class: "label" }, el("b", {}, a.name), el("small", {}, a.why || a.setup)),
       statusTag(!a.why, "Available", "Not available", false),
-      el("button", { class: "btn small", type: "button", onclick: () => call("open_link", a.url) }, "Set up"))));
+      el("button", { class: "btn small", type: "button", onclick: async () => { const r = await call("codoh_cloud_setup", a.agent); if (r && !r.ok) toast(r.error, true); } }, "Set up"))));
     if (state.cloudAgents) draw(state.cloudAgents);
     call("codoh_cloud_agents").then((agents) => { if (Array.isArray(agents)) { state.cloudAgents = agents; draw(agents); } });
     return el("div", { class: "card" },

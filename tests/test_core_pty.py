@@ -40,3 +40,4 @@ def test_a_program_that_isnt_there(tmp_path):
 
 def test_plain_drops_colours_titles_and_returns():
     assert plain("\x1b[1;32mhi\x1b[0m\r\n\x1b]0;title\x07there\x1b[2K") == "hi\nthere"
+    assert plain("run\x1b[1Cit\x1b[3Cnow\x1b[5;1Hnext") == "run it   now\nnext"

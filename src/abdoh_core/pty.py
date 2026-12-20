@@ -32,8 +32,10 @@ class TerminalError(RuntimeError):
 
 
 def plain(text: str) -> str:
-    """Terminal output without its escape codes."""
-    return _ANSI.sub("", str(text or ""))
+    """Terminal output without its escape codes. Words and lines placed by moving the cursor
+    stay apart."""
+    text = re.sub(r"\x1b\[(\d*)C", lambda m: " " * min(int(m[1] or 1), COLUMNS), str(text or ""))
+    return _ANSI.sub("", re.sub(r"\x1b\[\d*(?:;\d*)?[HB]", "\n", text))
 
 
 def run_in_terminal(

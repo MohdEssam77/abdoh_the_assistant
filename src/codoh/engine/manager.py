@@ -1433,31 +1433,45 @@ class Codoh:
         return cloud.why_not(agent, self._cloud_exe(agent), Path(folder) if folder else None)
 
     def cloud_agents(self) -> list[dict]:
-        """Each agent's cloud, for the settings: {agent, name, why, url, setup}."""
+        """Each agent's cloud, for the settings: {agent, name, why, setup}."""
         accounts = {a: info["account"] for a, info in AGENTS.items()}
         return [
             {
                 "agent": a,
                 "name": cloud.NAMES[a],
                 "why": self.cloud_why_not(a, accounts[a]),
-                "url": cloud.SETUP[a][0],
                 "setup": cloud.SETUP[a][1],
             }
             for a in cloud.AGENTS
         ]
 
+    def cloud_setup(self, agent: str, chat_id: str = "") -> dict:
+        """What gets an agent's cloud ready: its own window when it has questions to ask there
+        ({ok}), else the page to open ({ok, url})."""
+        if agent not in cloud.AGENTS:
+            return {"ok": False, "error": cloud.why_not(agent, None)}
+        exe = self._cloud_exe(agent)
+        if exe is not None and (agent == "antigravity" or cloud.new_to_terminal(agent)):
+            chat = self._chat(chat_id) if chat_id else None
+            folder = Path(chat.data["folder"]) if chat is not None else Path.home()
+            try:
+                cloud.open_terminal(exe, folder if folder.is_dir() else Path.home())
+            except OSError as e:
+                return {"ok": False, "error": f"Couldn't open {cloud.NAMES[agent]}: {e}"}
+            return {"ok": True}
+        return {"ok": True, "url": cloud.SETUP[agent][0]}
+
     def where_info(self, chat_id: str) -> dict:
-        """For the "Where it runs" menu: {where, why_not, url, setup}."""
+        """For the "Where it runs" menu: {where, why_not, agent, setup}."""
         chat = self._chat(chat_id)
         if chat is None:
-            return {"where": where.DEFAULT, "why_not": "That chat is gone.", "url": "", "setup": ""}
+            return {"where": where.DEFAULT, "why_not": "That chat is gone.", "setup": ""}
         data = chat.data
-        url, setup = cloud.SETUP.get(data["agent"], ("", ""))
         return {
             "where": where.choice(data.get("where")),
             "why_not": self.cloud_why_not(data["agent"], data["account"], data["folder"]),
-            "url": url,
-            "setup": setup,
+            "agent": data["agent"],
+            "setup": cloud.SETUP.get(data["agent"], ("", ""))[1],
         }
 
     def where_hint(self, chat_id: str, text: str) -> dict:
