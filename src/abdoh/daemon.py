@@ -5047,9 +5047,8 @@ class Daemon:
             from abdoh.ui.app import own_window_focused
 
             daemon._foreground_check = own_window_focused
-            daemon._codoh()  # the page's Codoh speaks up through Abdoh from the start
         except Exception:
-            log.exception("Couldn't connect Codoh to Abdoh's voice")
+            log.exception("Can't tell whether Abdoh's window is in front")
         return daemon
 
 
