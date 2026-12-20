@@ -367,6 +367,12 @@ select.input { padding-right: 28px; }
 .modal-foot { display: flex; align-items: center; gap: 10px; padding: 13px 20px; border-top: 1px solid var(--border); background: var(--panel-2); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
+/* Settings: one size whatever the tab; the tabs stay, what's under them scrolls. */
+.modal:has(.st-page) { height: min(760px, calc(100vh - 40px)); }
+.modal-body:has(> .st-page) { flex: 1; min-height: 0; display: flex; overflow: hidden; padding: 16px 0 0; }
+.st-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.st-content { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 14px 20px 16px; }
+
 /* ----- settings: themes ----- */
 .st-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 10px; }
 .st-theme {

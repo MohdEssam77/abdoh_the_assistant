@@ -1516,11 +1516,31 @@
         icon("folder"), el("span", { class: "cx-project-name", title: folder.path }, folder.name),
         el("button", { class: "cx-icon-btn", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn", title: "More", type: "button", onclick: menu }, icon("dots"))),
-      chats.length ? chats.map((chat) => el("button", {
-        class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
-        onclick: () => openChat(chat.id),
-      }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
-      el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title), el("small", {}, ago(chat.updated)))) : null);
+      chats.map((chat) => {
+        const more = el("button", { class: "cx-icon-btn cx-chat-more", type: "button", title: "More", "aria-label": `More for ${chat.title}`,
+          "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, chat) }, icon("dots"));
+        return el("div", { class: "cx-chat-row", oncontextmenu: (e) => { e.preventDefault(); chatMenu(more, chat); } },
+          el("button", {
+            class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
+            onclick: () => openChat(chat.id),
+          }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
+          el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title), el("small", {}, ago(chat.updated))), more);
+      }));
+  }
+
+  /* A chat's ⋯ menu: above the open chat, and on every chat in the list. */
+  function chatMenu(anchor, chat) {
+    const open = chat.id === C.chatId;
+    popover(anchor, [{ options: [
+      { label: "Rename", icon: "pencil", run: () => rename(chat) },
+      { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
+      !open ? null : stepsShown()  // how the chat on screen is shown
+        ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
+        : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
+      { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
+      { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      { label: "Delete this chat", icon: "x", danger: true, run: () => removeChat(chat) },
+    ] }], "down");
   }
 
   /* A chat whose name just changed (Codoh's AI named it, story 235): its name fades in once. */
@@ -1540,16 +1560,17 @@
     node.classList.add("cx-name-in");
   }
 
-  async function nameWithAI() {
-    const id = C.chatId;
-    const node = $(".cx-title");
+  async function nameWithAI(id) {
+    const node = C.chatId === id ? $(".cx-title") : null;
+    if (!node) toast("Finding a name…");
     if (node) node.classList.add("cx-naming");
     const result = await call("codoh_name_with_ai", id);
     if (node) node.classList.remove("cx-naming");
     if (!result || !result.ok) { toast((result && result.error) || "Couldn't name it.", true); return; }
-    if (C.chatId !== id) return;
-    C.chat = { ...C.chat, title: result.title, title_by: "ai" };
-    showName(result.title);
+    if (C.chatId === id && C.chat) {
+      C.chat = { ...C.chat, title: result.title, title_by: "ai" };
+      showName(result.title);
+    }
     refreshState();
   }
 
@@ -1634,7 +1655,7 @@
   function chatView() {
     const chat = C.chat;
     const git = C.git[chat.folder];
-    const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: rename }, chat.title || "New chat");
+    const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: () => rename(C.chat) }, chat.title || "New chat");
     const head = el("header", { class: "cx-head" },
       el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
       appMenuButton("cx-app-menu-head"),
@@ -1648,16 +1669,7 @@
       el("span", { class: "spacer" }),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "More", onclick: (e) => popover(e.currentTarget, [{ options: [
-        { label: "Rename", icon: "pencil", run: rename },
-        { label: "Name it with AI", icon: "sparkle", run: nameWithAI },
-        stepsShown()
-          ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
-          : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
-        { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
-        { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
-        { label: "Delete this chat", icon: "x", danger: true, run: removeChat },
-      ] }], "down") }, icon("dots")));
+      el("button", { class: "cx-icon-btn", type: "button", title: "More", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
@@ -4368,30 +4380,33 @@
     poll(true);
   }
 
-  function rename() {
-    const chat = C.chat;
+  function rename(chat) {
     const input = el("input", { class: "input", value: chat.title, "aria-label": "Chat name", maxlength: 60 });
     const dialog = openModal({
       title: "Rename chat", body: input,
       actions: [el("div", { class: "spacer" }),
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn primary", type: "button", onclick: async () => {
-          const result = await call("codoh_rename", C.chatId, input.value);
-          if (result && result.ok) { dialog.close(); C.chat = { ...C.chat, title: input.value.trim() }; const t = $(".cx-title"); if (t) t.textContent = C.chat.title; refreshState(); }
+          const result = await call("codoh_rename", chat.id, input.value);
+          if (!result || !result.ok) return;
+          dialog.close();
+          if (C.chat && C.chatId === chat.id) { C.chat = { ...C.chat, title: input.value.trim() }; const t = $(".cx-title"); if (t) t.textContent = C.chat.title; }
+          refreshState();
         } }, "Rename")],
     });
     setTimeout(() => { input.focus(); input.select(); }, 30);
   }
 
-  function removeChat() {
+  function removeChat(chat) {
     const dialog = openModal({
       title: "Delete this chat?",
-      body: el("p", {}, `“${C.chat.title}” goes from Codoh. Changes it made to your files stay.`),
+      body: el("p", {}, `“${chat.title}” goes from Codoh. Changes it made to your files stay.`),
       actions: [el("div", { class: "spacer" }),
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async () => {
-          await call("codoh_delete", C.chatId);
+          await call("codoh_delete", chat.id);
           dialog.close();
+          if (C.chatId !== chat.id) { refreshState(); return; }  // another one: the open chat stays
           C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", "");
           await refreshState();
           render();
