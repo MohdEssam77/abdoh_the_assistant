@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codoh: your coding agents in one app</title>
+<meta name="description" content="Claude Code, Codex, Antigravity and OpenCode in one Windows app, on your own plans. Several models on one task, source control, a terminal, dictation, and your phone. Free.">
+<link rel="icon" href="favicon.svg">
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--panel-2:#eef0f3;--border:#e1e4ea;--text:#15171c;--muted:#5b6170;--accent:#4f46e5;--accent-2:#2563eb;--accent-text:#4338ca;--accent-soft:rgba(79,70,229,.1);--on-accent:#fff;--shadow:0 1px 2px rgba(16,18,27,.05),0 30px 70px -28px rgba(16,18,27,.35)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1115;--panel:#171a20;--panel-2:#1c2027;--border:#282c35;--text:#eceef3;--muted:#9ca2b0;--accent:#818cf8;--accent-2:#60a5fa;--accent-text:#a5b4fc;--accent-soft:rgba(129,140,248,.14);--on-accent:#11123a;--shadow:0 30px 70px -28px rgba(0,0,0,.75)}}
+:root[data-theme="dark"]{--bg:#0f1115;--panel:#171a20;--panel-2:#1c2027;--border:#282c35;--text:#eceef3;--muted:#9ca2b0;--accent:#818cf8;--accent-2:#60a5fa;--accent-text:#a5b4fc;--accent-soft:rgba(129,140,248,.14);--on-accent:#11123a;--shadow:0 30px 70px -28px rgba(0,0,0,.75)}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+nav.top{display:flex;align-items:center;gap:10px;padding:20px 0}
+.logo{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none;background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 8px 20px -10px var(--accent)}
+.logo svg{width:60%;height:60%}
+.brand{font-weight:650;font-size:18px;text-decoration:none;letter-spacing:-.01em}
+nav.top .links{margin-left:auto;display:flex;gap:4px}
+nav.top .links a{color:var(--muted);text-decoration:none;font-size:14.5px;padding:10px 12px;border-radius:9px}
+nav.top .links a:hover{color:var(--text);background:var(--panel-2)}
+.hero{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:56px;align-items:center;padding:48px 0 96px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:var(--accent-soft);color:var(--accent-text);font-size:13.5px;font-weight:600;margin-bottom:18px}
+h1{font-size:clamp(38px,5.6vw,62px);line-height:1.03;letter-spacing:-.04em;margin:0 0 20px;font-weight:750;text-wrap:balance}
+h1 em{font-style:normal;background:linear-gradient(135deg,var(--accent),var(--accent-2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{color:var(--muted);font-size:18.5px;margin:0 0 30px;max-width:470px}
+.dl{display:inline-flex;align-items:center;gap:12px;background:var(--accent);color:var(--on-accent);text-decoration:none;font-weight:650;font-size:16.5px;padding:15px 26px;border-radius:14px;min-height:52px;box-shadow:0 14px 30px -14px var(--accent);transition:filter .15s,transform .1s}
+.dl:hover{filter:brightness(1.07)}
+.dl:active{transform:translateY(1px)}
+.dl svg{width:20px;height:20px}
+.dlmeta{color:var(--muted);font-size:14px;margin-top:14px}
+.dlmeta a{color:var(--accent-text)}
+.notwin{display:none;margin-top:10px;font-size:14px;color:var(--muted)}
+.shot{position:relative}
+.shot picture img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--border);box-shadow:var(--shadow)}
+.shot .glow{position:absolute;inset:8% -4% -6% 10%;background:radial-gradient(closest-side,var(--accent-soft),transparent);filter:blur(30px);z-index:-1}
+section.band{border-top:1px solid var(--border);padding:80px 0}
+h2{font-size:clamp(28px,3.4vw,36px);letter-spacing:-.03em;margin:0 0 10px;font-weight:720;text-wrap:balance}
+.sub{color:var(--muted);margin:0 0 40px;max-width:600px;font-size:17px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.feature{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:22px}
+.ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent-text);margin-bottom:14px}
+.ic svg{width:21px;height:21px}
+.feature h3{margin:0 0 6px;font-size:17px;letter-spacing:-.01em}
+.feature p{margin:0;color:var(--muted);font-size:15px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;align-items:center}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+.steps li{display:flex;gap:16px;align-items:flex-start;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px}
+.steps b{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent);flex:none;font-size:15px}
+.steps h3{margin:2px 0 4px;font-size:16.5px}
+.steps p{margin:0;color:var(--muted);font-size:15px}
+.say{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.say span{padding:7px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--border);font-size:14.5px}
+.claude{background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:34px;display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:36px}
+.claude p{color:var(--muted);margin:0 0 12px}
+.plans{display:grid;gap:10px;align-content:start}
+.plan{display:flex;justify-content:space-between;gap:12px;padding:13px 16px;border-radius:12px;background:var(--panel-2);font-size:15px}
+.plan .yes{color:var(--accent-text);font-weight:650}
+.plan .no{color:var(--muted)}
+details{border-top:1px solid var(--border);padding:18px 0}
+details:last-of-type{border-bottom:1px solid var(--border)}
+summary{cursor:pointer;font-weight:620;font-size:17px;list-style:none;display:flex;justify-content:space-between;gap:16px}
+summary::after{content:"+";color:var(--muted);font-weight:400;font-size:22px;line-height:1}
+details[open] summary::after{content:"–"}
+details p{color:var(--muted);margin:10px 0 0;max-width:760px}
+footer{border-top:1px solid var(--border);padding:30px 0 44px;color:var(--muted);font-size:14px}
+footer .wrap{display:flex;gap:20px;flex-wrap:wrap;align-items:center}
+footer a{text-decoration:none}
+footer a:hover{color:var(--text)}
+footer .fine{flex-basis:100%;font-size:13px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.phones{display:block;width:100%;max-width:1000px;height:auto;margin:8px auto 0}
+.center{text-align:center}.center .sub{margin-left:auto;margin-right:auto}.center .say{justify-content:center}
+@media (max-width:900px){.hero,.split,.claude{grid-template-columns:minmax(0,1fr);gap:40px}.hero{padding:24px 0 64px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}nav.top .links a.hide-sm{display:none}.claude{padding:22px}.dl{width:100%;justify-content:center}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="top">
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"><path d="M8.4 7.2 3.2 12l5.2 4.8"/><path d="M14.2 5.4 9.8 18.6"/><path d="M15.6 7.2 20.8 12l-5.2 4.8"/></svg></span>
+    <a class="brand" href="./">Codoh</a>
+    <div class="links">
+      <a href="#features" class="hide-sm">Features</a>
+      <a href="#phone" class="hide-sm">Phone</a>
+      <a href="#ai" class="hide-sm">Your AI</a>
+      <a href="#faq" class="hide-sm">FAQ</a>
+      <a href="../">Abdoh</a>
+      <a data-repo="" href="https://github.com/MohdEssam77/abdoh_the_assistant">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div>
+      <span class="eyebrow">Free for Windows 10 and 11</span>
+      <h1>All your <em>coding agents</em> in one app.</h1>
+      <p class="lede">Open a folder and say what you want built or fixed. Codoh runs Claude Code, Codex, Antigravity and OpenCode on your own plans, shows you every step, and follows you to your phone.</p>
+      <a class="dl" id="download" data-repo="/releases/latest/download/Codoh-Setup.exe" href="https://github.com/MohdEssam77/abdoh_the_assistant/releases/latest/download/Codoh-Setup.exe">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>
+        <span id="download-label">Download for Windows</span>
+      </a>
+      <div class="dlmeta"><span id="version">Latest version</span> · <a data-repo="/releases" href="https://github.com/MohdEssam77/abdoh_the_assistant/releases">What's new</a></div>
+      <div class="notwin" id="notwin">Codoh is for Windows for now. Open this page on your Windows PC to download it.</div>
+    </div>
+    <div class="shot">
+      <div class="glow"></div>
+      <picture>
+        <source srcset="app-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="app-light.png" width="2560" height="1606" alt="Codoh fixing a bug in a weather app: the project's chats on the left, and the chat with the files it read, its edit and the tests it ran.">
+      </picture>
+    </div>
+  </header>
+</div>
+
+<section class="band" id="features">
+  <div class="wrap">
+    <h2>More than a chat with one model</h2>
+    <p class="sub">The agents do the coding. Codoh gives them one place to work, and you one place to follow them.</p>
+    <div class="grid">
+      <div class="feature"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></div><h3>The real coding agents</h3><p>Claude Code, Codex, Antigravity and OpenCode, in one window. Switch models in the middle of a chat: the next one gets a summary of what happened.</p></div>
+      <div class="feature"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="12" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8.7 7.3 6.6 3.4M8.7 16.7l6.6-3.4"/></svg></div><h3>Several models, one task</h3><p>“Plan with Opus, review with GPT, implement with Sonnet.” See the plan first and change any step, or let two models discuss it until they agree.</p></div>
+      <div class="feature"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg></div><h3>Talk to it while it works</h3><p>Add something to the running task, ask a quick question on the side, or queue what comes next. Codoh works out which one you mean, and you can change it.</p></div>
+      <div class="feature"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v6c0 4.5 3.2 7.7 7.5 9 4.3-1.3 7.5-4.5 7.5-9V6L12 3z"/><path d="m9 12 2 2 4-4"/></svg></div><h3>You see every step</h3><p>The files it read, each edit as a diff, the commands it ran and how they went. It asks before it changes things, or you let it edit on its own.</p></div>
+      <div class="feature"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="9" r="2.5"/><path d="M6 7.5v9M18 11.5c0 3-4 3.5-12 5"/></svg></div><h3>Source control and a terminal</h3><p>Stage, commit, push, branches and the history graph, with commit messages written for you. Browse the project's files and run commands next to the chat.</p></div>
+      <div class="feature"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div><h3>Speak instead of typing</h3><p>Dictate a message and watch it appear as you talk; your speech is recognized on your own PC. Codoh says out loud when it needs you or is done.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap split">
+    <div>
+      <h2>Give each step to the model that's best at it</h2>
+      <p class="sub">Name the models in your message and Codoh makes a plan of it.</p>
+      <p>Each step gets the goal, what the steps before it answered and what changed in the folder. Planning and reviewing steps only read. If a model's limit runs out on the way, retry the step with another one.</p>
+      <div class="say"><span>“plan it with Opus, then build it with Sonnet”</span><span>“have Opus and GPT agree on the design first”</span></div>
+    </div>
+    <div class="shot">
+      <div class="glow"></div>
+      <picture>
+        <source srcset="steps-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="steps-light.png" width="2560" height="1606" alt="One task in three steps: Opus planned, GPT reviewed and Sonnet made the changes." loading="lazy">
+      </picture>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="phone">
+  <div class="wrap center">
+    <h2>Keep going from your phone</h2>
+    <p class="sub">Codoh has its own phone app. Start a task, read the changes, and say yes when it asks, privately through Tailscale. Nothing is opened to the internet.</p>
+    <picture>
+      <source srcset="phone-dark.png" media="(prefers-color-scheme: dark)">
+      <img class="phones" src="phone-light.png" width="1968" height="1888" style="max-width:660px" alt="Two phones: Codoh's projects and chats, and a chat asking to run the tests." loading="lazy">
+    </picture>
+    <div class="say"><span>a notification when it needs you</span><span>changes, files and history</span><span>dictate a message</span><span>commit and push</span></div>
+  </div>
+</section>
+
+<section class="band" id="ai">
+  <div class="wrap">
+    <div class="claude">
+      <div>
+        <h2>Your AI, your account</h2>
+        <p>Codoh doesn't come with an AI. You connect your own, and the work counts toward your own plan. One is enough; with several, you pick one for each chat or step.</p>
+        <p>You sign in on each company's own page, through its own agent. Codoh never sees your passwords. Keys you paste stay in a file on your PC.</p>
+      </div>
+      <div class="plans" aria-label="Which plans work">
+        <div class="plan"><span>Claude Pro, Max, Team or Enterprise</span><span class="yes">Claude Code</span></div>
+        <div class="plan"><span>ChatGPT Plus or Pro</span><span class="yes">Codex</span></div>
+        <div class="plan"><span>Gemini plan</span><span class="yes">Antigravity</span></div>
+        <div class="plan"><span>OpenRouter key</span><span class="yes">OpenCode and more</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="abdoh">
+  <div class="wrap center">
+    <h2>Better with Abdoh, fine without it</h2>
+    <p class="sub"><a href="../">Abdoh</a> is a voice assistant for your PC, and a separate app. With both running, say “Hey Abdoh, what is Codoh doing?” or “tell Codoh to run the tests”. They also share their speech models, so those download once.</p>
+  </div>
+</section>
+
+<section class="band" id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <p class="sub">Something else? <a data-repo="/issues" href="https://github.com/MohdEssam77/abdoh_the_assistant/issues">Ask on GitHub</a>.</p>
+    <details><summary>Windows says “Windows protected your PC”</summary><p>That's SmartScreen. Codoh's installer isn't code-signed yet (a signing certificate costs money), so Windows doesn't recognize it. Click <b>More info</b>, then <b>Run anyway</b>.</p></details>
+    <details><summary>Do I need Abdoh?</summary><p>No. Codoh is an app of its own, with its own installer, settings and phone app. Install either one, or both.</p></details>
+    <details><summary>I used Codoh inside Abdoh. Are my chats gone?</summary><p>No. The first time Codoh starts, it copies your projects, chats and keys over from Abdoh. Nothing is deleted there.</p></details>
+    <details><summary>What do I need?</summary><p>Windows 10 or 11 (64-bit), an internet connection, and at least one of the plans or keys above. Codoh can set up the agents for you. The speech models for dictation and the natural voice download only when you use them.</p></details>
+    <details><summary>Where is my code sent?</summary><p>Your projects stay on your PC. The agent you use sends what it needs for the task to its own company (Anthropic, OpenAI, Google or OpenRouter), under your account, as it would without Codoh.</p></details>
+    <details><summary>How do I uninstall it?</summary><p>Windows Settings → Apps → Installed apps → Codoh → Uninstall. Your chats and settings stay in %APPDATA%\Codoh in case you come back; delete that folder to remove them too.</p></details>
+    <details><summary>Mac or Linux?</summary><p>Windows only for now.</p></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Codoh</span>
+    <a href="../">Abdoh</a>
+    <a data-repo="/releases" href="https://github.com/MohdEssam77/abdoh_the_assistant/releases">Releases</a>
+    <a data-repo="/issues" href="https://github.com/MohdEssam77/abdoh_the_assistant/issues">Report a problem</a>
+    <a data-repo="" href="https://github.com/MohdEssam77/abdoh_the_assistant">GitHub</a>
+    <span class="fine">Codoh is an independent project. It isn't made by, affiliated with or endorsed by Anthropic, OpenAI or Google. Claude and Claude Code are products of Anthropic; ChatGPT and Codex of OpenAI; Gemini and Antigravity of Google.</span>
+  </div>
+</footer>
+
+<script>
+/* The repository that publishes Codoh's releases (the same as Abdoh's): change it here to move the downloads. */
+const REPO = "MohdEssam77/abdoh_the_assistant";
+document.querySelectorAll("[data-repo]").forEach((a) => { a.href = `https://github.com/${REPO}${a.dataset.repo}`; });
+if (!/Windows/i.test(navigator.userAgent)) document.getElementById("notwin").style.display = "block";
+fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((release) => {
+    if (!release || !release.tag_name) return;
+    const asset = (release.assets || []).find((a) => a.name === "Codoh-Setup.exe");
+    if (!asset) { // the latest release is from before Codoh had its own installer
+      document.getElementById("download").href = `https://github.com/${REPO}/releases`;
+      document.getElementById("download-label").textContent = "Coming with the next release";
+      document.getElementById("version").textContent = "Not released yet";
+      return;
+    }
+    document.getElementById("version").textContent = `Version ${release.tag_name.replace(/^v/, "")} · ${Math.round(asset.size / 1048576)} MB`;
+  })
+  .catch(() => {});
+</script>
+</body>
+</html>
