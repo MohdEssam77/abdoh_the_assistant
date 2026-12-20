@@ -269,5 +269,8 @@ def test_close_camera_means_the_camera_app_not_a_tab_that_mentions_it():
     ]
     assert [w[0] for w in closest_windows(windows, "the camera app")] == [1, 3]
     only_tabs = [(2, "Camera setup guide - Chrome", "chrome")]
-    assert closest_windows(only_tabs, "camera") == only_tabs
+    assert closest_windows(only_tabs, "camera") == []  # a tab: the browser stays open
+    assert closest_windows(only_tabs, "chrome") == only_tabs
+    notes = [(6, "camera list - Notepad", "notepad"), (7, "old camera list - Word", "winword")]
+    assert [w[0] for w in closest_windows(notes, "camera")] == [6]
     assert [w[0] for w in closest_windows([(5, "Notes", "notepad")], "notepad")] == [5]

@@ -459,9 +459,13 @@ def matches_window(wanted: str, program: str, title: str) -> bool:
     return len(wanted) >= 4 and wanted in title.lower().replace(" ", "")
 
 
+BROWSERS = ("chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "iexplore")
+
+
 def closest_windows(windows: list[tuple[int, str, str]], name: str) -> list[tuple[int, str, str]]:
     """The windows a "close Camera" means: those of the program or title named exactly (the
-    Camera app), else every match. A browser tab that mentions "camera" isn't the Camera app."""
+    Camera app), else that program's, else the front one whose title has the words. Never a
+    browser for a tab that only mentions them: closing it would take every other tab along."""
     wanted = re.sub(r"^(?:the|my) |(?: app| window| program)$", "", name.lower().strip())
     wanted = wanted.replace(" ", "")
     exact = [
@@ -470,34 +474,61 @@ def closest_windows(windows: list[tuple[int, str, str]], name: str) -> list[tupl
         if wanted in (w[2].lower().replace(" ", ""), w[1].lower().replace(" ", ""))
         or w[2].lower().replace(" ", "") in (f"windows{wanted}", f"microsoft{wanted}")
     ]
-    return exact or windows
+    if exact:
+        return exact
+    programs = [w for w in windows if matches_window(wanted, w[2], "")]
+    return programs or [w for w in windows if w[2].lower() not in BROWSERS][:1]
+
+
+CLOSE_SECONDS = 2.0
 
 
 def close_app(name: str) -> int:
-    """Ask a program's windows to close (it may still ask to save). How many. A window that is
-    still there a moment later (a Store app like Camera can ignore the first ask) is brought to
-    the front and closed with Alt+F4."""
+    """Ask a program's windows to close, the way their own X does. How many closed. Raises
+    ActionError when one stays (it may be asking to save)."""
     import ctypes
     import time
+    from ctypes import wintypes
 
     user32 = ctypes.windll.user32
     windows = closest_windows(app_windows(name), name)
-    for hwnd, _, _ in windows:
-        user32.PostMessageW(hwnd, 0x10, 0, 0)  # WM_CLOSE
-    if windows:
-        time.sleep(0.8)
-        left = [w for w in windows if user32.IsWindow(w[0]) and user32.IsWindowVisible(w[0])]
-        for hwnd, _, _ in left[:2]:
-            try:
-                focus_window(hwnd)
-                from abdoh.desk import KEYEVENTF_KEYUP, VK_MENU, _send_keys
+    if not windows:
+        return 0
 
-                VK_F4 = 0x73
-                _send_keys([(VK_MENU, 0, 0), (VK_F4, 0, 0), (VK_F4, 0, KEYEVENTF_KEYUP),
-                            (VK_MENU, 0, KEYEVENTF_KEYUP)])  # fmt: skip
-            except Exception:
-                log.debug("Alt+F4 for %s didn't go through", name, exc_info=True)
+    def ask(message: int, what: int) -> None:
+        for hwnd, _, _ in windows:
+            user32.PostMessageW(wintypes.HWND(hwnd), message, what, 0)
+
+    def left() -> list:
+        return [w for w in windows if _on_screen(w[0])]
+
+    ask(0x0112, 0xF060)  # WM_SYSCOMMAND, SC_CLOSE: what the X sends (Store apps want this one)
+    asked = time.monotonic()
+    again = False
+    while left() and time.monotonic() - asked < CLOSE_SECONDS:
+        if not again and time.monotonic() - asked > CLOSE_SECONDS / 2:
+            again = True
+            ask(0x0010, 0)  # WM_CLOSE, for a window without a system menu
+        time.sleep(0.05)
+    if left():
+        raise ActionError(f"{name.strip().capitalize()} is still open. It may be asking to save.")
     return len(windows)
+
+
+def _on_screen(hwnd: int) -> bool:
+    """Is this window still there for the user? A closed Store app's window can stay, hidden."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    handle = wintypes.HWND(hwnd)
+    if not user32.IsWindow(handle) or not user32.IsWindowVisible(handle):
+        return False
+    cloaked = wintypes.DWORD()  # 14: DWMWA_CLOAKED
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        handle, 14, ctypes.byref(cloaked), 4
+    )  # DWMWA_CLOAKED
+    return not cloaked.value
 
 
 def focus_window(hwnd: int) -> None:
