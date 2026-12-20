@@ -36,22 +36,19 @@ COLLECT = [
 ]
 # lameenc: MP3 for Munsit (imported only when Arabic goes there); pypdf: email attachments
 HIDDEN = ["pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc", "pypdf"]
+EXCLUDES = ["codoh"]
 
 
-def main() -> int:
-    import PyInstaller.__main__
-
-    sys.path.insert(0, str(ROOT / "src"))
-    from abdoh.shortcut import make_icon
-
-    build = ROOT / "build"
-    icon = make_icon(build / "abdoh.ico")
+def pyinstaller_args(icon: Path) -> list[str]:
+    """Return the PyInstaller CLI arguments for building ``dist/Abdoh/Abdoh.exe``."""
     sep = ";" if sys.platform == "win32" else ":"
+    build = ROOT / "build"
     data = [
         (ROOT / "config.example.yaml", "."),
         (ROOT / "commands.example.yaml", "."),
         (ROOT / "src" / "abdoh" / "ui" / "web", "abdoh/ui/web"),  # the app window's page
         (ROOT / "src" / "abdoh" / "phone" / "web", "abdoh/phone/web"),  # the phone's page
+        (ROOT / "src" / "abdoh_core" / "web", "abdoh_core/web"),  # shared web assets
     ]
     client = ROOT / "google_client.json"  # Connect with Google's client: never in the repository
     if client.exists():
@@ -77,13 +74,25 @@ def main() -> int:
         f"--icon={icon}",
         f"--paths={ROOT / 'src'}",
         f"--distpath={ROOT / 'dist'}",
-        f"--workpath={build}",
+        f"--workpath={build / 'abdoh'}",
         f"--specpath={build}",
     ]
     args += [f"--collect-all={pkg}" for pkg in COLLECT]
     args += [f"--hidden-import={mod}" for mod in HIDDEN]
+    args += [f"--exclude-module={mod}" for mod in EXCLUDES]
     args += [f"--add-data={src}{sep}{dest}" for src, dest in data]
-    PyInstaller.__main__.run(args)
+    return args
+
+
+def main() -> int:
+    import PyInstaller.__main__
+
+    sys.path.insert(0, str(ROOT / "src"))
+    from abdoh.shortcut import make_icon
+
+    build = ROOT / "build"
+    icon = make_icon(build / "abdoh.ico")
+    PyInstaller.__main__.run(pyinstaller_args(icon))
     print(f"Built {ROOT / 'dist' / 'Abdoh' / 'Abdoh.exe'}")
     return 0
 
