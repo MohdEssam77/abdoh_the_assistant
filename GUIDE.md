@@ -2094,11 +2094,11 @@ Developer scripts:
 - **Connect with Google isn't verified by Google yet.** The owner's client is set up (in
   `google_client.json`, story 201) and the sign-in and Calendar work for real; until Google
   verifies the app, users see "Google hasn't verified this app" and at most 100 can connect.
-- **Email over IMAP isn't tried against a real server yet.** TODO(blocked): it needs the
-  owner's app password. It's tested against a fake IMAP server, Gmail's (its search words, ids,
-  labels, All Mail) and a plain one (folders found by name, no MOVE); iCloud's and Yahoo's
-  servers are from their help pages. Outlook.com isn't in the list: Microsoft turned off app
-  passwords for IMAP there.
+- **Email over IMAP is only signed in to one real account.** Its servers accepted the app
+  password; reading, sending and sorting mail are tested against a fake IMAP server, Gmail's
+  (its search words, ids, labels, All Mail) and a plain one (folders found by name, no MOVE);
+  iCloud's and Yahoo's servers are from their help pages. Outlook.com isn't in the list:
+  Microsoft turned off app passwords for IMAP there.
 - **Tools for every account aren't tried live yet, nor timed.** TODO(blocked): no agent was run
   for `ACTION work` in the session that built it (tested with fakes). Whether OpenCode knows
   `google/gemini-flash-latest` by that name is unchecked; pick another Gemini key model if it
