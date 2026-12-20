@@ -159,7 +159,7 @@ def _folder_in(notes: str) -> str:
 
 def _what_was_done(actions: list[tuple[str, str]]) -> str:
     """For the window, when Claude did something without a word: "Done: open app Spotify."."""
-    from abdoh.codoh.voice import done_words
+    from abdoh.codoh_bridge import done_words
 
     parts = [
         done_words(arg)
@@ -299,6 +299,8 @@ class Daemon:
         self._you_stopped = False  # the window, tray or hotkey stopped the current reply
         self._quiet_wake = False  # woken while paused: listen without a sound, for "start"
         self.paused = False
+        self._mic_leased = False  # held by a sibling app (e.g. Codoh dictation) via IPC
+        self._ipc_server = None
         self.voice_enabled = True
         self._woke = time.perf_counter()
         self._handle_lock = threading.Lock()
@@ -367,8 +369,11 @@ class Daemon:
         self._monitor_follow_gen = 0
         self._quiet_turn = False
         router.is_paused = lambda: self.paused  # "I'm back" resumes only then
-        router.codoh_note = self._codoh_note  # what Codoh does, while its page shows
-        router.codoh = self._codoh  # ACTION codoh: chats in Codoh by voice
+        from abdoh.codoh_bridge import CodohBridge
+
+        self.codoh_bridge = CodohBridge()
+        router.codoh_bridge = self.codoh_bridge
+        router.codoh_note = self._codoh_note  # what Codoh is doing when connected via IPC
         router.on_codoh = self._show_codoh
         router.add_builtin("show_window", ["show window", "open window"], self._show_window)
         router.add_builtin(
@@ -417,6 +422,7 @@ class Daemon:
         if brain is not None:
             brain.close()
         self._phone_off()
+        self._stop_ipc()
         self._close_browser()
         if self._hands.active:
             self._hands.stop("quit")
@@ -2002,6 +2008,42 @@ class Daemon:
         self.voice_enabled = bool(on)
         self.bus.emit("voice", self.voice_enabled)
 
+    @property
+    def mic_leased(self) -> bool:
+        """True while a sibling app holds the microphone lease via Abdoh's IPC server."""
+        return bool(self._mic_leased)
+
+    def set_mic_lease(self, busy: bool) -> None:
+        """Temporarily pause or resume wake-word listening for a sibling app's mic lease
+        without altering the user's manual ``paused`` toggle."""
+        want = bool(busy)
+        if want == self._mic_leased:
+            return
+        self._mic_leased = want
+        log.info("Microphone lease %s by sibling app", "acquired" if want else "released")
+        if not self._handle_lock.locked():
+            self._status_idle()
+
+    def _start_ipc(self, directory=None) -> None:
+        if self._ipc_server is not None and self._ipc_server.running:
+            return
+        try:
+            from abdoh.ipc_server import AbdohIpcServer
+
+            self._ipc_server = AbdohIpcServer(self, directory=directory)
+            self._ipc_server.start()
+        except Exception:
+            log.debug("Couldn't start Abdoh IPC server", exc_info=True)
+            self._ipc_server = None
+
+    def _stop_ipc(self) -> None:
+        srv, self._ipc_server = self._ipc_server, None
+        if srv is not None:
+            try:
+                srv.stop()
+            except Exception:
+                log.debug("Couldn't stop Abdoh IPC server", exc_info=True)
+
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
         log.info("Listening %s", "paused" if paused else "resumed")
@@ -2038,7 +2080,12 @@ class Daemon:
             return "Something went wrong looking for your phone."
 
     def _open_codoh(self) -> str:
-        """ "Abdoh, open Codoh": the window, on the coding assistant page."""
+        """ "Abdoh, open Codoh": focus standalone Codoh via IPC, or launch it if installed."""
+        bridge = getattr(self, "codoh_bridge", None)
+        if bridge is not None:
+            if bridge.open_app():
+                return Done("Opening Codoh.")
+            return "Codoh isn't installed on this computer."
         self.bus.emit("show")
         self.bus.emit("page", "codoh")
         return Done("Opening Codoh.")
@@ -3714,7 +3761,7 @@ class Daemon:
         service = PhoneService(self.cfg, self.bus, hear=self._phone_hear, voice=self._phone_voice,
                                modes=lambda: self.modes.names() if self.modes else [],
                                screen=screen_picture, clipboard=self._clipboard_text,
-                               set_clipboard=self._set_clipboard, codoh=self._codoh,
+                               set_clipboard=self._set_clipboard,
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
@@ -3818,6 +3865,13 @@ class Daemon:
         self._connect_brain()
         self._report_claude()
         self._phone_switch()
+        self._start_ipc()
+        try:
+            self._run_loop()
+        finally:
+            self._stop_ipc()
+
+    def _run_loop(self) -> None:
         if self.engine is not None:
             self.bus.emit("wake", self.engine.label)
         self.bus.emit("hearing", self._hearing_problem())
@@ -3867,6 +3921,9 @@ class Daemon:
             self._status_idle()
             try:
                 while not self.stop_event.is_set() and not self._reopen_mic.is_set():
+                    if self._mic_leased:
+                        self.stop_event.wait(0.1)
+                        continue
                     if self._capture is not None:
                         self._record_capture(mic)
                     else:
@@ -4177,31 +4234,9 @@ class Daemon:
                 log.debug("Couldn't check foreground window", exc_info=True)
         return self._window_focused is not False
 
-    def _codoh(self):
-        """The app's Codoh; Abdoh says what its chats need, and when they're done (a chat typed
-        on the page when the user isn't looking at it)."""
-        from abdoh.codoh.manager import shared
-
-        codoh = shared(self.cfg)
-        codoh.on_notice = self.say_later
-        codoh.on_phone_notice = lambda chat, text, away=False: self.bus.emit(
-            "phone_codoh", {"chat": chat, "text": text, "away": away}
-        )
-        codoh.window_open = lambda: bool(getattr(self, "_window_open", False))
-        codoh.window_focused = self._is_window_focused
-        if getattr(self, "_presence", None) is None:
-            from abdoh.away import Presence
-
-            self._presence = Presence()
-        codoh.away = self._presence.away
-        codoh.ask_ai = self._ask_ai
-        codoh.plan_with_ai = self._plan_codoh
-        return codoh
-
     def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
         """One question to Abdoh's active AI brain, apart from the user's conversation (its own
-        one-shot session): Codoh's chat names, commit messages and routing
-        (ABDOH_EPIC_17.md). "" when no brain can answer."""
+        one-shot session). "" when no brain can answer."""
         from contextlib import nullcontext
 
         brain = getattr(self.router, "brain", None)
@@ -4211,27 +4246,18 @@ class Daemon:
         with apart(seconds) if apart is not None else nullcontext():
             return "".join(brain.stream(prompt))
 
-    def _plan_codoh(self, prompt: str) -> str:
-        """How to route a Codoh prompt that mentions models or several agents working
-        together: Abdoh's AI is asked (`_ask_ai`)."""
-        return self._ask_ai(prompt, 18.0)
-
     def _show_codoh(self, chat: str = "") -> None:
-        """The window, on the Codoh page, with this chat; for the phone, its Codoh view."""
-        if getattr(self, "_phone_turn", False):
-            self.bus.emit("phone_codoh", {"chat": chat, "open": True})
-            return
-        self.bus.emit("show")
-        self.bus.emit("codoh_open", chat)
+        """Focus standalone Codoh (with `chat` if given) via IPC."""
+        bridge = getattr(self, "codoh_bridge", None)
+        if bridge is not None:
+            bridge.open_app(chat)
 
     def _codoh_note(self) -> str:
-        """What Codoh is doing, for Claude, while its page is the one Abdoh's window shows
-        (like the board in a lesson: minimized, and Abdoh doesn't know)."""
-        if not self._window_open:
-            return ""
-        from abdoh.codoh.manager import brief_for_abdoh
-
-        return brief_for_abdoh()
+        """What Codoh is doing, for Claude, only when standalone Codoh is connected via IPC."""
+        bridge = getattr(self, "codoh_bridge", None)
+        if bridge is not None:
+            return bridge.brief()
+        return ""
 
     # ----- watching the screen (abdoh/watch.py): looking, and listening without the wake word
 
@@ -4475,6 +4501,7 @@ class Daemon:
                     self.stop_event.is_set()
                     or self._reopen_mic.is_set()
                     or self._capture is not None
+                    or self._mic_leased
                 ),
                 on_wake=self._on_wake,
                 vad=self.vad,
@@ -5020,9 +5047,8 @@ class Daemon:
             from abdoh.ui.app import own_window_focused
 
             daemon._foreground_check = own_window_focused
-            daemon._codoh()  # the page's Codoh speaks up through Abdoh from the start
         except Exception:
-            log.exception("Couldn't connect Codoh to Abdoh's voice")
+            log.exception("Can't tell whether Abdoh's window is in front")
         return daemon
 
 

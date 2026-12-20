@@ -2,8 +2,8 @@
 
 from test_codoh_manager import World, items
 
-from abdoh.codoh import steps
-from abdoh.codoh.manager import EXIT_PLAN, STEP_NEEDS_MODEL
+from codoh.engine import steps
+from codoh.engine.manager import EXIT_PLAN, STEP_NEEDS_MODEL
 
 GROUPS = [
     {"account": "claude", "agent": "claude", "models": [
@@ -178,7 +178,7 @@ def test_by_voice_or_with_the_setting_steps_run_at_once(tmp_path):
     assert card(codoh, chat_id)["state"] == "running" and len(world.engines) == 1
     (tmp_path / "two").mkdir()
     world2 = steps_world(tmp_path / "two")
-    world2.cfg.codoh_steps_at_once = True
+    world2.cfg.steps_at_once = True
     other = world2.chat()
     world2.codoh.send(other, GOAL)
     assert card(world2.codoh, other)["state"] == "running"

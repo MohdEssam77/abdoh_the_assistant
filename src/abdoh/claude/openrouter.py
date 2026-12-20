@@ -10,7 +10,6 @@ OpenAI chat format: https://openrouter.ai/api/v1/chat/completions, streamed as s
 import base64
 import json
 import logging
-import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -31,22 +30,33 @@ from abdoh.claude.brain import (
     system_prompt,
 )
 from abdoh.config import Config
+from abdoh_core.ai import openrouter_api as _or_api
+from abdoh_core.ai.openrouter_api import (
+    API,
+    APP_HEADERS,
+    CREDIT_CACHE_SECONDS,  # noqa: F401
+    DEFAULT_MODEL,
+    KEY_PREFIX,  # noqa: F401
+    MODELS_CACHE_SECONDS,  # noqa: F401
+    OpenRouterError,
+    _client,
+    _credit,
+    _models,  # noqa: F401
+    _models_lock,  # noqa: F401
+    _price,  # noqa: F401
+    check_key,  # noqa: F401
+    credit_left,
+    key_works,  # noqa: F401
+    known_credit,  # noqa: F401
+    list_models,
+)
 
 log = logging.getLogger(__name__)
 
-API = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openrouter/auto"  # OpenRouter picks a model for each request
-KEY_PREFIX = "sk-or-"
 TIMEOUT_SECONDS = 60.0
 BUSY_STATUSES = (429, 502, 503, 504)  # the model's provider is busy: asked once more
 RETRY_SECONDS = 2.0
 MIN_TOKENS = 500  # "can only afford 3514": asked again with that many, never fewer than this
-# OpenRouter shows which app made a request (its public rankings): Abdoh, never who you are.
-APP_HEADERS = {
-    "HTTP-Referer": "https://mohdessam77.github.io/abdoh_the_assistant/",
-    "X-Title": "Abdoh",
-}
-MODELS_CACHE_SECONDS = 3600.0
 
 
 class OpenRouterBrain(Brain):
@@ -214,75 +224,21 @@ def _message(text: str) -> str:
 
 # ----- the models there are (for the Settings card) -----
 
-_models: dict = {"at": 0.0, "list": []}
-_models_lock = threading.Lock()
+
+def _fetch_models() -> dict:
+    try:
+        return _or_api._fetch_models()
+    except OpenRouterError as e:
+        raise BrainError(str(e)) from e
 
 
 def models(fetch: Callable[[], dict] | None = None) -> list[dict]:
     """The models on OpenRouter that write text: [{"id", "name", "images", "price"}], the
     automatic choice first. OpenRouter's list is public (no key needed); kept for an hour."""
-    with _models_lock:
-        if _models["list"] and time.monotonic() - _models["at"] < MODELS_CACHE_SECONDS:
-            return _models["list"]
-        data = (fetch or _fetch_models)()
-        found = []
-        for m in data.get("data") or []:
-            arch = m.get("architecture") or {}
-            if "text" not in (arch.get("output_modalities") or ["text"]):
-                continue
-            found.append({
-                "id": m.get("id", ""),
-                "name": m.get("name") or m.get("id", ""),
-                "images": "image" in (arch.get("input_modalities") or []),
-                "price": _price(m.get("pricing") or {}),
-                "tools": "tools" in (m.get("supported_parameters") or []),  # Codoh needs them
-            })  # fmt: skip
-        found = [m for m in found if m["id"] and ":batch" not in m["id"]]  # batch: answers late
-        found.sort(key=lambda m: m["name"].lower())
-        if not any(m["id"] == DEFAULT_MODEL for m in found):
-            found.insert(
-                0,
-                {
-                    "id": DEFAULT_MODEL,
-                    "name": "Auto (OpenRouter picks)",
-                    "images": True,
-                    "price": "",
-                    "tools": False,
-                },
-            )
-        else:
-            found.sort(key=lambda m: m["id"] != DEFAULT_MODEL)
-        _models.update(at=time.monotonic(), list=found)
-        return found
-
-
-def _price(pricing: dict) -> str:
-    """ "$3 / $15 per million tokens" (in / out), or "free"."""
     try:
-        prompt, completion = float(pricing.get("prompt", 0)), float(pricing.get("completion", 0))
-    except (TypeError, ValueError):
-        return ""
-    if prompt == 0 and completion == 0:
-        return "free"
-    if prompt < 0 or completion < 0:
-        return ""  # the automatic router: depends on the model it picks
-
-    def per_million(per_token: float) -> str:
-        value = per_token * 1_000_000
-        return f"${value:.2f}".rstrip("0").rstrip(".") if value < 10 else f"${value:.0f}"
-
-    return f"{per_million(prompt)} / {per_million(completion)} per million tokens"
-
-
-def _fetch_models() -> dict:
-    import httpx
-
-    try:
-        r = httpx.get(f"{API}/models", headers=APP_HEADERS, timeout=15.0)
-        r.raise_for_status()
-        return r.json()
-    except (httpx.HTTPError, ValueError) as e:
-        raise BrainError("Couldn't get OpenRouter's list of models.") from e
+        return list_models(fetch=fetch or _fetch_models)
+    except OpenRouterError as e:
+        raise BrainError(str(e)) from e
 
 
 # ----- pictures made by AI (the board's [picture: draw: ...]) -----
@@ -290,7 +246,6 @@ def _fetch_models() -> dict:
 DEFAULT_IMAGE_MODEL = "black-forest-labs/flux-3-image-klein"  # about $0.01 a picture
 TOKENS_PER_PICTURE = 1290  # models priced per token (Gemini): about this many for a 1K picture
 IMAGE_TIMEOUT_SECONDS = 120.0
-CREDIT_CACHE_SECONDS = 300.0
 
 
 class PictureRefused(RuntimeError):
@@ -298,13 +253,10 @@ class PictureRefused(RuntimeError):
 
 
 def _get(http, path: str, key: str | None = None) -> dict:
-    headers = dict(APP_HEADERS)
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-    r = http.get(f"{API}{path}", headers=headers, timeout=20.0)
-    if r.status_code != 200:
-        raise PictureRefused(f"OpenRouter said {r.status_code}")
-    return r.json()
+    try:
+        return _or_api._get(http, path, key)
+    except OpenRouterError as e:
+        raise PictureRefused(str(e)) from e
 
 
 def image_models(http=None) -> list[dict]:
@@ -357,60 +309,6 @@ def picture_price(model: str, http=None) -> float | None:
             http.close()
     _prices[model] = price
     return price
-
-
-_credit: dict = {"at": -1e9, "left": None, "key": None}
-
-
-def credit_left(key: str, http=None, fresh: bool = False) -> float | None:
-    """What the key can still spend, in USD, as far as OpenRouter tells a normal key: the
-    account's balance (a management key only) and the key's own spending limit. None if
-    neither is known (no limit set): then only trying tells. Kept for a few minutes."""
-    fresh = fresh or _credit["key"] != key
-    if not fresh and time.monotonic() - _credit["at"] < CREDIT_CACHE_SECONDS:
-        return _credit["left"]
-    close = http is None
-    http = http or _client()
-    known = []
-    try:
-        try:
-            limit = (_get(http, "/key", key).get("data") or {}).get("limit_remaining")
-            if limit is not None:
-                known.append(float(limit))
-        except Exception as e:
-            log.info("Couldn't read the key's limit: %s", e)
-        try:  # needs a management key; a normal key gets 403
-            data = _get(http, "/credits", key).get("data") or {}
-            known.append(float(data["total_credits"]) - float(data["total_usage"]))
-        except Exception:
-            pass
-    finally:
-        if close:
-            http.close()
-    left = min(known) if known else None
-    _credit.update(at=time.monotonic(), left=left, key=key)
-    return left
-
-
-def key_works(key: str, http=None) -> bool:
-    """Does OpenRouter accept the key? (Reading the key's own page costs nothing.) Raises when
-    OpenRouter can't be reached."""
-    close = http is None
-    http = http or _client()
-    try:
-        r = http.get(f"{API}/key", headers={"Authorization": f"Bearer {key}", **APP_HEADERS},
-                     timeout=10.0)  # fmt: skip
-    finally:
-        if close:
-            http.close()
-    return r.status_code not in (401, 403)
-
-
-def known_credit(key: str | None) -> float | None:
-    """The credit last read for this key (no network): for Claude's status line."""
-    if key and _credit["key"] == key and time.monotonic() - _credit["at"] < CREDIT_CACHE_SECONDS:
-        return _credit["left"]
-    return None
 
 
 def make_picture(key: str | None, model: str, prompt: str, http=None) -> tuple[bytes, str, float]:
@@ -474,9 +372,3 @@ def make_picture(key: str | None, model: str, prompt: str, http=None) -> tuple[b
     finally:
         if close:
             http.close()
-
-
-def _client():
-    import httpx
-
-    return httpx.Client(timeout=20.0)

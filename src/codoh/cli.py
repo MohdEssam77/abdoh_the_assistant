@@ -1,0 +1,285 @@
+"""Command-line entry point: `codoh <command>` or `python -m codoh <command>`."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+from abdoh_core.away import Presence
+from abdoh_core.events import Bus
+from abdoh_core.instance import InstanceLock, ask_running_instance_to_show
+from codoh import __version__
+from codoh.config import CodohConfig, load_config, setup_logging
+from codoh.engine.manager import CodohManager
+from codoh.migrate import migrate_from_abdoh
+from codoh.ui import autostart_config
+from codoh.voice_service import CodohVoiceService
+
+log = logging.getLogger(__name__)
+
+LOCK_DIR = Path.home() / ".codoh"
+
+
+def _default_phone_server(cfg: CodohConfig, manager: CodohManager, voice: CodohVoiceService):
+    """Discover Story 285's CodohPhoneServer when present, else return None cleanly."""
+    try:
+        from codoh.phone.server import CodohPhoneServer
+    except ImportError:
+        return None
+    return CodohPhoneServer(cfg, manager, voice=voice)
+
+
+def _default_ipc_server(cfg: CodohConfig, manager: CodohManager, bus: Bus):
+    """Discover Story 286's CodohIpcServer when present, else return None cleanly."""
+    try:
+        from codoh.ipc_server import CodohIpcServer
+    except ImportError:
+        return None
+    return CodohIpcServer(cfg, manager, bus=bus)
+
+
+def _relaunch_self() -> None:
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "run", "--show"]
+    else:
+        cmd = [sys.executable, "-m", "codoh", "run", "--show"]
+    subprocess.Popen(cmd)
+
+
+def cmd_say(cfg: CodohConfig, args: argparse.Namespace) -> int:
+    from abdoh_core.speech.piper_voice import make_voice
+
+    make_voice(cfg).say(args.text)
+    return 0
+
+
+def run_codoh(
+    cfg: CodohConfig,
+    *,
+    show: bool = False,
+    minimized: bool = False,
+    headless: bool = False,
+    app_dir_arg: Path | None = None,
+    state_dir: Path | None = None,
+    phone_factory: Callable | None = None,
+    ipc_factory: Callable | None = None,
+) -> int:
+    """Start standalone Codoh: single-instance lock, first-run migration, manager, voice,
+    optional phone/IPC servers, tray, and desktop window."""
+    del show  # default UI mode is visible unless minimized or headless
+    lock_dir = Path(state_dir) if state_dir is not None else LOCK_DIR
+    lock = InstanceLock(lock_dir, name="codoh")
+    if not lock.acquire():
+        if not minimized and not headless:
+            ask_running_instance_to_show(lock_dir, name="codoh")
+        log.info("Codoh is already running.")
+        return 0
+
+    try:
+        migrated = migrate_from_abdoh(cfg.app_dir)
+        if migrated.get("migrated"):
+            log.info(
+                "Migrated legacy Abdoh Codoh data (%d chats, config=%s)",
+                migrated.get("chats", 0),
+                migrated.get("config", False),
+            )
+            cfg = load_config(app_dir_arg)
+
+        bus = Bus()
+        voice = CodohVoiceService(cfg)
+
+        window_ref: list = []
+
+        def is_window_open() -> bool:
+            return bool(window_ref and window_ref[0].is_open())
+
+        def is_window_focused() -> bool:
+            return bool(window_ref and window_ref[0].is_focused())
+
+        def on_notice(text: str, still=None) -> None:
+            voice.speak_notice(text, still=still)
+            bus.emit("codoh_notice", text)
+
+        manager = CodohManager(cfg)
+        manager.on_notice = on_notice
+        manager.window_open = is_window_open
+        manager.window_focused = is_window_focused
+        manager.away = Presence().away
+        manager.page_open = not headless
+
+        make_phone = phone_factory if phone_factory is not None else _default_phone_server
+        phone_server = make_phone(cfg, manager, voice)
+        if phone_server is not None:
+            if hasattr(phone_server, "hub") and hasattr(phone_server.hub, "notify"):
+                manager.on_phone_notice = phone_server.hub.notify
+            elif hasattr(phone_server, "notify"):
+                manager.on_phone_notice = phone_server.notify
+            if cfg.phone and hasattr(phone_server, "start"):
+                try:
+                    phone_server.start()
+                except Exception:
+                    log.exception("Couldn't start Codoh phone server")
+
+        make_ipc = ipc_factory if ipc_factory is not None else _default_ipc_server
+        ipc_server = make_ipc(cfg, manager, bus)
+        if ipc_server is not None and cfg.abdoh_bridge and hasattr(ipc_server, "start"):
+            try:
+                ipc_server.start()
+            except Exception:
+                log.exception("Couldn't start Codoh IPC server")
+
+        def on_phone_toggle(enabled: bool) -> None:
+            if phone_server is None:
+                return
+            if enabled and hasattr(phone_server, "start"):
+                phone_server.start()
+            elif not enabled and hasattr(phone_server, "stop"):
+                phone_server.stop()
+
+        def on_bridge_toggle(enabled: bool) -> None:
+            if ipc_server is None:
+                return
+            if enabled and hasattr(ipc_server, "start"):
+                ipc_server.start()
+            elif not enabled and hasattr(ipc_server, "stop"):
+                ipc_server.stop()
+
+        tray = None
+        window = None
+        restart = False
+        try:
+            if headless:
+                lock.serve(lambda: bus.emit("show"))
+                log.info("Codoh %s running in headless mode (app_dir=%s)", __version__, cfg.app_dir)
+                try:
+                    while True:
+                        req = bus.next_request(timeout=0.1)
+                        if req is not None and req[0] == "quit":
+                            return 0
+                        for kind, _val in bus.pending_events():
+                            if kind == "quit":
+                                return 0
+                except KeyboardInterrupt:
+                    return 0
+            else:
+                from codoh.ui.app import CodohWindow
+                from codoh.ui.tray import CodohTray
+
+                tray = CodohTray(
+                    bus,
+                    autostart_cfg=autostart_config(cfg.app_dir),
+                    voice_on=cfg.voice_notify,
+                )
+                window = CodohWindow(
+                    bus,
+                    cfg,
+                    manager,
+                    voice,
+                    start_hidden=minimized,
+                    tray=tray,
+                    phone_server=phone_server,
+                    on_bridge_toggle=on_bridge_toggle,
+                    on_phone_toggle=on_phone_toggle,
+                )
+                window_ref.append(window)
+                lock.serve(lambda: bus.emit("show"))
+                tray.start()
+                window.mainloop()
+                restart = bool(window.restart_requested)
+        finally:
+            if ipc_server is not None and hasattr(ipc_server, "stop"):
+                try:
+                    ipc_server.stop()
+                except Exception:
+                    log.debug("Couldn't stop Codoh IPC server", exc_info=True)
+            if phone_server is not None and hasattr(phone_server, "stop"):
+                try:
+                    phone_server.stop()
+                except Exception:
+                    log.debug("Couldn't stop Codoh phone server", exc_info=True)
+            if tray is not None:
+                tray.stop()
+            voice.close()
+            manager.close_all()
+
+        if restart:
+            _relaunch_self()
+        return 0
+    finally:
+        lock.release()
+
+
+def cmd_run(cfg: CodohConfig, args: argparse.Namespace) -> int:
+    return run_codoh(
+        cfg,
+        show=bool(args.show),
+        minimized=bool(args.minimized),
+        headless=bool(args.headless),
+        app_dir_arg=args.app_dir,
+    )
+
+
+def cmd_phone_check(cfg: CodohConfig, args: argparse.Namespace) -> int:
+    from abdoh_core.phone.devices import FILE, Phones
+    from abdoh_core.phone.tailscale import Tailscale
+
+    ts = Tailscale(https_port=cfg.phone_https_port)
+    state = ts.state(cfg.phone_port)
+    paired = len(Phones(cfg.app_dir / FILE).own())
+    print(f"Phone app enabled: {cfg.phone} (paired phones: {paired})")
+    print(f"Phone port: 127.0.0.1:{cfg.phone_port} (HTTPS :{cfg.phone_https_port})")
+    print(f"Tailscale installed: {state.get('installed')}, signed_in: {state.get('signed_in')}")
+    if state.get("address"):
+        print(f"Address: {state['address']} (shared={state.get('shared')})")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="codoh",
+        description="Codoh — standalone multi-agent coding workbench.",
+    )
+    parser.add_argument("--version", action="version", version=f"codoh {__version__}")
+    parser.add_argument(
+        "--app-dir",
+        type=Path,
+        default=None,
+        help="Override Codoh's data directory (defaults to CODOH_HOME or ~/.codoh).",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
+
+    sub = parser.add_subparsers(dest="command")
+
+    p_run = sub.add_parser("run", help="Launch Codoh.")
+    p_run.add_argument("--show", action="store_true", help="Show the window immediately.")
+    p_run.add_argument("--minimized", action="store_true", help="Start minimized to the tray.")
+    p_run.add_argument("--headless", action="store_true", help="Run without opening a window.")
+    p_run.set_defaults(func=cmd_run)
+
+    p_say = sub.add_parser("say", help="Speak text through Codoh's configured voice.")
+    p_say.add_argument("text", help="Sentence to speak.")
+    p_say.set_defaults(func=cmd_say)
+
+    p_phone = sub.add_parser("phone-check", help="Check Codoh's Tailscale phone share status.")
+    p_phone.set_defaults(func=cmd_phone_check)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    cfg = load_config(args.app_dir)
+    setup_logging(cfg, console=True, level=logging.DEBUG if args.verbose else logging.INFO)
+    return int(args.func(cfg, args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

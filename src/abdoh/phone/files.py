@@ -32,9 +32,17 @@ _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _SENSITIVE_DIRS = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".claude", ".codex", ".docker"})
 _SENSITIVE_NAMES = frozenset(
     {
-        ".env", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
-        "google_client.json", "credentials.json",
-        "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+        ".env",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".git-credentials",
+        "google_client.json",
+        "credentials.json",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
     }
 )
 _SENSITIVE_EXTS = frozenset({".pem", ".key", ".p12", ".pfx"})

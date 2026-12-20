@@ -6,12 +6,22 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import yaml
-from dotenv import dotenv_values
+
+from abdoh_core.env import (
+    ANTHROPIC_KEY,  # noqa: F401
+    GEMINI_KEY,
+    MUNSIT_KEY,
+    OPENROUTER_KEY,
+    api_key_source,  # noqa: F401
+    read_api_key,
+    save_api_key,  # noqa: F401
+)
+from abdoh_core.files import write_atomic  # noqa: F401
+from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +83,7 @@ CLAUDE_ACTIONS = (
 )
 # Settings older versions wrote that no longer do anything (vosk_model: the old wake word;
 # mic_raw: 0.7.1-0.7.3's raw microphone).
-REMOVED_KEYS = {"vosk_model", "mic_raw"}
+REMOVED_KEYS = {"vosk_model", "mic_raw", "codoh_steps_at_once"}
 WAKE_WORDS = ("abdoh", "hey abdoh", "ya abdoh")
 # How speech recognition writes "Abdoh" (left out of your requests).
 WAKE_WORD_ALIASES = ("abdo", "abdu", "abdou", "abdoo", "ab doe", "abdul")
@@ -172,7 +182,6 @@ class Config:
     silence_seconds: float = 0.6
     confirm_actions: str = "sound"  # sound: a short sound after "open Spotify"; words: say it
     follow_up_seconds: float = 6.0  # after a reply, keep listening this long (0 = off)
-    codoh_steps_at_once: bool = False  # Codoh runs a task's steps without the plan card first
     codoh_notify: bool = True  # Abdoh speaks up when Codoh needs you or finishes while away
     mail_send_without_asking: bool = False  # Gmail (story 178): send without reading it back first
     # A reminder set here also comes to your paired phones as a notification (story 185).
@@ -279,12 +288,24 @@ class Config:
     def env_path(self) -> Path:
         return self.app_dir / ".env"
 
+    @property
+    def writable_models_dir(self) -> Path:
+        return writable_models_dir(self.app_dir)
+
+    def resolve_model(self, path: str) -> Path:
+        """Resolve a model path across ABDOH_MODELS_DIR, app dir, shared suite cache, legacy dir,
+        and BUNDLE_DIR."""
+        return resolve_model(path, self.app_dir, BUNDLE_DIR)
+
     def resolve(self, path: str) -> Path:
-        """Resolve a path from config relative to the app dir (and expand ~). If it isn't
-        there, a copy that ships with Abdoh (e.g. models bundled in Abdoh.exe) is used."""
+        """Resolve a path from config relative to the app dir (and expand ~). For ``models/*``
+        paths, also checks the shared suite models cache and legacy Abdoh cache before falling
+        back to BUNDLE_DIR."""
         p = Path(path).expanduser()
         if p.is_absolute():
             return p
+        if is_models_path(p):
+            return self.resolve_model(path)
         own, bundled = self.app_dir / p, BUNDLE_DIR / p
         return bundled if not own.exists() and bundled.exists() else own
 
@@ -297,64 +318,6 @@ def _ensure_copy(target: Path, example_name: str) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(example, target)
         log.info("Created %s from %s", target, example)
-
-
-def write_atomic(path: Path, text: str) -> None:
-    """Write a text file so it's never left half-written (write a temp file, then swap)."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-ANTHROPIC_KEY = "ANTHROPIC_API_KEY"
-OPENROUTER_KEY = "OPENROUTER_API_KEY"
-GEMINI_KEY = "GEMINI_API_KEY"
-MUNSIT_KEY = "MUNSIT_API_KEY"
-
-
-def _env_file(app_dir: Path) -> dict:
-    path = Path(app_dir) / ".env"
-    try:
-        return dotenv_values(path) if path.exists() else {}
-    except (OSError, UnicodeDecodeError) as e:
-        log.warning("Couldn't read %s: %s", path, e)
-        return {}
-
-
-def read_api_key(app_dir: Path, name: str = ANTHROPIC_KEY) -> str | None:
-    """A key from .env in app_dir, else from the environment (a Windows environment variable).
-
-    A name written in .env wins, even with nothing after it: that's how a key is removed, so a
-    key that is also an environment variable can still be removed (or replaced) in the app."""
-    values = _env_file(app_dir)
-    key = (values.get(name) or "") if name in values else (os.environ.get(name) or "")
-    return key.strip() or None
-
-
-def api_key_source(app_dir: Path, name: str = ANTHROPIC_KEY) -> str:
-    """Where the key comes from: "file" (Abdoh's .env), "environment", or "" (none)."""
-    values = _env_file(app_dir)
-    if name in values:
-        return "file" if (values.get(name) or "").strip() else ""
-    return "environment" if (os.environ.get(name) or "").strip() else ""
-
-
-def save_api_key(env_path: Path, key: str, name: str = ANTHROPIC_KEY) -> None:
-    """Write a key (ANTHROPIC_API_KEY, OPENROUTER_API_KEY) into the .env file, keeping any
-    other lines. "" removes it (the empty line stays: it beats an environment variable).
-    Raises OSError when the file can't be written."""
-    env_path = Path(env_path)
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
-    lines = [ln for ln in lines if ln.split("=", 1)[0].strip() != name]
-    lines.append(f"{name}={key.strip()}")
-    write_atomic(env_path, "\n".join(lines) + "\n")
 
 
 def upgrade(raw: dict) -> dict:

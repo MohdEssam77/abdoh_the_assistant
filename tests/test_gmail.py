@@ -172,7 +172,11 @@ def test_mail_lookup_blocks_privileged_actions(tmp_path):
     ran = []
     router.act = lambda kind, arg, *a, **k: ran.append((kind, arg))
     codoh_calls = []
-    router.codoh = type("FakeCodoh", (), {"act": lambda self, arg: codoh_calls.append(arg)})()
+    router.codoh_bridge = type(
+        "FakeCodoh",
+        (),
+        {"act": lambda self, arg, by_phone=False: codoh_calls.append(arg) or {"ok": True}},
+    )()
     assert said(router, "check my mail") == "Summary."
     assert codoh_calls == []
     assert ran == []

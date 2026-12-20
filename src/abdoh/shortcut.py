@@ -1,62 +1,34 @@
 """A Start Menu shortcut for Abdoh, with its own icon (Windows)."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 from abdoh.autostart import launch_command
 from abdoh.config import DEFAULT_APP_DIR
+from abdoh_core import shortcut as _core
+from abdoh_core.shortcut import NO_WINDOW  # noqa: F401
 
 STATE_DIR = Path.home() / ".abdoh"
 ICON = STATE_DIR / "abdoh.ico"
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
-# Values are passed in environment variables, so paths with spaces or quotes are safe.
-_SCRIPT = (
-    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ABDOH_LNK); "
-    "$s.TargetPath = $env:ABDOH_TARGET; $s.Arguments = $env:ABDOH_ARGS; "
-    "$s.WorkingDirectory = $env:ABDOH_DIR; $s.IconLocation = $env:ABDOH_ICON; "
-    "$s.Description = 'Abdoh, your voice assistant'; $s.Save()"
-)
+DESCRIPTION = "Abdoh, your voice assistant"
 
 
 def start_menu_shortcut() -> Path:
-    programs = (
-        Path(os.environ.get("APPDATA", Path.home())) / "Microsoft/Windows/Start Menu/Programs"
-    )
-    return programs / "Abdoh.lnk"
+    return _core.start_menu_shortcut("Abdoh")
 
 
 def make_icon(path: Path | None = None) -> Path:
     from abdoh.logo import tile
 
     target = ICON if path is None else Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tile(256).save(target, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
-    return target
+    return _core.make_icon(tile, target)
 
 
 def create_shortcut(
     path: Path, command: list[str], workdir: Path, icon: Path, run=subprocess.run
 ) -> Path:
-    env = {
-        **os.environ,
-        "ABDOH_LNK": str(path),
-        "ABDOH_TARGET": command[0],
-        "ABDOH_ARGS": subprocess.list2cmdline(command[1:]),
-        "ABDOH_DIR": str(workdir),
-        "ABDOH_ICON": str(icon),
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT],
-        env=env,
-        check=True,
-        capture_output=True,
-        creationflags=NO_WINDOW,
-    )
-    return path
+    return _core.create_shortcut(path, command, workdir, icon, run=run, description=DESCRIPTION)
 
 
 def install(login: bool = False, autostart=None, run=subprocess.run) -> list[str]:

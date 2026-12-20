@@ -1,40 +1,73 @@
-"""Look for "null", "undefined" or "NaN" on every page of the window, and every view of the phone.
+"""Look for "null", "undefined" or "NaN" on every page of both apps' windows and phone apps.
 
-Renders each page with the made-up demo data (index.html?demo) and with an empty install
-(?demo=empty: nothing made yet, values Python sends as null), in headless Microsoft Edge, and
-prints any page whose text has one of those words. No Abdoh, microphone or account needed.
+Opens each page of Abdoh and of Codoh with the made-up demo data (?demo) and with an empty
+install (?demo=empty: nothing made yet, values Python sends as null), in Microsoft Edge without
+a window, and prints any page whose text has one of those words, that stayed (nearly) empty, or
+whose scripts failed. No Abdoh, Codoh, microphone or account needed.
 Usage: python scripts/check_pages.py   (exits 1 when it found one)
 """
 
-import html
+import asyncio
 import re
-import subprocess
 import sys
-import tempfile
 
-from take_screenshots import PAGE, PHONE, find_edge
+from playwright.async_api import async_playwright
+from take_screenshots import SETTLED, find_edge, serve_pages
 
-PAGES = ["home", "codoh", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
+PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
          "permissions", "settings", "catalog"]  # fmt: skip
-PHONE_VIEWS = ["", "open=codoh", "open=codoh&chat=c1", "show=screen", "open=settings",
-               "open=controls"]  # fmt: skip
+PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls"]
+# (demo-1 is left out: that chat is about a NaN bug)
+CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
+               "settings=voice", "settings=phone", "settings=general"]  # fmt: skip
+CODOH_PHONE_VIEWS = ["", "chat=c1"]
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")
+LEAST = 40  # characters of text: fewer means the page's scripts didn't run
+AT_ONCE = 6  # pages
 
 
-def text_of(dom: str) -> str:
-    """The page's visible words: no scripts, styles or tags."""
-    dom = re.sub(r"<(script|style|svg)\b.*?</\1>", " ", dom, flags=re.S | re.I)
-    return html.unescape(re.sub(r"<[^>]+>", " ", dom))
+def problems(words: str) -> list[str]:
+    """What's wrong with a page's words."""
+    found = ["(nearly) empty"] if len("".join(words.split())) < LEAST else []
+    for match in BAD.finditer(words):
+        around = " ".join(words[max(0, match.start() - 60) : match.end() + 60].split())
+        found.append(f"...{around}...")
+    return found
 
 
-def dump(edge: str, profile: str, url: str) -> str:
-    done = subprocess.run(
-        [edge, "--headless=new", "--disable-gpu", "--no-first-run",
-         "--allow-file-access-from-files", f"--user-data-dir={profile}",
-         "--virtual-time-budget=6000", "--dump-dom", url],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-    )  # fmt: skip
-    return done.stdout
+async def check(browser, gate: asyncio.Semaphore, name: str, url: str) -> list[str]:
+    async with gate:
+        context = await browser.new_context()
+        page = await context.new_page()
+        found: list[str] = []
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        page.on(
+            "requestfailed",
+            lambda request: found.append(f"didn't load: {request.url} ({request.failure})"),
+        )
+        await page.goto(url, wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        found += problems(await page.evaluate("document.body.innerText"))
+        await context.close()
+    return [f"{name}: {line}" for line in found]
+
+
+async def check_all(edge: str, at: dict[str, str]) -> int:
+    kinds = ("", "=empty")
+    pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
+    pages += [("Abdoh's phone app", at["abdoh_phone"], f"demo{kind}&{view}")
+              for kind in kinds for view in PHONE_VIEWS]  # fmt: skip
+    pages += [("Codoh", at["codoh"], f"demo&{view}") for view in CODOH_VIEWS]
+    pages += [("Codoh", at["codoh"], "demo=empty")]
+    pages += [("Codoh's phone app", at["codoh_phone"], f"demo&{v}") for v in CODOH_PHONE_VIEWS]
+    gate = asyncio.Semaphore(AT_ONCE)
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(executable_path=edge)
+        checks = [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
+        found = [line for lines in await asyncio.gather(*checks) for line in lines]
+        await browser.close()
+    print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
+    return 1 if found else 0
 
 
 def main() -> int:
@@ -42,19 +75,8 @@ def main() -> int:
     if edge is None:
         print("Microsoft Edge (or Chrome) wasn't found.")
         return 1
-    kinds = ("", "=empty")
-    urls = [f"{PAGE.as_uri()}?demo{kind}&page={page}" for kind in kinds for page in PAGES]
-    urls += [f"{PHONE.as_uri()}?demo{kind}&{view}" for kind in kinds for view in PHONE_VIEWS]
-    found = 0
-    with tempfile.TemporaryDirectory() as profile:
-        for url in urls:
-            words = text_of(dump(edge, profile, url))
-            for match in BAD.finditer(words):
-                around = " ".join(words[max(0, match.start() - 60) : match.end() + 60].split())
-                print(f"{url.split('/')[-1]}: ...{around}...")
-                found += 1
-    print(f"{found} found on {len(urls)} pages." if found else f"None on {len(urls)} pages.")
-    return 1 if found else 0
+    with serve_pages() as at:
+        return asyncio.run(check_all(edge, at))
 
 
 if __name__ == "__main__":

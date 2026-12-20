@@ -169,8 +169,16 @@ class FakeTailscale:
         return True
 
 
-READY = {"installed": True, "running": True, "signed_in": True, "https": True,
-         "address": "https://laptop.tail1234.ts.net", "shared": True, "error": ""}  # fmt: skip
+READY = {
+    "installed": True,
+    "running": True,
+    "signed_in": True,
+    "https": True,
+    "https_port": 443,
+    "address": "https://laptop.tail1234.ts.net",
+    "shared": True,
+    "error": "",
+}
 
 
 def make_api(tmp_path, ts_state=READY, running=True):

@@ -814,10 +814,12 @@ FEATURES: list[dict] = [
     {
         "id": "codoh",
         "section": "codoh",
-        "title": "Codoh, your coding assistant",
+        "title": "Codoh, your separate coding app",
         "icon": "code",
         "line": "Open a folder and code with Claude, ChatGPT (Codex), Gemini (Antigravity) or OpenRouter.",
-        "what": "A full coding workspace for any folder on your own plans: models read, search, "
+        "what": "Codoh is an optional, separate coding app (run it with python -m codoh; its own "
+        "phone app is on port 8443) that Abdoh connects to when it's running. A full coding "
+        "workspace for any folder on your own plans: models read, search, "
         "edit and run commands with clear tool cards, inline diffs, and approvals before risky "
         "steps. Switch models with the model chip, point at files and folders with @, and Abdoh "
         "proactively speaks up when Codoh finishes or needs your OK while you are in another app. "
@@ -830,15 +832,15 @@ FEATURES: list[dict] = [
             "What is Codoh doing?",
         ],
         "steps": [
-            "Open Codoh (the </> page) and pick a project folder.",
+            "Open the Codoh app (it has its own installer) and pick a project folder.",
             "Ask it to build, fix, review or test your code.",
             "Allow or deny risky edits and commands as they appear.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
-            "Proactive Codoh alerts are on by default (Settings → Conversation → Proactive Codoh alerts).",
+            "Abdoh speaks Codoh's alerts by default (Settings → Codoh (Coding App)).",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
             "Removing a project deletes its chats after asking; the folder and its files stay.",
         ],
@@ -859,7 +861,7 @@ FEATURES: list[dict] = [
             "Ctrl+Enter adds it to the task now; Alt+Enter keeps it for after.",
             "Tap “Change” under a message to move it, or “Tell the agent too” on a side answer.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "A message written while an approval waits goes with your Allow or Deny.",
@@ -883,7 +885,7 @@ FEATURES: list[dict] = [
             "Stage what should go in, press ✨ for a message, then Commit or Commit & Push.",
             "Open History to see the graph; search by message, author or hash.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "Codoh never force-pushes or hard-resets; pull follows your repo's own setting.",
@@ -910,10 +912,10 @@ FEATURES: list[dict] = [
             "Review or tweak the plan card (models, tasks, parallel vs sequential), then click Run.",
             "Toggle Side-by-side or Tabs on the live stage board to watch every agent at once.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
-            "Check “Next time, run steps without asking” to start multi-agent runs immediately.",
+            "In Codoh, check “Next time, run steps without asking” to start multi-agent runs immediately.",
             "You can also let two or three models discuss a design until they reach AGREED.",
         ],
     },
@@ -935,7 +937,7 @@ FEATURES: list[dict] = [
             "Use the paperclip (or paste/drop) to attach files, or the mic button for speech-to-text.",
             "Type @ in the composer to point Codoh at a file or folder of the project.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "Clicking + on a file in the tree or preview attaches it directly to your message.",
@@ -1085,7 +1087,7 @@ FEATURES: list[dict] = [
             "Menu → Camera during a call always sends what your phone camera sees — never falls back to the laptop screen.",
             "Swipe down from the top or tap × on any phone menu, controls or settings sheet to close it.",
             "The paperclip sends a photo or a file to the computer with your next message.",
-            "The </> button: Codoh on the phone, live, with Changes, Files, History and the Terminal.",
+            "Codoh has its own phone app (port 8443); Abdoh can still tell you what Codoh is doing.",
             "Menu → Notifications: answers, questions and timers come when the app is closed.",
             "Menu → Add to Siri: “Hey Siri, Ask Abdoh”, “Send to Abdoh”, and “Abdoh, look” for your phone screen.",
             "Tap and type on the screen: allow it in Permissions, then Control in the live view.",
@@ -1148,13 +1150,13 @@ def _ready(cfg: Config) -> dict[str, bool]:
     except Exception:
         chatgpt = False
     try:
-        from abdoh.codoh.agents import agy_setup
+        from abdoh_core.ai.agents import agy_setup
 
         gemini = agy_setup.shared(cfg.app_dir).usable()
     except Exception:
         gemini = False
     try:
-        from abdoh.codoh.agents import codex_setup
+        from abdoh_core.ai.agents import codex_setup
 
         codex = chatgpt and codex_setup.shared(cfg.app_dir).exe() is not None
     except Exception:

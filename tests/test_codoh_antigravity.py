@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from abdoh.codoh.agents import acp, agy_setup
-from abdoh.codoh.agents.antigravity import (
+from abdoh_core.ai.agents import acp, agy_setup
+from abdoh_core.ai.agents.antigravity import (
     DIED,
     FRESH,
     NO_MODEL,
@@ -21,7 +21,7 @@ from abdoh.codoh.agents.antigravity import (
     AntigravityChat,
     effort_value,
 )
-from abdoh.codoh.agents.appserver import AppServerError
+from abdoh_core.ai.agents.appserver import AppServerError
 
 WAIT = 5.0
 

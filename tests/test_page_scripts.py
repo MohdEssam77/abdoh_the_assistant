@@ -7,8 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from abdoh_core.web import SHARED_WEB_DIR
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "abdoh"
-SCRIPTS = sorted([*(SRC / "ui" / "web").glob("*.js"), *(SRC / "phone" / "web").glob("*.js")])
+SCRIPTS = sorted(
+    [
+        *(SRC / "ui" / "web").glob("*.js"),
+        *(SRC / "phone" / "web").glob("*.js"),
+        *SHARED_WEB_DIR.glob("*.js"),
+    ]
+)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")

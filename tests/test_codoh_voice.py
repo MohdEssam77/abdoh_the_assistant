@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from test_codoh_manager import World, items
 
-from abdoh.codoh import manager as manager_module
-from abdoh.codoh import voice
-from abdoh.codoh.voice import NO_CHAT, NOTHING_WAITING, act, find_folder
+from codoh.engine import manager as manager_module
+from codoh.engine import voice
+from codoh.engine.voice import NO_CHAT, NOTHING_WAITING, act, find_folder
 
 
 @pytest.fixture
@@ -228,7 +228,20 @@ def test_claude_gets_the_action_and_the_router_shows_the_chat(world):
     " ".join(router.handle("make a chat in the weather app folder and fix the forecast"))
     assert world.engines == []  # without Codoh, Claude has no such action
     shown = []
-    router.codoh = lambda: world.codoh
+
+    class FakeBridge:
+        def act(self, arg, by_phone=False):
+            result = voice.act(world.codoh, arg, by_phone=by_phone)
+            if result.show or result.chat:
+                shown.append(result.chat)
+            return {
+                "ok": not bool(result.said),
+                "said": result.said,
+                "chat": result.chat,
+                "show": result.show,
+            }
+
+    router.codoh_bridge = FakeBridge()
     router.on_codoh = shown.append
     monkey = voice.places
     voice.places = lambda known, **k: [world.code]
@@ -258,13 +271,10 @@ def test_the_prompt_has_codoh():
 
 def test_the_window_and_the_voice_share_one_codoh(tmp_path):
     from abdoh.config import Config
-    from abdoh.events import Bus
-    from abdoh.ui.api import AppApi, UiState
 
     cfg = Config(app_dir=tmp_path / "a")
     first = manager_module.shared(cfg)
     assert manager_module.shared(cfg) is first
-    assert AppApi(Bus(), UiState(), cfg)._codoh_manager() is first
     assert manager_module.shared(Config(app_dir=tmp_path / "b")) is not first
 
 
@@ -278,10 +288,12 @@ def test_the_daemon_shows_the_chat_and_says_the_notices(tmp_path, monkeypatch):
     daemon.bus = Bus()
     daemon.bus.ui_attached = True
     daemon._window_open = True
-    codoh = daemon._codoh()
-    assert codoh.on_notice == daemon.say_later and codoh.window_open() is True
+    opened = []
+    daemon.codoh_bridge = type(
+        "FakeBridge", (), {"open_app": lambda self, chat="": opened.append(chat) or True}
+    )()
     daemon._show_codoh("c1")
-    assert daemon.bus.pending_events() == [("show", None), ("codoh_open", "c1")]
+    assert opened == ["c1"]
 
 
 def test_a_folder_path_on_this_computer_is_used_as_it_is(world):

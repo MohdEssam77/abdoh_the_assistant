@@ -32,7 +32,8 @@ _SECRETS = [
 HIDDEN = "[hidden]"
 # Which part of Abdoh a logger belongs to, for people (first match wins).
 _PARTS = (
-    ("abdoh.codoh", "Codoh"),
+    ("abdoh.codoh_bridge", "Codoh link"),
+    ("abdoh.ipc_server", "Codoh link"),
     ("abdoh.claude", "Claude"),
     ("abdoh.watch", "Watching"),
     ("abdoh.audio.stt", "Speech"),

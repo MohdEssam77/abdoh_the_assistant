@@ -594,7 +594,18 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 
 ### Codoh, the coding assistant
 
-**Codoh** (the `</>` page in the window, or "Abdoh, open Codoh") is a coding assistant like
+> **Codoh is now its own app.** It lives in the same repository but runs separately:
+> `Codoh-Setup.exe`, or `python -m codoh run --show` from source. It has its own window and its own phone app
+> (port **8443**, next to Abdoh's on **443**; add each to the home screen separately). Both apps
+> share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once.
+> Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
+> "tell Codoh to run the tests", "what is Codoh doing?", and spoken alerts when Codoh needs you
+> or is done (Settings → Codoh (Coding App) → Speak Codoh alerts through Abdoh). Where the text below says "the
+> Codoh page" or the phone's `</>` button, read: the Codoh app's window or its phone app.
+> The code is three packages: `abdoh_core` (shared), `abdoh` and `codoh`, which never import
+> each other.
+
+**Codoh** is a coding assistant like
 Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "find and fix the
 bug in the forecast", "write tests for the parser", "review my uncommitted changes". The model
 reads and searches the code, changes files and runs commands (tests, builds, git) in that folder,
@@ -613,7 +624,7 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Claude Code · your Claude plan") when it's someone else than the answer before.
 - **Codex for your ChatGPT plan**: Codoh's ChatGPT chats run **Codex**, OpenAI's own coding
   agent. Set it up once with **Set up** on the ChatGPT card of Codoh's start page, or in
-  Settings → AI → ChatGPT plan → Options → **Coding in Codoh**: Abdoh downloads OpenAI's Windows
+  Codoh's Settings → AI: it downloads OpenAI's Windows
   package from Codex's GitHub releases (about 200 MB, into `agents/codex/<version>` in Abdoh's
   data folder, checked against the release's SHA-256 before it's used), then Codex's own **Sign
   in with ChatGPT** opens OpenAI's page in your browser. It's a sign-in of its own: the one
@@ -800,7 +811,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   chat continues on the next plan in your order (Settings → AI) by itself with the same request,
   and the chat says so; new chats start there until the limit resets. It works both ways
   (ChatGPT's limit moves a chat to Claude), and Abdoh's own answers skip that plan meanwhile.
-- Chats are kept in `codoh/` in Abdoh's data folder (rename and delete them in the list); Claude
+- Chats are kept in `codoh/` in Codoh's data folder (`%APPDATA%\Codoh`, or `~/.codoh` from source;
+  the first start copies those from Abdoh's) (rename and delete them in the list); Claude
   Code and Codex also keep their sessions as usual, so a chat continues after a restart. A chat's
   agent closes after 15 quiet minutes and starts again with the next message.
 - Checked with real Claude Code: a bug fixed in a temporary repository through the page, with the
@@ -1497,7 +1509,8 @@ keep it, tap **Save as PDF** on the board, or just ask ("send me the board as a 
 keep this?"): the computer makes the PDF the way its window does, and it comes as a file card to
 open or download.
 
-**Codoh.** The **</>** button in the top bar (with a dot: blue while something works, amber
+**Codoh.** Codoh now has its own phone app (`https://<your computer>:8443`; turn it on in Codoh's Settings → Phone App);
+what follows describes it. The **</>** button in the top bar (with a dot: blue while something works, amber
 when something needs you) opens Codoh full screen, built for the phone:
 
 - **Home**: what needs you first (approvals and questions, answered right on their cards), what's
@@ -1728,20 +1741,25 @@ install [Inno Setup 6](https://jrsoftware.org/isdl.php), then:
 
 ```
 pip install -e .[build]
-python scripts/build_installer.py   # builds the app, then dist/Abdoh-Setup.exe
+python scripts/build_installer.py         # builds the app, then dist/Abdoh-Setup.exe
+python scripts/build_codoh_installer.py   # the same for Codoh: dist/Codoh-Setup.exe
 ```
 
-**To publish a release**, bump `__version__` in `src/abdoh/__init__.py` (for example to
-`0.3.1`), commit, then tag and push it:
+Codoh's installer works the same way (its settings and chats in `%APPDATA%\Codoh` are kept), and
+neither installer touches the other app.
+
+**To publish a release**, bump `__version__` in both `src/abdoh/__init__.py` and
+`src/codoh/__init__.py` to the same version (for example `0.3.1`; the build stops when the tag and
+one of them differ), commit, then tag and push it:
 
 ```
 git tag v0.3.1
 git push origin v0.3.1
 ```
 
-GitHub Actions (`.github/workflows/release.yml`) runs the tests, builds `Abdoh-Setup.exe` on
-Windows and publishes it as a GitHub Release. The download page and the app's update check
-always point at the latest release. The wake word model it bundles is `assets/hey_abdoh.onnx`
+GitHub Actions (`.github/workflows/release.yml`) runs the tests, builds
+`Abdoh-Setup.exe` and `Codoh-Setup.exe` on Windows and publishes both in one GitHub Release. The
+download pages and the apps' update checks always point at the latest release. The wake word model it bundles is `assets/hey_abdoh.onnx`
 (or `models/hey_abdoh.onnx` when that exists). Each release also has the installer as
 `Xanthos-Setup.exe` and `Abdoh-Setup.exe`, the names older versions look for when they check
 for updates.
@@ -1753,15 +1771,17 @@ the size and SHA-256 GitHub lists for it. Then Abdoh closes, a small helper inst
 (no windows, nothing to click, your choices like starting at sign-in kept) and opens the new
 Abdoh. If the download fails, **Try again**. Run from source, update with `git pull`.
 
-### The download page
+### The download pages
 
 `docs/index.html` is Abdoh's download page: a **Download for Windows** button that always gets
 the latest release's `Abdoh-Setup.exe`, what Abdoh does, how to connect your own Claude, and a
-FAQ (SmartScreen, requirements, plans, privacy, uninstalling). To put it online with GitHub
+FAQ (SmartScreen, requirements, plans, privacy, uninstalling). `docs/codoh/index.html` is the same for
+Codoh and its `Codoh-Setup.exe`; the two link to each other. To put them online with GitHub
 Pages: repository **Settings → Pages → Deploy from a branch**, branch `main`, folder `/docs`.
-It's then at `https://mohdessam77.github.io/abdoh_the_assistant/`. Refresh its screenshots with
-`python scripts/take_screenshots.py` (they use the app's demo data). If the releases move to
-another repository, change `REPO` at the bottom of the page and in `src/abdoh/updates.py`.
+They're then at `https://mohdessam77.github.io/abdoh_the_assistant/` and
+`https://mohdessam77.github.io/abdoh_the_assistant/codoh/`. Refresh their screenshots with
+`python scripts/take_screenshots.py` (they use the apps' demo data). If the releases move to
+another repository, change `REPO` at the bottom of both pages and in `src/abdoh_core/updates.py`.
 
 ## How fast and how light
 
@@ -2023,7 +2043,9 @@ Developer scripts:
 - `scripts/echo_check.py`: measures how well Abdoh hears you over its own voice in your room
   (it speaks; `--talk` to try talking over it).
 - `scripts/build_installer.py`: builds the app, then packs it into `Abdoh-Setup.exe` (needs Inno Setup 6).
-- `scripts/take_screenshots.py`: retakes the download page's screenshots from the demo pages.
+- `scripts/build_codoh_app.py`, `scripts/build_codoh_installer.py`: the same for Codoh.
+- `scripts/take_screenshots.py`: retakes the download pages' screenshots from the demo pages.
+- `scripts/check_pages.py`: opens every demo page of both apps and looks for broken ones.
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
@@ -2072,11 +2094,11 @@ Developer scripts:
 - **Connect with Google isn't verified by Google yet.** The owner's client is set up (in
   `google_client.json`, story 201) and the sign-in and Calendar work for real; until Google
   verifies the app, users see "Google hasn't verified this app" and at most 100 can connect.
-- **Email over IMAP isn't tried against a real server yet.** TODO(blocked): it needs the
-  owner's app password. It's tested against a fake IMAP server, Gmail's (its search words, ids,
-  labels, All Mail) and a plain one (folders found by name, no MOVE); iCloud's and Yahoo's
-  servers are from their help pages. Outlook.com isn't in the list: Microsoft turned off app
-  passwords for IMAP there.
+- **Email over IMAP is only signed in to one real account.** Its servers accepted the app
+  password; reading, sending and sorting mail are tested against a fake IMAP server, Gmail's
+  (its search words, ids, labels, All Mail) and a plain one (folders found by name, no MOVE);
+  iCloud's and Yahoo's servers are from their help pages. Outlook.com isn't in the list:
+  Microsoft turned off app passwords for IMAP there.
 - **Tools for every account aren't tried live yet, nor timed.** TODO(blocked): no agent was run
   for `ACTION work` in the session that built it (tested with fakes). Whether OpenCode knows
   `google/gemini-flash-latest` by that name is unchecked; pick another Gemini key model if it

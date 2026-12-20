@@ -104,6 +104,22 @@ MEDIA = {"play_pause": "play or pause", "next": "next", "previous": "previous",
          "volume_up": "louder", "volume_down": "quieter", "mute": "mute"}  # fmt: skip
 
 
+_CODOH_DONE = {
+    "new": "started a Codoh chat",
+    "create": "made the folder and a Codoh chat",
+    "open": "opened the folder in Codoh",
+    "send": "told Codoh",
+    "set": "changed Codoh's settings",
+    "allow": "allowed it in Codoh",
+    "always": "allowed it in Codoh for this chat",
+    "deny": "said no to Codoh",
+    "answer": "answered Codoh",
+    "stop": "stopped Codoh",
+    "skip": "skipped the step in Codoh",
+    "to": "told that agent in Codoh",
+}
+
+
 def action_step(kind: str, arg: str) -> str:
     """One of Abdoh's actions, done: "Opened Spotify", "Lamp: desk | warm white"."""
     arg = " ".join(str(arg or "").split())
@@ -114,8 +130,6 @@ def action_step(kind: str, arg: str) -> str:
 
         return _cut(describe_arg(arg), 90)
     if kind == "codoh":
-        from abdoh.codoh.voice import done_words
-
         parts = [p.strip() for p in arg.split("|")]
         verb = parts[0].lower()
         if verb in ("new", "create") and len(parts) > 1:
@@ -123,7 +137,7 @@ def action_step(kind: str, arg: str) -> str:
             return _cut(f"New Codoh chat in {_name(parts[1])}{told}", 90)
         if verb in ("send", "answer") and len(parts) > 1:
             return _cut(f"Told Codoh: {parts[1]}", 90)
-        said = done_words(arg)
+        said = _CODOH_DONE.get(verb, "Codoh")
         return _cut(said[:1].upper() + said[1:], 90)
     form = ACTIONS.get(kind)
     if form is None:

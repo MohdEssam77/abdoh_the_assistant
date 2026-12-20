@@ -135,11 +135,6 @@ async function start() {
   }
   if (DEMO) {
     await loadScript("demo.js");
-    // opened as a file: the scripts the server shares from the window's page are next door
-    for (const name of ["markdown.js", "mentions.js", "graph.js"]) {
-      const known = { "markdown.js": "AbdohMarkdown", "mentions.js": "CodohMentions", "graph.js": "GitGraph" }[name];
-      if (!window[known]) await loadScript(`../../ui/web/${name}`);
-    }
   }
   fitToScreen();
   S.key = DEMO ? window.AbdohDemo.key() : localStorage.getItem(KEY);
@@ -237,17 +232,15 @@ async function openApp() {
   if (DEMO && params.has("ring")) ringPhone({ text: "Abdoh is looking for your phone.", seconds: 120 });
 }
 
-/* A notification was tapped: what it's about (the chat, a Codoh chat, the alarm). */
+/* A notification was tapped: what it's about (the chat, the alarm). */
 function openFrom(data) {
   if (!data.open) return;
   if (params.has("open")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
-  if (data.open === "codoh" && data.chat) return openCodoh(String(data.chat), String(data.item || "needs"));
   stopAlarm(); // a timer's notification: it rang there
   if (data.open === "find") toast("Found it");
   for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
-  if (codoh.open) closeCodoh();
   if (prefs.open) closeSettings();
   scrollDown(true);
 }
@@ -344,7 +337,6 @@ function take(event) {
     case "image":
     case "file": if (event.for === S.me) { addMedia(event); scrollDown(true); boardPdfCame(event); } break;
     case "board": takeBoard(event.card || null); break;
-    case "codoh": takeCodoh(event); break;
     case "setting":
       if (event.key === "theme" && event.value) applyPhoneTheme(event.value);
       if (prefs.open) showSettings();
@@ -433,8 +425,8 @@ async function refreshPush() {
 function showPush(problem = "") {
   $("#notify").checked = notes.on;
   $("#notify").disabled = notes.busy;
-  $("#notify-note").textContent = problem || (notes.on ? "On: answers, questions, Codoh, files and timers come here when the app is closed."
-    : "Get answers, questions, Codoh and timers when the app is closed.");
+  $("#notify-note").textContent = problem || (notes.on ? "On: answers, questions, files and timers come here when the app is closed."
+    : "Get answers, questions, files and timers when the app is closed.");
   $("#notify-row").classList.toggle("problem", !!problem);
 }
 
@@ -1689,10 +1681,10 @@ function setupRemote() {
   }
 }
 
-/* A call while the screen is live, the board is up or Codoh is open: the call is a bar on top
+/* A call while the screen is live or the board is up: the call is a bar on top
    (it goes on), and comes back when they close (or with a tap on the bar). */
 function dockCall() {
-  const docked = call.on && (live.open || board.open || codoh.open || prefs.open || !$("#siri-view").hidden || camera.on);
+  const docked = call.on && (live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on);
   $("#call").classList.toggle("docked", docked);
   $("#call-bar").hidden = !docked;
   document.body.classList.toggle("call-docked", docked);
@@ -1702,7 +1694,6 @@ function dockCall() {
 function backToCall() {
   if (live.open) closeLive();
   if (board.open) closeBoard();
-  if (codoh.open) closeCodoh();
   if (prefs.open) closeSettings();
   if (!$("#siri-view").hidden) closeSiri();
   if (camera.on) closeCamera();
@@ -1807,37 +1798,6 @@ function openViewer(src, caption) {
 function closeViewer() {
   $("#viewer").hidden = true;
   $("#viewer-img").removeAttribute("src");
-}
-
-/* Codoh, the coding page (stories 151, 241-242): its own full-screen view in codoh.js. */
-const codoh = { get open() { return Boolean(window.PhoneCodoh && window.PhoneCodoh.isOpen()); } };
-const CODOH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>';
-
-function openCodoh(chat = "", item = "") {
-  $("#menu").hidden = true;
-  if (!window.PhoneCodoh) return toast("Codoh didn't load. Reload the page.");
-  window.PhoneCodoh.open(chat, item);
-  dockCall();
-}
-
-function closeCodoh() {
-  if (window.PhoneCodoh) window.PhoneCodoh.close();
-  dockCall();
-}
-
-/* Codoh, for this phone: a chat Abdoh started for it ("open"), or what one needs ("text"). */
-function takeCodoh(event) {
-  if (event.for !== S.me) return;
-  if (window.PhoneCodoh) window.PhoneCodoh.event(event);
-  if (codoh.open) return;
-  const chip = el("button", { class: "board-chip", type: "button", onclick: () => openCodoh(event.chat) },
-    el("span", { class: "board-chip-icon", html: CODOH_ICON }),
-    el("span", { class: "board-chip-about" }, el("b", {}, "Codoh"), el("small", {}, event.text || "Working on it on the computer")),
-    el("span", { class: "board-chip-open" }, "Open"));
-  place(chip, "msg abdoh media");
-  scrollDown();
-  if (event.text) toast(`Codoh: ${event.text}`);
-  if (event.open && S.answered < S.asked) openCodoh(event.chat);
 }
 
 /* ---------- Abdoh's own settings (story 157) ----------
@@ -3211,7 +3171,6 @@ function setupControls() {
   $("#call-bar-end").addEventListener("click", () => endCall());
   $("#board-close").addEventListener("click", closeBoard);
   $("#board-pdf").addEventListener("click", boardPdf);
-  $("#codoh-button").addEventListener("click", () => openCodoh());
   $("#clipboard").addEventListener("click", openClipboard);
   $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
   setupFolds();
@@ -3241,7 +3200,6 @@ function setupMenu() {
   $("#menu-button").addEventListener("click", () => { menu.hidden = false; showPush(); showPlace(); });
   $("#notify").addEventListener("change", switchPush);
   $("#locate").addEventListener("change", switchPlace);
-  $("#open-codoh").addEventListener("click", () => openCodoh());
   $("#open-settings").addEventListener("click", openSettings);
   $("#open-camera").addEventListener("click", openCamera);
   $("#call-camera").addEventListener("click", openCamera);

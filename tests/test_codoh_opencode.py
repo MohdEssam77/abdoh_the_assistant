@@ -9,8 +9,8 @@ import zipfile
 import pytest
 
 from abdoh import download
-from abdoh.codoh.agents import agent_for, opencode
-from abdoh.codoh.agents.codex_setup import Asset
+from abdoh_core.ai.agents import agent_for, opencode
+from abdoh_core.ai.agents.codex_setup import Asset
 from tests.test_codoh_antigravity import FakeAgy, wait_for
 
 

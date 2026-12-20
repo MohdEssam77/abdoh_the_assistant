@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from abdoh.codoh import gitops
+from codoh.engine import gitops
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git isn't installed")
 

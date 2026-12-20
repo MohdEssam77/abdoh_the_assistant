@@ -1,9 +1,9 @@
 # CLAUDE.md
 
 Abdoh (called Xanthos, then Krekos, for a while; the code always used the `abdoh` package name)
-is a simple, voice-first personal assistant. `ABDOH_EPIC_19.md` is the current source of truth:
-work through its stories in order. Epics 1 to 18 (`ABDOH_EPIC.md` to `ABDOH_EPIC_18.md`) are done; their architecture still
-applies unless epic 19 changes it.
+is a simple, voice-first personal assistant. `ABDOH_EPIC_22.md` is the current source of truth:
+work through its stories in order. Epics 1 to 21 (`ABDOH_EPIC.md` to `ABDOH_EPIC_21.md`) are done; their architecture still
+applies unless epic 22 changes it.
 
 ## Working rules
 
@@ -24,6 +24,16 @@ applies unless epic 19 changes it.
 9. If something is blocked (e.g. OS permission needed), finish everything else, write a `TODO(blocked):`
    note in GUIDE.md's "Known issues" section, and continue to the next story.
 
+## Layout (3-package monorepo)
+
+- `src/abdoh_core/`: shared building blocks (speech, models cache, AI providers, IPC, ...).
+- `src/abdoh/`: the voice assistant (`python -m abdoh`, phone PWA on :443).
+- `src/codoh/`: the standalone coding app (`python -m codoh`, phone PWA on :8443).
+- **Boundary rule:** `abdoh` and `codoh` may import `abdoh_core`, never each other;
+  `abdoh_core` imports neither. `tests/test_package_boundaries.py` enforces it. Abdoh talks to
+  Codoh only over the local link (`abdoh/codoh_bridge.py`, `abdoh/ipc_server.py`).
+- Voice models are shared in `%LOCALAPPDATA%\AbdohSuite\models`.
+
 ## Dev commands
 
 ```
@@ -31,4 +41,6 @@ python -m venv .venv && .venv\Scripts\activate   # Windows (source .venv/bin/act
 pip install -e .[dev]
 ruff check . --fix && ruff format . && pytest -q
 python -m abdoh --help
+python -m codoh --help
+python scripts/check_pages.py   # demo pages of both apps
 ```

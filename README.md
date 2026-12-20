@@ -1,6 +1,14 @@
-# Abdoh
+# Abdoh and Codoh
 
-**Download for Windows: [mohdessam77.github.io/abdoh_the_assistant](https://mohdessam77.github.io/abdoh_the_assistant/)**
+Two free Windows apps from one repository. Install either one, or both: they work alone and link up
+when both run.
+
+| App | What it is | Download for Windows |
+|---|---|---|
+| **Abdoh** | a voice-first personal assistant | **[mohdessam77.github.io/abdoh_the_assistant](https://mohdessam77.github.io/abdoh_the_assistant/)** |
+| **Codoh** | your coding agents (Claude Code, Codex, Antigravity, OpenCode) in one app | **[mohdessam77.github.io/abdoh_the_assistant/codoh](https://mohdessam77.github.io/abdoh_the_assistant/codoh/)** |
+
+## Abdoh
 
 A voice-first personal assistant for your Windows laptop. Say "Hey Abdoh" (or press
 Ctrl+Alt+Space) and ask: Abdoh runs your own commands instantly, handles everyday things by
@@ -10,7 +18,7 @@ lives in the system tray.
 Speech recognition runs on your computer. Only Claude requests go over the network, through
 your own Claude account (or your ChatGPT plan, or an API key).
 
-## What it does
+### What it does
 
 - **Your commands**: "good morning", "focus time": links, apps, timers and more, done at once.
 - **Everyday things**: timers, reminders, volume and music, opening apps, screenshots, screens.
@@ -29,22 +37,35 @@ your own Claude account (or your ChatGPT plan, or an API key).
   header to give direct commands without the wake word or cluttering chat; exact UI Automation
   buttons, no pause, your mouse always wins, Esc twice stops, and it always asks before sending,
   deleting, paying or installing).
-- **Codoh**: a coding page that hosts real coding agents (Claude Code, Codex, Antigravity,
-  OpenCode) on your own plans. Several models in one task ("plan with Opus, review with GPT,
-  implement with Sonnet"), or let two of them discuss the plan; by typing or by voice. Talk to
-  it while it works, commit and push from its source control, and follow it all on your phone.
+- **Codoh, when it runs too**: "tell Codoh to run the tests", "what is Codoh doing?", and it
+  says when Codoh needs you.
 - **Act as**: a German teacher, a math tutor, with a board for code, maths and drawings.
 - **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once.
 - **Memory**: it remembers what you tell it, and the week's conversations.
 - **Talk naturally**: interrupt it, keep talking without the wake word, "stop listening".
 - **On your phone**: talk, type or call it from anywhere, privately through Tailscale; see its
-  steps, the screen, the board and Codoh there, and send files both ways. Notifications and
+  steps, the screen and the board there, and send files both ways. Notifications and
   timers on the phone, tap and type on the screen, lamps, your commands, the camera,
   "Hey Siri, ask Abdoh", "where's my phone?", and a double-tap on the back of the iPhone for
   "Abdoh, look" at what's on its screen.
- 
+
 The app's **Catalog** page lists every feature with what to say. [GUIDE.md](GUIDE.md) explains
-everything in detail: each feature, configuration, troubleshooting and known issues.
+everything in detail, for both apps: each feature, configuration, troubleshooting and known issues.
+
+## Codoh
+
+A coding app for the real agents, on your own Claude, ChatGPT or Gemini plan or an OpenRouter key.
+
+- **Several models on one task**: "plan with Opus, review with GPT, implement with Sonnet", or let
+  two of them discuss the plan first.
+- **Every step shown**: files read, edits as diffs, commands and their output. It asks before it
+  changes things, unless you let it.
+- **Talk to it while it works**: add to the task, ask on the side, or queue what comes next.
+- **Source control, files and a terminal** next to the chat.
+- **Dictation and spoken notices**, with the speech models it shares with Abdoh.
+- **Its own phone app** through Tailscale, next to Abdoh's.
+
+Used Codoh inside Abdoh before? Its first start copies your projects and chats over.
 
 ## Run it from source
 
@@ -58,7 +79,8 @@ python -m venv .venv
 pip install -e .[dev]
 pip uninstall -y onnxruntime && pip install --no-deps onnxruntime-directml==1.24.4
 python scripts/download_models.py
-python -m abdoh run --show
+python -m abdoh run --show   # the assistant
+python -m codoh run --show   # or the coding app
 ```
 
 The onnxruntime swap lets speech recognition use a graphics card; redo it after every
@@ -73,9 +95,11 @@ edit them for you).
 ruff check . --fix && ruff format . && pytest -q
 ```
 
-Tests never need a microphone, speakers, network, API key or Claude Code. `CLAUDE.md` has the
-working rules. `scripts/build_installer.py` builds
-`Abdoh-Setup.exe`; pushing a `v*` tag builds and publishes a release (see
+The repo holds three packages: `abdoh_core` (shared), `abdoh` and `codoh` (which never import
+each other). Tests never need a microphone, speakers, network, API key or Claude Code.
+`CLAUDE.md` has the working rules. `scripts/build_installer.py` builds `Abdoh-Setup.exe` and
+`scripts/build_codoh_installer.py` builds `Codoh-Setup.exe`; pushing a `v*` tag builds and
+publishes both (see
 [GUIDE.md](GUIDE.md#6-install-it-like-an-app)).
 
 ## License

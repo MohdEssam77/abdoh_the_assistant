@@ -1,0 +1,234 @@
+"""Unit tests for abdoh_core.phone: multi-port Tailscale isolation and PhoneHTTPBase."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import urllib.error
+import urllib.request
+
+from abdoh_core.phone.devices import Phones
+from abdoh_core.phone.http_base import (
+    PhoneHTTPBase,
+    PhoneHTTPServer,
+    Response,
+    answer,
+    qr_svg,
+)
+from abdoh_core.phone.push import KEYS_FILE, PushStore
+from abdoh_core.phone.tailscale import Tailscale
+from abdoh_core.web import SHARED_WEB_DIR
+
+STATUS = {
+    "BackendState": "Running",
+    "Self": {"DNSName": "laptop.tail.ts.net.", "HostName": "laptop"},
+    "CertDomains": ["laptop.tail.ts.net"],
+}
+
+
+class _FakeRun:
+    def __init__(self, status=STATUS, serve=None):
+        self.status = status
+        self.serve = serve or {}
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args, timeout=10):
+        self.calls.append(args[1:])
+        if args[1:3] == ["status", "--json"]:
+            out = json.dumps(self.status)
+        elif args[1:4] == ["serve", "status", "--json"]:
+            out = json.dumps(self.serve)
+        else:
+            out = ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+class _FakeProc:
+    def __init__(self, lines, code=0):
+        self.stdout = iter(lines)
+        self.code = code
+        self.killed = False
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        return self.code
+
+
+# ----- Multi-port Tailscale isolation -----
+
+
+def test_tailscale_custom_https_port_address_and_state():
+    serve_both = {
+        "TCP": {"443": {"HTTPS": True}, "8443": {"HTTPS": True}},
+        "Web": {
+            "laptop.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:47811"}}},
+            "laptop.tail.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:47821"}}},
+        },
+    }
+    abdoh_ts = Tailscale(exe="tailscale.exe", run=_FakeRun(serve=serve_both), https_port=443)
+    codoh_ts = Tailscale(exe="tailscale.exe", run=_FakeRun(serve=serve_both), https_port=8443)
+
+    a_state = abdoh_ts.state(47811)
+    assert a_state["address"] == "https://laptop.tail.ts.net"
+    assert a_state["https_port"] == 443
+    assert a_state["shared"] is True
+
+    c_state = codoh_ts.state(47821)
+    assert c_state["address"] == "https://laptop.tail.ts.net:8443"
+    assert c_state["https_port"] == 8443
+    assert c_state["shared"] is True
+
+
+def test_tailscale_shared_never_cross_detects_ports():
+    only_443 = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {
+            "laptop.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:47811"}}},
+        },
+    }
+    codoh_ts = Tailscale(exe="tailscale.exe", run=_FakeRun(serve=only_443), https_port=8443)
+    assert codoh_ts.shared(47821) is False
+    assert codoh_ts.shared(47811) is False  # :443 rule must NOT satisfy :8443
+
+    only_8443 = {
+        "TCP": {"8443": {"HTTPS": True}},
+        "Web": {
+            "laptop.tail.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:47821"}}},
+        },
+    }
+    abdoh_ts = Tailscale(exe="tailscale.exe", run=_FakeRun(serve=only_8443), https_port=443)
+    codoh_ts2 = Tailscale(exe="tailscale.exe", run=_FakeRun(serve=only_8443), https_port=8443)
+    assert abdoh_ts.shared(47811) is False
+    assert abdoh_ts.shared(47821) is False  # :8443 rule must NOT satisfy :443
+    assert codoh_ts2.shared(47821) is True
+
+
+def test_tailscale_share_and_unshare_scope_to_https_port():
+    started: list[list[str]] = []
+
+    def fake_popen(args, **kwargs):
+        started.append(args)
+        return _FakeProc(["Available within your tailnet:\n"])
+
+    run = _FakeRun()
+    codoh_ts = Tailscale(exe="tailscale.exe", run=run, popen=fake_popen, https_port=8443)
+    assert codoh_ts.share(47821) == {"ok": True}
+    assert started[0][1:] == ["serve", "--bg", "--https=8443", "http://127.0.0.1:47821"]
+
+    assert codoh_ts.unshare() is True
+    assert run.calls == [["serve", "--https=8443", "off"]]
+
+
+# ----- PhoneHTTPBase & PhoneHTTPServer -----
+
+
+class _MiniCodohPhoneApp(PhoneHTTPBase):
+    def dispatch_api(
+        self, method: str, route: str, query: dict, body: bytes, phone: dict
+    ) -> Response:
+        if method == "GET" and route == "/api/ping":
+            return answer({"ok": True, "app": self.app_name, "phone": phone["name"]})
+        return super().dispatch_api(method, route, query, body, phone)
+
+
+def test_phone_http_base_auth_pairing_push_traversal_and_shared_assets(tmp_path):
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("<h1>Codoh Phone</h1>", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("secret-data", encoding="utf-8")
+
+    phones = Phones(tmp_path / "phones.json")
+    push = PushStore(phones, tmp_path / KEYS_FILE, post=lambda *a: 201, run=lambda fn: fn())
+    app = _MiniCodohPhoneApp(
+        phones, web_dir, shared_dir=SHARED_WEB_DIR, push=push, app_name="Codoh"
+    )
+
+    # Unauthenticated API call is rejected with 401
+    res = app.handle("GET", "/api/ping", {})
+    assert res.status == 401
+    assert "Codoh" in json.loads(res.body)["error"]
+
+    # Wrong pairing code rejected with 403
+    code = phones.new_code()
+    bad_pair = app.handle("POST", "/api/pair", {}, json.dumps({"code": "XXXX-YYYY"}).encode())
+    assert bad_pair.status == 403
+
+    # Valid pairing code returns Bearer key
+    good_pair = app.handle(
+        "POST",
+        "/api/pair",
+        {"user-agent": "Mozilla/5.0 (iPhone)"},
+        json.dumps({"code": code}).encode(),
+    )
+    assert good_pair.status == 200
+    key = json.loads(good_pair.body)["key"]
+    auth = {"authorization": f"Bearer {key}"}
+
+    # Authenticated domain endpoint succeeds
+    ping = app.handle("GET", "/api/ping", auth)
+    assert ping.status == 200
+    assert json.loads(ping.body) == {"ok": True, "app": "Codoh", "phone": "iPhone"}
+
+    # Push key endpoint works
+    push_key = app.handle("GET", "/api/push/key", auth)
+    assert push_key.status == 200
+    assert json.loads(push_key.body)["key"] == push.key()
+
+    # App static file + SHARED_WEB_DIR fallback both work
+    idx = app.handle("GET", "/", {})
+    assert idx.status == 200 and b"Codoh Phone" in idx.body
+    md = app.handle("GET", "/markdown.js", {})
+    assert md.status == 200 and len(md.body) > 100
+    katex = app.handle("GET", "/vendor/katex/katex.min.css", {})
+    assert katex.status == 200
+
+    # Path traversal and disallowed files are blocked cleanly
+    for bad_path in (
+        "/../secret.txt",
+        "/%2e%2e/secret.txt",
+        "/vendor/../../secret.txt",
+        "/..\\secret.txt",
+        "/__init__.py",
+    ):
+        assert app.handle("GET", bad_path, {}).status == 404, bad_path
+
+    # Forget unpairs the phone immediately
+    assert app.handle("POST", "/api/forget", auth).status == 200
+    assert app.handle("GET", "/api/ping", auth).status == 401
+
+    # QR SVG helper produces valid inline SVG
+    svg = qr_svg("https://laptop.tail.ts.net:8443/#pair=ABCD-EFGH")
+    assert svg.startswith("<svg") and "</svg>" in svg
+
+
+def test_phone_http_server_live_round_trip(tmp_path):
+    web_dir = tmp_path / "web"
+    web_dir.mkdir()
+    (web_dir / "index.html").write_text("ok", encoding="utf-8")
+    phones = Phones(tmp_path / "phones.json")
+    code = phones.new_code()
+    key = phones.pair(code, "Phone")
+    app = _MiniCodohPhoneApp(phones, web_dir, shared_dir=SHARED_WEB_DIR, app_name="Codoh")
+
+    with PhoneHTTPServer(app, port=0, server_name="Codoh") as srv:
+        assert srv.port > 0
+        base = f"http://127.0.0.1:{srv.port}"
+
+        with urllib.request.urlopen(f"{base}/", timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.read() == b"ok"
+            assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+            assert resp.headers.get("X-Frame-Options") == "DENY"
+
+        req = urllib.request.Request(f"{base}/api/ping", headers={"Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            assert json.loads(resp.read())["ok"] is True
+
+        try:
+            urllib.request.urlopen(f"{base}/api/ping", timeout=5)
+            raise AssertionError("Expected 401")
+        except urllib.error.HTTPError as e:
+            assert e.code == 401

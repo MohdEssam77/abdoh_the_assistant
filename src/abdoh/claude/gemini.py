@@ -296,7 +296,7 @@ class GeminiPlanBrain(Brain):
     IDLE_SECONDS = 25 * 60
 
     def __init__(self, cfg: Config, setup=None, popen=None):
-        from abdoh.codoh.agents import agy_setup
+        from abdoh_core.ai.agents import agy_setup
 
         self.cfg = cfg
         self.setup = setup or agy_setup.shared(cfg.app_dir)
@@ -336,8 +336,8 @@ class GeminiPlanBrain(Brain):
         return self.cfg.claude.gemini_model.strip()
 
     def _start(self):
-        from abdoh.codoh.agents import agy_setup
-        from abdoh.codoh.agents.acp import AcpAgent
+        from abdoh_core.ai.agents import agy_setup
+        from abdoh_core.ai.agents.acp import AcpAgent
 
         if self._agent is not None and self._agent.alive():
             return self._agent
@@ -360,7 +360,7 @@ class GeminiPlanBrain(Brain):
         """It asks before using a tool: Abdoh's settings answer (the web: claude.allow_web;
         files and commands: claude.allow_files, and only in claude.folders when there are
         some)."""
-        from abdoh.codoh.agents.acp import pick_option, tool_of
+        from abdoh_core.ai.agents.acp import pick_option, tool_of
 
         if self._agent is None:
             return
@@ -374,7 +374,7 @@ class GeminiPlanBrain(Brain):
         self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
 
     def _on_update(self, session_id: str, update: dict) -> None:
-        from abdoh.codoh.agents.acp import text_of
+        from abdoh_core.ai.agents.acp import text_of
 
         with self._lock:
             pieces = self._pieces_by_session.get(session_id)
@@ -391,7 +391,7 @@ class GeminiPlanBrain(Brain):
     def _shown(self, session_id: str, call: dict) -> None:
         """A tool it started: the status ("Searching the web") and the phone's steps."""
         from abdoh.claude.code import activity
-        from abdoh.codoh.agents.acp import tool_of
+        from abdoh_core.ai.agents.acp import tool_of
 
         call_id = str(call.get("toolCallId") or "")
         with self._lock:
@@ -412,7 +412,7 @@ class GeminiPlanBrain(Brain):
     def blocks(
         self, prompt: str, image_png: bytes | None, images: bool, *, first_turn: bool = True
     ) -> list[dict]:
-        from abdoh.codoh.agents.acp import image_block
+        from abdoh_core.ai.agents.acp import image_block
 
         if self._raw_mode():
             text = prompt
@@ -478,7 +478,7 @@ class GeminiPlanBrain(Brain):
             self._apart_tls.turns = prev_turns
 
     def _new_session(self, agent, folder, *, raw: bool = False) -> str:
-        from abdoh.codoh.agents.appserver import AppServerError
+        from abdoh_core.ai.agents.appserver import AppServerError
 
         session = agent.new_session(folder, 60.0)
         sid = str(session.get("sessionId") or "")
@@ -523,7 +523,7 @@ class GeminiPlanBrain(Brain):
     CANCEL_SETTLE_SECONDS = 1.5
 
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
-        from abdoh.codoh.agents.appserver import AppServerError
+        from abdoh_core.ai.agents.appserver import AppServerError
 
         in_apart = bool(getattr(self._apart_tls, "active", False))
         raw = self._raw_mode()
@@ -677,7 +677,7 @@ class GeminiPlanBrain(Brain):
         threading.Thread(target=boot, name="abdoh-gemini-warmup", daemon=True).start()
 
     def _problem(self, e) -> BrainError:
-        from abdoh.codoh.agents.acp import needs_sign_in, used_up
+        from abdoh_core.ai.agents.acp import needs_sign_in, used_up
 
         log.info("Gemini plan: %s", e)
         if needs_sign_in(e):

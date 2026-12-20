@@ -1,0 +1,544 @@
+"""Voice and bridge command router for Codoh: "make a chat in my portfolio folder and tell it to
+add a dark mode", "tell Codoh to run the tests too", "open the abdoh folder in Codoh", "allow it".
+
+One command line, `<verb> | <folder> | <message>`:
+  new | <folder> | <message>      a new chat in the folder (the message is optional)
+  create | <full path> | <message> the same in a new folder, made first
+  open | <folder>                 the folder in Codoh's list, no chat
+  send | <message>                to the active chat in Codoh (else the latest)
+  set | <model, mode or effort>   for that chat ("opus", "full access", "high")
+  allow | always | deny          what that chat waits for the user to allow
+  answer | <words>               the question it asked
+  stop                            its reply stops (or its steps, or their discussion)
+  skip                            the step running now (or the one that failed): the next begins
+  to | <agent> | <message>        for one agent of the chat's steps ("tell Astra to also check
+                                  the tests"): now if it's working, else with its step's task
+
+A message for several models ("plan it with Opus, then have Sonnet build it") goes as it is:
+Codoh makes the steps, and they start at once.
+
+A folder is a full path, or a name as the user said it ("my portfolio", "abdoh the
+assistant"), found among Codoh's folders and the folders in the usual places. Chats started or
+sent to this way are marked voice-driven: Codoh announces out loud when they need the user and
+when they're done (manager.on_notice).
+"""
+
+import difflib
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from codoh.engine import EFFORTS
+
+log = logging.getLogger(__name__)
+
+STOP_WORDS = {"the", "my", "a", "folder", "project", "directory", "repo", "repository", "called"}
+MATCH = 0.82  # how alike a spoken name and a folder's name must be (0 to 1)
+MAX_CHILDREN = 400  # folders looked at in each place
+MODE_WORDS = {
+    "full": ("full access", "full", "bypass", "no questions", "everything"),
+    "auto_edit": ("auto edit", "auto-edit", "autoedit", "edits", "accept edits"),
+    "plan": ("plan only", "plan", "planning"),
+    "ask": ("ask first", "ask", "default"),
+}
+NO_CHAT = "There's no Codoh chat yet: say which folder it should work in."
+QUEUED = "Codoh is still working on something: it gets that as soon as it's done."
+# Where a message said while Codoh works went (story 240).
+ROUTED = {
+    "steer": "Added to what Codoh is doing.",
+    "side": "I'll answer that on the side; Codoh keeps going.",
+    "noted": "Noted.",
+    "stop": "Stopping Codoh, then it does that.",
+    "auto": "Codoh got it.",
+}
+NOTHING_WAITING = "Codoh isn't waiting for anything right now."
+UNKNOWN = "I didn't understand what to do in Codoh."
+NO_STEPS = "Codoh isn't running steps in that chat, so there's nothing to skip."
+
+
+@dataclass
+class Result:
+    said: str = ""  # what went wrong, to say ("" when it worked)
+    chat: str = ""  # the chat to show on the page
+    show: bool = False  # bring up the Codoh page
+
+
+def normalize(name: str) -> str:
+    words = re.sub(r"[^a-z0-9]+", " ", str(name).lower()).split()
+    return "".join(w for w in words if w not in STOP_WORDS) or "".join(words)
+
+
+def places(
+    known: list[Path], home: Path | None = None, documents: dict | None = None
+) -> list[Path]:
+    """Where folders usually are: next to Codoh's folders, the home folder, Documents,
+    Desktop and the usual code folders."""
+    home = Path(home or Path.home())
+    if documents is None:
+        try:
+            from abdoh_core.proc import user_folders
+
+            documents = user_folders()
+        except Exception:
+            documents = {}
+    found = [p.parent for p in known]
+    found += [home, *(Path(documents[k]) for k in ("Documents", "Desktop") if k in documents)]
+    found += [home / n for n in ("source/repos", "repos", "code", "projects", "dev", "src")]
+    unique = []
+    for p in found:
+        if p not in unique and p.is_dir():
+            unique.append(p)
+    return unique
+
+
+def find_folder(name: str, known: list[Path], roots: list[Path]) -> Path | None:
+    """The folder the user means: a full path as it is, else the closest name among Codoh's
+    folders, then among the folders in `roots`."""
+    name = str(name or "").strip().strip("\"'")
+    if not name:
+        return None
+    path = Path(name).expanduser()
+    if path.is_absolute() and path.is_dir():
+        return path
+    wanted = normalize(name)
+    best, score = None, 0.0
+    candidates = [(p, 0.05) for p in known if p.is_dir()]
+    for root in roots:
+        try:
+            children = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        except OSError:
+            continue
+        candidates += [(p, 0.0) for p in children[:MAX_CHILDREN]]
+    for folder, bonus in candidates:
+        have = normalize(folder.name)
+        if not have:
+            continue
+        alike = 1.0 if have == wanted else difflib.SequenceMatcher(None, wanted, have).ratio()
+        if alike + bonus > score:
+            best, score = folder, alike + bonus
+    return best if best is not None and score >= MATCH else None
+
+
+def act(codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False) -> Result:
+    """Do what Claude's `ACTION codoh` line asks (`by_phone`: for a request from the phone,
+    which then hears what the chat needs and when it's done)."""
+    parts = [p.strip() for p in str(arg or "").split("|")]
+    verb = parts[0].lower().replace(" ", "_") if parts else ""
+    try:
+        if verb in ("new", "create", "open"):
+            return _folder_verb(codoh, verb, parts, roots, by_phone)
+        if verb == "send":
+            return _send(codoh, "|".join(parts[1:]).strip(), by_phone=by_phone)
+        if verb == "set":
+            if len(parts) >= 3:
+                return _set(codoh, " ".join(parts[2:]), agent_hint=parts[1])
+            return _set(codoh, " ".join(parts[1:]))
+        if verb in ("allow", "always", "deny"):
+            return _decide(codoh, verb)
+        if verb == "answer":
+            return _answer(codoh, "|".join(parts[1:]).strip())
+        if verb == "stop":
+            return _stop(codoh)
+        if verb == "skip":
+            return _skip(codoh)
+        if verb == "to":
+            name = parts[1] if len(parts) > 1 else ""
+            return _to(codoh, name, "|".join(parts[2:]).strip(), by_phone)
+    except Exception:
+        log.exception("Couldn't do %r in Codoh", arg)
+        return Result("Something went wrong in Codoh.")
+    return Result(UNKNOWN)
+
+
+def current(codoh) -> str:
+    """The chat the page shows, else the latest one ("" if there's none)."""
+    if codoh.viewing and codoh.store.load(codoh.viewing) is not None:
+        return codoh.viewing
+    chats = codoh.store.chats()
+    return chats[0]["id"] if chats else ""
+
+
+def _folder_verb(codoh, verb: str, parts: list[str], roots, by_phone: bool = False) -> Result:
+    name = parts[1] if len(parts) > 1 else ""
+    message = "|".join(parts[2:]).strip()
+    known = [Path(f["path"]) for f in codoh.store.folders()]
+    if verb == "create":
+        folder = Path(name).expanduser()
+        if not folder.is_absolute() or not folder.parent.is_dir():
+            return Result(f"I need the full path of the new folder, and {name} isn't one.")
+        folder.mkdir(exist_ok=True)
+        log.info("Codoh: made the folder %s", folder)
+    else:
+        folder = find_folder(name, known, places(known) if roots is None else roots)
+        if folder is None:
+            return Result(f"I couldn't find a folder called {name}. Say where it is.")
+    opened = codoh.open_folder(str(folder))
+    if not opened.get("ok"):
+        return Result(opened.get("error") or "Codoh couldn't open that folder.")
+    if verb == "open":
+        log.info("Codoh: opened the folder %s by voice", folder)
+        return Result(show=True)
+    made = codoh.new_chat(str(folder))
+    if not made.get("ok"):
+        return Result(made.get("error") or "Codoh couldn't start a chat there.")
+    chat = made["chat"]["id"]
+    codoh.viewing = chat
+    log.info("Codoh: a new chat in %s by voice", folder)
+    if message:
+        return _send(codoh, message, chat, by_phone)
+    return Result(chat=chat, show=True)
+
+
+def _send(codoh, message: str, chat: str = "", by_phone: bool = False) -> Result:
+    chat = chat or current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    if not message:
+        return Result(chat=chat, show=True)
+    sent = codoh.send(chat, message, by_voice=not by_phone, by_phone=by_phone)
+    if not sent.get("ok"):
+        return Result(sent.get("error") or "Codoh couldn't take that.", chat=chat, show=True)
+    if sent.get("route") in ROUTED:
+        return Result(ROUTED[sent["route"]], chat=chat, show=True)
+    if sent.get("queued"):
+        return Result(QUEUED, chat=chat, show=True)
+    return Result(chat=chat, show=True)
+
+
+def _stop(codoh) -> Result:
+    """Its reply stops; steps that wait (failed, or not started) stop too."""
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    found = codoh._chat(chat)
+    run = found.run if found is not None else None
+    if found is not None and not found.running and run is not None:
+        if run["state"] == "planned":
+            codoh.steps_action(chat, "cancel")
+        elif run["state"] == "failed":
+            codoh.steps_action(chat, "stop")
+    else:
+        codoh.stop(chat)
+    return Result(chat=chat, show=True)
+
+
+def _skip(codoh) -> Result:
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    found = codoh._chat(chat)
+    if found is None or found.run is None or found.run["state"] not in ("running", "failed",
+                                                                          "stopped"):  # fmt: skip
+        return Result(NO_STEPS, chat=chat, show=True)
+    done = codoh.steps_action(chat, "skip")
+    return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
+
+
+def _to(codoh, name: str, message: str, by_phone: bool = False) -> Result:
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    if not name or not message:
+        return Result(UNKNOWN)
+    sent = codoh.to_agent(chat, name, message, by_voice=not by_phone, by_phone=by_phone)
+    return Result("" if sent.get("ok") else sent.get("error", ""), chat=chat, show=True)
+
+
+def _set(codoh, words: str, agent_hint: str = "") -> Result:
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    said = " ".join(words.lower().replace("-", " ").split())
+    changes: dict = {}
+    for mode, names in MODE_WORDS.items():
+        if any(re.search(rf"\b{re.escape(n.replace('-', ' '))}\b", said) for n in names):
+            changes["mode"] = mode
+            break
+    if re.search(r"\b(?:default|normal|reset)\s+effort\b", said):
+        changes["effort"] = ""
+    else:
+        for effort in EFFORTS:
+            if re.search(rf"\b{effort}\b( effort)?", said):
+                changes["effort"] = effort
+                break
+    target_agent = str(agent_hint or "").strip()
+    if not target_agent and ("mode" in changes or "effort" in changes):
+        # "set opus to high effort" / "switch gemini to full access" mid-run targets that worker
+        found_chat = codoh._chat(chat)
+        run = found_chat.run if found_chat is not None else None
+        if run is not None and run.get("state") in ("planned", "running", "failed", "stopped"):
+            from codoh.engine import steps as runs
+
+            for token in re.findall(r"[a-z][a-z0-9.+-]*", said):
+                if token in (
+                    "set",
+                    "switch",
+                    "mode",
+                    "effort",
+                    "to",
+                    "for",
+                    "on",
+                    "full",
+                    "access",
+                    "plan",
+                    "only",
+                    "ask",
+                    "first",
+                    "auto",
+                    "edit",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    "default",
+                ):
+                    continue
+                if runs.find(run, token) is not None:
+                    target_agent = token
+                    break
+    if target_agent and ("mode" in changes or "effort" in changes):
+        changes["agent_name"] = target_agent
+    else:
+        model = _model(codoh, f"{agent_hint} {said}".strip())
+        if model:
+            changes["model"] = model
+    if not changes:
+        return Result(f"Codoh has no model, mode or effort called {words}.")
+    done = codoh.configure(chat, changes)
+    if not done.get("ok"):
+        return Result(done.get("error") or "Codoh couldn't change that.", chat=chat, show=True)
+    return Result(chat=chat, show=True)
+
+
+def _model(codoh, said: str) -> str:
+    """ "opus" -> "claude:opus"; "chatgpt" -> "chatgpt:" (its default); "" if none named."""
+    from abdoh_core.ai.agents.claude import MODELS
+
+    for m in codoh.claude_models or MODELS:
+        names = {str(m.get("id", "")).lower(), str(m.get("name", "")).lower()}
+        if any(n and n != "default" and re.search(rf"\b{re.escape(n)}\b", said) for n in names):
+            return f"claude:{m['id']}"
+    for m in getattr(codoh, "_chatgpt_list", []) or []:
+        if str(m.get("id", "")).lower() in said:
+            return f"chatgpt:{m['id']}"
+    if re.search(r"\b(gemini|antigravity)\b", said):
+        return "gemini:"
+    if re.search(r"\b(chat ?gpt|openai|codex)\b", said):
+        return "chatgpt:"
+    if re.search(r"\bclaude\b", said):
+        return "claude:"
+    return ""
+
+
+def _waiting(codoh, chat: str) -> dict | None:
+    """What the chat waits for the user to allow or answer. Read directly: codoh.chat() is the
+    page asking, and would count as the user looking at the chat."""
+    found = codoh._chat(chat)
+    if found is None:
+        return None
+    with found.lock:
+        waiting = [dict(i) for i in found.items if i.get("kind") == "approval"
+                   and i.get("state") == "waiting"]  # fmt: skip
+    return waiting[-1] if waiting else None
+
+
+def _decide(codoh, decision: str) -> Result:
+    chat = current(codoh)
+    item = _waiting(codoh, chat) if chat else None
+    if item is None:
+        return Result(NOTHING_WAITING)
+    if item.get("tool") == "AskUserQuestion":
+        return Result("Codoh asked a question: say the answer.", chat=chat, show=True)
+    done = codoh.answer(chat, item["id"], decision)
+    return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
+
+
+def _answer(codoh, words: str) -> Result:
+    chat = current(codoh)
+    item = _waiting(codoh, chat) if chat else None
+    if item is None:
+        return Result(NOTHING_WAITING)
+    if item.get("tool") != "AskUserQuestion":  # "yes" to an approval
+        yes = re.match(r"^(yes|yeah|ok|okay|sure|allow|go ahead|do it)\b", words.lower())
+        return _decide(codoh, "allow" if yes else "deny")
+    questions = (item.get("input") or {}).get("questions") or []
+    answers = {}
+    for q in questions:
+        labels = [str(o.get("label", "")) for o in q.get("options") or []]
+        picked = [lab for lab in labels if lab and lab.lower() in words.lower()]
+        answers[q.get("question", "")] = ", ".join(picked) if picked else words
+    done = codoh.answer(chat, item["id"], "allow", answers)
+    return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
+
+
+def notice(event: str, chat_title: str, item: dict | None = None, text: str = "") -> str:
+    """Spoken notice for a Codoh chat when it needs the user or finishes."""
+    if event == "question":
+        questions = (item or {}).get("input", {}).get("questions") or []
+        if not questions:
+            return "Codoh has a question for you."
+        q = questions[0]
+        labels = [str(o.get("label", "")) for o in q.get("options") or [] if o.get("label")]
+        options = f" {', '.join(labels[:-1])} or {labels[-1]}?" if len(labels) > 1 else ""
+        return f"Codoh asks: {q.get('question', '')}{options}"
+    if event == "approval":
+        item = item or {}
+        kind = item.get("kind_of", "")
+        what = (
+            f"change {Path(item.get('title', '')).name}" if kind == "edit"
+            else f"create {Path(item.get('title', '')).name}" if kind == "write"
+            else "run a command: "
+            + (item.get("description") or item.get("detail") or _short(item.get("title", "")))
+            if kind == "command"
+            else f"use {item.get('tool', 'a tool')}"
+        )  # fmt: skip
+        return f"Codoh wants to {what}. Allow it?"
+    if event == "done":
+        summary = spoken(text)
+        return f"Codoh is done: {summary}" if summary else "Codoh is done."
+    if event == "error":
+        return f"Codoh stopped: {text}"
+    return ""
+
+
+# ----- what's said when a chat is done (story 245) -----
+
+SPOKEN_CHARS = 320  # a done notice's summary, said out loud: whole sentences up to about this
+SUMMARY_FROM = 240  # a reply longer than this (or with paths, links, code) is summed up by AI
+
+_FENCE = re.compile(r"```.*?(?:```|$)", re.S)
+_LINK = re.compile(r"!?\[([^\]]*)\]\(([^)]*)\)")
+_URL = re.compile(r"\b(?:https?|file)://\S+", re.I)
+# A path: C:\x\y, \\server\x, ~/x, ./x, /x/y, or x/y/z.ext (not "and/or", "1/2", "w/o")
+_PATH = re.compile(
+    r"(?<![\w@])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|[\\/](?=[\w.-]+[\\/]))"
+    r"[^\s,;:!?()\[\]<>\"'`]*[\w/\\]"
+    r"|(?<![\w@/\\.])[\w.-]+(?:[\\/][\w.-]+){1,}\.\w{1,8}\b"
+    r"|(?<![\w@/\\.])[A-Za-z_.][\w.-]*(?:[\\/][\w.-]+){2,}[\\/]?"
+)
+_LINE_REF = re.compile(r"(\.\w{1,8}):\d+(?:[-:]\d+)?\b")  # app.py:42 -> app.py
+
+
+def _file_name(path: str) -> str:
+    """A path as its last part ("C:\\PCC\\dosoo.accdb" -> "dosoo.accdb"); "" for a folder."""
+    tail = re.split(r"[\\/]+", path.rstrip("\\/"))[-1]
+    return tail if "." in tail.strip(".") else ""
+
+
+def unpathed(text: str) -> str:
+    """A reply as it can be said out loud: no code blocks, Markdown, links' addresses, URLs
+    or whole paths (a file's path is its name: "dosoo.accdb"; a folder's is left out)."""
+    line = _FENCE.sub(" ", str(text or ""))
+    line = re.sub(r"^\s*\|.*$", " ", line, flags=re.M)  # a table's rows
+
+    def link(m: re.Match) -> str:
+        words = m.group(1).strip()
+        if not words or _PATH.fullmatch(words) or _URL.fullmatch(words):
+            return _file_name(words or m.group(2))
+        return words
+
+    line = _LINK.sub(link, line)
+    line = _URL.sub("the link", line)
+    line = _LINE_REF.sub(r"\1", line)
+    line = _PATH.sub(lambda m: _file_name(m.group(0)), line)
+    line = re.sub(r"[*`#>|]+|(?<!\w)_+|_+(?!\w)", " ", line)  # snake_case stays
+    line = re.sub(r"^\s*(?:[-+•]|\d+[.)])\s+", "", line, flags=re.M)  # list marks
+    # each line (a heading, a list's point) is said as a sentence of its own
+    rows = [r.strip() for r in line.splitlines() if r.strip()]
+    line = " ".join(" ".join(r if r[-1] in ".!?:;," else f"{r}." for r in rows).split())
+    line = re.sub(r"\s+([,.;:!?])", r"\1", line)  # "in ." -> "in."
+    line = re.sub(r"\b(in|at|to|from|of|into)\s*\(\s*\)", r"\1", line)
+    line = re.sub(r"\(\s*\)", "", line)
+    return re.sub(r"\b(in|at|to|from|of|into)([.,;:!?])", r"\2", line).strip()
+
+
+def spoken(text: str, chars: int = SPOKEN_CHARS) -> str:
+    """The start of a reply as whole sentences (never cut in the middle of one), without
+    paths and Markdown: the first sentences up to about `chars`. A first sentence longer than
+    that ends at its last comma or clause before the limit instead."""
+    cleaned = unpathed(text)
+    if not cleaned:
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+    said = ""
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if not said:
+            said = sentence
+        elif len(said) + 1 + len(sentence) <= chars:
+            said = f"{said} {sentence}"
+        else:
+            break
+        if len(said) >= chars * 0.6:
+            break
+    if len(said) > chars * 1.5:  # one very long sentence: up to a clause, not a word
+        cut = said[: int(chars * 1.5)]
+        at = max(cut.rfind(", "), cut.rfind("; "), cut.rfind(" – "), cut.rfind(" - "))
+        said = (cut[:at] if at > chars // 3 else cut.rsplit(" ", 1)[0]).rstrip(" ,;:-–")
+    said = said.rstrip()
+    if said.endswith(":"):  # "followed by the list of these:" -> said as a sentence
+        said = said[:-1].rstrip()
+    if said and said[-1] not in ".!?…":
+        said += "."
+    return said
+
+
+def wants_summary(text: str) -> bool:
+    """A reply too long, or too full of paths, links and code, to be read as it is."""
+    raw = str(text or "")
+    return len(raw) > SUMMARY_FROM or bool(
+        _FENCE.search(raw) or _LINK.search(raw) or _URL.search(raw) or _PATH.search(raw)
+    )
+
+
+def summary_prompt(reply: str, task: str = "") -> str:
+    """Prompt for Codoh's orchestrator AI: summarize the reply aloud in a sentence or two."""
+    parts = [
+        "A coding agent just finished. Say what it did or found in one or two short spoken "
+        "sentences (at most 45 words), as if telling the user who wasn't watching. Plain words "
+        "only: no file paths, folders, URLs, code, Markdown, lists or numbers of lines; name a "
+        "file only by its short name, and only if it matters. If it asks the user something or "
+        "needs them, say so. Answer in the language of the reply. Reply with the sentences only."
+    ]
+    if task.strip():
+        parts.append(f"What the user asked:\n{task.strip()[:800]}")
+    parts.append(f"The agent's final reply:\n{str(reply or '').strip()[:6000]}")
+    return "\n\n".join(parts)
+
+
+def clean_summary(raw: str) -> str:
+    """The AI's summary, safe to say: no labels, quotes or paths; whole sentences."""
+    text = re.sub(r"^\s*(?:summary|answer)\s*:\s*", "", str(raw or "").strip(), flags=re.I)
+    text = text.strip().strip("\"'“”")
+    return spoken(text, chars=400) if text else ""
+
+
+# What a silent ACTION codoh reads as in the window ("Done: started a Codoh chat; told Codoh.").
+DONE = {
+    "new": "started a Codoh chat",
+    "create": "made the folder and a Codoh chat",
+    "open": "opened the folder in Codoh",
+    "send": "told Codoh",
+    "set": "changed Codoh's settings",
+    "allow": "allowed it in Codoh",
+    "always": "allowed it in Codoh for this chat",
+    "deny": "said no to Codoh",
+    "answer": "answered Codoh",
+    "stop": "stopped Codoh",
+    "skip": "skipped the step in Codoh",
+    "to": "told that agent in Codoh",
+}
+
+
+def done_words(arg: str) -> str:
+    verb = str(arg or "").split("|")[0].strip().lower()
+    return DONE.get(verb, "Codoh")
+
+
+def _short(command: str) -> str:
+    words = str(command).split()
+    return " ".join(words[:4]) + (" …" if len(words) > 4 else "")

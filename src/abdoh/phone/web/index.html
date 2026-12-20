@@ -14,7 +14,6 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="phone.css">
-<link rel="stylesheet" href="codoh.css">
 <title>Abdoh</title>
 </head>
 <body>
@@ -28,9 +27,6 @@
     </div>
     <span class="mode" id="mode" hidden></span>
     <div class="tools">
-      <button class="icon codoh-top" id="codoh-button" aria-label="Codoh">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg><i class="codoh-dot" aria-hidden="true"></i>
-      </button>
       <button class="icon" id="call-button" aria-label="Call Abdoh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>
       </button>
@@ -260,9 +256,6 @@
   <div class="board" id="board"></div>
 </section>
 
-<!-- Codoh, the coding page, from the phone (stories 151, 241-242): codoh.js draws it. -->
-<section class="pc" id="codoh-view" hidden aria-label="Codoh"></section>
-
 <!-- Abdoh's own everyday settings (story 157): the same as on the computer. -->
 <section class="codoh-view settings-view" id="settings-view" hidden aria-label="Abdoh's settings">
   <header class="board-top sheet-drag-head" id="settings-head">
@@ -298,7 +291,7 @@
   </div>
 </div>
 
-<!-- On a call, while the screen, the board or Codoh is up: the call as a bar on top (story 156). -->
+<!-- On a call, while the screen or the board is up: the call as a bar on top (story 156). -->
 <div class="call-bar" id="call-bar" hidden>
   <i class="call-bar-dot"></i>
   <button class="call-bar-what" id="call-bar-back" type="button"><b id="call-bar-state">On a call</b><small id="call-bar-time">0:00</small></button>
@@ -374,7 +367,6 @@
       <h2 class="sheet-title">Menu</h2>
       <button class="sheet-close" id="menu-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
-    <button class="sheet-button codoh-open" id="open-codoh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>Codoh, the coding page</button>
     <button class="sheet-button" id="open-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>Abdoh's settings</button>
     <button class="sheet-button" id="open-camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Camera</button>
     <button class="sheet-button" id="open-siri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg>Add to Siri</button>
@@ -385,7 +377,7 @@
       <input type="checkbox" class="switch" id="speak" aria-label="Speak replies">
     </div>
     <div class="sheet-row" id="notify-row">
-      <span><b>Notifications</b><small id="notify-note">Get answers, questions, Codoh and timers when the app is closed.</small></span>
+      <span><b>Notifications</b><small id="notify-note">Get answers, questions, files and timers when the app is closed.</small></span>
       <input type="checkbox" class="switch" id="notify" aria-label="Notifications">
     </div>
     <div class="sheet-row" id="locate-row">
@@ -399,11 +391,6 @@
   </div>
 </div>
 
-<script src="markdown.js"></script>
-<script src="mentions.js"></script>
-<script src="graph.js"></script>
 <script src="phone.js"></script>
-<script src="logos.js"></script>
-<script src="codoh.js"></script>
 </body>
 </html>

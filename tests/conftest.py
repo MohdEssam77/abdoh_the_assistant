@@ -50,13 +50,34 @@ def no_waiting_to_ask_again(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_bundled_models(tmp_path_factory, monkeypatch):
-    """Tests never see the models in this checkout's models/ folder: only the example files
-    ship with the (pretend) app, so results are the same on every machine."""
+    """Tests never see the models in this checkout's models/ folder or the machine's real shared
+    or legacy model caches: only the example files ship with the (pretend) app, so results are
+    the same on every machine."""
+    from abdoh_core import paths as core_paths
+
     bundle = tmp_path_factory.mktemp("bundle")
+    suite = tmp_path_factory.mktemp("suite")
+    legacy = tmp_path_factory.mktemp("legacy_models")
     for name in ("config.example.yaml", "commands.example.yaml"):
         shutil.copyfile(REPO / name, bundle / name)
     monkeypatch.setattr("abdoh.config.BUNDLE_DIR", bundle)
     monkeypatch.setattr("abdoh.settings.BUNDLE_DIR", bundle)
+    orig_suite = core_paths.suite_data_dir
+    orig_legacy = core_paths.legacy_abdoh_models_dir
+    monkeypatch.setattr(
+        core_paths,
+        "suite_data_dir",
+        lambda *, env=None, platform=None: (
+            suite if env is None else orig_suite(env=env, platform=platform)
+        ),
+    )
+    monkeypatch.setattr(
+        core_paths,
+        "legacy_abdoh_models_dir",
+        lambda *, env=None, platform=None: (
+            legacy if env is None else orig_legacy(env=env, platform=platform)
+        ),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -107,10 +128,17 @@ def fresh_ai_health():
 
 
 @pytest.fixture(autouse=True)
+def no_real_oneshot_ai(monkeypatch):
+    """Tests never ask a real AI (Codoh's orchestrator does by default, with the Claude Code on
+    this computer): no account answers, unless a test passes its own providers."""
+    monkeypatch.setattr("abdoh_core.ai.oneshot._PROVIDERS", {})
+
+
+@pytest.fixture(autouse=True)
 def no_real_antigravity(monkeypatch):
     """Tests never find or run a real Antigravity (`agy`): its setup finds none (tests give
     theirs a fake one)."""
-    from abdoh.codoh.agents import agy_setup
+    from abdoh_core.ai.agents import agy_setup
 
     def refuse(*args, **kwargs):
         raise AssertionError("a test tried to run the real Antigravity")
@@ -130,7 +158,7 @@ def no_real_antigravity(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_real_opencode(monkeypatch):
     """Tests never download OpenCode (tests give theirs a fake download)."""
-    from abdoh.codoh.agents import opencode
+    from abdoh_core.ai.agents import opencode
 
     def refuse(*args, **kwargs):
         raise AssertionError("a test tried to download OpenCode")

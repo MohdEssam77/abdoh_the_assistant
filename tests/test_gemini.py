@@ -12,8 +12,8 @@ from abdoh.claude import gemini, health
 from abdoh.claude.brain import BrainError
 from abdoh.claude.gemini import DEFAULT_MODEL, GeminiKeyBrain, GeminiPlanBrain
 from abdoh.claude.setup import SetupError, claude_state, set_gemini_key
-from abdoh.codoh.agents import agy_setup
 from abdoh.config import ClaudeConfig, Config, load_config
+from abdoh_core.ai.agents import agy_setup
 from tests.test_codoh_antigravity import FakeAgy
 
 

@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from test_codoh_manager import World
 
-from abdoh.codoh import attachments
+from codoh.engine import attachments
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
-CODOH_JS = Path(__file__).resolve().parents[1] / "src" / "abdoh" / "ui" / "web" / "codoh.js"
+CODOH_JS = Path(__file__).resolve().parents[1] / "src" / "codoh" / "ui" / "web" / "codoh.js"
 
 
 # ----- story 248: an attachment opens -----
@@ -134,7 +134,7 @@ QUESTION_REPLY = """I can do it two ways.
 def test_opencode_is_told_once_how_to_ask_and_its_question_becomes_a_card(tmp_path):
     from test_codoh_manager import openrouter_world
 
-    from abdoh.codoh.questions import INSTRUCTION
+    from codoh.engine.questions import INSTRUCTION
 
     world = openrouter_world(tmp_path)
     codoh = world.codoh
@@ -163,7 +163,7 @@ def test_opencode_is_told_once_how_to_ask_and_its_question_becomes_a_card(tmp_pa
 
 
 def test_a_broken_or_missing_block_leaves_the_reply_as_it_was():
-    from abdoh.codoh.questions import extract
+    from codoh.engine.questions import extract
 
     assert extract("plain reply") == ("plain reply", [])
     broken = "Hm.\n```codoh-question\n{not json\n```"

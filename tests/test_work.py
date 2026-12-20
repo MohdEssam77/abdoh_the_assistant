@@ -7,10 +7,10 @@ import pytest
 
 from abdoh.claude import work
 from abdoh.claude.brain import NO_COMMANDS, system_prompt
-from abdoh.codoh.agents import opencode
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
 from abdoh.router import WORKING, Router
+from abdoh_core.ai.agents import opencode
 
 
 class FakeChat:

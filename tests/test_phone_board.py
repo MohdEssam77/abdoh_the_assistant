@@ -58,11 +58,16 @@ def test_the_page_gets_the_windows_board_and_its_libraries(tmp_path):
 
 
 def test_the_real_board_files_are_there():
-    from abdoh.phone.server import SHARED_DIR
+    from abdoh.phone.server import SHARED_DIR, UI_WEB_DIR
 
-    for name in ("board.js", "vendor/katex/katex.min.js", "vendor/katex/katex.min.css",
-                 "vendor/katex/contrib/mhchem.min.js", "vendor/mermaid/mermaid.min.js",
-                 "vendor/viz/viz-global.js"):  # fmt: skip
+    assert (UI_WEB_DIR / "board.js").is_file()
+    for name in (
+        "vendor/katex/katex.min.js",
+        "vendor/katex/katex.min.css",
+        "vendor/katex/contrib/mhchem.min.js",
+        "vendor/mermaid/mermaid.min.js",
+        "vendor/viz/viz-global.js",
+    ):
         assert (SHARED_DIR / name).is_file(), name
 
 

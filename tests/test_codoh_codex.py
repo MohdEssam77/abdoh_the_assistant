@@ -15,10 +15,9 @@ from pathlib import Path
 import pytest
 
 from abdoh import download
-from abdoh.codoh import cards
-from abdoh.codoh.agents import codex_setup
-from abdoh.codoh.agents.appserver import AppServer, AppServerError
-from abdoh.codoh.agents.codex import (
+from abdoh_core.ai.agents import cards, codex_setup
+from abdoh_core.ai.agents.appserver import AppServer, AppServerError
+from abdoh_core.ai.agents.codex import (
     DIED,
     FRESH,
     NO_SANDBOX,

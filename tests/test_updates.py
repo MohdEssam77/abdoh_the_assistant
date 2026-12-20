@@ -19,9 +19,7 @@ def release(tag="v0.4.0", asset=True, **extra):
     data = {
         "tag_name": tag,
         "html_url": f"https://github.com/x/y/releases/tag/{tag}",
-        "assets": [{"name": ASSET, "browser_download_url": dl}]
-        if asset
-        else [],
+        "assets": [{"name": ASSET, "browser_download_url": dl}] if asset else [],
     }
     return {**data, **extra}
 
@@ -175,8 +173,8 @@ def test_release_workflow_builds_and_publishes():
     publish = next(s for s in steps if "action-gh-release" in str(s.get("uses", "")))
     files = publish["with"]["files"].split()
     assert files[0] == f"dist/{ASSET}"
-    # Older versions' update checks look for their own installer's name: the same file.
-    assert files[1:] == ["dist/Krekos-Setup.exe", "dist/Xanthos-Setup.exe"]
+    # Codoh ships alongside Abdoh, and older Abdoh names keep their own installer names.
+    assert files[1:] == ["dist/Codoh-Setup.exe", "dist/Krekos-Setup.exe", "dist/Xanthos-Setup.exe"]
     assert f"Copy-Item dist/{ASSET} dist/Krekos-Setup.exe" in runs
     assert f"Copy-Item dist/{ASSET} dist/Xanthos-Setup.exe" in runs
     assert "WAKE_WORD_URL" not in str(steps)  # the model is in the repo, not downloaded

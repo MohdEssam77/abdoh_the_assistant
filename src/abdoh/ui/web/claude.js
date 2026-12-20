@@ -295,14 +295,14 @@
     return row("Picture model", help, select);
   }
 
-  /* Codex, OpenAI's coding agent, which runs Codoh's chats on your ChatGPT plan: downloaded
+  /* Codex, OpenAI's agent, which runs coding and file tasks on your ChatGPT plan: downloaded
      once, and signed in to ChatGPT on its own (Abdoh's sign-in can't be handed to it). It
      redraws itself, and asks again every second while something is going on. */
   const CODEX_BUSY = ["checking", "downloading", "signing_in"];
   function codexPart() {
     const help = el("span", {});
     const control = el("div", { class: "btn-row" });
-    const box = row("Coding in Codoh", help, control);
+    const box = row("Codex agent", help, control);
     const button = (text, method, kind = "") => el("button", { class: kind ? `btn small ${kind}` : "btn small", type: "button", onclick: async (e) => {
       e.currentTarget.disabled = true;
       const status = await call(method);
@@ -312,7 +312,7 @@
     const draw = (s) => {
       if (!s || !box.isConnected && box.dataset.drawn) return;
       box.dataset.drawn = "1";
-      const about = "Codoh runs Codex, OpenAI's coding agent, for chats on your ChatGPT plan.";
+      const about = "Abdoh runs Codex, OpenAI's agent, for coding and file tasks on your ChatGPT plan.";
       const who = [s.email, s.plan ? `${s.plan[0].toUpperCase()}${s.plan.slice(1)} plan` : ""].filter(Boolean).join(" · ");
       if (s.state === "ready") {
         help.replaceChildren(`${about} Signed in${who ? ` as ${who}` : ""}${s.version ? `. Codex ${s.version}` : ""}.`);
@@ -343,15 +343,14 @@
     return box;
   }
 
-  /* Your Gemini plan (Google AI Pro, Ultra), through Antigravity, Google's coding agent: Abdoh
+  /* Your Gemini plan (Google AI Pro, Ultra), through Antigravity, Google's agent: Abdoh
      installs it with Google's installer, and you sign it in to your Google account in the
-     browser. It does Abdoh's requests as an agent, with its own tools, and runs Codoh's Gemini
-     chats. The row asks again every second
-     while something is going on, and the whole card redraws when that's over. */
+     browser. It does Abdoh's requests as an agent, with its own tools. The row asks again every
+     second while something is going on, and the whole card redraws when that's over. */
   const GEMINI_BUSY = ["checking", "installing", "signing_in"];
   function geminiAccount(state, body) {
     const s = state.gemini || { state: "missing" };
-    const about = "Your Google AI Pro or Ultra plan, through Antigravity, Google's coding agent. It answers here and runs Codoh's Gemini chats.";
+    const about = "Your Google AI Pro or Ultra plan, through Antigravity, Google's agent. It answers your requests and runs file and coding tasks here.";
     const button = (text, method, kind = "") => el("button", { class: kind ? `btn small ${kind}` : "btn small", type: "button", onclick: async (e) => {
       e.currentTarget.disabled = true;
       const status = await call(method);
@@ -467,7 +466,7 @@
   }
   /* Automatic: when one account can't answer, the next one does (claude.fallback). */
   function fallbackPart(body) {
-    return row("Go on to the next one", "When one can't answer (its limit, credit or key), the next one in the list does, and Abdoh says so once. Codoh's chats move too.",
+    return row("Go on to the next one", "When one can't answer (its limit, credit or key), the next one in the list does, and Abdoh says so once.",
       toggle(App.settings.claude.fallback !== false, async (on, input) => {
         if (!(await saveSettings({ claude: { fallback: on } }, true))) { input.checked = !on; return; }
         toast(on ? "The next one answers when one can't." : "Only the first one in the list answers.");

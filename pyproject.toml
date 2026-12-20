@@ -40,16 +40,21 @@ build = ["pyinstaller>=6.0"]
 
 [project.scripts]
 abdoh = "abdoh.cli:main"
+codoh = "codoh.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"abdoh.phone" = ["web/*"]
-"abdoh.ui" = [
-    "web/*", "web/vendor/katex/*", "web/vendor/katex/fonts/*", "web/vendor/katex/contrib/*",
-    "web/vendor/viz/*", "web/vendor/mermaid/*",
+"abdoh_core.web" = [
+    "*.js", "*.css",
+    "vendor/katex/*", "vendor/katex/fonts/*", "vendor/katex/contrib/*",
+    "vendor/viz/*", "vendor/mermaid/*",
 ]
+"abdoh.phone" = ["web/*"]
+"abdoh.ui" = ["web/*"]
+"codoh.phone" = ["web/*"]
+"codoh.ui" = ["web/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "abdoh.__version__" }

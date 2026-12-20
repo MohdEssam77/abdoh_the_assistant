@@ -30,10 +30,36 @@ log = logging.getLogger(__name__)
 MIC_VOLUME = 90  # what "turn my microphone up" sets it to
 DANGEROUS_ATTACHMENT_EXTENSIONS = frozenset(
     {
-        ".exe", ".bat", ".cmd", ".com", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe",
-        ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".scr", ".msi", ".msp",
-        ".pif", ".reg", ".cpl", ".dll", ".jar", ".msc", ".vb", ".sct", ".inf",
-        ".url", ".application", ".appref-ms",
+        ".exe",
+        ".bat",
+        ".cmd",
+        ".com",
+        ".ps1",
+        ".psm1",
+        ".psd1",
+        ".vbs",
+        ".vbe",
+        ".js",
+        ".jse",
+        ".wsf",
+        ".wsh",
+        ".hta",
+        ".lnk",
+        ".scr",
+        ".msi",
+        ".msp",
+        ".pif",
+        ".reg",
+        ".cpl",
+        ".dll",
+        ".jar",
+        ".msc",
+        ".vb",
+        ".sct",
+        ".inf",
+        ".url",
+        ".application",
+        ".appref-ms",
     }
 )
 
@@ -274,7 +300,7 @@ class AppApi:
         audio=None,
         displays=None,
         lamps=None,
-        codoh=None,
+        codoh_bridge=None,
     ):
         self._bus = bus
         self._state = state
@@ -291,7 +317,7 @@ class AppApi:
         self._audio = audio  # abdoh.winaudio (a fake in tests)
         self._displays = displays  # abdoh.displays.Displays (a fake backend in tests)
         self._lamps = lamps  # abdoh.lights.Lamps (a fake network in tests)
-        self._codoh = codoh  # abdoh.codoh.manager.Codoh, made when the page first asks
+        self._codoh_bridge_client = codoh_bridge  # abdoh.codoh_bridge.CodohBridge (optional fake)
         self._installing = False  # Chromium for Abdoh's browser is being downloaded
         # What Abdoh started with, to tell which saved changes still need a restart. (The
         # daemon updates the shared Config in place when settings change.)
@@ -1042,30 +1068,36 @@ class AppApi:
 
         return catalog.catalog(self._config())
 
-    # ----- Codoh: the coding assistant page (abdoh/codoh) -----
+    # ----- Codoh: optional connector to the standalone Codoh app -----
 
-    def _codoh_manager(self):
-        if self._codoh is None:
-            if self._daemon is not None and hasattr(self._daemon, "_codoh"):
-                self._codoh = self._daemon._codoh()
-            else:
-                from abdoh.codoh.manager import shared
+    def _codoh_bridge(self):
+        if self._codoh_bridge_client is not None:
+            return self._codoh_bridge_client
+        daemon_bridge = getattr(self._daemon, "codoh_bridge", None)
+        if daemon_bridge is not None:
+            return daemon_bridge
+        from abdoh.codoh_bridge import CodohBridge
 
-                self._codoh = shared(self._cfg)  # the same Codoh Abdoh's voice uses
-        return self._codoh
+        self._codoh_bridge_client = CodohBridge()
+        return self._codoh_bridge_client
 
-    def codoh_state(self) -> dict:
-        return self._codoh_manager().state()
+    def codoh_link_state(self) -> dict:
+        """Connection status for the standalone Codoh coding app (Settings → Codoh)."""
+        return self._codoh_bridge().status()
 
-    def codoh_models(self, refresh=False) -> dict:
-        return self._codoh_manager().models(bool(refresh))
+    def open_codoh(self, chat="") -> dict:
+        """Focus standalone Codoh (or launch it if installed)."""
+        ok = bool(self._codoh_bridge().open_app(str(chat or "")))
+        if ok:
+            return {"ok": True}
+        return {"ok": False, "error": "Codoh isn't installed on this computer."}
 
-    # Codex, which runs Codoh's chats on the ChatGPT plan (codoh/agents/codex_setup.py)
+    # Codex, which runs coding and file tasks on the ChatGPT plan (codex_setup.py)
 
     def _codex(self):
-        from abdoh.codoh.agents import codex_setup
+        from abdoh_core.ai.agents import codex_setup
 
-        return codex_setup.shared(self._cfg.app_dir)  # the same one Codoh uses
+        return codex_setup.shared(self._cfg.app_dir)
 
     def codex_status(self) -> dict:
         """{state: checking, missing, downloading, signed_out, signing_in, ready or failed,
@@ -1085,10 +1117,10 @@ class AppApi:
     def codex_sign_out(self) -> dict:
         return self._codex().sign_out()
 
-    # ----- your Gemini plan, through Antigravity (Codoh and Abdoh's chat share it) -----
+    # ----- your Gemini plan, through Antigravity -----
 
     def _agy(self):
-        from abdoh.codoh.agents import agy_setup
+        from abdoh_core.ai.agents import agy_setup
 
         return agy_setup.shared(self._cfg.app_dir)
 
@@ -1115,234 +1147,9 @@ class AppApi:
     def gemini_sign_out(self) -> dict:
         return self._agy().sign_out()
 
-    def codoh_open_folder(self, path=None) -> dict:
-        """Open a project folder: the one given, or one picked in the folder dialog."""
-        if not path:
-            path = self.pick_folder()
-            if not path:
-                return {"ok": False, "cancelled": True}
-        return self._codoh_manager().open_folder(str(path))
-
-    def codoh_folder(self, path) -> dict:
-        return self._codoh_manager().folder_info(str(path))
-
-    def codoh_forget_folder(self, path) -> dict:
-        return self._codoh_manager().forget_folder(str(path))
-
-    def codoh_remove_project(self, path) -> dict:
-        return self._codoh_manager().remove_project(str(path))
-
-    def codoh_new_chat(self, folder, account="", model="", mode="") -> dict:
-        return self._codoh_manager().new_chat(str(folder), str(account), str(model), str(mode))
-
-    def codoh_chat(self, chat_id, since=0) -> dict:
-        return self._codoh_manager().chat(str(chat_id), int(since or 0))
-
-    def codoh_send(self, chat_id, text, attachments=None, target="", route="") -> dict:
-        return self._codoh_manager().send(
-            str(chat_id),
-            str(text or ""),
-            attachments=list(attachments or []),
-            target=str(target or ""),
-            route=str(route or ""),
-        )
-
-    def codoh_reroute(self, chat_id, item_id, route) -> dict:
-        """Story 240: "Change" on a message written while Codoh works."""
-        return self._codoh_manager().reroute(str(chat_id or ""), str(item_id or ""),
-                                             str(route or ""))  # fmt: skip
-
-    def codoh_side_to_agent(self, chat_id, card_id, how) -> dict:
-        return self._codoh_manager().side_to_agent(str(chat_id or ""), str(card_id or ""),
-                                                   str(how or ""))  # fmt: skip
-
-    def codoh_queue_edit(self, chat_id, entry_id, text) -> dict:
-        return self._codoh_manager().queue_edit(str(chat_id or ""), str(entry_id or ""),
-                                                str(text or ""))  # fmt: skip
-
-    def codoh_queue_hold(self, chat_id, entry_id, on) -> dict:
-        return self._codoh_manager().queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))
-
-    def codoh_queue_move(self, chat_id, entry_id, index) -> dict:
-        try:
-            index = int(index)
-        except (TypeError, ValueError):
-            return {"ok": False, "error": "Where to?"}
-        return self._codoh_manager().queue_move(str(chat_id or ""), str(entry_id or ""), index)
-
-    def codoh_queue_send_now(self, chat_id, entry_id) -> dict:
-        return self._codoh_manager().queue_send_now(str(chat_id or ""), str(entry_id or ""))
-
-    def codoh_queue_resume(self, chat_id) -> dict:
-        return self._codoh_manager().queue_resume(str(chat_id or ""))
-
-    def codoh_pick_files(self, chat_id) -> dict:
-        """Open Windows' multi-file picker and attach chosen files to this Codoh chat."""
-        if self._window is None or not hasattr(self._window, "pick_files"):
-            return {"ok": False, "error": "File picker isn't available here."}
-        chat = self._codoh_manager().chat(str(chat_id or ""), look=False)
-        folder = (chat.get("chat") or {}).get("folder", "") if chat.get("ok") else ""
-        chosen = self._window.pick_files(directory=folder, allow_multiple=True)
-        if not chosen:
-            return {"ok": False, "cancelled": True}
-        return self._codoh_manager().attach_paths(str(chat_id or ""), chosen)
-
-    def codoh_attach_project_file(self, chat_id, rel_path) -> dict:
-        return self._codoh_manager().attach_project_file(str(chat_id or ""), str(rel_path or ""))
-
-    def codoh_attachment_view(self, chat_id, att_id) -> dict:
-        return self._codoh_manager().attachment_view(str(chat_id or ""), str(att_id or ""))
-
-    def codoh_attachment_open(self, chat_id, att_id) -> dict:
-        return self._codoh_manager().attachment_open(str(chat_id or ""), str(att_id or ""))
-
-    def codoh_attach_data(self, chat_id, name, data_b64, mime="") -> dict:
-        return self._codoh_manager().attach_data(
-            str(chat_id or ""), str(name or ""), str(data_b64 or ""), str(mime or "")
-        )
-
-    def codoh_queue_remove(self, chat_id, item_id) -> dict:
-        return self._codoh_manager().queue_remove(str(chat_id or ""), str(item_id or ""))
-
-    def codoh_queue_clear(self, chat_id) -> dict:
-        return self._codoh_manager().queue_clear(str(chat_id or ""))
-
-    def codoh_dictate_start(self) -> dict:
-        if self._daemon is None or not hasattr(self._daemon, "start_dictation"):
-            return {"ok": False, "error": "Voice dictation isn't available right now."}
-        return self._daemon.start_dictation()
-
-    def codoh_dictate_text(self) -> dict:
-        """What the dictation heard so far, shown in the box while you talk (story 264)."""
-        if self._daemon is None or not hasattr(self._daemon, "dictation_text"):
-            return {"ok": False, "text": ""}
-        return self._daemon.dictation_text()
-
-    def codoh_dictate_stop(self, cancel=False) -> dict:
-        if self._daemon is None or not hasattr(self._daemon, "stop_dictation"):
-            return {"ok": False, "error": "Voice dictation isn't available right now."}
-        return self._daemon.stop_dictation(cancel=bool(cancel))
-
-    def codoh_stop(self, chat_id) -> dict:
-        return self._codoh_manager().stop(str(chat_id))
-
-    def codoh_steps_edit(self, chat_id, n, changes) -> dict:
-        """A step of the plan card changed (its model, task, kind, or removed)."""
-        return self._codoh_manager().steps_edit(str(chat_id), int(n), dict(changes or {}))
-
-    def codoh_steps_action(self, chat_id, action) -> dict:
-        """The plan card's and a step's buttons: run, cancel, retry, skip, stop."""
-        return self._codoh_manager().steps_action(str(chat_id), str(action))
-
-    def codoh_steps_at_once(self, on) -> dict:
-        """Run a task's steps without showing the plan card first (Settings too)."""
-        result = self.save_settings({"codoh_steps_at_once": bool(on)})
-        if result.get("ok") and self._codoh is not None:
-            self._codoh.cfg.codoh_steps_at_once = bool(on)
-        return result
-
-    def codoh_answer(self, chat_id, item_id, decision, answers=None) -> dict:
-        return self._codoh_manager().answer(
-            str(chat_id), str(item_id), str(decision), dict(answers or {})
-        )
-
-    def page_shown(self, name) -> None:
-        """The page the window shows now: while it's Codoh, Abdoh knows what Codoh does."""
-        if str(name) == "codoh":
-            self._codoh_manager().page_open = True
-        elif self._codoh is not None:
-            self._codoh.page_open = False
-
     def window_focused(self, focused) -> None:
-        """Whether Abdoh's window currently has focus (for proactive Codoh alerts)."""
+        """Whether Abdoh's window currently has focus."""
         self._bus.request("window_focused", bool(focused))
-
-    def codoh_configure(self, chat_id, changes) -> dict:
-        return self._codoh_manager().configure(str(chat_id), dict(changes or {}))
-
-    def codoh_rename(self, chat_id, title) -> dict:
-        return self._codoh_manager().rename(str(chat_id), str(title or ""))
-
-    def codoh_name_with_ai(self, chat_id) -> dict:
-        return self._codoh_manager().name_with_ai(str(chat_id))
-
-    def codoh_delete(self, chat_id) -> dict:
-        return self._codoh_manager().delete(str(chat_id))
-
-    def codoh_changes(self, folder, repo="") -> dict:
-        return self._codoh_manager().changes(str(folder), str(repo or ""))
-
-    def codoh_diff(self, folder, path, repo="") -> dict:
-        return self._codoh_manager().diff(str(folder), str(path), str(repo or ""))
-
-    def codoh_tree(self, folder, rel="") -> dict:
-        return self._codoh_manager().tree(str(folder or ""), str(rel or ""))
-
-    def codoh_read_doc(self, folder, path) -> dict:
-        return self._codoh_manager().read_document(str(folder or ""), str(path or ""))
-
-    def codoh_read_image(self, folder, path) -> dict:
-        return self._codoh_manager().read_image(str(folder or ""), str(path or ""))
-
-    def codoh_git(self, folder, repo="", op="status", args=None) -> dict:
-        args = args if isinstance(args, dict) else {}
-        return self._codoh_manager().git_op(str(folder or ""), str(repo or ""), str(op or ""), args)
-
-    def codoh_paths(self, folder) -> dict:
-        return self._codoh_manager().paths(str(folder or ""))
-
-    def codoh_find_files(self, folder, query="") -> dict:
-        return self._codoh_manager().find_files(str(folder or ""), str(query or ""))
-
-    def codoh_read_file(self, folder, path, line=1, limit=300) -> dict:
-        return self._codoh_manager().read_file(
-            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
-        )
-
-    def codoh_term_list(self, chat_id) -> dict:
-        return self._codoh_manager().term_list(str(chat_id or ""))
-
-    def codoh_term_new(self, chat_id, name="") -> dict:
-        return self._codoh_manager().term_new(str(chat_id or ""), str(name or ""))
-
-    def codoh_term_close(self, chat_id, term_id) -> dict:
-        return self._codoh_manager().term_close(str(chat_id or ""), str(term_id or ""))
-
-    def codoh_term_run(self, chat_id, command, term_id="") -> dict:
-        return self._codoh_manager().term_run(
-            str(chat_id or ""), str(command or ""), str(term_id or "")
-        )
-
-    def codoh_term_poll(self, chat_id, since=0, term_id="") -> dict:
-        return self._codoh_manager().term_poll(
-            str(chat_id or ""), int(since or 0), str(term_id or "")
-        )
-
-    def codoh_term_stop(self, chat_id, term_id="") -> dict:
-        return self._codoh_manager().term_stop(str(chat_id or ""), str(term_id or ""))
-
-    def codoh_term_clear(self, chat_id, term_id="") -> dict:
-        return self._codoh_manager().term_clear(str(chat_id or ""), str(term_id or ""))
-
-    def codoh_reveal(self, path) -> bool:
-        """Show a project folder (or a file in it) in Explorer."""
-        target = Path(str(path or ""))
-        if not target.exists():
-            return False
-        self._open_path(target if target.is_dir() else target.parent)
-        return True
-
-    def codoh_open_editor(self, folder, path="", line=0) -> dict:
-        """Open the project (or a specific file/line inside it) in VS Code or Cursor, else
-        Explorer."""
-        from abdoh.codoh import workspace
-
-        return workspace.open_in_editor(
-            Path(str(folder or "")),
-            str(path or ""),
-            int(line or 0),
-            open_path=self._open_path,
-        )
 
     # ----- Abdoh's own browser and the routines (ABDOH_EPIC_16.md) -----
 
@@ -1512,9 +1319,9 @@ class AppApi:
 
     def _tailscale(self):
         if getattr(self, "_tailscale_cli", None) is None:
-            from abdoh.phone.tailscale import Tailscale
+            from abdoh_core.phone.tailscale import Tailscale
 
-            self._tailscale_cli = Tailscale()
+            self._tailscale_cli = Tailscale(https_port=443)
         return self._tailscale_cli
 
     def _phones(self):
@@ -1528,7 +1335,7 @@ class AppApi:
 
     def phone_state(self) -> dict:
         """Settings → Phone: the switch, Tailscale's state, the paired phones."""
-        from abdoh.phone.tailscale import DOWNLOAD
+        from abdoh_core.phone.tailscale import DOWNLOAD
 
         cfg = self._config()
         service = getattr(self._daemon, "phone", None)
@@ -1552,9 +1359,8 @@ class AppApi:
 
     def phone_pair(self) -> dict:
         """A one-time pairing link for a new phone, and its QR code (SVG)."""
-        import segno
-
-        from abdoh.phone.devices import CODE_SECONDS
+        from abdoh_core.phone.devices import CODE_SECONDS
+        from abdoh_core.phone.http_base import qr_svg
 
         service = getattr(self._daemon, "phone", None)
         if service is None:
@@ -1564,7 +1370,7 @@ class AppApi:
             return {"ok": False, "error": "Finish the Tailscale steps above first."}
         code = service.phones.new_code()
         url = f"{tailscale['address']}/#pair={code}"
-        qr = segno.make(url, error="m").svg_inline(scale=5, border=2, dark="#111", light="#fff")
+        qr = qr_svg(url)
         return {"ok": True, "url": url, "code": code, "qr": qr, "minutes": CODE_SECONDS // 60}
 
     def phone_remove(self, phone_id) -> dict:

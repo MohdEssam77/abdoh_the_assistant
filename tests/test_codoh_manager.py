@@ -4,9 +4,9 @@ import subprocess
 
 import pytest
 
-from abdoh.codoh import git
-from abdoh.codoh.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, Codoh, summary
 from abdoh.config import Config
+from codoh.engine import git
+from codoh.engine.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, Codoh, summary
 
 
 class FakeEngine:
@@ -165,7 +165,7 @@ class World:
 
         self.fake_opencode = FakeOpenCode(self)
 
-        return Codoh(
+        codoh = Codoh(
             self.cfg,
             find_code=lambda _: self.tmp_path / "claude.exe" if self.claude else None,
             make_claude=claude,
@@ -182,6 +182,9 @@ class World:
             },
             clock_fn=self.clock,
         )
+        codoh.ask_ai = None
+        codoh.plan_with_ai = None
+        return codoh
 
     def chat(self, **kwargs):
         return self.codoh.new_chat(str(self.folder), **kwargs)["chat"]["id"]
@@ -581,20 +584,34 @@ def test_the_window_api(tmp_path):
     from abdoh.events import Bus
     from abdoh.ui.api import AppApi, UiState
 
-    world = World(tmp_path)
-    opened = []
-    api = AppApi(Bus(), UiState(), world.cfg, codoh=world.codoh, open_path=opened.append)
-    assert api.codoh_open_folder(str(world.folder))["ok"]
-    assert api.codoh_open_folder()["cancelled"]  # no window to pick one in
-    chat_id = api.codoh_new_chat(str(world.folder))["chat"]["id"]
-    assert api.codoh_send(chat_id, "hi")["ok"]
-    assert api.codoh_chat(chat_id)["running"]
-    assert api.codoh_reveal(str(world.folder)) is True
-    assert opened == [world.folder]
+    class FakeBridge:
+        def __init__(self):
+            self.opened = []
+
+        def status(self):
+            return {
+                "installed": True,
+                "running": True,
+                "connected": True,
+                "version": "0.22.0",
+                "running_chats": 1,
+                "waiting_chats": 0,
+            }
+
+        def open_app(self, chat=""):
+            self.opened.append(chat)
+            return True
+
+    bridge = FakeBridge()
+    api = AppApi(Bus(), UiState(), Config(app_dir=tmp_path), codoh_bridge=bridge)
+    state = api.codoh_link_state()
+    assert state["connected"] is True and state["version"] == "0.22.0"
+    assert api.open_codoh("chat-1") == {"ok": True}
+    assert bridge.opened == ["chat-1"]
 
 
 def test_abdoh_open_codoh(tmp_path):
-    """ "Abdoh, open Codoh": the window comes up on the page."""
+    """ "Abdoh, open Codoh": opens standalone Codoh via CodohBridge."""
     from fakes import FakeTranscriber, FakeWakeWord
 
     from abdoh.commands.registry import CommandRegistry
@@ -606,11 +623,14 @@ def test_abdoh_open_codoh(tmp_path):
     cfg = Config(app_dir=tmp_path)
     bus = Bus()
     router = Router(cfg, CommandRegistry(tmp_path / "none.yaml"))
-    Daemon(cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]), bus=bus)
+    daemon = Daemon(
+        cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]), bus=bus
+    )
+    opened: list[str] = []
+    daemon.codoh_bridge.open_app = lambda chat="": opened.append(chat) or True
     assert router.handle("open codoh") == "Opening Codoh."
     assert router.handle("open kodo") == "Opening Codoh."  # as speech recognition writes it
-    events = bus.pending_events()
-    assert ("show", None) in events and ("page", "codoh") in events
+    assert opened == ["", ""]
 
 
 # ----- the chat's mode answers what Claude Code asks anyway; Claude's questions -----
@@ -691,12 +711,12 @@ def test_the_brief_says_what_codoh_is_doing(world):
     brief = codoh.brief(chat_id)
     assert "add Abdoh to the portfolio" in brief and "how projects are set up" in brief
     assert "waiting for the user to allow or deny this in Codoh: pnpm build" in brief
-    assert "don't ask to look at the screen" in brief
+    assert "answer questions about Codoh from this" in brief
     assert "ran pnpm build (not done yet: waiting for the user's OK)" in brief
 
 
 def test_abdoh_knows_codoh_only_while_its_page_shows(world):
-    from abdoh.codoh import manager
+    from codoh.engine import manager
 
     codoh = world.codoh
     chat_id = world.chat()
@@ -707,18 +727,6 @@ def test_abdoh_knows_codoh_only_while_its_page_shows(world):
     assert "fix the tests" in manager.brief_for_abdoh()
     codoh.page_open = False  # another page
     assert manager.brief_for_abdoh() == ""
-
-
-def test_the_window_says_which_page_it_shows(tmp_path):
-    from abdoh.events import Bus
-    from abdoh.ui.api import AppApi, UiState
-
-    world = World(tmp_path)
-    api = AppApi(Bus(), UiState(), world.cfg, codoh=world.codoh)
-    api.page_shown("codoh")
-    assert world.codoh.page_open
-    api.page_shown("settings")
-    assert not world.codoh.page_open
 
 
 def test_abdohs_claude_gets_the_brief(tmp_path):
@@ -739,14 +747,12 @@ def test_abdohs_claude_gets_the_brief(tmp_path):
 
 
 def test_the_daemon_tells_only_while_the_window_is_open(tmp_path, monkeypatch):
-    from abdoh.codoh import manager
     from abdoh.daemon import Daemon
 
-    monkeypatch.setattr(manager, "brief_for_abdoh", lambda: "(Codoh: busy)\n")
     daemon = Daemon.__new__(Daemon)
-    daemon._window_open = False
+    daemon.codoh_bridge = None
     assert daemon._codoh_note() == ""
-    daemon._window_open = True
+    daemon.codoh_bridge = type("FakeBridge", (), {"brief": lambda self: "(Codoh: busy)\n"})()
     assert daemon._codoh_note() == "(Codoh: busy)\n"
 
 
@@ -867,7 +873,7 @@ def test_running_a_model_in_another_agent(tmp_path):
 def test_the_credit_is_checked_first_and_the_cost_said_after(tmp_path, monkeypatch):
     import time
 
-    from abdoh.claude import openrouter
+    from abdoh_core.ai import openrouter_api as openrouter
 
     credit = {"left": 0.0}
     monkeypatch.setattr(openrouter, "known_credit", lambda key: credit["left"])

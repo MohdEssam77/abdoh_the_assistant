@@ -104,6 +104,7 @@ const PATHS = {
   wake: '<path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><circle cx="12" cy="12" r="1.6"/>',
   captions: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15h6M15 15h2"/>',
   lamp: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
   wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.3 5.3a1.5 1.5 0 0 0 2.1 2.1l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.2 2.2-2.1-2.1 2.2-2.2z"/>',
 };
 
@@ -786,7 +787,6 @@ function showPage(name) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $$(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   store("abdoh.page", name);
-  call("page_shown", name);  // while it's Codoh, Abdoh knows what Codoh does
   const page = App.pages[name];
   if (page && page.show) page.show();
 }
@@ -1261,7 +1261,6 @@ const HANDLERS = {
   gpu: (text) => { App.gpu = text || ""; },
   voice_download: (value) => { App.voiceDownload = value || null; },
   page: showPage,
-  codoh_open: (chat) => { if (window.Codoh) window.Codoh.open(chat || ""); },  // by voice
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
   ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)

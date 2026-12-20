@@ -26,8 +26,6 @@ Events for the page (each with its number, "seq"):
   {"type": "image", "id", "caption", "for"} a picture of the screen: /media/<id>
   {"type": "file", "id", "name", "size", "kind", "for"} a file sent to it: /media/<id>
   {"type": "board", "card": {id, text} | None} the board grew (None: cleared)
-  {"type": "codoh", "chat", "text", "open", "for"} a Codoh chat the phone started needs it or is
-                                          done ("text"), or Abdoh started one for it ("open")
   {"type": "board_picture", "picture"}   a picture on it was found: {what, ok, src, credit}
   {"type": "remote", "on", "text", "for"} its control of the computer ended there (Stop)
   {"type": "alarm", "text", "for", "notified"} a timer or reminder set from that phone rings
@@ -38,7 +36,7 @@ so a reply's sentences and the line with the whole reply arrive in the order the
 
 Notifications (story 158, phone/push.py): when no page of a phone is open and in front (it
 says so when it goes to the background, and its long poll stops), what's for that phone also
-goes to its notifications: the answer to its request, a question, Codoh needing it, a file.
+goes to its notifications: the answer to its request, a question, a file, a timer.
 """
 
 import concurrent.futures
@@ -81,7 +79,7 @@ OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
     {"history", "history_replace", "status", "activity", "claude", "mode", "phone_say",
      "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step", "phone_image",
-     "phone_note", "phone_file", "board", "board_picture", "phone_codoh", "phone_live",
+     "phone_note", "phone_file", "board", "board_picture", "phone_live",
      "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify"}
 )  # fmt: skip
 
@@ -215,7 +213,6 @@ class PhoneHub:
         self._history: deque[str] = deque(maxlen=HISTORY)
         self._lines = 0  # today's conversation lines so far: where a picture or file falls
         self._shown: deque[dict] = deque(maxlen=SHOWN)  # pictures and files sent today
-        self._codoh_phones: dict[str, str] = {}  # a Codoh chat -> the phone that sent to it
         self._board: list[dict] = []  # the board's cards: {id, text} (story 150)
         self._board_keys: list[str] = []  # its pictures' links (kept as long as it is)
         self._pictures: dict[str, dict] = {}  # its pictures, by what they show
@@ -379,21 +376,6 @@ class PhoneHub:
                 log.warning("A picture for the phone was empty or too big")
                 return
             self._show({"type": "image", "id": key, "caption": str(value.get("caption") or "")})
-        elif kind == "phone_codoh":  # {"chat", "text"?, "open"?}: Codoh, for the phone's chat
-            value = value if isinstance(value, dict) else {}
-            chat = str(value.get("chat") or "")
-            if value.get("open"):  # Abdoh started it for the phone that's asking
-                self.codoh_sent(chat, self._asker)
-            phone = self._codoh_phones.get(chat) or self._asker
-            text = str(value.get("text") or "")[:500]
-            # away from the computer: every phone
-            phones = self._own_phones() if value.get("away") and text else [phone]
-            for phone in phones:
-                self._add({"type": "codoh", "chat": chat, "text": text,
-                           "open": bool(value.get("open")), "for": phone})  # fmt: skip
-                if text and not value.get("open"):  # it needs you, or it's done
-                    self.notify(phone, {"title": "Codoh", "body": text, "tag": f"codoh-{chat}",
-                                        "open": "codoh", "chat": chat}, "high")  # fmt: skip
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
             key = str(value.get("key") or "")
@@ -495,7 +477,7 @@ class PhoneHub:
                 break
 
     def _own_phones(self) -> list[str]:
-        """The paired phones that can hear from Codoh: notifications on, or the app open (a
+        """The paired phones that can receive notices: notifications on, or the app open (a
         Shortcut has neither)."""
         phones = getattr(self.push, "phones", None)
         if phones is None:
@@ -506,11 +488,6 @@ class PhoneHub:
         except Exception:
             log.exception("Couldn't list the phones")
             return []
-
-    def codoh_sent(self, chat: str, phone: str) -> None:
-        """This phone sent to that Codoh chat: what the chat needs goes to it."""
-        if chat and phone:
-            self._codoh_phones[chat] = phone
 
     def _take_board(self, card) -> None:
         self._new_day()

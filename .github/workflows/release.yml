@@ -1,5 +1,6 @@
-# Builds Abdoh-Setup.exe on Windows. Pushing a version tag (git tag v0.3.0; git push origin v0.3.0)
-# also publishes it as a GitHub Release, which the download page and the in-app update check use.
+# Builds Abdoh-Setup.exe and Codoh-Setup.exe on Windows. Pushing a version tag
+# (git tag v0.22.0; git push origin v0.22.0) also publishes both as a GitHub Release, which the
+# download page and the in-app update checks use.
 name: Release
 
 on:
@@ -20,7 +21,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Abdoh and the build tools
+      - name: Install Abdoh, Codoh, and the build tools
         run: python -m pip install -e ".[build,dev]"
 
       # onnxruntime with DirectML runs the speech model on a graphics card (and on the processor,
@@ -37,7 +38,7 @@ jobs:
       - name: Download the speech models
         run: python scripts/download_models.py
 
-      # Connect with Google's OAuth client (a desktop app's, so it ships inside the app) is kept
+      # Connect with Google's OAuth client (a desktop app's, so it ships inside Abdoh) is kept
       # out of the repository: the GOOGLE_CLIENT_JSON secret holds google_client.json.
       - name: Add the Google client
         shell: pwsh
@@ -54,9 +55,12 @@ jobs:
       - name: Build Abdoh-Setup.exe
         run: python scripts/build_installer.py
 
+      - name: Build Codoh-Setup.exe
+        run: python scripts/build_codoh_installer.py
+
       # The built app, not the code: its natural voice must speak (0.16.0 and 0.16.1 left
       # Piper's espeak data out, and espeak ended the app the first time it spoke).
-      - name: Check the built app speaks
+      - name: Check the built Abdoh speaks
         shell: pwsh
         run: |
           $check = Join-Path $env:RUNNER_TEMP "abdoh-check"
@@ -66,14 +70,14 @@ jobs:
           $env:ABDOH_HOME = "$check\app"
           $p = Start-Process -FilePath "dist\Abdoh\Abdoh.exe" -ArgumentList 'say', '"Hello, this is a check."' -Wait -PassThru
           Get-Content "$check\home\.abdoh\abdoh.log" -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { throw "The built app couldn't speak (exit $($p.ExitCode))" }
+          if ($p.ExitCode -ne 0) { throw "The built Abdoh couldn't speak (exit $($p.ExitCode))" }
           foreach ($file in "espeak-ng-data\phontab", "tashkeel\model.onnx") {
-            if (-not (Test-Path "dist\Abdoh\_internal\piper_tts\$file")) { throw "Missing from the build: piper_tts\$file" }
+            if (-not (Test-Path "dist\Abdoh\_internal\piper_tts\$file")) { throw "Missing from Abdoh build: piper_tts\$file" }
           }
 
       # Abdoh's own browser (epic 16): Playwright's driver must be in the build, and start the
       # runner's Edge and read a page.
-      - name: Check the built app's browser
+      - name: Check the built Abdoh's browser
         shell: pwsh
         run: |
           # The runner's own home folder: Edge can't start in a made-up one ("Unable to get local app data path").
@@ -81,7 +85,16 @@ jobs:
           $env:ABDOH_HOME = "$check\app"
           $p = Start-Process -FilePath "dist\Abdoh\Abdoh.exe" -ArgumentList 'browser-check' -Wait -PassThru
           Get-Content "$env:USERPROFILE\.abdoh\abdoh.log" -Tail 20 -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { throw "The built app's browser didn't work (exit $($p.ExitCode))" }
+          if ($p.ExitCode -ne 0) { throw "The built Abdoh's browser didn't work (exit $($p.ExitCode))" }
+
+      - name: Check the built Codoh app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Codoh\Codoh.exe" -ArgumentList '--version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Codoh.exe --version failed (exit $($p.ExitCode))" }
+          foreach ($file in "piper_tts\espeak-ng-data\phontab", "codoh\ui\web\index.html", "abdoh_core\web\markdown.js") {
+            if (-not (Test-Path "dist\Codoh\_internal\$file")) { throw "Missing from Codoh build: $file" }
+          }
 
       # Krekos and Xanthos (names it had for a while) look for their own installer's name when they check
       # for updates: the same installer goes up under those names too.
@@ -92,7 +105,14 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
+          name: Abdoh-Setup
           path: dist/Abdoh-Setup.exe
+          archive: false # the installer itself, not a zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Codoh-Setup
+          path: dist/Codoh-Setup.exe
           archive: false # the installer itself, not a zip
 
       - name: Publish the release
@@ -101,14 +121,18 @@ jobs:
         with:
           files: |
             dist/Abdoh-Setup.exe
+            dist/Codoh-Setup.exe
             dist/Krekos-Setup.exe
             dist/Xanthos-Setup.exe
           body: |
-            **Download `Abdoh-Setup.exe` below** and run it. It installs Abdoh for you only (no admin rights) and walks you through the setup.
+            Install **Abdoh** (`Abdoh-Setup.exe`), **Codoh** (`Codoh-Setup.exe`), or both — they are independent Windows apps that can run standalone or connect over localhost when both are installed:
 
-            Abdoh was called Krekos (and Xanthos) for a while: `Krekos-Setup.exe` and `Xanthos-Setup.exe` are the same installer, there so those versions find this update. Installing replaces the old version and keeps your settings.
+            - **`Abdoh-Setup.exe`** — Abdoh, your voice-first personal assistant (wake word, everyday skills, modes, lamps, email/calendar, browser routines, screen control, and mobile PWA).
+            - **`Codoh-Setup.exe`** — Codoh, the standalone multi-agent coding workbench (Claude Code, Codex, Antigravity, OpenCode, source control, terminal, voice dictation/notices, and standalone mobile PWA). Shares downloaded speech models with Abdoh automatically.
 
-            Windows may say "Windows protected your PC", because the installer isn't code-signed yet: click **More info**, then **Run anyway**.
+            Both installers install for you only (no admin rights needed). Abdoh was called Krekos (and Xanthos) for a while: `Krekos-Setup.exe` and `Xanthos-Setup.exe` are the same Abdoh installer, kept so older versions find this update.
 
-            Needs Windows 10 or 11 (64-bit), 8 GB of memory and a microphone. The download is large because the speech recognition model is inside. On a computer with a graphics card that has 4 GB or more of its own memory, Abdoh downloads a faster version of it (2.4 GB) in the background. For answers from Claude, connect your own Claude Pro or Max account (or an API key) in the setup; your own commands work without it.
+            Windows may say "Windows protected your PC", because the installers aren't code-signed yet: click **More info**, then **Run anyway**.
+
+            Needs Windows 10 or 11 (64-bit) and 8 GB of memory. Connect your own Claude, ChatGPT, or Gemini plans (or API keys) in setup.
           generate_release_notes: true
