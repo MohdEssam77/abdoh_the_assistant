@@ -212,7 +212,7 @@
     },
   };
 
-  // &show=call or &show=screen: press the buttons a person would, once the page is up
+  // &show=call, &show=controls or &show=screen: press the buttons a person would, once the page is up
   const show = new URLSearchParams(location.search).get("show");
   if (show || new URLSearchParams(location.search).has("open")) { // a screenshot: no half-finished fades
     const still = document.createElement("style");
@@ -220,6 +220,12 @@
     document.head.appendChild(still);
   }
   const press = (id, ms) => new Promise((done) => setTimeout(() => { const b = document.getElementById(id); if (b) b.click(); done(); }, ms));
-  if (show === "call") press("call-button", 900);
-  if (show === "screen") press("controls-button", 900).then(() => press("see-screen", 500)).then(() => press("live-control", 2600));
+  const opening = { call: [["call-button", 900]], controls: [["controls-button", 900]],
+    screen: [["controls-button", 900], ["see-screen", 500], ["live-control", 2600]] }[show] || [];
+  if (opening.length) { // the screenshots wait until it's all open
+    document.documentElement.dataset.opening = "1";
+    if (show === "screen") opening.push(["", 5000]); // until its hint is gone
+    opening.reduce((before, [id, ms]) => before.then(() => press(id, ms)), Promise.resolve())
+      .then(() => { delete document.documentElement.dataset.opening; });
+  }
 })();
