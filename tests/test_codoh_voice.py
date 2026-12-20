@@ -275,10 +275,14 @@ def test_the_daemon_shows_the_chat_and_says_the_notices(tmp_path, monkeypatch):
     daemon.bus = Bus()
     daemon.bus.ui_attached = True
     daemon._window_open = True
+    opened = []
+    daemon.codoh_bridge = type(
+        "FakeBridge", (), {"open_app": lambda self, chat="": opened.append(chat) or True}
+    )()
     codoh = daemon._codoh()
     assert codoh.on_notice == daemon.say_later and codoh.window_open() is True
     daemon._show_codoh("c1")
-    assert daemon.bus.pending_events() == [("show", None), ("codoh_open", "c1")]
+    assert opened == ["c1"]
 
 
 def test_a_folder_path_on_this_computer_is_used_as_it_is(world):

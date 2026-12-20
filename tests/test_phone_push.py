@@ -339,26 +339,6 @@ def test_a_question_is_notified_instead_of_the_answer():
         ("Abdoh asks", "Shut down the computer now?", "high")]  # fmt: skip
 
 
-def test_codoh_needing_the_phone_is_notified():
-    bus, hub, push, clock = away_hub()
-    hub.codoh_sent("c1", "p1")
-    hub.take("phone_codoh", {"chat": "c1", "text": "Codoh asks to run npm test"})
-    hub.take("phone_codoh", {"chat": "c2", "open": True})  # only opened: nothing
-    assert push.sent == [
-        (
-            "p1",
-            {
-                "title": "Codoh",
-                "body": "Codoh asks to run npm test",
-                "tag": "codoh-c1",
-                "open": "codoh",
-                "chat": "c1",
-            },
-            "high",
-        )
-    ]
-
-
 def test_a_file_sent_later_is_notified(tmp_path):
     bus, hub, push, clock = away_hub()
     pdf = tmp_path / "Board.pdf"

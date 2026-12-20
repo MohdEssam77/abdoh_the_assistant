@@ -3761,7 +3761,7 @@ class Daemon:
         service = PhoneService(self.cfg, self.bus, hear=self._phone_hear, voice=self._phone_voice,
                                modes=lambda: self.modes.names() if self.modes else [],
                                screen=screen_picture, clipboard=self._clipboard_text,
-                               set_clipboard=self._set_clipboard, codoh=self._codoh,
+                               set_clipboard=self._set_clipboard,
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
@@ -4274,16 +4274,10 @@ class Daemon:
         return self._ask_ai(prompt, 18.0)
 
     def _show_codoh(self, chat: str = "") -> None:
-        """Focus standalone Codoh (with `chat` if given) via IPC, or fall back to legacy bus."""
-        if getattr(self, "_phone_turn", False):
-            self.bus.emit("phone_codoh", {"chat": chat, "open": True})
-            return
+        """Focus standalone Codoh (with `chat` if given) via IPC."""
         bridge = getattr(self, "codoh_bridge", None)
         if bridge is not None:
             bridge.open_app(chat)
-            return
-        self.bus.emit("show")
-        self.bus.emit("codoh_open", chat)
 
     def _codoh_note(self) -> str:
         """What Codoh is doing, for Claude, only when standalone Codoh is connected via IPC."""

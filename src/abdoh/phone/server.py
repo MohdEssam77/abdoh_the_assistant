@@ -56,7 +56,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
 # the window's scripts, for the phone
-SHARED = ("board.js", "markdown.js", "mentions.js", "graph.js", "logos.js")
+SHARED = ("board.js",)
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
@@ -95,7 +95,6 @@ class PhoneApp(PhoneHTTPBase):
         phones: Phones,
         web: Path = WEB_DIR,
         shared: Path = SHARED_DIR,
-        codoh=None,
         settings=None,
         remote=None,
         ui_web: Path = UI_WEB_DIR,
@@ -113,7 +112,6 @@ class PhoneApp(PhoneHTTPBase):
         self.hub = hub
         self.remote = remote  # the phone as a remote control (remote.py), or None
         self.settings = settings  # (view(), change(key, value)): Abdoh's own settings
-        self.codoh = codoh  # the app's Codoh, when it's there (a function: made when needed)
         self.ui_web = Path(ui_web)
 
     def _push_store(self):
@@ -163,68 +161,7 @@ class PhoneApp(PhoneHTTPBase):
         except PhoneError as e:
             return error(400, str(e))
 
-    def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
-        """Codoh from the phone (phone/codoh.py)."""
-        from abdoh.phone import codoh as desk
-
-        try:
-            codoh = self.codoh() if self.codoh is not None else None
-        except Exception:
-            log.exception("Codoh isn't there for the phone")
-            codoh = None
-        if codoh is None:
-            raise PhoneError(desk.NO_CODOH)
-        control = bool(getattr(getattr(codoh, "cfg", None), "phone_control", False))
-        try:
-            if method == "GET":
-                if route not in desk.GETS and not route.startswith("/api/codoh/term/"):
-                    return error(404, "Not found.")
-                return answer(desk.get(codoh, route, query, control))
-            if method != "POST":
-                return error(405, "Not allowed.")
-            if route == "/api/codoh/dictate":  # the phone's audio, as text for the box only
-                if len(body) > MAX_VOICE:
-                    raise PhoneError("That recording is too long: a minute at most.")
-                return answer({"ok": True, "text": self.hub._transcribe(body)})
-            data = _json(body[: MAX_VOICE + MAX_JSON])
-            chat_id = str(data.get("id") or "")
-            if route in ("/api/codoh/send", "/api/codoh/answer"):
-                self.hub.codoh_sent(chat_id, phone["id"])  # what the chat needs goes to this phone
-            if route == "/api/codoh/send":
-                attachments = [a for a in data.get("attachments") or [] if isinstance(a, dict)]
-                route_to = str(data.get("route") or "")
-                return answer(codoh.send(chat_id, str(data.get("text") or ""), by_phone=True,
-                                         attachments=attachments,
-                                         route="" if route_to == "auto" else route_to))  # fmt: skip
-            if route == "/api/codoh/stop":
-                return answer(codoh.stop(chat_id))
-            if route == "/api/codoh/answer":
-                answers = data.get("answers") if isinstance(data.get("answers"), dict) else None
-                decision = str(data.get("decision") or "")
-                if decision not in ("allow", "always", "deny"):
-                    raise PhoneError("That answer isn't one Codoh knows.")
-                return answer(codoh.answer(chat_id, str(data.get("item") or ""), decision,
-                                           answers))  # fmt: skip
-            if route == "/api/codoh/new":
-                pick = {k: str(data.get(k) or "") for k in ("folder", "text", "account", "model",
-                                                            "mode")}  # fmt: skip
-                made = desk.new_chat(codoh, pick["folder"], pick["text"], pick["account"],
-                                     pick["model"], pick["mode"])  # fmt: skip
-                self.hub.codoh_sent(str(made.get("chat") or ""), phone["id"])
-                return answer(made)
-            return answer(desk.post(codoh, route, data, control))
-        except LookupError as e:  # a folder Codoh doesn't know
-            if isinstance(e, KeyError):
-                return error(404, "Not found.")
-            raise PhoneRefused(str(e)) from None
-        except PermissionError as e:  # the terminal, without phone_control
-            raise PhoneRefused(str(e)) from None
-        except ValueError as e:
-            raise PhoneError(str(e)) from None
-
     def _api(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
-        if route == "/api/codoh" or route.startswith("/api/codoh/"):
-            return self._codoh(method, route, query, body, phone)
         if method == "GET" and route == "/api/state":
             return answer({**self.hub.state(), "phone": phone["name"], "phone_id": phone["id"]})
         if method == "GET" and route == "/api/events":
@@ -535,7 +472,7 @@ class PhoneService:
     with the Phone switch in Settings."""
 
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
-                 clipboard=None, set_clipboard=None, codoh=None, live=None, settings=None,
+                 clipboard=None, set_clipboard=None, live=None, settings=None,
                  alarms=None, cancel_alarm=None, remote_allowed=None, lamps=None,
                  commands=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
@@ -554,8 +491,7 @@ class PhoneService:
         # The phone may use the mouse and keyboard: as the settings say now (they change)
         allowed = remote_allowed or (lambda: False)
         self.remote = Remote(live, bus, allowed) if live is not None else None
-        self.app = PhoneApp(self.hub, self.phones, codoh=codoh, settings=settings,
-                            remote=self.remote)  # fmt: skip
+        self.app = PhoneApp(self.hub, self.phones, settings=settings, remote=self.remote)
         self.server = (server_class or PhoneServer)(self.app, self.port)
 
     def start(self) -> None:
