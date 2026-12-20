@@ -23,7 +23,8 @@ from abdoh_core import autostart as core_autostart
 from abdoh_core import updates as core_updates
 from abdoh_core.ai import accounts as ai_accounts
 from abdoh_core.ai.agents import agy_setup, codex_setup
-from abdoh_core.audio.mic import input_devices
+from abdoh_core.audio.devices import windows_snapshot
+from abdoh_core.audio.mic import input_devices, same_name
 from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
@@ -132,6 +133,7 @@ class CodohApi:
         check_for_update: Callable | None = None,
         autostart_mod=core_autostart,
         popen=subprocess.Popen,
+        devices=windows_snapshot,
     ) -> None:
         self._cfg = cfg
         self._manager = manager
@@ -152,6 +154,7 @@ class CodohApi:
         self._check_for_update = check_for_update
         self._autostart = autostart_mod
         self._popen = popen
+        self._snapshot = devices  # the microphones Windows has now
         self._updater = None
         self._focused = True
 
@@ -606,12 +609,31 @@ class CodohApi:
     def set_voice_notify(self, on: bool) -> dict:
         return self.save_settings({"voice_notify": bool(on)})
 
-    def microphones(self) -> list[dict]:
+    def microphones(self) -> dict:
+        """What's connected right now: {"devices": [{"name", "default", "chosen"}], "current":
+        your choice ("" = the default), "connected": is your choice plugged in?}. Windows is
+        asked each time: sounddevice keeps the list it read when Codoh started."""
+        current = str(getattr(self._cfg, "mic_device", "") or "")
         try:
-            return input_devices()
+            now = self._snapshot()
+        except Exception:
+            log.debug("Couldn't read Windows' microphones", exc_info=True)
+            now = None
+        try:
+            found = (
+                [{"name": n, "default": i == now.microphone} for i, n in now.microphones]
+                if now is not None
+                else input_devices()
+            )
         except Exception:
             log.debug("Couldn't list microphones", exc_info=True)
-            return []
+            found = []
+        devices = [{**d, "chosen": same_name(d["name"], current)} for d in found]
+        return {
+            "devices": devices,
+            "current": current,
+            "connected": not current or any(d["chosen"] for d in devices),
+        }
 
     def voice_models_status(self) -> dict:
         return self._voice.voice_models_status()

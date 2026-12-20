@@ -5,6 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 SHARED_WEB_DIR = Path(__file__).resolve().parent
-SHARED_SCRIPTS = ("markdown.js", "mentions.js", "graph.js", "logos.js", "split.js")
+SHARED_SCRIPTS = ("markdown.js", "mentions.js", "graph.js", "logos.js", "split.js", "themes.js")
 
 __all__ = ["SHARED_SCRIPTS", "SHARED_WEB_DIR"]

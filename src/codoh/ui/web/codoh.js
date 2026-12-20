@@ -39,7 +39,13 @@
   const DOING = { read: "Read", search: "Searched", list: "Listed", edit: "Edited", write: "Wrote", command: "Ran", web: "Looked up", task: "Delegated", todo: "Planned", other: "Used" };
   const RUNNING = { read: "Reading", search: "Searching", list: "Listing", edit: "Editing", write: "Writing", command: "Running", web: "Looking up", task: "Delegating", todo: "Planning", other: "Using" };
   const ICONS = {
-    codoh: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
+    codoh: '<path d="M6.2 5.6 2 12l4.2 6.4"/><path d="M17.8 5.6 22 12l-4.2 6.4"/><path d="M2 12C6.5 12 6.6 8.6 8.8 8.6S11 10.6 12 12s1 3.4 3.2 3.4S17.5 12 22 12"/>',
+    volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+    mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+    sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+    phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.4.3-2.6 1.8-2.6H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3z"/><path d="M7.5 12h.01M9.5 8h.01M14 7.2h.01M17.2 10h.01" stroke-width="2.6"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
     minus: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -1404,6 +1410,33 @@
     applySizes();
   }
 
+  /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
+     name, and above the chat while the chats list is hidden. */
+  function appMenuButton(cls = "") {
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
+      "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
+  }
+
+  function appMenu(e) {
+    const phone = App.phoneState || {};
+    const link = App.abdohLink || {};
+    const shared = Boolean(phone.tailscale && phone.tailscale.shared);
+    const settings = (tab) => () => window.openCodohSettings(tab);
+    popover(e.currentTarget, [
+      { options: [
+        { label: "Phone app", icon: "phone", run: settings("phone"),
+          line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
+        { label: "Abdoh", icon: "link", run: settings("general"),
+          line: link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : link.enabled ? "Not running: Codoh works on its own" : "Link off" },
+        { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
+          line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
+        { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
+        { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
+      ] },
+      { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
+    ], "down");
+  }
+
   function side() {
     const state = C.state || { folders: [], chats: [] };
     const filter = C.filter.toLowerCase();
@@ -1420,7 +1453,8 @@
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
-        el("div", {}, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        el("div", { class: "cx-brand-name" }, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        appMenuButton(),
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("label", { class: "cx-find" }, icon("search"), search),
@@ -1565,6 +1599,7 @@
     const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: rename }, chat.title || "New chat");
     const head = el("header", { class: "cx-head" },
       el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
+      appMenuButton("cx-app-menu-head"),
       el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
         icon("folder"), chat.folder.split(/[\\/]/).pop()),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },

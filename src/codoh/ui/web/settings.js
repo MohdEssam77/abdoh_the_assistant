@@ -1,5 +1,5 @@
-/* Standalone Codoh Settings drawer: 4 tabs (AI & Orchestrator, Voice & Dictation, Phone App,
-   Abdoh Link & General). Uses globals from shell.js (el, call, toast, openModal, App, svg). */
+/* Standalone Codoh Settings drawer: 5 tabs (AI & Orchestrator, Voice & Dictation, Phone App,
+   Themes, Abdoh Link & General). Uses globals from shell.js (el, call, toast, openModal, App, svg). */
 "use strict";
 
 (() => {
@@ -7,6 +7,7 @@
     ["ai", "AI & Orchestrator"],
     ["voice", "Voice & Dictation"],
     ["phone", "Phone App"],
+    ["themes", "Themes"],
     ["general", "Abdoh Link & General"],
   ];
 
@@ -64,7 +65,7 @@
       accounts: accounts || {},
       models: models || { models: [] },
       voiceModels: voiceModels || {},
-      mics: Array.isArray(mics) ? mics : [],
+      mics: mics || { devices: [], current: "", connected: true },
       phone: phone || {},
       link: link || {},
       info: info || {},
@@ -72,7 +73,6 @@
     if (settings) {
       App.settings = settings;
       App.voiceOn = Boolean(settings.voice_notify);
-      if (window.CodohShell) window.CodohShell.renderVoicePill();
     }
     if (window.CodohShell) window.CodohShell.refreshStatus();
   }
@@ -395,25 +395,32 @@
     );
 
     // STT Dictation card
-    const sttModels = (vm.stt_models || []).filter((m) => m.downloadable || m.ready);
-    const defaultDl = vm.stt_default_download_id || "parakeet-v2";
-    const sttSelect = el("select", { class: "input" },
-      ...sttModels.map((m) => {
-        const suffix = m.ready ? " (Installed)" : m.size_mb ? ` (${m.size_mb} MB)` : "";
-        const o = el("option", { value: m.id }, `${m.name}${suffix}`);
-        if (m.id === (vm.stt_active_id || defaultDl)) o.selected = true;
-        return o;
-      })
+    const sttModels = (vm.stt_models || []).filter((m) => m.ready || (m.downloadable && m.fits !== false));
+    const recommended = sttModels.find((m) => m.recommended && m.ready) || sttModels.find((m) => m.id === vm.stt_default_download_id);
+    const picked = sttModels.find((m) => m.id === vm.stt_chosen_id) || null;
+    const shown = picked || recommended || null;  // what the list stands on
+    const modelName = (m) => `${m.name}${m.on_gpu ? " on your graphics card" : ""}`;
+    const sttSelect = el("select", { class: "input", "aria-label": "Speech-to-text model" },
+      recommended ? el("option", { value: "" }, `Recommended: ${modelName(recommended)}${recommended.ready ? "" : ` (${recommended.size_mb} MB)`}`) : null,
+      ...sttModels.map((m) => el("option", { value: m.id, selected: Boolean(picked && m.id === picked.id) },
+        `${modelName(m)}${m.ready ? " (installed)" : ` (downloads ${m.size_mb} MB)`}`))
     );
+    sttSelect.addEventListener("change", async () => {
+      const r = await call("save_settings", { speech_model: sttSelect.value });
+      if (!r || !r.ok) toast((r && r.error) || "Couldn't save the model.", true);
+      await refreshData();
+      renderTab();
+    });
+    const active = sttModels.find((m) => m.id === vm.stt_active_id);
 
-    const mics = d.mics || [];
-    const micSelect = el("select", { class: "input" },
+    const mics = d.mics || {};
+    const micSelect = el("select", { class: "input", "aria-label": "Microphone" },
       el("option", { value: "" }, "System default microphone"),
-      ...mics.map((m) => {
-        const o = el("option", { value: m.name }, `${m.name}${m.default ? " (default)" : ""}`);
-        if (m.name === (settings.mic_device || "")) o.selected = true;
-        return o;
-      })
+      ...(mics.devices || []).map((m) =>
+        el("option", { value: m.name, selected: Boolean(m.chosen) }, `${m.name}${m.default ? " (default)" : ""}`)),
+      mics.connected === false
+        ? el("option", { value: mics.current, selected: true }, `${mics.current} (not connected)`)
+        : null
     );
     micSelect.addEventListener("change", async () => {
       await call("save_settings", { mic_device: micSelect.value });
@@ -441,22 +448,30 @@
       el("div", { class: "row stack" },
         el("div", { class: "btn-row" },
           el("b", {}, "Speech-to-text model"),
-          statusTag(vm.stt_ready, vm.stt_active_id ? `Ready (${vm.stt_active_id})` : "Ready", "Needs download", !vm.stt_ready)
+          statusTag(vm.stt_ready, active ? `In use: ${modelName(active)}` : "Ready", "Needs download", !vm.stt_ready)
         ),
         el("div", { class: "btn-row", style: "flex-wrap:nowrap" },
           sttSelect,
-          el("button", { class: "btn small primary", type: "button", disabled: dl.state === "downloading", onclick: async () => {
-            const r = await call("download_voice_model", "stt", sttSelect.value);
-            if (!r || !r.ok) toast((r && r.error) || "Couldn't start download.", true);
-            await refreshData();
-            renderTab();
-          } }, "Download")
-        )
+          shown && !shown.ready
+            ? el("button", { class: "btn small primary", type: "button", disabled: dl.state === "downloading", onclick: async () => {
+                const r = await call("download_voice_model", "stt", shown.id);
+                if (!r || !r.ok) toast((r && r.error) || "Couldn't start download.", true);
+                await refreshData();
+                renderTab();
+              } }, "Download")
+            : null
+        ),
+        picked && !picked.ready && active
+          ? el("small", { class: "muted" }, `${active.name} listens until ${picked.name} is downloaded.`)
+          : null
       ),
       dlBox,
       el("div", { class: "row stack" },
         el("label", { style: "font-weight:600;font-size:13px" }, "Microphone"),
-        micSelect
+        micSelect,
+        mics.connected === false
+          ? el("small", { class: "muted" }, "It's unplugged, so Codoh listens with the default microphone until it's back.")
+          : null
       )
     );
 
@@ -573,7 +588,41 @@
     return el("div", {}, mainCard, pairCard);
   }
 
-  /* ---------- Tab 4: Abdoh Link & General ---------- */
+  /* ---------- Tab 4: Themes ---------- */
+
+  function renderThemesTab() {
+    const now = (state.data.settings || {}).theme || "system";
+    const card = (id, name) => {
+      const chosen = id === now;
+      return el("button", { class: `st-theme${chosen ? " on" : ""}`, type: "button", "aria-pressed": String(chosen), onclick: () => pickTheme(id) },
+        el("div", { html: CodohThemes.picture(id) }),
+        el("span", {}, name, chosen ? el("i", { style: "display:contents", html: svg("check") }) : null));
+    };
+    const group = (title, lead, cards) => el("div", { class: "card" },
+      el("h3", {}, title), lead ? el("p", { class: "lead" }, lead) : null, el("div", { class: "st-themes" }, cards));
+    const of = (dark) => CodohThemes.list.filter((t) => t.dark === dark).map((t) => card(t.id, t.name));
+    return el("div", {},
+      group("Dark themes", null, of(true)),
+      group("Light themes", null, of(false)),
+      group("Follow Windows", "Indigo Day or Indigo Night, whichever Windows is set to.", [card("system", "Follow Windows")]));
+  }
+
+  async function pickTheme(id) {
+    const before = (state.data.settings || {}).theme || "system";
+    const show = (theme) => {
+      state.data.settings = { ...state.data.settings, theme };
+      if (window.CodohShell) window.CodohShell.applyTheme(theme);
+      if (state.tab === "themes") renderTab();
+    };
+    show(id);
+    const r = await call("save_settings", { theme: id });
+    if (!r || !r.ok) {
+      show(before);
+      toast((r && r.error) || "Couldn't save the theme.", true);
+    }
+  }
+
+  /* ---------- Tab 5: Abdoh Link & General ---------- */
 
   function renderGeneralTab() {
     const d = state.data;
@@ -613,29 +662,9 @@
         : null
     );
 
-    const themeSelect = el("select", { class: "input", style: "width:auto;min-width:140px" },
-      ...[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, lbl]) => {
-        const o = el("option", { value: v }, lbl);
-        if ((settings.theme || "system") === v) o.selected = true;
-        return o;
-      })
-    );
-    themeSelect.addEventListener("change", async () => {
-      await call("save_settings", { theme: themeSelect.value });
-      if (window.CodohShell) window.CodohShell.applyTheme(themeSelect.value);
-      await refreshData();
-    });
-
     const upd = state.updateInfo;
     const generalCard = el("div", { class: "card" },
       el("h3", {}, "General"),
-      el("div", { class: "row" },
-        el("div", { class: "label" },
-          el("b", {}, "Theme"),
-          el("small", {}, "Follow Windows or pick Light / Dark.")
-        ),
-        themeSelect
-      ),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Start at login"),
@@ -708,6 +737,7 @@
     if (state.tab === "ai") body = renderAiTab();
     else if (state.tab === "voice") body = renderVoiceTab();
     else if (state.tab === "phone") body = renderPhoneTab();
+    else if (state.tab === "themes") body = renderThemesTab();
     else body = renderGeneralTab();
     state.content.replaceChildren(body);
   }
@@ -751,6 +781,14 @@
         state.data.voiceModels.download = dl;
         if (state.dialog && state.tab === "voice") renderTab();
       }
+    },
+    /* A microphone was plugged in or out. */
+    async onDevices() {
+      if (!state.dialog) return;
+      const mics = await call("microphones");
+      if (!mics) return;
+      state.data.mics = mics;
+      if (state.dialog && state.tab === "voice") renderTab();
     },
     onUpdate(up) {
       if (up && up.state === "failed" && up.error) toast(up.error, true);

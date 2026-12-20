@@ -740,7 +740,7 @@ function demoRoute(chat, text, route) {
     async get_settings() { return { ...settings }; },
     async save_settings(patch) { Object.assign(settings, patch || {}); return { ok: true, settings: { ...settings } }; },
     async set_voice_notify(on) { settings.voice_notify = Boolean(on); return { ok: true, settings: { ...settings } }; },
-    async microphones() { return [{ name: "Demo Microphone", default: true }]; },
+    async microphones() { return { devices: [{ name: "Demo Microphone", default: true, chosen: false }], current: "", connected: true }; },
     async voice_models_status() {
       return {
         piper_voice: settings.piper_voice_en,
@@ -752,9 +752,10 @@ function demoRoute(chat, text, route) {
         stt_source: "shared",
         stt_shared: true,
         stt_active_id: "parakeet-v3",
-        stt_default_download_id: "parakeet-v2",
+        stt_chosen_id: settings.speech_model || "",
+        stt_default_download_id: "parakeet-v3",
         stt_models: [
-          { id: "parakeet-v3", name: "Parakeet v3", size_mb: 0, ready: true, downloadable: false, source: "shared", shared: true },
+          { id: "parakeet-v3", name: "Parakeet v3", size_mb: 670, ready: true, recommended: true, on_gpu: true, downloadable: true, source: "shared", shared: true },
           { id: "parakeet-v2", name: "Parakeet v2", size_mb: 630, ready: false, downloadable: true, source: "", shared: false },
           { id: "whisper-small", name: "Whisper small", size_mb: 490, ready: false, downloadable: true, source: "", shared: false },
         ],

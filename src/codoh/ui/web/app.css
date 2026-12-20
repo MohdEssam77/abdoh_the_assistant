@@ -1,4 +1,4 @@
-/* Standalone Codoh desktop shell CSS: design tokens, themes, utility bar, buttons, modals, settings. */
+/* Standalone Codoh desktop shell CSS: design tokens, buttons, modals, settings. */
 
 :root {
   --bg: #f4f5f8;
@@ -25,6 +25,7 @@
   --info-soft: rgba(37, 99, 235, 0.11);
   --shadow-sm: 0 1px 2px rgba(16, 18, 27, 0.06);
   --shadow: 0 1px 2px rgba(16, 18, 27, 0.05), 0 18px 42px -18px rgba(16, 18, 27, 0.24);
+  --cx-you: color-mix(in srgb, var(--accent) 13%, var(--panel));  /* your messages */
   --radius: 12px;
   --radius-lg: 16px;
   color-scheme: light;
@@ -120,64 +121,6 @@ kbd {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 10px; border: 3px solid var(--bg); }
 ::-webkit-scrollbar-track { background: transparent; }
-
-/* ----- standalone top utility rail ----- */
-.shell-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 44px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel-2);
-  flex: none;
-  user-select: none;
-}
-.shell-brand { display: flex; align-items: center; gap: 8px; }
-.shell-brand b { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; }
-.shell-logo {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, #4f46e5, #2563eb);
-  box-shadow: 0 4px 12px -5px rgba(79, 70, 229, 0.7);
-  flex: none;
-}
-.shell-logo svg { width: 15px; height: 15px; }
-.shell-ver { font-size: 11.5px; color: var(--faint); font-weight: 500; }
-.shell-actions { display: flex; align-items: center; gap: 6px; }
-.shell-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 580;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
-}
-.shell-pill:hover { border-color: var(--border-strong); color: var(--text); }
-.shell-pill.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
-.shell-pill.muted-state { opacity: 0.72; }
-.shell-pill .shell-ico { display: inline-grid; place-items: center; }
-.shell-pill .shell-ico svg { width: 14px; height: 14px; }
-.shell-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
-  flex: none;
-}
-.shell-dot.good { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
-.shell-dot.warn { background: var(--warn); }
 
 /* ----- full-viewport Codoh workspace host ----- */
 .shell-main {
@@ -423,3 +366,24 @@ select.input { padding-right: 28px; }
 .modal-body { padding: 16px 20px; overflow-y: auto; }
 .modal-foot { display: flex; align-items: center; gap: 10px; padding: 13px 20px; border-top: 1px solid var(--border); background: var(--panel-2); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ----- settings: themes ----- */
+.st-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 10px; }
+.st-theme {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.st-theme:hover { border-color: var(--border-strong); transform: translateY(-2px); }
+.st-theme.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.st-theme svg { display: block; width: 100%; height: auto; }
+.st-theme span { display: flex; align-items: center; gap: 6px; padding: 8px 11px; font-size: 13px; font-weight: 600; border-top: 1px solid var(--border); }
+.st-theme span svg { width: 15px; height: 15px; margin-left: auto; color: var(--accent-text); }
+@media (prefers-reduced-motion: reduce) { .st-theme { transition: none; } .st-theme:hover { transform: none; } }

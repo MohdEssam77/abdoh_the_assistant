@@ -6,9 +6,11 @@ import argparse
 import logging
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.audio.devices import DeviceWatch
 from abdoh_core.away import Presence
 from abdoh_core.events import Bus
 from abdoh_core.instance import InstanceLock, ask_running_instance_to_show
@@ -151,6 +153,7 @@ def run_codoh(
         tray = None
         window = None
         restart = False
+        watch_stop = threading.Event()
         try:
             if headless:
                 lock.serve(lambda: bus.emit("show"))
@@ -186,11 +189,18 @@ def run_codoh(
                     on_phone_toggle=on_phone_toggle,
                 )
                 window_ref.append(window)
+
+                def on_devices(_old, _new) -> None:
+                    voice.devices_changed()
+                    bus.emit("devices")
+
+                DeviceWatch(on_devices).start(watch_stop)
                 lock.serve(lambda: bus.emit("show"))
                 tray.start()
                 window.mainloop()
                 restart = bool(window.restart_requested)
         finally:
+            watch_stop.set()
             if ipc_server is not None and hasattr(ipc_server, "stop"):
                 try:
                     ipc_server.stop()

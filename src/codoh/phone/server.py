@@ -31,7 +31,7 @@ from codoh.phone.hub import CodohPhoneHub
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-SHARED = ("markdown.js", "mentions.js", "graph.js", "logos.js")
+SHARED = ("markdown.js", "mentions.js", "graph.js", "logos.js", "themes.js")
 
 NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone App."

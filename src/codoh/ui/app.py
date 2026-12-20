@@ -16,9 +16,9 @@ from abdoh_core.webview_util import (
     LocalAssetServer,
     apply_window_theme,
     forget_old_page,
-    is_dark_theme,
     own_window_focused,
 )
+from codoh import themes
 from codoh.config import CodohConfig
 from codoh.engine.manager import CodohManager
 from codoh.ui.api import CodohApi, CodohUiState
@@ -120,7 +120,7 @@ class CodohWindow:
         self._assets = (
             asset_server if asset_server is not None else LocalAssetServer(WEB_DIR, SHARED_WEB_DIR)
         )
-        page_url = self._assets.url("index.html")
+        page_url = self._assets.url("index.html") + f"?theme={self._theme}"
         self.window = self._webview.create_window(
             WINDOW_TITLE,
             url=page_url,
@@ -130,12 +130,12 @@ class CodohWindow:
             min_size=MIN_SIZE,
             hidden=start_hidden,
             text_select=True,
-            background_color="#0f1115" if is_dark_theme(self._theme) else "#f4f5f7",
+            background_color=themes.background(self._theme),
         )
         self.window.events.closing += self._on_closing
         if hasattr(self.window.events, "shown"):
             self.window.events.shown += lambda: apply_window_theme(
-                self.window, is_dark_theme(self._theme), title=WINDOW_TITLE
+                self.window, themes.is_dark(self._theme), title=WINDOW_TITLE
             )
         if hasattr(self.window.events, "minimized"):
             self.window.events.minimized += lambda: self._sized(minimized=True)
@@ -172,7 +172,7 @@ class CodohWindow:
 
     def set_theme(self, theme: str) -> None:
         self._theme = str(theme or "system")
-        apply_window_theme(self.window, is_dark_theme(self._theme), title=WINDOW_TITLE)
+        apply_window_theme(self.window, themes.is_dark(self._theme), title=WINDOW_TITLE)
 
     def show(self) -> None:
         self.window.show()

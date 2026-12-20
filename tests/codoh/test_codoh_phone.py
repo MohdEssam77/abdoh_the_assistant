@@ -535,6 +535,7 @@ def test_static_assets_and_icons_served(tmp_path):
         "/mentions.js",
         "/graph.js",
         "/logos.js",
+        "/themes.js",
     ):
         resp = srv.app.handle("GET", asset, {})
         assert resp.status == 200, f"Expected 200 for {asset}, got {resp.status}"

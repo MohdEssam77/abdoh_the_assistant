@@ -86,7 +86,7 @@ window.PhoneCodoh = (() => {
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     arrow: '<path d="M12 5v14M6 13l6 6 6-6"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4.5V9h-4.5"/>',
-    code: '<path d="M8.4 7.2 3.2 12l5.2 4.8M14.2 5.4 9.8 18.6M15.6 7.2 20.8 12l-5.2 4.8"/>',
+    code: '<path d="M6.2 5.6 2 12l4.2 6.4"/><path d="M17.8 5.6 22 12l-4.2 6.4"/><path d="M2 12C6.5 12 6.6 8.6 8.8 8.6S11 10.6 12 12s1 3.4 3.2 3.4S17.5 12 22 12"/>',
     trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
     undo: '<path d="M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/>',
     save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
@@ -94,7 +94,7 @@ window.PhoneCodoh = (() => {
     history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4.5V9h4.5M12 8v4.5l3 1.5"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `pc-i ${cls}`, "aria-hidden": "true", html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[name] || ""}</svg>` });
-  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"><path d="M8.4 7.2 3.2 12l5.2 4.8"/><path d="M14.2 5.4 9.8 18.6"/><path d="M15.6 7.2 20.8 12l-5.2 4.8"/></svg>' });
+  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"><path d="M6.2 5.6 2 12l4.2 6.4"/><path d="M17.8 5.6 22 12l-4.2 6.4"/><path d="M2 12C6.5 12 6.6 8.6 8.8 8.6S11 10.6 12 12s1 3.4 3.2 3.4S17.5 12 22 12"/></svg>' });
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
   const short = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || path;
   const agentName = (a) => AGENTS[a] || a || "Codoh";

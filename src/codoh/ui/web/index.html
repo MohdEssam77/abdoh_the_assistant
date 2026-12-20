@@ -9,39 +9,6 @@
 <link rel="stylesheet" href="codoh.css">
 </head>
 <body>
-<header class="shell-bar" aria-label="Codoh toolbar">
-  <div class="shell-brand">
-    <span class="shell-logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5">
-        <path d="M8.4 7.2 3.2 12l5.2 4.8"/>
-        <path d="M14.2 5.4 9.8 18.6"/>
-        <path d="M15.6 7.2 20.8 12l-5.2 4.8"/>
-      </svg>
-    </span>
-    <b>Codoh</b>
-    <span class="shell-ver" id="shell-version"></span>
-  </div>
-  <div class="spacer"></div>
-  <div class="shell-actions">
-    <button class="shell-pill" id="shell-phone" type="button" title="Codoh Phone App">
-      <span class="shell-dot" id="shell-phone-dot"></span>
-      <span id="shell-phone-label">Phone</span>
-    </button>
-    <button class="shell-pill" id="shell-abdoh" type="button" title="Abdoh Link status">
-      <span class="shell-dot" id="shell-abdoh-dot"></span>
-      <span id="shell-abdoh-label">Standalone</span>
-    </button>
-    <button class="shell-pill" id="shell-voice" type="button" title="Toggle spoken notices">
-      <span class="shell-ico" id="shell-voice-ico" aria-hidden="true"></span>
-      <span id="shell-voice-label">Voice</span>
-    </button>
-    <button class="shell-pill primary-subtle" id="shell-settings" type="button" title="Settings (Ctrl+,)">
-      <span class="shell-ico" id="shell-settings-ico" aria-hidden="true"></span>
-      <span>Settings</span>
-    </button>
-  </div>
-</header>
-
 <main class="shell-main">
   <section class="page active" id="page-codoh" aria-label="Codoh">
     <div class="codoh" id="codoh"></div>
@@ -58,6 +25,7 @@
 <script src="mentions.js"></script>
 <script src="graph.js"></script>
 <script src="logos.js"></script>
+<script src="themes.js"></script>
 <script src="shell.js"></script>
 <script src="settings.js"></script>
 <script src="codoh.js"></script>

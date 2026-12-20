@@ -6,6 +6,7 @@ import ast
 import re
 from pathlib import Path
 
+from abdoh_core.audio.devices import Snapshot
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient, LocalBridgeServer
 from abdoh_core.web import SHARED_WEB_DIR
@@ -444,3 +445,27 @@ def test_codoh_window_closes_to_tray_and_serves_shared_assets(tmp_path: Path):
         assets.stop()
         voice.close()
         mgr.close_all()
+
+
+# ----- microphones -----
+
+
+def test_microphones_are_what_is_plugged_in_now(tmp_path: Path):
+    webcam = "Microphone (Lenovo Performance FHD Webcam)"
+    laptop = "Microphone Array (Realtek(R) Audio)"
+    now = [Snapshot("a", "s", (("a", laptop), ("b", webcam)))]
+    # saved when Codoh still listed them cut to 31 characters
+    cfg = CodohConfig(app_dir=tmp_path, mic_device=webcam[:31])
+    api = CodohApi(cfg, CodohManager(cfg), CodohVoiceService(cfg), devices=lambda: now[0])
+
+    mics = api.microphones()
+    assert [(d["name"], d["default"], d["chosen"]) for d in mics["devices"]] == [
+        (laptop, True, False),
+        (webcam, False, True),
+    ]
+    assert mics["connected"] is True
+
+    now[0] = Snapshot("a", "s", (("a", laptop),))  # the webcam is unplugged
+    mics = api.microphones()
+    assert [d["name"] for d in mics["devices"]] == [laptop]
+    assert mics["connected"] is False and mics["current"] == webcam[:31]

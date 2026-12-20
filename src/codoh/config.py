@@ -27,13 +27,13 @@ from abdoh_core.paths import (
     resolve_model,
     writable_models_dir,
 )
+from codoh import themes
 
 log = logging.getLogger(__name__)
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 
 AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
-THEMES = ("system", "light", "dark")
 TTS_ENGINES = ("piper", "windows", "off")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 ARABIC_SPEECH = ("whisper", "munsit")
@@ -98,7 +98,7 @@ def ai_order(order) -> list[str]:
 @dataclass
 class CodohConfig:
     config_version: int = CONFIG_VERSION
-    theme: str = "system"  # system | light | dark
+    theme: str = "system"  # one of codoh.themes.NAMES
     setup_done: bool = False
 
     # AI & Orchestrator
@@ -214,7 +214,7 @@ class CodohConfig:
 
 
 def _validate(cfg: CodohConfig) -> CodohConfig:
-    if cfg.theme not in THEMES:
+    if cfg.theme not in themes.NAMES:
         log.warning("Unknown theme %r; using 'system'", cfg.theme)
         cfg.theme = "system"
     if cfg.tts_engine not in TTS_ENGINES:
