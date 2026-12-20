@@ -1235,7 +1235,8 @@ class AppApi:
     def routine_pick_folder(self) -> str:
         return self.pick_folder() or ""
 
-    def routine_add(self, what, schedule="every 2h", sources=None, name="") -> dict:
+    def routine_add(self, what, sources=None, fields=None) -> dict:
+        """A new routine; `fields`: name, schedule, notes, save_to, as in routine_edit."""
         what = " ".join(str(what or "").split())
         if not what:
             return {"ok": False, "error": "Say what the routine should keep track of."}
@@ -1243,11 +1244,7 @@ class AppApi:
         vault = self._browser().vault
         if any(s.startswith("browser:") and vault.get(s[8:]) is None for s in sources):
             return {"ok": False, "error": "That site isn't in Abdoh's browser any more."}
-        schedule = self._daemon.routine_schedule(str(schedule or "")) or "every 2h"
-        r = self._routines().add(what=what, schedule=schedule, sources=sources,
-                                 name=str(name or ""))  # fmt: skip
-        self._daemon._routines_changed()
-        return {"ok": True, "routine": r.to_dict()}
+        return self._daemon.add_routine(what, sources, dict(fields or {}))
 
     def routine_run(self, routine_id) -> dict:
         rid = str(routine_id or "")

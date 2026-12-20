@@ -327,3 +327,38 @@ def test_a_routines_notes_download_whats_new_into_its_folder(tmp_path):
     assert "- Theory: Sheet 9" in brain.prompts[0] and "download it" in brain.prompts[0]
     store.update(r.id, notes="Tell me the deadlines too.")  # nothing to do: no agent
     assert daemon._routine_follow_up(store.get(r.id), [new]) == ""
+
+
+def test_a_routine_is_added_from_the_page_with_everything_the_dialog_asks(tmp_path):
+    from abdoh.ui.api import AppApi, UiState
+
+    daemon, _, site, events, _, _ = make(tmp_path)
+    api = AppApi(daemon.bus, UiState(), daemon.cfg)
+    api._daemon = daemon
+    folder = str(tmp_path / "Sheets")
+    fields = {"name": "My courses", "schedule": "every 3 hours", "save_to": folder,
+              "notes": "Download new sheets.\nTell me the deadline."}  # fmt: skip
+    source = f"browser:{site.id}"
+    added = api.routine_add(" new sheets\nand deadlines ", [source], {**fields, "status": "x"})
+    assert added["ok"] and ("routines" in [kind for kind, _ in events])
+    [r] = api.routines_list()
+    assert (r["name"], r["what"], r["schedule"]) == (
+        "My courses", "new sheets and deadlines", "every 3h")  # fmt: skip
+    assert (r["sources"], r["notes"], r["save_to"], r["status"]) == (
+        [source], fields["notes"], folder, "active")  # fmt: skip
+
+    # only what's needed: named after what it keeps track of, every 2 hours
+    assert api.routine_add("GPU prices", [], {"name": "", "save_to": ""})["ok"]
+    r = api.routines_list()[-1]
+    assert (r["name"], r["schedule"], r["sources"]) == ("GPU prices", "every 2h", [])
+
+    # what can't be used is said, and nothing is added
+    for what, sources, wrong, why in (
+        ("  ", [], {}, "keep track of"),
+        ("x", ["browser:nope"], {}, "isn't in Abdoh's browser"),
+        ("x", [], {"schedule": "when pigs fly"}, "couldn't read"),
+        ("x", [], {"save_to": "Sheets"}, "whole folder"),
+    ):
+        answer = api.routine_add(what, sources, wrong)
+        assert not answer["ok"] and why in answer["error"]
+    assert len(api.routines_list()) == 2

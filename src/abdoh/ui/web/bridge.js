@@ -334,7 +334,7 @@ const Bridge = (() => {
       mail_attachment: async (key, index, how) => ({ ok: true, name: "boarding-pass.pdf" }),
       stop_watch_for: async (id) => { demoWatching = demoWatching.filter((w) => w.id !== id); push("watching", demoWatching); },
       dismiss_job: async (id) => { demoJobs = demoJobs.filter((j) => j.id !== id); push("jobs", demoJobs); },
-      stop_job: async (id) => { demoJobs = demoJobs.map((j) => (j.id === id ? { ...j, status: "stopped" } : j)); push("jobs", demoJobs); },
+      stop_job: async (id) => { demoJobs = demoJobs.map((j) => (j.id === id ? { ...j, status: "stopped" } : j)); push("jobs", demoJobs); setTimeout(() => { demoJobs = demoJobs.filter((j) => j.id !== id); push("jobs", demoJobs); }, 60000); },
       stop_phone_remote: async () => push("remote_control", { on: false }),
       set_paused: async (value) => { paused = value; push("status", value ? "Paused" : "Listening"); },
       set_voice: async (on) => push("voice", on),
@@ -613,8 +613,8 @@ const Bridge = (() => {
         return { ok: true };
       },
       routines_list: async () => demoBrowser.routines.map((r) => ({ ...r })),
-      routine_add: async (what, schedule, sources, name) => {
-        const r = { id: `r-${Date.now()}`, name: name || what, what, mode: "ongoing", schedule: schedule || "every 2h", sources: sources || [], status: "active", last_summary: "Scheduled" };
+      routine_add: async (what, sources, fields) => {
+        const r = { id: `r-${Date.now()}`, mode: "ongoing", schedule: "every 2h", sources: sources || [], status: "active", last_summary: "Scheduled", ...fields, what, name: (fields && fields.name) || what };
         demoBrowser.routines.push(r);
         return { ok: true, routine: r };
       },

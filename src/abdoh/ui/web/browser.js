@@ -114,16 +114,9 @@
       </section>
 
       <section class="browser-section">
-        <div class="browser-section-head"><h2>Routines and deadlines</h2><span class="muted">${state.routines.length} routines · ${state.deadlines.length} coming up</span></div>
-        <div class="card browser-add-routine">
-          <input id="br-what" placeholder="What to keep track of, e.g. new exercise sheets and deadlines in my courses" aria-label="What the routine keeps track of">
-          <select id="br-source" aria-label="Where it looks">
-            ${state.sites.map((s) => `<option value="browser:${esc(s.id)}">${esc(s.name)}</option>`).join("")}
-            <option value="">The web (no site)</option>
-          </select>
-          <span id="br-when-box" class="browser-when"></span>
-          <button class="btn primary" id="br-add">Add</button>
-        </div>
+        <div class="browser-section-head"><h2>Routines and deadlines</h2>
+          <span class="browser-head-right"><span class="muted">${state.routines.length} routine${state.routines.length === 1 ? "" : "s"} · ${state.deadlines.length} coming up</span>
+            <button class="btn small primary" id="br-add">Add a routine</button></span></div>
         ${state.routines.length ? `<div class="browser-routine-list">${state.routines.map((r) => {
           const site = siteOf(r);
           return `
@@ -142,7 +135,7 @@
               <button class="btn small br-delete" data-id="${esc(r.id)}">Delete</button>
             </div>
           </div>`; }).join("")}</div>`
-        : `<div class="card muted">No routines yet. Add one above, or tell Abdoh: “keep checking my CMS courses for new sheets and deadlines”.</div>`}
+        : `<div class="card muted">No routines yet. Press <b>Add a routine</b>, or tell Abdoh: “keep checking my CMS courses for new sheets and deadlines”.</div>`}
         ${state.deadlines.length ? `
           <div class="card browser-deadlines-wrap">
             <h3>Coming up</h3>
@@ -154,15 +147,12 @@
             </table>
           </div>` : ""}
       </section>`;
-    addWhen = howOften("every 2h", "every 2h");
-    root.querySelector("#br-when-box").append(addWhen.node);
     bind();
   }
 
-  /* ---------- how often, and changing a routine (story 251) ---------- */
+  /* ---------- how often, and adding or changing a routine (story 251) ---------- */
 
   let schedules = null;  // the "How often" list, asked once
-  let addWhen = null;
 
   /* A list of the usual schedules, and Custom…: then a box for your own words ("every 3 hours",
      "weekdays at 7"), which Abdoh reads (and asks its AI about when the words are unusual). */
@@ -199,10 +189,17 @@
     return wrap;
   }
 
-  function editRoutine(r) {
+  /* One dialog for both: `r` is the routine to change, or null for a new one (which also asks
+     where it looks). */
+  function routineDialog(r) {
+    const adding = !r;
+    if (adding) r = { schedule: "every 2h", schedule_label: "Every 2 hours" };
     const make = (tag, value, extra = {}) => Object.assign(document.createElement(tag), { value: value || "", ...extra });
-    const name = make("input", r.name);
-    const what = make("textarea", r.what, { rows: 2 });
+    const name = make("input", r.name, { maxLength: 64, placeholder: adding ? "e.g. My courses (you can leave this empty)" : "" });
+    const what = make("textarea", r.what, { rows: 2, placeholder: "e.g. New exercise sheets and deadlines in my courses" });
+    const where = make("select", "");
+    where.innerHTML = state.sites.map((s) => `<option value="browser:${esc(s.id)}">${esc(s.name)}</option>`).join("")
+      + `<option value="">The web (no site)</option>`;
     const notes = make("textarea", r.notes, { rows: 3, placeholder: "e.g. If there's a new exercise sheet, download it. Tell me the deadline too." });
     const folder = make("input", r.save_to, { placeholder: "Your Downloads folder" });
     const pick = make("button", "", { type: "button", className: "btn small", textContent: "Choose…" });
@@ -213,29 +210,32 @@
     const when = howOften(r.schedule, r.schedule_label);
     const body = document.createElement("div");
     body.className = "browser-edit";
+    const often = field("How often", when.node, "Pick one, or Custom… and write it your way.");
     body.append(
-      field("Name", name),
-      field("How often", when.node, "Pick one, or Custom… and write it your way."),
-      field("What it keeps track of", what),
+      ...(adding
+        ? [field("What it keeps track of", what), field("Where it looks", where), often, field("Name", name)]
+        : [field("Name", name), often, field("What it keeps track of", what)]),
       field("Notes for Abdoh", notes, "What else to do or tell you. Abdoh's AI reads these at every check, and does what they ask with what's new (a download, say)."),
       field("Save its downloads to", folderRow),
     );
-    const save = make("button", "", { className: "btn primary", type: "button", textContent: "Save" });
+    const save = make("button", "", { className: "btn primary", type: "button", textContent: adding ? "Add" : "Save" });
     const cancel = make("button", "", { className: "btn", type: "button", textContent: "Cancel" });
     const spacer = document.createElement("div");
     spacer.className = "spacer";
-    const dialog = openModal({ title: `Edit “${r.name}”`, body, actions: [spacer, cancel, save] });
+    const dialog = openModal({ title: adding ? "Add a routine" : `Edit “${r.name}”`, body, actions: [spacer, cancel, save] });
     cancel.onclick = () => dialog.close();
     save.onclick = async () => {
+      if (adding && !what.value.trim()) { toast("Say what to keep track of.", true); what.focus(); return; }
       save.disabled = true;
       const changes = { name: name.value.trim(), what: what.value.trim(), notes: notes.value.trim(), save_to: folder.value.trim() };
-      const often = when.value();
-      if (often && often !== r.schedule) changes.schedule = often;
-      const res = await call("routine_edit", r.id, changes);
+      const schedule = when.value();
+      if (schedule && (adding || schedule !== r.schedule)) changes.schedule = schedule;
+      const res = adding ? await call("routine_add", changes.what, where.value ? [where.value] : [], changes)
+        : await call("routine_edit", r.id, changes);
       save.disabled = false;
-      if (!res || !res.ok) { toast((res && res.error) || "Couldn't change it.", true); return; }
+      if (!res || !res.ok) { toast((res && res.error) || (adding ? "Couldn't add it." : "Couldn't change it."), true); return; }
       dialog.close();
-      toast("Saved.");
+      toast(adding ? "Added: its first check learns what's there." : "Saved.");
       refresh();
     };
   }
@@ -317,16 +317,8 @@
       };
       box.onblur = keep;
     });
-    on("#br-add", async () => {
-      const what = root.querySelector("#br-what").value.trim();
-      if (!what) { toast("Say what to keep track of.", true); return; }
-      const source = root.querySelector("#br-source").value;
-      const res = await call("routine_add", what, addWhen ? addWhen.value() || "every 2h" : "every 2h", source ? [source] : [], "");
-      if (res && !res.ok) toast(res.error, true);
-      else if (res) toast("Added: its first check learns what's there.");
-      refresh();
-    });
-    on(".br-edit", (b) => { const r = state.routines.find((x) => x.id === b.dataset.id); if (r) editRoutine(r); });
+    on("#br-add", () => routineDialog(null));
+    on(".br-edit", (b) => { const r = state.routines.find((x) => x.id === b.dataset.id); if (r) routineDialog(r); });
     on(".br-run", async (b) => { await call("routine_run", b.dataset.id); toast("Checking…"); });
     on(".br-pause", async (b) => { await call("routine_pause", b.dataset.id); refresh(); });
     on(".br-resume", async (b) => { await call("routine_resume", b.dataset.id); refresh(); });
