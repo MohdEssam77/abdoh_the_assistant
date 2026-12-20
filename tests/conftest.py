@@ -128,6 +128,13 @@ def fresh_ai_health():
 
 
 @pytest.fixture(autouse=True)
+def no_real_oneshot_ai(monkeypatch):
+    """Tests never ask a real AI (Codoh's orchestrator does by default, with the Claude Code on
+    this computer): no account answers, unless a test passes its own providers."""
+    monkeypatch.setattr("abdoh_core.ai.oneshot._PROVIDERS", {})
+
+
+@pytest.fixture(autouse=True)
 def no_real_antigravity(monkeypatch):
     """Tests never find or run a real Antigravity (`agy`): its setup finds none (tests give
     theirs a fake one)."""

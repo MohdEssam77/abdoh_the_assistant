@@ -183,6 +183,7 @@ class World:
             clock_fn=self.clock,
         )
         codoh.ask_ai = None
+        codoh.plan_with_ai = None
         return codoh
 
     def chat(self, **kwargs):
