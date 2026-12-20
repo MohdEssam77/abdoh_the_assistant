@@ -1396,7 +1396,7 @@ app passwords: Abdoh then says so, and you connect again with a new one. **Send 
 asking** (`mail_send_without_asking`, off) lets Abdoh send without reading the email back first.
 
 **Calendar: Connect with Google.** Google's page opens in the browser; pick your account and
-tick every box (your calendar's events, and the list of your calendars). Google may say
+tick every box (your calendar's events, the list of your calendars, and your contacts). Google may say
 **"Google hasn't verified this app"**: click **Advanced**, then **Go to Abdoh**. The sign-in
 comes back to Abdoh on 127.0.0.1; the tokens are kept encrypted for your Windows user in
 `google/tokens.bin`, refreshed when they're used, never logged or shown. **Disconnect**
@@ -1454,6 +1454,14 @@ are one question that names them (the whole list goes in the chat), and your yes
 all. The calendar connected here is used with every AI. Claude Code with its own Google
 Calendar connector uses that one first, and this one when the connector isn't ready or fails.
 
+**People by name.** "Email Sam that I'm late", "invite Lea to dinner on Friday": Abdoh finds the
+address in your Google Contacts (the ones you saved, not everyone you ever wrote to), with every
+AI. When several people fit it asks which one, and when nobody does it offers names that sound
+like it. An email to an address it looked up is always read back first, also with **Send email
+without asking** on. The contact list itself isn't sent to the AI. Connected Google before this
+existed? Press **Reconnect** in Settings → Email and calendar once, and tick the contacts box.
+Claude Code's own Gmail and Calendar connectors don't use this look-up.
+
 **Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
 dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free
 (never over you or its own answer). A meeting link goes into the chat. Your phone gets it too.
@@ -1471,12 +1479,12 @@ and calendar connected, the brief is your reminders.
 **The one-time Google setup (for whoever builds Abdoh).** A copy of Abdoh needs its own Google
 OAuth client; until it has one, the card says it isn't set up yet.
 1. In the Google Cloud console, make a project, and turn on the **Google Calendar API**
-   (APIs & Services → Library). Mail doesn't need Google's setup: it's IMAP with an app
+   and the **Google People API** (contacts) (APIs & Services → Library). Mail doesn't need Google's setup: it's IMAP with an app
    password.
 2. OAuth consent screen: **External**; the app's name (Abdoh), your email; add the scopes
-   `calendar.events` and `calendar.calendarlist.readonly`. Then **Publish app** to put it **In
+   `calendar.events`, `calendar.calendarlist.readonly` and `contacts.readonly`. Then **Publish app** to put it **In
    production**: in "Testing" every sign-in ends after 7 days. Unverified, up to 100 people can
-   use it; the calendar scopes are "sensitive", not "restricted", so Google's verification is
+   use it; these scopes are "sensitive", not "restricted", so Google's verification is
    free (a privacy policy page, a short video, a few days) and takes away the warning.
    The consent screen's Branding page needs the home page
    (`https://mohdessam77.github.io/abdoh_the_assistant/`), the privacy policy

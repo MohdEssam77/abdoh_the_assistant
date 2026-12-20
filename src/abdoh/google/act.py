@@ -30,6 +30,7 @@ from abdoh.google.calendar import (
     when,
 )
 from abdoh.google.calendar import lines as calendar_lines
+from abdoh.google.contacts import WhoError, with_addresses
 from abdoh.google.gmail import MARKS, everyone, lines, name_of
 
 log = logging.getLogger(__name__)
@@ -94,8 +95,10 @@ class MailChange:
     """One changing `ACTION mail` line. `ask_first(on_yes)`: the reply asks the user, and
     their own yes runs `on_yes`; `show(text)`: the whole mail on the board (and the phone)."""
 
-    def __init__(self, cfg, gmail, ask_first: Callable, show: Callable | None = None):
+    def __init__(self, cfg, gmail, ask_first: Callable, show: Callable | None = None,
+                 contacts=None):  # fmt: skip
         self.cfg = cfg
+        self.contacts = contacts  # names to addresses (contacts.py); None: not connected
         self.gmail = gmail
         self.ask_first = ask_first
         self.show = show
@@ -111,7 +114,10 @@ class MailChange:
         try:
             if verb == "send":
                 to, subject, text = (parts[1:4] + ["", "", ""])[:3]
-                return self._send(to, subject, "|".join(parts[3:]).strip() or text, mail_read)
+                to, looked_up = with_addresses(to, self.contacts)
+                # an address the user didn't give is always read back first
+                return self._send(to, subject, "|".join(parts[3:]).strip() or text,
+                                  mail_read or looked_up)  # fmt: skip
             if verb in ("reply", "reply_all"):
                 return self._reply(parts[1] if len(parts) > 1 else "", "|".join(parts[2:]).strip(),
                                    verb == "reply_all", mail_read)  # fmt: skip
@@ -122,6 +128,7 @@ class MailChange:
                 text = "|".join(parts[3:]).strip()
                 if not text and not subject:
                     return "I need what the draft says."
+                to, _ = with_addresses(to, self.contacts)
                 if to and not _addresses(to):
                     return NEED_SEND_ADDRESS.format(who=to)
                 self.gmail.send(to, subject, text, draft=True)
@@ -137,7 +144,7 @@ class MailChange:
                 return ""
             if verb == "trash":
                 return self._trash(parts[1] if len(parts) > 1 else "")
-        except GoogleError as e:
+        except (WhoError, GoogleError) as e:
             return str(e)
         return UNKNOWN
 
@@ -188,6 +195,7 @@ class MailChange:
     def _forward(self, parts: list[str], mail_read: bool) -> str:
         message_id, to = (parts[1:3] + ["", ""])[:2]
         note = "|".join(parts[3:]).strip()
+        to, _ = with_addresses(to, self.contacts)
         original = self.gmail.original(message_id)
         subject = original["subject"]
         if not subject.lower().startswith(("fwd:", "fw:")):
@@ -295,8 +303,9 @@ class CalendarChange:
     happens; inviting, changing and deleting ask first (`ask_first`, like MailChange)."""
 
     def __init__(self, calendar: Calendar, ask_first: Callable, show: Callable | None = None,
-                 now: Callable[[], datetime] | None = None):  # fmt: skip
+                 now: Callable[[], datetime] | None = None, contacts=None):  # fmt: skip
         self.calendar = calendar
+        self.contacts = contacts
         self.ask_first = ask_first
         self.show = show
         self._clock = now
@@ -323,11 +332,14 @@ class CalendarChange:
             return str(e)
         return CALENDAR_UNKNOWN
 
+    def _invited(self, guests: str) -> list[str]:
+        return _guests(with_addresses(guests, self.contacts)[0])
+
     def _add(self, title: str, start_text: str, end_text: str, place: str, guests: str) -> str:
         if not title:
             return "I need what to call it."
         start, end = span(start_text, end_text, self.calendar.zone)
-        invite = _guests(guests)
+        invite = self._invited(guests)
         said = spoken(start, end, self.now())
         if not invite:
             self.calendar.add(title, start, end, place)
@@ -365,7 +377,7 @@ class CalendarChange:
             changes["location"] = place
             said.append(f"put it at {place}")
         known = {str(a.get("email", "")).lower() for a in old["attendees"]}
-        invite = [g for g in _guests(guests) if g.lower() not in known]
+        invite = [g for g in self._invited(guests) if g.lower() not in known]
         if invite:
             changes["attendees"] = old["attendees"] + [{"email": g} for g in invite]
             said.append(f"invite {_together(invite)}")
