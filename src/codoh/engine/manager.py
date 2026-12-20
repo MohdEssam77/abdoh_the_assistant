@@ -3264,6 +3264,16 @@ class Codoh:
 
     # ----- what Abdoh is told about Codoh -----
 
+    def brief_for_abdoh(self) -> str:
+        """Short summary of Codoh's active chat for Abdoh's context prompt ("" if idle/none)."""
+        if self.viewing:
+            return self.brief(self.viewing)
+        with self._lock:
+            running = [cid for cid, c in self._chats.items() if c.running]
+        if running:
+            return self.brief(running[0])
+        return ""
+
     def brief(self, chat_id: str = "") -> str:
         """What Codoh's chat (the one the page shows) is doing, for Abdoh's Claude."""
         chat = self._chat(chat_id or self.viewing)
