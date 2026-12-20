@@ -814,10 +814,12 @@ FEATURES: list[dict] = [
     {
         "id": "codoh",
         "section": "codoh",
-        "title": "Codoh, your coding assistant",
+        "title": "Codoh, your separate coding app",
         "icon": "code",
         "line": "Open a folder and code with Claude, ChatGPT (Codex), Gemini (Antigravity) or OpenRouter.",
-        "what": "A full coding workspace for any folder on your own plans: models read, search, "
+        "what": "Codoh is an optional, separate coding app (run it with python -m codoh; its own "
+        "phone app is on port 8443) that Abdoh connects to when it's running. A full coding "
+        "workspace for any folder on your own plans: models read, search, "
         "edit and run commands with clear tool cards, inline diffs, and approvals before risky "
         "steps. Switch models with the model chip, point at files and folders with @, and Abdoh "
         "proactively speaks up when Codoh finishes or needs your OK while you are in another app. "
@@ -830,7 +832,7 @@ FEATURES: list[dict] = [
             "What is Codoh doing?",
         ],
         "steps": [
-            "Open Codoh (the </> page) and pick a project folder.",
+            "Start the Codoh app (python -m codoh) and pick a project folder.",
             "Ask it to build, fix, review or test your code.",
             "Allow or deny risky edits and commands as they appear.",
         ],
@@ -913,7 +915,7 @@ FEATURES: list[dict] = [
         "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
-            "Check “Next time, run steps without asking” to start multi-agent runs immediately.",
+            "In Codoh, check “Next time, run steps without asking” to start multi-agent runs immediately.",
             "You can also let two or three models discuss a design until they reach AGREED.",
         ],
     },
@@ -1085,7 +1087,7 @@ FEATURES: list[dict] = [
             "Menu → Camera during a call always sends what your phone camera sees — never falls back to the laptop screen.",
             "Swipe down from the top or tap × on any phone menu, controls or settings sheet to close it.",
             "The paperclip sends a photo or a file to the computer with your next message.",
-            "The </> button: Codoh on the phone, live, with Changes, Files, History and the Terminal.",
+            "Codoh has its own phone app (port 8443); Abdoh can still tell you what Codoh is doing.",
             "Menu → Notifications: answers, questions and timers come when the app is closed.",
             "Menu → Add to Siri: “Hey Siri, Ask Abdoh”, “Send to Abdoh”, and “Abdoh, look” for your phone screen.",
             "Tap and type on the screen: allow it in Permissions, then Control in the live view.",
