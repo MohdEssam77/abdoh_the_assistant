@@ -43,7 +43,7 @@
     has_munsit_key: false,
     autostart: false,
     app_dir: "~/.codoh",
-    version: "0.22.0",
+    version: "0.23.0",
   };
 
   let demoDictation = 0;  // the demo's dictation: one more word each time it's asked
