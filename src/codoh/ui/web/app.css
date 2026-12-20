@@ -361,12 +361,13 @@ select.input { padding-right: 28px; }
 }
 .st-qr {
   display: inline-block;
-  padding: 10px;
+  flex: none;
+  padding: 6px;
   border-radius: 12px;
   background: #fff;
   border: 1px solid var(--border);
 }
-.st-qr svg { display: block; width: 168px; height: 168px; }
+.st-qr svg { display: block; width: 236px; height: 236px; }
 .st-code {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
   font-size: 20px;

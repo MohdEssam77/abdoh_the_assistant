@@ -109,12 +109,14 @@ def parse_json(body: bytes, max_bytes: int = MAX_JSON) -> dict:
     return data
 
 
-def qr_svg(url: str, *, scale: int = 5, border: int = 2) -> str:
-    """Inline SVG QR code for a phone pairing URL."""
+def qr_svg(url: str, *, border: int = 4) -> str:
+    """Inline SVG QR code for a phone pairing URL. It has a viewBox and no size of its own, so a
+    page can show it at any size without cutting it off (a long address makes a bigger code).
+    The border is the 4 modules of white that scanners need around a code."""
     import segno
 
     return segno.make(url, error="m").svg_inline(
-        scale=scale, border=border, dark="#111", light="#fff"
+        border=border, dark="#111", light="#fff", omitsize=True
     )
 
 

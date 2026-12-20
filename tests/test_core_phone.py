@@ -201,6 +201,9 @@ def test_phone_http_base_auth_pairing_push_traversal_and_shared_assets(tmp_path)
     # QR SVG helper produces valid inline SVG
     svg = qr_svg("https://laptop.tail.ts.net:8443/#pair=ABCD-EFGH")
     assert svg.startswith("<svg") and "</svg>" in svg
+    # it scales to the page's box instead of being cut off by it (a long address: a bigger code)
+    tag = svg[: svg.index(">")]
+    assert "viewBox=" in tag and " width=" not in tag and " height=" not in tag
 
 
 def test_phone_http_server_live_round_trip(tmp_path):
