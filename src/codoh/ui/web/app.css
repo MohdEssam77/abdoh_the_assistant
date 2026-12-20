@@ -243,6 +243,10 @@ textarea.input { resize: vertical; min-height: 88px; line-height: 1.45; }
 .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .input.bad { border-color: var(--danger); }
 select.input { padding-right: 28px; }
+.st-pick { display: flex; align-items: center; gap: 8px; color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
+.st-pick > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-pick-mark { display: inline-flex; flex: none; color: var(--muted); }
+.st-pick-mark svg { width: 16px; height: 16px; }
 .tag {
   display: inline-flex;
   align-items: center;

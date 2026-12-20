@@ -531,9 +531,9 @@ function demoRoute(chat, text, route) {
     },
     codoh_cloud_setup: async () => ({ ok: true }),
     codoh_cloud_agents: async () => [
-      { agent: "claude", name: "Claude Code", why: "", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." },
-      { agent: "codex", name: "Codex", why: "", setup: "Connect GitHub there once and make an environment." },
-      { agent: "antigravity", name: "Antigravity", why: "Antigravity isn't installed.", setup: "Opens Antigravity in a window: finish its first questions and sign in." },
+      { agent: "claude", name: "Claude Code", ready: true, why: "", setup: "Each new project needs Claude's app on GitHub (github.com/apps/claude)." },
+      { agent: "codex", name: "Codex", ready: false, why: "", setup: "Connect GitHub there once and make an environment." },
+      { agent: "antigravity", name: "Antigravity", ready: false, why: "Antigravity isn't installed.", setup: "Opens Antigravity in a window: finish its first questions and sign in." },
     ],
     codoh_steps_edit: async (id, n, changes) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "steps");

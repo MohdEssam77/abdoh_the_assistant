@@ -71,7 +71,7 @@
     state.data = {
       settings: settings || App.settings || {},
       accounts: accounts || {},
-      models: models || { models: [] },
+      models: models || { accounts: [] },
       voiceModels: voiceModels || {},
       mics: mics || { devices: [], current: "", connected: true },
       phone: phone || {},
@@ -141,16 +141,29 @@
     );
   }
 
+  /* codoh_models() for the orchestrator's list: the plans that are ready, each with its models
+     as {value: "account::model", name}. */
+  function modelGroups(found) {
+    return ((found && found.accounts) || []).filter((g) => g.ready).map((g) => ({
+      label: g.plan ? `${g.name} (${g.plan})` : g.name,
+      models: (g.models || []).map((m) => ({ value: `${g.account}::${m.id}`, name: m.name || m.id })),
+    }));
+  }
+
   /* Each agent's cloud: can it run there, and where it's set up. Asked once per opening (it
      starts the agents' programs to see what they can do). */
   function cloudCard() {
     const rows = el("div", {}, el("p", { class: "lead" }, "Looking…"));
     const draw = (agents) => rows.replaceChildren(...agents.map((a) => el("div", { class: "row" },
       el("div", { class: "label" }, el("b", {}, a.name), el("small", {}, a.why || a.setup)),
-      statusTag(!a.why, "Available", "Not available", false),
-      el("button", { class: "btn small", type: "button", onclick: async () => { const r = await call("codoh_cloud_setup", a.agent); if (r && !r.ok) toast(r.error, true); } }, "Set up"))));
+      a.ready ? statusTag(true) : a.why ? statusTag(false, "", "Not available") : el("span", { class: "tag info" }, "Not tried yet"),
+      el("button", { class: "btn small", type: "button", onclick: async () => { const r = await call("codoh_cloud_setup", a.agent); if (r && !r.ok) toast(r.error, true); } }, a.ready ? "Open" : "Set up"))));
     if (state.cloudAgents) draw(state.cloudAgents);
-    call("codoh_cloud_agents").then((agents) => { if (Array.isArray(agents)) { state.cloudAgents = agents; draw(agents); } });
+    const ask = () => call("codoh_cloud_agents").then((agents) => { if (Array.isArray(agents)) { state.cloudAgents = agents; draw(agents); } });
+    ask();
+    // back from setting one up in another window: how it is now
+    const back = () => { if (rows.isConnected) ask(); else window.removeEventListener("focus", back); };
+    window.addEventListener("focus", back);
     return el("div", { class: "card" },
       el("h3", {}, "In the cloud"),
       el("p", { class: "lead" }, "A chat can run on the agent's own cloud, with the same plan, on a copy of your work in a temporary GitHub branch. Each needs GitHub connected once."),
@@ -252,30 +265,29 @@
     );
 
     // 2. Orchestrator & Planning
-    const modelsList = (d.models && d.models.models) || [];
     const curAcc = settings.orchestrator_account || "";
     const curMod = settings.orchestrator_model || "";
     const curVal = curAcc && curMod ? `${curAcc}::${curMod}` : "";
-    const orchSelect = el("select", { class: "input" },
-      el("option", { value: "" }, "Auto (follow active chat / account order)"),
-      ...modelsList.map((m) => {
-        const val = `${m.account}::${m.id || m.name}`;
-        const opt = el("option", { value: val }, `${m.name || m.id} (${m.account})`);
-        if (val === curVal) opt.selected = true;
-        return opt;
-      })
-    );
-    if (curVal && ![...orchSelect.options].some((o) => o.value === curVal)) {
-      const custom = el("option", { value: curVal }, `${curMod} (${curAcc})`);
-      custom.selected = true;
-      orchSelect.append(custom);
-    }
-    orchSelect.addEventListener("change", async () => {
-      const [a, m] = orchSelect.value ? orchSelect.value.split("::") : ["", ""];
-      const r = await call("set_orchestrator", a || "", m || "");
+    const groups = modelGroups(d.models);
+    const chosen = groups.flatMap((g) => g.models).find((m) => m.value === curVal);
+    const AUTO = "Auto (follow active chat / account order)";
+    const setOrchestrator = async (value) => {
+      const at = value.indexOf("::");
+      const r = await call("set_orchestrator", value.slice(0, Math.max(0, at)), at < 0 ? "" : value.slice(at + 2));
       if (r && r.ok) toast("Orchestrator model updated.");
       await refreshData();
-    });
+      if (state.tab === "ai") renderTab();
+    };
+    const pickModel = (m) => ({ label: m.name, id: m.value, selected: m.value === curVal, run: () => setOrchestrator(m.value) });
+    const orchPick = el("button", { class: "input st-pick", type: "button", "aria-haspopup": "menu", "aria-label": "Orchestrator model",
+      onclick: () => window.Codoh.list(orchPick, [
+        { options: [{ label: AUTO, selected: !curVal, run: () => setOrchestrator("") }] },
+        ...groups.map((g) => ({
+          title: g.label, options: g.models.map(pickModel), search: g.models.length > 40 ? "Find a model" : "",
+          empty: g.models.length ? "" : "Its models are still loading",
+        })),
+      ]) },
+    el("span", {}, chosen ? chosen.name : curVal ? `${curMod} (${curAcc})` : AUTO), el("span", { class: "st-pick-mark", html: svg("down") }));
 
     const order = Array.isArray(settings.ai_order) ? [...settings.ai_order] : [];
     const moveOrder = async (idx, delta) => {
@@ -294,7 +306,7 @@
       el("p", { class: "lead" }, "Pick which model handles planning, triage, side answers, titles, and commit messages."),
       el("div", { class: "field" },
         el("label", {}, "Orchestrator model"),
-        orchSelect
+        orchPick
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
@@ -808,6 +820,7 @@
     }
     state.tabBar = el("div", { class: "st-tabs" });
     state.content = el("div", { class: "st-content" }, el("p", { class: "muted" }, "Loading settings…"));
+    state.content.addEventListener("wheel", () => window.Codoh && window.Codoh.closeList(), { passive: true });
     const wrap = el("div", { class: "st-page" }, state.tabBar, state.content);
     renderTabsBar();
     state.dialog = openModal({
@@ -832,6 +845,7 @@
 
   window.CodohSettings = {
     open,
+    modelGroups,
     onDownload(dl) {
       if (state.data.voiceModels && dl) {
         state.data.voiceModels.download = dl;

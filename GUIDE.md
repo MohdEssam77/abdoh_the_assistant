@@ -655,7 +655,9 @@ More messages go on in the same task until you bring its work back. The temporar
 GitHub until you delete it. Steps with several models always run on your computer.
 
 What each agent needs, once (**Set up the cloud** in the same menu, or Settings → AI → In the
-cloud, says what's missing and opens the right page or window):
+cloud, says what's missing and opens the right page or window). That list says **Ready** once a
+task has started there (for Antigravity: once its first questions are answered), **Not tried yet**
+when all is well on this PC but Codoh can't see whether GitHub is connected there, or what's wrong:
 
 | Agent | Set up | Good to know |
 |---|---|---|

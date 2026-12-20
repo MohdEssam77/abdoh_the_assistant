@@ -640,6 +640,52 @@ def test_claude_that_was_never_in_a_terminal_asks_its_questions_in_a_window(
     assert len(opened) == 1 and not world.codoh.cloud_setup("opencode")["ok"]
 
 
+def test_antigravitys_first_questions_are_read_from_its_own_note(tmp_path):
+    note = tmp_path / ".gemini" / "antigravity-cli" / "cache" / "onboarding.json"
+    note.parent.mkdir(parents=True)
+    for text, done, new in (
+        (None, None, False),  # it never said: starting it will tell
+        ("{broken", None, False),
+        ("[]", None, False),
+        ('{"onboardingComplete": false}', False, True),
+        ('{"onboardingComplete": true}', True, False),
+    ):
+        if text is not None:
+            note.write_text(text, encoding="utf-8")
+        assert cloud.first_questions_done(tmp_path) is done
+        assert cloud.new_to_terminal("antigravity", tmp_path) is new
+    trust = "Do you trust the contents of this folder?"
+    assert "Antigravity asks once" in cloud.needs_you(trust, "antigravity")
+    assert "Claude Code" in cloud.needs_you(trust)
+
+
+def test_the_settings_say_whose_cloud_is_ready(cloudy, monkeypatch):
+    why = {"codex": "", "claude": "", "antigravity": ""}
+    done = [None]
+    monkeypatch.setattr(cloudy.codoh, "cloud_why_not", lambda a, account, folder=None: why[a])
+    monkeypatch.setattr(cloud, "first_questions_done", lambda: done[0])
+
+    def ready():
+        return [a["agent"] for a in cloudy.codoh.cloud_agents() if a["ready"]]
+
+    assert ready() == []  # nothing is wrong, and nothing shows that it works either
+    done[0] = True
+    assert ready() == ["antigravity"]
+
+    chat = cloudy.codoh._chat(cloudy.new_chat())
+    cloudy.codoh._cloud_changed(
+        chat, {"new": True, "agent": "claude", "id": "", "state": "running"}
+    )
+    assert ready() == ["antigravity"]  # it's only being started
+    cloudy.codoh._cloud_changed(chat, {"id": "session_1"})
+    assert ready() == ["claude", "antigravity"]
+    cloudy.codoh._cloud_changed(chat, {"state": "failed"})
+    assert ready() == ["claude", "antigravity"]  # that task failed; its cloud works
+
+    why["claude"] = "Claude Code isn't installed."
+    assert ready() == ["antigravity"]
+
+
 def test_claude_without_github_is_never_told_to_upload_the_repository(project):
     asked = (
         "Upload this repository to Anthropic?\nThis cloud session isn't starting from GitHub, so "

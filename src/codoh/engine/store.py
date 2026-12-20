@@ -96,6 +96,19 @@ class CodohStore:
         rest = [f for f in self.folders() if Path(f["path"]) != Path(path)]
         _write(self.root / "folders.json", rest)
 
+    # ----- the cloud -----
+
+    def cloud_worked(self) -> dict:
+        """The agents a cloud task has started for: {agent: when}."""
+        found = _read(self.root / "cloud.json", {})
+        return found if isinstance(found, dict) else {}
+
+    def note_cloud_worked(self, agent: str) -> None:
+        with self._index_lock:
+            found = self.cloud_worked()
+            if agent not in found:
+                _write(self.root / "cloud.json", {**found, agent: self._clock()})
+
     # ----- chats -----
 
     def _chat_path(self, chat_id: str) -> Path:
