@@ -2471,27 +2471,57 @@ function duck(on) {
 }
 
 /* ---------- where Abdoh's voice plays ----------
-   Chrome on Android can send the sound to one output (the speaker, earpiece or a headset) with
-   setSinkId. An iPhone's browser can't: there it follows the phone's own choice (Control Center,
-   the AirPlay button), so the list says that instead. The phone's built-in voice, used when the
-   computer has no natural voice, follows the phone's choice everywhere. */
+   During a call a phone ties the sound to the microphone in use: on Android the "Speakerphone",
+   "Headset earpiece" and Bluetooth entries of the microphone list are the real switch, and on an
+   iPhone the phone's own microphone plays on its speaker while a headset's plays in the headset.
+   So on a call we offer those and open the microphone again on the one you pick. Where only
+   outputs can be picked (a computer's browser) setSinkId does it. Not every phone allows either:
+   then the note says where the phone's own switch is. */
 
 const SINK_KEY = "abdoh.speaker";
+const CALL_MIC_KEY = "abdoh.callMic";
+const ROUTE_NAMES = [[/speaker ?phone/i, "Phone speaker"], [/earpiece/i, "Phone earpiece"], [/bluetooth|airpods|buds/i, ""],
+  [/wired|headset|headphone/i, "Headphones"], [/^(iphone|ipad).*mic/i, "Phone speaker"]];
 
-function canPickSpeaker() {
-  const ctx = audioContext();
-  return !!(ctx && typeof ctx.setSinkId === "function");
+function kept(key) {
+  try { return localStorage.getItem(key) || ""; } catch (error) { return ""; }
+}
+function keep(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) { /* private mode */ }
 }
 
-async function useSpeaker(id) {
-  const ctx = audioContext();
-  if (!ctx || typeof ctx.setSinkId !== "function") return false;
-  try {
-    await ctx.setSinkId(id || "");
-    return true;
-  } catch (error) {
-    return false;
+function routeName(label) {
+  for (const [match, name] of ROUTE_NAMES) if (match.test(label)) return name || label;
+  return label;
+}
+
+/* What can be picked now: [{kind, id, label, on}]. */
+async function soundRoutes() {
+  if (DEMO) return [{ kind: "mic", id: "a", label: "Phone speaker", on: true }, { kind: "mic", id: "b", label: "Headphones" }];
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+  let all = [];
+  try { all = await navigator.mediaDevices.enumerateDevices(); } catch (error) { return []; }
+  const real = (kind) => all.filter((d) => d.kind === kind && d.label && !["default", "communications"].includes(d.deviceId));
+  const mics = real("audioinput");
+  if (call.on && call.stream && mics.length > 1 && /android|iphone|ipad|mobile/i.test(navigator.userAgent)) {
+    const track = call.stream.getAudioTracks()[0];
+    const now = track && track.getSettings ? track.getSettings().deviceId : "";
+    return mics.map((d) => ({ kind: "mic", id: d.deviceId, label: routeName(d.label), on: d.deviceId === now }));
   }
+  const ctx = audioContext();
+  if (!ctx || typeof ctx.setSinkId !== "function") return [];
+  const now = typeof ctx.sinkId === "string" ? ctx.sinkId : "";
+  return real("audiooutput").map((d) => ({ kind: "output", id: d.deviceId, label: d.label, on: d.deviceId === now }));
+}
+
+async function useRoute(route) {
+  if (DEMO) return true;
+  if (route.kind === "mic") return changeCallMic(route.id);
+  try {
+    await audioContext().setSinkId(route.id);
+    keep(SINK_KEY, route.id);
+    return true;
+  } catch (error) { return false; }
 }
 
 async function openSpeakers() {
@@ -2499,32 +2529,22 @@ async function openSpeakers() {
   const list = $("#speaker-list");
   const note = $("#speaker-note");
   sheet.hidden = false;
-  let outputs = [];
-  if (!DEMO && canPickSpeaker() && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-    try {
-      outputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput");
-    } catch (error) { /* none listed */ }
-  }
-  if (DEMO) outputs = [{ deviceId: "", label: "Phone speaker" }, { deviceId: "buds", label: "Headphones" }];
-  if (!outputs.length) {
-    list.replaceChildren();
-    note.textContent = canPickSpeaker()
-      ? "No other output is listed right now. Connect or disconnect headphones and try again."
-      : "This browser can't pick one. On an iPhone, open Control Center and tap the AirPlay button in the sound box to choose the speaker or headphones; Abdoh follows it.";
-    return;
-  }
-  let chosen = "";
-  try { chosen = localStorage.getItem(SINK_KEY) || ""; } catch (error) { /* private mode */ }
-  list.replaceChildren(...outputs.map((d, i) => el("button", {
-    class: "opt", type: "button", role: "radio", "aria-checked": String(d.deviceId === chosen || (!chosen && !d.deviceId) || (!chosen && !i)),
+  const routes = await soundRoutes();
+  const iphone = /iphone|ipad/i.test(navigator.userAgent);
+  const help = iphone
+    ? "If the sound doesn't move, open Control Center and choose the speaker or headphones in the sound box."
+    : "If the sound doesn't move, choose it in the phone's own sound settings (the volume button's menu).";
+  list.replaceChildren(...routes.map((route) => el("button", {
+    class: "opt", type: "button", role: "radio", "aria-checked": String(!!route.on),
     onclick: async () => {
-      const ok = DEMO || await useSpeaker(d.deviceId);
-      try { localStorage.setItem(SINK_KEY, d.deviceId); } catch (error) { /* private mode */ }
-      note.textContent = ok ? "" : "The browser wouldn't switch. Choose it in Control Center or the phone's sound settings.";
-      if (ok) { sheet.hidden = true; toast(`Voice on ${d.label || "that output"}`); }
+      if (!await useRoute(route)) { note.textContent = `The browser wouldn't switch. ${help}`; return; }
+      sheet.hidden = true;
+      toast(`Sound on ${route.label}`);
     },
-  }, el("span", {}, d.label || "Output"), el("span", {}, (d.deviceId === chosen || (!chosen && !i)) ? "✓" : ""))));
-  note.textContent = "";
+  }, el("span", {}, route.label), el("span", {}, route.on ? "✓" : ""))));
+  note.textContent = routes.length ? help : `Nothing to choose from here. ${iphone
+    ? "Open Control Center and choose the speaker or headphones in the sound box."
+    : "Connect headphones, or use the phone's own sound settings."}`;
 }
 
 function silence() {
@@ -2550,12 +2570,13 @@ const NO_MIC = { shown: true, message: "The microphone can't be used here. Open 
 /* The microphone (null in the demo). Throws a message for people.
    On calls (`forCall`), disable browser autoGainControl so distant strangers in public aren't
    boosted during quiet pauses while echoCancellation + noiseSuppression stay on. */
-async function openMic({ forCall = false } = {}) {
+async function openMic({ forCall = false, device = "" } = {}) {
   if (DEMO) return null;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw NO_MIC;
   try {
     return await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: !forCall } });
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: !forCall,
+        ...(device ? { deviceId: { ideal: device } } : {}) } });
   } catch (error) {
     throw { shown: true, message: error && error.name === "NotAllowedError"
       ? "Abdoh may not use the microphone. Allow it for Abdoh (Settings → Safari → Microphone on an iPhone), then try again."
@@ -2788,7 +2809,7 @@ async function startCall() {
   $("#menu").hidden = true;
   let stream;
   try {
-    stream = await openMic({ forCall: true });
+    stream = await openMic({ forCall: true, device: kept(CALL_MIC_KEY) });
   } catch (error) {
     return failed(error);
   }
@@ -2816,15 +2837,52 @@ async function startCall() {
       call.source.connect(call.node);
     }
     call.node.connect(ctx.destination); // silent: it only runs while connected
-    for (const track of stream.getTracks()) {
-      track.addEventListener("ended", () => endCall("The call ended: the microphone stopped."));
-    }
+    watchMic(stream);
   }
   $("#call").hidden = false;
   dockCall(); // the screen, the board or Codoh is up: the call joins it as a bar
   call.timer = setInterval(showCall, 100);
   keepAwake(true);
   listen();
+}
+
+function watchMic(stream) {
+  for (const track of stream.getTracks()) {
+    track.addEventListener("ended", () => { if (call.stream === stream) endCall("The call ended: the microphone stopped."); });
+  }
+}
+
+/* The call goes on with another microphone, and the phone's sound follows it. A phone has one
+   microphone open at a time, so the old one is let go first; if the new one won't open, the call
+   takes the phone's usual one again. */
+async function changeCallMic(id) {
+  if (!call.on || !call.stream) return false;
+  const old = call.stream;
+  call.stream = null;
+  old.getTracks().forEach((track) => track.stop());
+  let stream = null, ok = true;
+  try {
+    stream = await openMic({ forCall: true, device: id });
+  } catch (error) {
+    ok = false;
+    try { stream = await openMic({ forCall: true }); } catch (again) { /* none at all */ }
+  }
+  if (!call.on) { // hung up meanwhile
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+    return ok;
+  }
+  if (!stream) { endCall("The call ended: the microphone stopped."); return false; }
+  const ctx = audioContext();
+  if (call.source) call.source.disconnect();
+  call.stream = stream;
+  call.source = ctx.createMediaStreamSource(stream);
+  call.source.connect(call.hp || call.node);
+  stream.getAudioTracks().forEach((track) => { track.enabled = !call.muted; });
+  if (ctx.state !== "running") ctx.resume().catch(() => {}); // a phone pauses it while the sound moves
+  watchMic(stream);
+  if (["listening", "hearing"].includes(call.state)) listen();
+  if (ok) keep(CALL_MIC_KEY, id);
+  return ok;
 }
 
 /* Your turn: wait for you to talk (hands-free) or wait for your tap (Public Tap-to-talk). */
@@ -3058,6 +3116,7 @@ function endCall(why = "") {
   S.cut = S.asked;
   if (busy) api("POST", "/api/stop").catch(() => {});
   call.minimized = false;
+  $("#speaker-sheet").hidden = true;
   $("#call").hidden = true;
   dockCall();
   note(why || `Call with Abdoh · ${clock(seconds)}`);
