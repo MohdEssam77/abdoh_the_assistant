@@ -106,7 +106,12 @@
   width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 10px; border: 0; border-radius: 9px;
   background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
-.cx-chat:hover { background: var(--hover); }
+.cx-chat-row { position: relative; }
+.cx-chat-row:hover .cx-chat:not(.active) { background: var(--hover); }
+/* the chat's ⋯ takes the place of its time */
+.cx-chat-more { position: absolute; right: 5px; top: 50%; width: 24px; height: 24px; transform: translateY(-50%); opacity: 0; }
+.cx-chat-row:hover .cx-chat-more, .cx-chat-more:focus-visible { opacity: 1; }
+.cx-chat-row:hover .cx-chat small, .cx-chat-row:has(.cx-chat-more:focus-visible) .cx-chat small { visibility: hidden; }
 .cx-chat.active { background: var(--accent-soft); }
 .cx-chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-chat small { color: var(--faint); font-size: 11.5px; }

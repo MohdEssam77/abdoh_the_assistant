@@ -610,6 +610,9 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 is hidden): the phone app, the link to Abdoh, spoken alerts on or off, themes, settings
 (**Ctrl+,**) and the version.
 
+**A chat's own menu** is the ⋯ above it, and on each chat in the list when you point at it (or
+right-click it): rename, name it with AI, open its folder, delete. The open chat stays open.
+
 **Themes** (Settings → Themes): five dark ones (Indigo Night, Abdoh Night, Neon Sunset, Deep Ocean,
 Ember), five light ones (Indigo Day, Abdoh Day, Cherry Blossom, Citrus, Lagoon), or follow Windows.
 A click colours the window and the phone app at once.
