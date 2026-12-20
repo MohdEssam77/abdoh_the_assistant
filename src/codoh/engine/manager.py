@@ -1200,7 +1200,7 @@ class Codoh:
         if chat is None:
             return {"ok": False, "error": "That chat isn't there."}
         if self.ask_ai is None:
-            return {"ok": False, "error": "Abdoh's AI isn't ready to name it."}
+            return {"ok": False, "error": "No AI is ready to name it: see Settings → AI."}
         with chat.lock:
             said = [i.get("text") or "" for i in chat.items if i.get("kind") == "user"]
             answers = [i.get("text") or "" for i in chat.items if i.get("kind") == "assistant"]
@@ -1212,7 +1212,7 @@ class Codoh:
         tail = "\n…\n".join(a[:400] for a in answers[-2:] if a)
         name = self._ask_name(chat_titles.prompt(first, folder, tail))
         if not name:
-            return {"ok": False, "error": "Abdoh's AI didn't come up with a name."}
+            return {"ok": False, "error": "The AI didn't come up with a name."}
         with chat.lock:
             chat.data["title"] = name
             chat.data["title_by"] = "ai"

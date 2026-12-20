@@ -35,7 +35,7 @@ FAILED = "{who} couldn't do the task."
 STOPPED = "Stopped."
 NO_WORKER = (
     "The agent that does that for this AI account isn't ready. If it's being set up, ask me "
-    "again in a minute; Codoh's page shows it."
+    "again in a minute; Settings → AI shows it."
 )
 # What the agent is told: the task, the user's words, and the rules Abdoh's own AI has.
 TASK = """You are working for Abdoh, a voice assistant, on one task for its user. Do it with \

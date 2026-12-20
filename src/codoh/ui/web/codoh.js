@@ -1451,7 +1451,7 @@
       el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title), el("small", {}, ago(chat.updated)))) : null);
   }
 
-  /* A chat whose name just changed (Abdoh's AI named it, story 235): its name fades in once. */
+  /* A chat whose name just changed (Codoh's AI named it, story 235): its name fades in once. */
   function fresh(chat) {
     const seen = C.names || (C.names = {});
     const before = seen[chat.id];
@@ -2896,7 +2896,7 @@
       { label: "Amend the last commit", icon: "pencil", line: "Adds what's staged to it; an empty message keeps its message", run: () => commitNow({ amend: true }) },
       { label: "Stash all changes", icon: "box", run: stashNow },
     ] }], "down") }, icon("down", "small"));
-    const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with Abdoh's AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
+    const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
     box.replaceChildren(head, banner, el("div", { class: "cx-commit" }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }, commitBtn, more)));
 
     // the files, in groups

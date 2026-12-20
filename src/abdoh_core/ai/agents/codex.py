@@ -38,8 +38,7 @@ MIN_VERSION = (0, 159, 0)  # the app-server protocol Codoh speaks (T3 Code's min
 START_FAILED = "Codoh couldn't start Codex."
 DIED = "Codex stopped unexpectedly."
 NOT_SIGNED_IN = (
-    "Codex isn't signed in to your ChatGPT plan: sign in under Settings → AI → ChatGPT plan "
-    "→ Coding in Codoh."
+    "Codex isn't signed in to your ChatGPT plan: sign in under Settings → AI → ChatGPT plan."
 )
 NO_SANDBOX = (
     "Codex's sandbox couldn't be set up on this computer ({error}), so every command and "

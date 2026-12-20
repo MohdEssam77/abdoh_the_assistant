@@ -832,7 +832,7 @@ FEATURES: list[dict] = [
             "What is Codoh doing?",
         ],
         "steps": [
-            "Start the Codoh app (python -m codoh) and pick a project folder.",
+            "Open the Codoh app (it has its own installer) and pick a project folder.",
             "Ask it to build, fix, review or test your code.",
             "Allow or deny risky edits and commands as they appear.",
         ],
@@ -840,7 +840,7 @@ FEATURES: list[dict] = [
         "needs": "tools",
         "tips": [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
-            "Proactive Codoh alerts are on by default (Settings → Conversation → Proactive Codoh alerts).",
+            "Abdoh speaks Codoh's alerts by default (Settings → Codoh (Coding App)).",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
             "Removing a project deletes its chats after asking; the folder and its files stay.",
         ],
