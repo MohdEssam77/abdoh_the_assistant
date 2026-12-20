@@ -693,6 +693,18 @@
       el("h3", {}, "General"),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Where new chats run"),
+          el("small", {}, "On this computer, in the cloud, or let Codoh choose for each chat. You can change it per chat. Cloud isn't connected yet, so chats run here for now.")
+        ),
+        (() => {
+          const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Where new chats run" },
+            [["local", "On this computer"], ["cloud", "In the cloud"], ["auto", "Let Codoh choose"]].map(([v, l]) => el("option", { value: v, selected: (settings.run_where || "local") === v }, l)));
+          pick.addEventListener("change", async () => { await call("save_settings", { run_where: pick.value }); await refreshData(); });
+          return pick;
+        })()
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Start at login"),
           el("small", {}, "Launch Codoh minimized in the system tray when you sign in.")
         ),

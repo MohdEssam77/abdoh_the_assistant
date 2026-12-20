@@ -113,6 +113,7 @@ class CodohConfig:
 
     # Voice & Dictation
     voice_notify: bool = True
+    run_where: str = "local"  # local | cloud | auto: where new chats run their agent
     call_barge_in: bool = True  # talking over Codoh on a call stops it
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"
@@ -218,6 +219,9 @@ def _validate(cfg: CodohConfig) -> CodohConfig:
     if cfg.theme not in themes.NAMES:
         log.warning("Unknown theme %r; using 'system'", cfg.theme)
         cfg.theme = "system"
+    if cfg.run_where not in ("local", "cloud", "auto"):
+        log.warning("Unknown run_where %r; using 'local'", cfg.run_where)
+        cfg.run_where = "local"
     if cfg.tts_engine not in TTS_ENGINES:
         log.warning("Unknown tts_engine %r; using 'piper'", cfg.tts_engine)
         cfg.tts_engine = "piper"

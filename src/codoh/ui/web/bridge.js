@@ -27,6 +27,7 @@
     default_effort: "",
     voice_notify: true,
     call_barge_in: true,
+    run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
     mic_device: "",
@@ -247,7 +248,7 @@
     const skip = Number(args.skip || 0);
     return { ok: true, commits: skip ? [] : found, width, more: false, head: commits[0].hash, upstream: "origin/fix/forecast-nan" };
   };
-  const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, created: c.created, updated: c.updated, running: c.running });
+  const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -505,6 +506,7 @@ function demoRoute(chat, text, route) {
       }
       if (changes.mode) chat.mode = changes.mode;
       if (changes.effort !== undefined) chat.effort = changes.effort;
+      if (changes.where !== undefined) chat.where = changes.where;
       return { ok: true, chat: summaryOf(chat) };
     },
     codoh_steps_edit: async (id, n, changes) => {
@@ -728,6 +730,7 @@ function demoRoute(chat, text, route) {
         orchestrator_account: settings.orchestrator_account,
         orchestrator_model: settings.orchestrator_model,
         steps_at_once: settings.steps_at_once,
+        cloud_ready: false,
         openrouter_credit: null,
       };
     },

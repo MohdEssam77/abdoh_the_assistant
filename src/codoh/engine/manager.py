@@ -25,7 +25,7 @@ from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.away import Presence
 from codoh.config import AI_ORDER, CodohConfig, ai_order
-from codoh.engine import DEFAULT_MODE, EFFORTS, MODES, cards, git, triage
+from codoh.engine import DEFAULT_MODE, EFFORTS, MODES, cards, git, triage, where
 from codoh.engine import mentions as codoh_mentions
 from codoh.engine import questions as codoh_questions
 from codoh.engine import side as codoh_side
@@ -371,8 +371,8 @@ class Chat:
 
     def summary(self) -> dict:
         return {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
-                                               "account", "model", "mode", "effort", "created",
-                                               "updated")}  # fmt: skip
+                                               "account", "model", "mode", "effort", "where",
+                                               "where_note", "created", "updated")}  # fmt: skip
 
 
 def _copied(item: dict) -> dict:
@@ -706,6 +706,7 @@ class Codoh:
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited),
             "steps_at_once": _cfg_steps_at_once(self.cfg),
+            "cloud_ready": self.cloud_ready(),
         }
 
     # ----- folders -----
@@ -1068,6 +1069,7 @@ class Codoh:
             "model": model,
             "mode": mode if mode in MODES else _cfg_default_mode(self.cfg),
             "effort": _cfg_default_effort(self.cfg),
+            "where": where.choice(getattr(self.cfg, "run_where", where.DEFAULT)),
             "created": now,
             "updated": now,
             "sessions": {},
@@ -1405,6 +1407,26 @@ class Codoh:
             on_event=on_event,
         )
 
+    def cloud_ready(self) -> bool:
+        return where.cloud_ready(self.runner)
+
+    def _where_target(self, chat: Chat, text: str = "") -> ExecutionTarget:
+        """The target a chat's agent starts on: this computer, or the cloud when the chat is set
+        to it (or Codoh judges it better) and a cloud runner is connected."""
+        kind, why = where.decide(chat.data.get("where"), text, chat.data, self.cloud_ready())
+        base = chat.execution_target()
+        if kind == where.CLOUD:
+            return ExecutionTarget(
+                kind=kind,
+                folder=base.folder,
+                branch=base.branch,
+                remote_repo=base.remote_repo,
+                worktree=base.worktree,
+            )
+        if why:  # asked for the cloud, ran here: the chat says so once
+            chat.data["where_note"] = why
+        return base
+
     def _agent(self, chat: Chat):
         """The chat's agent, started for its account (RuntimeError when that isn't there),
         with its own session in the chat."""
@@ -1415,7 +1437,7 @@ class Codoh:
         if chat.proc is not None:
             chat.proc.close()
         on_event = lambda event: self._on_event(chat, event)  # noqa: E731
-        target = chat.execution_target()
+        target = self._where_target(chat)
         if data["account"] == "openrouter":
             chat.proc = self._openrouter_agent(chat, kind, target, on_event)
         else:
@@ -3488,6 +3510,9 @@ class Codoh:
                         data["model"] = model
                         if chat.proc is not None:
                             chat.proc.set_model(model)
+                if "where" in changes:
+                    data["where"] = where.choice(changes["where"], data.get("where", where.DEFAULT))
+                    data.pop("where_note", None)
                 if changes.get("agent") and changes["agent"] != data["agent"]:
                     refused = self._runner(chat, str(changes["agent"]))
                     if refused:

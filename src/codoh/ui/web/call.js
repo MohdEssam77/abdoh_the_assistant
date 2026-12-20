@@ -25,7 +25,7 @@
     S.root.querySelector(".call-state").textContent = S.error || LABELS[shown] || "Listening";
     S.root.querySelector(".call-time").textContent = S.error ? "" : timingText(S.timing);
     const log = S.root.querySelector(".call-lines");
-    log.replaceChildren(...S.lines.slice(-6).map((l) => el("p", { class: `call-line ${l.who}` }, el("b", {}, l.who === "you" ? "You" : "Codoh"), " ", l.text)));
+    log.replaceChildren(...S.lines.slice(-6).map((l) => el("p", { class: `call-line call-${l.who}` }, el("b", {}, l.who === "you" ? "You" : "Codoh"), " ", l.text)));
     log.scrollTop = log.scrollHeight;
     const mute = S.root.querySelector(".call-mute");
     mute.textContent = S.muted ? "Unmute" : "Mute";

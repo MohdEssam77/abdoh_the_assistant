@@ -94,6 +94,8 @@
     steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+    monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    cloud: '<path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>',
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
@@ -1883,6 +1885,8 @@
         modelPill,
         el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
           icon(mode[3]), mode[1], icon("down", "small")),
+        el("button", { class: "cx-pill", id: "cx-where-pill", type: "button", title: chat.where_note || "Where it runs", onclick: whereMenu },
+          icon(whereOf(chat)[3]), (chat.where || "local") === "local" ? "Here" : whereOf(chat)[0] === "cloud" ? "Cloud" : "Auto", icon("down", "small")),
         el("button", { class: "cx-pill", id: "cx-effort-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
           icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
@@ -2216,6 +2220,22 @@
   function modeMenu(e) {
     popover(e.currentTarget, [{ title: "How Codoh may act", options: MODES.map(([value, label, line, ic]) => ({
       label, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
+    })) }]);
+  }
+
+  const WHERE = [
+    ["local", "On this computer", "Runs here, in your folder", "monitor"],
+    ["cloud", "In the cloud", "Keeps going while your computer is off", "cloud"],
+    ["auto", "Let Codoh choose", "Long jobs go to the cloud, quick ones stay here", "sparkle"],
+  ];
+  const whereOf = (chat) => WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
+
+  function whereMenu(e) {
+    const ready = Boolean(C.state && C.state.cloud_ready);
+    popover(e.currentTarget, [{ title: "Where it runs", options: WHERE.map(([value, label, line, ic]) => ({
+      label, icon: ic, selected: (C.chat.where || "local") === value,
+      line: value !== "local" && !ready ? "Cloud isn't connected yet: this runs on your computer" : line,
+      run: () => configure({ where: value }),
     })) }]);
   }
 

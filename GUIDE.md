@@ -619,6 +619,23 @@ and runs on the graphics card when Abdoh has downloaded the full-size model for 
 microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
 listens with Windows' default one.
 
+**Voice calls** (the phone-handset button next to the microphone, and on the phone app next to
+its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
+over it. Quick things are answered at once without asking an AI: "what is Codoh doing?", "stop",
+"yes" or "no" when it is waiting for an approval, "hang up". Anything else goes to Codoh's
+orchestrator AI, which answers in a sentence or two and can act ("tell it to add a test"). Mute
+and End are on the call window; **Esc** ends it. Settings → Voice → "Talk over Codoh on a call"
+turns talking-over off (use it if Codoh cuts itself off on loud speakers; headphones are best).
+It needs a speech model (Settings → Voice & Dictation). On the desktop the call uses your
+microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
+only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
+
+**Where a chat runs** (the "Here / Cloud / Auto" button in the composer, and Settings → General
+for new chats): on this computer, in the cloud, or **Let Codoh choose** (long jobs such as "migrate
+every page" go to the cloud, quick ones stay here). Cloud isn't connected yet, so for now every
+choice runs on your computer and the button says so; the choice is kept, ready for when a cloud
+runner is added.
+
 **Codoh** is a coding assistant like
 Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "find and fix the
 bug in the forecast", "write tests for the parser", "review my uncommitted changes". The model
@@ -2069,6 +2086,15 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- **Voice calls are tried only with test audio so far.** The turn-taking is tested with a scripted
+  microphone, not yet in a long real call. Codoh's talking-over check learns how loud its own voice
+  is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
+  speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
+  speed comes from short answers and the instant ones above.
+- **TODO(blocked): cloud execution.** "Cloud" and "Let Codoh choose" are in place, but no cloud
+  runner is connected (Claude Code's `--cloud` and similar can't be tried without a signed-in
+  account), so those chats run on the computer.
 
 - Drawing on the screen and AI mouse/keyboard control are Windows only, and marks don't show
   over a game in exclusive full screen. Keeping marks out of screenshots needs Windows 10

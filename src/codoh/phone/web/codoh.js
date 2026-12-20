@@ -637,7 +637,7 @@ window.PhoneCodoh = (() => {
       el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
     document.body.appendChild(root);
     const show = (s) => { call_.state = s; root.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
-    const say = (who, text) => { lines.appendChild(el("p", { class: who }, el("b", {}, who === "you" ? "You" : "Codoh"), " ", text)); while (lines.children.length > 6) lines.firstChild.remove(); lines.scrollTop = lines.scrollHeight; };
+    const say = (who, text) => { lines.appendChild(el("p", { class: `pc-say-${who}` }, el("b", {}, who === "you" ? "You" : "Codoh"), " ", text)); while (lines.children.length > 6) lines.firstChild.remove(); lines.scrollTop = lines.scrollHeight; };
     mute.onclick = () => { call_.muted = !call_.muted; mute.textContent = call_.muted ? "Unmute" : "Mute"; call_.chunks = []; call_.talking = false; show(call_.state); };
     let ctx = null, src = null, node = null;
     function end() {
