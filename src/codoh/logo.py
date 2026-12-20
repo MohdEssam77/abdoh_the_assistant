@@ -1,5 +1,5 @@
-"""Codoh's logo: code brackets joined by the wave from the A of Abdoh's logo, white on an
-indigo-to-blue tile.
+"""Codoh's logo: code brackets with three sound bars between them ("code that listens"), white on
+an indigo-to-blue tile.
 
 One drawing behind every bitmap icon: tray icon, executable & Start Menu shortcut icon, and
 phone PWA home-screen icons. Coordinates live in a 24-unit box matching `SVG`.
@@ -20,23 +20,17 @@ STATUS_COLORS: dict[str, tuple[int, int, int]] = {
     "error": (220, 38, 38),  # #dc2626 red
 }
 
-LEFT_BRACKET = [(6.2, 5.6), (2.0, 12.0), (6.2, 18.4)]
-RIGHT_BRACKET = [(17.8, 5.6), (22.0, 12.0), (17.8, 18.4)]
-# The wave, from one bracket's point to the other's: cubic curves (start, two controls, end).
-WAVE = [
-    ((2.0, 12.0), (6.5, 12.0), (6.6, 8.6), (8.8, 8.6)),
-    ((8.8, 8.6), (11.0, 8.6), (11.0, 10.6), (12.0, 12.0)),
-    ((12.0, 12.0), (13.0, 13.4), (13.0, 15.4), (15.2, 15.4)),
-    ((15.2, 15.4), (17.4, 15.4), (17.5, 12.0), (22.0, 12.0)),
-]
-STROKE_WIDTH = 2.2
+LEFT_BRACKET = [(6.2, 7.8), (2.6, 12.0), (6.2, 16.2)]
+RIGHT_BRACKET = [(17.8, 7.8), (21.4, 12.0), (17.8, 16.2)]
+BARS = [[(9.0, 10.6), (9.0, 13.4)], [(12.0, 8.6), (12.0, 15.4)], [(15.0, 10.2), (15.0, 13.8)]]
+STROKE_WIDTH = 2.5
 
 SVG = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" '
-    'stroke-linejoin="round" stroke-width="2.2">'
-    '<path d="M6.2 5.6 2 12l4.2 6.4"/>'
-    '<path d="M17.8 5.6 22 12l-4.2 6.4"/>'
-    '<path d="M2 12C6.5 12 6.6 8.6 8.8 8.6S11 10.6 12 12s1 3.4 3.2 3.4S17.5 12 22 12"/>'
+    'stroke-linejoin="round" stroke-width="2.5">'
+    '<path d="M6.2 7.8 2.6 12l3.6 4.2"/>'
+    '<path d="M17.8 7.8 21.4 12l-3.6 4.2"/>'
+    '<path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>'
     "</svg>"
 )
 
@@ -51,21 +45,6 @@ def _stroke(draw: ImageDraw.ImageDraw, points: list[tuple[float, float]], width:
         draw.ellipse((x - r, y - r, x + r, y + r), fill=fill)
 
 
-def _wave_points(steps: int = 24) -> list[tuple[float, float]]:
-    points = [WAVE[0][0]]
-    for a, b, c, d in WAVE:
-        for i in range(1, steps + 1):
-            t, u = i / steps, 1 - i / steps
-            weights = (u**3, 3 * u * u * t, 3 * u * t * t, t**3)
-            points.append(
-                tuple(
-                    sum(w * p[axis] for w, p in zip(weights, (a, b, c, d), strict=True))
-                    for axis in (0, 1)
-                )
-            )
-    return points
-
-
 def _gradient(size: int) -> Image.Image:
     down = Image.linear_gradient("L").resize((size, size))
     diagonal = ImageChops.add(down, down.transpose(Image.Transpose.TRANSPOSE), scale=2)
@@ -77,7 +56,7 @@ def tile(
     size: int,
     color: tuple[int, int, int] | None = None,
     rounded: bool = True,
-    glyph: float = 0.74,
+    glyph: float = 0.72,
 ) -> Image.Image:
     """Render Codoh's logo as a ``size x size`` RGBA image.
 
@@ -96,7 +75,7 @@ def tile(
     offset = (big - 24 * unit) / 2
     draw = ImageDraw.Draw(image)
     white = (255, 255, 255, 255)
-    for points in (LEFT_BRACKET, RIGHT_BRACKET, _wave_points()):
+    for points in (LEFT_BRACKET, RIGHT_BRACKET, *BARS):
         scaled = [(offset + x * unit, offset + y * unit) for x, y in points]
         _stroke(draw, scaled, STROKE_WIDTH * unit, white)
     return image.resize((size, size), Image.LANCZOS)

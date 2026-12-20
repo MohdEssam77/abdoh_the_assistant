@@ -17,7 +17,7 @@ def generate(target: Path = WEB) -> list[Path]:
     written: list[Path] = []
     for name, size in SIZES.items():
         out = target / name
-        tile(size, rounded=False, glyph=0.56).convert("RGB").save(out, optimize=True)
+        tile(size, rounded=False, glyph=0.7).convert("RGB").save(out, optimize=True)
         written.append(out)
     return written
 

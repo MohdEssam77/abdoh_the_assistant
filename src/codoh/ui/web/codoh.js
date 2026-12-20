@@ -39,7 +39,7 @@
   const DOING = { read: "Read", search: "Searched", list: "Listed", edit: "Edited", write: "Wrote", command: "Ran", web: "Looked up", task: "Delegated", todo: "Planned", other: "Used" };
   const RUNNING = { read: "Reading", search: "Searching", list: "Listing", edit: "Editing", write: "Writing", command: "Running", web: "Looking up", task: "Delegating", todo: "Planning", other: "Using" };
   const ICONS = {
-    codoh: '<path d="M6.2 5.6 2 12l4.2 6.4"/><path d="M17.8 5.6 22 12l-4.2 6.4"/><path d="M2 12C6.5 12 6.6 8.6 8.8 8.6S11 10.6 12 12s1 3.4 3.2 3.4S17.5 12 22 12"/>',
+    codoh: '<path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>',
     volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
     mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
