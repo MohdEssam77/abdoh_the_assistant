@@ -507,3 +507,9 @@
 .pc-call-row { display: flex; gap: 12px; margin-top: 8px; }
 .pc-call-btn { height: 46px; padding: 0 24px; border-radius: 14px; border: 1px solid var(--border, #444); background: transparent; color: inherit; font: inherit; font-weight: 650; }
 .pc-call-btn.end { background: #d64545; border-color: #d64545; color: #fff; }
+
+/* ----- a cloud task ----- */
+.pc-cloud { display: flex; flex-direction: column; gap: 4px; }
+.pc-cloud small { color: var(--muted); }
+.pc-cloud-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.pc-cloud-row a { text-decoration: none; }

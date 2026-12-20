@@ -112,6 +112,8 @@ def run_codoh(
         manager.window_focused = is_window_focused
         manager.away = Presence().away
         manager.page_open = not headless
+        # cloud tasks that went on while Codoh was closed
+        threading.Thread(target=manager.resume_cloud, name="codoh-cloud", daemon=True).start()
 
         make_phone = phone_factory if phone_factory is not None else _default_phone_server
         phone_server = make_phone(cfg, manager, voice)

@@ -141,6 +141,22 @@
     );
   }
 
+  /* Each agent's cloud: can it run there, and where it's set up. Asked once per opening (it
+     starts the agents' programs to see what they can do). */
+  function cloudCard() {
+    const rows = el("div", {}, el("p", { class: "lead" }, "Looking…"));
+    const draw = (agents) => rows.replaceChildren(...agents.map((a) => el("div", { class: "row" },
+      el("div", { class: "label" }, el("b", {}, a.name), el("small", {}, a.why || a.setup)),
+      statusTag(!a.why, "Available", "Not available", false),
+      el("button", { class: "btn small", type: "button", onclick: () => call("open_link", a.url) }, "Set up"))));
+    if (state.cloudAgents) draw(state.cloudAgents);
+    call("codoh_cloud_agents").then((agents) => { if (Array.isArray(agents)) { state.cloudAgents = agents; draw(agents); } });
+    return el("div", { class: "card" },
+      el("h3", {}, "In the cloud"),
+      el("p", { class: "lead" }, "A chat can run on the agent's own cloud, with the same plan, on a copy of your work in a temporary GitHub branch. Each needs GitHub connected once."),
+      rows);
+  }
+
   function renderAiTab() {
     const d = state.data;
     const acc = (d.accounts && d.accounts.accounts) || {};
@@ -318,7 +334,7 @@
       )
     );
 
-    return el("div", {}, accountsCard, orchCard);
+    return el("div", {}, accountsCard, cloudCard(), orchCard);
   }
 
   /* ---------- Tab 2: Voice & Dictation ---------- */
@@ -694,7 +710,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Where new chats run"),
-          el("small", {}, "On this computer, in the cloud, or let Codoh choose for each chat. You can change it per chat. Cloud isn't connected yet, so chats run here for now.")
+          el("small", {}, "On this computer, in the cloud, or let Codoh choose for each chat. You can change it per chat. Each agent's cloud is set up in the AI tab.")
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Where new chats run" },

@@ -620,6 +620,39 @@
     return node;
   }
 
+  /* A cloud task (engine/cloud.py): how it goes, and what to do with its work. */
+  const CLOUD_STATE = {
+    running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
+    stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+  };
+  const CLOUD_PAGE = { claude: "Open on claude.ai" };
+
+  function cloudNode(item) {
+    const state = item.state || "running";
+    const commits = item.commits || [];
+    const act = (what) => async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      const r = await call("codoh_cloud", C.chatId, what);
+      button.disabled = false;
+      if (!r || !r.ok) toast((r && r.error) || "That didn't work.", true);
+      else if (what === "bring_back") toast("The changes are in your folder. Look them over in Changes.");
+      poll(true);
+    };
+    const open = (url) => () => call("open_link", url);
+    const buttons = [];
+    if (state === "ready" || state === "stopped") buttons.push(el("button", { class: "btn small primary", type: "button", title: "Put its changes in your folder, uncommitted", onclick: act("bring_back") }, icon("monitor"), "Bring back"));
+    if (item.url) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(item.url) }, CLOUD_PAGE[item.agent] || "Open"));
+    if (item.web && commits.length) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(`${item.web}/compare/${item.branch}?expand=1`) }, "Open a pull request"));
+    if (state === "running") buttons.push(el("button", { class: "btn small", type: "button", title: "You read its answer there and it has nothing to push", onclick: act("done") }, "Mark done"));
+    return el("div", { class: `cx-cloud ${state}` },
+      el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || "")),
+      commits.length ? el("ul", {}, commits.slice(0, 5).map((c) => el("li", {}, c.title)), commits.length > 5 ? el("li", {}, `and ${commits.length - 5} more`) : null) : null,
+      state === "running" ? el("p", {}, "You can close Codoh: it goes on there, and Codoh picks it up again.") : null,
+      el("small", { class: "cx-cloud-branch" }, `Branch ${item.branch}`),
+      buttons.length ? el("div", { class: "cx-cloud-buttons" }, buttons) : null);
+  }
+
   function askNode(item) {
     if (item.tool === "AskUserQuestion") return questionNode(item);
     if (item.state !== "waiting") return answeredAskNode(item);
@@ -709,6 +742,8 @@
       case "error":
         return el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "That didn't work"), el("p", {}, item.text)),
           el("button", { class: "btn small", type: "button", onclick: retry }, "Try again"));
+      case "cloud":
+        return cloudNode(item);
       case "done":
         return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`);
       case "steps":
@@ -1879,6 +1914,7 @@
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
+      el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar" },
@@ -1973,6 +2009,7 @@
   /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
   function typedChanged(box) {
     updateSend();
+    cloudHint(box.value);
     const found = MN.spans(box.value, knownPath);
     const mirror = $("#cx-input-mirror");
     if (mirror) {
@@ -2225,18 +2262,44 @@
 
   const WHERE = [
     ["local", "On this computer", "Runs here, in your folder", "monitor"],
-    ["cloud", "In the cloud", "Keeps going while your computer is off", "cloud"],
-    ["auto", "Let Codoh choose", "Long jobs go to the cloud, quick ones stay here", "sparkle"],
+    ["cloud", "In the cloud", "Goes on while your computer is off, on a copy of your work in a temporary GitHub branch", "cloud"],
+    ["auto", "Let Codoh choose", "Long jobs go to the cloud like that, quick ones stay here", "sparkle"],
   ];
   const whereOf = (chat) => WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
 
-  function whereMenu(e) {
-    const ready = Boolean(C.state && C.state.cloud_ready);
-    popover(e.currentTarget, [{ title: "Where it runs", options: WHERE.map(([value, label, line, ic]) => ({
+  async function whereMenu(e) {
+    const pill = e.currentTarget, id = C.chatId;
+    const info = (await call("codoh_where", id)) || {};
+    if (C.chatId !== id || !pill.isConnected) return;
+    const options = WHERE.map(([value, label, line, ic]) => ({
       label, icon: ic, selected: (C.chat.where || "local") === value,
-      line: value !== "local" && !ready ? "Cloud isn't connected yet: this runs on your computer" : line,
+      line: value === "cloud" && info.why_not ? info.why_not : line,
+      disabled: value === "cloud" && !!info.why_not,
       run: () => configure({ where: value }),
-    })) }]);
+    }));
+    if (info.url) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => call("open_link", info.url) });
+    popover(pill, [{ title: "Where it runs", options }]);
+  }
+
+  /* A long job typed for a chat that runs here: one tap sends it to the cloud instead. */
+  let hintTimer = 0, hintFor = "";
+  function cloudHint(text) {
+    const bar = $("#cx-cloud-hint");
+    if (!bar) return;
+    const asked = `${C.chatId}|${text.trim()}`;
+    if (asked === hintFor) return;
+    hintFor = asked;
+    clearTimeout(hintTimer);
+    bar.hidden = true;
+    if (text.trim().length < 12 || C.running || (C.chat && (C.chat.where || "local") !== "local")) return;
+    hintTimer = setTimeout(async () => {
+      const hint = await call("codoh_where_hint", C.chatId, text);
+      if (asked !== hintFor || !hint || !hint.reason || !bar.isConnected) return;
+      bar.replaceChildren(icon("cloud"), el("span", {}, hint.reason),
+        el("button", { class: "btn small", type: "button", onclick: () => { bar.hidden = true; configure({ where: "cloud" }); } }, "Run it in the cloud"),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Not now", onclick: () => { bar.hidden = true; } }, icon("x", "small")));
+      bar.hidden = false;
+    }, 900);
   }
 
   function effortMenu(e) {

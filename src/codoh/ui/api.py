@@ -32,7 +32,7 @@ from abdoh_core.proc import NO_WINDOW
 from codoh import __version__
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
-from codoh.engine import where, workspace
+from codoh.engine import workspace
 from codoh.engine.manager import CodohManager
 from codoh.ui import autostart_config
 from codoh.voice_service import CodohVoiceService
@@ -317,11 +317,19 @@ class CodohApi:
         return self._voice.dictate_stop(cancel=bool(cancel))
 
     def codoh_where_hint(self, chat_id: str, text: str) -> dict:
-        """Would this prompt suit the cloud? ({} when not, or when cloud isn't connected)."""
-        chat = self._manager._chat(str(chat_id))
-        if chat is None:
-            return {}
-        return where.suggest(str(text or ""), chat.data, self._manager.cloud_ready()) or {}
+        """Would this prompt suit the cloud? ({} when not, or when it can't run there)."""
+        return self._manager.where_hint(str(chat_id), str(text or ""))
+
+    def codoh_where(self, chat_id: str) -> dict:
+        """Can this chat run in the cloud, and if not, why?"""
+        return self._manager.where_info(str(chat_id))
+
+    def codoh_cloud(self, chat_id: str, action: str) -> dict:
+        """A cloud card's button: bring_back or done."""
+        return self._manager.cloud_do(str(chat_id), str(action))
+
+    def codoh_cloud_agents(self) -> list[dict]:
+        return self._manager.cloud_agents()
 
     def call_start(self) -> dict:
         return self._call.start()

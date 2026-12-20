@@ -630,11 +630,37 @@ It needs a speech model (Settings → Voice & Dictation). On the desktop the cal
 microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
 only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
 
-**Where a chat runs** (the "Here / Cloud / Auto" button in the composer, and Settings → General
-for new chats): on this computer, in the cloud, or **Let Codoh choose** (long jobs such as "migrate
-every page" go to the cloud, quick ones stay here). Cloud isn't connected yet, so for now every
-choice runs on your computer and the button says so; the choice is kept, ready for when a cloud
-runner is added.
+**Where a chat runs** (the "Here / Cloud / Auto" button in the composer; Settings → General for
+new chats; the chat's menu on the phone): on this computer, in the cloud, or **Let Codoh choose**
+(a long job such as "migrate every page" goes to the cloud, a quick one stays; for a longer
+request the rule doesn't know, the orchestrator AI says). Typing a long job in a chat that runs
+here offers **Run it in the cloud**.
+
+In the cloud the chat's agent works on its maker's computers, with your own plan:
+
+1. Codoh pushes a copy of your folder as it is now, uncommitted work included, to a temporary
+   branch on the project's GitHub (`claude/codoh-…` or `codoh/cloud-…`). Your own branch and files
+   aren't touched. What `.gitignore` names stays here, and so do `.env` and key files. **In a
+   public repository that copy is public too.**
+2. The agent starts there and works on. Close Codoh or turn the computer off if you like: Codoh
+   picks the task up again when it's opened.
+3. When its work is back, the card offers **Bring back** (the changes go into your folder,
+   uncommitted: look them over in Changes), **Open a pull request**, and the task's own page. If
+   you changed the same lines meanwhile, nothing is put in and the card names the branch.
+
+More messages go on in the same task until you bring its work back. The temporary branch stays on
+GitHub until you delete it. Steps with several models always run on your computer.
+
+What each agent needs, once (Settings → AI → In the cloud says what's missing):
+
+| Agent | Set up | Good to know |
+|---|---|---|
+| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and connect GitHub | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
+| Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | its answer shows in the chat |
+| Antigravity | run `agy` once in a terminal, finish its first questions and sign in | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
+
+The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
+cloud runs here, and the chat says why.
 
 **Codoh** is a coding assistant like
 Codex or T3 Code, on your own plans. **Open a folder**, start a chat, and ask: "find and fix the
@@ -2092,9 +2118,11 @@ Developer scripts:
   is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
   speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
   speed comes from short answers and the instant ones above.
-- **TODO(blocked): cloud execution.** "Cloud" and "Let Codoh choose" are in place, but no cloud
-  runner is connected (Claude Code's `--cloud` and similar can't be tried without a signed-in
-  account), so those chats run on the computer.
+- **Cloud tasks aren't tried with a real account yet.** What Codoh does itself is tested (the copy,
+  the branch, waiting, bringing back), with stand-ins for the agents' programs. A real run starts a
+  task on your plan and pushes a branch, so it waits for your first one.
+- **Switching a phone call between speaker and headphones** follows the phone's microphone list.
+  Phones differ: where it doesn't move the sound, use the phone's own sound switch.
 
 - Drawing on the screen and AI mouse/keyboard control are Windows only, and marks don't show
   over a game in exclusive full screen. Keeping marks out of screenshots needs Windows 10

@@ -118,6 +118,19 @@
       items: busyItems, running: true, status: "Waiting for you", started: now - 96, ask: card,
       queue: [{ id: "q1", text: "after that, add the 7-day view to the README screenshots", route_by: "auto" }, { id: "q2", text: "bump the version to 2.4.0", route_by: "user" }] };
   }
+  // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought)
+  if (params.get("chat") === "demo-cloud") {
+    const cloudState = params.get("cloud") || "ready";
+    const ended = cloudState !== "running";
+    codoh.chats["demo-cloud"] = { id: "demo-cloud", title: "Move every page to the new router", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", where: "cloud", created: now - 2400, updated: now - 5,
+      running: !ended, status: ended ? "" : "Claude Code is working in the cloud", started: ended ? 0 : now - 640,
+      items: [
+        item("user", { text: "Move every page to the new router, and keep the old links working." }),
+        item("cloud", { agent: "claude", state: cloudState, url: "https://claude.ai/code", web: "https://github.com/you/weather", branch: "claude/codoh-3fa1c0-9be21", started: now - 640,
+          commits: ended ? [{ sha: "a1b2c3d", title: "Redirect the old links" }, { sha: "b2c3d4e", title: "Move the pages to the new router" }] : [], stat: ended ? "14 files changed, 212 insertions(+), 180 deletions(-)" : "" }),
+        ...(ended ? [item("assistant", { by: BY.opus, text: "Back from the cloud: 14 files changed, 212 insertions(+), 180 deletions(-).\n\n- Redirect the old links\n- Move the pages to the new router" }), item("done", { seconds: 1260 })] : []),
+      ] };
+  }
   // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
   const stepsState = params.get("steps") || "";
   const M = {
@@ -509,6 +522,18 @@ function demoRoute(chat, text, route) {
       if (changes.where !== undefined) chat.where = changes.where;
       return { ok: true, chat: summaryOf(chat) };
     },
+    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", url: "https://claude.ai/code", setup: "Sign in there once and connect GitHub." }),
+    codoh_where_hint: async (id, text) => (/migrate|every (page|file)|whole project/i.test(text) ? { where: "cloud", reason: "This looks like a long job: in the cloud it goes on without your computer." } : {}),
+    codoh_cloud: async (id, what) => {
+      const card = codoh.chats[id].items.find((i) => i.kind === "cloud");
+      if (card) { card.state = what === "done" ? "done" : "brought"; touch(codoh.chats[id], card); }
+      return { ok: true };
+    },
+    codoh_cloud_agents: async () => [
+      { agent: "claude", name: "Claude Code", why: "", url: "https://claude.ai/code", setup: "Sign in there once and connect GitHub." },
+      { agent: "codex", name: "Codex", why: "", url: "https://chatgpt.com/codex", setup: "Connect GitHub there once and make an environment." },
+      { agent: "antigravity", name: "Antigravity", why: "Antigravity isn't installed.", url: "https://antigravity.google/docs/remote-agents", setup: "Open a terminal once, run agy and finish its first questions." },
+    ],
     codoh_steps_edit: async (id, n, changes) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "steps");
       const step = card.run.steps[n];
@@ -730,7 +755,6 @@ function demoRoute(chat, text, route) {
         orchestrator_account: settings.orchestrator_account,
         orchestrator_model: settings.orchestrator_model,
         steps_at_once: settings.steps_at_once,
-        cloud_ready: false,
         openrouter_credit: null,
       };
     },

@@ -799,18 +799,43 @@ window.PhoneCodoh = (() => {
     }
   }
 
+  /* A cloud task: how it goes, and what to do with its work. */
+  const CLOUD_STATE = {
+    running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
+    stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+  };
+  function cloudCard(item) {
+    const act = (action, said) => async () => {
+      const r = await tryCall("POST", "/api/codoh/cloud", { id: P.chatId, action });
+      if (r && r.ok && said) toast(said);
+    };
+    const link = (href, text) => el("a", { class: "pc-route", href, target: "_blank", rel: "noopener" }, text);
+    const button = (text, run) => el("button", { class: "pc-route on", type: "button", onclick: run }, text);
+    return el("div", { class: "pc-card pc-cloud" },
+      el("b", {}, CLOUD_STATE[item.state] || "In the cloud"),
+      item.stat ? el("small", {}, item.stat) : null,
+      el("div", { class: "pc-cloud-row" },
+        ["ready", "stopped"].includes(item.state) ? button("Bring back", act("bring_back", "The changes are in your folder")) : null,
+        item.state === "running" ? button("Mark done", act("done")) : null,
+        item.url ? link(item.url, "Open") : null,
+        item.web && (item.commits || []).length ? link(`${item.web}/compare/${item.branch}?expand=1`, "Pull request") : null));
+  }
+
+  const RUNS = [["local", "On the computer", "In your folder"], ["cloud", "In the cloud", "Goes on while the computer is off, on a copy in a temporary GitHub branch"], ["auto", "Let Codoh choose", "Long jobs go to the cloud, quick ones stay on the computer"]];
+
   function chatMenu() {
     const c = P.chat || {};
     const mode = MODES.find((m) => m[0] === c.mode) || MODES[0];
     const effort = EFFORTS.find((e) => e[0] === (c.effort || "")) || EFFORTS[0];
     const set = async (changes) => {
       const r = await tryCall("POST", "/api/codoh/configure", { id: P.chatId, ...changes });
-      if (r && r.ok) { Object.assign(P.chat, changes); drawChatHead(); composerState(); toast("Changed"); }
+      if (r && r.ok) { const { where: runs, ...rest } = changes; Object.assign(P.chat, rest, runs ? { runs } : {}); drawChatHead(); composerState(); toast("Changed"); }
     };
     choose(c.title || "Chat", [
       { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(), c, (m) => m.model && set({ account: m.account, model: m.model })) },
       { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
+      { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
@@ -941,6 +966,7 @@ window.PhoneCodoh = (() => {
       case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
       case "error": return el("div", { class: "pc-card error" }, el("b", {}, "That didn't work"), el("p", {}, item.text),
         el("button", { class: "pc-b", type: "button", onclick: retry }, "Try again"));
+      case "cloud": return cloudCard(item);
       case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
