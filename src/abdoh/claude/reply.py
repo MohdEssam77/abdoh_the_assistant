@@ -62,7 +62,9 @@ ACTION_HELP: dict[str, str] = {
     "usually the app the user is working in, not Abdoh's), or "
     "ACTION window: <minimize, maximize, restore, hide or close> <app>   (an open app's window "
     "by name; Abdoh is your own window: close Abdoh or hide Abdoh puts it in the tray, and "
-    "open_app: Abdoh brings it back. Close works only for Abdoh)",
+    "open_app: Abdoh brings it back. close <app> asks that app to close, the way its X "
+    "does, so it still offers to save. If the window is still there afterwards, say so and "
+    "click its X in the top right corner with the computer-control actions)",
     "power": "ACTION power: <lock or screens_off>   (locks the computer, or turns the screens "
     "off until the mouse moves. Sleep, shut down and restart aren't actions: Abdoh does them "
     "when the user says so to it directly, e.g. shut down the computer, and asks first)",

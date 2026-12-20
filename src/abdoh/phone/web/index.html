@@ -124,6 +124,9 @@
 
 <!-- A call (story 145): back and forth by voice, hands-free or public tap-to-talk. -->
 <section class="call" id="call" hidden aria-label="Call with Abdoh">
+  <button class="call-min" id="call-min" type="button" aria-label="Minimize the call">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
   <div class="call-head">
     <b>Abdoh</b>
     <span id="call-time">0:00</span>
@@ -147,6 +150,10 @@
     <button class="call-key" id="call-mute" type="button" aria-pressed="false">
       <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/><path class="slash" d="M3 3l18 18"/></svg></span>
       <small id="call-mute-label">Mute</small>
+    </button>
+    <button class="call-key" id="call-speaker" type="button">
+      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg></span>
+      <small id="call-speaker-label">Speaker</small>
     </button>
     <button class="call-key" id="call-camera" type="button">
       <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
@@ -292,6 +299,14 @@
 </div>
 
 <!-- On a call, while the screen or the board is up: the call as a bar on top (story 156). -->
+<div class="sheet" id="speaker-sheet" hidden role="dialog" aria-label="Where Abdoh's voice plays">
+  <div class="sheet-card">
+    <b>Play Abdoh's voice on</b>
+    <div id="speaker-list"></div>
+    <p class="sheet-note" id="speaker-note"></p>
+    <button class="sheet-close" id="speaker-close" type="button">Done</button>
+  </div>
+</div>
 <div class="call-bar" id="call-bar" hidden>
   <i class="call-bar-dot"></i>
   <button class="call-bar-what" id="call-bar-back" type="button"><b id="call-bar-state">On a call</b><small id="call-bar-time">0:00</small></button>

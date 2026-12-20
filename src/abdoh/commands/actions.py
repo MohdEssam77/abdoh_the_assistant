@@ -181,10 +181,9 @@ WINDOW_SIZES = ("minimize", "maximize", "restore", "hide", "close")  # + an app'
 
 
 def _window_by_name(computer, action: str, app: str, own_only: bool) -> None:
-    """'close Abdoh' hides Abdoh in the tray; closing other apps is for your own commands."""
+    """'close Abdoh' hides Abdoh in the tray. Other apps are asked to close the polite way (they
+    still offer to save), and Claude may do that too when you ask it to."""
     if action == "close":
-        if own_only and not computer.is_abdoh(app):
-            raise ActionError("I can't close windows.")  # unsaved work
         computer.close_app(app)
     else:
         computer.size_app(app, action)
@@ -382,7 +381,7 @@ def claude_action(kind: str, arg: str, computer) -> None:
     elif kind == "window":
         place = parse_window(arg)
         if place == "close":
-            raise ActionError("I can't close windows.")  # unsaved work: only your own commands
+            raise ActionError("Say which app to close, like: close Camera.")
         if isinstance(place, str):
             computer.window(place)
         elif len(place) == 2:

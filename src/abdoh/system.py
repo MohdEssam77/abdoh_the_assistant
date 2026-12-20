@@ -459,13 +459,44 @@ def matches_window(wanted: str, program: str, title: str) -> bool:
     return len(wanted) >= 4 and wanted in title.lower().replace(" ", "")
 
 
-def close_app(name: str) -> int:
-    """Ask every window of a program to close (it may still ask to save). How many."""
-    windows = app_windows(name)
-    import ctypes
+def closest_windows(windows: list[tuple[int, str, str]], name: str) -> list[tuple[int, str, str]]:
+    """The windows a "close Camera" means: those of the program or title named exactly (the
+    Camera app), else every match. A browser tab that mentions "camera" isn't the Camera app."""
+    wanted = re.sub(r"^(?:the|my) |(?: app| window| program)$", "", name.lower().strip())
+    wanted = wanted.replace(" ", "")
+    exact = [
+        w
+        for w in windows
+        if wanted in (w[2].lower().replace(" ", ""), w[1].lower().replace(" ", ""))
+        or w[2].lower().replace(" ", "") in (f"windows{wanted}", f"microsoft{wanted}")
+    ]
+    return exact or windows
 
+
+def close_app(name: str) -> int:
+    """Ask a program's windows to close (it may still ask to save). How many. A window that is
+    still there a moment later (a Store app like Camera can ignore the first ask) is brought to
+    the front and closed with Alt+F4."""
+    import ctypes
+    import time
+
+    user32 = ctypes.windll.user32
+    windows = closest_windows(app_windows(name), name)
     for hwnd, _, _ in windows:
-        ctypes.windll.user32.PostMessageW(hwnd, 0x10, 0, 0)  # WM_CLOSE
+        user32.PostMessageW(hwnd, 0x10, 0, 0)  # WM_CLOSE
+    if windows:
+        time.sleep(0.8)
+        left = [w for w in windows if user32.IsWindow(w[0]) and user32.IsWindowVisible(w[0])]
+        for hwnd, _, _ in left[:2]:
+            try:
+                focus_window(hwnd)
+                from abdoh.desk import KEYEVENTF_KEYUP, VK_MENU, _send_keys
+
+                VK_F4 = 0x73
+                _send_keys([(VK_MENU, 0, 0), (VK_F4, 0, 0), (VK_F4, 0, KEYEVENTF_KEYUP),
+                            (VK_MENU, 0, KEYEVENTF_KEYUP)])  # fmt: skip
+            except Exception:
+                log.debug("Alt+F4 for %s didn't go through", name, exc_info=True)
     return len(windows)
 
 

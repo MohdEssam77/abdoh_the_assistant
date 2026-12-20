@@ -1684,7 +1684,7 @@ function setupRemote() {
 /* A call while the screen is live or the board is up: the call is a bar on top
    (it goes on), and comes back when they close (or with a tap on the bar). */
 function dockCall() {
-  const docked = call.on && (live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on);
+  const docked = call.on && (call.minimized || live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on);
   $("#call").classList.toggle("docked", docked);
   $("#call-bar").hidden = !docked;
   document.body.classList.toggle("call-docked", docked);
@@ -1692,11 +1692,13 @@ function dockCall() {
 
 /* The bar's tap: back to the call (what's up over it closes). */
 function backToCall() {
+  call.minimized = false;
   if (live.open) closeLive();
   if (board.open) closeBoard();
   if (prefs.open) closeSettings();
   if (!$("#siri-view").hidden) closeSiri();
   if (camera.on) closeCamera();
+  dockCall();
 }
 
 /* ---------- pictures and files from the computer (stories 148, 149) ----------
@@ -2380,7 +2382,12 @@ const player = { ctx: null, queue: [], playing: false, source: null, turn: 0, un
 function audioContext() {
   if (!player.ctx) {
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (Context) player.ctx = new Context();
+    if (Context) {
+      player.ctx = new Context();
+      let saved = "";
+      try { saved = localStorage.getItem("abdoh.speaker") || ""; } catch (error) { /* private mode */ }
+      if (saved && typeof player.ctx.setSinkId === "function") player.ctx.setSinkId(saved).catch(() => {}); // the output you chose last time
+    }
   }
   return player.ctx;
 }
@@ -2461,6 +2468,63 @@ function duck(on) {
   if (player.ducked === on) return;
   player.ducked = on;
   if (player.gain) player.gain.gain.setTargetAtTime(on ? CALL.duck : 1, player.gain.context.currentTime, 0.05);
+}
+
+/* ---------- where Abdoh's voice plays ----------
+   Chrome on Android can send the sound to one output (the speaker, earpiece or a headset) with
+   setSinkId. An iPhone's browser can't: there it follows the phone's own choice (Control Center,
+   the AirPlay button), so the list says that instead. The phone's built-in voice, used when the
+   computer has no natural voice, follows the phone's choice everywhere. */
+
+const SINK_KEY = "abdoh.speaker";
+
+function canPickSpeaker() {
+  const ctx = audioContext();
+  return !!(ctx && typeof ctx.setSinkId === "function");
+}
+
+async function useSpeaker(id) {
+  const ctx = audioContext();
+  if (!ctx || typeof ctx.setSinkId !== "function") return false;
+  try {
+    await ctx.setSinkId(id || "");
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+async function openSpeakers() {
+  const sheet = $("#speaker-sheet");
+  const list = $("#speaker-list");
+  const note = $("#speaker-note");
+  sheet.hidden = false;
+  let outputs = [];
+  if (!DEMO && canPickSpeaker() && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+    try {
+      outputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput");
+    } catch (error) { /* none listed */ }
+  }
+  if (DEMO) outputs = [{ deviceId: "", label: "Phone speaker" }, { deviceId: "buds", label: "Headphones" }];
+  if (!outputs.length) {
+    list.replaceChildren();
+    note.textContent = canPickSpeaker()
+      ? "No other output is listed right now. Connect or disconnect headphones and try again."
+      : "This browser can't pick one. On an iPhone, open Control Center and tap the AirPlay button in the sound box to choose the speaker or headphones; Abdoh follows it.";
+    return;
+  }
+  let chosen = "";
+  try { chosen = localStorage.getItem(SINK_KEY) || ""; } catch (error) { /* private mode */ }
+  list.replaceChildren(...outputs.map((d, i) => el("button", {
+    class: "opt", type: "button", role: "radio", "aria-checked": String(d.deviceId === chosen || (!chosen && !d.deviceId) || (!chosen && !i)),
+    onclick: async () => {
+      const ok = DEMO || await useSpeaker(d.deviceId);
+      try { localStorage.setItem(SINK_KEY, d.deviceId); } catch (error) { /* private mode */ }
+      note.textContent = ok ? "" : "The browser wouldn't switch. Choose it in Control Center or the phone's sound settings.";
+      if (ok) { sheet.hidden = true; toast(`Voice on ${d.label || "that output"}`); }
+    },
+  }, el("span", {}, d.label || "Output"), el("span", {}, (d.deviceId === chosen || (!chosen && !i)) ? "✓" : ""))));
+  note.textContent = "";
 }
 
 function silence() {
@@ -2640,7 +2704,7 @@ const CALL = {
   frame: 2048,
   preRollMs: 350, // kept from just before you started: the first word isn't cut off
   startMs: 150, // close-mic voice above ambient room hum: you're talking
-  endMs: 1200, // then this long quiet: your turn is over
+  endMs: 850, // then this long quiet: your turn is over (shorter: the answer starts sooner)
   minSpeechMs: 420, // less: a knock, cough or distant scrap, not words
   maxTurnMs: 45000,
   graceMs: 450, // after Abdoh's voice (or the microphone opening): its echo dies away
@@ -2664,7 +2728,7 @@ function savedCallMode() {
 const call = {
   on: false, state: "", mode: savedCallMode(), muted: false, stream: null, source: null, hp: null, lp: null, node: null, rate: 48000,
   ear: newEar(), pre: [], chunks: [], level: 0, fooled: 0, overOff: false, noisy: false,
-  armed: 0, idle: 0, started: 0, timer: null, demo: null, lock: null, you: "", abdoh: "", hint: "",
+  minimized: false, armed: 0, idle: 0, started: 0, timer: null, demo: null, lock: null, you: "", abdoh: "", hint: "",
 };
 
 /* The call's ear: how loud the room is (`floor`), and your turn so far. */
@@ -2993,6 +3057,7 @@ function endCall(why = "") {
   silence();
   S.cut = S.asked;
   if (busy) api("POST", "/api/stop").catch(() => {});
+  call.minimized = false;
   $("#call").hidden = true;
   dockCall();
   note(why || `Call with Abdoh · ${clock(seconds)}`);
@@ -3203,6 +3268,10 @@ function setupMenu() {
   $("#open-settings").addEventListener("click", openSettings);
   $("#open-camera").addEventListener("click", openCamera);
   $("#call-camera").addEventListener("click", openCamera);
+  $("#call-min").addEventListener("click", () => { call.minimized = true; dockCall(); });
+  $("#call-speaker").addEventListener("click", openSpeakers);
+  $("#speaker-close").addEventListener("click", () => { $("#speaker-sheet").hidden = true; });
+  $("#speaker-sheet").addEventListener("click", (e) => { if (e.target.id === "speaker-sheet") e.target.hidden = true; });
   $("#camera-close").addEventListener("click", closeCamera);
   $("#camera-flip").addEventListener("click", flipCamera);
   $("#camera-keep").addEventListener("click", keepPhoto);

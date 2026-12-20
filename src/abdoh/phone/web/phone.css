@@ -330,6 +330,16 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   animation: fade 0.2s ease-out;
 }
 @keyframes fade { from { opacity: 0; } }
+.call-min { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 12px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); background: var(--panel, rgba(255, 255, 255, 0.06)); }
+.call-min svg { width: 24px; height: 24px; }
+.sheet { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.45); }
+.sheet[hidden] { display: none; }
+.sheet-card { width: min(480px, 100%); padding: 18px 16px calc(env(safe-area-inset-bottom, 0px) + 16px); border-radius: 18px 18px 0 0; background: var(--bg-2, var(--bg)); color: var(--text); display: flex; flex-direction: column; gap: 8px; }
+.sheet-card .opt { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border, #444); background: transparent; color: inherit; font: inherit; text-align: left; }
+.sheet-card .opt[aria-checked="true"] { border-color: var(--accent, #6aa7ff); }
+.sheet-card button { width: 100%; }
+.sheet-note { margin: 2px 2px 0; font-size: 12.5px; color: var(--muted); }
+.sheet-close { height: 46px; border-radius: 12px; background: var(--text); color: var(--bg); font: inherit; font-weight: 650; }
 .call-head { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 2vh; }
 .call-head b { font-size: 24px; font-weight: 650; letter-spacing: -0.01em; }
 .call-head span { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -380,7 +390,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .said.abdoh {
   font-size: 19px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
 }
-.call-buttons { flex: none; display: flex; justify-content: center; gap: 64px; }
+.call-buttons { flex: none; display: flex; justify-content: center; gap: 28px; }
 .call-key { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .call-key span {
   width: 70px; height: 70px; border-radius: 999px; display: grid; place-items: center; transition: transform 0.12s, background 0.15s;
