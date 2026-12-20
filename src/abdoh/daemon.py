@@ -299,6 +299,8 @@ class Daemon:
         self._you_stopped = False  # the window, tray or hotkey stopped the current reply
         self._quiet_wake = False  # woken while paused: listen without a sound, for "start"
         self.paused = False
+        self._mic_leased = False  # held by a sibling app (e.g. Codoh dictation) via IPC
+        self._ipc_server = None
         self.voice_enabled = True
         self._woke = time.perf_counter()
         self._handle_lock = threading.Lock()
@@ -417,6 +419,7 @@ class Daemon:
         if brain is not None:
             brain.close()
         self._phone_off()
+        self._stop_ipc()
         self._close_browser()
         if self._hands.active:
             self._hands.stop("quit")
@@ -2001,6 +2004,42 @@ class Daemon:
         """Voice replies on or off (the window's switch, or a mode)."""
         self.voice_enabled = bool(on)
         self.bus.emit("voice", self.voice_enabled)
+
+    @property
+    def mic_leased(self) -> bool:
+        """True while a sibling app holds the microphone lease via Abdoh's IPC server."""
+        return bool(self._mic_leased)
+
+    def set_mic_lease(self, busy: bool) -> None:
+        """Temporarily pause or resume wake-word listening for a sibling app's mic lease
+        without altering the user's manual ``paused`` toggle."""
+        want = bool(busy)
+        if want == self._mic_leased:
+            return
+        self._mic_leased = want
+        log.info("Microphone lease %s by sibling app", "acquired" if want else "released")
+        if not self._handle_lock.locked():
+            self._status_idle()
+
+    def _start_ipc(self, directory=None) -> None:
+        if self._ipc_server is not None and self._ipc_server.running:
+            return
+        try:
+            from abdoh.ipc_server import AbdohIpcServer
+
+            self._ipc_server = AbdohIpcServer(self, directory=directory)
+            self._ipc_server.start()
+        except Exception:
+            log.debug("Couldn't start Abdoh IPC server", exc_info=True)
+            self._ipc_server = None
+
+    def _stop_ipc(self) -> None:
+        srv, self._ipc_server = self._ipc_server, None
+        if srv is not None:
+            try:
+                srv.stop()
+            except Exception:
+                log.debug("Couldn't stop Abdoh IPC server", exc_info=True)
 
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
@@ -3818,6 +3857,13 @@ class Daemon:
         self._connect_brain()
         self._report_claude()
         self._phone_switch()
+        self._start_ipc()
+        try:
+            self._run_loop()
+        finally:
+            self._stop_ipc()
+
+    def _run_loop(self) -> None:
         if self.engine is not None:
             self.bus.emit("wake", self.engine.label)
         self.bus.emit("hearing", self._hearing_problem())
@@ -3867,6 +3913,9 @@ class Daemon:
             self._status_idle()
             try:
                 while not self.stop_event.is_set() and not self._reopen_mic.is_set():
+                    if self._mic_leased:
+                        self.stop_event.wait(0.1)
+                        continue
                     if self._capture is not None:
                         self._record_capture(mic)
                     else:
@@ -4475,6 +4524,7 @@ class Daemon:
                     self.stop_event.is_set()
                     or self._reopen_mic.is_set()
                     or self._capture is not None
+                    or self._mic_leased
                 ),
                 on_wake=self._on_wake,
                 vad=self.vad,
