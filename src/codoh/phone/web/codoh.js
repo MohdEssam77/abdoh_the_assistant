@@ -623,12 +623,22 @@ window.PhoneCodoh = (() => {
 
   /* Speech starts above this loudness and ends after a pause; the phone's own echo
      cancelling keeps Codoh's voice out of the microphone, so talking over it is loud enough. */
-  const CALL = { start: 0.035, over: 0.06, pause: 650, minTalk: 300, longest: 45000 };
+  /* `start`/`over`: the least loudness taken for talk (over Codoh's voice); `snr`/`overSnr`: how far
+     above the room it must be, which is measured all the time (a quiet microphone works too). */
+  const CALL = { start: 0.012, over: 0.04, snr: 3.5, overSnr: 6, pause: 650, minTalk: 300, longest: 45000, overFrames: 4 };
+
+  let callOn = false;
 
   async function startCall() {
+    if (callOn) return;
+    callOn = true;
+    // an iPhone only lets a page make sound that was started by the tap itself
+    const ctx = DEMO ? null : audioContext();
+    if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (window.speechSynthesis && !DEMO) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
     let stream;
-    try { stream = await openMic(); } catch (error) { return toast(error.message || "The microphone isn't available."); }
-    const call_ = { on: true, state: "listening", muted: false, stream, chunks: [], talking: false, since: 0, last: 0, over: 0, busy: false, fresh: "1" };
+    try { stream = await openMic(); } catch (error) { callOn = false; return toast(error.message || "The microphone isn't available."); }
+    const call_ = { on: true, state: "listening", muted: false, stream, chunks: [], talking: false, since: 0, last: 0, over: 0, turn: 0, busy: false, floor: 0.004, fresh: "1" };
     const state = el("div", { class: "pc-call-state" }, "Listening");
     const lines = el("div", { class: "pc-call-lines" });
     const mute = el("button", { class: "pc-call-btn", type: "button" }, "Mute");
@@ -639,10 +649,10 @@ window.PhoneCodoh = (() => {
     const show = (s) => { call_.state = s; root.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
     const say = (who, text) => { lines.appendChild(el("p", { class: `pc-say-${who}` }, el("b", {}, who === "you" ? "You" : "Codoh"), " ", text)); while (lines.children.length > 6) lines.firstChild.remove(); lines.scrollTop = lines.scrollHeight; };
     mute.onclick = () => { call_.muted = !call_.muted; mute.textContent = call_.muted ? "Unmute" : "Mute"; call_.chunks = []; call_.talking = false; show(call_.state); };
-    let ctx = null, src = null, node = null;
+    let src = null, node = null;
     function end() {
       if (!call_.on) return;
-      call_.on = false;
+      call_.on = callOn = false;
       if (window.speechSynthesis) speechSynthesis.cancel();
       if (node) { node.disconnect(); node.onaudioprocess = null; }
       if (src) src.disconnect();
@@ -652,32 +662,35 @@ window.PhoneCodoh = (() => {
     function speak(text) {
       return new Promise((done) => {
         if (!window.speechSynthesis || DEMO) return setTimeout(done, DEMO ? 1200 : 0);
-        const u = new SpeechSynthesisUtterance(text);
+        const u = call_.voice = new SpeechSynthesisUtterance(text); // kept: some browsers drop it mid-word otherwise
         u.onend = u.onerror = () => done();
         speechSynthesis.speak(u);
       });
     }
     async function turn(pcm) {
+      const mine = ++call_.turn, over = () => !call_.on || call_.turn !== mine; // you cut in: a newer turn
       call_.busy = true; show("thinking");
       try {
         const r = await call("POST", `/api/call/turn?new=${call_.fresh}`, pcm, { timeout: 60000 });
         call_.fresh = "0";
-        if (!call_.on) return;
+        if (over()) return;
         if (r && r.text) {
           say("you", r.text);
-          if (r.reply) { say("codoh", r.reply); show("speaking"); call_.over = 0; await speak(r.reply); }
+          if (r.reply) { say("codoh", r.reply); call_.chunks = []; call_.over = 0; show("speaking"); await speak(r.reply); }
+          if (over()) return;
           if (r.hang_up) return end();
         }
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
+      if (over()) return;
       call_.busy = false;
-      if (call_.on) show("listening");
+      show("listening");
     }
     if (DEMO || !stream) {
       show("listening");
       setTimeout(() => call_.on && turn(new ArrayBuffer(32000)), 1200);
       return;
     }
-    ctx = audioContext();
+    for (const track of stream.getTracks()) track.addEventListener("ended", () => { if (call_.on) { end(); toast("The call ended: the microphone stopped."); } });
     src = ctx.createMediaStreamSource(stream);
     node = ctx.createScriptProcessor(2048, 1, 1);
     src.connect(node); node.connect(ctx.destination);
@@ -687,22 +700,28 @@ window.PhoneCodoh = (() => {
       let sum = 0;
       for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
       const level = Math.sqrt(sum / data.length), now = Date.now();
+      const loud = level > Math.max(CALL.start, call_.floor * CALL.snr);
       if (call_.busy) {
-        // Codoh is thinking or speaking: only clearly louder talking cuts in
-        if (call_.state === "speaking" && level > CALL.over && ++call_.over >= 4) {
-          if (window.speechSynthesis) speechSynthesis.cancel();
-          call_.busy = false; call_.over = 0; call_.chunks = []; show("listening");
-        }
+        // Codoh is thinking or speaking: only clearly louder talking, for a moment, cuts in
+        if (call_.state !== "speaking") return;
+        call_.chunks.push(data);
+        if (call_.chunks.length > CALL.overFrames + 2) call_.chunks.shift();
+        call_.over = level > Math.max(CALL.over, call_.floor * CALL.overSnr) ? call_.over + 1 : 0;
+        if (call_.over < CALL.overFrames) return;
+        call_.turn++; // the turn being spoken is over: what you say now is the next one
+        if (window.speechSynthesis) speechSynthesis.cancel();
+        Object.assign(call_, { busy: false, over: 0, talking: true, since: now - 200, last: now });
+        show("listening");
         return;
       }
       if (!call_.talking) {
         call_.chunks.push(data);
         if (call_.chunks.length > 4) call_.chunks.shift(); // a little before the first word
-        if (level > CALL.start) { call_.talking = true; call_.since = now; call_.last = now; }
+        if (loud) { call_.talking = true; call_.since = now; call_.last = now; } else call_.floor += (level - call_.floor) * 0.05;
         return;
       }
       call_.chunks.push(data);
-      if (level > CALL.start) call_.last = now;
+      if (loud) call_.last = now;
       if (now - call_.last > CALL.pause || now - call_.since > CALL.longest) {
         const spoke = call_.last - call_.since;
         const pcm = spoke >= CALL.minTalk ? toPcm16k(call_.chunks, ctx.sampleRate) : null;
@@ -832,7 +851,7 @@ window.PhoneCodoh = (() => {
 
   function apply(data, cached = false) {
     const first = !P.order.length;
-    if (data.chat) { P.chat = { ...P.chat, ...data.chat }; P.chat.where = P.chat.where || short(P.chat.folder); }
+    if (data.chat) { P.chat = { ...P.chat, ...data.chat, runs: data.chat.where || "local" }; P.chat.where = short(P.chat.folder); }
     if (P.chat.folder && P.branchFor !== P.chat.folder) { P.branchFor = P.chat.folder; branchOf(); }
     if (!cached) {
       P.running = Boolean(data.running); P.status = data.status || ""; P.seconds = data.seconds || 0;
