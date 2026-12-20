@@ -528,13 +528,11 @@ class Router:
         self.control_last_word: float = 0.0
         self.on_control_mode: Callable[[bool], None] = lambda on: None
         self.control_elements: Callable[[], object] | None = None
-        # What Codoh is doing, while its page shows in Abdoh's window ("" otherwise): Claude
-        # answers about it without looking at the screen (abdoh/codoh/manager.py, brief).
+        # What standalone Codoh is doing ("" when offline): Claude answers about it without
+        # looking at the screen (abdoh/codoh_bridge.py).
         self.codoh_note: Callable[[], str] = lambda: ""
         # Optional localhost IPC bridge to standalone Codoh (abdoh/codoh_bridge.py).
         self.codoh_bridge = None
-        # Legacy in-process Codoh hook (kept until Story 287 removes embedded Codoh tests).
-        self.codoh: Callable[[], object] | None = None
         # ACTION phone (ring | locate | find): the words to say (the daemon's find my phone)
         self.find_phone: Callable[[str], str] | None = None
         self.gmail = None  # the mailbox (abdoh/google/mailbox.py); None: the connected one
@@ -1477,7 +1475,7 @@ class Router:
         if self.phone:
             if self.cfg.claude.allow_files:
                 allowed.append(SEND_FILE)  # ... and files from where Claude may work
-        if self.codoh_bridge is not None or self.codoh is not None:
+        if self.codoh_bridge is not None:
             allowed.append(CODOH)
             allowed.append(CODOH_STATE)  # once, like the log
         if self._can_work(brain):
@@ -2240,10 +2238,6 @@ class Router:
         """Claude asked what Codoh is doing (ACTION codoh_state): it's asked again, with Codoh's
         recent chats."""
         log.info("Claude asked what Codoh is doing: %s", arg[:200])
-        if self.codoh is not None:
-            from abdoh.codoh.report import report
-
-            return brain.stream(report(self.codoh(), request), None)
         if self.codoh_bridge is not None:
             return brain.stream(self.codoh_bridge.report(request), None)
         return brain.stream(
@@ -2254,15 +2248,6 @@ class Router:
     def _codoh_action(self, arg: str) -> str:
         """ACTION codoh: what to do in Codoh. Returns why it couldn't, or ""."""
         log.info("Codoh by voice: %s", arg[:200])
-        if self.codoh is not None:
-            from abdoh.codoh.voice import act
-
-            result = act(self.codoh(), arg, by_phone=self.phone)
-            if result.show or result.chat:
-                self.on_codoh(result.chat)
-            if result.said:
-                log.info("Codoh couldn't: %s", result.said)
-            return result.said
         if self.codoh_bridge is not None:
             res = self.codoh_bridge.act(arg, by_phone=self.phone)
             if res.get("ok") and self.phone and (res.get("show") or res.get("chat")):

@@ -2,12 +2,11 @@
 
 from test_codoh_manager import items
 from test_codoh_steps import GOAL, TALK, card, finish, steps_world
-from test_phone import make_hub
 
 from abdoh import away
-from abdoh.codoh import steps
-from abdoh.codoh.report import report
-from abdoh.codoh.voice import act
+from codoh.engine import steps
+from codoh.engine.report import report
+from codoh.engine.voice import act
 
 
 def running_run(tmp_path, by_voice=False):
@@ -255,9 +254,11 @@ class Push:
 
 
 def test_away_notices_reach_every_phone_with_notifications():
+    from codoh.phone.hub import CodohPhoneHub
+
     push = Push(["p1", "p2", "shortcut"], {"p1", "p2"})
-    bus, hub = make_hub(push=push)
-    hub.take("phone_codoh", {"chat": "c1", "text": "Codoh is done.", "away": True})
+    hub = CodohPhoneHub(phones=push.phones, push=push)
+    hub.notify("c1", "Codoh is done.", away=True)
     assert push.sent == [("p1", "Codoh is done.", "c1"), ("p2", "Codoh is done.", "c1")]
     events = [e for e in hub.events(0, wait=0)["events"] if e["type"] == "codoh"]
     assert [e["for"] for e in events] == ["p1", "p2"]  # the app shows it, if it's open
@@ -364,14 +365,12 @@ def test_without_ai_the_notice_is_whole_sentences_without_paths(tmp_path):
 
 
 def test_spoken_text_keeps_file_names_and_drops_paths():
-    from abdoh.codoh.voice import notice, spoken, wants_summary
+    from codoh.engine.voice import notice, spoken, wants_summary
 
     said = notice("done", "", text=(
         "Done. I changed `src/abdoh/codoh/voice.py` and C:\\codex\\abdoh\\tests\\test_x.py:42. "
         "See https://example.com/x for more."))  # fmt: skip
-    assert said == (
-        "Codoh is done: Done. I changed voice.py and test_x.py. See the link for more."
-    )
+    assert said == ("Codoh is done: Done. I changed voice.py and test_x.py. See the link for more.")
     assert spoken("**Summary**\n\n- Added tests\n- Ran ./scripts/build.ps1") == (
         "Summary. Added tests. Ran build.ps1."
     )

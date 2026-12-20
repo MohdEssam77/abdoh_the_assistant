@@ -3,7 +3,8 @@
 
 from pathlib import Path
 
-from abdoh.codoh import cards, workspace
+from abdoh_core.ai.agents import cards
+from codoh.engine import workspace
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "abdoh"
 
@@ -113,9 +114,9 @@ def test_find_repos_and_subfolder_changes_in_non_git_parent(tmp_path):
 
     import pytest
 
-    from abdoh.codoh import git as codoh_git
-    from abdoh.codoh.manager import Codoh
     from abdoh.config import Config
+    from codoh.engine import git as codoh_git
+    from codoh.engine.manager import Codoh
 
     if shutil.which("git") is None:
         pytest.skip("git not installed")

@@ -4234,31 +4234,9 @@ class Daemon:
                 log.debug("Couldn't check foreground window", exc_info=True)
         return self._window_focused is not False
 
-    def _codoh(self):
-        """The app's Codoh; Abdoh says what its chats need, and when they're done (a chat typed
-        on the page when the user isn't looking at it)."""
-        from abdoh.codoh.manager import shared
-
-        codoh = shared(self.cfg)
-        codoh.on_notice = self.say_later
-        codoh.on_phone_notice = lambda chat, text, away=False: self.bus.emit(
-            "phone_codoh", {"chat": chat, "text": text, "away": away}
-        )
-        codoh.window_open = lambda: bool(getattr(self, "_window_open", False))
-        codoh.window_focused = self._is_window_focused
-        if getattr(self, "_presence", None) is None:
-            from abdoh.away import Presence
-
-            self._presence = Presence()
-        codoh.away = self._presence.away
-        codoh.ask_ai = self._ask_ai
-        codoh.plan_with_ai = self._plan_codoh
-        return codoh
-
     def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
         """One question to Abdoh's active AI brain, apart from the user's conversation (its own
-        one-shot session): Codoh's chat names, commit messages and routing
-        (ABDOH_EPIC_17.md). "" when no brain can answer."""
+        one-shot session). "" when no brain can answer."""
         from contextlib import nullcontext
 
         brain = getattr(self.router, "brain", None)
@@ -4267,11 +4245,6 @@ class Daemon:
         apart = getattr(brain, "apart", None)
         with apart(seconds) if apart is not None else nullcontext():
             return "".join(brain.stream(prompt))
-
-    def _plan_codoh(self, prompt: str) -> str:
-        """How to route a Codoh prompt that mentions models or several agents working
-        together: Abdoh's AI is asked (`_ask_ai`)."""
-        return self._ask_ai(prompt, 18.0)
 
     def _show_codoh(self, chat: str = "") -> None:
         """Focus standalone Codoh (with `chat` if given) via IPC."""
@@ -4284,11 +4257,7 @@ class Daemon:
         bridge = getattr(self, "codoh_bridge", None)
         if bridge is not None:
             return bridge.brief()
-        if not self._window_open:
-            return ""
-        from abdoh.codoh.manager import brief_for_abdoh
-
-        return brief_for_abdoh()
+        return ""
 
     # ----- watching the screen (abdoh/watch.py): looking, and listening without the wake word
 

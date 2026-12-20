@@ -9,9 +9,9 @@ from pathlib import Path
 from test_codoh_manager import items
 from test_codoh_steps import GROUPS, finish, steps_world
 
-from abdoh.codoh import attachments, steps
-from abdoh.codoh.agents import acp
-from abdoh.codoh.agents.codex import CodexChat
+from abdoh_core.ai.agents import acp
+from abdoh_core.ai.agents.codex import CodexChat
+from codoh.engine import attachments, steps
 
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -285,7 +285,7 @@ def test_parallel_workers_run_simultaneously_route_approvals_and_advance_to_comb
 
 
 def test_openrouter_provider_prefix_and_bare_company_name_do_not_falsely_split():
-    from abdoh.codoh.agents import models as model_list
+    from abdoh_core.ai.agents import models as model_list
 
     assert model_list.norm("OpenAI: GPT-5") == "gpt5"
     assert model_list.norm("Anthropic: Claude Opus 5.5") == "opus55"
@@ -325,12 +325,8 @@ def test_ai_planner_pre_filter_and_json_parser():
 
     assert steps.needs_planner("Fix the login bug in auth.py", GROUPS) is False
     assert steps.needs_planner("@GPT-6.2 fix the typo in README", GROUPS) is False
-    assert (
-        steps.needs_planner("Brainstorm this idea and discuss it with GPT-6.2", GROUPS) is True
-    )
-    assert (
-        steps.needs_planner("Plan with Opus 5.5 and implement with GPT-6.2", GROUPS) is True
-    )
+    assert steps.needs_planner("Brainstorm this idea and discuss it with GPT-6.2", GROUPS) is True
+    assert steps.needs_planner("Plan with Opus 5.5 and implement with GPT-6.2", GROUPS) is True
 
     mode, parsed = steps.parse_planner_json('{"mode": "single"}', GROUPS, own)
     assert mode == "single" and parsed is None
@@ -485,7 +481,7 @@ def test_at_the_same_time_runs_parallel_even_across_plan_and_review_and_when_que
 
 
 def test_parallel_worker_mode_and_effort_mid_chat_ui_and_voice(tmp_path):
-    from abdoh.codoh import voice
+    from codoh.engine import voice
 
     world = steps_world(tmp_path)
     codoh = world.codoh

@@ -145,27 +145,73 @@ def board_text(cards: list[str], limit: int = TITLE_TEXT) -> str:
     return "\n".join(line for line in lines if line)[:limit]
 
 
+_TITLE_MAX_CHARS = 48
+_TITLE_MAX_WORDS = 6
+_TITLE_GREETING = re.compile(
+    r"^(?:hi|hey|hello|yo|hiya|ok(?:ay)?|so|well|alright|"
+    r"good (?:morning|evening|afternoon))\b[\s,!.:-]*",
+    re.I,
+)
+_TITLE_POLITE = re.compile(
+    r"^(?:(?:can|could|would|will) you(?: please)?|please|pls|i want you to|i need you to|"
+    r"i'?d like you to|help me(?: to)?|let'?s)\b[\s,]*",
+    re.I,
+)
+_TITLE_MENTION = re.compile(r"(?<!\S)@\S+")
+_TITLE_PATH = re.compile(r"(?<!\S)(?:[A-Za-z]:)?[\w.~-]*[\\/][\w.\\/~-]+")
+
+
+def _clean_title(raw: str) -> str:
+    lines = [ln.strip() for ln in str(raw or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    line = re.sub(r"^(?:title|name|chat name)\s*[:\-]\s*", "", lines[0], flags=re.I)
+    line = re.sub(r"[*_`#>]+", "", line)
+    line = re.sub(r"[\U0001F000-\U0001FAFF☀-➿️]", "", line)
+    line = line.strip().strip("\"'“”‘’«»").strip().rstrip(".!。").strip()
+    words = line.split()
+    if not words or not any(ch.isalnum() for ch in line):
+        return ""
+    line = " ".join(words[:_TITLE_MAX_WORDS])
+    if len(line) > _TITLE_MAX_CHARS:
+        line = line[:_TITLE_MAX_CHARS].rsplit(" ", 1)[0] or line[:_TITLE_MAX_CHARS]
+    line = line.strip(" ,;:-")
+    return line[0].upper() + line[1:] if line else ""
+
+
+def _quick_title(text: str) -> str:
+    line = " ".join(str(text or "").split())
+    line = _TITLE_MENTION.sub("", line)
+    line = _TITLE_PATH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("\\/"))[-1], line)
+    for _ in range(3):
+        line = _TITLE_POLITE.sub("", _TITLE_GREETING.sub("", line.strip()))
+    line = " ".join(line.split()).strip(" ,.;:!?-")
+    if not line:
+        return " ".join(str(text or "").split())[:_TITLE_MAX_CHARS] or "Board"
+    if len(line) > _TITLE_MAX_CHARS:
+        cut = line[:_TITLE_MAX_CHARS]
+        line = cut.rsplit(" ", 1)[0] if " " in cut[_TITLE_MAX_CHARS // 2 :] else cut
+        line = line.rstrip(" ,.;:-") + "…"
+    return line[0].upper() + line[1:]
+
+
 def heading(cards: list[str]) -> str:
     """The board's first heading (or its first words): its name when the AI can't give one."""
-    from abdoh.codoh import titles
-
     for card in cards:
         found = re.search(r"<h[1-4]\b[^>]*>(.*?)</h[1-4]\s*>", str(card), flags=re.I | re.S)
         if found:
             words = board_text([found.group(1)])
             if words:
-                return titles.clean(words)
+                return _clean_title(words)
     first = board_text(cards).split("\n", 1)[0]
-    return titles.quick(first) if first else ""
+    return _quick_title(first) if first else ""
 
 
 def title_prompt(text: str, role: str = "") -> str:
-    """What Abdoh's AI is asked: a name for the board's PDF, like Codoh's chat names."""
-    from abdoh.codoh import titles
-
+    """What Abdoh's AI is asked: a name for the board's PDF."""
     parts = [
         "Name this PDF of Abdoh's board, for its file name. Reply with the name only: 2 to 6 "
-        f"words, at most {titles.MAX_CHARS} characters, sentence case, in the language the "
+        f"words, at most {_TITLE_MAX_CHARS} characters, sentence case, in the language the "
         "board is written in. Say what it is about (for example: DFA for strings ending in ab, "
         "Weekly meal plan, Photosynthesis summary). No quotes, no emoji, no final period, no "
         "date, not the word Abdoh.",
@@ -185,15 +231,13 @@ def role_of(title: str) -> str:
 
 
 def name(cards: list[str], title: str, ask=None) -> str:
-    """The PDF's name: Abdoh's AI reads the board (and the role it was made in) and names it,
-    as it names Codoh's chats; else the board's first heading; else what the page sent."""
-    from abdoh.codoh import titles
-
+    """The PDF's name: Abdoh's AI reads the board (and the role it was made in) and names it;
+    else the board's first heading; else what the page sent."""
     role = role_of(title)
     named = ""
     if ask is not None and cards:
         try:
-            named = titles.clean(ask(title_prompt(board_text(cards), role), TITLE_SECONDS))
+            named = _clean_title(ask(title_prompt(board_text(cards), role), TITLE_SECONDS))
         except Exception:
             log.debug("Naming the board's PDF failed", exc_info=True)
     if named.lower() in ("", "abdoh", "board", "abdoh board"):

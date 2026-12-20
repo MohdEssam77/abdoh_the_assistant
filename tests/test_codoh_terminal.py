@@ -3,7 +3,7 @@
 import sys
 import time
 
-from abdoh.codoh.terminal import TerminalManager, TerminalSession
+from codoh.engine.terminal import TerminalManager, TerminalSession
 
 
 def _wait_idle(session: TerminalSession, timeout: float = 8.0) -> dict:

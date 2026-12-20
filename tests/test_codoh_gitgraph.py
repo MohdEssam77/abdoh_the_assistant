@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from abdoh.codoh import gitgraph, gitops
+from codoh.engine import gitgraph, gitops
 from tests.test_codoh_gitops import git, make_repo
 
 

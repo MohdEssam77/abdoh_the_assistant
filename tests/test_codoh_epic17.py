@@ -48,7 +48,7 @@ def test_removing_a_project_without_chats(world):
 # ----- story 235: chats named by AI -----
 
 
-from abdoh.codoh import titles  # noqa: E402
+from codoh.engine import titles  # noqa: E402
 
 
 class FakeAI:
@@ -168,7 +168,7 @@ def test_name_it_with_ai_from_the_menu(world):
 # ----- story 236: @ points at files and folders -----
 
 
-from abdoh.codoh import mentions  # noqa: E402
+from codoh.engine import mentions  # noqa: E402
 
 
 @pytest.fixture
@@ -237,7 +237,7 @@ def test_the_picker_lists_files_and_folders(world):
 # ----- story 237: Markdown files read as documents -----
 
 
-from abdoh.codoh import workspace  # noqa: E402
+from codoh.engine import workspace  # noqa: E402
 
 
 def test_a_document_is_read_whole_up_to_its_cap(tmp_path):
@@ -314,9 +314,9 @@ def test_abdohs_ai_writes_the_commit_message_in_the_repos_style(world):
 
 # ----- story 240: talk to Codoh while it works -----
 
-from abdoh.codoh import side as codoh_side  # noqa: E402
-from abdoh.codoh import triage  # noqa: E402
-from abdoh.codoh.manager import Chat  # noqa: E402
+from codoh.engine import side as codoh_side  # noqa: E402
+from codoh.engine import triage  # noqa: E402
+from codoh.engine.manager import Chat  # noqa: E402
 from tests.test_codoh_manager import items  # noqa: E402
 
 
@@ -411,8 +411,8 @@ def test_a_native_steer_goes_at_once(world):
 
 
 def test_codex_without_turn_steer_falls_back_to_a_soft_steer():
-    from abdoh.codoh.agents.appserver import AppServerError
-    from abdoh.codoh.agents.codex import CodexChat
+    from abdoh_core.ai.agents.appserver import AppServerError
+    from abdoh_core.ai.agents.codex import CodexChat
 
     class Server:
         calls = 0

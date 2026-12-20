@@ -131,7 +131,7 @@ def fresh_ai_health():
 def no_real_antigravity(monkeypatch):
     """Tests never find or run a real Antigravity (`agy`): its setup finds none (tests give
     theirs a fake one)."""
-    from abdoh.codoh.agents import agy_setup
+    from abdoh_core.ai.agents import agy_setup
 
     def refuse(*args, **kwargs):
         raise AssertionError("a test tried to run the real Antigravity")
@@ -151,7 +151,7 @@ def no_real_antigravity(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_real_opencode(monkeypatch):
     """Tests never download OpenCode (tests give theirs a fake download)."""
-    from abdoh.codoh.agents import opencode
+    from abdoh_core.ai.agents import opencode
 
     def refuse(*args, **kwargs):
         raise AssertionError("a test tried to download OpenCode")

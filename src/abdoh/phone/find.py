@@ -81,9 +81,17 @@ class Places:
 
 
 def ago(epoch: float, now: float) -> str:
-    from abdoh.codoh.report import ago as words
-
-    return words(epoch, now)
+    seconds = max(0, now - (now if epoch is None else epoch))
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        minutes = int(seconds // 60)
+        return "a minute ago" if minutes == 1 else f"{minutes} minutes ago"
+    if seconds < 86400:
+        hours = int(seconds // 3600)
+        return "an hour ago" if hours == 1 else f"{hours} hours ago"
+    days = int(seconds // 86400)
+    return "yesterday" if days == 1 else f"{days} days ago"
 
 
 def _your(name: str) -> str:

@@ -834,7 +834,7 @@ FEATURES: list[dict] = [
             "Ask it to build, fix, review or test your code.",
             "Allow or deny risky edits and commands as they appear.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
@@ -859,7 +859,7 @@ FEATURES: list[dict] = [
             "Ctrl+Enter adds it to the task now; Alt+Enter keeps it for after.",
             "Tap “Change” under a message to move it, or “Tell the agent too” on a side answer.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "A message written while an approval waits goes with your Allow or Deny.",
@@ -883,7 +883,7 @@ FEATURES: list[dict] = [
             "Stage what should go in, press ✨ for a message, then Commit or Commit & Push.",
             "Open History to see the graph; search by message, author or hash.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "Codoh never force-pushes or hard-resets; pull follows your repo's own setting.",
@@ -910,7 +910,7 @@ FEATURES: list[dict] = [
             "Review or tweak the plan card (models, tasks, parallel vs sequential), then click Run.",
             "Toggle Side-by-side or Tabs on the live stage board to watch every agent at once.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "Check “Next time, run steps without asking” to start multi-agent runs immediately.",
@@ -935,7 +935,7 @@ FEATURES: list[dict] = [
             "Use the paperclip (or paste/drop) to attach files, or the mic button for speech-to-text.",
             "Type @ in the composer to point Codoh at a file or folder of the project.",
         ],
-        "where": {"page": "codoh", "label": "Codoh"},
+        "where": {"page": "settings", "label": "Settings"},
         "needs": "tools",
         "tips": [
             "Clicking + on a file in the tree or preview attaches it directly to your message.",
@@ -1148,13 +1148,13 @@ def _ready(cfg: Config) -> dict[str, bool]:
     except Exception:
         chatgpt = False
     try:
-        from abdoh.codoh.agents import agy_setup
+        from abdoh_core.ai.agents import agy_setup
 
         gemini = agy_setup.shared(cfg.app_dir).usable()
     except Exception:
         gemini = False
     try:
-        from abdoh.codoh.agents import codex_setup
+        from abdoh_core.ai.agents import codex_setup
 
         codex = chatgpt and codex_setup.shared(cfg.app_dir).exe() is not None
     except Exception:

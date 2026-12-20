@@ -6,10 +6,10 @@ import json
 import pytest
 from test_codoh_manager import World, items
 
-from abdoh.codoh.agents import agent_for
-from abdoh.codoh.agents.models import find, mention, norm
-from abdoh.codoh.manager import BUSY, UNKNOWN_MODEL
-from abdoh.codoh.store import CodohStore
+from abdoh_core.ai.agents import agent_for
+from abdoh_core.ai.agents.models import find, mention, norm
+from codoh.engine.manager import BUSY, UNKNOWN_MODEL
+from codoh.engine.store import CodohStore
 
 GROUPS = [
     {"account": "claude", "agent": "claude", "models": [

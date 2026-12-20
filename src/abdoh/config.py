@@ -83,7 +83,7 @@ CLAUDE_ACTIONS = (
 )
 # Settings older versions wrote that no longer do anything (vosk_model: the old wake word;
 # mic_raw: 0.7.1-0.7.3's raw microphone).
-REMOVED_KEYS = {"vosk_model", "mic_raw"}
+REMOVED_KEYS = {"vosk_model", "mic_raw", "codoh_steps_at_once"}
 WAKE_WORDS = ("abdoh", "hey abdoh", "ya abdoh")
 # How speech recognition writes "Abdoh" (left out of your requests).
 WAKE_WORD_ALIASES = ("abdo", "abdu", "abdou", "abdoo", "ab doe", "abdul")
@@ -182,7 +182,6 @@ class Config:
     silence_seconds: float = 0.6
     confirm_actions: str = "sound"  # sound: a short sound after "open Spotify"; words: say it
     follow_up_seconds: float = 6.0  # after a reply, keep listening this long (0 = off)
-    codoh_steps_at_once: bool = False  # Codoh runs a task's steps without the plan card first
     codoh_notify: bool = True  # Abdoh speaks up when Codoh needs you or finishes while away
     mail_send_without_asking: bool = False  # Gmail (story 178): send without reading it back first
     # A reminder set here also comes to your paired phones as a notification (story 185).

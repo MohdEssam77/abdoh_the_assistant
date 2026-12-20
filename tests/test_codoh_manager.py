@@ -4,9 +4,9 @@ import subprocess
 
 import pytest
 
-from abdoh.codoh import git
-from abdoh.codoh.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, Codoh, summary
 from abdoh.config import Config
+from codoh.engine import git
+from codoh.engine.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, Codoh, summary
 
 
 class FakeEngine:
@@ -165,7 +165,7 @@ class World:
 
         self.fake_opencode = FakeOpenCode(self)
 
-        return Codoh(
+        codoh = Codoh(
             self.cfg,
             find_code=lambda _: self.tmp_path / "claude.exe" if self.claude else None,
             make_claude=claude,
@@ -182,6 +182,8 @@ class World:
             },
             clock_fn=self.clock,
         )
+        codoh.ask_ai = None
+        return codoh
 
     def chat(self, **kwargs):
         return self.codoh.new_chat(str(self.folder), **kwargs)["chat"]["id"]
@@ -708,12 +710,12 @@ def test_the_brief_says_what_codoh_is_doing(world):
     brief = codoh.brief(chat_id)
     assert "add Abdoh to the portfolio" in brief and "how projects are set up" in brief
     assert "waiting for the user to allow or deny this in Codoh: pnpm build" in brief
-    assert "don't ask to look at the screen" in brief
+    assert "answer questions about Codoh from this" in brief
     assert "ran pnpm build (not done yet: waiting for the user's OK)" in brief
 
 
 def test_abdoh_knows_codoh_only_while_its_page_shows(world):
-    from abdoh.codoh import manager
+    from codoh.engine import manager
 
     codoh = world.codoh
     chat_id = world.chat()
@@ -744,14 +746,12 @@ def test_abdohs_claude_gets_the_brief(tmp_path):
 
 
 def test_the_daemon_tells_only_while_the_window_is_open(tmp_path, monkeypatch):
-    from abdoh.codoh import manager
     from abdoh.daemon import Daemon
 
-    monkeypatch.setattr(manager, "brief_for_abdoh", lambda: "(Codoh: busy)\n")
     daemon = Daemon.__new__(Daemon)
-    daemon._window_open = False
+    daemon.codoh_bridge = None
     assert daemon._codoh_note() == ""
-    daemon._window_open = True
+    daemon.codoh_bridge = type("FakeBridge", (), {"brief": lambda self: "(Codoh: busy)\n"})()
     assert daemon._codoh_note() == "(Codoh: busy)\n"
 
 
@@ -872,7 +872,7 @@ def test_running_a_model_in_another_agent(tmp_path):
 def test_the_credit_is_checked_first_and_the_cost_said_after(tmp_path, monkeypatch):
     import time
 
-    from abdoh.claude import openrouter
+    from abdoh_core.ai import openrouter_api as openrouter
 
     credit = {"left": 0.0}
     monkeypatch.setattr(openrouter, "known_credit", lambda key: credit["left"])

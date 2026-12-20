@@ -4,8 +4,8 @@ import json
 import queue
 import time
 
-from abdoh.codoh import cards
-from abdoh.codoh.agents.claude import MODELS, ClaudeChat, models_from
+from abdoh_core.ai.agents import cards
+from abdoh_core.ai.agents.claude import MODELS, ClaudeChat, models_from
 
 
 class FakeProcess:

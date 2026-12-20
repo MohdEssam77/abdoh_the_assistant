@@ -5,7 +5,7 @@ import json
 
 from test_codoh_manager import World
 
-from abdoh.codoh.report import ago, report, todo_list
+from codoh.engine.report import ago, report, todo_list
 
 
 def todo(engine, steps):
@@ -104,7 +104,11 @@ def test_claude_asks_and_answers_from_the_report(tmp_path):
     brain = TwoAnswers()
     router = Router(Config(app_dir=tmp_path / "abdoh"), CommandRegistry(tmp_path / "x.yaml"),
                     brain=brain)  # fmt: skip
-    router.codoh = lambda: world.codoh
+    router.codoh_bridge = type(
+        "FakeBridge",
+        (),
+        {"report": lambda self, req: report(world.codoh, req)},
+    )()
     reply = " ".join(router.handle("Abdoh, what is Codoh doing?"))
     assert reply == "It's fixing the tests."
     follow_up = brain.asked[1][0]
