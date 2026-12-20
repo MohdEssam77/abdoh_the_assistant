@@ -1072,7 +1072,8 @@ async function phoneFile(how, name) {
 }
 
 /* Work going on in the background (story 187): above the chat, each with how long it's been
-   at it, its latest step, and Stop; finished ones stay a few minutes. */
+   at it, its latest step, and Stop; finished ones leave by themselves after a minute
+   (Abdoh says so: abdoh/jobs.py), or with ×. */
 let jobsShown = [];
 let jobsTimer = null;
 /* Things Abdoh keeps an eye on (story 191): under the background work, with Stop. */
