@@ -83,7 +83,9 @@ class CodohCall:
 
     def stop(self) -> dict:
         self._stop.set()
-        thread = self._thread
+        with self._lock:  # still starting: wait for it, then end that one
+            self._stop.set()
+            thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(5)
         return {"ok": True}
@@ -97,7 +99,11 @@ class CodohCall:
 
     def state(self) -> dict:
         engine = self._engine
-        return {"on": self.on, "state": engine.state if engine and self.on else "off"}
+        return {
+            "on": self.on,
+            "state": engine.state if engine and self.on else "off",
+            "muted": bool(engine and self.on and engine.muted),
+        }
 
     # ----- the call itself -----
 

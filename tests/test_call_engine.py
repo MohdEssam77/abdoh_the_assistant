@@ -95,7 +95,7 @@ def test_a_turn_is_heard_answered_and_spoken():
     first = next(e for e in events if e.get("codoh") == "First.")
     assert set(first["timing"]) == {"heard", "transcribe", "reply", "to_voice"}
     # the recording has the speech and the little before it, not the pause after
-    assert 10 * BLOCK <= len(heard[0]) <= 13 * BLOCK
+    assert 10 * BLOCK <= len(heard[0]) <= 16 * BLOCK
 
 
 def test_a_cough_is_not_a_turn():
@@ -188,3 +188,66 @@ def test_a_slow_answer_is_spoken_sentence_by_sentence():
         time.sleep(0.01)
     finish(stop, thread)
     assert voice.said == ["Quick start.", "Then the rest."]
+
+
+def until(check, seconds=4):
+    deadline = time.time() + seconds
+    while time.time() < deadline and not check():
+        time.sleep(0.01)
+    assert check()
+
+
+SAID = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
+
+
+def test_ending_the_call_drops_the_rest_of_the_answer():
+    voice = Voice(seconds=10)
+    engine, stop, thread, events, heard, voice = call(
+        SAID, lambda t: Reply(["One.", "Two.", "Three."]), voice
+    )
+    until(lambda: voice.said)
+    finish(stop, thread)
+    time.sleep(0.1)
+    assert voice.said == ["One."]
+
+
+def test_ending_the_call_never_waits_for_the_ai_and_its_late_answer_stays_silent():
+    gate = threading.Event()
+
+    def slow(text):
+        gate.wait(5)
+        return Reply(["Too late."])
+
+    engine, stop, thread, events, heard, voice = call(SAID, slow)
+    until(lambda: any(e.get("you") for e in events))
+    before = time.time()
+    finish(stop, thread)
+    assert time.time() - before < 1 and events[-1].get("ended")
+    gate.set()
+    time.sleep(0.1)
+    assert voice.said == [] and events[-1].get("ended")
+
+
+def test_the_wait_for_its_voice_is_not_learned_as_its_voice():
+    """A voice that takes 1.2 s to make, then comes out of loudspeakers: it isn't cut off."""
+    voice = Voice(seconds=0.6)
+    items = SAID + ["wait"] + [QUIET] * 12 + [ECHO] * 40
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["Hello."]), voice)
+    time.sleep(1.2)
+    finish(stop, thread)
+    assert not any(e.get("interrupted") for e in events) and len(heard) == 1
+
+
+def test_muting_shows_in_every_event_and_drops_what_was_half_said():
+    items = [QUIET] * 2 + [SPEECH] * 6
+    engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["x"]))
+    until(lambda: any(e.get("hearing") for e in events))
+    engine.mute(True)
+    assert events[-1]["muted"] is True and engine.state == "muted"
+    engine.mic.items += [QUIET] * 10
+    until(lambda: not engine.mic.items)
+    engine.mute(False)
+    engine.mic.items += [QUIET] * 10
+    until(lambda: not engine.mic.items)
+    finish(stop, thread)
+    assert heard == [] and events[-1]["muted"] is False

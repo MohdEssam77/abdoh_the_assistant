@@ -14,8 +14,7 @@
 
   function timingText(t) {
     if (!t) return "";
-    const total = Math.round(t.transcribe + t.reply + t.to_voice);
-    return `Answered in ${(total / 1000).toFixed(1)} s`;
+    return `Answered in ${(t.to_voice / 1000).toFixed(1)} s`;  // from your last word to its first
   }
 
   function draw() {
@@ -62,7 +61,12 @@
     if (S.on) return;
     Object.assign(S, { on: true, state: "connecting", muted: false, lines: [], timing: null, error: "" });
     open();
+    const mine = S.run = {};
     const res = await call("call_start");
+    if (S.run !== mine || !S.on) {  // ended while it was starting
+      if (S.run === mine) await call("call_stop");
+      return;
+    }
     if (!res || res.ok === false) {
       S.error = (res && res.error) || "Couldn't start the call.";
       S.on = false;
@@ -89,8 +93,9 @@
 
   function onEvent(e) {
     if (!e || !S.on) return;
-    if (e.error) S.error = e.error;
-    if (e.state) { S.state = e.state; if (e.state !== "muted") S.muted = false; else S.muted = true; }
+    S.error = e.error || (e.hearing || e.you || e.codoh ? "" : S.error);
+    if (e.state) S.state = e.state;
+    if (e.muted !== undefined) S.muted = !!e.muted;
     if (e.hearing) S.state = "listening";
     if (e.you) S.lines.push({ who: "you", text: e.you });
     if (e.codoh) S.lines.push({ who: "codoh", text: e.codoh });

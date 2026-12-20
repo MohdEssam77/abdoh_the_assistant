@@ -27,9 +27,12 @@ HANG_UP = re.compile(
     r"^(ok(ay)?[, ]+)?(hang up|end (the |this )?call|goodbye|good bye|bye( bye)?|"
     r"that'?s all( for now)?|talk (to you )?later)\W*$"
 )
+# The whole question, so "add a status bar" or "what's going on with the login bug" go to the AI.
 STATUS = re.compile(
-    r"\b(what('?s| is| are) (codoh |it |they |you )?(doing|going on|up to|working on)|"
-    r"status|what'?s left|anything waiting|is anything waiting|how'?s it going)\b"
+    r"^(ok(ay)?[, ]+|so[, ]+|hey[, ]+)?"
+    r"(what('?s| is| are| you)? (codoh |it |they |you )?(doing|going on|up to|working on)|"
+    r"(what'?s (the |your )?)?status|what'?s left|(is )?anything waiting( for me)?|"
+    r"how'?s it going)( right now| now| at the moment)?\W*$"
 )
 STOP = re.compile(
     r"^(please )?(stop|cancel|abort)( it| that| this| everything| codoh| working| the run)?\W*$"
@@ -92,7 +95,7 @@ class CallBrain:
     def _quick(self, said: str) -> Reply | None:
         if HANG_UP.match(said):
             return self._reply("Okay, talk to you later.", hang_up=True)
-        if STATUS.search(said):
+        if STATUS.match(said):
             return self._reply(status_words(self._state()))
         if ALWAYS.match(said):
             return self._do("always")

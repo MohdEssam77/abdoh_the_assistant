@@ -94,3 +94,13 @@ def test_status_words():
         }
     )
     assert '"A"' in said and "waiting for you" in said
+
+
+def test_a_task_that_only_mentions_status_goes_to_the_ai():
+    b = brain(answer="On it.")
+    for said in ("add a status bar", "what's going on with the login bug?", "fix what is left"):
+        assert b.respond(said).text == "On it."
+    assert len(b.asked) == 3
+    for said in ("What's the status?", "Okay, what are you working on right now?"):
+        assert b.respond(said).text.startswith("Nothing is running")
+    assert len(b.asked) == 3

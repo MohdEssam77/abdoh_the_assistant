@@ -289,7 +289,12 @@ async function bootShell() {
   await call("page_shown", "codoh");
   showPage("codoh");
   refreshShellStatus();
-  setInterval(pollShellEvents, 500);
+  // a call shows what it hears and says as it happens; otherwise twice a second is enough
+  const pollOn = async () => {
+    try { await pollShellEvents(); } catch (error) { /* the next one */ }
+    setTimeout(pollOn, window.CodohCall && CodohCall.active() ? 120 : 500);
+  };
+  pollOn();
   setInterval(refreshShellStatus, 10000);
 }
 
