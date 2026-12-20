@@ -75,9 +75,10 @@ FIRST_QUESTIONS = (
     "answer them, then close that window."
 )
 NOT_CONNECTED = (
-    "Claude's GitHub app isn't on this repository yet, so nothing was started. Install it once on "
-    "https://github.com/apps/claude and allow this repository (signing in with GitHub isn't "
-    "enough). Then try again."
+    "Claude couldn't confirm its GitHub app on this repository, so nothing was started. Install it "
+    "once on https://github.com/apps/claude and allow this repository (signing in with GitHub "
+    "isn't enough). Is it there already? On claude.ai open Settings, Connectors, GitHub and choose "
+    "this repository under Check repository status. Then try again."
 )
 STILL_THERE = "Codoh stopped waiting. It may still be working there: open the task to stop it."
 NO_CHANGES = "The cloud task is done. It pushed no changes; open the task to read its answer."
