@@ -6,7 +6,6 @@ import argparse
 import logging
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -158,13 +157,12 @@ def run_codoh(
                 log.info("Codoh %s running in headless mode (app_dir=%s)", __version__, cfg.app_dir)
                 try:
                     while True:
-                        for action, _arg in bus.pending_requests():
-                            if action == "quit":
-                                return 0
+                        req = bus.next_request(timeout=0.1)
+                        if req is not None and req[0] == "quit":
+                            return 0
                         for kind, _val in bus.pending_events():
                             if kind == "quit":
                                 return 0
-                        time.sleep(0.1)
                 except KeyboardInterrupt:
                     return 0
             else:
@@ -206,7 +204,7 @@ def run_codoh(
             if tray is not None:
                 tray.stop()
             voice.close()
-            manager.close()
+            manager.close_all()
 
         if restart:
             _relaunch_self()

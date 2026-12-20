@@ -262,9 +262,17 @@ class CodohWindow:
         key, detail = manager_tray_status(self.manager)
         self.tray.show_status(key, detail)
 
+    def _drain_requests(self) -> list[tuple[str, object]]:
+        items: list[tuple[str, object]] = []
+        while True:
+            req = self.bus.next_request(timeout=0)
+            if req is None:
+                return items
+            items.append(req)
+
     def _pump(self) -> None:
         while not self._quitting.is_set():
-            for action, arg in self.bus.pending_requests():
+            for action, arg in self._drain_requests():
                 try:
                     self._handle_request(action, arg)
                 except Exception:
