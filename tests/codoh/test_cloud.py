@@ -638,3 +638,22 @@ def test_claude_that_was_never_in_a_terminal_asks_its_questions_in_a_window(
     monkeypatch.setattr(cloud, "new_to_terminal", lambda a: False)
     assert world.codoh.cloud_setup("claude", cid)["url"] == "https://claude.ai/code"
     assert len(opened) == 1 and not world.codoh.cloud_setup("opencode")["ok"]
+
+
+def test_claude_without_github_is_never_told_to_upload_the_repository(project):
+    asked = (
+        "Upload this repository to Anthropic?\nThis cloud session isn't starting from GitHub, so "
+        "Claude Code would upload your local repository instead\n> No, don't start the session"
+    )
+    seen = []
+
+    def terminal(command, cwd, enough=None, **kw):
+        seen.append((Path(cwd).parent, enough(asked)))
+        return asked
+
+    events = Events()
+    agent("claude", project, events, terminal=terminal).send("Fix it")
+    assert "allow this repository" in events.last()["error"]
+    assert seen == [(project, True)]  # it ends at once, without an answer
+    assert cloud.heads(project, "claude/*") == {}
+    assert git(project, "status", "--porcelain") == ""

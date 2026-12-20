@@ -57,6 +57,7 @@ FLAGS = {  # how a program says in its help that it can do this
 SECRETS = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
            "credentials.json", "secrets.json", ".npmrc", ".pypirc", ".netrc")  # fmt: skip
 
+LAUNCH_FOLDER = ".codoh-cloud-"
 POLL_SECONDS = 15.0
 SETTLE_SECONDS = 45.0  # nothing more pushed for this long: the work is all there
 START_SECONDS = 180.0
@@ -69,6 +70,10 @@ RUNNING, READY, DONE, STOPPED, FAILED, BROUGHT = (
 FIRST_QUESTIONS = (
     "Claude Code asks its first questions once, in a window of its own. Choose Set up the cloud, "
     "answer them, then close that window."
+)
+NOT_CONNECTED = (
+    "Claude can't reach this project on GitHub yet, so nothing was started. Choose Set up the "
+    "cloud, connect GitHub on claude.ai and allow this repository there. Then try again."
 )
 STILL_THERE = "Codoh stopped waiting. It may still be working there: open the task to stop it."
 NO_CHANGES = "The cloud task is done. It pushed no changes; open the task to read its answer."
@@ -150,7 +155,8 @@ def snapshot(folder: Path, branch: str, title: str) -> dict:
     secret = [f":(top,glob,icase)**/{name}" for name in SECRETS]
     try:
         _git(root, "read-tree", "HEAD", index=index)
-        _git(root, "add", "--all", "--", ":/", index=index, seconds=300)
+        others = f":(top,exclude,glob){LAUNCH_FOLDER}*"  # another chat's, starting right now
+        _git(root, "add", "--all", "--", ":/", others, index=index, seconds=300)
         _git(root, "reset", "-q", "HEAD", "--", *secret, index=index)
         tree = _git(root, "write-tree", index=index).strip()
     finally:
@@ -331,10 +337,15 @@ def needs_you(said: str) -> str:
         return FIRST_QUESTIONS
     if "choose your color scheme" in low or "welcome to antigravity cli" in low:
         return "Choose Set up the cloud, finish Antigravity's first questions, then try again."
-    if re.search(r"do you trust|is this a project you (created|trust)|trust this folder", low):
+    if re.search(
+        r"do you trust|project you (created|trust)|trust this (folder|repository|project)",
+        low,
+    ):
         return "Open Claude Code in this folder once and say you trust it. Then try again."
     if re.search(r"not logged in|run /login|sign in to continue", low):
         return "It isn't signed in. Open it in a terminal once, sign in, then try again."
+    if re.search(r"isn't starting from github|upload this repository", low):
+        return NOT_CONNECTED
     if re.search(r"/web-setup|connect (your )?github|install the (claude )?github app", low):
         return "Connect GitHub on claude.ai/code once, then try again."
     return ""
@@ -529,10 +540,9 @@ class CloudAgent:
                        url=answer.get("url") or self.task["url"])  # fmt: skip
             return
         # It only starts a session from a terminal, for the folder it's in: an empty checkout of
-        # the copy, inside .git (so your trust in the folder counts there, and you never see it).
+        # the copy for a moment, in your folder (inside .git it asks whether you trust it).
         root = Path(self.task["root"])
-        git_dir = Path(_git(root, "rev-parse", "--absolute-git-dir").strip())
-        place = git_dir / f"codoh-cloud-{uuid.uuid4().hex[:8]}"
+        place = root / f"{LAUNCH_FOLDER}{uuid.uuid4().hex[:8]}"
         _git(root, "worktree", "add", "-q", "--detach", "--no-checkout", str(place),
              self.task["base"])  # fmt: skip
         found_at: list[float] = []
