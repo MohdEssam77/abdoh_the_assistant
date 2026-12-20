@@ -1045,3 +1045,26 @@ def test_daemon_moves_mouse_across_monitors_and_reports_open_windows(tmp_path, m
     daemon._control_monitor = m3.rect
     daemon._control_session(False)
     assert daemon._control_monitor is None
+
+
+def test_a_step_before_any_look_takes_the_look_first(tmp_path, monkeypatch):
+    """Sonnet pressed "0" without looking and the step was dropped in silence (2026-12-20)."""
+    monkeypatch.setattr(screen, "last_seen", lambda: None)
+    router, brain, shots, _ = make_router(
+        tmp_path,
+        "ACTION do: key 0\nACTION do: done",
+        "ACTION do: key 0",
+        "It's back at the start.",
+    )
+    hooks = Hooks(router)
+    said = " ".join(router.handle("play the song from the beginning"))
+    assert [s for s, _ in hooks.steps] == ["key 0"]
+    assert said == "It's back at the start."
+    assert brain.asked[0][1] is None and brain.asked[1][1] == b"PNG"
+
+
+def test_a_dropped_action_is_never_silence(tmp_path):
+    from abdoh.router import REFUSED_SAID
+
+    router, _, _, _ = make_router(tmp_path, "ACTION hyperdrive: now")
+    assert " ".join(router.handle("go")) == REFUSED_SAID

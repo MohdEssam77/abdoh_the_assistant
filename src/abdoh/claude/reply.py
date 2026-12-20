@@ -170,6 +170,7 @@ def speakable(
     on_action: Callable[[str, str], None],
     allowed: Iterable[str] = tuple(ACTION_HELP),
     on_board: Callable[[str], None] | None = None,
+    on_refused: Callable[[str, str], None] | None = None,
 ) -> Iterator[str]:
     """Yield sentences to speak from streamed text; call on_action(kind, arg) for action lines.
 
@@ -210,9 +211,9 @@ def speakable(
         if board is None:
             at = line.lower().find(BOARD_START)
             if at < 0:
-                yield from _line(line, on_action, allowed)
+                yield from _line(line, on_action, allowed, on_refused)
                 return
-            yield from _line(line[:at], on_action, allowed)  # words before it are spoken
+            yield from _line(line[:at], on_action, allowed, on_refused)  # words first
             board, line = [], line[at + len(BOARD_START) :]
         end = line.lower().find(BOARD_END)
         if end < 0:
@@ -240,7 +241,7 @@ def speakable(
         close()  # never closed: still shown, never spoken
 
 
-def _line(line: str, on_action, allowed: set[str]) -> Iterator[str]:
+def _line(line: str, on_action, allowed: set[str], on_refused=None) -> Iterator[str]:
     line = _unwrapped(line)
     match = _ACTION.match(line.strip())
     if match:
@@ -250,6 +251,8 @@ def _line(line: str, on_action, allowed: set[str]) -> Iterator[str]:
             on_action(kind, arg)
         else:
             log.warning("Ignoring action Claude isn't allowed to use: %s: %s", kind, arg)
+            if on_refused is not None:
+                on_refused(kind, arg)  # never a silent nothing: the router can say so
         return
     if line.strip().startswith("ACTION "):  # cut off or malformed: never read out
         log.warning("An ACTION line that isn't whole, not said: %s", line.strip()[:120])

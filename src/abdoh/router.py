@@ -1185,6 +1185,11 @@ class Router:
         mail_read = [False]  # mail was read in this request: sending always asks first
         mine = self._requests
         runs: list[_ControlRun] = []  # the mouse and keyboard, once the AI uses them
+        refused: list[str] = []  # actions the AI wasn't allowed here (said, never silent)
+        blind = [False]  # control is allowed once it looks: a step first takes the look
+
+        def refuse(kind: str, arg: str) -> None:
+            refused.append(kind)
 
         def control(arg: str) -> None:
             if not runs:
@@ -1232,6 +1237,12 @@ class Router:
                 self._draw(arg, turn)
                 return
             if kind == CONTROL:
+                if blind[0]:
+                    # A step before any look (it once pressed "0" unseen and the step was
+                    # dropped in silence, 2026-12-20): take the look, the AI does it then.
+                    if not looks:
+                        looks.append(f"to do: {arg}")
+                    return
                 control(arg)
                 return
             if kind == CONTROL_MODE:
@@ -1430,6 +1441,9 @@ class Router:
             allowed.append(DRAW)  # the screen it just saw (or sees now)
         if self._can_control(screen):
             allowed.append(CONTROL)  # ... and its mouse and keyboard
+        elif LOOK in allowed and self._can_control(True):
+            allowed.append(CONTROL)  # ... once it has looked: a step now takes the look first
+            blind[0] = True
         if (
             self.on_control is not None
             and self.cfg.claude.allow_screen
@@ -1500,7 +1514,9 @@ class Router:
             if screen:
                 prompt += self._looked()
             chunks = brain.stream(prompt, image)
-            for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
+            board = self._board()
+            for sentence in speakable(chunks, act, allowed=allowed, on_board=board,
+                                      on_refused=refuse):  # fmt: skip
                 if turn.ignored:
                     break  # not for Abdoh: nothing is said
                 yield from _drain(problems)
@@ -1571,7 +1587,9 @@ class Router:
                     allowed.append(DRAW)
                 if self._can_control(True):
                     allowed.append(CONTROL)
-                for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
+                blind[0] = False  # it sees the screen now: its steps are done
+                for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board(),
+                                          on_refused=refuse):  # fmt: skip
                     yield from _drain(problems)
                     if runs and runs[0].new:
                         runs[0].spoke_after = True
@@ -1585,6 +1603,10 @@ class Router:
                 for sentence in runs[0].rounds():
                     spoken.append(sentence)
                     yield sentence
+            if refused and not spoken and not turn.actions and not turn.ignored and not runs:
+                said = REFUSED_SAID
+                spoken.append(said)
+                yield said
             if not turn.ignored and not self._in_steps:
                 offer = self._offer_after(turn, spoken)
                 if offer:
@@ -2564,6 +2586,9 @@ def open_choice(request: str) -> str | None:
     if re.search(r"\b(no|nope|fine|leave|okay|ok|nothing|it's good|that's good)\b", words):
         return "leave"
     return None
+
+
+REFUSED_SAID = "Sorry, I couldn't do that."  # an action the AI may not use here
 
 
 def _quiet_control_reply(sentence: str, control_mode: bool) -> bool:

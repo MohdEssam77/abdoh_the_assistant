@@ -453,7 +453,9 @@ def test_no_saving_when_claude_cant_do_things(learning):
     text_of(router.handle("open the Python website"))
     router.cfg.claude.actions = []
     before = path.read_text(encoding="utf-8")
-    assert remember_that(router) == ""  # not one of its actions here: nothing happens
+    from abdoh.router import REFUSED_SAID
+
+    assert remember_that(router) == REFUSED_SAID  # not one of its actions here: only said
     assert path.read_text(encoding="utf-8") == before
 
 
