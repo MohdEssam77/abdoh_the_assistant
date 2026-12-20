@@ -2132,10 +2132,13 @@ Developer scripts:
   is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
   speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
   speed comes from short answers and the instant ones above.
-- **No cloud task has finished on a real account yet.** What Codoh does itself is tested (the copy,
-  the branch, waiting, bringing back), with stand-ins for the agents' programs. Real tries with
-  Claude Code stopped before the task began: Claude said its GitHub app isn't installed on the
-  repository, though GitHub lists it there. Codoh then removes the branch and says so.
+- **Cloud tasks are tried for real only with Claude Code, and only once.** On 2026-12-20 a small
+  task went all the way: the copy, the work, its push, and **Bring back** into another checkout.
+  Follow-ups in the same task, Codex and Antigravity are tested only with stand-ins.
+- **Claude may say its GitHub app isn't installed although GitHub lists it.** Earlier tries stopped
+  there. On claude.ai open Settings → Connectors → GitHub and choose the repository under **Check
+  repository status**, then try again. The next try after that worked; whether the check itself
+  fixed it isn't certain.
 - **Switching a phone call between speaker and headphones** follows the phone's microphone list.
   Phones differ: where it doesn't move the sound, use the phone's own sound switch.
 

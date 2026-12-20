@@ -654,6 +654,8 @@ def test_claude_without_github_is_never_told_to_upload_the_repository(project):
     events = Events()
     agent("claude", project, events, terminal=terminal).send("Fix it")
     assert "allow this repository" in events.last()["error"]
+    # the app can be there while Claude's server doesn't know it: where to have that checked
+    assert "Check repository status" in events.last()["error"]
     assert seen == [(project, True)]  # it ends at once, without an answer
     assert cloud.heads(project, "claude/*") == {}
     assert git(project, "status", "--porcelain") == ""
