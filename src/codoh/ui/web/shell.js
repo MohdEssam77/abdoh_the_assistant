@@ -294,13 +294,13 @@ async function pollShellEvents() {
 /* ----- Boot sequence ----- */
 
 function waitForApi() {
-  if (window.pywebview && window.pywebview.api) return Promise.resolve(window.pywebview.api);
+  // pywebview puts its api there empty first, then fills it and says it's ready
+  const ready = () => window.pywebview && window.pywebview.api && window.pywebview.api.app_info && window.pywebview.api;
+  if (ready()) return Promise.resolve(ready());
   return new Promise((resolve) => {
-    const done = () => {
-      if (window.pywebview && window.pywebview.api) resolve(window.pywebview.api);
-    };
-    window.addEventListener("pywebviewready", done, { once: true });
-    setTimeout(done, 80);
+    const done = () => { if (ready()) { clearInterval(timer); resolve(ready()); } };
+    const timer = setInterval(done, 80); // in case it said so before this listened
+    window.addEventListener("pywebviewready", done);
   });
 }
 

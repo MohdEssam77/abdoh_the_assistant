@@ -52,6 +52,10 @@ def test_codoh_demo_bridge_smoke():
 const fs = require("fs");
 global.window = {{ dispatchEvent() {{}} }};
 const code = fs.readFileSync("{bridge_path}", "utf8");
+global.location = {{ search: "" }};
+eval(code);  // the app's window: pywebview isn't there yet, and the demo must stay out
+if (window.pywebview) throw new Error("the demo attached without ?demo");
+global.location = {{ search: "?demo" }};
 eval(code);
 (async () => {{
   const api = window.pywebview.api;
@@ -69,7 +73,7 @@ eval(code);
   console.log(JSON.stringify({{
     app: info.app,
     chats: state.chats.length,
-    models: models.models.length,
+    models: models.accounts[0].models.length,
     theme: settings.theme,
     piper_shared: voice.piper_shared,
     phone_port: phone.port,
