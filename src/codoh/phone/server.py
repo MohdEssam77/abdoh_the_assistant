@@ -1,0 +1,367 @@
+"""Standalone Codoh Phone PWA HTTP server (:47821) and Tailscale (:8443) lifecycle wrapper."""
+
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+
+from abdoh_core.phone.devices import CODE_SECONDS, FILE, Phones
+from abdoh_core.phone.http_base import (
+    HOST,
+    MAX_JSON,
+    MAX_VOICE,
+    BadRequestError,
+    PhoneHTTPBase,
+    PhoneHTTPServer,
+    Response,
+    answer,
+    error,
+    make_handler,
+    parse_json,
+    qr_svg,
+)
+from abdoh_core.phone.push import KEYS_FILE, Notifications
+from abdoh_core.phone.tailscale import Tailscale
+from abdoh_core.web import SHARED_WEB_DIR
+from codoh.phone import views as desk
+from codoh.phone.hub import CodohPhoneHub
+
+log = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+SHARED = ("markdown.js", "mentions.js", "graph.js", "logos.js")
+
+NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."
+OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone App."
+
+
+def _format_last_seen(epoch) -> str:
+    if not epoch:
+        return ""
+    try:
+        ts = float(epoch)
+    except (TypeError, ValueError):
+        return ""
+    diff = max(0.0, time.time() - ts)
+    if diff < 60:
+        return "just now"
+    if diff < 3600:
+        mins = int(diff // 60)
+        return f"{mins}m ago"
+    if diff < 86400:
+        hours = int(diff // 3600)
+        return f"{hours}h ago"
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+
+class CodohPhoneApp(PhoneHTTPBase):
+    """HTTP request router for standalone Codoh Phone PWA (tests call ``handle()`` directly)."""
+
+    def __init__(
+        self,
+        cfg,
+        manager,
+        hub: CodohPhoneHub,
+        phones: Phones,
+        *,
+        web_dir: Path = WEB_DIR,
+        shared_dir: Path = SHARED_WEB_DIR,
+    ) -> None:
+        super().__init__(
+            phones,
+            web_dir,
+            shared_dir=shared_dir,
+            shared_names=SHARED,
+            push=hub.push,
+            app_name="Codoh",
+            not_paired_message=NOT_PAIRED,
+            old_code_message=OLD_CODE,
+        )
+        self.cfg = cfg
+        self.manager = manager
+        self.hub = hub
+
+    def _push_store(self):
+        return self.hub.push
+
+    def _transcribe_voice(self, body: bytes) -> Response:
+        if len(body) > MAX_VOICE:
+            return error(400, "That recording is too long: a minute at most.")
+        res = self.hub.transcribe(body)
+        if not res.get("ok"):
+            return answer(res, 400)
+        return answer({"ok": True, "text": str(res.get("text") or "")})
+
+    def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
+        if self.manager is None:
+            return error(400, desk.NO_CODOH)
+        terminal_allowed = bool(getattr(self.cfg, "phone_terminal", False))
+        try:
+            if method == "GET":
+                if route not in desk.GETS and not route.startswith("/api/codoh/term/"):
+                    return error(404, "Not found.")
+                return answer(desk.get(self.manager, route, query, terminal_allowed))
+            if method != "POST":
+                return error(405, "Not allowed.")
+            if route == "/api/codoh/dictate":
+                return self._transcribe_voice(body)
+            data = parse_json(body, MAX_VOICE + MAX_JSON)
+            chat_id = str(data.get("id") or "")
+            if route in ("/api/codoh/send", "/api/codoh/answer"):
+                self.hub.codoh_sent(chat_id, phone["id"])
+            if route == "/api/codoh/send":
+                attachments = [a for a in data.get("attachments") or [] if isinstance(a, dict)]
+                route_to = str(data.get("route") or "")
+                return answer(
+                    self.manager.send(
+                        chat_id,
+                        str(data.get("text") or ""),
+                        by_phone=True,
+                        attachments=attachments,
+                        route="" if route_to == "auto" else route_to,
+                    )
+                )
+            if route == "/api/codoh/stop":
+                return answer(self.manager.stop(chat_id))
+            if route == "/api/codoh/answer":
+                answers = data.get("answers") if isinstance(data.get("answers"), dict) else None
+                decision = str(data.get("decision") or "")
+                if decision not in ("allow", "always", "deny"):
+                    return error(400, "That answer isn't one Codoh knows.")
+                return answer(
+                    self.manager.answer(chat_id, str(data.get("item") or ""), decision, answers)
+                )
+            if route == "/api/codoh/new":
+                pick = {
+                    k: str(data.get(k) or "")
+                    for k in ("folder", "text", "account", "model", "mode")
+                }
+                made = desk.new_chat(
+                    self.manager,
+                    pick["folder"],
+                    pick["text"],
+                    pick["account"],
+                    pick["model"],
+                    pick["mode"],
+                )
+                if made.get("chat"):
+                    self.hub.codoh_sent(str(made["chat"]), phone["id"])
+                return answer(made)
+            return answer(desk.post(self.manager, route, data, terminal_allowed))
+        except BadRequestError as e:
+            return error(400, str(e))
+        except KeyError:
+            return error(404, "Not found.")
+        except LookupError as e:
+            return error(403, str(e))
+        except PermissionError as e:
+            return error(403, str(e))
+        except ValueError as e:
+            return error(400, str(e))
+
+    def dispatch_api(
+        self, method: str, route: str, query: dict, body: bytes, phone: dict
+    ) -> Response:
+        if route == "/api/codoh" or route.startswith("/api/codoh/"):
+            return self._codoh(method, route, query, body, phone)
+        if route == "/api/state":
+            if method != "GET":
+                return error(405, "Not allowed.")
+            return answer({**self.hub.state(), "phone": phone["name"], "phone_id": phone["id"]})
+        if route == "/api/events":
+            if method != "GET":
+                return error(405, "Not allowed.")
+            try:
+                after = int(query.get("after", "0"))
+            except ValueError:
+                after = 0
+            try:
+                wait = float(query["wait"]) if "wait" in query else 25.0
+            except ValueError:
+                wait = 25.0
+            return answer(
+                self.hub.events(
+                    after,
+                    wait=wait,
+                    phone=phone["id"],
+                    hidden=query.get("hidden") == "1",
+                )
+            )
+        if route == "/api/presence":
+            if method != "POST":
+                return error(405, "Not allowed.")
+            data = parse_json(body, MAX_JSON)
+            self.hub.presence(phone["id"], bool(data.get("visible")))
+            return answer({"ok": True})
+        if route == "/api/voice":
+            if method != "POST":
+                return error(405, "Not allowed.")
+            return self._transcribe_voice(body)
+        return error(404, "Not found.")
+
+
+class CodohPhoneServer:
+    """Standalone Codoh Phone PWA service: HTTP server, pairing/QR, push store, and Tailscale."""
+
+    def __init__(
+        self,
+        cfg,
+        manager,
+        voice=None,
+        *,
+        tailscale: Tailscale | None = None,
+        push_post=None,
+        push_run=None,
+        server_class=None,
+        web_dir: Path = WEB_DIR,
+        host: str = HOST,
+    ) -> None:
+        self.cfg = cfg
+        self.manager = manager
+        self.voice = voice
+        self.host = host
+        self.port = int(getattr(cfg, "phone_port", 47821))
+        self.https_port = int(getattr(cfg, "phone_https_port", 8443))
+
+        self.phones = Phones(Path(cfg.app_dir) / FILE)
+        push_kwargs = {}
+        if push_post is not None:
+            push_kwargs["post"] = push_post
+        if push_run is not None:
+            push_kwargs["run"] = push_run
+        self.push = Notifications(self.phones, Path(cfg.app_dir) / KEYS_FILE, **push_kwargs)
+        self.tailscale = (
+            tailscale if tailscale is not None else Tailscale(https_port=self.https_port)
+        )
+        self.hub = CodohPhoneHub(
+            push=self.push,
+            phones=self.phones,
+            voice=voice,
+            theme=getattr(cfg, "theme", "system"),
+        )
+        self.app = CodohPhoneApp(cfg, manager, self.hub, self.phones, web_dir=web_dir)
+        self._server_class = server_class
+        self._http: PhoneHTTPServer | None = None
+        self._running = False
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self.port = int(getattr(self.cfg, "phone_port", self.port))
+        self.hub.start()
+        if self._server_class is not None:
+            http = self._server_class(self.app, self.port)
+        else:
+            http = PhoneHTTPServer(
+                self.app,
+                self.port,
+                host=self.host,
+                server_name="Codoh",
+                thread_name="codoh-phone",
+                handler_class=make_handler(
+                    self.app,
+                    server_name="Codoh",
+                    max_body=MAX_VOICE + MAX_JSON,
+                ),
+            )
+        http.start()
+        self.port = int(getattr(http, "port", self.port))
+        self._http = http
+        self._running = True
+
+    def stop(self) -> None:
+        if not self._running and self._http is None:
+            return
+        self._running = False
+        self.hub.close()
+        http, self._http = self._http, None
+        if http is not None:
+            http.stop()
+
+    def notify(self, chat: str, text: str, away: bool = False) -> bool:
+        return self.hub.notify(chat, text, away=away)
+
+    def _phone_rows(self) -> list[dict]:
+        rows = []
+        for p in self.phones.own():
+            rows.append(
+                {
+                    "id": p["id"],
+                    "name": p["name"],
+                    "added": p.get("added"),
+                    "seen": p.get("seen"),
+                    "last_seen": _format_last_seen(p.get("seen")),
+                    "push": self.push.has(p["id"]),
+                }
+            )
+        return rows
+
+    def state(self) -> dict:
+        ts = self.tailscale.state(self.port)
+        return {
+            "available": True,
+            "enabled": bool(getattr(self.cfg, "phone", False)),
+            "running": self.running,
+            "port": int(self.port),
+            "https_port": int(self.https_port),
+            "phone_terminal": bool(getattr(self.cfg, "phone_terminal", False)),
+            "phones": self._phone_rows(),
+            "tailscale": ts,
+        }
+
+    def pair_code(self) -> dict:
+        code = self.phones.new_code()
+        ts = self.tailscale.state(self.port)
+        base = ts.get("address") if ts.get("running") and ts.get("address") else ""
+        if not base:
+            base = f"http://{self.host}:{self.port}"
+        url = f"{base}/#pair={code}"
+        try:
+            svg = qr_svg(url)
+        except Exception:
+            log.debug("Couldn't render pairing QR SVG", exc_info=True)
+            svg = ""
+        return {
+            "ok": True,
+            "code": code,
+            "url": url,
+            "qr_svg": svg,
+            "expires_in": CODE_SECONDS,
+        }
+
+    def unpair(self, phone_id: str) -> dict:
+        removed = self.phones.remove(str(phone_id or ""))
+        if not removed:
+            return {"ok": False, "error": "That phone isn't paired."}
+        return {"ok": True, "phone": self.state()}
+
+    def tailscale_share(self) -> dict:
+        res = self.tailscale.share(self.port)
+        st = self.state()
+        if not res.get("ok"):
+            return {**res, "phone": st}
+        return {
+            "ok": True,
+            "address": (st.get("tailscale") or {}).get("address", ""),
+            "phone": st,
+        }
+
+    def tailscale_unshare(self) -> dict:
+        ok = self.tailscale.unshare()
+        st = self.state()
+        if not ok:
+            return {"ok": False, "error": "Couldn't stop sharing Codoh on Tailscale.", "phone": st}
+        return {"ok": True, "phone": st}
+
+    def __enter__(self) -> CodohPhoneServer:
+        self.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.stop()
