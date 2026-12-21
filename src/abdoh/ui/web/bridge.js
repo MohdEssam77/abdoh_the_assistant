@@ -43,15 +43,24 @@ const Bridge = (() => {
         link: "https://mcp.zapier.com", link_text: "Choose the actions at Zapier", example: "Add this to my Outlook calendar.", color: "#ff4f00", steps: [] },
     ];
     const demoSignIn = {};
+    const DEMO_OWNER = { name: "owner", type: "string", needed: true, pick: true, about: "Repository owner." };
+    const DEMO_REPO = { name: "repo", type: "string", needed: true, pick: true, about: "Repository name." };
+    const DEMO_REPOS = [["sara-dev", "abdoh-app", "The phone app.", true], ["sara-dev", "dotfiles", "", false], ["sara-dev", "thesis", "LaTeX and figures.", true],
+      ["sara-dev", "recipes", "Family recipes, as Markdown.", false], ["acme", "website", "acme.com", false]];
     const demoConnector = (id, name, color, tools, changes, more = {}) => ({
       id, kind: DEMO_CATALOG.some((k) => k.id === id) ? id : "custom", name, color, about: "", sign_in: "oauth", host: `mcp.${id}.com`,
       on: true, permission: "ask", status: "connected", status_text: "Connected", error: "", checked_at: Date.now() / 1000 - 1800,
       tools, changes, tool_names: [], waiting: false, readonly_header: false, ...more });
     let demoConnectors = params.get("connectors") === "none" ? [] : [
       demoConnector("github", "GitHub", "#24292f", 31, 0, { sign_in: "token", host: "api.githubcopilot.com", permission: "read only", readonly_header: true,
-        watchable: [{ name: "list_commits", description: "Get the list of commits of a branch in a repository.", args: "owner* (string), repo* (string), sha (string), author (string)" },
-          { name: "list_pull_requests", description: "List pull requests in a repository.", args: "owner* (string), repo* (string), state (string)" },
-          { name: "list_issues", description: "List issues in a repository.", args: "owner* (string), repo* (string), state (string), labels (array)" }] }),
+        watchable: [{ name: "list_commits", description: "Get the list of commits of a branch in a repository.", args: "owner* (string), repo* (string), sha (string), author (string)",
+          fields: [DEMO_OWNER, DEMO_REPO, { name: "sha", type: "string", needed: false, about: "Commit SHA, branch or tag name to list commits of." },
+            { name: "author", type: "string", needed: false, about: "Author username or email address to filter commits by." }] },
+          { name: "list_pull_requests", description: "List pull requests in a repository.", args: "owner* (string), repo* (string), state (string)",
+            fields: [DEMO_OWNER, DEMO_REPO, { name: "state", type: "string", needed: false, choices: ["open", "closed", "all"], about: "Filter by state." }] },
+          { name: "list_issues", description: "List issues in a repository.", args: "owner* (string), repo* (string), state (string), labels (array)",
+            fields: [DEMO_OWNER, DEMO_REPO, { name: "state", type: "string", needed: false, choices: ["OPEN", "CLOSED"] },
+              { name: "labels", type: "array", needed: false, about: "Filter by labels." }] }] }),
       demoConnector("notion", "Notion", "#191919", 14, 6, { host: "mcp.notion.com", checked_at: Date.now() / 1000 - 7200 }),
       demoConnector("todoist", "Todoist", "#e44332", 22, 15, { host: "ai.todoist.net", status: "sign in", status_text: "Sign in again", error: "Sign in again.", checked_at: Date.now() / 1000 - 86400 * 2 }),
     ];
@@ -645,6 +654,12 @@ const Bridge = (() => {
         return { state: done ? "done" : "waiting", error: "", status: done ? "connected" : "" };
       },
       connector_cancel: async (id) => { delete demoSignIn[id]; },
+      connector_choices: async (id, field, query = "") => {
+        const q = String(query).toLowerCase();
+        const items = DEMO_REPOS.filter(([o, n]) => !q || n.includes(q))
+          .map(([owner, repo, about, priv]) => ({ label: `${owner}/${repo}`, about: (priv ? "Private · " : "") + about, fill: { owner, repo } }));
+        return { ok: true, items };
+      },
       connector_check: async (id) => {
         const c = demoConnectors.find((x) => x.id === id);
         if (c && c.status === "sign in") return { ok: false, error: `${c.name} needs you to sign in again: open Connectors.` };

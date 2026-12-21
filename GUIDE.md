@@ -1461,7 +1461,9 @@ Permissions; those work only when Claude answers).
   asks for a token in the conversation).
 - **Watching a connector**: a routine can check one instead of a page: "tell me when someone
   pushes to my app repo", or **Watch a connector** on the Browser page (the connector, which of
-  its read-only tools, its details, how often). How often is your choice, as for any routine, and
+  its read-only tools, its details, how often). Each detail is its own field (a list when the
+  service gives choices); **Choose…** lists what there is, such as your GitHub repositories with
+  a search, and fills owner and repo for you. How often is your choice, as for any routine, and
   starts at **every 5 minutes**. Each check is one call to the service: when its answer is the
   same as last time, nothing else happens (no AI). When it changed, the AI reads the old and new
   answers and tells you what matters; a service that can't be reached is told once.

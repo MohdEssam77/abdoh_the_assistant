@@ -262,7 +262,123 @@
     const tool = make("select", "");
     const toolHelp = document.createElement("small");
     toolHelp.className = "muted";
-    const args = make("input", watch.args && Object.keys(watch.args).length ? JSON.stringify(watch.args) : "", { spellcheck: false, placeholder: "{}" });
+    /* Its details as fields, never JSON (story 305A): a list for choices, Yes/No, a number or
+       text, and Choose… where the connector can list what there is (GitHub: your repositories). */
+    const values = {};
+    for (const [k, v] of Object.entries(watch.args || {})) values[k] = Array.isArray(v) ? v.join(", ") : String(v);
+    const details = document.createElement("div");
+    details.className = "browser-watch-fields";
+    let shown = [];
+    let picker = null;
+    const pretty = (n) => { const s = n.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
+    const box = (label, control, hint) => {
+      const wrap = document.createElement("div");
+      wrap.className = "browser-field";
+      const title = document.createElement("span");
+      title.className = "browser-field-label";
+      title.textContent = label;
+      wrap.append(title, control);
+      if (hint) { const h = document.createElement("small"); h.className = "muted"; h.textContent = hint; wrap.append(h); }
+      return wrap;
+    };
+    const closePicker = () => { if (picker) { picker.remove(); picker = null; } };
+    const openPicker = (c, f, wrap) => {
+      const again = picker && picker._field === f.name;
+      closePicker();
+      if (again) return;
+      const github = c.kind === "github";
+      const search = make("input", "", { type: "search", spellcheck: false, placeholder: github ? "Search your repositories" : `Search ${pretty(f.name).toLowerCase()}` });
+      search.setAttribute("aria-label", search.placeholder);
+      const list = document.createElement("div");
+      list.className = "browser-pick-list";
+      list.setAttribute("role", "listbox");
+      const note = document.createElement("small");
+      note.className = "muted";
+      picker = document.createElement("div");
+      picker.className = "browser-picker";
+      picker._field = f.name;
+      picker.append(search, note, list);
+      wrap.append(picker);
+      let items = [];
+      let at = 0;
+      let asked = 0;
+      const choose = (item) => {
+        Object.assign(values, item.fill || {});
+        for (const input of details.querySelectorAll("[data-name]")) if (input.dataset.name in (item.fill || {})) input.value = values[input.dataset.name];
+        closePicker();
+      };
+      const mark = () => list.querySelectorAll(".browser-pick-item").forEach((b, i) => b.classList.toggle("active", i === at));
+      const draw = () => {
+        list.replaceChildren(...items.map((item, i) => {
+          const b = make("button", "", { type: "button", className: "browser-pick-item" });
+          b.setAttribute("role", "option");
+          const strong = document.createElement("b");
+          strong.textContent = item.label;
+          b.append(strong);
+          if (item.about) { const s = document.createElement("small"); s.textContent = item.about; b.append(s); }
+          b.onclick = () => choose(item);
+          b.onmouseenter = () => { at = i; mark(); };
+          return b;
+        }));
+        mark();
+      };
+      const ask = async () => {
+        const mine = ++asked;
+        note.textContent = "Looking…";
+        const res = await call("connector_choices", c.id, f.name, search.value.trim());
+        if (mine !== asked || !picker) return;
+        items = (res && res.ok && res.items) || [];
+        at = 0;
+        note.textContent = !res || !res.ok ? ((res && res.error) || "Couldn't ask it.")
+          : items.length ? "" : search.value.trim() ? "Nothing matches: type it in the box instead." : "Nothing to choose from.";
+        draw();
+      };
+      let timer = 0;
+      search.oninput = () => { clearTimeout(timer); timer = setTimeout(ask, 300); };
+      search.onkeydown = (e) => {
+        if (e.key === "Escape") { e.stopPropagation(); closePicker(); return; }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) { at = (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; mark(); list.children[at].scrollIntoView({ block: "nearest" }); } }
+        if (e.key === "Enter") { e.preventDefault(); if (items[at]) choose(items[at]); }
+      };
+      search.focus();
+      ask();
+    };
+    const drawDetails = (c, t) => {
+      closePicker();
+      details.replaceChildren();
+      shown = (t && t.fields) || [];
+      for (const f of shown) {
+        let input;
+        if (f.choices || f.type === "boolean") {
+          input = make("select", "");
+          const options = f.choices ? f.choices.map((x) => [x, x]) : [["true", "Yes"], ["false", "No"]];
+          input.innerHTML = `<option value="">${f.needed ? "Choose…" : "Any"}</option>` + options.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join("");
+        } else {
+          input = make("input", "", { type: f.type === "integer" || f.type === "number" ? "number" : "text", spellcheck: false });
+          input.placeholder = f.default !== undefined ? String(f.default) : f.type === "array" ? "one, another" : "";
+        }
+        input.dataset.name = f.name;
+        input.value = values[f.name] || "";
+        input.setAttribute("aria-label", pretty(f.name));
+        input.oninput = input.onchange = () => { values[f.name] = input.value; };
+        let control = input;
+        if (f.pick) {
+          control = document.createElement("div");
+          control.className = "browser-pick-row";
+          const chooseBtn = make("button", "", { type: "button", className: "btn", textContent: "Choose…" });
+          control.append(input, chooseBtn);
+          chooseBtn.onclick = () => openPicker(c, f, wrap);
+        }
+        const wrap = box(pretty(f.name) + (f.needed ? " *" : ""), control, f.about || "");
+        details.append(wrap);
+      }
+      if (!shown.length && t) {
+        const none = document.createElement("small");
+        none.className = "muted";
+        none.textContent = "It needs no details.";
+        details.append(none);
+      }
+    };
     const fill = () => {
       const c = usable.find((x) => x.id === conn.value);
       const tools = (c && c.watchable) || [];
@@ -272,8 +388,8 @@
     const describe = () => {
       const c = usable.find((x) => x.id === conn.value);
       const t = ((c && c.watchable) || []).find((x) => x.name === tool.value);
-      toolHelp.textContent = t ? `${t.description}${t.args ? ` Details: ${t.args} (* needed).` : ""}` : "";
-      args.placeholder = t && t.args ? `{"${t.args.split(",")[0].replace(/[*\s].*$/, "")}": "…"}` : "{}";
+      toolHelp.textContent = t ? t.description : "";
+      drawDetails(c, t);
     };
     conn.onchange = fill;
     tool.onchange = describe;
@@ -287,7 +403,7 @@
     body.append(
       field("What to tell you about", what),
       ...(adding ? [field("Connector", conn), toolField,
-        field("Details (JSON)", args, "Which repository, project or list: the tool's details. Leave {} when it needs none.")] : []),
+        box("Details", details, "")] : []),
       field("How often", when.node, "From every 5 minutes to once a week, or your own words with Custom…; when nothing changed, no AI is used."),
       field("Name", name));
     const save = make("button", "", { className: "btn primary", type: "button", textContent: adding ? "Watch it" : "Save" });
@@ -299,9 +415,23 @@
     fill();
     save.onclick = async () => {
       if (!what.value.trim()) { toast("Say what to tell you about.", true); what.focus(); return; }
-      let parsed = {};
-      if (adding && args.value.trim()) {
-        try { parsed = JSON.parse(args.value); } catch { toast("The details aren't JSON: {\"owner\": \"me\"}", true); args.focus(); return; }
+      const parsed = {};
+      const missing = [];
+      for (const f of adding ? shown : []) {
+        const v = String(values[f.name] ?? "").trim();
+        if (!v) { if (f.needed) missing.push(f); continue; }
+        if (f.type === "integer" || f.type === "number") {
+          if (Number.isNaN(Number(v))) { toast(`${pretty(f.name)} is a number.`, true); return; }
+          parsed[f.name] = Number(v);
+        } else if (f.type === "boolean") parsed[f.name] = v === "true";
+        else if (f.type === "array") parsed[f.name] = v.split(",").map((s) => s.trim()).filter(Boolean);
+        else parsed[f.name] = v;
+      }
+      if (missing.length) {
+        toast(`Fill in ${missing.map((f) => pretty(f.name)).join(" and ")}.`, true);
+        const first = details.querySelector(`[data-name="${CSS.escape(missing[0].name)}"]`);
+        if (first) first.focus();
+        return;
       }
       const changes = { name: name.value.trim(), what: what.value.trim() };
       const schedule = when.value();

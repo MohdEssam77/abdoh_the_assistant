@@ -2973,6 +2973,14 @@ class Daemon:
         if tool is not None and not tool.get("read_only"):
             raise ValueError(f"{watch['tool']} changes things in {item['name']}: a routine only "
                              "watches with tools that read.")  # fmt: skip
+        if tool is not None:
+            from abdoh.connectors import tool_fields
+
+            given = watch.get("args") or {}
+            missing = [f["name"] for f in tool_fields(tool)
+                       if f["needed"] and given.get(f["name"]) in (None, "", [])]  # fmt: skip
+            if missing:
+                raise ValueError(f"{watch['tool']} needs {' and '.join(missing)}: say which.")
         return {**watch, "connector": item["id"]}
 
     def _routine_follow_up(self, routine, alerts) -> str:
