@@ -67,6 +67,24 @@ def test_orchestrator_uses_active_chat_model_when_unset(tmp_path: Path):
     assert brain_none.preferred() is None
 
 
+def test_short_helper_prompts_use_claudes_fast_model_unless_one_was_picked(tmp_path: Path):
+    seen = []
+
+    def fake_ask(c, prompt, seconds=18.0, preferred=None):
+        seen.append(preferred)
+        return "ok"
+
+    cfg = CodohConfig(app_dir=tmp_path, orchestrator_account="", orchestrator_model="")
+    brain = OrchestratorBrain(cfg, active_model=lambda: ("claude", "opus"), ask_fn=fake_ask)
+    brain.ask_ai("Which route?")
+    brain.plan_with_ai("Plan it")  # planning keeps the chat's model
+    assert seen == [(health.CODE, "haiku"), (health.CODE, "opus")]
+
+    picked = CodohConfig(app_dir=tmp_path, orchestrator_account="code", orchestrator_model="opus")
+    OrchestratorBrain(picked, ask_fn=fake_ask).ask_ai("Which route?")
+    assert seen[-1] == (health.CODE, "opus")
+
+
 def test_orchestrator_falls_back_when_preferred_account_is_resting(tmp_path: Path):
     now = 1_000_000.0
     cfg = CodohConfig(

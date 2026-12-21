@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -117,16 +118,22 @@ def _cfg_preferred(cfg: Any) -> tuple[str, str] | None:
     return None
 
 
+LEAN = ("--tools", "", "--strict-mcp-config", "--disable-slash-commands")
+
+
 def _ask_code(cfg: Any, prompt: str, model: str, timeout: float) -> str:
     exe = find_claude_code(_cfg_code_path(cfg))
     if not exe:
         return ""
-    args = [str(exe), "-p", "--no-session-persistence", "--output-format", "text"]
+    # A one-shot answer needs no tools, MCP servers (the claude.ai connectors), skills or the
+    # project's CLAUDE.md and hooks: skipping them starts it about a second sooner (2.7 s -> 1.7 s).
+    args = [str(exe), "-p", "--no-session-persistence", "--output-format", "text", *LEAN]
     if model:
         args.extend(["--model", model])
     proc = subprocess.run(
         args,
         input=prompt,
+        cwd=tempfile.gettempdir(),
         capture_output=True,
         text=True,
         encoding="utf-8",
