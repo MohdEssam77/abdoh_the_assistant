@@ -10,6 +10,8 @@
     muted: "Muted",
     connecting: "Starting…",
   };
+  /* Codoh's logo: the brackets stay, the three bars move as it talks (codoh.css .call-logo) */
+  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" aria-hidden="true"><path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><rect class="bar" x="7.9" y="9.5" width="2.2" height="5" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="10.9" y="7.5" width="2.2" height="9" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="13.9" y="9.1" width="2.2" height="5.8" rx="1.1" fill="currentColor" stroke="none"/></svg>';
   const S = { on: false, state: "connecting", muted: false, lines: [], timing: null, error: "", root: null };
 
   function timingText(t) {
@@ -21,6 +23,7 @@
     if (!S.root) return;
     const shown = S.muted ? "muted" : S.state;
     S.root.dataset.state = shown;
+    S.root.querySelector(".call-logo").dataset.state = S.error ? "muted" : shown;
     S.root.querySelector(".call-state").textContent = S.error || LABELS[shown] || "Listening";
     S.root.querySelector(".call-time").textContent = S.error ? "" : timingText(S.timing);
     const log = S.root.querySelector(".call-lines");
@@ -34,7 +37,7 @@
   function open() {
     S.root = el("div", { class: "call-overlay", role: "dialog", "aria-label": "Voice call with Codoh" },
       el("div", { class: "call-card" },
-        el("div", { class: "call-orb" }, el("i"), el("i"), el("i")),
+        el("div", { class: "call-logo", "data-state": "connecting" }, el("div", { class: "call-logo-mark", html: LOGO })),
         el("div", { class: "call-state" }),
         el("div", { class: "call-time" }),
         el("div", { class: "call-lines" }),
