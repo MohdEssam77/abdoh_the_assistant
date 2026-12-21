@@ -110,6 +110,7 @@ class CodohConfig:
     steps_at_once: bool = False  # run multi-step plans without waiting for plan approval
     default_mode: str = "ask"  # ask | edit | plan | auto
     default_effort: str = ""  # "" | low | medium | high | max
+    command_limit_minutes: int = 10  # an agent's command running longer is stopped (0: never)
 
     # Voice & Dictation
     voice_notify: bool = True
@@ -219,6 +220,10 @@ def _validate(cfg: CodohConfig) -> CodohConfig:
     if cfg.theme not in themes.NAMES and not custom_themes.is_custom(cfg.theme):
         log.warning("Unknown theme %r; using 'system'", cfg.theme)
         cfg.theme = "system"
+    try:
+        cfg.command_limit_minutes = max(0, min(240, int(cfg.command_limit_minutes)))
+    except (TypeError, ValueError):
+        cfg.command_limit_minutes = 10
     if cfg.run_where not in ("local", "cloud", "auto"):
         log.warning("Unknown run_where %r; using 'local'", cfg.run_where)
         cfg.run_where = "local"

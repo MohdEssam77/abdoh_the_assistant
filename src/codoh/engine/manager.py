@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from abdoh_core import proc_tree
 from abdoh_core.ai.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
@@ -37,6 +38,11 @@ from codoh.engine.store import FOLDER, CodohStore, new_id
 
 log = logging.getLogger(__name__)
 
+COMMAND_CHECK_SECONDS = 20.0  # how often commands that never end are looked for
+STUCK_NOTE = (
+    "A command ran for {minutes} min without ending (it may have been waiting for input), so "
+    "Codoh stopped it. The agent goes on."
+)
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
@@ -481,6 +487,8 @@ class Codoh:
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
+        self._watching_commands = False  # the thread that stops commands that never end
+        self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
@@ -3051,6 +3059,7 @@ class Codoh:
                 found["kind_of"] = found.pop("kind")
                 item = chat.add("tool", section=section_id, by=by, **found)
                 worker["tools"][event.get("id", "")] = item["id"]
+                self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 header["worker_status"] = f"{doing} {item['title']}".strip()[:60]
                 chat.bump(header)
@@ -3948,6 +3957,7 @@ class Codoh:
                 found["kind_of"] = found.pop("kind")
                 item = chat.add("tool", **found)
                 chat.tools[event.get("id", "")] = item["id"]
+                self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 chat.status = f"{doing} {item['title']}".strip()[:80]
                 chat.bump()
@@ -4290,6 +4300,69 @@ class Codoh:
             if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
                 log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
                 agent.close()
+
+    # ----- commands that never end (a shell waiting for input nobody gives it) -----
+
+    def _command_limit(self) -> float:
+        try:
+            return max(0.0, float(getattr(self.cfg, "command_limit_minutes", 10) or 0)) * 60
+        except (TypeError, ValueError):
+            return 600.0
+
+    def _watch_commands(self) -> None:
+        """Started with the first tool an agent runs: every so often, a command running past
+        the limit is stopped, and only it: the agent hears it failed and goes on."""
+        if self._watching_commands or not self._command_limit():
+            return
+        self._watching_commands = True
+
+        def watch() -> None:
+            while True:
+                time.sleep(COMMAND_CHECK_SECONDS)
+                try:
+                    self.stop_stuck_commands()
+                except Exception:
+                    log.debug("Codoh: couldn't look for stuck commands", exc_info=True)
+
+        threading.Thread(target=watch, name="codoh-command-limit", daemon=True).start()
+
+    def stop_stuck_commands(self, now: float | None = None) -> int:
+        """Stop each agent command that has run past the limit; how many were stopped."""
+        limit = self._command_limit()
+        if not limit:
+            return 0
+        now = time.time() if now is None else now
+        with self._lock:
+            chats = [c for c in self._chats.values() if c.running]
+        stopped = 0
+        for chat in chats:
+            with chat.lock:
+                late = [
+                    i for i in chat.items
+                    if i.get("kind") == "tool" and i.get("status") == "running"
+                    and i.get("kind_of") == "command" and not i.get("timed_out")
+                    and now - float(i.get("at") or now) > limit
+                ]  # fmt: skip
+                agents = [chat.proc, *(w.get("proc") for w in chat.workers.values())]
+            if not late:
+                continue
+            roots = [pid for pid in map(self.proc_tree.agent_pid, filter(None, agents)) if pid]
+            for item in late:
+                shells = [
+                    s for root in roots for s in self.proc_tree.stuck_shells(root, item["at"])
+                ]
+                for shell in shells:
+                    if self.proc_tree.kill_tree(shell.pid):
+                        stopped += 1
+                with chat.lock:
+                    item["timed_out"] = True  # asked once: a shell not found isn't tried again
+                    if shells:
+                        minutes = round(limit / 60)
+                        log.info("Codoh: stopped a command after %d min: %s", minutes,
+                                 str(item.get("title", ""))[:120])  # fmt: skip
+                        chat.add("note", text=STUCK_NOTE.format(minutes=minutes))
+                    chat.bump(item)
+        return stopped
 
     def close_all(self) -> None:
         with self._lock:

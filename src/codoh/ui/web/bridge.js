@@ -27,6 +27,7 @@
     default_effort: "",
     voice_notify: true,
     call_barge_in: true,
+    command_limit_minutes: 10,
     run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",

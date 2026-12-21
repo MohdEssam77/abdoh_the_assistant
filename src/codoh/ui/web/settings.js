@@ -320,6 +320,20 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Stop a command that never ends"),
+          el("small", {}, "A command an agent runs that is still going after this long is stopped (it was likely waiting for input). The agent hears it failed and goes on.")
+        ),
+        (() => {
+          const now = Number(settings.command_limit_minutes ?? 10);
+          const pick = el("select", { class: "input", style: "width:auto;min-width:130px", "aria-label": "Command time limit" },
+            [[3, "3 minutes"], [5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [0, "Never"]].map(([v, label]) =>
+              el("option", { value: String(v), selected: v === now }, label)));
+          pick.onchange = async () => { await call("save_settings", { command_limit_minutes: Number(pick.value) }); await refreshData(); };
+          return pick;
+        })()
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Automatic account fallback"),
           el("small", {}, "Hand a chat to the next connected account when a plan hits its rate limit.")
         ),
