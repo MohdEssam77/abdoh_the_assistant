@@ -1,9 +1,10 @@
 """Abdoh's authenticated localhost IPC server for sibling speech handoff and mic-busy leases.
 
 Exposes:
-- ``GET /ipc/ping`` -> ``{ok, app, version, listening, paused, mic_leased}``
-- ``POST /ipc/speak`` (``{"text": str, "source": str}``) -> queues ``daemon.say_later(text)``
-  unless ``source == "codoh"`` and ``cfg.codoh_notify`` is False
+- ``GET /ipc/ping`` -> ``{ok, app, version, listening, paused, mic_leased, talking}``;
+  ``talking``: Abdoh is talking or hearing you now, so Codoh waits before it speaks
+- ``POST /ipc/speak`` (``{"text": str, "source": str}``) -> queues ``daemon.say_later(text)``;
+  Codoh's notices are refused: Codoh says them itself (story 301)
 - ``POST /ipc/mic`` (``{"busy": bool, "owner": str}``) -> tracks active mic leases with a
   180 s safety TTL and pauses/resumes wake-word listening without altering manual ``daemon.paused``
 """
@@ -127,16 +128,22 @@ class AbdohIpcServer:
             "listening": (not paused) and (not leased),
             "paused": paused,
             "mic_leased": leased,
+            "talking": self._talking(),
         }
+
+    def _talking(self) -> bool:
+        try:
+            return bool(self.daemon.talking())
+        except Exception:
+            return False
 
     def _handle_speak(self, payload: dict) -> dict:
         text = str((payload or {}).get("text") or "").strip()
         source = str((payload or {}).get("source") or "").strip().lower()
         if not text:
             return {"ok": True, "spoken": False, "reason": "empty"}
-        cfg = getattr(self.daemon, "cfg", None)
-        if source == "codoh" and cfg is not None and not getattr(cfg, "codoh_notify", True):
-            return {"ok": True, "spoken": False, "reason": "muted"}
+        if source == "codoh":  # an older Codoh: it falls back to its own voice
+            return {"ok": False, "spoken": False, "why": "codoh speaks for itself"}
         self.daemon.say_later(text)
         return {"ok": True, "spoken": True}
 

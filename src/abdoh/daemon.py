@@ -1774,10 +1774,6 @@ class Daemon:
         It's shown in the conversation too."""
         if not text:
             return
-        if text.startswith("Codoh "):
-            if not sound:
-                sound = "notice"
-            self.bus.emit("codoh_notice", text)
         log.info("Abdoh will say when free: %s", text)
         self._later.append((text, still, time.monotonic(), sound))
         self._later_event.set()
@@ -1786,6 +1782,10 @@ class Daemon:
             thread = threading.Thread(target=self._say_when_free, name="abdoh-later", daemon=True)
             self._later_thread = thread
             thread.start()
+
+    def talking(self) -> bool:
+        """Abdoh is talking, hearing you or waiting for your answer: Codoh waits to speak."""
+        return not self._free_to_talk()
 
     def _free_to_talk(self) -> bool:
         """Nothing else going on: no reply, nobody talking, no answer awaited, and Abdoh's last

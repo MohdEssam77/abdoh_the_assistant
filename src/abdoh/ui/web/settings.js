@@ -598,17 +598,8 @@
     statusRow.querySelector(".label").append(statusHelp);
     const box = card(
       "Codoh (Coding App)",
-      "Optional local link to standalone Codoh so you can ask Abdoh about active coding chats and hear alerts.",
+      "Optional local link to standalone Codoh so you can ask Abdoh about your coding chats. Codoh tells you itself when a chat is done or needs you.",
       statusRow,
-      row(
-        "Speak Codoh alerts through Abdoh",
-        "When Codoh finishes a task or needs your approval while you are away from Codoh, speak the alert through Abdoh's speaker queue.",
-        toggle(
-          settings.codoh_notify !== false,
-          (on, input) => saveSettings({ codoh_notify: on }).then((ok) => { if (!ok) input.checked = !on; }),
-          "Speak Codoh alerts through Abdoh",
-        ),
-      ),
     );
     box.id = "codoh-card";
     return box;
