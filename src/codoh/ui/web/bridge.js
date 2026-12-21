@@ -15,6 +15,10 @@
   if (params.get("settings")) {
     window.addEventListener("load", () => setTimeout(() => window.openCodohSettings(params.get("settings")), 600));
   }
+  if (params.get("file")) {  // ?file=src/long.ts:2400 opens it in Preview
+    const [file, at] = params.get("file").split(":");
+    window.addEventListener("load", () => setTimeout(() => window.Codoh.preview(file, Number(at || 1)), 300));
+  }
 
   const settings = {
     theme: params.get("theme") || "system",
@@ -674,7 +678,11 @@ function demoRoute(chat, text, route) {
     codoh_read_doc: async (folder, path) => ({ ok: true, path, truncated: false,
       text: path.toLowerCase().endsWith("readme.md") ? "# Weather app\n\n![Weather app icon](public/icon.svg) A small forecast for the next **seven days**, with hourly rain.\n\n## Getting started\n\n1. Install the packages\n   - `npm install`\n   - copy `.env.example` to `.env`\n2. Start it with `npm run dev`\n3. Open <http://localhost:5173> \u2014 see [the architecture](docs/architecture.md) for more.\n\n## How a day is summed up\n\n```mermaid\nflowchart LR\n  A[Hourly data] --> B{Any temperatures?}\n  B -- yes --> C[High and low]\n  B -- no --> D[Empty day card]\n```\n\nThe daily mean is $\\bar{t} = \\frac{1}{n}\\sum_{i=1}^{n} t_i$ over the hours that have a reading.\n\n| Field | Type | Empty day |\n|:------|:-----|----------:|\n| `high` | number | `null` |\n| `low` | number | `null` |\n| `rain` | hours | `0` |\n\n## To do\n\n- [x] Show empty days\n- [ ] Add a dark theme toggle\n- [ ] Weekly view\n\n> Data comes from Open-Meteo; see [their terms](https://open-meteo.com/en/terms).\n" : "# " + path.split("/").pop() + "\n\nNothing here yet." }),
     codoh_read_image: async () => ({ ok: true, url: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" fill="#f2a600"/><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/></svg>') }),
-    codoh_read_file: async (folder, path, line = 1) => ({
+    codoh_read_file: async (folder, path, line = 1) => (/long/.test(path) ? {  // a long file: Preview shows all of it
+      ok: true, path, name: path.split("/").pop(), lang: "ts", binary: false, size: 96000, truncated: false,
+      start: 1, end: 3000, total: 3000, focus: line || 1,
+      lines: Array.from({ length: 3000 }, (_, i) => `export const hour${i + 1} = { temperature: ${(i * 7) % 31}, rain: ${(i * 3) % 10} };`),
+    } : {
       ok: true, path, name: path.split("/").pop(), lang: path.endsWith(".ts") ? "ts" : "md",
       binary: false, size: 512, truncated: false, start: 1, end: 12, total: 12, focus: line || 1,
       lines: [

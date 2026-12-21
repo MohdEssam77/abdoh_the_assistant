@@ -37,8 +37,7 @@ IGNORE_DIRS = frozenset(
 
 MAX_ENTRIES = 500
 MAX_SCAN_FILES = 6000
-MAX_PREVIEW_BYTES = 512 * 1024
-MAX_PREVIEW_LINES = 500
+MAX_PREVIEW_BYTES = 5 * 1024 * 1024  # Preview shows the whole file up to this (story 302)
 
 _LANG_BY_EXT = {
     ".py": "py",
@@ -345,11 +344,11 @@ def read_file_preview(
     folder: Path,
     path: str,
     line: int = 1,
-    limit: int = 300,
     outside: bool = False,
 ) -> dict:
-    """Safely read a text file inside `folder`, centered on `line` if large. With `outside`, a
-    full path to a file elsewhere is read too, marked "external"."""
+    """Safely read a whole text file inside `folder` (story 302: Preview shows all of it, up to
+    5 MB), with `focus` the line to scroll to. With `outside`, a full path to a file elsewhere is
+    read too, marked "external". `truncated`: only a file over 5 MB, cut there."""
     root = Path(folder)
     if not root.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
@@ -394,20 +393,7 @@ def read_file_preview(
     text = raw.decode("utf-8", errors="replace")
     all_lines = text.splitlines()
     total = len(all_lines)
-    limit = max(20, min(int(limit or 300), MAX_PREVIEW_LINES))
     focus = max(1, min(int(line or 1), total)) if total else 0
-
-    if total <= limit:
-        start = 1
-        end = total
-    else:
-        half = limit // 2
-        start = max(1, (focus or 1) - half)
-        end = min(total, start + limit - 1)
-        if end - start + 1 < limit:
-            start = max(1, end - limit + 1)
-
-    window = all_lines[start - 1 : end] if total else []
     return {
         "ok": True,
         "path": rel_posix,
@@ -416,12 +402,12 @@ def read_file_preview(
         "external": external,
         "binary": False,
         "size": size,
-        "truncated": byte_truncated or start > 1 or end < total,
-        "start": start,
-        "end": end,
+        "truncated": byte_truncated,
+        "start": 1,
+        "end": total,
         "total": total,
         "focus": focus,
-        "lines": window,
+        "lines": all_lines,
     }
 
 

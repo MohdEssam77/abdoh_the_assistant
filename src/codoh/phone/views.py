@@ -294,7 +294,6 @@ GETS = (
 ROUTES = ("auto", "steer", "side", "after", "noted", "stop")
 QUEUE_OPS = ("edit", "hold", "release", "move", "remove", "clear", "send_now", "resume")
 TERM_OPS = ("run", "stop", "clear", "new", "close")
-FILE_LINES = 400
 
 
 def _int(value, default: int = 0) -> int:
@@ -361,12 +360,7 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
             return codoh.read_image(folder, path)
         if how == "doc":
             return codoh.read_document(folder, path)
-        return codoh.read_file(
-            folder,
-            path,
-            max(1, _int(q("line"), 1)),
-            min(_int(q("limit"), FILE_LINES), 2000),
-        )
+        return codoh.read_file(folder, path, max(1, _int(q("line"), 1)))  # the whole file
     if route == "/api/codoh/log":
         args = {
             "skip": _int(q("skip")),

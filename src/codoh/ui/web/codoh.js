@@ -108,7 +108,7 @@
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
-    state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
+    state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null, previewDraw: 0,
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
@@ -2840,10 +2840,7 @@
     const p = C.preview;
     if (!p || !p.path) return;
     const body = $("#cx-pane-preview .cx-prev-body");
-    const top = body ? body.scrollTop : 0;
-    await openFilePreview(p.path, p.focus || 1, 300, p.focusEnd || 0, true);
-    const again = $("#cx-pane-preview .cx-prev-body");
-    if (again) again.scrollTop = top;
+    await openFilePreview(p.path, p.focus || 1, 0, p.focusEnd || 0, true, body ? body.scrollTop : null);
   }
 
   /* The files panel follows the disk (a file deleted in Explorer goes, one saved in an editor
@@ -2960,12 +2957,14 @@
     toast(`Attached ${res.attachment.name}`);
   }
 
-  async function openFilePreview(relPath, line = 1, limit = 300, end = 0, quiet = false) {
+  /* A file in Preview: the whole of it, at `line` (`end`: a block from line to end). `_limit` is
+     no longer used: Preview always has the whole file (story 302). `quiet`: the same file again,
+     in place (`keepTop`: the scroll to keep). */
+  async function openFilePreview(relPath, line = 1, _limit = 0, end = 0, quiet = false, keepTop = null) {
     if (!C.chat) return;
     const rel = toRelPath(relPath);
     line = Number(line || 1);
     end = Number(end || 0) > line ? Number(end) : 0;
-    if (end) limit = Math.max(limit, end - line + 120);  // the whole block, and some around it
     if (!quiet) {  // quiet: the same file again (it changed on the disk), in place
       C.inspectorTab = "preview";
       C.changesOpen = true;
@@ -2975,7 +2974,7 @@
     }
     const markdownFile = isMarkdownFile(rel);
     const [result, doc] = await Promise.all([
-      call("codoh_read_file", C.chat.folder, rel, end ? Math.round((line + end) / 2) : line, limit),
+      call("codoh_read_file", C.chat.folder, rel, line),
       markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
     ]);
     if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
@@ -2991,7 +2990,7 @@
     if (line > 1) { result.focus = line; result.focusEnd = end || line; }
     C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
     if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
-    drawPreview();
+    drawPreview(quiet ? keepTop : null);
   }
 
   /* ---------- Markdown files read as documents (story 237) ---------- */
@@ -3099,24 +3098,22 @@
     const p = C.preview;
     const sel = C.lineSel;
     if (e.shiftKey && sel && sel.path === p.path) {
-      C.lineSel = { path: p.path, from: Math.min(sel.anchor, no), to: Math.max(sel.anchor, no), anchor: sel.anchor };
+      setLinePick({ path: p.path, from: Math.min(sel.anchor, no), to: Math.max(sel.anchor, no), anchor: sel.anchor });
     } else if (sel && sel.path === p.path && sel.from === no && sel.to === no) {
-      C.lineSel = null;
+      setLinePick(null);
     } else {
-      C.lineSel = { path: p.path, from: no, to: no, anchor: no };
+      setLinePick({ path: p.path, from: no, to: no, anchor: no });
     }
-    drawPreview();
   }
 
   function mentionLines() {
     const sel = C.lineSel;
     if (!sel) return;
     insertMention(MN.token(sel.path, sel.from, sel.to));
-    C.lineSel = null;
-    drawPreview();
+    setLinePick(null);
   }
 
-  function drawPreview() {
+  function drawPreview(keepTop = null) {
     const pane = $("#cx-pane-preview");
     if (!pane) return;
     const p = C.preview;
@@ -3159,31 +3156,110 @@
       return;
     }
     const body = el("div", { class: "cx-prev-body" });
-    let focusRow = null;
     const sel = C.lineSel && C.lineSel.path === p.path ? C.lineSel : null;
-    (p.lines || []).forEach((text, i) => {
-      const no = (p.start || 1) + i;
-      const isFocus = p.focus && no >= p.focus && no <= (p.focusEnd || p.focus);
-      const picked = sel && no >= sel.from && no <= sel.to;
-      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
-        el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
-        el("span", {}, highlight(text || " ", p.lang || "")));
-      if (isFocus && !focusRow) focusRow = row;
-      body.append(row);
-    });
+    const fill = previewLines(body, p, sel);
     const note = p.truncated
       ? el("div", { class: "cx-prev-note" },
-        el("span", {}, `Showing lines ${p.start}–${p.end} of ${p.total}`),
-        p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500, p.focusEnd || 0) }, "Show more") : null)
+        el("span", {}, `This file is too big to show whole: the first 5 MB of ${((p.size || 0) / 1048576).toFixed(1)} MB.`),
+        el("button", { class: "btn small", type: "button", onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small"), "Open in editor"))
       : null;
-    const mention = sel ? el("div", { class: "cx-prev-mention" },
+    pane.replaceChildren(bar, body, note, el("div", { class: "cx-prev-mention", id: "cx-prev-mention", hidden: true }));
+    drawLinePick();
+    if (keepTop !== null && keepTop !== undefined) {
+      body.scrollTop = keepTop;  // the same file again (refreshed, changed on the disk): where you were
+    } else if (fill.focusRow) {
+      const block = p.focusEnd && p.focusEnd > p.focus;  // a block: from its first line, as much as fits
+      requestAnimationFrame(() => fill.focusRow.scrollIntoView({ block: block ? "start" : "center" }));
+    }
+  }
+
+  /* The whole file in Preview (story 302): in blocks of PREVIEW_BLOCK lines that keep their
+     height until they're drawn, so any line can be scrolled to at once. The block with the line
+     asked for is drawn first, the others on idle frames, nearest first. Find runs again once
+     every line is in. */
+  const PREVIEW_BLOCK = 500;
+  const PREVIEW_ROW_PX = 18.6;  // 12px × 1.55, as .cx-prev-body sets it
+  const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 200 }) : setTimeout(fn, 16));
+  function previewLines(body, p, sel) {
+    const lines = p.lines || [];
+    const first = p.start || 1;
+    const draw = ++C.previewDraw;
+    const rows = new Array(lines.length);
+    body._rows = rows;
+    body._first = first;
+    const blocks = [];
+    for (let at = 0; at < lines.length; at += PREVIEW_BLOCK) {
+      const n = Math.min(PREVIEW_BLOCK, lines.length - at);
+      const node = el("div", { class: "cx-prev-block", style: `min-height: ${(n * PREVIEW_ROW_PX).toFixed(1)}px` });
+      blocks.push({ node, at, n, done: false });
+      body.append(node);
+    }
+    const fillBlock = (b) => {
+      if (b.done) return;
+      b.done = true;
+      const frag = document.createDocumentFragment();
+      for (let i = b.at; i < b.at + b.n; i += 1) {
+        const no = first + i;
+        const isFocus = p.focus && no >= p.focus && no <= (p.focusEnd || p.focus);
+        const picked = sel && no >= sel.from && no <= sel.to;
+        const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
+          el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
+          el("span", {}, highlight(lines[i] || " ", p.lang || "")));
+        rows[i] = row;
+        frag.append(row);
+      }
+      b.node.append(frag);
+      b.node.style.minHeight = "";
+    };
+    const focusAt = Math.max(0, (p.focus || first) - first);
+    const firstBlock = blocks[Math.floor(focusAt / PREVIEW_BLOCK)];
+    if (firstBlock) fillBlock(firstBlock);
+    const order = blocks.slice().sort((a, b) => Math.abs(a.at - focusAt) - Math.abs(b.at - focusAt));
+    const next = () => {
+      if (draw !== C.previewDraw || !body.isConnected) return;
+      const b = order.find((x) => !x.done);
+      if (!b) { findAgain("preview"); return; }
+      fillBlock(b);
+      idle(next);
+    };
+    if (blocks.every((b) => b.done)) requestAnimationFrame(() => findAgain("preview"));
+    else idle(next);
+    return { focusRow: p.focus ? rows[Math.max(0, p.focus - first)] || null : null };
+  }
+
+  /* The picked lines: their rows marked in place (never the whole file drawn again), and the
+     "Mention in chat" bar. */
+  function markPicked(old, now) {
+    const body = $("#cx-pane-preview .cx-prev-body");
+    if (!body || !body._rows) return;
+    const touch = (range, on) => {
+      if (!range) return;
+      for (let no = range.from; no <= range.to; no += 1) {
+        const row = body._rows[no - body._first];
+        if (row) row.classList.toggle("sel", on);
+      }
+    };
+    touch(old, false);
+    touch(now, true);
+  }
+
+  function drawLinePick() {
+    const bar = $("#cx-prev-mention");
+    if (!bar) return;
+    const sel = C.lineSel && C.preview && C.lineSel.path === C.preview.path ? C.lineSel : null;
+    bar.hidden = !sel;
+    if (!sel) { bar.replaceChildren(); return; }
+    bar.replaceChildren(
       el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
       el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => { C.lineSel = null; drawPreview(); } }, icon("x", "small"))) : null;
-    pane.replaceChildren(bar, body, note, mention);
-    requestAnimationFrame(() => findAgain("preview"));
-    const block = p.focusEnd && p.focusEnd > p.focus;  // a block: from its first line, as much as fits
-    if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: block ? "start" : "center" }));
+      el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => setLinePick(null) }, icon("x", "small")));
+  }
+
+  function setLinePick(sel) {
+    const old = C.lineSel && C.preview && C.lineSel.path === C.preview.path ? C.lineSel : null;
+    C.lineSel = sel;
+    markPicked(old, sel);
+    drawLinePick();
   }
 
   function drawRepoTree() {
@@ -4875,6 +4951,11 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    /* A file in Preview (the demo's ?file=path:line, scripts/check_pages.py). */
+    preview: (path, line = 1, tries = 0) => {
+      if (!C.chat) { if (tries < 40) setTimeout(() => window.Codoh.preview(path, line, tries + 1), 80); return; }
+      openFilePreview(path, line);
+    },
     /* Codoh's own list for a box outside this page (Settings): again closes it. */
     list: (anchor, sections) => { if (C.menu && C.menu.anchor === anchor) closeMenu(); else popover(anchor, sections, "list"); },
     closeList: closeMenu,

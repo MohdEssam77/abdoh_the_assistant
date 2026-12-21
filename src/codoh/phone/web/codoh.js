@@ -1668,20 +1668,47 @@ window.PhoneCodoh = (() => {
         seg.hidden = false;
         return draw();
       }
-      const r = await call("GET", `/api/codoh/file?${q({ folder, path, line, limit: 600 })}`);
+      const r = await call("GET", `/api/codoh/file?${q({ folder, path, line })}`);  // the whole file (story 302)
       if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
       if (r.binary) return body.replaceChildren(empty(`A binary file (${sizeOf(r.size || 0)}): nothing to read here.`));
-      body.replaceChildren(r.truncated ? el("p", { class: "pc-banner" }, `Lines ${r.start}–${r.end} of ${r.total}`) : null, codeLines(r.lines, r.lang, r.start, line > 1 ? line : 0));
+      body.replaceChildren(r.truncated ? el("p", { class: "pc-banner" }, `Too big to show whole: the first 5 MB of ${sizeOf(r.size || 0)}`) : null, codeLines(r.lines, r.lang, r.start, line > 1 ? line : 0));
       if (line > 1) setTimeout(() => { const n = body.querySelector(".pc-ln.focus"); if (n) n.scrollIntoView({ block: "center" }); }, 50);
     } catch (e) { body.replaceChildren(empty("Can't reach Codoh right now.")); }
   }
 
+  /* A whole file's lines (story 302): in blocks; the one with `focus` first, the rest a block a
+     frame, so a long file opens at once. */
+  const LINE_BLOCK = 400;
   function codeLines(lines, lang, start, focus) {
     const box = el("div", { class: "pc-lines" });
-    lines.forEach((text, n) => {
-      const no = start + n;
-      box.append(el("div", { class: `pc-ln${no === focus ? " focus" : ""}` }, el("i", {}, String(no)), el("code", {}, MD ? MD.highlight(text, lang) : text)));
-    });
+    const blocks = [];
+    for (let at = 0; at < lines.length; at += LINE_BLOCK) {
+      const n = Math.min(LINE_BLOCK, lines.length - at);
+      const node = el("div", { class: "pc-lines-block", style: `min-height: ${n * 1.6}em` });
+      blocks.push({ node, at, n, done: false });
+      box.append(node);
+    }
+    const fill = (b) => {
+      if (b.done) return;
+      b.done = true;
+      const frag = document.createDocumentFragment();
+      for (let i = b.at; i < b.at + b.n; i += 1) {
+        const no = start + i;
+        frag.append(el("div", { class: `pc-ln${no === focus ? " focus" : ""}` }, el("i", {}, String(no)), el("code", {}, MD ? MD.highlight(lines[i], lang) : lines[i])));
+      }
+      b.node.append(frag);
+      b.node.style.minHeight = "";
+    };
+    const focusAt = Math.max(0, (focus || start) - start);
+    if (blocks.length) fill(blocks[Math.min(blocks.length - 1, Math.floor(focusAt / LINE_BLOCK))]);
+    const order = blocks.slice().sort((a, b) => Math.abs(a.at - focusAt) - Math.abs(b.at - focusAt));
+    const next = () => {
+      const b = order.find((x) => !x.done);
+      if (!b || !box.isConnected) return;  // all drawn, or the file was closed
+      fill(b);
+      setTimeout(next, 16);
+    };
+    setTimeout(next, 16);
     return box;
   }
 

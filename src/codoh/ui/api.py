@@ -442,9 +442,10 @@ class CodohApi:
     def codoh_find_files(self, folder: str, query: str = "") -> dict:
         return self._manager.find_files(str(folder or ""), str(query or ""))
 
-    def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
+    def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 0) -> dict:
+        """The whole file (story 302); `limit` is no longer used, kept for older pages."""
         return self._manager.read_file(
-            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300), outside=True
+            str(folder or ""), str(path or ""), int(line or 1), outside=True
         )
 
     def codoh_term_list(self, chat_id: str) -> dict:

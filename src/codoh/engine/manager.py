@@ -1145,14 +1145,13 @@ class Codoh:
 
         return workspace.read_image(Path(str(folder or "")), path)
 
-    def read_file(
-        self, folder: str, path: str, line: int = 1, limit: int = 300, outside: bool = False
-    ) -> dict:
-        """`outside`: the computer's Preview may open a full path elsewhere (never the phone)."""
+    def read_file(self, folder: str, path: str, line: int = 1, outside: bool = False) -> dict:
+        """The whole file, `line` the one to show first. `outside`: the computer's Preview may
+        open a full path elsewhere (never the phone)."""
         from codoh.engine import workspace
 
         root = Path(str(folder or ""))
-        return workspace.read_file_preview(root, path, line=line, limit=limit, outside=outside)
+        return workspace.read_file_preview(root, path, line=line, outside=outside)
 
     def _terminal_folder(self, chat_id: str) -> Path | None:
         chat = self._chat(chat_id)
