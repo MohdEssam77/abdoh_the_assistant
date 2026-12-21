@@ -1476,8 +1476,9 @@
     const s = Math.max(0, Number(at || 0) - Date.now() / 1000);
     if (!at) return "";
     if (s < 60) return "resets in a moment";
-    if (s < 3600) return `resets in ${Math.round(s / 60)} min`;
-    if (s < 86400) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return `resets in ${h} h${m ? ` ${m} min` : ""}`; }
+    const mins = Math.round(s / 60);  // rounded once: never "2 h 60 min"
+    if (mins < 60) return `resets in ${mins} min`;
+    if (s < 86400) { const h = Math.floor(mins / 60), m = mins % 60; return `resets in ${h} h${m ? ` ${m} min` : ""}`; }
     const d = new Date(Number(at) * 1000);
     return `resets ${d.toLocaleDateString(undefined, { weekday: "short" })} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
   }

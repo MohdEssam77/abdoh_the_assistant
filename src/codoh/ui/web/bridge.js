@@ -329,7 +329,7 @@
   // How full a chat's context is (story 307): ?context=85 makes it nearly full
   const demoContext = (chat) => {
     if (!chat || !chat.items.length) return null;
-    const pct = Number(params.get("context") || 0) || (chat.id === "demo-4" ? 38 : 12);
+    const pct = chat.compacted ? 3 : Number(params.get("context") || 0) || (chat.id === "demo-4" ? 38 : 12);
     const size = 1000000, used = Math.round(size * pct / 100);
     const fixed = { "System prompt": 3866, "System tools": 26797, "MCP tools": 6867, "Memory files": 2140, "Skills": 7085 };
     const rest = Math.max(0, used - Object.values(fixed).reduce((a, b) => a + b, 0));
@@ -517,6 +517,11 @@ function demoRoute(chat, text, route) {
       }
       if (/^\s*@/.test(text) && !at) return { ok: false, error: `I don't know a model called ${text.trim().slice(1).split(" ")[0]}. Pick one from the list.`, typed: text.trim().slice(1).split(" ")[0] };
       if (chat.running) return demoRoute(chat, text, route || "");
+      if (/^\/compact\b/.test(text.trim())) {  // story 307: the divider, and room again
+        chat.items.push(item("user", { text: text.trim() }), item("note", { text: "Compacted: 410k → 31k", compacted: true }));
+        chat.compacted = true;
+        return { ok: true };
+      }
       if (at) {
         const name = at[1].toLowerCase();
         const account = name.startsWith("gpt") ? "chatgpt" : "claude";

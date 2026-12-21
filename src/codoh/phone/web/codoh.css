@@ -378,6 +378,7 @@
 .pc-mention { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; }
 .pc-mention span { font-weight: 600; font-size: 14.5px; }
 .pc-mention small { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.pc-slash small { direction: ltr; }  /* a command's words, cut at their end (a path keeps its end) */
 .pc-mention .pc-i { width: 16px; height: 16px; color: var(--muted); }
 
 /* ---------- Changes ---------- */
