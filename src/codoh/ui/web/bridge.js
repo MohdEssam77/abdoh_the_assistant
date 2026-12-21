@@ -409,15 +409,18 @@ function demoRoute(chat, text, route) {
     codoh_models: async () => ({ accounts: [
       { account: "claude", agent: "claude", name: "Claude", plan: "Claude Pro", ready: true, why: "", error: "", models: [
         { id: "default", name: "Default (recommended)", line: "Opus 5.5 · Best for everyday, complex tasks" },
-        { id: "opus", name: "Opus 5.5", line: "For complex work and everyday tasks" },
-        { id: "sonnet", name: "Sonnet 5.5", line: "Most efficient for simpler tasks" },
-        { id: "fable", name: "Fable 5.2", line: "For your toughest challenges" },
-        { id: "haiku", name: "Haiku 5.5", line: "Fastest for quick answers" },
+        { id: "opus", name: "Opus 5.5", line: "For complex work and everyday tasks", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "sonnet", name: "Sonnet 5.5", line: "Most efficient for simpler tasks", efforts: ["low", "medium", "high", "max"] },
+        { id: "fable", name: "Fable 5.2", line: "For your toughest challenges", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "haiku", name: "Haiku 5.5", line: "Fastest for quick answers", efforts: [] },
       ] },
       { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "Plus", ready: true, why: "", error: "", setup: "ready", models: [
-        { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs" }] },
+        { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast", efforts: ["minimal", "low", "medium", "high", "xhigh"] }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs", efforts: ["low", "medium", "high"] }] },
       { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: true, why: "", error: "", setup: "ready", models: [
-        { id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "The smartest" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "Quick" }] },
+        // Antigravity lists each effort as a model ("Gemini Neon (Low)", "(High)", "(XHigh)"): Codoh folds them (story 292)
+        { id: "gemini-neon-high", name: "Gemini Neon", line: "The smartest", efforts: ["low", "high", "xhigh"], default_effort: "high",
+          variants: { low: "gemini-neon-low", high: "gemini-neon-high", xhigh: "gemini-neon-xhigh" }, ids: ["gemini-neon-low", "gemini-neon-high", "gemini-neon-xhigh"] },
+        { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)", line: "Quick", efforts: [] }] },
       { account: "openrouter", agent: "opencode", name: "OpenRouter", plan: "", ready: demoOpenRouter, search: true, error: "",
         why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", models: demoOpenRouter ? [
           { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", line: "$3 / $15 per million tokens", agent: "claude" },

@@ -38,7 +38,7 @@ TTS_ENGINES = ("piper", "windows", "off")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 ARABIC_SPEECH = ("whisper", "munsit")
 MODES = ("ask", "auto_edit", "plan", "full")
-EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
+EFFORTS = ("", "minimal", "low", "medium", "high", "xhigh", "max")
 CONFIG_VERSION = 1
 LOG_FILE = "~/.codoh/codoh.log"
 

@@ -236,3 +236,17 @@ def test_custom_session_runner_pluggable_into_codoh_manager(tmp_path: Path):
     snap = mgr.chat(cid, since=0, look=False)
     assert any(i.get("text") == "Cloud reply!" for i in snap["items"])
     mgr.close_all()
+
+
+def test_geminis_models_are_listed_once_with_their_efforts(world):
+    """Antigravity's "(Low)"/"(High)" models show as one model with an effort to pick."""
+    world.gemini = True
+    world.codoh.agy.models = lambda: [
+        {"id": "neon-low", "name": "Gemini Neon (Low)", "line": ""},
+        {"id": "neon-high", "name": "Gemini Neon (High)", "line": ""},
+    ]
+    gemini = next(g for g in world.codoh.models()["accounts"] if g["account"] == "gemini")
+    assert [m["name"] for m in gemini["models"]] == ["Gemini Neon"]
+    assert gemini["models"][0]["efforts"] == ["low", "high"]
+    chat = world.new_chat()
+    assert world.codoh.configure(chat, {"effort": "minimal"})["ok"]  # a Codex effort too

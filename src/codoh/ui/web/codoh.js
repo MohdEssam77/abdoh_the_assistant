@@ -149,7 +149,7 @@
   /* A model's name as people say it: "Opus" for {account: "claude", model: "opus"}. */
   function modelName(by) {
     const list = groupOf(by.account).models || [];
-    const found = list.find((m) => m.id === by.model);
+    const found = list.find((m) => m.id === by.model || (m.ids || []).includes(by.model));
     if (found) return found.name;
     if (!by.model) return by.account === "claude" ? "Default" : (list[0] ? list[0].name : "Automatic");
     return by.model;
@@ -1178,7 +1178,7 @@
       const curMode = item.mode || (C.chat && C.chat.mode) || "plan";
       const curEffort = item.effort !== undefined ? item.effort : ((C.chat && C.chat.effort) || "");
       const modeInfo = MODES.find((m) => m[0] === curMode) || MODES[0];
-      const effInfo = EFFORTS.find((e) => e[0] === curEffort) || EFFORTS[0];
+      const effInfo = effortInfo(by, curEffort);
       const who = item.name || modelName(by);
       const locked = item.state === "done" || item.state === "skipped";
       const modeBtn = el("button", {
@@ -1198,23 +1198,15 @@
         },
       }, icon(modeInfo[3], "small"), modeInfo[1], !locked ? icon("down", "small") : null);
       const effBtn = el("button", {
-        class: "cx-pill small",
+        class: `cx-pill small${effInfo.none ? " none" : ""}`,
         type: "button",
         disabled: locked,
-        title: `How hard ${who} thinks`,
+        title: effInfo.none ? effInfo.title : `How hard ${who} thinks`,
         onclick: (e) => {
           e.stopPropagation();
-          popover(e.currentTarget, [{
-            title: `How hard ${who} thinks`,
-            options: EFFORTS.map(([value, label]) => ({
-              label,
-              line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
-              selected: curEffort === value,
-              run: () => configure({ section: item.id, effort: value }),
-            })),
-          }], "down");
+          popover(e.currentTarget, [effortSection(by, curEffort, (value) => configure({ section: item.id, effort: value }), `How hard ${who} thinks`)], "down");
         },
-      }, icon("gauge", "small"), effInfo[0] ? effInfo[1] : "Effort", !locked ? icon("down", "small") : null);
+      }, icon("gauge", "small"), effInfo.short || effInfo.label, !locked ? icon("down", "small") : null);
       section.append(el("div", { class: "cx-pane-controls" }, modeBtn, effBtn));
     }
     section.append(el("p", { class: "cx-step-task" }, item.task), el("div", { class: "cx-step-body" }));
@@ -1974,10 +1966,62 @@
   const label = (full, short) => el("span", { class: "cx-pill-label" },
     el("span", { class: "full" }, full), short ? el("span", { class: "short" }, short) : null);
 
-  /* What the effort pill says for this chat: [label, short, tooltip, dimmed]. */
-  function effortInfo(chat) {
-    const info = EFFORTS.find((e) => e[0] === (chat.effort || "")) || EFFORTS[0];
-    return { label: info[0] ? info[1] : "Effort", short: info[0] ? info[1] : "", title: info[0] ? `Effort: ${info[1]}` : "How hard it thinks: the model's own default", none: false };
+  /* ---------- effort: only what the model has (story 292) ---------- */
+
+  const EFFORT_LABEL = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  const EFFORT_SHORT = { ...EFFORT_LABEL, xhigh: "X-High" };
+
+  /* The model list's entry for a chat's (or a step's) model: `by` has account and model. */
+  function modelEntry(by) {
+    const list = groupOf(by.account).models || [];
+    const id = by.model || (by.account === "claude" ? "default" : (list[0] || {}).id);
+    return list.find((m) => m.id === id || (m.ids || []).includes(id)) || null;
+  }
+
+  /* The efforts the model has: a list ([] when it has none), or null when it didn't say. */
+  function effortsOf(by) {
+    const m = modelEntry(by);
+    return m && Array.isArray(m.efforts) ? m.efforts : null;
+  }
+
+  /* The effort in use: the one picked, or the one an old chat's model is fixed to. */
+  function chosenEffort(by, effort) {
+    if (effort) return effort;
+    const m = modelEntry(by);
+    if (m && m.variants && by.model && by.model !== m.id) {
+      return Object.keys(m.variants).find((k) => m.variants[k] === by.model) || "";
+    }
+    return "";
+  }
+
+  /* What an effort pill says: {label, short, title, none (no effort to pick)}. */
+  function effortInfo(by, effort = by.effort || "") {
+    const efforts = effortsOf(by);
+    if (efforts && !efforts.length) {
+      const fixed = /\((minimal|low|medium|high|x-?high|max)\)\s*$/i.test(modelName(by));
+      return { label: "Effort", short: "", none: true,
+        title: fixed ? "This model's effort is part of its name" : "This model has no effort setting" };
+    }
+    const now = chosenEffort(by, effort);
+    const m = modelEntry(by);
+    if (now) return { label: EFFORT_LABEL[now] || now, short: EFFORT_SHORT[now] || now, title: `Effort: ${EFFORT_LABEL[now] || now}`, none: false };
+    const auto = m && m.default_effort ? `Auto: ${EFFORT_LABEL[m.default_effort] || m.default_effort}, this model's default` : "How hard it thinks: the model's own default";
+    return { label: "Effort", short: "", title: auto, none: false };
+  }
+
+  /* The effort menu's section for a chat or a step. `run(value)` saves the choice. */
+  function effortSection(by = C.chat, effort = (C.chat && C.chat.effort) || "", run = (value) => configure({ effort: value }), title = "How hard it thinks") {
+    const efforts = effortsOf(by);
+    if (efforts && !efforts.length) return { title, empty: effortInfo(by, effort).title + "." };
+    const list = efforts ? efforts.map((e) => [e, EFFORT_LABEL[e] || e]) : EFFORTS.slice(1);
+    const m = modelEntry(by);
+    const now = chosenEffort(by, effort);
+    const autoLine = m && m.default_effort ? `${EFFORT_LABEL[m.default_effort] || m.default_effort}, the model's default` : "The model's own default";
+    return { title, options: [["", "Auto"], ...list].map(([value, name], i) => ({
+      label: name,
+      line: value === "" ? autoLine : i === list.length && list.length > 1 ? "Slowest, uses more of your plan" : i === 1 && list.length > 1 ? "Quickest" : "",
+      selected: now === value, run: () => run(value),
+    })) };
   }
 
   /* The model, mode, where and effort pills (and the one that holds the last three when the box
@@ -2333,7 +2377,7 @@
         return;
       }
       C.queueTarget = null;
-      configure({ model: `${account}:${modelId}` });
+      configure({ model: `${account}:${modelId}` }).then(() => keepEffort(name || id));
     };
     const sections = groups().map((g) => {
       const list = g.models || [];
@@ -2341,9 +2385,10 @@
       const activeModel = C.running && C.queueTarget ? C.queueTarget.model : chat.model;
       const current = activeAccount === g.account ? (activeModel || (g.account === "claude" ? "default" : (list[0] || {}).id)) : null;
       const options = g.ready ? list.map((m, i) => ({
-        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id,
+        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id || (m.ids || []).includes(current),
         run: () => pick(g.account, m.id, m.name, m.agent || g.agent),
         line: g.account === "openrouter" ? [m.line, `in ${AGENT[m.agent] || m.agent}`].filter(Boolean).join(" · ")
+          : m.variants ? [`Efforts: ${m.efforts.map((e) => EFFORT_LABEL[e] || e).join(", ")}`, m.line].filter(Boolean).join(" · ")
           : m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""),
       })) : [];
       const empty = !g.ready ? (g.why || "Not connected.") : g.error || (options.length ? null : "Loading…");
@@ -2437,15 +2482,26 @@
     }, 900);
   }
 
-  function effortSection() {
-    return { title: "How hard it thinks", options: EFFORTS.map(([value, name]) => ({
-      label: name, line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
-      selected: (C.chat.effort || "") === value, run: () => configure({ effort: value }),
-    })) };
-  }
-
   function effortMenu(e) {
     popover(e.currentTarget, [effortSection()]);
+  }
+
+  /* Another model: the effort it doesn't have becomes the nearest one it has (story 292). */
+  function keepEffort(name) {
+    const chat = C.chat;
+    const effort = chat && chat.effort;
+    if (!effort) return;
+    const efforts = effortsOf(chat);
+    if (!efforts) return;
+    if (!efforts.length) { configure({ effort: "" }); return; }
+    if (efforts.includes(effort)) return;
+    const order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+    const at = order.indexOf(effort);
+    const near = efforts.filter((e) => order.includes(e))
+      .sort((a, b) => Math.abs(order.indexOf(a) - at) - Math.abs(order.indexOf(b) - at) || order.indexOf(b) - order.indexOf(a))[0];
+    if (!near) return;
+    configure({ effort: near });
+    toast(`${name} has ${efforts.map((e) => EFFORT_LABEL[e] || e).join(" and ")}: using ${EFFORT_LABEL[near] || near}.`);
   }
 
   async function configure(changes) {
