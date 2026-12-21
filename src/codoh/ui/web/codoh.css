@@ -552,6 +552,7 @@ button.cx-chip.quiet { cursor: pointer; }
   display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border);
   background: var(--panel-2); min-width: 0;
 }
+.cx-prev-outside { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--warn, #e0a84a); background: color-mix(in srgb, var(--warn, #e0a84a) 14%, transparent); }
 .cx-prev-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); direction: rtl; text-align: left; }
 .cx-prev-body { flex: 1; min-height: 0; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text); font: 12px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; }
 .cx-prev-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); white-space: pre; padding-right: 14px; }

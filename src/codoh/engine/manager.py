@@ -1106,10 +1106,10 @@ class Codoh:
             listed[rel] = workspace.list_dir(root, rel, statuses=statuses)
         return {"ok": True, "dirs": listed}
 
-    def tree_stamps(self, folder: str, rels: list[str], file: str = "") -> dict:
+    def tree_stamps(self, folder: str, rels: list[str], file: str = "", outside=False) -> dict:
         from codoh.engine import workspace
 
-        return workspace.stamps(Path(str(folder or "")), rels, file)
+        return workspace.stamps(Path(str(folder or "")), rels, file, outside=outside)
 
     def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
         from codoh.engine import workspace
@@ -1135,20 +1135,24 @@ class Codoh:
             self._paths_cache[key] = (now, found)
         return found
 
-    def read_document(self, folder: str, path: str) -> dict:
+    def read_document(self, folder: str, path: str, outside: bool = False) -> dict:
         from codoh.engine import workspace
 
-        return workspace.read_document(Path(str(folder or "")), path)
+        return workspace.read_document(Path(str(folder or "")), path, outside=outside)
 
     def read_image(self, folder: str, path: str) -> dict:
         from codoh.engine import workspace
 
         return workspace.read_image(Path(str(folder or "")), path)
 
-    def read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
+    def read_file(
+        self, folder: str, path: str, line: int = 1, limit: int = 300, outside: bool = False
+    ) -> dict:
+        """`outside`: the computer's Preview may open a full path elsewhere (never the phone)."""
         from codoh.engine import workspace
 
-        return workspace.read_file_preview(Path(str(folder or "")), path, line=line, limit=limit)
+        root = Path(str(folder or ""))
+        return workspace.read_file_preview(root, path, line=line, limit=limit, outside=outside)
 
     def _terminal_folder(self, chat_id: str) -> Path | None:
         chat = self._chat(chat_id)

@@ -424,10 +424,10 @@ class CodohApi:
 
     def codoh_tree_stamps(self, folder: str, rels: list | None = None, file: str = "") -> dict:
         names = [str(r or "") for r in rels or [""]]
-        return self._manager.tree_stamps(str(folder or ""), names, str(file or ""))
+        return self._manager.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
 
     def codoh_read_doc(self, folder: str, path: str) -> dict:
-        return self._manager.read_document(str(folder or ""), str(path or ""))
+        return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)
 
     def codoh_read_image(self, folder: str, path: str) -> dict:
         return self._manager.read_image(str(folder or ""), str(path or ""))
@@ -444,7 +444,7 @@ class CodohApi:
 
     def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
         return self._manager.read_file(
-            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
+            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300), outside=True
         )
 
     def codoh_term_list(self, chat_id: str) -> dict:

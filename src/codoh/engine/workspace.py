@@ -110,7 +110,7 @@ def _dir_stamp(target: Path) -> str:
     return hashlib.blake2b("\n".join(seen).encode("utf-8", "replace"), digest_size=8).hexdigest()
 
 
-def stamps(folder: Path, rels: list[str], file: str = "") -> dict:
+def stamps(folder: Path, rels: list[str], file: str = "", outside: bool = False) -> dict:
     """Cheap signs of change for the files panel (asked every few seconds): one stamp per
     folder shown in the tree ("" = gone) and one for the file in the preview, so a file
     added, deleted, renamed or saved outside Codoh shows at once."""
@@ -125,6 +125,8 @@ def stamps(folder: Path, rels: list[str], file: str = "") -> dict:
     file_stamp = ""
     if str(file or "").strip():
         target = codoh_git.inside(root_resolved, str(file))
+        if target is None and outside:
+            target = outside_file(str(file))
         try:
             if target is not None and target.is_file():
                 st = target.stat()
@@ -324,24 +326,44 @@ def list_paths(folder: Path) -> dict:
             "truncated": truncated}  # fmt: skip
 
 
+def outside_file(path: str) -> Path | None:
+    """A full path to a file outside the project (an agent wrote a note in its own folder):
+    the computer's Preview may show it, marked as outside; the phone never asks for it."""
+    raw = str(path or "").strip().strip('"').strip("'")
+    if raw.lower().startswith("file:///"):
+        raw = raw[8:]
+    if not raw or not Path(raw).is_absolute():
+        return None
+    try:
+        target = Path(raw).resolve()
+    except OSError:
+        return None
+    return target if target.is_file() else None
+
+
 def read_file_preview(
     folder: Path,
     path: str,
     line: int = 1,
     limit: int = 300,
+    outside: bool = False,
 ) -> dict:
-    """Safely read a text file inside `folder`, centered on `line` if large."""
+    """Safely read a text file inside `folder`, centered on `line` if large. With `outside`, a
+    full path to a file elsewhere is read too, marked "external"."""
     root = Path(folder)
     if not root.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
     target = resolve_inside(root_resolved, path)
+    external = target is None and outside and outside_file(path) is not None
+    if external:
+        target = outside_file(path)
     if target is None:
         return {"ok": False, "error": "That file is outside this project folder."}
     if not target.is_file():
         return {"ok": False, "error": "That file wasn't found in this project."}
 
-    rel_posix = target.relative_to(root_resolved).as_posix()
+    rel_posix = str(target) if external else target.relative_to(root_resolved).as_posix()
     try:
         size = target.stat().st_size
         with target.open("rb") as fh:
@@ -355,6 +377,7 @@ def read_file_preview(
             "path": rel_posix,
             "name": target.name,
             "lang": lang_for(target),
+            "external": external,
             "binary": True,
             "size": size,
             "truncated": False,
@@ -390,6 +413,7 @@ def read_file_preview(
         "path": rel_posix,
         "name": target.name,
         "lang": lang_for(target),
+        "external": external,
         "binary": False,
         "size": size,
         "truncated": byte_truncated or start > 1 or end < total,
@@ -463,13 +487,16 @@ IMAGE_TYPES = {
 }
 
 
-def read_document(folder: Path, path: str) -> dict:
+def read_document(folder: Path, path: str, outside: bool = False) -> dict:
     """A text file whole (up to 512 KB), for Preview's rendered Markdown."""
     root = Path(folder)
     if not root.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
     target = resolve_inside(root_resolved, path)
+    external = target is None and outside and outside_file(path) is not None
+    if external:
+        target = outside_file(path)
     if target is None:
         return {"ok": False, "error": "That file is outside this project folder."}
     if not target.is_file():
@@ -483,8 +510,8 @@ def read_document(folder: Path, path: str) -> dict:
         return {"ok": False, "error": "That isn't a text file."}
     cut = len(raw) > MAX_DOC_BYTES
     text = raw[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
-    return {"ok": True, "path": target.relative_to(root_resolved).as_posix(), "text": text,
-            "truncated": cut}  # fmt: skip
+    where = str(target) if external else target.relative_to(root_resolved).as_posix()
+    return {"ok": True, "path": where, "text": text, "truncated": cut, "external": external}
 
 
 def read_image(folder: Path, path: str) -> dict:

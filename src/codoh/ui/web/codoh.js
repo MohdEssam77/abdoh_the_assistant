@@ -3126,14 +3126,15 @@
       el("button", { type: "button", class: asDoc ? "" : "on", onclick: () => setDocView("source") }, "Source")) : null;
     const bar = el("div", { class: "cx-prev-bar" },
       switcher,
+      p.external ? el("span", { class: "cx-prev-outside", title: "This file isn't in the project folder: shown to read only" }, icon("folder", "small"), "Outside the project") : null,
       el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this file (Ctrl+F)", "aria-label": "Find in this file", onclick: () => openFind("preview") }, icon("search", "small")),
       rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
+      p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
         onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
+      p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
         onclick: () => insertMention(MN.token(p.path)) }, el("b", { class: "cx-at-ico" }, "@")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
         onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));

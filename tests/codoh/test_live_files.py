@@ -101,3 +101,26 @@ def test_the_page_checks_the_disk_while_the_files_panel_shows():
     assert 'window.addEventListener("focus"' in js  # back from Explorer: at once
     # a refresh keeps the open folders (it used to reload only the top)
     assert 'if (C.inspectorTab === "files") reloadTree();' in js
+
+
+def test_the_computers_preview_opens_a_file_outside_the_project_marked_as_outside(world: World):
+    note = world.project.parent / "elsewhere" / "plan.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("# The plan\nstep one\n", encoding="utf-8")
+    folder = str(world.project)
+
+    shown = world.codoh.read_file(folder, str(note), outside=True)
+    assert shown["ok"] and shown["external"] is True and shown["path"] == str(note.resolve())
+    assert shown["lines"][0] == "# The plan"
+    assert world.codoh.read_document(folder, str(note), outside=True)["external"] is True
+    assert world.codoh.tree_stamps(folder, [], str(note), outside=True)["file"]
+
+    # the phone (and anything without `outside`) still stays in the project; nor a relative escape
+    assert world.codoh.read_file(folder, str(note))["ok"] is False
+    assert world.codoh.read_file(folder, "../elsewhere/plan.md", outside=True)["ok"] is False
+    inside = (
+        world.codoh.read_file(folder, "README.md", outside=True)
+        if (world.project / "README.md").exists()
+        else {"external": False}
+    )
+    assert inside.get("external") is not True

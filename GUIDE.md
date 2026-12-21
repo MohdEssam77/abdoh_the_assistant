@@ -838,6 +838,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   (Explorer, another editor) shows within 2 seconds, or at once when you come back to Codoh's
   window. Open folders stay open; a folder deleted outside closes. Only what changed is read
   again, and nothing is checked while the pane is closed.
+- **Files outside the project**: a file an agent wrote or named by its full path elsewhere (a
+  plan in its own folder) opens in Preview too, marked **Outside the project**; hover it for
+  the whole path, the copy button copies it. Only on the computer, never from the phone.
 - **Markdown files read as documents**: a `.md` file opens in Preview as a page, with an
   outline, tables, code and pictures; **Source** shows the text.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each
