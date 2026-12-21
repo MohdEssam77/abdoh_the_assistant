@@ -397,3 +397,21 @@ select.input { padding-right: 28px; }
 .st-theme span { display: flex; align-items: center; gap: 6px; padding: 8px 11px; font-size: 13px; font-weight: 600; border-top: 1px solid var(--border); }
 .st-theme span svg { width: 15px; height: 15px; margin-left: auto; color: var(--accent-text); }
 @media (prefers-reduced-motion: reduce) { .st-theme { transition: none; } .st-theme:hover { transform: none; } }
+/* the user's own themes: make one with AI, then edit or delete it */
+.st-theme-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.st-theme-wrap > .st-theme { width: 100%; }
+.st-theme-tools { display: flex; gap: 6px; }
+.st-theme-tools .btn { flex: 1; justify-content: center; padding: 4px 6px; min-height: 28px; font-size: 12px; }
+.st-theme-make { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 9%, var(--panel)) 0%, var(--panel) 55%); }
+.st-theme-form { display: grid; gap: 8px; }
+.st-theme-wish { resize: vertical; min-height: 68px; line-height: 1.45; font: inherit; }
+.st-theme-go { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.st-theme-go .btn.primary { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; }
+.st-theme-go .btn.primary svg { width: 15px; height: 15px; }
+.st-theme-ideas { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-theme-ideas .chip {
+  padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  font: inherit; font-size: 12px; cursor: pointer; transition: border-color 0.15s, color 0.15s;
+}
+.st-theme-ideas .chip:hover { border-color: var(--accent); color: var(--accent-text); }
+.st-theme-make .st-themes { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }

@@ -4493,6 +4493,16 @@
     /* Codoh's own list for a box outside this page (Settings): again closes it. */
     list: (anchor, sections) => { if (C.menu && C.menu.anchor === anchor) closeMenu(); else popover(anchor, sections, "list"); },
     closeList: closeMenu,
+    /* Text waiting in the message box (a theme's chat starts with it): the user goes on typing. */
+    draft: (text, chatId = "", tries = 0) => {
+      const input = $("#cx-input");
+      const ready = input && C.chat && (!chatId || (C.chat.id === chatId && C.chatId === chatId));
+      if (!ready) { if (tries < 40) setTimeout(() => window.Codoh.draft(text, chatId, tries + 1), 80); return; }
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(text.length, text.length);
+    },
     open: (id) => {
       if (id) {
         C.chatId = id;

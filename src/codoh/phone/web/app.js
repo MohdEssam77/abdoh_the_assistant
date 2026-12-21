@@ -175,6 +175,7 @@ function deviceName() {
 
 function applyPhoneTheme(theme) {
   const asked = params.get("theme"); // a link's theme stays (the screenshots)
+  S.theme = theme;
   const id = window.CodohThemes.apply(asked || theme);
   if (!asked) try { localStorage.setItem(THEME, id); } catch (error) { /* private mode */ }
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", window.CodohThemes.current(id).bg);
@@ -382,6 +383,7 @@ async function loadState() {
   S.boot = state.boot || "";
   S.seq = state.seq || 0;
   S.me = state.phone_id || "";
+  if (Array.isArray(state.themes)) window.CodohThemes.register(state.themes);
   if (state.theme) applyPhoneTheme(state.theme);
   online(true);
 }
@@ -403,6 +405,10 @@ async function poll() {
       S.seq = data.seq || S.seq;
       for (const ev of data.events || []) {
         if (ev.type === "setting" && ev.key === "theme" && ev.value) applyPhoneTheme(ev.value);
+        if (ev.type === "themes") { // the user's own themes changed: one may be worn now
+          window.CodohThemes.register(ev.themes);
+          applyPhoneTheme(S.theme || "system");
+        }
         if (ev.type === "codoh" && window.PhoneCodoh) window.PhoneCodoh.event(ev);
       }
     } catch (error) {

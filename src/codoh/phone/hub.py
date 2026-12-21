@@ -37,6 +37,7 @@ class CodohPhoneHub:
         self._events: deque[tuple[int, dict]] = deque(maxlen=MAX_EVENTS)
         self._seq = 0
         self._theme = str(theme or "system")
+        self._custom: list[dict] = []  # the user's own themes (codoh/custom_themes.py)
         self._chat_phones: dict[str, str] = {}
         self._polls: dict[str, int] = {}
         self._polled: dict[str, float] = {}
@@ -60,6 +61,15 @@ class CodohPhoneHub:
             self._theme = theme
         self._add({"type": "setting", "key": "theme", "value": theme})
 
+    def set_custom_themes(self, found: list[dict]) -> None:
+        """The user's own themes changed (or one is being made): the phone shows it at once."""
+        found = list(found or [])
+        with self._cond:
+            if found == self._custom:
+                return
+            self._custom = found
+        self._add({"type": "themes", "themes": found})
+
     def state(self) -> dict:
         with self._cond:
             return {
@@ -67,6 +77,7 @@ class CodohPhoneHub:
                 "boot": self.boot,
                 "seq": self._seq,
                 "theme": self._theme,
+                "themes": list(self._custom),
             }
 
     def codoh_sent(self, chat: str, phone: str) -> None:

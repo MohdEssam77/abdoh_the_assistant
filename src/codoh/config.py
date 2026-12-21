@@ -27,7 +27,7 @@ from abdoh_core.paths import (
     resolve_model,
     writable_models_dir,
 )
-from codoh import themes
+from codoh import custom_themes, themes
 
 log = logging.getLogger(__name__)
 
@@ -216,7 +216,7 @@ class CodohConfig:
 
 
 def _validate(cfg: CodohConfig) -> CodohConfig:
-    if cfg.theme not in themes.NAMES:
+    if cfg.theme not in themes.NAMES and not custom_themes.is_custom(cfg.theme):
         log.warning("Unknown theme %r; using 'system'", cfg.theme)
         cfg.theme = "system"
     if cfg.run_where not in ("local", "cloud", "auto"):

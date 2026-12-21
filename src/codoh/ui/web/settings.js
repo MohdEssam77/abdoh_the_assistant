@@ -636,21 +636,82 @@
 
   /* ---------- Tab 4: Themes ---------- */
 
+  const THEME_IDEAS = [
+    ["Paper", "Warm off-white paper, dark ink text, a deep red accent, serif headings."],
+    ["Terminal", "Black background, phosphor green text and accent, monospace everywhere, sharp corners."],
+    ["Nord", "Cool arctic blues and greys, soft frosty accent, calm and low contrast but readable."],
+    ["Sunset", "Dark plum background, warm orange-to-pink gradient for the logo and buttons."],
+  ];
+
   function renderThemesTab() {
     const now = (state.data.settings || {}).theme || "system";
-    const card = (id, name) => {
+    const card = (id, name, extra = null) => {
       const chosen = id === now;
-      return el("button", { class: `st-theme${chosen ? " on" : ""}`, type: "button", "aria-pressed": String(chosen), onclick: () => pickTheme(id) },
-        el("div", { html: CodohThemes.picture(id) }),
-        el("span", {}, name, chosen ? el("i", { style: "display:contents", html: svg("check") }) : null));
+      return el("div", { class: `st-theme-wrap${extra ? " mine" : ""}` },
+        el("button", { class: `st-theme${chosen ? " on" : ""}`, type: "button", "aria-pressed": String(chosen), onclick: () => pickTheme(id) },
+          el("div", { html: CodohThemes.picture(id) }),
+          el("span", {}, name, chosen ? el("i", { style: "display:contents", html: svg("check") }) : null)),
+        extra);
     };
     const group = (title, lead, cards) => el("div", { class: "card" },
       el("h3", {}, title), lead ? el("p", { class: "lead" }, lead) : null, el("div", { class: "st-themes" }, cards));
     const of = (dark) => CodohThemes.list.filter((t) => t.dark === dark).map((t) => card(t.id, t.name));
-    return el("div", {},
-      group("Dark themes", null, of(true)),
-      group("Light themes", null, of(false)),
+    const mine = CodohThemes.custom().map((t) => card(t.id, t.name, el("div", { class: "st-theme-tools" },
+      el("button", { class: "btn small", type: "button", title: "Change it with your AI", onclick: () => editTheme(t.id) }, "Edit with AI"),
+      el("button", { class: "btn small danger", type: "button", title: "Delete this theme", onclick: () => deleteTheme(t) }, "Delete"))));
+    return el("div", {}, makeThemeCard(mine), group("Dark themes", null, of(true)), group("Light themes", null, of(false)),
       group("Follow Windows", "Indigo Day or Indigo Night, whichever Windows is set to.", [card("system", "Follow Windows")]));
+  }
+
+  /* "Make your own": a name and a wish; the user's own AI writes it in a chat, and every change
+     shows at once. Only how Codoh looks changes. */
+  function makeThemeCard(mine) {
+    const name = el("input", { class: "input", type: "text", maxlength: "40", placeholder: "Name (e.g. Midnight Mint)", "aria-label": "Theme name" });
+    const wish = el("textarea", { class: "input st-theme-wish", rows: "3", maxlength: "2000", placeholder: "Describe it: colours, mood, fonts, corners… e.g. “Dark forest green, cream text, rounded and soft.”", "aria-label": "Describe the theme" });
+    const go = el("button", { class: "btn primary", type: "button" }, el("i", { style: "display:contents", html: svg("sparkle") }), "Create with AI");
+    const ideas = el("div", { class: "st-theme-ideas" }, THEME_IDEAS.map(([label, text]) =>
+      el("button", { class: "chip", type: "button", onclick: () => { if (!name.value.trim()) name.value = label; wish.value = text; wish.focus(); } }, label)));
+    go.onclick = async () => {
+      go.disabled = true;
+      const start = { ...CodohThemes.current((state.data.settings || {}).theme || "system") };
+      const r = await call("theme_create", name.value.trim() || "My theme", wish.value.trim(), start);
+      go.disabled = false;
+      if (!r || !r.ok) { toast((r && r.error) || "Couldn't make the theme.", true); return; }
+      openThemeChat(r, !r.sent);
+    };
+    wish.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go.click(); } });
+    return el("div", { class: "card st-theme-make" },
+      el("h3", {}, "Your themes"),
+      el("p", { class: "lead" }, "Make Codoh look your way. Describe a theme and your AI makes it in a chat: you see every change as it happens, here and on your phone. Only the look changes, never what Codoh does."),
+      el("div", { class: "st-theme-form" }, name, wish, el("div", { class: "st-theme-go" }, ideas, go)),
+      mine.length ? el("div", { class: "st-themes" }, mine) : null);
+  }
+
+  function openThemeChat(r, draft) {
+    if (r.error) toast(r.error, true);
+    if (!r.chat) return;
+    if (state.dialog) state.dialog.close();
+    if (window.Codoh && window.Codoh.open) window.Codoh.open(r.chat);
+    if (draft && window.Codoh && window.Codoh.draft) {
+      window.Codoh.draft(`Change my Codoh theme in \`${r.slug}/\` (read AGENTS.md first): `, r.chat);
+    }
+    toast("Your AI is making the theme: it changes as it goes.");
+  }
+
+  async function editTheme(id) {
+    const r = await call("theme_edit", id);
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't open the theme.", true); return; }
+    openThemeChat(r, true);
+  }
+
+  async function deleteTheme(t) {
+    if (!(await confirmBox(`Delete the theme “${t.name}”? Its files go too.`, "Delete", true))) return;
+    const r = await call("theme_delete", t.id);
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't delete it.", true); return; }
+    const mine = await call("themes_custom");
+    if (mine && mine.ok && window.CodohShell) window.CodohShell.customThemes(mine.themes);
+    state.data.settings = { ...state.data.settings, theme: (App.wanted === t.id ? "system" : (state.data.settings || {}).theme) };
+    if (state.tab === "themes") renderTab();
   }
 
   async function pickTheme(id) {
@@ -859,6 +920,13 @@
       if (!mics) return;
       state.data.mics = mics;
       if (state.dialog && state.tab === "voice") renderTab();
+    },
+    /* the user's own themes changed: the Themes tab shows them now */
+    onThemes() {
+      if (state.dialog && state.tab === "themes") {
+        const form = state.content && state.content.querySelector(".st-theme-form");
+        if (!form || !form.contains(document.activeElement)) renderTab();  // never while they type
+      }
     },
     onUpdate(up) {
       if (up && up.state === "failed" && up.error) toast(up.error, true);

@@ -130,12 +130,12 @@ class CodohWindow:
             min_size=MIN_SIZE,
             hidden=start_hidden,
             text_select=True,
-            background_color=themes.background(self._theme),
+            background_color=themes.background(self._theme, cfg.app_dir),
         )
         self.window.events.closing += self._on_closing
         if hasattr(self.window.events, "shown"):
             self.window.events.shown += lambda: apply_window_theme(
-                self.window, themes.is_dark(self._theme), title=WINDOW_TITLE
+                self.window, themes.is_dark(self._theme, cfg.app_dir), title=WINDOW_TITLE
             )
         if hasattr(self.window.events, "minimized"):
             self.window.events.minimized += lambda: self._sized(minimized=True)
@@ -172,7 +172,8 @@ class CodohWindow:
 
     def set_theme(self, theme: str) -> None:
         self._theme = str(theme or "system")
-        apply_window_theme(self.window, themes.is_dark(self._theme), title=WINDOW_TITLE)
+        dark = themes.is_dark(self._theme, getattr(self.cfg, "app_dir", None))
+        apply_window_theme(self.window, dark, title=WINDOW_TITLE)
 
     def show(self) -> None:
         self.window.show()

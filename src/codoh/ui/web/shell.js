@@ -53,6 +53,7 @@ const PATHS = {
   mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  sparkle: '<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.5l-1.8-5-5.2-1.8 5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
 };
 
@@ -153,8 +154,16 @@ function showPage(name) {
 }
 
 function applyTheme(theme) {
+  App.wanted = theme || "system";  // a custom theme not known yet is worn once it is
   App.theme = CodohThemes.apply(theme);
-  store("codoh.theme", App.theme);
+  store("codoh.theme", App.wanted);
+}
+
+/* The user's own themes changed (an AI is making one): show it now. */
+function customThemes(list) {
+  CodohThemes.register(list);
+  applyTheme(App.wanted);
+  if (window.CodohSettings && window.CodohSettings.onThemes) window.CodohSettings.onThemes();
 }
 
 /* Lazy Mermaid renderer compatible with codoh.js's Board.draw("mermaid", src) hook. */
@@ -233,6 +242,8 @@ async function pollShellEvents() {
         App.voiceOn = Boolean(value);
       } else if (kind === "devices" && window.CodohSettings && window.CodohSettings.onDevices) {
         window.CodohSettings.onDevices();
+      } else if (kind === "themes") {
+        customThemes(value);
       } else if (kind === "setting_changed" && value && value.key === "theme") {
         applyTheme(value.value);
       } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {
@@ -263,10 +274,12 @@ async function bootShell() {
 
   App.api = await waitForApi();
 
-  const [info, settings] = await Promise.all([
+  const [info, settings, mine] = await Promise.all([
     call("app_info"),
     call("get_settings"),
+    call("themes_custom"),
   ]);
+  if (mine && mine.ok) CodohThemes.register(mine.themes);
   if (info && info.version) {
     App.version = info.version;
   }
@@ -300,6 +313,7 @@ async function bootShell() {
 
 window.CodohShell = {
   applyTheme,
+  customThemes,
   refreshStatus: refreshShellStatus,
   openSettings,
 };
