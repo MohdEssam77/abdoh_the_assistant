@@ -118,3 +118,26 @@ def test_offered_only_with_the_permission(tmp_path):
     acc.save_tokens({**tokens, "scopes": [EVENTS_SCOPE, CONTACTS_SCOPE]})
     assert "Google Contacts are connected" in system_prompt(cfg)
     assert missing([EVENTS_SCOPE, CONTACTS_SCOPE]) == ""
+
+
+def test_any_ai_looks_up_addresses_and_is_asked_again_with_them(tmp_path):
+    """Claude with its own Gmail connector needs addresses too: it asks Abdoh's contacts, not
+    old mail."""
+    router, gmail, brain, _ = mail_router(
+        tmp_path, ["ACTION contacts: find | Sam, Anna\n"], ["I'll email Sam and Anna Berg."]
+    )
+    router.contacts, _ = contacts_at(tmp_path)
+    assert said(router, "email Sam and Anna") == "I'll email Sam and Anna Berg."
+    follow_up = brain.asked[1]
+    assert "Sam: Sam Lee <sam@example.org>" in follow_up
+    assert "Anna Berg <anna@example.org>" in follow_up and "Anna Fox <fox@example.org>" in follow_up
+    assert gmail.sent == []
+
+
+def test_the_contacts_prompt_is_for_any_ai_once_the_permission_is_given(tmp_path):
+    cfg = Config(app_dir=tmp_path)
+    acc = Account(Account.of(cfg).folder, protect=scramble, unprotect=scramble)
+    tokens = {"access_token": "a", "refresh_token": "r", "expires_at": 0}
+    acc.save_tokens({**tokens, "scopes": [CONTACTS_SCOPE]})  # no calendar, no mail in Abdoh
+    prompt = system_prompt(cfg)
+    assert "ACTION contacts: find" in prompt and "never in old emails" in prompt
