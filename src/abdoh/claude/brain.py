@@ -668,6 +668,18 @@ def _google(cfg: Config, connectors: list[str] | None) -> str:
     return own_actions + (CONTACTS if contacts else "") + note
 
 
+def _abdoh_connectors(cfg: Config) -> str:
+    """Abdoh's own connectors (abdoh/connectors.py, story 297): their tools, for any AI, and
+    (with claude.allow_self_edit) how to manage them when the user asks."""
+    try:
+        from abdoh.connector_actions import prompt_section
+        from abdoh.connectors import Connectors
+
+        return prompt_section(Connectors.of(cfg.app_dir), manage=cfg.claude.allow_self_edit)
+    except Exception:
+        return ""
+
+
 def stamp(prompt: str, now: datetime | None = None, state: str = "") -> str:
     """A message with the current date and time in front, and how Abdoh is right now (see
     STAMPED and abdoh.about.state_line)."""
@@ -732,6 +744,7 @@ def _prompt_cache_key(
         _file_stamp(app / "google" / "tokens.bin"),
         _file_stamp(app / "mail" / "account.json"),
         _file_stamp(app / "mail" / "password.bin"),
+        _file_stamp(app / "connectors.json"),
     )
     return (
         sys.platform,
@@ -822,7 +835,7 @@ def system_prompt(
         if cfg.claude.allow_screen
         else "",
         logs=LOGS if cfg.claude.allow_logs else "",
-        google=_google(cfg, connectors),
+        google=_google(cfg, connectors) + _abdoh_connectors(cfg),
         show=SHOW,
         background=BACKGROUND,
         browser=BROWSER_PROMPT,

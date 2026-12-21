@@ -330,6 +330,7 @@ class Daemon:
         router.on_send_file = self._send_file
         router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
+        router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
         router.on_watch_for = self._watch_for
@@ -3276,6 +3277,12 @@ class Daemon:
         if connectors.changed is None:
             connectors.changed = lambda: self.bus.emit("connectors", None)
         return connectors
+
+    def _connector_form(self, kind: str) -> None:
+        """The window opens at the Connectors page, at this connector's form (a token is
+        pasted there, never said)."""
+        self.bus.emit("show")
+        self.bus.emit("connector_form", str(kind))
 
     def _recheck_connectors(self, wall: float | None = None) -> None:
         """At start and every few hours: are the connectors still working? In the background;

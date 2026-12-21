@@ -342,15 +342,17 @@
 
   registerPage("connectors", {
     show: load,
-    event(kind) { if (kind === "connectors" && active()) load(); },
+    event(kind, value) {
+      if (kind === "connectors" && active()) load();
+      if (kind === "connector_form") this.open(value);  // Abdoh was asked to connect one
+    },
     settingsChanged() { if (active()) render(); },
-    open(id) {  // from Abdoh ("connect GitHub"): its form
+    async open(id) {  // from Abdoh ("connect GitHub"): its form
       showPage("connectors");
-      const go = () => {
-        const kind = (state.view.catalog || []).find((k) => k.id === id);
-        if (kind && !kind.added) connect(kind);
-      };
-      if (state.view) go(); else load().then(go);
+      if (!state.view) await load();
+      if (id === "custom") return customForm();
+      const kind = (state.view.catalog || []).find((k) => k.id === id);
+      if (kind && !kind.added) connect(kind);
     },
   });
 })();
