@@ -47,6 +47,12 @@
     return state.connectors.find((c) => c.id === watch.connector) || { id: watch.connector, name: watch.connector };
   }
 
+  /* A connector's logo before its name (story 305B). */
+  function mark(conn) {
+    const key = window.Logos ? Logos.brand(conn.kind || conn.id) : "";
+    return key ? `<span class="cn-mark" aria-hidden="true">${Logos.svg(key)}</span>` : "";
+  }
+
   function engineText(st) {
     if (st.playwright === false) return "Playwright isn't installed";
     if (st.needs_download) return "Needs Chromium";
@@ -131,7 +137,7 @@
           return `
           <div class="card browser-routine-row">
             <div class="browser-routine-info">
-              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}${site ? ` · ${esc(site.name)}` : ""}${conn ? ` · ${esc(conn.name)}: ${esc(r.watch.tool)}` : ""}</span></div>
+              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}${site ? ` · ${esc(site.name)}` : ""}${conn ? ` · ${mark(conn)}${esc(conn.name)}: ${esc(r.watch.tool)}` : ""}</span></div>
               ${r.notes ? `<div class="browser-routine-notes">${esc(r.notes)}${r.save_to ? ` <span class="muted">→ ${esc(r.save_to)}</span>` : ""}</div>` : ""}
               <div class="browser-routine-meta muted">Last checked ${esc(when(r.last_run))}${r.last_summary ? ` · ${esc(r.last_summary)}` : ""}</div>
             </div>

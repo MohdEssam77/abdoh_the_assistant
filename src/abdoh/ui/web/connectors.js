@@ -25,7 +25,10 @@
     return days === 1 ? "yesterday" : `${days} days ago`;
   }
 
+  /* The service's own logo (logos.js, story 305B); Custom ones keep a letter on their colour. */
   function tile(item, big = false) {
+    const key = window.Logos ? Logos.brand(item.kind || item.id) : "";
+    if (key) return el("span", { class: `cn-tile logo${big ? " big" : ""}`, "aria-hidden": "true", html: Logos.svg(key) });
     return el("span", { class: big ? "cn-tile big" : "cn-tile", style: `--tile:${item.color || "#64748b"}`, "aria-hidden": "true" },
       (item.name || "?").trim()[0].toUpperCase());
   }
@@ -279,7 +282,7 @@
       if (!g) return;
       const words = g.connected ? `Connected as ${g.email}` : "Not connected";
       box.replaceChildren(
-        el("span", { class: "cn-tile", style: "--tile:#4285f4" }, "G"),
+        tile({ id: "google", name: "Google", color: "#4285f4" }),
         el("div", { class: "label" }, el("b", {}, "Google: Gmail, Calendar and Contacts"),
           el("small", {}, `${words}. Built into Abdoh, with every AI.`)),
         el("button", { class: "btn small", onclick: () => showPage("settings") }, g.connected ? "Settings" : "Connect in Settings"));
