@@ -218,6 +218,10 @@ class CodohApi:
     def codoh_models(self, refresh: bool = False) -> dict:
         return self._manager.models(bool(refresh))
 
+    def codoh_usage(self, refresh: bool = False) -> dict:
+        """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
+        return self._manager.usage(bool(refresh))
+
     def pick_folder(self) -> str | None:
         if self._window is None or not hasattr(self._window, "pick_folder"):
             return None

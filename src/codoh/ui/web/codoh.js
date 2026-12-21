@@ -1443,11 +1443,85 @@
   /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
      name, and above the chat while the chats list is hidden. */
   function appMenuButton(cls = "") {
-    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
+    const top = (C.state || {}).usage_top;
+    const near = top && top.used >= 0.9;
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}${near ? " usage-near" : ""}`, type: "button",
+      title: near ? `Codoh menu · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "Codoh menu",
       "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
   }
 
+  /* ---------- how much of each plan is used (story 293) ---------- */
+
+  function usageLine() {
+    const top = (C.state || {}).usage_top;
+    if (!top) return "How much of each plan is used";
+    const pct = Math.round(top.used * 100);
+    return pct >= 50 ? `${top.name}: ${pct}% of the ${top.label.toLowerCase()} limit` : "All plans are fine";
+  }
+
+  function soon(at) {
+    const s = Math.max(0, Number(at || 0) - Date.now() / 1000);
+    if (!at) return "";
+    if (s < 60) return "resets in a moment";
+    if (s < 3600) return `resets in ${Math.round(s / 60)} min`;
+    if (s < 86400) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return `resets in ${h} h${m ? ` ${m} min` : ""}`; }
+    const d = new Date(Number(at) * 1000);
+    return `resets ${d.toLocaleDateString(undefined, { weekday: "short" })} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  }
+
+  function sinceWords(at) {
+    const s = Math.max(0, Date.now() / 1000 - Number(at || 0));
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
+  }
+
+  function usageCard(plan) {
+    const rows = (plan.windows || []).map((w) => {
+      const pct = w.used == null ? null : Math.round(w.used * 100);
+      const level = w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
+      const words = pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : w.status === "warning" ? "Close to the limit" : "Fine so far";
+      return el("div", { class: `cx-use-row ${level}` },
+        el("div", { class: "cx-use-words" }, el("b", {}, w.label), el("span", {}, [words, soon(w.resets_at)].filter(Boolean).join(" · "))),
+        el("div", { class: "cx-use-bar", role: "meter", "aria-label": `${plan.name} ${w.label}`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct ?? 0) },
+          el("i", { style: `width:${pct == null ? (w.status === "rejected" ? 100 : 0) : Math.min(100, pct)}%` })));
+    });
+    const extra = [];
+    if (plan.credits != null) extra.push(el("div", { class: "cx-use-credit" }, el("b", {}, `$${Number(plan.credits).toFixed(2)}`), " of credit left"));
+    if (plan.limited_until) extra.push(el("p", { class: "cx-use-note full" }, `Used up: ${soon(plan.limited_until) || "for now"}.`));
+    if (plan.note) extra.push(el("p", { class: "cx-use-note" }, plan.checking ? "Asking…" : plan.note));
+    return el("div", { class: "cx-use-card" },
+      el("div", { class: "cx-use-head" }, el("span", { class: `cx-dot ${AGENT_OF[plan.account] || plan.account}` }), el("b", {}, plan.name),
+        el("small", {}, plan.account === "openrouter" ? "your key" : plan.plan ? `${plan.plan} plan` : "your plan"),
+        el("span", { class: "spacer" }), plan.seen_at ? el("small", { class: "cx-use-when" }, sinceWords(plan.seen_at)) : null),
+      ...rows, ...extra);
+  }
+
+  const AGENT_OF = { claude: "claude", chatgpt: "codex", gemini: "antigravity", openrouter: "opencode" };
+
+  async function openUsage(anchor) {
+    const panel = el("div", { class: "cx-menu cx-usage", role: "dialog", "aria-label": "Usage of your plans" },
+      el("div", { class: "cx-menu-title" }, "Usage of your plans"), el("p", { class: "cx-use-note" }, "Checking…"));
+    closeMenu();
+    place(panel, anchor, "down");
+    let tries = 0;
+    const draw = async (refresh) => {
+      const data = await call("codoh_usage", refresh);
+      if (!panel.isConnected || !data) return;
+      const plans = data.plans || [];
+      const refreshBtn = el("button", { class: "btn small", type: "button", onclick: () => { tries = 0; draw(true); } }, icon("refresh", "small"), "Refresh");
+      panel.replaceChildren(el("div", { class: "cx-menu-title" }, "Usage of your plans"),
+        ...(plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
+        el("div", { class: "cx-use-foot" }, el("small", {}, data.checking ? "Asking your plans…" : "As your AIs said it last"), refreshBtn));
+      place(panel, anchor, "down");  // its height changed
+      if (data.checking && tries++ < 12) setTimeout(() => draw(false), 1500);
+    };
+    draw(true);
+  }
+
   function appMenu(e) {
+    const anchor = e.currentTarget;
     const phone = App.phoneState || {};
     const link = App.abdohLink || {};
     const shared = Boolean(phone.tailscale && phone.tailscale.shared);
@@ -1461,6 +1535,7 @@
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
+        { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
         { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
@@ -2333,6 +2408,17 @@
       }
       for (const o of (section.options || []).filter(Boolean)) menu.append(item(o));
     }
+    place(menu, anchor, where);
+    const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-item");
+    if (first) first.focus();
+  }
+
+  /* A menu or panel on the page, next to `anchor`: it closes on a click elsewhere or Escape. */
+  function place(menu, anchor, where = "up") {
+    if (C.menu && C.menu.menu === menu) {  // placed again (its size changed)
+      document.removeEventListener("mousedown", C.menu.away);
+      document.removeEventListener("keydown", C.menu.key, true);
+    }
     document.body.append(menu);
     if (where === "list") {
       const room = () => window.innerHeight - anchor.getBoundingClientRect().bottom - 14;
@@ -2351,8 +2437,6 @@
     const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); } };
     setTimeout(() => { if (!menu.isConnected) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
     C.menu = { menu, anchor, away, key };
-    const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-item");
-    if (first) first.focus();
   }
 
   function closeMenu() {

@@ -259,6 +259,26 @@ def test_the_limit(tmp_path):
     chat.close()
 
 
+def test_every_reply_tells_the_usage_panel(tmp_path):
+    from abdoh_core.ai import usage
+
+    usage.clear_all()
+    chat, events, popen = make(tmp_path)
+    chat.send("hi")
+    windows = {
+        "five_hour": {"utilization": 0.34, "resetsAt": 1797863400, "status": "allowed"},
+        "seven_day": {"utilization": 0.5, "resetsAt": 1798369200, "status": "allowed"},
+    }
+    info = {"status": "allowed", "rateLimitType": "five_hour", "unifiedWindows": windows}
+    popen.procs[0].say({"type": "rate_limit_event", "rate_limit_info": info})
+    popen.procs[0].say({"type": "result", "subtype": "success", "result": "ok"})
+    wait_for(events, "done")
+    windows = usage.seen("claude")["windows"]
+    assert [(w["label"], w["used"]) for w in windows] == [("5-hour", 0.34), ("Weekly", 0.5)]
+    chat.close()
+    usage.clear_all()
+
+
 def test_claude_code_dying_mid_reply(tmp_path):
     chat, events, popen = make(tmp_path)
     chat.send("hi")

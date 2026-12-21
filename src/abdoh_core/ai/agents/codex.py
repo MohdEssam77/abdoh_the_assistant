@@ -29,6 +29,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.ai import usage
 from abdoh_core.ai.agents.appserver import AppServer, AppServerError
 from abdoh_core.proc import child_env
 
@@ -440,6 +441,7 @@ class CodexChat:
         elif method == "account/rateLimits/updated":
             self._limits.update({k: v for k, v in (params.get("rateLimits") or {}).items()
                                  if v is not None})  # fmt: skip
+            usage.note_codex(params.get("rateLimits") or {})  # Codoh's Usage panel (story 293)
         elif method == "windowsSandbox/setupCompleted":
             self._sandbox_result = params
             self._sandbox_done.set()

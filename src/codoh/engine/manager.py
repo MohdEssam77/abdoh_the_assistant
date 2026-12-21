@@ -161,6 +161,11 @@ def clock(epoch: float) -> str:
     return fmt(epoch)
 
 
+USAGE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
+               "openrouter": "OpenRouter"}  # fmt: skip
+USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this often
+
+
 def _until_text(limit: dict | None) -> str:
     """ "until 8 PM" when the plan said when its limit resets, "for now" when not, "" (no limit)."""
     if not limit:
@@ -482,6 +487,9 @@ class Codoh:
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
+        self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
+        self._usage_asked_at = -1e9
+        self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
         self.claude_models: list[dict] = []
@@ -587,6 +595,114 @@ class Codoh:
         """Codoh's accounts in the user's configured AI order."""
         ours = {health: account for account, health in HEALTH.items()}
         return [ours[a] for a in _cfg_ai_order(self.cfg) if a in ours]
+
+    # ----- how much of each plan is used (story 293) -----
+
+    def usage(self, refresh: bool = False) -> dict:
+        """Each connected plan's usage, as its AI said it last: {"plans": [{account, name, plan,
+        windows, credits, seen_at, note, limited_until, checking}], "top", "checking"}. Answers
+        at once; `refresh` (the Usage panel opened) asks again in the background: Claude Code
+        with one tiny Haiku reply when it said nothing for a while, Codex, OpenRouter's credit."""
+        from abdoh_core.ai import health
+        from abdoh_core.ai import usage as plan_usage
+
+        ready = self.accounts()
+        cards = []
+        for account in self._account_order():
+            info = ready.get(account) or {}
+            if not info.get("ready"):
+                continue
+            card = {"account": account, "name": USAGE_NAMES.get(account, account),
+                    "plan": str(info.get("plan") or ""), "windows": [], "credits": None,
+                    "seen_at": 0.0, "note": "", "limited_until": 0.0,
+                    "checking": False}  # fmt: skip
+            seen = plan_usage.seen(account)
+            if seen:
+                card["windows"], card["seen_at"] = seen["windows"], seen["at"]
+            problem = health.of(HEALTH.get(account, account), self._now)
+            if problem and problem.get("kind") == "limit":
+                card["limited_until"] = problem.get("resets_at") or problem.get("until") or 0.0
+            if account == "claude":
+                if refresh:
+                    self._ask_claude_usage()
+                card["checking"] = bool(self._usage_asking)
+                if not card["windows"]:
+                    card["note"] = "Codoh shows it after Claude's next reply."
+            elif account == "chatgpt":
+                if refresh:
+                    self.codex.refresh()
+                if not card["windows"]:
+                    card["note"] = "Codoh shows it after ChatGPT's next reply."
+            elif account == "gemini":
+                card["note"] = "Antigravity doesn't say how much is left."
+            elif account == "openrouter":
+                if refresh:
+                    self._ask_credits()
+                card["credits"] = self._credits.get("left")
+                card["seen_at"] = self._credits.get("at", 0.0)
+                card["checking"] = bool(self._credits.get("asking"))
+            cards.append(card)
+        return {"plans": cards, "top": plan_usage.top(cards),
+                "checking": any(c["checking"] for c in cards)}  # fmt: skip
+
+    def _usage_top(self) -> dict | None:
+        """The window closest to its limit, from what the AIs said (never asks anyone)."""
+        from abdoh_core.ai import usage as plan_usage
+
+        cards = []
+        for account in ("claude", "chatgpt"):
+            seen = plan_usage.seen(account)
+            if seen:
+                cards.append({"account": account, "name": USAGE_NAMES[account],
+                              "windows": seen["windows"]})  # fmt: skip
+        return plan_usage.top(cards)
+
+    def _ask_claude_usage(self) -> None:
+        """Claude Code only says its usage with a reply: when no reply came for a while, one
+        tiny Haiku reply (a few tokens of the plan) brings it."""
+        from abdoh_core.ai import usage as plan_usage
+
+        seen = plan_usage.seen("claude")
+        if seen and self._now() - seen["at"] < USAGE_ASK_SECONDS:
+            return
+        exe = self.claude_exe()
+        with self._lock:
+            if exe is None or self._usage_asking:
+                return
+            if self._now() - self._usage_asked_at < USAGE_ASK_SECONDS:
+                return
+            self._usage_asking, self._usage_asked_at = True, self._now()
+
+        def run() -> None:
+            try:
+                plan_usage.ping_claude(exe)
+            except Exception:
+                log.debug("Codoh: couldn't ask Claude Code for its usage", exc_info=True)
+            finally:
+                self._usage_asking = False
+
+        threading.Thread(target=run, name="codoh-usage", daemon=True).start()
+
+    def _ask_credits(self) -> None:
+        """OpenRouter's credit left, in the background (its own cache keeps it a minute)."""
+        key = getattr(self.cfg, "openrouter_api_key", "")
+        with self._lock:
+            if not key or self._credits.get("asking"):
+                return
+            self._credits["asking"] = True
+
+        def run() -> None:
+            from abdoh_core.ai import accounts as ai_accounts
+
+            try:
+                left = ai_accounts.openrouter_credits(key)
+                self._credits.update(left=left, at=self._now())
+            except Exception:
+                log.debug("Codoh: couldn't ask OpenRouter for its credit", exc_info=True)
+            finally:
+                self._credits["asking"] = False
+
+        threading.Thread(target=run, name="codoh-credit", daemon=True).start()
 
     def _resting(self, account: str) -> dict | None:
         """The account's problem while it can't work (its limit, signed out), or None."""
@@ -726,6 +842,7 @@ class Codoh:
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited),
             "steps_at_once": _cfg_steps_at_once(self.cfg),
+            "usage_top": self._usage_top(),
         }
 
     # ----- folders -----

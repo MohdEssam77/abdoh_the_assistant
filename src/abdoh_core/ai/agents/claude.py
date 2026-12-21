@@ -24,6 +24,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.ai import usage
 from abdoh_core.ai.agents.cards import text_of
 from abdoh_core.proc import NO_WINDOW, child_env, error_message, limit_message
 
@@ -403,6 +404,7 @@ class ClaudeChat:
             self._tool_results(event)
         elif kind == "rate_limit_event":
             info = event.get("rate_limit_info") or {}
+            usage.note_claude(info)  # Codoh's Usage panel (story 293)
             if info.get("status") == "rejected":
                 self._limit = info.get("resetsAt")
         elif kind == "result":

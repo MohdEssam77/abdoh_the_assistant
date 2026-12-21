@@ -667,8 +667,15 @@ def test_a_used_up_limit(folder):
         server.send("error", {"error": error, "willRetry": False})
         server.finish("failed", error)
 
+    from abdoh_core.ai import usage
+
+    usage.clear_all()
     done = Run(folder, FakeCodex(turn)).turn()
     assert not done["ok"] and done["limit"] and done["resets_at"] == resets
+    windows = usage.seen("chatgpt")["windows"]  # the Usage panel knows too (story 293)
+    assert [(w["label"], w["used"], w["status"]) for w in windows] == [
+        ("5-hour", 1.0, "rejected"), ("Limit", 0.4, "allowed")]  # fmt: skip
+    usage.clear_all()
     text = why("chatgpt", "limit", resets, time.time())
     assert done["error"] == f"{text[:1].upper()}{text[1:]}." and "until" in done["error"]
 

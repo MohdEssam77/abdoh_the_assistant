@@ -405,7 +405,23 @@ function demoRoute(chat, text, route) {
         openrouter: { ready: demoOpenRouter, plan: demoOpenRouter ? "your key" : "", why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", setup: "ready" } },
       default_account: codoh.limited ? "chatgpt" : "claude",
       limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
+      usage_top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 },
     }),
+    // Story 293: what each plan said about its usage
+    codoh_usage: async () => {
+      const t = Date.now() / 1000;
+      const plans = empty ? [] : [
+        { account: "claude", name: "Claude", plan: "Claude Pro", seen_at: t - 60, note: "", credits: null, limited_until: 0, checking: false,
+          windows: [{ key: "five_hour", label: "5-hour", used: 0.42, resets_at: t + 7800, status: "allowed" },
+            { key: "seven_day", label: "Weekly", used: 0.18, resets_at: t + 4 * 86400 + 3600, status: "allowed" }] },
+        { account: "chatgpt", name: "ChatGPT", plan: "Plus", seen_at: t - 240, note: "", credits: null, limited_until: 0, checking: false,
+          windows: [{ key: "primary", label: "5-hour", used: 0.91, resets_at: t + 2400, status: "allowed" },
+            { key: "secondary", label: "Weekly", used: 0.37, resets_at: t + 2 * 86400, status: "allowed" }] },
+        { account: "gemini", name: "Gemini", plan: "", seen_at: 0, note: "Antigravity doesn't say how much is left.", credits: null, limited_until: 0, checking: false, windows: [] },
+        ...(demoOpenRouter ? [{ account: "openrouter", name: "OpenRouter", plan: "your key", seen_at: t - 30, note: "", credits: 4.2, limited_until: 0, checking: false, windows: [] }] : []),
+      ];
+      return { plans, top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, checking: false };
+    },
     codoh_models: async () => ({ accounts: [
       { account: "claude", agent: "claude", name: "Claude", plan: "Claude Pro", ready: true, why: "", error: "", models: [
         { id: "default", name: "Default (recommended)", line: "Opus 5.5 · Best for everyday, complex tasks" },

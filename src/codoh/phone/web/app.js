@@ -443,6 +443,42 @@ function openPhoneMenu() {
   showPush();
   showThemePicks();
   showTextSize();
+  showUsage(true);
+}
+
+/* How much of each plan is used (story 293): the cards of the computer's Usage panel. */
+let usageTries = 0;
+async function showUsage(refresh = false) {
+  const host = $("#usage-list");
+  if (!host) return;
+  if (refresh) usageTries = 0;
+  let data;
+  try { data = await api("GET", `/api/codoh/usage${refresh ? "?refresh=1" : ""}`); } catch (e) { data = null; }
+  if ($("#menu").hidden) return;
+  if (!data || !data.ok) { host.replaceChildren(el("small", { class: "usage-note" }, "Couldn't ask your computer.")); return; }
+  const soon = (at) => {
+    const left = Math.max(0, Number(at || 0) - Date.now() / 1000);
+    if (!at) return "";
+    if (left < 3600) return `resets in ${Math.max(1, Math.round(left / 60))} min`;
+    if (left < 86400) return `resets in ${Math.floor(left / 3600)} h ${Math.round((left % 3600) / 60)} min`;
+    return `resets ${new Date(at * 1000).toLocaleDateString(undefined, { weekday: "short" })}`;
+  };
+  const card = (plan) => el("div", { class: "usage-card" },
+    el("div", { class: "usage-head" }, el("b", {}, plan.name), el("small", {}, plan.account === "openrouter" ? "your key" : plan.plan ? `${plan.plan} plan` : "")),
+    ...(plan.windows || []).map((w) => {
+      const pct = w.used == null ? null : Math.round(w.used * 100);
+      const level = w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
+      const bar = el("div", { class: "usage-bar" }, el("i", {}));
+      bar.firstChild.style.width = `${pct == null ? (w.status === "rejected" ? 100 : 0) : Math.min(100, pct)}%`;
+      return el("div", { class: `usage-row ${level}` },
+        el("div", { class: "usage-words" }, el("span", {}, w.label), el("small", {}, [pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : "Fine so far", soon(w.resets_at)].filter(Boolean).join(" · "))),
+        bar);
+    }),
+    plan.credits != null ? el("small", { class: "usage-note" }, `$${Number(plan.credits).toFixed(2)} of credit left`) : null,
+    plan.note ? el("small", { class: "usage-note" }, plan.checking ? "Asking…" : plan.note) : null);
+  const plans = data.plans || [];
+  host.replaceChildren(...(plans.length ? plans.map(card) : [el("small", { class: "usage-note" }, "No plan is connected on your computer yet.")]));
+  if (data.checking && usageTries++ < 10) setTimeout(() => { if (!$("#menu").hidden) showUsage(false); }, 1500);
 }
 
 /* The theme: the computer's (it changes with it), or one of them just for this phone, the

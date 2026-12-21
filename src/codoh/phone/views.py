@@ -279,6 +279,7 @@ GETS = (
     "/api/codoh",
     "/api/codoh/chat",
     "/api/codoh/models",
+    "/api/codoh/usage",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -325,6 +326,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return chat(codoh, str(q("id") or ""), _int(q("since")), _float(q("wait")))
     if route == "/api/codoh/models":
         return models(codoh)
+    if route == "/api/codoh/usage":  # the menu's Usage (story 293)
+        return {"ok": True, **codoh.usage(bool(q("refresh")))}
     if route.startswith("/api/codoh/term/"):
         if not terminal_allowed:
             raise PermissionError(NO_TERMINAL)

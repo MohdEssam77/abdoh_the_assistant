@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from abdoh_core.ai import health
+from abdoh_core.ai import health, usage
 from codoh.config import CodohConfig
 from codoh.engine import git
 from codoh.engine.manager import CodohManager
@@ -190,7 +190,9 @@ def items_of(codoh: CodohManager, chat_id: str, kind: str | None = None) -> list
 @pytest.fixture(name="world")
 def codoh_world(tmp_path: Path):
     health.clear_all()
+    usage.clear_all()
     w = World(tmp_path)
     yield w
     w.codoh.close_all()
     health.clear_all()
+    usage.clear_all()
