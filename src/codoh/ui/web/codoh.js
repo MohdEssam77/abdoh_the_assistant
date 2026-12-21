@@ -721,7 +721,10 @@
                 icon(a.kind === "image" ? "image" : "file", "small"), a.name)))
               : null),
           ...sideCards(item.id),
-          item.state ? reactionNode(item) : null);
+          item.state ? reactionNode(item) : null,
+          ["queued", "pending", "deciding", "on_card"].includes(item.state) ? null
+            : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
+              "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small"))));
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
@@ -733,6 +736,10 @@
               el("small", {}, paidBy(by, !by.model))) : null,
             el("div", { class: "cx-ai-body" }, markdown(item.text))));
       }
+      case "changes":  // what a reply changed (story 309)
+        return el("div", { class: "cx-reply-changes" }, el("button", { class: "cx-reply-changes-btn", type: "button", title: "What this reply changed",
+          onclick: () => replyChanges(item) }, icon("diff", "small"),
+          `${item.files} ${item.files === 1 ? "file" : "files"} changed`, plusMinus(item.added || 0, item.removed || 0)));
       case "tool":
         return toolNode(item);
       case "approval":
@@ -2625,6 +2632,78 @@
     if ((data.items || []).some((c) => (c.insert || "").trim() === `/${m[1]}`)) return false;
     toast(`${agentName(C.chat && C.chat.agent)} doesn't have /${m[1]}.`, true);
     return true;
+  }
+
+  /* ---------- Checkpoints: what a reply changed, and Edit from here (story 309) ---------- */
+
+  async function replyChanges(item) {
+    const folder = C.chat && C.chat.folder;
+    const list = el("div", { class: "cx-hist-files" }, el("p", { class: "cx-use-note" }, "Looking…"));
+    const slot = el("div", { class: "cx-reply-diff" });
+    openModal({ title: `This reply changed ${item.files} ${item.files === 1 ? "file" : "files"}`, body: el("div", { class: "cx-reply-view" }, list, slot), wide: true });
+    const r = await call("codoh_git", folder, "", "show", { ref: item.checkpoint });
+    if (!r || !r.ok) { list.replaceChildren(el("p", { class: "cx-use-note" }, (r && r.error) || "That checkpoint is gone.")); return; }
+    const open = async (f, row) => {
+      $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
+      const d = await call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path });
+      slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+    };
+    list.replaceChildren(...r.files.map((f) => {
+      const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
+        el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
+        el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
+        f.path.includes("/") ? el("small", { class: "cx-scm-dir" }, f.path.slice(0, f.path.lastIndexOf("/"))) : null,
+        el("span", { class: "spacer" }), plusMinus(f.added, f.removed));
+      return row;
+    }));
+    const first = list.querySelector(".cx-scm-file");
+    if (first) first.click();
+  }
+
+  /* As T3 Code: the message goes back to the box, and the chat goes back to before it, with
+     its files or without. Undo in the toast brings it all back. */
+  async function editFromHere(item) {
+    if (C.running) { toast("Wait for the reply to end, or stop it first.", true); return; }
+    const chatId = C.chatId;
+    const peek = await call("codoh_rewind_preview", chatId, item.id);
+    if (!peek || !peek.ok) { toast((peek && peek.error) || "Couldn't look at the files.", true); return; }
+    const files = peek.files || [];
+    const hand = new Set(peek.by_hand || []);
+    const go = async (withFiles) => {
+      dialog.close();
+      const res = await call("codoh_rewind", chatId, item.id, withFiles);
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
+      await openChat(chatId, { force: true });
+      const box = $("#cx-input");
+      if (box) { box.value = res.text || ""; box.dispatchEvent(new Event("input")); box.focus(); }
+      undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
+        async () => {
+          const back = await call("codoh_rewind_undo", chatId, res.undo);
+          if (!back || !back.ok) { toast((back && back.error) || "Couldn't undo it.", true); return; }
+          await openChat(chatId, { force: true });
+          toast("Undone.");
+        });
+    };
+    const body = el("div", { class: "cx-rewind" },
+      el("p", {}, "The chat goes back to before this message, which comes back to the box to change and send again. The messages after it leave the chat."),
+      peek.can_files && files.length ? el("div", { class: "cx-rewind-files" },
+        el("b", {}, `Taking back the files puts back ${files.length} ${files.length === 1 ? "file" : "files"}:`),
+        el("ul", {}, ...files.slice(0, 12).map((p) => el("li", {}, el("code", {}, p), hand.has(p) ? el("span", { class: "cx-rewind-warn" }, " changed by hand since") : null)),
+          files.length > 12 ? el("li", {}, `and ${files.length - 12} more`) : null)) : null,
+      !peek.can_files ? el("p", { class: "cx-use-note" }, "Only the conversation can go back here: Codoh keeps checkpoints in git projects.") : null);
+    const keep = el("button", { class: "btn", type: "button", onclick: () => go(false) }, "Keep the files as they are");
+    const take = peek.can_files && files.length ? el("button", { class: "btn primary", type: "button", onclick: () => go(true) }, "Take back the files too") : null;
+    const cancel = el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel");
+    const dialog = openModal({ title: "Edit from here", body, actions: [cancel, el("span", { class: "spacer" }), keep, take].filter(Boolean) });
+  }
+
+  function undoToast(text, undo) {
+    const host = $("#toasts");
+    if (!host) return;
+    const node = el("div", { class: "toast with-action" }, el("span", {}, text),
+      el("button", { class: "btn small", type: "button", onclick: () => { node.remove(); undo(); } }, "Undo"));
+    host.append(node);
+    setTimeout(() => node.remove(), 9000);
   }
 
   /* ---------- Skills (story 308) ---------- */

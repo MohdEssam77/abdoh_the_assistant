@@ -486,6 +486,21 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-mention small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .cx-mention:hover, .cx-mention.on { background: var(--accent-soft); }
 .cx-mention-empty { padding: 8px 10px; color: var(--muted); font-size: 12.5px; }
+/* Checkpoints (story 309) */
+.cx-msg.user { position: relative; }
+.cx-msg-tools { position: absolute; left: -34px; top: 4px; opacity: 0; transition: opacity .12s; }
+.cx-msg.user:hover .cx-msg-tools, .cx-msg-tools:focus-within { opacity: 1; }
+.cx-reply-changes { display: flex; margin: 2px 0 6px 40px; }
+.cx-reply-changes-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.cx-reply-changes-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.cx-reply-view { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 12px; min-height: 360px; min-width: min(900px, 86vw); }
+.cx-reply-view .cx-hist-files { overflow-y: auto; max-height: 60vh; }
+.cx-reply-diff { overflow: auto; max-height: 60vh; min-width: 0; }
+.cx-rewind p { margin: 0 0 10px; }
+.cx-rewind-files ul { margin: 6px 0 0; padding-left: 18px; max-height: 220px; overflow-y: auto; }
+.cx-rewind-files code { font-size: 12px; }
+.cx-rewind-warn { color: #d97706; font-size: 12px; }
+.toast.with-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
 /* Skills (story 308) */
 .cx-skills { display: flex; flex-direction: column; gap: 6px; min-width: min(720px, 80vw); }
 .cx-skills h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }

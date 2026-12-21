@@ -96,6 +96,7 @@
       tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
       item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
       item("done", { seconds: 48 }),
+      item("changes", { files: 2, added: 8, removed: 3, checkpoint: "c0ffee1" }),  // what that reply changed (story 309)
       item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
       item("user", { text: "Double-check the fix in @src/forecast.ts:18-26, please", mentions: [{ path: "src/forecast.ts", kind: "file", start: 18, end: 26, at: 24, length: 22 }] }),
       item("assistant", { by: BY.gpt, text: "The fix is right: `Math.max(...temps)` is what was meant. One more thing I'd cover: a day where **every** hour is missing its temperature. I can add a test for it if you like." }),
@@ -320,6 +321,8 @@
     chat.updated = Date.now() / 1000;
     demoReply(chat, text);
   }
+  let demoCut = null;  // Edit from here's Undo (story 309)
+
   // How full a chat's context is (story 307): ?context=85 makes it nearly full
   const demoContext = (chat) => {
     if (!chat || !chat.items.length) return null;
@@ -542,6 +545,17 @@ function demoRoute(chat, text, route) {
         { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", scope: "user", path: "C:\\Users\\sam\\.claude\\skills\\commit-tidy\\SKILL.md" }] }),
     codoh_add_skill: async (id, name, useWhen, scope) => (/^[a-z0-9-]+$/.test(name) && useWhen
       ? { ok: true, path: "src/long.ts" } : { ok: false, error: "A skill's name is small letters, digits and dashes, like review-api." }),
+    codoh_rewind_preview: async () => ({ ok: true, can_files: true, files: ["src/chart/HourlyChart.tsx", "src/api/forecastCache.ts"], by_hand: ["src/api/forecastCache.ts"] }),
+    codoh_rewind: async (id, itemId) => {
+      const chat = codoh.chats[id];
+      const at = chat.items.findIndex((i) => i.id === itemId);
+      demoCut = { id, items: chat.items.splice(at) };
+      return { ok: true, text: demoCut.items[0].text, undo: "u1", files: ["src/chart/HourlyChart.tsx"], attachments: [] };
+    },
+    codoh_rewind_undo: async (id) => {
+      if (demoCut && demoCut.id === id) { codoh.chats[id].items.push(...demoCut.items); demoCut = null; }
+      return { ok: true };
+    },
     codoh_clear: async (id) => {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));

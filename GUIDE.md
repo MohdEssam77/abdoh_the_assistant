@@ -827,6 +827,16 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Codex `.codex/skills/` (`~/.codex/skills/`), Antigravity `.agents/skills/`
   (`~/.gemini/config/skills/`). The agent starts afresh between replies to pick it up (its
   session goes on). Codoh never deletes a skill: delete its folder for that.
+- **What a reply changed, and Edit from here** (in a git project): before and after each reply
+  Codoh keeps a snapshot of the project's files, in hidden refs (`refs/codoh/checkpoints/...`)
+  that leave your branch, index and stash alone; they go when the chat is deleted, or after 30
+  days. Under a reply that changed files, **N files changed +a −r** shows what that reply did,
+  file by file. Hover one of your messages for the pencil, **Edit from here**: the chat goes
+  back to before that message, which comes back to the box to change and send again. **Take
+  back the files too** puts the project's files back as they were then (a file you changed by
+  hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
+  the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
+  its thread back; another agent starts afresh with a summary. Not while a reply is running.
 - **How full the context is**: a small ring by the send button fills as the chat's context
   does (amber from 70%, red from 90%); hover it for "38k of 1M tokens (4%)". Click it (or type
   `/context`) for the **Context** panel: what fills it (for Claude Code: system prompt, tools,
