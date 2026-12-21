@@ -16,7 +16,8 @@ from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
 
 PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
-         "permissions", "settings", "catalog"]  # fmt: skip
+         "permissions", "connectors", "connectors&connectors=none", "settings",
+         "catalog"]  # fmt: skip
 PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",

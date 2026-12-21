@@ -25,6 +25,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
       <span>Browser</span>
     </button>
+    <button data-page="connectors" title="Connectors: GitHub, Notion and other services" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v5M15 2.5v5"/><path d="M6 7.5h12V11a6 6 0 0 1-12 0V7.5z"/><path d="M12 17v4.5"/></svg>
+      <span>Connectors</span>
+    </button>
     <button data-page="modes" title="Modes" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>
       <span>Modes</span>
@@ -298,6 +302,10 @@
     </div>
   </section>
 
+  <section class="page" id="page-connectors" aria-label="Connectors">
+    <div class="scroll"><div class="content" id="cn-content"></div></div>
+  </section>
+
   <section class="page" id="page-permissions" aria-label="Permissions">
     <div class="scroll"><div class="content" id="perm-content"></div></div>
   </section>
@@ -329,6 +337,7 @@
 <script src="settings.js"></script>
 <script src="setup.js"></script>
 <script src="browser.js"></script>
+<script src="connectors.js"></script>
 <script src="catalog.js"></script>
 </body>
 </html>
