@@ -423,7 +423,7 @@ button.cx-chip.quiet { cursor: pointer; }
   display: block; width: 100%; min-height: 26px; max-height: 240px; border: 0; outline: 0; resize: none; background: transparent;
   color: var(--text); font: inherit; font-size: 14.5px; line-height: 1.5; padding: 2px 0;
 }
-/* One row, always (story 291): fitBar() in codoh.js adds fit1…fit5 to the box until it fits. */
+/* One row, always (story 291): fitBar() in codoh.js adds fit2…fit5 to the box until it fits. */
 .cx-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: nowrap; min-width: 0; }
 .cx-bar > *, .cx-bar-left > * { flex-shrink: 0; }
 .cx-bar-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -431,7 +431,6 @@ button.cx-chip.quiet { cursor: pointer; }
 #cx-model-pill { min-width: 0; max-width: 250px; }
 .cx-pill .short, #cx-tune-pill { display: none; }
 .cx-pill.none { color: var(--faint); }
-.cx-box.fit1 .cx-hint { display: none; }
 .cx-box.fit2 .cx-tunable .full { display: none; }
 .cx-box.fit2 .cx-tunable .short { display: inline; }
 .cx-box.fit2 .cx-tunable .cx-pill-label:not(:has(.short)) .full { display: inline; }
@@ -457,7 +456,6 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-pill.mode-full { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .cx-pill.mode-plan { color: var(--info); background: var(--info-soft); border-color: transparent; }
 .cx-pill.mode-auto_edit { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
-.cx-hint { color: var(--faint); font-size: 12px; margin-right: 6px; white-space: nowrap; }
 .cx-send {
   width: 36px; height: 36px; border-radius: 12px; border: 0; display: grid; place-items: center; cursor: pointer;
   background: var(--cx-brand); color: #fff; box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent-2) 90%, transparent); transition: transform 0.1s, opacity 0.15s;
@@ -687,7 +685,6 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-diff-name { position: sticky; top: 0; padding: 8px 12px; font-size: 12px; background: var(--panel-2); border-bottom: 1px solid var(--border); color: var(--muted); }
 
 /* The inspector panel takes room: the header and the composer say less. */
-@container cxmain (max-width: 760px) { .cx-hint { display: none; } }
 @container cxmain (max-width: 560px) { .cx-title { display: none; } }
 .cx-working.waiting .cx-orb { background: var(--warn); animation: cx-pulse 1.2s ease-in-out infinite; }
 .cx-working.waiting .cx-shimmer { animation: none; color: var(--warn); background: none; }
@@ -708,7 +705,6 @@ button.cx-chip.quiet { cursor: pointer; }
   .codoh.insp-max .cx-changes { width: 100%; max-width: 100%; }
   .codoh.insp-max .cx-main { visibility: visible; }
   .codoh:not(.changes-open):not(.inspector-open) .cx-changes { display: none; }
-  .cx-hint { display: none; }
   .cx-title { max-width: 26%; }
 }
 @media (max-width: 760px) {

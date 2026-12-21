@@ -764,12 +764,12 @@
   /* ---------- talking to it while it works (story 240) ---------- */
 
   const ROUTES = {
-    auto: { label: "Auto", line: "Codoh picks where it goes", icon: "sparkle", hint: "Enter: Codoh picks" },
-    steer: { label: "Add to this task", line: "The running agent gets it now (Ctrl+Enter)", icon: "plus", hint: "Enter adds it to the task" },
-    side: { label: "Ask on the side", line: "Answered here; Codoh isn't disturbed", icon: "bubble", hint: "Enter asks on the side" },
-    after: { label: "Send after", line: "Sent when this reply ends (Alt+Enter)", icon: "clock", hint: "Enter sends it after" },
-    noted: { label: "Noted", line: "Just a 👍: nothing is sent", icon: "check", hint: "" },
-    stop: { label: "Stop and send", line: "Stops the reply, then sends this", icon: "stop", hint: "Enter stops it and sends this" },
+    auto: { label: "Auto", line: "Codoh picks where it goes", icon: "sparkle" },
+    steer: { label: "Add to this task", line: "The running agent gets it now (Ctrl+Enter)", icon: "plus" },
+    side: { label: "Ask on the side", line: "Answered here; Codoh isn't disturbed", icon: "bubble" },
+    after: { label: "Send after", line: "Sent when this reply ends (Alt+Enter)", icon: "clock" },
+    noted: { label: "Noted", line: "Just a 👍: nothing is sent", icon: "check" },
+    stop: { label: "Stop and send", line: "Stops the reply, then sends this", icon: "stop" },
   };
   const CAPTIONS = {
     deciding: "Deciding…", pending: "Adding it at the next pause", on_card: "Waiting with the approval",
@@ -2057,7 +2057,6 @@
           el("button", { class: "cx-pill", id: "cx-tune-pill", type: "button", onclick: tuneMenu }),
           el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip"))),
         el("span", { class: "spacer" }),
-        el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
           icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small")),
@@ -2086,6 +2085,18 @@
     }
     requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); fitBar(); });
     return footer;
+  }
+
+  /* The chat's model, mode, effort or place changed: the box shows it in place. It is never
+     rebuilt, so what is typed keeps its height, caret, scroll and focus (story 300). */
+  function refreshComposer(refocus = true) {
+    const box = $("#cx-input");
+    if (!box || !C.chat) return;
+    box.placeholder = `Ask ${agentName(C.chat.agent)} to build, fix or explain something… (@ for files)`;
+    fillPills();
+    const here = document.activeElement;
+    const inBar = here && here.closest && here.closest(".cx-composer");
+    if (refocus && (!here || here === document.body || inBar)) box.focus({ preventScroll: true });
   }
 
   /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
@@ -2203,10 +2214,11 @@
     requestAnimationFrame(fitBar);
   }
 
-  /* Everything on one row: when it doesn't fit, the hint goes, then the labels get short, then
+  /* Everything on one row (no hint text: the keys are in the send button's tooltip, story 300):
+     when it doesn't fit, the labels get short, then
      mode, where and effort become one pill, then that pill shows only icons, then the model's
      name gets shorter ("…"). Measured, so it works with any theme's fonts. */
-  const FIT = ["fit1", "fit2", "fit3", "fit4", "fit5"];
+  const FIT = ["fit2", "fit3", "fit4", "fit5"];
   function fitBar() {
     const box = document.querySelector(".cx-composer .cx-box");
     const bar = box && box.querySelector(".cx-bar");
@@ -2228,7 +2240,9 @@
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     button.classList.toggle("stop", stopping);
-    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
+    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)"
+      : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter) · Esc to stop`
+      : "Send (Enter) · Shift+Enter for a new line";
     button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
     const pill = $("#cx-route-pill");
@@ -2240,15 +2254,13 @@
     }
     box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
       : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
-    const hint = $("#cx-hint");
-    if (hint) hint.textContent = C.running ? (typed ? `${C.queueTarget ? `Enter to queue for ${C.queueTarget.name}` : route.hint} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
     refit();
   }
 
   /* Fit the row again when what's on it changed (not on every key). */
   function refit() {
-    const pill = $("#cx-route-pill"), hint = $("#cx-hint");
-    const sig = [pill && pill.hidden, C.route, hint && hint.textContent, C.dictating, Boolean(C.queueTarget)].join("|");
+    const pill = $("#cx-route-pill");
+    const sig = [pill && pill.hidden, C.route, C.dictating, Boolean(C.queueTarget)].join("|");
     if (sig === C.fitSig) return;
     C.fitSig = sig;
     requestAnimationFrame(fitBar);
@@ -2673,10 +2685,7 @@
 
   /* The chat's model, mode or effort changed: the box and the start show it. */
   function configured() {
-    const footer = $(".cx-composer");
-    const text = $("#cx-input") ? $("#cx-input").value : "";
-    if (footer) footer.replaceWith(composer());
-    if ($("#cx-input")) $("#cx-input").value = text;
+    refreshComposer();
     updateSend();
     const start = $("#cx-start");
     if (start) start.replaceWith(emptyThread());
@@ -4531,10 +4540,7 @@
       if (!C.running) C.route = "auto";  // the pill's choice lasts one reply
       if (!C.running && C.queueTarget) {
         C.queueTarget = null;
-        const footer = $(".cx-composer");
-        const val = $("#cx-input") ? $("#cx-input").value : "";
-        if (footer) footer.replaceWith(composer());
-        if ($("#cx-input")) $("#cx-input").value = val;
+        refreshComposer(false);
       }
       updateSend();
       if (!C.running) {
