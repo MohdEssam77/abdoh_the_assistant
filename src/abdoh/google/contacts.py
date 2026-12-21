@@ -144,6 +144,40 @@ def with_addresses(text: str, contacts: Contacts | None) -> tuple[str, bool]:
     return (", ".join(found), True) if looked else (text, False)
 
 
+def contacts_lookup(contacts: Contacts, arg: str) -> tuple[str, str]:
+    """ACTION contacts: find | Sam, Anna Berg -> what was found for each name: its address, or
+    the people it could be (with theirs, so the AI can ask which one). Any AI uses it, also one
+    sending with its own mail connector."""
+    parts = [p.strip() for p in str(arg or "").split("|")]
+    verb = len(parts) > 1 and parts[0].lower() in ("find", "who", "search")
+    names = parts[1] if verb else parts[0]
+    asked = [n.strip() for n in re.split(r"[,;]|\s+and\s+", names) if n.strip()][:8]
+    if not asked:
+        return "Google Contacts", "(No name was given.)"
+    lines = []
+    for name in asked:
+        try:
+            person = contacts.who(name)
+            lines.append(f"{name}: {person['name']} <{person['email']}>")
+        except WhoError as e:
+            near = _candidates(contacts, name)
+            lines.append(f"{name}: {e}" + (f" Possible: {near}" if near else ""))
+    return "Google Contacts", "\n".join(lines)
+
+
+def _candidates(contacts: Contacts, name: str) -> str:
+    """Up to SHOWN people whose name has a word like one asked for, with their addresses."""
+    asked = _words(name)
+    found = []
+    for p in contacts.people():
+        words = [w for n in p["names"] for w in _words(n)]
+        if any(w.startswith(a[:3]) for a in asked if len(a) > 2 for w in words):
+            found.append(f"{p['name']} <{p['email']}>")
+        if len(found) >= SHOWN:
+            break
+    return "; ".join(found)
+
+
 def connected_contacts(cfg) -> Contacts | None:
     """Google Contacts, if Google is connected with the contacts allowed."""
     account = Account.of(cfg)

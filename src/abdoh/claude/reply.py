@@ -120,6 +120,11 @@ ALREADY_OPEN = "already_open"
 # Gmail and Google Calendar (abdoh/google): look things up (the AI is asked again with what
 # was found, up to 3 times), or change them (sending, trashing, invitations ask first).
 MAIL, CALENDAR = "mail", "calendar"
+# Google Contacts: a name's email address, for any AI (also one with its own mail connector).
+CONTACTS = "contacts"
+# Abdoh's connectors (abdoh/connectors.py, story 297): a tool of a connected service, for any
+# AI (a read is a look-up; a change follows the connector's permission), and managing them.
+CONNECTOR, CONNECTORS = "connector", "connectors"
 # Find my phone (abdoh/phone/find.py): ring it, or where it was last.
 FIND_PHONE = "phone"
 # While a role is on: keep listening without the wake word (on), or only after it (off).

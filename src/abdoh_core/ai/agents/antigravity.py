@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.acp import (
     AcpAgent,
     choices,
@@ -27,6 +28,7 @@ from abdoh_core.ai.agents.acp import (
     current_model,
     diffs_of,
     image_block,
+    models_of,
     modes_of,
     needs_sign_in,
     output_of,
@@ -171,21 +173,32 @@ class AntigravityChat:
             self._applied = {"model": current_model(session), "mode": "", "effort": ""}
             self._ready = True
 
+    def _wanted_model(self, session: dict) -> str:
+        """The model to run: the chat's, or for a model whose efforts are separate models
+        ("Gemini 3 Pro (Low)", "(High)"), the one of the chat's effort (story 292)."""
+        base = self.model or (current_model(session) if self.effort else "")
+        if not base:
+            return ""
+        return model_list.pick_variant(
+            model_list.fold_efforts(models_of(session)), base, self.effort
+        )
+
     def _apply(self, agent: AcpAgent) -> None:
         """The chat's model, mode and effort, when they changed (what it lacks is skipped)."""
         session = self._session
-        if self.model and self.model != self._applied.get("model"):
+        wanted = self._wanted_model(session)
+        if wanted and wanted != self._applied.get("model"):
             try:
-                model = self.model_id(self.model)
+                model = self.model_id(wanted)
                 if session.get("models") or not config_option(session, "model"):
                     agent.set_model(self.session_id, model)
                 else:
                     agent.set_option(self.session_id,
                                      config_option(session, "model")["id"], model)  # fmt: skip
             except AppServerError as e:
-                log.info("Codoh: %s didn't take the model %s: %s", self.who, self.model, e)
-                self._emit({"type": "note", "text": self.NO_MODEL.format(model=self.model)})
-            self._applied["model"] = self.model
+                log.info("Codoh: %s didn't take the model %s: %s", self.who, wanted, e)
+                self._emit({"type": "note", "text": self.NO_MODEL.format(model=wanted)})
+            self._applied["model"] = wanted
         if self.mode != self._applied.get("mode"):
             offered = modes_of(session)
             wanted = next((m for m in MODES.get(self.mode, ()) if m in offered), "")

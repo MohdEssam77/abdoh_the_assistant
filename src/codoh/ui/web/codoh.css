@@ -164,9 +164,11 @@ button.cx-chip.quiet { cursor: pointer; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; padding: 4px 8px; border-radius: 8px;
 }
 .cx-title:hover { background: var(--hover); color: var(--text); }
-.cx-scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.cx-thread { max-width: 840px; margin: 0 auto; padding: 26px 28px 28px; display: flex; flex-direction: column; gap: 12px; }
-.cx-thread:has(.cx-stage-board.split) { max-width: 1180px; }
+/* The chat's width: the messages, the queue and the message box all line up with it. */
+.cx-main { --cx-chat-w: 840px; --cx-chat-pad: 28px; --cx-gutter: 10px; /* app.css's scrollbar, on both sides */ }
+.cx-main:has(.cx-stage-board.split) { --cx-chat-w: 1180px; }
+.cx-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; }
+.cx-thread { max-width: var(--cx-chat-w); margin: 0 auto; padding: 26px var(--cx-chat-pad) 28px; display: flex; flex-direction: column; gap: 12px; }
 
 /* ----- empty states ----- */
 .cx-hero {
@@ -410,9 +412,9 @@ button.cx-chip.quiet { cursor: pointer; }
 @keyframes cx-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 
 /* ----- the composer ----- */
-.cx-composer { padding: 0 24px 16px; background: linear-gradient(180deg, transparent, var(--bg) 30%); }
+.cx-composer { padding: 0 calc(var(--cx-chat-pad, 28px) + var(--cx-gutter, 10px)) 16px; background: linear-gradient(180deg, transparent, var(--bg) 30%); }
 .cx-composer .cx-box {
-  position: relative; margin: 0 auto; max-width: 840px; border: 1px solid var(--border-strong);
+  position: relative; margin: 0 auto; max-width: calc(var(--cx-chat-w, 840px) - 2 * var(--cx-chat-pad, 28px)); border: 1px solid var(--border-strong);
   border-radius: 18px; background: var(--panel); box-shadow: var(--shadow); padding: 10px 10px 8px 14px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -421,7 +423,30 @@ button.cx-chip.quiet { cursor: pointer; }
   display: block; width: 100%; min-height: 26px; max-height: 240px; border: 0; outline: 0; resize: none; background: transparent;
   color: var(--text); font: inherit; font-size: 14.5px; line-height: 1.5; padding: 2px 0;
 }
-.cx-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+/* One row, always (story 291): fitBar() in codoh.js adds fit1…fit5 to the box until it fits. */
+.cx-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: nowrap; min-width: 0; }
+.cx-bar > *, .cx-bar-left > * { flex-shrink: 0; }
+.cx-bar-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cx-pill-name { min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+#cx-model-pill { min-width: 0; max-width: 250px; }
+.cx-pill .short, #cx-tune-pill { display: none; }
+.cx-pill.none { color: var(--faint); }
+.cx-box.fit1 .cx-hint { display: none; }
+.cx-box.fit2 .cx-tunable .full { display: none; }
+.cx-box.fit2 .cx-tunable .short { display: inline; }
+.cx-box.fit2 .cx-tunable .cx-pill-label:not(:has(.short)) .full { display: inline; }
+.cx-box.fit2 .cx-tunable > .cx-ico.small { display: none; }
+.cx-box.fit2 .cx-tunable { padding: 0 9px; }
+.cx-box.fit2 #cx-effort-pill .cx-pill-label:not(:has(.short)) { display: none; }
+.cx-box.fit3 .cx-tunable { display: none; }
+.cx-box.fit3 #cx-tune-pill { display: inline-flex; gap: 4px; }
+.cx-box.fit3 #cx-tune-pill .cx-tune-text { margin-left: 2px; }
+.cx-box.fit4 #cx-tune-pill .cx-tune-text { display: none; }
+.cx-box.fit4 .cx-pill-name { max-width: 120px; }
+.cx-box.fit4 .cx-route-text { display: none; }
+.cx-box.fit5 #cx-model-pill { flex-shrink: 1; }
+.cx-box.fit5 .cx-route-pill > .cx-ico.small, .cx-box.fit5 #cx-tune-pill > .cx-ico.small { display: none; }
+.cx-box.fit5 .cx-pill-name { max-width: 70px; }
 .cx-pill {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px;
@@ -527,6 +552,7 @@ button.cx-chip.quiet { cursor: pointer; }
   display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border);
   background: var(--panel-2); min-width: 0;
 }
+.cx-prev-outside { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--warn, #e0a84a); background: color-mix(in srgb, var(--warn, #e0a84a) 14%, transparent); }
 .cx-prev-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); direction: rtl; text-align: left; }
 .cx-prev-body { flex: 1; min-height: 0; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text); font: 12px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; }
 .cx-prev-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); white-space: pre; padding-right: 14px; }
@@ -663,8 +689,6 @@ button.cx-chip.quiet { cursor: pointer; }
 /* The inspector panel takes room: the header and the composer say less. */
 @container cxmain (max-width: 760px) { .cx-hint { display: none; } }
 @container cxmain (max-width: 560px) { .cx-title { display: none; } }
-.codoh.changes-open .cx-pill .cx-ico:not(.small),
-.codoh.inspector-open .cx-pill .cx-ico:not(.small) { display: none; }
 .cx-working.waiting .cx-orb { background: var(--warn); animation: cx-pulse 1.2s ease-in-out infinite; }
 .cx-working.waiting .cx-shimmer { animation: none; color: var(--warn); background: none; }
 
@@ -689,8 +713,9 @@ button.cx-chip.quiet { cursor: pointer; }
 }
 @media (max-width: 760px) {
   .cx-plans { grid-template-columns: 1fr; }
-  .cx-thread { padding: 18px 16px 20px; }
-  .cx-composer { padding: 0 12px 12px; }
+  .cx-main { --cx-chat-pad: 16px; }
+  .cx-thread { padding: 18px var(--cx-chat-pad) 20px; }
+  .cx-composer { padding: 0 calc(var(--cx-chat-pad) + var(--cx-gutter)) 12px; }
   .cx-tool, .cx-ask, .cx-error, .cx-done, .cx-working { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -707,7 +732,7 @@ button.cx-chip.quiet { cursor: pointer; }
 }
 
 /* messages sent while Codoh works: they wait above the composer, and go when the reply ends */
-.cx-queue { display: flex; flex-direction: column; gap: 6px; max-width: 900px; width: calc(100% - 48px); margin: 0 auto 8px; }
+.cx-queue { display: flex; flex-direction: column; gap: 6px; max-width: calc(var(--cx-chat-w, 840px) - 2 * var(--cx-chat-pad, 28px)); width: calc(100% - 2 * (var(--cx-chat-pad, 28px) + var(--cx-gutter, 10px))); margin: 0 auto 8px; }
 .cx-queue[hidden] { display: none; }
 .cx-queue-item {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px;
@@ -1281,23 +1306,60 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 /* Story 264: dictation shows as it's said */
 .cx-composer textarea.dictating { caret-color: transparent; }
 .cx-composer textarea.finishing { opacity: .7; }
+/* Story 294: dictated words are grey until they're final; the mirror behind the box draws the
+   whole message meanwhile (a textarea can't colour part of its text) */
+.cx-input-wrap.pending textarea { color: transparent; caret-color: var(--text); }
+.cx-input-wrap.pending textarea.dictating { caret-color: transparent; }
+.cx-input-wrap.pending .cx-input-mirror { color: var(--text); }
+.cx-input-mirror .cx-pending { color: var(--faint); }
+.cx-input-wrap.tidying .cx-pending {
+  background: linear-gradient(90deg, var(--faint) 25%, var(--text) 50%, var(--faint) 75%); background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: cx-shimmer 1.6s linear infinite;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+@media (prefers-reduced-motion: reduce) { .cx-input-wrap.tidying .cx-pending { animation: none; background: none; color: var(--faint); } }
 
 /* ----- voice call ----- */
 .call-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(3px); }
 .call-card { width: min(420px, 92vw); padding: 28px 24px 20px; border-radius: 18px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.call-orb { width: 96px; height: 96px; border-radius: 50%; background: var(--accent-soft); border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; gap: 6px; transition: transform 0.2s; }
-.call-orb i { display: block; width: 6px; height: 14px; border-radius: 3px; background: var(--accent); }
-.call-overlay[data-state="listening"] .call-orb, .call-overlay[data-state="hearing"] .call-orb { animation: call-breathe 2.4s ease-in-out infinite; }
-.call-overlay[data-state="speaking"] .call-orb i { animation: call-bar 0.9s ease-in-out infinite; }
-.call-overlay[data-state="speaking"] .call-orb i:nth-child(2) { animation-delay: 0.15s; }
-.call-overlay[data-state="speaking"] .call-orb i:nth-child(3) { animation-delay: 0.3s; }
-.call-overlay[data-state="thinking"] .call-orb { animation: cx-pulse-soft 1s ease-in-out infinite; }
-.call-overlay[data-state="muted"] .call-orb { border-color: var(--border-strong); background: var(--panel-2); }
-.call-overlay[data-state="muted"] .call-orb i { background: var(--faint); height: 4px; }
-@keyframes call-breathe { 50% { transform: scale(1.07); } }
-@keyframes call-bar { 50% { height: 38px; } }
+.call-overlay { --call-brand: var(--cx-brand); }
+/* The call shows Codoh's logo: its three bars move as Codoh talks (same in codoh/ui and codoh/phone) */
+.call-logo { position: relative; display: grid; place-items: center; width: var(--call-logo, 112px); height: var(--call-logo, 112px); flex: none; }
+.call-logo-mark {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 100%; height: 100%;
+  border-radius: 30%; color: #fff; background: var(--call-brand);
+  box-shadow: 0 18px 44px -16px color-mix(in srgb, var(--accent-2, #2563eb) 75%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: filter 0.3s, transform 0.3s;
+}
+.call-logo svg { width: 70%; height: 70%; overflow: visible; }
+.call-logo .bar { transform-box: fill-box; transform-origin: center; will-change: transform; transition: transform 0.25s ease; }
+/* the halo: a soft ring that breathes while it listens */
+.call-logo::before, .call-logo::after {
+  content: ""; position: absolute; inset: 0; border-radius: 30%; background: var(--call-brand); opacity: 0; pointer-events: none;
+}
+.call-logo[data-state="listening"]::before, .call-logo[data-state="hearing"]::before { animation: call-halo 2.4s ease-out infinite; }
+.call-logo[data-state="listening"]::after, .call-logo[data-state="hearing"]::after { animation: call-halo 2.4s ease-out 1.2s infinite; }
+.call-logo[data-state="listening"] .call-logo-mark, .call-logo[data-state="hearing"] .call-logo-mark { animation: call-breathe 2.4s ease-in-out infinite; }
+/* talking: the bars bounce, one after another */
+.call-logo[data-state="speaking"] .bar { animation: call-talk 0.9s ease-in-out infinite; }
+.call-logo[data-state="speaking"] .bar:nth-of-type(2) { animation-delay: 0.15s; --peak: 1.55; }
+.call-logo[data-state="speaking"] .bar:nth-of-type(3) { animation-delay: 0.3s; }
+/* thinking: a small wave runs through them */
+.call-logo[data-state="thinking"] .bar { animation: call-think 1.2s ease-in-out infinite; }
+.call-logo[data-state="thinking"] .bar:nth-of-type(2) { animation-delay: 0.2s; }
+.call-logo[data-state="thinking"] .bar:nth-of-type(3) { animation-delay: 0.4s; }
+.call-logo[data-state="connecting"] .call-logo-mark { animation: call-breathe 1.2s ease-in-out infinite; }
+.call-logo[data-state="muted"] .call-logo-mark { filter: grayscale(1) brightness(0.75); }
+.call-logo[data-state="muted"] .bar { transform: scaleY(0.45); }
+@keyframes call-talk { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(var(--peak, 2.1)); } }
+@keyframes call-think { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+@keyframes call-breathe { 50% { transform: scale(1.04); } }
+@keyframes call-halo { 0% { transform: scale(1); opacity: 0.35; } 100% { transform: scale(1.55); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .call-logo *, .call-logo::before, .call-logo::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
 .call-state { font-size: 16px; font-weight: 650; }
-.call-time { min-height: 16px; font-size: 12px; color: var(--muted); }
+.call-time { min-height: 18px; margin-bottom: 10px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .call-lines { width: 100%; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
 .call-line { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
 .call-line b { color: var(--text); margin-right: 4px; }
@@ -1325,3 +1387,32 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-cloud-hint > span:not(.cx-ico) { flex: 1; min-width: 0; }
 @media (max-width: 720px) { .cx-cloud { margin-left: 0; } }
 @media (prefers-reduced-motion: reduce) { .cx-cloud.running .cx-cloud-head .cx-ico { animation: none; } }
+
+/* ----- how much of each plan is used: the ⋯ menu's Usage (story 293) ----- */
+.cx-app-menu.usage-near { position: relative; }
+.cx-app-menu.usage-near::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--warn); box-shadow: 0 0 0 2px var(--panel);
+}
+.cx-menu.cx-usage { width: 360px; max-width: calc(100vw - 16px); padding: 6px 6px 8px; }
+.cx-use-card { padding: 10px 10px 8px; border-radius: 12px; background: var(--panel-2); margin: 6px 4px 0; display: grid; gap: 8px; }
+.cx-use-head { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.cx-use-head small { color: var(--muted); }
+.cx-use-head .cx-use-when { color: var(--faint); font-size: 11px; }
+.cx-use-row { display: grid; gap: 5px; }
+.cx-use-words { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.cx-use-words b { font-weight: 600; }
+.cx-use-words span { color: var(--muted); text-align: right; }
+.cx-use-bar { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.cx-use-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.4s ease; }
+.cx-use-row.warn .cx-use-bar i { background: var(--warn); }
+.cx-use-row.full .cx-use-bar i { background: var(--danger); }
+.cx-use-row.warn .cx-use-words span, .cx-use-note.full { color: var(--warn); }
+.cx-use-row.full .cx-use-words span { color: var(--danger); }
+.cx-use-note { margin: 0; color: var(--muted); font-size: 12px; }
+.cx-menu.cx-usage > .cx-use-note { padding: 6px 10px; }
+.cx-use-credit { font-size: 12.5px; color: var(--muted); }
+.cx-use-credit b { color: var(--text); font-size: 15px; }
+.cx-use-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 2px; }
+.cx-use-foot small { color: var(--faint); font-size: 11px; }
+@media (prefers-reduced-motion: reduce) { .cx-use-bar i { transition: none; } }

@@ -351,7 +351,42 @@ FEATURES: list[dict] = [
             "Press Edit on a routine to change it, or add notes for Abdoh.",
         ],
         "where": {"page": "browser", "label": "Browser → Routines"},
-        "tips": ["Missed checks while your laptop sleeps are combined into one catch-up digest."],
+        "tips": [
+            "Missed checks while your laptop sleeps are combined into one catch-up digest.",
+            "A routine can watch a connector too (“tell me when someone pushes to my app "
+            "repo”): from every 5 minutes, and no AI is used while nothing changed.",
+        ],
+    },
+    {
+        "id": "connectors",
+        "section": "do",
+        "title": "Connectors: GitHub, Notion and more",
+        "icon": "plug",
+        "line": "Your online services, for any AI: GitHub, Notion, Todoist, Linear, Home "
+        "Assistant, Zapier.",
+        "what": "Connect a service once on the Connectors page (a sign-in in your browser, or a "
+        "token you paste) and Abdoh can read it whichever AI answers: Claude, ChatGPT, Gemini or "
+        "a key. Each connector says what Abdoh may do there: read only, ask before changes (it "
+        "tells you what it's about to do and waits for your yes), or allow changes. Tokens stay "
+        "on this computer, encrypted. A desktop app (Notion, Todoist) is the same account, so "
+        "the connector sees what it shows.",
+        "say": [
+            "What did Sara push to my app repo today?",
+            "Add milk to my shopping list in Todoist",
+            "Which connectors do I have?",
+            "Make Notion read only",
+            "Tell me when someone pushes to my app repo",
+        ],
+        "steps": [
+            "Open Connectors and press Connect on a service.",
+            "Sign in in your browser, or paste a token (the card says how to make one).",
+            "Pick what Abdoh may do there, then just ask.",
+        ],
+        "where": {"page": "connectors", "label": "Connectors"},
+        "tips": [
+            "Abdoh never asks for a token out loud: say “connect GitHub” and it opens the form.",
+            "Letting a connector change things without asking always needs your own yes.",
+        ],
     },
     # ----- Claude -----
     {

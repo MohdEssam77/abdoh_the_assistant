@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abdoh_core import download
+from abdoh_core.ai import usage
 from abdoh_core.ai.agents.appserver import AppServer, AppServerError
 from abdoh_core.ai.agents.codex import MIN_VERSION, version_of
 from abdoh_core.proc import NO_WINDOW
@@ -193,6 +194,11 @@ def account(exe: Path, popen=subprocess.Popen, seconds: float = 30.0) -> dict:
                 if isinstance(m, dict) and not m.get("hidden") and (m.get("model") or m.get("id"))
             ]  # fmt: skip
             out["models"].sort(key=lambda m: not m["default"])  # Codex's default first
+            try:  # how much of the plan is used (Codoh's Usage panel, story 293)
+                limits = server.request("account/rateLimits/read", {}, seconds) or {}
+                usage.note_codex(limits.get("rateLimits") or {})
+            except AppServerError as e:
+                log.info("Codoh: Codex didn't say how much of the plan is used: %s", e)
         return out
     except (OSError, AppServerError) as e:
         log.info("Codoh: couldn't ask Codex about its account: %s", e)

@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from abdoh_core import proc_tree
 from abdoh_core.ai.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
@@ -37,6 +38,11 @@ from codoh.engine.store import FOLDER, CodohStore, new_id
 
 log = logging.getLogger(__name__)
 
+COMMAND_CHECK_SECONDS = 20.0  # how often commands that never end are looked for
+STUCK_NOTE = (
+    "A command ran for {minutes} min without ending (it may have been waiting for input), so "
+    "Codoh stopped it. The agent goes on."
+)
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
@@ -153,6 +159,11 @@ def clock(epoch: float) -> str:
     from abdoh_core.ai.chain_util import clock as fmt
 
     return fmt(epoch)
+
+
+USAGE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
+               "openrouter": "OpenRouter"}  # fmt: skip
+USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this often
 
 
 def _until_text(limit: dict | None) -> str:
@@ -476,11 +487,16 @@ class Codoh:
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
+        self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
+        self._usage_asked_at = -1e9
+        self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
+        self._watching_commands = False  # the thread that stops commands that never end
+        self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
@@ -580,6 +596,127 @@ class Codoh:
         ours = {health: account for account, health in HEALTH.items()}
         return [ours[a] for a in _cfg_ai_order(self.cfg) if a in ours]
 
+    # ----- voice typing, tidied (story 294) -----
+
+    def tidy_dictation(self, text: str) -> dict:
+        """What was dictated, made into a clean message by the orchestrator (or as heard when
+        that's off, there's no AI, or it went wrong): {"ok", "text", "tidied"}."""
+        from codoh.engine import tidy
+
+        raw = str(text or "").strip()
+        if not getattr(self.cfg, "tidy_dictation", True):
+            return {"ok": True, "text": raw, "tidied": False}
+        final, tidied = tidy.tidy(raw, self.ask_ai)
+        return {"ok": True, "text": final, "tidied": tidied}
+
+    # ----- how much of each plan is used (story 293) -----
+
+    def usage(self, refresh: bool = False) -> dict:
+        """Each connected plan's usage, as its AI said it last: {"plans": [{account, name, plan,
+        windows, credits, seen_at, note, limited_until, checking}], "top", "checking"}. Answers
+        at once; `refresh` (the Usage panel opened) asks again in the background: Claude Code
+        with one tiny Haiku reply when it said nothing for a while, Codex, OpenRouter's credit."""
+        from abdoh_core.ai import health
+        from abdoh_core.ai import usage as plan_usage
+
+        ready = self.accounts()
+        cards = []
+        for account in self._account_order():
+            info = ready.get(account) or {}
+            if not info.get("ready"):
+                continue
+            card = {"account": account, "name": USAGE_NAMES.get(account, account),
+                    "plan": str(info.get("plan") or ""), "windows": [], "credits": None,
+                    "seen_at": 0.0, "note": "", "limited_until": 0.0,
+                    "checking": False}  # fmt: skip
+            seen = plan_usage.seen(account)
+            if seen:
+                card["windows"], card["seen_at"] = seen["windows"], seen["at"]
+            problem = health.of(HEALTH.get(account, account), self._now)
+            if problem and problem.get("kind") == "limit":
+                card["limited_until"] = problem.get("resets_at") or problem.get("until") or 0.0
+            if account == "claude":
+                if refresh:
+                    self._ask_claude_usage()
+                card["checking"] = bool(self._usage_asking)
+                if not card["windows"]:
+                    card["note"] = "Codoh shows it after Claude's next reply."
+            elif account == "chatgpt":
+                if refresh:
+                    self.codex.refresh()
+                if not card["windows"]:
+                    card["note"] = "Codoh shows it after ChatGPT's next reply."
+            elif account == "gemini":
+                card["note"] = "Antigravity doesn't say how much is left."
+            elif account == "openrouter":
+                if refresh:
+                    self._ask_credits()
+                card["credits"] = self._credits.get("left")
+                card["seen_at"] = self._credits.get("at", 0.0)
+                card["checking"] = bool(self._credits.get("asking"))
+            cards.append(card)
+        return {"plans": cards, "top": plan_usage.top(cards),
+                "checking": any(c["checking"] for c in cards)}  # fmt: skip
+
+    def _usage_top(self) -> dict | None:
+        """The window closest to its limit, from what the AIs said (never asks anyone)."""
+        from abdoh_core.ai import usage as plan_usage
+
+        cards = []
+        for account in ("claude", "chatgpt"):
+            seen = plan_usage.seen(account)
+            if seen:
+                cards.append({"account": account, "name": USAGE_NAMES[account],
+                              "windows": seen["windows"]})  # fmt: skip
+        return plan_usage.top(cards)
+
+    def _ask_claude_usage(self) -> None:
+        """Claude Code only says its usage with a reply: when no reply came for a while, one
+        tiny Haiku reply (a few tokens of the plan) brings it."""
+        from abdoh_core.ai import usage as plan_usage
+
+        seen = plan_usage.seen("claude")
+        if seen and self._now() - seen["at"] < USAGE_ASK_SECONDS:
+            return
+        exe = self.claude_exe()
+        with self._lock:
+            if exe is None or self._usage_asking:
+                return
+            if self._now() - self._usage_asked_at < USAGE_ASK_SECONDS:
+                return
+            self._usage_asking, self._usage_asked_at = True, self._now()
+
+        def run() -> None:
+            try:
+                plan_usage.ping_claude(exe)
+            except Exception:
+                log.debug("Codoh: couldn't ask Claude Code for its usage", exc_info=True)
+            finally:
+                self._usage_asking = False
+
+        threading.Thread(target=run, name="codoh-usage", daemon=True).start()
+
+    def _ask_credits(self) -> None:
+        """OpenRouter's credit left, in the background (its own cache keeps it a minute)."""
+        key = getattr(self.cfg, "openrouter_api_key", "")
+        with self._lock:
+            if not key or self._credits.get("asking"):
+                return
+            self._credits["asking"] = True
+
+        def run() -> None:
+            from abdoh_core.ai import accounts as ai_accounts
+
+            try:
+                left = ai_accounts.openrouter_credits(key)
+                self._credits.update(left=left, at=self._now())
+            except Exception:
+                log.debug("Codoh: couldn't ask OpenRouter for its credit", exc_info=True)
+            finally:
+                self._credits["asking"] = False
+
+        threading.Thread(target=run, name="codoh-credit", daemon=True).start()
+
     def _resting(self, account: str) -> dict | None:
         """The account's problem while it can't work (its limit, signed out), or None."""
         from abdoh_core.ai import health
@@ -628,7 +765,8 @@ class Codoh:
              "setup": chatgpt["setup"]},
             {"account": "gemini", "agent": "antigravity", "name": "Gemini", "plan": "",
              "ready": gemini["ready"], "why": gemini["why"], "error": "",
-             "models": self.agy.models() if gemini["ready"] else [], "setup": gemini["setup"]},
+             "models": model_list.fold_efforts(self.agy.models()) if gemini["ready"] else [],
+             "setup": gemini["setup"]},
             {"account": "openrouter", "agent": "opencode", "name": "OpenRouter", "plan": "",
              "ready": paid["ready"], "why": paid["why"], "error": "", "search": True,
              "models": self.openrouter_models if paid["ready"] else []},
@@ -694,8 +832,13 @@ class Codoh:
         folders = []
         for f in self.store.folders():
             path = Path(f["path"])
+            if self._is_themes_folder(path):
+                continue  # theme chats open from Settings → Themes, never as a project
             folders.append({**f, "exists": path.is_dir()})
         chats = self.store.chats()
+        for c in chats:
+            if self._is_themes_folder(Path(str(c.get("folder") or ""))):
+                c["kind"] = "theme"
         with self._lock:
             for chat in self._chats.values():
                 if chat.running:
@@ -712,9 +855,28 @@ class Codoh:
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited),
             "steps_at_once": _cfg_steps_at_once(self.cfg),
+            "usage_top": self._usage_top(),
         }
 
     # ----- folders -----
+
+    def _is_themes_folder(self, path: Path) -> bool:
+        """The folder of the user's own themes (custom_themes.root): its chats are theme
+        chats, and it isn't one of the user's projects."""
+        from codoh import custom_themes
+
+        root = getattr(self, "_themes_root", None)
+        if root is None:
+            try:
+                root = self._themes_root = str(
+                    (Path(self.cfg.app_dir) / custom_themes.FOLDER).resolve()
+                ).casefold()
+            except (AttributeError, OSError, TypeError):
+                return False
+        try:
+            return str(path.resolve()).casefold() == root
+        except OSError:
+            return False
 
     def _folder_git(self, folder: Path) -> dict | None:
         info = self._git.info(folder)
@@ -931,6 +1093,24 @@ class Codoh:
         statuses = self._git_statuses(root) if root.is_dir() else {}
         return workspace.list_dir(root, rel, statuses=statuses)
 
+    def tree_many(self, folder: str, rels: list[str]) -> dict:
+        """Several folders of the tree at once, with one look at git (the live refresh)."""
+        from codoh.engine import workspace
+
+        root = Path(str(folder or ""))
+        if not root.is_dir():
+            return {"ok": False, "error": "That folder doesn't exist."}
+        statuses = self._git_statuses(root)
+        listed: dict[str, dict] = {}
+        for rel in list(dict.fromkeys(str(r or "") for r in rels or [""]))[:64]:
+            listed[rel] = workspace.list_dir(root, rel, statuses=statuses)
+        return {"ok": True, "dirs": listed}
+
+    def tree_stamps(self, folder: str, rels: list[str], file: str = "", outside=False) -> dict:
+        from codoh.engine import workspace
+
+        return workspace.stamps(Path(str(folder or "")), rels, file, outside=outside)
+
     def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
         from codoh.engine import workspace
 
@@ -955,20 +1135,24 @@ class Codoh:
             self._paths_cache[key] = (now, found)
         return found
 
-    def read_document(self, folder: str, path: str) -> dict:
+    def read_document(self, folder: str, path: str, outside: bool = False) -> dict:
         from codoh.engine import workspace
 
-        return workspace.read_document(Path(str(folder or "")), path)
+        return workspace.read_document(Path(str(folder or "")), path, outside=outside)
 
     def read_image(self, folder: str, path: str) -> dict:
         from codoh.engine import workspace
 
         return workspace.read_image(Path(str(folder or "")), path)
 
-    def read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
+    def read_file(
+        self, folder: str, path: str, line: int = 1, limit: int = 300, outside: bool = False
+    ) -> dict:
+        """`outside`: the computer's Preview may open a full path elsewhere (never the phone)."""
         from codoh.engine import workspace
 
-        return workspace.read_file_preview(Path(str(folder or "")), path, line=line, limit=limit)
+        root = Path(str(folder or ""))
+        return workspace.read_file_preview(root, path, line=line, limit=limit, outside=outside)
 
     def _terminal_folder(self, chat_id: str) -> Path | None:
         chat = self._chat(chat_id)
@@ -1143,6 +1327,27 @@ class Codoh:
             chat.data["title_by"] = "user"  # the AI never renames it now
             self._save(chat)
         return {"ok": True}
+
+    def tag_theme(self, chat_id: str, theme_id: str) -> None:
+        """The chat is where the user's AI makes this theme (Settings → Themes opens it)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return
+        with chat.lock:
+            chat.data["theme"] = str(theme_id or "")
+            self._save(chat)
+
+    def theme_chat(self, theme_id: str, name: str = "") -> dict | None:
+        """The latest chat of a theme: tagged with it, or (made before tags) named after it in
+        the Themes folder."""
+        named = f"Theme: {name}" if name else None
+        for c in self.store.chats():  # the latest first
+            if c.get("theme") == theme_id:
+                return c
+            if named and not c.get("theme") and c.get("title") == named:
+                if self._is_themes_folder(Path(str(c.get("folder") or ""))):
+                    return c
+        return None
 
     # ----- names (ABDOH_EPIC_17.md, story 235) -----
 
@@ -3051,6 +3256,7 @@ class Codoh:
                 found["kind_of"] = found.pop("kind")
                 item = chat.add("tool", section=section_id, by=by, **found)
                 worker["tools"][event.get("id", "")] = item["id"]
+                self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 header["worker_status"] = f"{doing} {item['title']}".strip()[:60]
                 chat.bump(header)
@@ -3948,6 +4154,7 @@ class Codoh:
                 found["kind_of"] = found.pop("kind")
                 item = chat.add("tool", **found)
                 chat.tools[event.get("id", "")] = item["id"]
+                self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 chat.status = f"{doing} {item['title']}".strip()[:80]
                 chat.bump()
@@ -4290,6 +4497,69 @@ class Codoh:
             if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
                 log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
                 agent.close()
+
+    # ----- commands that never end (a shell waiting for input nobody gives it) -----
+
+    def _command_limit(self) -> float:
+        try:
+            return max(0.0, float(getattr(self.cfg, "command_limit_minutes", 10) or 0)) * 60
+        except (TypeError, ValueError):
+            return 600.0
+
+    def _watch_commands(self) -> None:
+        """Started with the first tool an agent runs: every so often, a command running past
+        the limit is stopped, and only it: the agent hears it failed and goes on."""
+        if self._watching_commands or not self._command_limit():
+            return
+        self._watching_commands = True
+
+        def watch() -> None:
+            while True:
+                time.sleep(COMMAND_CHECK_SECONDS)
+                try:
+                    self.stop_stuck_commands()
+                except Exception:
+                    log.debug("Codoh: couldn't look for stuck commands", exc_info=True)
+
+        threading.Thread(target=watch, name="codoh-command-limit", daemon=True).start()
+
+    def stop_stuck_commands(self, now: float | None = None) -> int:
+        """Stop each agent command that has run past the limit; how many were stopped."""
+        limit = self._command_limit()
+        if not limit:
+            return 0
+        now = time.time() if now is None else now
+        with self._lock:
+            chats = [c for c in self._chats.values() if c.running]
+        stopped = 0
+        for chat in chats:
+            with chat.lock:
+                late = [
+                    i for i in chat.items
+                    if i.get("kind") == "tool" and i.get("status") == "running"
+                    and i.get("kind_of") == "command" and not i.get("timed_out")
+                    and now - float(i.get("at") or now) > limit
+                ]  # fmt: skip
+                agents = [chat.proc, *(w.get("proc") for w in chat.workers.values())]
+            if not late:
+                continue
+            roots = [pid for pid in map(self.proc_tree.agent_pid, filter(None, agents)) if pid]
+            for item in late:
+                shells = [
+                    s for root in roots for s in self.proc_tree.stuck_shells(root, item["at"])
+                ]
+                for shell in shells:
+                    if self.proc_tree.kill_tree(shell.pid):
+                        stopped += 1
+                with chat.lock:
+                    item["timed_out"] = True  # asked once: a shell not found isn't tried again
+                    if shells:
+                        minutes = round(limit / 60)
+                        log.info("Codoh: stopped a command after %d min: %s", minutes,
+                                 str(item.get("title", ""))[:120])  # fmt: skip
+                        chat.add("note", text=STUCK_NOTE.format(minutes=minutes))
+                    chat.bump(item)
+        return stopped
 
     def close_all(self) -> None:
         with self._lock:

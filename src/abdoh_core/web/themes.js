@@ -85,7 +85,56 @@
     "--accent-text": "accentText", "--on-accent": "onAccent", "--info": "accent2",
   };
 
-  const find = (id) => LIST.find((t) => t.id === id) || null;
+  /* The user's own themes (codoh/custom_themes.py): only some colours are given, the rest are
+     worked out from the background and accent. Kept here too, so the page opens in one. */
+  const STORE = "codoh.customThemes";
+  let CUSTOM = [];
+
+  const hex6 = (c) => {
+    let h = String(c || "").trim().replace("#", "");
+    if (h.length === 3) h = h.split("").map((x) => x + x).join("");
+    return /^[0-9a-f]{6}/i.test(h) ? h.slice(0, 6) : "000000";
+  };
+  const rgb = (c) => { const h = hex6(c); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+  const toHex = (v) => "#" + v.map((x) => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, "0")).join("");
+  /* a + (b - a) * w: w of the way from a to b */
+  const mix = (a, b, w) => { const x = rgb(a), y = rgb(b); return toHex(x.map((v, i) => v + (y[i] - v) * w)); };
+  const luma = (c) => {
+    const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+
+  function derive(raw) {
+    const t = { ...raw };
+    const dark = t.dark !== false;
+    const bg = t.bg, accent = t.accent;
+    const ink = dark ? "#ffffff" : "#000000";
+    const keep = (key, value) => { if (!t[key]) t[key] = value; };
+    keep("panel", dark ? mix(bg, ink, 0.045) : mix(bg, "#ffffff", 0.65));
+    keep("panel2", dark ? mix(bg, ink, 0.085) : mix(bg, ink, 0.035));
+    keep("border", dark ? mix(bg, ink, 0.14) : mix(bg, ink, 0.1));
+    keep("strong", dark ? mix(bg, ink, 0.22) : mix(bg, ink, 0.18));
+    keep("text", dark ? mix(ink, bg, 0.07) : mix(ink, bg, 0.12));
+    keep("muted", mix(t.text, bg, 0.36));
+    keep("faint", mix(t.text, bg, 0.54));
+    keep("accent2", mix(accent, dark ? "#60a5fa" : "#2563eb", 0.35));
+    keep("accentText", dark ? mix(accent, "#ffffff", 0.3) : mix(accent, "#000000", 0.18));
+    keep("onAccent", luma(accent) > 0.42 ? mix(bg, "#000000", 0.6) : "#ffffff");
+    if (!Array.isArray(t.brand)) t.brand = [mix(accent, "#000000", dark ? 0.3 : 0.08), mix(t.accent2, "#000000", dark ? 0.35 : 0.12)];
+    keep("code", dark ? mix(bg, "#000000", 0.3) : mix(accent, "#0b0f16", 0.88));
+    if (!Array.isArray(t.tokens)) t.tokens = ["#c792ea", "#a5d6a7", "#f7a76c"];
+    t.css = String(t.css || "");
+    return t;
+  }
+
+  function register(list) {
+    CUSTOM = (Array.isArray(list) ? list : []).filter((t) => t && t.id && t.bg && t.accent).map(derive);
+    try { localStorage.setItem(STORE, JSON.stringify(list || [])); } catch (e) { /* storage optional */ }
+    return CUSTOM;
+  }
+  try { register(JSON.parse(localStorage.getItem(STORE) || "[]")); } catch (e) { CUSTOM = []; }
+
+  const find = (id) => LIST.find((t) => t.id === id) || CUSTOM.find((t) => t.id === id) || null;
   const windowsDark = () => Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
   /* The colours in use: "system" follows Windows (or the phone). */
   const current = (id) => find(id) || find(windowsDark() ? "dark" : "light");
@@ -114,6 +163,16 @@
     if (theme && !BUILT_IN.has(theme.id)) {
       for (const [name, value] of Object.entries(variables(theme))) page.style.setProperty(name, value);
     }
+    // a custom theme's own CSS, after every other sheet so it wins
+    const css = theme && theme.custom ? theme.css : "";
+    if (typeof document === "undefined") return theme ? theme.id : "system";
+    let sheet = document.getElementById("codoh-theme-css");
+    if (css && !sheet) {
+      sheet = document.createElement("style");
+      sheet.id = "codoh-theme-css";
+      document.head.appendChild(sheet);
+    }
+    if (sheet && sheet.textContent !== css) sheet.textContent = css;
     return theme ? theme.id : "system";
   }
 
@@ -151,5 +210,5 @@
     return `${open}${scene(find("light"), `${key}a`)}<clipPath id="${key}c"><path d="M150 0h90v140H90z"/></clipPath><g clip-path="url(#${key}c)">${scene(find("dark"), `${key}b`)}</g></svg>`;
   }
 
-  window.CodohThemes = { list: LIST, find, current, variables, apply, picture };
+  window.CodohThemes = { list: LIST, find, current, variables, apply, picture, register, derive, custom: () => CUSTOM };
 })();

@@ -86,3 +86,105 @@ def mention(text: str, groups: list[dict]) -> tuple[list[dict] | None, str, str]
         if found:
             return found, " ".join(words[n:]).strip(), query
     return [], text, words[0]
+
+
+# ----- efforts that come as separate models (story 292) -----
+
+# How hard a model thinks, from least to most: the words Codoh keeps for a chat's effort.
+EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+_EFFORT_WORDS = {"minimal": "minimal", "low": "low", "medium": "medium", "med": "medium",
+                 "high": "high", "xhigh": "xhigh", "x-high": "xhigh", "extra high": "xhigh",
+                 "max": "max"}  # fmt: skip
+# "Gemini 3 Pro (High)", "Gemini Neon (XHigh)": a model and the effort it's fixed to
+_VARIANT = re.compile(
+    r"^(?P<base>.+?)\s*\(\s*"
+    r"(?P<effort>minimal|low|medium|med|high|x-?high|extra high|max)\s*\)\s*$",
+    re.I,
+)
+
+
+def effort_word(text: str) -> str:
+    """A model's effort as Codoh says it: "XHigh" -> "xhigh"; "" when it isn't one."""
+    return _EFFORT_WORDS.get(" ".join(str(text or "").lower().split()), "")
+
+
+def fold_efforts(models: list[dict]) -> list[dict]:
+    """Models whose names differ only by an effort in brackets ("Gemini 3 Pro (Low)" and
+    "(High)") become one model, "Gemini 3 Pro", whose efforts pick the one to run:
+    {"id": <the default one's id>, "name", "efforts": [...], "variants": {effort: id},
+    "ids": [every id], "default_effort": "high" when there's one, else the first one's}.
+    A model that is the only one of its name with an effort keeps its name, with no effort to
+    pick (`"efforts": []`). The others are left as they are."""
+    groups: dict[str, list[tuple[dict, str, str]]] = {}
+    for m in models:
+        found = _VARIANT.match(str(m.get("name") or ""))
+        if found:
+            key = found["base"].strip().casefold()
+            groups.setdefault(key, []).append(
+                (m, found["base"].strip(), effort_word(found["effort"]))
+            )
+    out: list[dict] = []
+    done: set[str] = set()
+    for m in models:
+        found = _VARIANT.match(str(m.get("name") or ""))
+        key = found["base"].strip().casefold() if found else ""
+        if not found:
+            out.append(m)
+            continue
+        if key in done:
+            continue
+        done.add(key)
+        group = groups[key]
+        if len(group) == 1:
+            out.append({**m, "efforts": []})  # its effort is in its name: nothing to pick
+            continue
+        variants = {}
+        for model, _, effort in group:
+            variants.setdefault(effort, str(model.get("id")))
+        first, base, _ = group[0]
+        efforts = [e for e in EFFORT_ORDER if e in variants]
+        default = "high" if "high" in variants else group[0][2]  # Auto: High, as Antigravity's own
+        out.append({
+            "id": variants[default], "name": base, "line": str(first.get("line") or ""),
+            "efforts": efforts, "variants": variants,
+            "ids": [str(model.get("id")) for model, _, _ in group], "default_effort": default,
+        })  # fmt: skip
+    return out
+
+
+def closest_effort(effort: str, efforts: list[str]) -> str:
+    """The effort among `efforts` nearest to `effort` (the higher one when two are as near);
+    "" when there's none, or no effort was asked for."""
+    if not effort or not efforts:
+        return ""
+    if effort in efforts:
+        return effort
+    if effort not in EFFORT_ORDER:
+        return ""
+    at = EFFORT_ORDER.index(effort)
+    known = [e for e in efforts if e in EFFORT_ORDER]
+    if not known:
+        return ""
+    return min(known, key=lambda e: (abs(EFFORT_ORDER.index(e) - at), -EFFORT_ORDER.index(e)))
+
+
+def pick_variant(models: list[dict], model_id: str, effort: str) -> str:
+    """The model to run for a chat's model and effort: for a folded model (fold_efforts), the
+    one of its efforts (or the nearest); else `model_id` as it is."""
+    for m in models:
+        variants = m.get("variants") or {}
+        if not variants or (model_id != m.get("id") and model_id not in (m.get("ids") or [])):
+            continue
+        chosen = closest_effort(effort, list(variants))
+        return variants[chosen] if chosen else model_id
+    return model_id
+
+
+def effort_of(models: list[dict], model_id: str) -> str:
+    """The effort a model id is fixed to, when it's one of a folded model's ("" otherwise):
+    an old chat that saved "Gemini 3 Pro (Low)" reads as Gemini 3 Pro with the effort Low."""
+    for m in models:
+        for effort, vid in (m.get("variants") or {}).items():
+            if vid == model_id:
+                return effort
+    return ""

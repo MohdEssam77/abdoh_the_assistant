@@ -623,3 +623,24 @@ def test_where_agy_is(tmp_path):
     assert agy_setup.find_agy(lambda name: "C:/tools/agy.exe", exe) == Path("C:/tools/agy.exe")
     exe.write_text("agy")
     assert agy_setup.find_agy(lambda name: None, exe) == exe
+
+
+def test_an_effort_that_is_its_own_model_switches_the_model(folder, monkeypatch):
+    """Antigravity lists "Gemini Neon (Low)" and "(High)" as models: the chat's effort picks
+    the one to run (story 292)."""
+    variants = {"currentModelId": "neon-high", "availableModels": [
+        {"modelId": "neon-low", "name": "Gemini Neon (Low)"},
+        {"modelId": "neon-high", "name": "Gemini Neon (High)"},
+        {"modelId": "neon-xhigh", "name": "Gemini Neon (XHigh)"},
+    ]}  # fmt: skip
+    monkeypatch.setitem(SESSION, "models", variants)
+    fake = FakeAgy()
+    run = Run(folder, fake, model="neon-high", effort="low")
+    assert run.turn()["ok"]
+    assert fake.asked("session/set_model") == [{"sessionId": "s-1", "modelId": "neon-low"}]
+    run.chat.set_effort("max")  # Neon has no Max: the nearest, Extra high
+    assert run.turn()["ok"]
+    assert fake.asked("session/set_model")[-1]["modelId"] == "neon-xhigh"
+    run.chat.set_effort("")  # Auto: the chat's own model
+    assert run.turn()["ok"]
+    assert fake.asked("session/set_model")[-1]["modelId"] == "neon-high"

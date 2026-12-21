@@ -3,7 +3,8 @@
 Opens each page of Abdoh and of Codoh with the made-up demo data (?demo) and with an empty
 install (?demo=empty: nothing made yet, values Python sends as null), in Microsoft Edge without
 a window, and prints any page whose text has one of those words, that stayed (nearly) empty, or
-whose scripts failed. No Abdoh, Codoh, microphone or account needed.
+whose scripts failed. It also checks Codoh's message box at a few window sizes: as wide as the
+chat, and all its buttons on one row. No Abdoh, Codoh, microphone or account needed.
 Usage: python scripts/check_pages.py   (exits 1 when it found one)
 """
 
@@ -15,7 +16,8 @@ from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
 
 PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
-         "permissions", "settings", "catalog"]  # fmt: skip
+         "permissions", "connectors", "connectors&connectors=none", "settings",
+         "catalog"]  # fmt: skip
 PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
@@ -53,6 +55,45 @@ async def check(browser, gate: asyncio.Semaphore, name: str, url: str) -> list[s
     return [f"{name}: {line}" for line in found]
 
 
+BOX_WIDTHS = (1500, 1100, 760, 520)  # window widths for Codoh's message box
+BOX_VIEWS = ("chat=demo-busy", "chat=demo-4&steps=done")
+BOX = """() => {
+  const box = document.querySelector('.cx-composer .cx-box');
+  const thread = document.querySelector('#cx-thread');
+  if (!box || !thread) return 'no message box';
+  const b = box.getBoundingClientRect(), t = thread.getBoundingClientRect();
+  const cs = getComputedStyle(thread);
+  const left = t.left + parseFloat(cs.paddingLeft), right = t.right - parseFloat(cs.paddingRight);
+  const px = (a, z) => `${Math.round(a)}-${Math.round(z)}`;
+  if (Math.abs(b.left - left) > 2 || Math.abs(b.right - right) > 2)
+    return `the box (${px(b.left, b.right)}) isn't as wide as the chat (${px(left, right)})`;
+  const send = document.querySelector('#cx-send').getBoundingClientRect();
+  const model = document.querySelector('#cx-model-pill').getBoundingClientRect();
+  if (send.top > model.bottom) return 'the send button is on a second row';
+  const bar = box.querySelector('.cx-bar');
+  if (bar.scrollWidth > bar.clientWidth + 1) return 'the buttons do not fit in the box';
+  return '';
+}"""
+
+
+async def check_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's message box: as wide as the chat, one row of buttons (story 291)."""
+    found: list[str] = []
+    async with gate:
+        for width in BOX_WIDTHS:
+            for view in BOX_VIEWS:
+                context = await browser.new_context(viewport={"width": width, "height": 800})
+                page = await context.new_page()
+                await page.goto(f"{at['codoh']}?demo&{view}", wait_until="networkidle")
+                await page.evaluate(SETTLED)
+                await page.wait_for_timeout(150)
+                wrong = await page.evaluate(BOX)
+                if wrong:
+                    found.append(f"Codoh ?{view} at {width}px: {wrong}")
+                await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -66,6 +107,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         browser = await p.chromium.launch(executable_path=edge)
         checks = [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
+        found += await check_box(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

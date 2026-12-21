@@ -1222,11 +1222,13 @@ class AppApi:
         return [{**r.to_dict(), "schedule_label": describe_schedule(r.schedule)}
                 for r in self._routines().list_routines()]  # fmt: skip
 
-    def routine_schedules(self) -> list[dict]:
-        """The edit dialog's "How often" list (story 251)."""
-        from abdoh.routines import SCHEDULE_CHOICES
+    def routine_schedules(self, connector=False) -> list[dict]:
+        """The edit dialog's "How often" list (story 251); a connector check's starts at every
+        5 minutes (story 298)."""
+        from abdoh.routines import CONNECTOR_SCHEDULE_CHOICES, SCHEDULE_CHOICES
 
-        return [{"value": v, "label": label} for v, label in SCHEDULE_CHOICES]
+        choices = CONNECTOR_SCHEDULE_CHOICES if connector else SCHEDULE_CHOICES
+        return [{"value": v, "label": label} for v, label in choices]
 
     def routine_edit(self, routine_id, changes=None) -> dict:
         """Change a routine's name, what it watches, schedule, notes or downloads folder."""
@@ -1631,6 +1633,56 @@ class AppApi:
 
     def google_send_without_asking(self, on) -> dict:
         return self.save_settings({"mail_send_without_asking": bool(on)})
+
+    # ----- connectors: online services through MCP (ABDOH_EPIC_23.md, story 296) -----
+
+    def _connectors(self):
+        from abdoh.connectors import Connectors
+
+        connectors = Connectors.of(self._cfg.app_dir)
+        connectors.open_browser = self._open_url
+        if connectors.changed is None:
+            connectors.changed = lambda: self._bus.emit("connectors", None)
+        return connectors
+
+    def connectors_state(self) -> dict:
+        """The Connectors page: what's connected (never a token) and what can be added."""
+        return self._connectors().view()
+
+    def connector_add(self, kind, fields=None) -> dict:
+        """Connect one: a token checked at once, or a sign-in opened in the browser."""
+        fields = fields if isinstance(fields, dict) else {}
+        return self._connectors().add(
+            str(kind or ""), token=str(fields.get("token") or ""),
+            url=str(fields.get("url") or ""), name=str(fields.get("name") or ""),
+            sign_in=str(fields.get("sign_in") or ""),
+        )  # fmt: skip
+
+    def connector_reconnect(self, cid, fields=None) -> dict:
+        """Sign in again, or a new token, at the same address."""
+        fields = fields if isinstance(fields, dict) else {}
+        return self._connectors().reconnect(str(cid or ""), str(fields.get("token") or ""))
+
+    def connector_progress(self, cid) -> dict:
+        return self._connectors().progress(str(cid or ""))
+
+    def connector_cancel(self, cid) -> None:
+        self._connectors().cancel(str(cid or ""))
+
+    def connector_check(self, cid) -> dict:
+        return self._connectors().check(str(cid or ""))
+
+    def connector_disconnect(self, cid) -> dict:
+        return {"ok": self._connectors().disconnect(str(cid or ""))}
+
+    def connector_on(self, cid, on) -> dict:
+        return {"ok": self._connectors().set_on(str(cid or ""), bool(on)) is not None}
+
+    def connector_permission(self, cid, permission) -> dict:
+        """From the page (the user's own choice): any permission. Abdoh's AI can only make one
+        stricter without asking (story 297)."""
+        done = self._connectors().set_permission(str(cid or ""), str(permission or ""))
+        return {"ok": done is not None}
 
     def refresh_claude(self) -> None:
         """The connection changed (signed in, installed, key): Abdoh reconnects."""

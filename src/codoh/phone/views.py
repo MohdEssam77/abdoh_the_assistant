@@ -110,7 +110,7 @@ def slim(item: dict) -> dict:
 def chats(state: dict) -> dict:
     """Codoh's chats (running first, then most recently updated) and known project folders."""
     found = sorted(
-        state.get("chats") or [],
+        [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
         key=lambda c: (not c.get("running"), -(c.get("updated") or 0)),
     )[:CHATS]
     return {
@@ -279,6 +279,7 @@ GETS = (
     "/api/codoh",
     "/api/codoh/chat",
     "/api/codoh/models",
+    "/api/codoh/usage",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -325,6 +326,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return chat(codoh, str(q("id") or ""), _int(q("since")), _float(q("wait")))
     if route == "/api/codoh/models":
         return models(codoh)
+    if route == "/api/codoh/usage":  # the menu's Usage (story 293)
+        return {"ok": True, **codoh.usage(bool(q("refresh")))}
     if route.startswith("/api/codoh/term/"):
         if not terminal_allowed:
             raise PermissionError(NO_TERMINAL)
@@ -387,6 +390,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.configure(chat_id, changes)
     if route == "/api/codoh/cloud":
         return codoh.cloud_do(chat_id, str(d("action") or ""))
+    if route == "/api/codoh/tidy":  # voice typing, tidied (story 294)
+        return codoh.tidy_dictation(str(d("text") or "")[:20000])
     if route == "/api/codoh/rename":
         return codoh.rename(chat_id, str(d("title") or ""))
     if route == "/api/codoh/name":

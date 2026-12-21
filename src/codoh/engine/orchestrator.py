@@ -10,9 +10,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from abdoh_core.ai import health
 from abdoh_core.ai.oneshot import ask_once, normalize_account
 
 DEFAULT_ASK_SECONDS = 18.0
+# Short helper prompts (a call's reply, where a message goes, a title) on the Claude plan, when
+# the user didn't pick the orchestrator's model: the chat's big model (Opus) is several seconds
+# slower for one line, and a call waits for it.
+FAST_CLAUDE = "haiku"
 DEFAULT_PLAN_SECONDS = 25.0
 
 
@@ -53,6 +58,15 @@ class OrchestratorBrain:
                     return (active_acc, str(active[1] or "").strip())
         return None
 
+    def quick(self) -> tuple[str, str] | None:
+        """What a short helper prompt runs on: the orchestrator the user picked, else the
+        chat's plan with its fast model (Claude's)."""
+        chosen = self.preferred()
+        picked = normalize_account(getattr(self.cfg, "orchestrator_account", ""))
+        if chosen and not picked and chosen[0] == health.CODE:
+            return (chosen[0], FAST_CLAUDE)
+        return chosen
+
     def ask_ai(self, prompt: str, seconds: float = DEFAULT_ASK_SECONDS) -> str:
         """Answer a short helper prompt (titles, commit messages, triage, side Q&A, summaries)."""
         return str(
@@ -60,7 +74,7 @@ class OrchestratorBrain:
                 self.cfg,
                 prompt,
                 seconds=seconds,
-                preferred=self.preferred(),
+                preferred=self.quick(),
             )
             or ""
         )

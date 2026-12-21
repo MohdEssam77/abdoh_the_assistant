@@ -9,7 +9,7 @@
 
   let root = null;
   let shown = false;
-  let state = { status: {}, sites: [], routines: [], deadlines: [], approval: null };
+  let state = { status: {}, sites: [], routines: [], deadlines: [], approval: null, connectors: [] };
   let installLine = "";
 
   function when(seconds) {
@@ -38,6 +38,13 @@
   function siteOf(routine) {
     const src = (routine.sources || []).find((x) => x.startsWith("browser:"));
     return src ? state.sites.find((s) => s.id === src.slice(8)) : null;
+  }
+
+  /* A routine that watches a connector (story 298): the connector, by name. */
+  function connectorOf(routine) {
+    const watch = routine.watch || {};
+    if (!watch.connector) return null;
+    return state.connectors.find((c) => c.id === watch.connector) || { id: watch.connector, name: watch.connector };
   }
 
   function engineText(st) {
@@ -116,13 +123,15 @@
       <section class="browser-section">
         <div class="browser-section-head"><h2>Routines and deadlines</h2>
           <span class="browser-head-right"><span class="muted">${state.routines.length} routine${state.routines.length === 1 ? "" : "s"} · ${state.deadlines.length} coming up</span>
+            ${state.connectors.length ? `<button class="btn small" id="br-watch">Watch a connector</button>` : ""}
             <button class="btn small primary" id="br-add">Add a routine</button></span></div>
         ${state.routines.length ? `<div class="browser-routine-list">${state.routines.map((r) => {
           const site = siteOf(r);
+          const conn = connectorOf(r);
           return `
           <div class="card browser-routine-row">
             <div class="browser-routine-info">
-              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}${site ? ` · ${esc(site.name)}` : ""}</span></div>
+              <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}${site ? ` · ${esc(site.name)}` : ""}${conn ? ` · ${esc(conn.name)}: ${esc(r.watch.tool)}` : ""}</span></div>
               ${r.notes ? `<div class="browser-routine-notes">${esc(r.notes)}${r.save_to ? ` <span class="muted">→ ${esc(r.save_to)}</span>` : ""}</div>` : ""}
               <div class="browser-routine-meta muted">Last checked ${esc(when(r.last_run))}${r.last_summary ? ` · ${esc(r.last_summary)}` : ""}</div>
             </div>
@@ -153,10 +162,11 @@
   /* ---------- how often, and adding or changing a routine (story 251) ---------- */
 
   let schedules = null;  // the "How often" list, asked once
+  let fastSchedules = null;  // ... and a connector check's, from every 5 minutes
 
   /* A list of the usual schedules, and Custom…: then a box for your own words ("every 3 hours",
      "weekdays at 7"), which Abdoh reads (and asks its AI about when the words are unusual). */
-  function howOften(value, label) {
+  function howOften(value, label, list = schedules || []) {
     const node = document.createElement("span");
     node.className = "browser-how-often";
     const select = document.createElement("select");
@@ -164,7 +174,6 @@
     const custom = document.createElement("input");
     custom.placeholder = "e.g. every 3 hours, weekdays at 7";
     custom.setAttribute("aria-label", "How often, in your words");
-    const list = schedules || [];
     const known = list.some((c) => c.value === value);
     select.innerHTML = list.map((c) => `<option value="${esc(c.value)}"${c.value === value ? " selected" : ""}>${esc(c.label)}</option>`).join("")
       + (value && !known ? `<option value="${esc(value)}" selected>${esc(label || value)}</option>` : "")
@@ -192,6 +201,7 @@
   /* One dialog for both: `r` is the routine to change, or null for a new one (which also asks
      where it looks). */
   function routineDialog(r) {
+    if (r && r.watch && r.watch.connector) return watchDialog(r);
     const adding = !r;
     if (adding) r = { schedule: "every 2h", schedule_label: "Every 2 hours" };
     const make = (tag, value, extra = {}) => Object.assign(document.createElement(tag), { value: value || "", ...extra });
@@ -240,15 +250,85 @@
     };
   }
 
+  /* Watch a connector (story 298): one of its tools that only reads is called on the schedule;
+     only a different answer is read by the AI, and only what matters is said. */
+  function watchDialog(r) {
+    const adding = !r;
+    const watch = (r && r.watch) || {};
+    const make = (tag, value, extra = {}) => Object.assign(document.createElement(tag), { value: value || "", ...extra });
+    const usable = state.connectors.filter((c) => (c.watchable || []).length);
+    const conn = make("select", "");
+    conn.innerHTML = usable.map((c) => `<option value="${esc(c.id)}"${c.id === watch.connector ? " selected" : ""}>${esc(c.name)}</option>`).join("");
+    const tool = make("select", "");
+    const toolHelp = document.createElement("small");
+    toolHelp.className = "muted";
+    const args = make("input", watch.args && Object.keys(watch.args).length ? JSON.stringify(watch.args) : "", { spellcheck: false, placeholder: "{}" });
+    const fill = () => {
+      const c = usable.find((x) => x.id === conn.value);
+      const tools = (c && c.watchable) || [];
+      tool.innerHTML = tools.map((t) => `<option value="${esc(t.name)}"${t.name === watch.tool ? " selected" : ""}>${esc(t.name)}</option>`).join("");
+      describe();
+    };
+    const describe = () => {
+      const c = usable.find((x) => x.id === conn.value);
+      const t = ((c && c.watchable) || []).find((x) => x.name === tool.value);
+      toolHelp.textContent = t ? `${t.description}${t.args ? ` Details: ${t.args} (* needed).` : ""}` : "";
+      args.placeholder = t && t.args ? `{"${t.args.split(",")[0].replace(/[*\s].*$/, "")}": "…"}` : "{}";
+    };
+    conn.onchange = fill;
+    tool.onchange = describe;
+    const what = make("textarea", r ? r.what : "", { rows: 2, placeholder: "e.g. Tell me when someone pushes to my app repo" });
+    const name = make("input", r ? r.name : "", { maxLength: 64, placeholder: "You can leave this empty" });
+    const when = howOften(r ? r.schedule : "every 1h", r ? r.schedule_label : "Every hour", fastSchedules || []);
+    const toolField = field("What it checks", tool);
+    toolField.append(toolHelp);
+    const body = document.createElement("div");
+    body.className = "browser-edit";
+    body.append(
+      field("What to tell you about", what),
+      ...(adding ? [field("Connector", conn), toolField,
+        field("Details (JSON)", args, "Which repository, project or list: the tool's details. Leave {} when it needs none.")] : []),
+      field("How often", when.node, "From every 5 minutes to once a week, or your own words with Custom…; when nothing changed, no AI is used."),
+      field("Name", name));
+    const save = make("button", "", { className: "btn primary", type: "button", textContent: adding ? "Watch it" : "Save" });
+    const cancel = make("button", "", { className: "btn", type: "button", textContent: "Cancel" });
+    const spacer = document.createElement("div");
+    spacer.className = "spacer";
+    const dialog = openModal({ title: adding ? "Watch a connector" : `Edit “${r.name}”`, body, actions: [spacer, cancel, save] });
+    cancel.onclick = () => dialog.close();
+    fill();
+    save.onclick = async () => {
+      if (!what.value.trim()) { toast("Say what to tell you about.", true); what.focus(); return; }
+      let parsed = {};
+      if (adding && args.value.trim()) {
+        try { parsed = JSON.parse(args.value); } catch { toast("The details aren't JSON: {\"owner\": \"me\"}", true); args.focus(); return; }
+      }
+      const changes = { name: name.value.trim(), what: what.value.trim() };
+      const schedule = when.value();
+      if (schedule && (adding || schedule !== r.schedule)) changes.schedule = schedule;
+      if (adding) changes.watch = { connector: conn.value, tool: tool.value, args: parsed };
+      save.disabled = true;
+      const res = adding ? await call("routine_add", changes.what, [`connector:${conn.value}`], changes)
+        : await call("routine_edit", r.id, changes);
+      save.disabled = false;
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't save it.", true); return; }
+      dialog.close();
+      toast(adding ? "Watching: its first check learns what's there." : "Saved.");
+      refresh();
+    };
+  }
+
   async function refresh() {
     root = document.getElementById("browser-content");
     if (!root) return;
     if (!schedules) schedules = (await call("routine_schedules")) || [];
-    const [status, sites, routines, deadlines, approval] = await Promise.all([
+    if (!fastSchedules) fastSchedules = (await call("routine_schedules", true)) || [];
+    const [status, sites, routines, deadlines, approval, conns] = await Promise.all([
       call("browser_status"), call("browser_sites"), call("routines_list"),
-      call("browser_deadlines", 14), call("browser_pending_approval"),
+      call("browser_deadlines", 14), call("browser_pending_approval"), call("connectors_state"),
     ]);
-    state = { status: status || {}, sites: sites || [], routines: routines || [], deadlines: deadlines || [], approval: approval || null };
+    state = { status: status || {}, sites: sites || [], routines: routines || [], deadlines: deadlines || [], approval: approval || null,
+      connectors: ((conns && conns.connected) || []).filter((c) => c.on) };
     render();
     homeButton(state.status);
   }
@@ -318,6 +398,7 @@
       box.onblur = keep;
     });
     on("#br-add", () => routineDialog(null));
+    on("#br-watch", () => watchDialog(null));
     on(".br-edit", (b) => { const r = state.routines.find((x) => x.id === b.dataset.id); if (r) routineDialog(r); });
     on(".br-run", async (b) => { await call("routine_run", b.dataset.id); toast("Checking…"); });
     on(".br-pause", async (b) => { await call("routine_pause", b.dataset.id); refresh(); });

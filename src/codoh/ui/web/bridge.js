@@ -27,6 +27,8 @@
     default_effort: "",
     voice_notify: true,
     call_barge_in: true,
+    command_limit_minutes: 10,
+    tidy_dictation: true,
     run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
@@ -46,7 +48,14 @@
     version: "0.23.0",
   };
 
-  let demoDictation = 0;  // the demo's dictation: one more word each time it's asked
+  // the user's own themes (Settings > Themes): one made with AI already
+  let demoThemes = [
+    { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "", chat: { id: "demo-1", updated: Date.now() / 1000 - 7200 } },
+    { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
+  ];
+  let demoDictation = 0;  // the demo's dictation: two more words each time it's asked
+  const DEMO_SAID = "add unit tests for the forecast helper. Like for the empty days and the hottest day and also the night temperatures which are wrong sometimes";
+  const DEMO_TIDY = "Add unit tests for the forecast helper, for:\n- the empty days\n- the hottest day\n- the night temperatures (they're wrong sometimes)";
   const demoOpenRouter = params.get("openrouter") === "1";  // ?openrouter=1: a key is saved
 
   // ----- a weather app project with a finished chat, a busy one and live replies -----
@@ -399,19 +408,38 @@ function demoRoute(chat, text, route) {
         openrouter: { ready: demoOpenRouter, plan: demoOpenRouter ? "your key" : "", why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", setup: "ready" } },
       default_account: codoh.limited ? "chatgpt" : "claude",
       limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
+      usage_top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 },
     }),
+    // Story 293: what each plan said about its usage
+    codoh_usage: async () => {
+      const t = Date.now() / 1000;
+      const plans = empty ? [] : [
+        { account: "claude", name: "Claude", plan: "Claude Pro", seen_at: t - 60, note: "", credits: null, limited_until: 0, checking: false,
+          windows: [{ key: "five_hour", label: "5-hour", used: 0.42, resets_at: t + 7800, status: "allowed" },
+            { key: "seven_day", label: "Weekly", used: 0.18, resets_at: t + 4 * 86400 + 3600, status: "allowed" }] },
+        { account: "chatgpt", name: "ChatGPT", plan: "Plus", seen_at: t - 240, note: "", credits: null, limited_until: 0, checking: false,
+          windows: [{ key: "primary", label: "5-hour", used: 0.91, resets_at: t + 2400, status: "allowed" },
+            { key: "secondary", label: "Weekly", used: 0.37, resets_at: t + 2 * 86400, status: "allowed" }] },
+        { account: "gemini", name: "Gemini", plan: "", seen_at: 0, note: "Antigravity doesn't say how much is left.", credits: null, limited_until: 0, checking: false, windows: [] },
+        ...(demoOpenRouter ? [{ account: "openrouter", name: "OpenRouter", plan: "your key", seen_at: t - 30, note: "", credits: 4.2, limited_until: 0, checking: false, windows: [] }] : []),
+      ];
+      return { plans, top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, checking: false };
+    },
     codoh_models: async () => ({ accounts: [
       { account: "claude", agent: "claude", name: "Claude", plan: "Claude Pro", ready: true, why: "", error: "", models: [
         { id: "default", name: "Default (recommended)", line: "Opus 5.5 · Best for everyday, complex tasks" },
-        { id: "opus", name: "Opus 5.5", line: "For complex work and everyday tasks" },
-        { id: "sonnet", name: "Sonnet 5.5", line: "Most efficient for simpler tasks" },
-        { id: "fable", name: "Fable 5.2", line: "For your toughest challenges" },
-        { id: "haiku", name: "Haiku 5.5", line: "Fastest for quick answers" },
+        { id: "opus", name: "Opus 5.5", line: "For complex work and everyday tasks", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "sonnet", name: "Sonnet 5.5", line: "Most efficient for simpler tasks", efforts: ["low", "medium", "high", "max"] },
+        { id: "fable", name: "Fable 5.2", line: "For your toughest challenges", efforts: ["low", "medium", "high", "xhigh", "max"] },
+        { id: "haiku", name: "Haiku 5.5", line: "Fastest for quick answers", efforts: [] },
       ] },
       { account: "chatgpt", agent: "codex", name: "ChatGPT", plan: "Plus", ready: true, why: "", error: "", setup: "ready", models: [
-        { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast" }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs" }] },
+        { id: "gpt-6.2", name: "GPT-6.2 Sol", line: "Smart and fast", efforts: ["minimal", "low", "medium", "high", "xhigh"] }, { id: "gpt-6.2-mini", name: "GPT-6.2 mini", line: "For quick jobs", efforts: ["low", "medium", "high"] }] },
       { account: "gemini", agent: "antigravity", name: "Gemini", plan: "", ready: true, why: "", error: "", setup: "ready", models: [
-        { id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "The smartest" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "Quick" }] },
+        // Antigravity lists each effort as a model ("Gemini Neon (Low)", "(High)", "(XHigh)"): Codoh folds them (story 292)
+        { id: "gemini-neon-high", name: "Gemini Neon", line: "The smartest", efforts: ["low", "high", "xhigh"], default_effort: "high",
+          variants: { low: "gemini-neon-low", high: "gemini-neon-high", xhigh: "gemini-neon-xhigh" }, ids: ["gemini-neon-low", "gemini-neon-high", "gemini-neon-xhigh"] },
+        { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)", line: "Quick", efforts: [] }] },
       { account: "openrouter", agent: "opencode", name: "OpenRouter", plan: "", ready: demoOpenRouter, search: true, error: "",
         why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", models: demoOpenRouter ? [
           { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", line: "$3 / $15 per million tokens", agent: "claude" },
@@ -628,6 +656,12 @@ function demoRoute(chat, text, route) {
         "src/lib/units.ts", "src/lib/fetchWeather.ts", "tests/daycard.test.tsx", "docs/architecture.md", "public/icon.svg"],
       states: { "src/forecast.ts": "changed", "src/forecast.test.ts": "new" },
     }),
+    codoh_tree_many: async (folder, rels = [""]) => {
+      const dirs = {};
+      for (const rel of rels) dirs[rel] = await api.codoh_tree(folder, rel);
+      return { ok: true, dirs };
+    },
+    codoh_tree_stamps: async (folder, rels = [""], file = "") => ({ ok: true, dirs: Object.fromEntries(rels.map((r) => [r, "demo"])), file: file ? "demo" : "" }),
     codoh_find_files: async (folder, query = "") => ({
       ok: true, query,
       files: [
@@ -730,15 +764,31 @@ function demoRoute(chat, text, route) {
       return { ok: true };
     },
     call_stop: async () => ({ ok: true }),
+    themes_custom: async () => ({ ok: true, themes: empty ? [] : demoThemes }),
+    theme_create: async (name, wish) => {
+      const slug = String(name || "my-theme").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const theme = { id: `custom:${slug}`, name: name || "My theme", dark: true, custom: true, bg: "#14111f", accent: "#f0a35e", css: "" };
+      demoThemes.push(theme);
+      settings.theme = theme.id;
+      setTimeout(() => window.CodohShell && window.CodohShell.customThemes(demoThemes), 50);
+      return { ok: true, theme, chat: "demo-1", slug, sent: Boolean(wish) };
+    },
+    theme_edit: async (id) => ({ ok: true, chat: "demo-1", slug: String(id).replace("custom:", ""), reused: id === "custom:midnight-mint" }),
+    theme_delete: async (id) => { demoThemes = demoThemes.filter((t) => t.id !== id); return { ok: true }; },
     call_mute: async (muted) => ({ ok: true, muted: Boolean(muted) }),
     call_state: async () => ({ on: false, state: "off" }),
     codoh_dictate_start: async () => ({ ok: true }),
     codoh_dictate_text: async () => {
-      const words = "Add unit tests for the forecast helper".split(" ");
-      demoDictation = Math.min(words.length, demoDictation + 1);
+      const words = DEMO_SAID.split(" ");
+      demoDictation = Math.min(words.length, demoDictation + 2);
       return { ok: true, text: words.slice(0, demoDictation).join(" ") };
     },
-    codoh_dictate_stop: async (cancel) => { demoDictation = 0; return { ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }; },
+    codoh_dictate_stop: async (cancel) => { demoDictation = 0; return { ok: true, text: cancel ? "" : DEMO_SAID }; },
+    // Story 294: the orchestrator tidies what was said (?tidy=slow keeps it waiting, for a picture)
+    codoh_tidy_dictation: async (text) => {
+      await new Promise((r) => setTimeout(r, params.get("tidy") === "slow" ? 600000 : 1200));
+      return { ok: true, tidied: text === DEMO_SAID, text: text === DEMO_SAID ? DEMO_TIDY : text };
+    },
     codoh_reveal: async () => true,
     codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
     async ai_accounts_state() {

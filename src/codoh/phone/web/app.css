@@ -167,6 +167,31 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .sheet-row span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sheet-row b { font-size: 15.5px; font-weight: 600; }
 .sheet-row small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.sheet-row.problem small { color: var(--danger, #e5484d); }
+.sheet-row.stack { flex-direction: column; align-items: stretch; gap: 10px; }
+/* the theme: a row of swatches that scrolls sideways */
+.theme-picks { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.theme-picks::-webkit-scrollbar { display: none; }
+.theme-pick {
+  flex: none; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  width: 78px; padding: 8px 4px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel-2);
+  color: var(--muted); font: inherit; font-size: 11.5px; line-height: 1.2; text-align: center;
+}
+.theme-pick.on { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 2px var(--accent-soft, transparent); }
+.theme-dot { width: 34px; height: 34px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.35); }
+.theme-pick span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* text size: three As */
+.seg { display: flex; flex: none; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.seg button { width: 42px; height: 36px; background: transparent; color: var(--muted); font-weight: 650; }
+.seg button[data-size="small"] { font-size: 13px; }
+.seg button[data-size="normal"] { font-size: 16px; }
+.seg button[data-size="large"] { font-size: 20px; }
+.seg button.on { background: var(--accent-soft, var(--panel-2)); color: var(--accent-text, var(--text)); }
+/* what is read in a chat: the answers, your messages, the chats' names */
+html[data-text-size="small"] .pc-ai, html[data-text-size="small"] .pc-bubble { font-size: 14px; }
+html[data-text-size="large"] .pc-ai, html[data-text-size="large"] .pc-bubble { font-size: 18px; }
+html[data-text-size="small"] .pc-chat-main b { font-size: 14.5px; }
+html[data-text-size="large"] .pc-chat-main b { font-size: 17.5px; }
 .sheet-button {
   width: 100%; min-height: 48px; margin-top: 12px; padding: 0 14px; border-radius: 14px;
   background: var(--panel-2); color: var(--text); font-weight: 600; font-size: 15.5px;
@@ -193,3 +218,22 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   background: var(--text); color: var(--bg); font-size: 14px; font-weight: 600;
   box-shadow: var(--shadow); text-align: center; pointer-events: none;
 }
+
+/* the menu's Usage (story 293) */
+.usage-list { display: grid; gap: 8px; }
+.usage-card { display: grid; gap: 8px; padding: 10px 12px; border-radius: 14px; background: var(--panel-2); }
+.usage-head { display: flex; align-items: baseline; gap: 8px; }
+.sheet-row .usage-head b { font-size: 14.5px; }
+.usage-row { display: grid; gap: 5px; }
+.usage-words { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.sheet-row .usage-words small { font-size: 12.5px; text-align: right; }
+.usage-bar { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.usage-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.usage-row.warn .usage-bar i { background: var(--warn, #d99a2b); }
+.usage-row.full .usage-bar i { background: var(--danger, #e5484d); }
+.usage-row.warn .usage-words small { color: var(--warn, #d99a2b); }
+.usage-row.full .usage-words small { color: var(--danger, #e5484d); }
+.sheet-row .usage-note { color: var(--muted); font-size: 12.5px; }
+
+/* voice typing: grey until the computer's AI tidied it (story 294) */
+textarea.pc-tidying { color: var(--faint, var(--muted)); transition: color 0.2s; }

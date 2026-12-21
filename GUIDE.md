@@ -617,10 +617,51 @@ right-click it): rename, name it with AI, open its folder, delete. The open chat
 Ember), five light ones (Indigo Day, Abdoh Day, Cherry Blossom, Citrus, Lagoon), or follow Windows.
 A click colours the window and the phone app at once.
 
+**Your own themes** (Settings → Themes → Your themes): give it a name and describe it ("dark
+forest green, cream text, rounded and soft"), then press **Create with AI**. Codoh makes the theme
+in a **Themes** folder, wears it, and opens a chat there where your own AI (any plan: Claude,
+ChatGPT, Gemini) writes it. Every change shows at once, in the window and on the phone, while the
+AI is still working. A theme is `theme.json` (its colours: only the background and an accent are
+needed, Codoh works out the rest) and an optional `theme.css`, in
+`%APPDATA%\Codoh\Themes\<name>\`. **Edit with AI** goes back to the theme's own chat (a new
+one only when it has none), **Delete** removes it. Only the look changes, never what Codoh does.
+The Themes folder isn't one of your projects: it stays out of the list on the left, and each
+theme's card opens its chat ("Chat · 2 h ago"); in that chat a **Themes** chip leads back.
+
+**On the phone** (the ⋯ menu): turn notifications on (on an iPhone, from the app on the Home
+Screen; when they're blocked it says where to allow them), pick a theme just for the phone or keep
+**Same as computer** (your own themes are there too), and the text size of the chats.
+
+**A command that never ends** (Settings → AI & Orchestrator): a command an agent runs that is
+still going after 10 minutes (or the time you pick, or never) is stopped. It was most likely
+waiting for input nobody could give. Only that command stops: the agent hears it failed and goes on.
+
+**Calls** show Codoh's logo, whether it listens, thinks or speaks, and how long the call has been
+on, but not what was said. Talk over Codoh to cut in.
+
 **Dictation** (Settings → Voice & Dictation): pick the speech model (Parakeet v3 is recommended,
 and runs on the graphics card when Abdoh has downloaded the full-size model for it) and the
 microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
-listens with Windows' default one.
+listens with Windows' default one. What you say shows grey while it's still being heard. When you
+stop, Codoh's orchestrator AI tidies it into a clear message (punctuation, sentences a pause cut
+in two joined again, brackets and bullet points where you listed things; never new content),
+and it turns white. Press Enter during the tidy-up and it's sent as soon as it's done (at most a
+9 seconds; when the AI is slower, or you press Esc, the text stays as you said it). Typing into it keeps your own
+words. "Tidy up voice typing with AI" turns this off; the phone does the same.
+
+**The message box** is as wide as the chat. Its controls stay on one row: when the window is
+narrow, the labels get shorter, then mode, where it runs and effort fold into one button (click
+it for all three), and a long model name ends in "…".
+
+**Effort** offers only what the chosen model has. A Gemini model whose effort is part of its name
+("Gemini 3 Pro (High)", "(Low)") is one model in the list with its efforts: picking an effort
+picks that variant. A model with no effort setting says so; switching to a model without your
+effort picks the nearest one and tells you.
+
+**Usage** (the ⋯ menu at the top, and the phone's ⋯ menu): how much of each connected plan is used,
+with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT) and OpenRouter's credit.
+It's read from what the plans report while they work; with Claude idle for 10 minutes, opening it
+asks Claude Code once with the smallest model. The ⋯ button gets a dot when a plan is at 90%.
 
 **Voice calls** (the phone-handset button next to the microphone, and on the phone app next to
 its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
@@ -793,6 +834,13 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   History) or the terminal to resize it; drag far enough and it closes. **Ctrl+B** hides the
   chats list (a dot on its button shows other chats still working), **Ctrl+`** the terminal,
   and the right pane can fill the window (Esc brings it back). Sizes are kept.
+- **Files and Preview follow the disk**: a file added, deleted, renamed or saved outside Codoh
+  (Explorer, another editor) shows within 2 seconds, or at once when you come back to Codoh's
+  window. Open folders stay open; a folder deleted outside closes. Only what changed is read
+  again, and nothing is checked while the pane is closed.
+- **Files outside the project**: a file an agent wrote or named by its full path elsewhere (a
+  plan in its own folder) opens in Preview too, marked **Outside the project**; hover it for
+  the whole path, the copy button copies it. Only on the computer, never from the phone.
 - **Markdown files read as documents**: a `.md` file opens in Preview as a page, with an
   outline, tables, code and pictures; **Source** shows the text.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each
@@ -1381,6 +1429,46 @@ site that signs you out when unused is from then on read in the background often
 signed in: every 10 minutes at first, more often if it still signs you out (never more than
 every 5); its card says "Kept signed in".
 
+### Connectors: GitHub, Notion and other services
+
+The **Connectors** page (between Browser and Modes) connects your online services so Abdoh can
+use them with any AI, not only Claude: **GitHub** (a token), **Notion**, **Todoist**, **Linear**
+and **Zapier** (a sign-in in your browser), **Home Assistant** (its address and a long-lived
+token) and **Custom** (any MCP server's address: open, a token, or a sign-in). Asana and Slack
+aren't offered: their servers only accept apps their makers approved. A desktop app (Notion,
+Todoist) is the same account, so the connector sees what it shows. Built-in Google (Gmail,
+Calendar, Contacts) is shown there too, and the connectors of your Claude account (moved from
+Permissions; those work only when Claude answers).
+
+- **GitHub**: press Connect, then **Make a token on GitHub**: a fine-grained token named Abdoh,
+  for the repositories it may read, with Contents, Issues, Pull requests and Metadata set to
+  Read-only. Paste it: Abdoh checks it at once.
+- **A sign-in** opens the service's page in your browser; the card says "Waiting for you to sign
+  in…" and then Connected.
+- **Each card**: its status (Connected, Sign in again, Can't reach, Off), how many tools it has
+  and how many can change things, on/off, **Check again**, **Disconnect**, and **What Abdoh may
+  do**: **Read only** (only tools that read; GitHub is also asked for its read-only tools),
+  **Ask before changes** (the default: Abdoh says what it's about to change, "Notion: add the page
+  'Trip ideas' to Travel. Should I go ahead?", and waits for your yes) or **Allow changes**.
+  Even with Allow changes, a change asked for after reading something from a service or an email
+  asks first (that text could be asking for it).
+- **Asking**: "what did Sara push to my app repo today?", "add milk to my shopping list". The AI
+  sees each connector's tools (up to 40 in its instructions; it can ask for the rest) and Abdoh
+  says "Checking GitHub" while it looks.
+- **By voice**: "which connectors do I have?", "turn Notion off", "make GitHub read only",
+  "disconnect Linear" (asks first), "let Todoist change things without asking" (asks first),
+  "connect Notion" (opens its sign-in) or "connect GitHub" (opens its token form: Abdoh never
+  asks for a token in the conversation).
+- **Watching a connector**: a routine can check one instead of a page: "tell me when someone
+  pushes to my app repo", or **Watch a connector** on the Browser page (the connector, which of
+  its read-only tools, its details, how often). How often is your choice, as for any routine, and
+  starts at **every 5 minutes**. Each check is one call to the service: when its answer is the
+  same as last time, nothing else happens (no AI). When it changed, the AI reads the old and new
+  answers and tells you what matters; a service that can't be reached is told once.
+- Kept in `connectors.json` (no secrets) and `connectors\<id>.bin` (tokens and sign-ins,
+  encrypted with Windows' DPAPI). They never go into `config.yaml`, the log, the AI or the phone.
+  Connected ones are checked at start and every 6 hours.
+
 ### Email and calendar
 
 Settings → **Email and calendar** has two parts.
@@ -1470,7 +1558,8 @@ AI. When several people fit it asks which one, and when nobody does it offers na
 like it. An email to an address it looked up is always read back first, also with **Send email
 without asking** on. The contact list itself isn't sent to the AI. Connected Google before this
 existed? Press **Reconnect** in Settings → Email and calendar once, and tick the contacts box.
-Claude Code's own Gmail and Calendar connectors don't use this look-up.
+Every AI can look people up there too (also Claude Code when it sends with its own Gmail
+connector): it asks Abdoh's contacts for the addresses first, never your old emails.
 
 **Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
 dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free

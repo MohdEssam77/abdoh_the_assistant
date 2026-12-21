@@ -25,6 +25,7 @@ from abdoh_core.phone.http_base import (
 from abdoh_core.phone.push import KEYS_FILE, Notifications
 from abdoh_core.phone.tailscale import Tailscale
 from abdoh_core.web import SHARED_WEB_DIR
+from codoh import custom_themes
 from codoh.engine.calls import CallBrain
 from codoh.phone import views as desk
 from codoh.phone.hub import CodohPhoneHub
@@ -268,6 +269,10 @@ class CodohPhoneServer:
             voice=voice,
             theme=getattr(cfg, "theme", "system"),
         )
+        try:  # the user's own themes, so a phone can wear one from the start
+            self.hub.set_custom_themes(custom_themes.all_themes(Path(cfg.app_dir)))
+        except Exception:
+            log.debug("Codoh phone: couldn't read the custom themes", exc_info=True)
         self.app = CodohPhoneApp(cfg, manager, self.hub, self.phones, web_dir=web_dir)
         self._server_class = server_class
         self._http: PhoneHTTPServer | None = None

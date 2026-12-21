@@ -324,6 +324,7 @@ class CallEngine:
         del self._heard[: -(BARGE_PRE_BLOCKS + BARGE_BLOCKS[1])]
         if sum(self._recent_hot) < BARGE_BLOCKS[0]:
             return False
+        log.info("Call: you talked over it, so it stopped (its echo here: %.0f)", self.echo.level)
         self._cancel()
         self.echo.forget_recent()
         heard.clear()

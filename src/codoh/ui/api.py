@@ -29,7 +29,7 @@ from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
 from abdoh_core.proc import NO_WINDOW
-from codoh import __version__
+from codoh import __version__, custom_themes
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
@@ -65,6 +65,16 @@ def _installed_abdoh_exe() -> Path | None:
             return candidate
     found = shutil.which("abdoh")
     return Path(found) if found else None
+
+
+def theme_prompt(slug: str, name: str, wish: str) -> str:
+    """The first message of a theme's chat: the AI reads the guide, then writes the theme."""
+    return (
+        f'Make my Codoh theme "{name}": edit `{slug}/theme.json` (and `{slug}/theme.css` '
+        "if colours aren't enough). Read AGENTS.md here first: it says what each colour is for. "
+        "Codoh shows each change at once, so keep text readable and every button where it is. "
+        f"What I want: {wish}"
+    )
 
 
 class CodohUiState:
@@ -187,6 +197,10 @@ class CodohApi:
         return self._state.snapshot()
 
     def poll(self) -> list[list]:
+        try:
+            self._themes_changed()
+        except Exception:
+            log.debug("Codoh: couldn't look at the themes", exc_info=True)
         return [[kind, value] for kind, value in self._state.drain()]
 
     def page_shown(self, name: str = "codoh") -> None:
@@ -203,6 +217,14 @@ class CodohApi:
 
     def codoh_models(self, refresh: bool = False) -> dict:
         return self._manager.models(bool(refresh))
+
+    def codoh_tidy_dictation(self, text: str = "") -> dict:
+        """Voice typing made into a clean message by the orchestrator (story 294)."""
+        return self._manager.tidy_dictation(str(text or ""))
+
+    def codoh_usage(self, refresh: bool = False) -> dict:
+        """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
+        return self._manager.usage(bool(refresh))
 
     def pick_folder(self) -> str | None:
         if self._window is None or not hasattr(self._window, "pick_folder"):
@@ -397,8 +419,15 @@ class CodohApi:
     def codoh_tree(self, folder: str, rel: str = "") -> dict:
         return self._manager.tree(str(folder or ""), str(rel or ""))
 
+    def codoh_tree_many(self, folder: str, rels: list | None = None) -> dict:
+        return self._manager.tree_many(str(folder or ""), [str(r or "") for r in rels or [""]])
+
+    def codoh_tree_stamps(self, folder: str, rels: list | None = None, file: str = "") -> dict:
+        names = [str(r or "") for r in rels or [""]]
+        return self._manager.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
+
     def codoh_read_doc(self, folder: str, path: str) -> dict:
-        return self._manager.read_document(str(folder or ""), str(path or ""))
+        return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)
 
     def codoh_read_image(self, folder: str, path: str) -> dict:
         return self._manager.read_image(str(folder or ""), str(path or ""))
@@ -415,7 +444,7 @@ class CodohApi:
 
     def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
         return self._manager.read_file(
-            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300)
+            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300), outside=True
         )
 
     def codoh_term_list(self, chat_id: str) -> dict:
@@ -647,6 +676,105 @@ class CodohApi:
                 log.exception("Couldn't toggle Codoh phone server")
 
         return {"ok": True, "settings": self.get_settings()}
+
+    # ----- Themes the user makes (codoh/custom_themes.py) -----
+
+    def themes_custom(self) -> dict:
+        self._themes_stamp = custom_themes.stamp(self._cfg.app_dir)
+        return {"ok": True, "themes": self._themes_list()}
+
+    def _themes_list(self) -> list[dict]:
+        """The user's themes, each with its latest chat (for "Edit with AI" and its line)."""
+        found = custom_themes.all_themes(self._cfg.app_dir)
+        for theme in found:
+            try:
+                chat = self._manager.theme_chat(theme["id"], theme.get("name", ""))
+            except Exception:
+                chat = None
+            theme["chat"] = None
+            if chat:
+                theme["chat"] = {"id": chat["id"], "updated": chat.get("updated") or 0}
+        return found
+
+    def _themes_changed(self) -> None:
+        """Twice a second at most (the page's poll): a theme's files changed, so the window and
+        the phone show it now, while the AI is still writing it."""
+        now = time.monotonic()
+        if now - getattr(self, "_themes_checked", 0.0) < 0.45:
+            return
+        self._themes_checked = now
+        mark = custom_themes.stamp(self._cfg.app_dir)
+        if mark == getattr(self, "_themes_stamp", None):
+            return
+        self._themes_stamp = mark
+        found = self._themes_list()
+        self._state.feed("themes", found)
+        hub = getattr(self._phone, "hub", None)
+        if hub is not None and hasattr(hub, "set_custom_themes"):
+            hub.set_custom_themes(found)
+        if custom_themes.is_custom(self._cfg.theme) and self._window is not None:
+            if hasattr(self._window, "set_theme"):
+                self._window.set_theme(self._cfg.theme)  # dark or light may have changed
+
+    def theme_create(self, name: str = "", wish: str = "", start=None) -> dict:
+        """A new theme, worn at once, and a chat in the Themes folder where the user's own AI
+        makes it: from `wish` straight away, or from what they type next."""
+        try:
+            made = custom_themes.create(
+                self._cfg.app_dir, str(name or ""), start if isinstance(start, dict) else None
+            )
+        except OSError as e:
+            return {"ok": False, "error": f"Couldn't make the theme's folder: {e}"}
+        theme = made["theme"]
+        self._themes_stamp = None  # the next poll sends the list with it
+        saved = self.save_settings({"theme": theme["id"]})
+        if not saved.get("ok"):
+            return saved
+        chat = self._manager.new_chat(made["root"])
+        if not chat.get("ok"):
+            return {"ok": True, "theme": theme, "chat": None, "error": chat.get("error", "")}
+        chat_id = chat["chat"]["id"]
+        slug = theme["id"].removeprefix(custom_themes.PREFIX)
+        try:
+            self._manager.rename(chat_id, f"Theme: {theme['name']}")
+            self._manager.tag_theme(chat_id, theme["id"])
+        except Exception:
+            log.debug("Codoh: couldn't name the theme's chat", exc_info=True)
+        wish = str(wish or "").strip()
+        if wish:
+            self._manager.send(chat_id, theme_prompt(slug, theme["name"], wish))
+        return {"ok": True, "theme": theme, "chat": chat_id, "sent": bool(wish), "slug": slug}
+
+    def theme_edit(self, theme_id: str) -> dict:
+        """A chat to change one of the user's themes (it's worn while they do)."""
+        theme = custom_themes.load(self._cfg.app_dir, str(theme_id or ""))
+        if theme is None:
+            return {"ok": False, "error": "That theme is gone."}
+        if self._cfg.theme != theme["id"]:
+            self.save_settings({"theme": theme["id"]})
+        slug = theme["id"].removeprefix(custom_themes.PREFIX)
+        earlier = self._manager.theme_chat(theme["id"], theme.get("name", ""))
+        if earlier is not None:  # go on where the user and their AI left off
+            return {"ok": True, "chat": earlier["id"], "slug": slug, "theme": theme,
+                    "reused": True}  # fmt: skip
+        chat = self._manager.new_chat(str(custom_themes.root(self._cfg.app_dir)))
+        if not chat.get("ok"):
+            return chat
+        chat_id = chat["chat"]["id"]
+        try:
+            self._manager.rename(chat_id, f"Theme: {theme['name']}")
+            self._manager.tag_theme(chat_id, theme["id"])
+        except Exception:
+            log.debug("Codoh: couldn't name the theme's chat", exc_info=True)
+        return {"ok": True, "chat": chat_id, "slug": slug, "theme": theme}
+
+    def theme_delete(self, theme_id: str) -> dict:
+        theme_id = str(theme_id or "")
+        if self._cfg.theme == theme_id:
+            self.save_settings({"theme": "system"})
+        done = custom_themes.delete(self._cfg.app_dir, theme_id)
+        self._themes_stamp = None
+        return done
 
     def set_voice_notify(self, on: bool) -> dict:
         return self.save_settings({"voice_notify": bool(on)})

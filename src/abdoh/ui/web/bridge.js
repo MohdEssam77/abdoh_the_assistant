@@ -26,6 +26,40 @@ const Bridge = (() => {
         order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
       },
     };
+    // Connectors (story 296)
+    const DEMO_CATALOG = [
+      { id: "github", name: "GitHub", about: "Commits, issues and pull requests in your repositories.", sign_in: "token", needs_url: false,
+        link: "https://github.com/settings/personal-access-tokens/new", link_text: "Make a token on GitHub", example: "What did Sara push to my app repo today?", color: "#24292f",
+        steps: ["Open GitHub's page for a new fine-grained token (the button below).", "Name it Abdoh, choose when it expires and which repositories Abdoh may read.",
+          "Under Repository permissions, set Contents, Issues, Pull requests and Metadata to Read-only.", "Press Generate token, copy it and paste it here."] },
+      { id: "notion", name: "Notion", about: "Your pages, notes, to-do lists and databases.", sign_in: "oauth", example: "Add “call the bank” to my Notion to-dos.", color: "#191919", steps: [] },
+      { id: "todoist", name: "Todoist", about: "Your tasks and projects.", sign_in: "oauth", example: "Add milk to my shopping list.", color: "#e44332", steps: [] },
+      { id: "linear", name: "Linear", about: "Issues and projects, if you track your work in Linear.", sign_in: "oauth", example: "What's assigned to me this week?", color: "#5e6ad2", steps: [] },
+      { id: "home-assistant", name: "Home Assistant", about: "Your whole smart home: lights, heating, locks and scenes.", sign_in: "token", needs_url: true,
+        url_hint: "http://homeassistant.local:8123", link: "https://www.home-assistant.io/integrations/mcp_server/", link_text: "Home Assistant's guide", example: "Is the front door locked?", color: "#18bcf2",
+        steps: ["In Home Assistant, add the “Model Context Protocol Server” integration (Settings → Devices & services → Add integration).",
+          "Open your profile → Security → Long-lived access tokens → Create token, and name it Abdoh.", "Paste your Home Assistant's address and the token here."] },
+      { id: "zapier", name: "Zapier", about: "Thousands of apps without a connector of their own (Outlook, Spotify, …), through the actions you pick at Zapier.", sign_in: "oauth",
+        link: "https://mcp.zapier.com", link_text: "Choose the actions at Zapier", example: "Add this to my Outlook calendar.", color: "#ff4f00", steps: [] },
+    ];
+    const demoSignIn = {};
+    const demoConnector = (id, name, color, tools, changes, more = {}) => ({
+      id, kind: DEMO_CATALOG.some((k) => k.id === id) ? id : "custom", name, color, about: "", sign_in: "oauth", host: `mcp.${id}.com`,
+      on: true, permission: "ask", status: "connected", status_text: "Connected", error: "", checked_at: Date.now() / 1000 - 1800,
+      tools, changes, tool_names: [], waiting: false, readonly_header: false, ...more });
+    let demoConnectors = params.get("connectors") === "none" ? [] : [
+      demoConnector("github", "GitHub", "#24292f", 31, 0, { sign_in: "token", host: "api.githubcopilot.com", permission: "read only", readonly_header: true,
+        watchable: [{ name: "list_commits", description: "Get the list of commits of a branch in a repository.", args: "owner* (string), repo* (string), sha (string), author (string)" },
+          { name: "list_pull_requests", description: "List pull requests in a repository.", args: "owner* (string), repo* (string), state (string)" },
+          { name: "list_issues", description: "List issues in a repository.", args: "owner* (string), repo* (string), state (string), labels (array)" }] }),
+      demoConnector("notion", "Notion", "#191919", 14, 6, { host: "mcp.notion.com", checked_at: Date.now() / 1000 - 7200 }),
+      demoConnector("todoist", "Todoist", "#e44332", 22, 15, { host: "ai.todoist.net", status: "sign in", status_text: "Sign in again", error: "Sign in again.", checked_at: Date.now() / 1000 - 86400 * 2 }),
+    ];
+    const demoConnectorsView = () => ({
+      connected: demoConnectors,
+      catalog: DEMO_CATALOG.map((k) => ({ ...k, added: demoConnectors.some((c) => c.kind === k.id) })),
+      permissions: { "read only": "Read only", ask: "Ask before changes", allow: "Allow changes" },
+    });
     // Work going on in the background (story 187)
     let demoJobs = [{ id: "j1", title: "the SSD analysis", status: "running", step: "Running a command", seconds: 140, phone: "" }];
     // Things Abdoh keeps an eye on (story 191)
@@ -584,6 +618,42 @@ const Bridge = (() => {
       google_progress: async () => ({ state: "done", error: "", warning: "" }),
       google_disconnect: async () => ({ ok: true, revoked: true }),
       google_send_without_asking: async (on) => { settings.mail_send_without_asking = on; return { ok: true }; },
+      // Connectors (story 296): ?connectors=none for an empty page
+      connectors_state: async () => demoConnectorsView(),
+      connector_add: async (kind, fields = {}) => {
+        const entry = DEMO_CATALOG.find((k) => k.id === kind);
+        if (entry && entry.sign_in === "token" && !(fields.token || "").trim()) return { ok: false, error: "Paste the token first." };
+        if ((fields.token || "").trim() === "wrong") return { ok: false, error: `${entry ? entry.name : "It"} didn't accept this token.` };
+        const id = entry ? kind : (fields.name || "custom").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const item = { ...demoConnector(id, entry ? entry.name : fields.name, entry ? entry.color : "#64748b", 9, 3), sign_in: entry ? entry.sign_in : fields.sign_in || "none" };
+        if (item.sign_in === "oauth") {
+          demoSignIn[id] = Date.now();
+          setTimeout(() => { demoConnectors = demoConnectors.filter((c) => c.id !== id).concat(item); push("connectors", null); }, 2500);
+          return { ok: true, id, waiting: true, page: "https://example.com/sign-in" };
+        }
+        demoConnectors = demoConnectors.filter((c) => c.id !== id).concat(item);
+        return { ok: true, id };
+      },
+      connector_reconnect: async (id) => {
+        demoConnectors = demoConnectors.map((c) => (c.id === id ? { ...c, status: "connected", status_text: "Connected", error: "", checked_at: Date.now() / 1000 } : c));
+        return { ok: true, id };
+      },
+      connector_progress: async (id) => {
+        const started = demoSignIn[id];
+        if (!started) return { state: "none", error: "", status: "" };
+        const done = Date.now() - started > 2500;
+        return { state: done ? "done" : "waiting", error: "", status: done ? "connected" : "" };
+      },
+      connector_cancel: async (id) => { delete demoSignIn[id]; },
+      connector_check: async (id) => {
+        const c = demoConnectors.find((x) => x.id === id);
+        if (c && c.status === "sign in") return { ok: false, error: `${c.name} needs you to sign in again: open Connectors.` };
+        if (c) c.checked_at = Date.now() / 1000;
+        return { ok: true };
+      },
+      connector_disconnect: async (id) => { demoConnectors = demoConnectors.filter((c) => c.id !== id); return { ok: true }; },
+      connector_on: async (id, on) => { demoConnectors = demoConnectors.map((c) => (c.id === id ? { ...c, on } : c)); return { ok: true }; },
+      connector_permission: async (id, permission) => { demoConnectors = demoConnectors.map((c) => (c.id === id ? { ...c, permission } : c)); return { ok: true }; },
       phone_forget_where: async (id) => { demoPhone.phones = demoPhone.phones.map((p) => (p.id === id ? { ...p, located: undefined } : p)); return { ok: true, phones: demoPhone.phones }; },
       phone_remove: async (id) => { demoPhone.phones = demoPhone.phones.filter((p) => p.id !== id); return { ok: true, phones: demoPhone.phones }; },
       open_power_settings: async () => {},
@@ -619,8 +689,8 @@ const Bridge = (() => {
         return { ok: true, routine: r };
       },
       routine_run: async () => ({ ok: true }),
-      routine_schedules: async () => [
-        ["every 15m", "Every 15 minutes"], ["every 30m", "Every 30 minutes"], ["every 1h", "Every hour"], ["every 2h", "Every 2 hours"],
+      routine_schedules: async (connector) => [
+        ...(connector ? [["every 5m", "Every 5 minutes"]] : []), ["every 15m", "Every 15 minutes"], ["every 30m", "Every 30 minutes"], ["every 1h", "Every hour"], ["every 2h", "Every 2 hours"],
         ["every 4h", "Every 4 hours"], ["every 6h", "Every 6 hours"], ["every 12h", "Every 12 hours"], ["daily 08:00", "Every day at 08:00"],
         ["daily 20:00", "Every day at 20:00"], ["weekdays 08:00", "Weekdays at 08:00"], ["every 2d", "Every 2 days"], ["every 7d", "Every week"],
       ].map(([value, label]) => ({ value, label })),
@@ -664,6 +734,7 @@ const Bridge = (() => {
     ],
     routines: [
       { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", schedule_label: "Every 2 hours", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines", notes: "If there's a new exercise sheet, download it.", save_to: "D:\\Uni\\Sheets" },
+      { id: "r-push", name: "Pushes to my app repo", what: "Tell me when someone pushes to MohdEssam77/app", mode: "ongoing", schedule: "every 30m", schedule_label: "Every 30 minutes", sources: ["connector:github"], watch: { connector: "github", tool: "list_commits", args: { owner: "MohdEssam77", repo: "app" } }, status: "active", last_run: Date.now() / 1000 - 600, last_summary: "Sara pushed 2 commits to main: “fix login timeout” and “tidy the settings page”." },
       { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", schedule_label: "Every day at 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
     ],
     deadlines: [

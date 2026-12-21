@@ -26,6 +26,9 @@ from abdoh.claude.reply import (
     CALENDAR,
     CODOH,
     CODOH_STATE,
+    CONNECTOR,
+    CONNECTORS,
+    CONTACTS,
     CONTROL,
     CONTROL_MODE,
     DRAW,
@@ -86,6 +89,7 @@ READING_LOG = "Reading my log"
 WORKING = "Working on it"
 LOOKING_MAIL = "Looking in your mail"
 LOOKING_CALENDAR = "Looking at your calendar"
+LOOKING_CONTACTS = "Looking in your contacts"
 GOOGLE_FAILED = "Something went wrong with {what}. It's in my log."
 LOOKUPS = 3  # mail and calendar look-ups for one request
 # Watching the screen (abdoh/watch.py)
@@ -540,6 +544,10 @@ class Router:
         self.contacts = None  # Google Contacts (abdoh/google/contacts.py), the same way
         self._contacts_client = None  # kept, so the contacts aren't fetched for every name
         self._contacts_stamp = None
+        # Abdoh's connectors (abdoh/connectors.py, story 297); None: the app folder's own
+        self.connectors = None
+        # ACTION connectors: connect | <one with a token>: the window opens at its form
+        self.on_connector_form: Callable[[str], object] | None = None
         self._calendar_client = None  # cached connected Calendar (keeps httpx pool & TTL cache)
         self._calendar_stamp: tuple = ()
         self.clock = None  # the calendar's now: a function giving a datetime (tests set it)
@@ -1352,6 +1360,30 @@ class Router:
                     problems.append(said)  # Abdoh asks first, or says why it couldn't
                 turn.actions.append((MAIL, arg))
                 return
+            if kind == CONTACTS:
+                lookups.append((CONTACTS, arg))  # the AI is asked again with the addresses
+                return
+            if kind == CONNECTOR:
+                from abdoh import connector_actions
+
+                connectors = self._connectors()
+                if connector_actions.is_lookup(connectors, arg):
+                    lookups.append((CONNECTOR, arg))  # the AI is asked again with the answer
+                    return
+                said = connector_actions.change(connectors, arg, self.ask_first, mail_read[0])
+                if said:
+                    problems.append(said)  # the question first, or why it couldn't
+                turn.actions.append((CONNECTOR, arg))
+                return
+            if kind == CONNECTORS:
+                from abdoh import connector_actions
+
+                said = connector_actions.manage(self._connectors(), arg, self.ask_first,
+                                                self.on_connector_form)  # fmt: skip
+                if said:
+                    problems.append(said)
+                turn.actions.append((CONNECTORS, arg))
+                return
             if kind == CALENDAR:
                 if arg.split("|")[0].strip().lower() in ("list", "find", "free"):
                     lookups.append((CALENDAR, arg))
@@ -1485,6 +1517,10 @@ class Router:
             allowed.append(MAIL)
         if calendar:
             allowed.append(CALENDAR)
+        if self._contacts() is not None:
+            allowed.append(CONTACTS)  # any AI finds an address there, not in old mail
+        if self._connectors_on():
+            allowed.append(CONNECTOR)  # any AI uses the connected services
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
         if BOARD_PDF not in allowed:
@@ -1500,12 +1536,14 @@ class Router:
         if self.cfg.claude.allow_self_edit:
             allowed.extend(SELF_EDIT_ACTIONS)
             allowed.append(SETTING)
+            allowed.append(CONNECTORS)  # connect, turn on or off, what each may do
         if self.acting is not None:
             allowed.append(ROLE)
             if self.acting.current is not None and self.cfg.lesson_listen_seconds > 0:
                 allowed.append(LISTEN)
         if safe_only:
-            safe_after_lookup = (MAIL, CALENDAR, BOARD_PDF, IGNORE, ANSWER, ASK_AGAIN)
+            safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, BOARD_PDF, IGNORE,
+                                 ANSWER, ASK_AGAIN)  # fmt: skip
             allowed = [a for a in allowed if a in safe_after_lookup]
         chunks = None
         failed = ""  # why the AI couldn't answer, if it couldn't
@@ -1553,7 +1591,8 @@ class Router:
                 # mail/calendar actions (writes still confirm), board PDF export, and turn-flow
                 # markers so injected content cannot trigger Codoh, self-edits, settings, or
                 # desktop/file actions in the same turn.
-                safe_after_lookup = (MAIL, CALENDAR, BOARD_PDF, IGNORE, ANSWER, ASK_AGAIN)
+                safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, BOARD_PDF, IGNORE,
+                                     ANSWER, ASK_AGAIN)  # fmt: skip
                 allowed = [a for a in allowed if a in safe_after_lookup]
                 for n in range(1, LOOKUPS + 1):
                     chunks.close()
@@ -1951,6 +1990,22 @@ class Router:
         self._calendar_stamp = stamp
         return client
 
+    def _connectors(self):
+        if self.connectors is None:
+            from abdoh.connectors import Connectors
+
+            return Connectors.of(self.cfg.app_dir)
+        return self.connectors
+
+    def _connectors_on(self) -> bool:
+        if self.connectors is None and not (self.cfg.app_dir / "connectors.json").exists():
+            return False
+        try:
+            return any(i.get("on", True) for i in self._connectors().load())
+        except Exception:
+            log.debug("Couldn't read the connectors", exc_info=True)
+            return False
+
     def _contacts(self):
         if self.contacts is not None:
             return self.contacts
@@ -2083,6 +2138,18 @@ class Router:
                 now = self.clock() if self.clock else None
                 what, text = (_safely(calendar_lookup, calendar, arg, now) if calendar
                               else ("Google Calendar", NOT_CONNECTED))  # fmt: skip
+            elif kind == CONNECTOR:
+                from abdoh.connector_actions import lookup
+
+                mail_read[0] = True  # what it says can't make Abdoh change things unasked
+                what, text = lookup(self._connectors(), arg, self.on_activity)
+            elif kind == CONTACTS:
+                from abdoh.google.contacts import contacts_lookup
+
+                self.on_activity(LOOKING_CONTACTS)
+                contacts = self._contacts()
+                what, text = (_safely(contacts_lookup, contacts, arg) if contacts
+                              else ("Google Contacts", NOT_CONNECTED))  # fmt: skip
             else:
                 continue
             if text is None:

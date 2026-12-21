@@ -137,6 +137,20 @@
     }
     if (p === "/api/codoh/folder") return { ok: true, git: { branch: "feature/dark-mode", changed: 2 } };
     if (p === "/api/codoh/models") return { ok: true, accounts: MODELS };
+    if (p === "/api/codoh/tidy") {
+      const text = String(body.text || "");
+      return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
+    }
+    if (p === "/api/codoh/usage") {
+      const t = Date.now() / 1000;
+      return { ok: true, checking: false, top: { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, plans: [
+        { account: "claude", name: "Claude", plan: "Claude Pro", seen_at: t - 60, note: "", credits: null, limited_until: 0, checking: false,
+          windows: [{ key: "five_hour", label: "5-hour", used: 0.42, resets_at: t + 7800, status: "allowed" }, { key: "seven_day", label: "Weekly", used: 0.18, resets_at: t + 4 * 86400, status: "allowed" }] },
+        { account: "chatgpt", name: "ChatGPT", plan: "Plus", seen_at: t - 240, note: "", credits: null, limited_until: 0, checking: false,
+          windows: [{ key: "primary", label: "5-hour", used: 0.91, resets_at: t + 2400, status: "allowed" }] },
+        { account: "gemini", name: "Gemini", plan: "", seen_at: 0, note: "Antigravity doesn't say how much is left.", credits: null, limited_until: 0, checking: false, windows: [] },
+      ] };
+    }
     if (p === "/api/codoh/find") {
       if (arg("all")) return { ok: true, files: ALL_FILES, folders: ["src/"] };
       const words = arg("q").toLowerCase();

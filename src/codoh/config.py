@@ -27,7 +27,7 @@ from abdoh_core.paths import (
     resolve_model,
     writable_models_dir,
 )
-from codoh import themes
+from codoh import custom_themes, themes
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ TTS_ENGINES = ("piper", "windows", "off")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 ARABIC_SPEECH = ("whisper", "munsit")
 MODES = ("ask", "auto_edit", "plan", "full")
-EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
+EFFORTS = ("", "minimal", "low", "medium", "high", "xhigh", "max")
 CONFIG_VERSION = 1
 LOG_FILE = "~/.codoh/codoh.log"
 
@@ -110,11 +110,13 @@ class CodohConfig:
     steps_at_once: bool = False  # run multi-step plans without waiting for plan approval
     default_mode: str = "ask"  # ask | edit | plan | auto
     default_effort: str = ""  # "" | low | medium | high | max
+    command_limit_minutes: int = 10  # an agent's command running longer is stopped (0: never)
 
     # Voice & Dictation
     voice_notify: bool = True
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent
     call_barge_in: bool = True  # talking over Codoh on a call stops it
+    tidy_dictation: bool = True  # the orchestrator tidies voice typing into a clean message
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"
     piper_voice_de: str = "de_DE-thorsten-medium"
@@ -216,9 +218,13 @@ class CodohConfig:
 
 
 def _validate(cfg: CodohConfig) -> CodohConfig:
-    if cfg.theme not in themes.NAMES:
+    if cfg.theme not in themes.NAMES and not custom_themes.is_custom(cfg.theme):
         log.warning("Unknown theme %r; using 'system'", cfg.theme)
         cfg.theme = "system"
+    try:
+        cfg.command_limit_minutes = max(0, min(240, int(cfg.command_limit_minutes)))
+    except (TypeError, ValueError):
+        cfg.command_limit_minutes = 10
     if cfg.run_where not in ("local", "cloud", "auto"):
         log.warning("Unknown run_where %r; using 'local'", cfg.run_where)
         cfg.run_where = "local"

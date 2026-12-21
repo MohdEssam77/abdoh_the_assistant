@@ -149,7 +149,7 @@
   /* A model's name as people say it: "Opus" for {account: "claude", model: "opus"}. */
   function modelName(by) {
     const list = groupOf(by.account).models || [];
-    const found = list.find((m) => m.id === by.model);
+    const found = list.find((m) => m.id === by.model || (m.ids || []).includes(by.model));
     if (found) return found.name;
     if (!by.model) return by.account === "claude" ? "Default" : (list[0] ? list[0].name : "Automatic");
     return by.model;
@@ -1178,7 +1178,7 @@
       const curMode = item.mode || (C.chat && C.chat.mode) || "plan";
       const curEffort = item.effort !== undefined ? item.effort : ((C.chat && C.chat.effort) || "");
       const modeInfo = MODES.find((m) => m[0] === curMode) || MODES[0];
-      const effInfo = EFFORTS.find((e) => e[0] === curEffort) || EFFORTS[0];
+      const effInfo = effortInfo(by, curEffort);
       const who = item.name || modelName(by);
       const locked = item.state === "done" || item.state === "skipped";
       const modeBtn = el("button", {
@@ -1198,23 +1198,15 @@
         },
       }, icon(modeInfo[3], "small"), modeInfo[1], !locked ? icon("down", "small") : null);
       const effBtn = el("button", {
-        class: "cx-pill small",
+        class: `cx-pill small${effInfo.none ? " none" : ""}`,
         type: "button",
         disabled: locked,
-        title: `How hard ${who} thinks`,
+        title: effInfo.none ? effInfo.title : `How hard ${who} thinks`,
         onclick: (e) => {
           e.stopPropagation();
-          popover(e.currentTarget, [{
-            title: `How hard ${who} thinks`,
-            options: EFFORTS.map(([value, label]) => ({
-              label,
-              line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
-              selected: curEffort === value,
-              run: () => configure({ section: item.id, effort: value }),
-            })),
-          }], "down");
+          popover(e.currentTarget, [effortSection(by, curEffort, (value) => configure({ section: item.id, effort: value }), `How hard ${who} thinks`)], "down");
         },
-      }, icon("gauge", "small"), effInfo[0] ? effInfo[1] : "Effort", !locked ? icon("down", "small") : null);
+      }, icon("gauge", "small"), effInfo.short || effInfo.label, !locked ? icon("down", "small") : null);
       section.append(el("div", { class: "cx-pane-controls" }, modeBtn, effBtn));
     }
     section.append(el("p", { class: "cx-step-task" }, item.task), el("div", { class: "cx-step-body" }));
@@ -1451,11 +1443,85 @@
   /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
      name, and above the chat while the chats list is hidden. */
   function appMenuButton(cls = "") {
-    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
+    const top = (C.state || {}).usage_top;
+    const near = top && top.used >= 0.9;
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}${near ? " usage-near" : ""}`, type: "button",
+      title: near ? `Codoh menu · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "Codoh menu",
       "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
   }
 
+  /* ---------- how much of each plan is used (story 293) ---------- */
+
+  function usageLine() {
+    const top = (C.state || {}).usage_top;
+    if (!top) return "How much of each plan is used";
+    const pct = Math.round(top.used * 100);
+    return pct >= 50 ? `${top.name}: ${pct}% of the ${top.label.toLowerCase()} limit` : "All plans are fine";
+  }
+
+  function soon(at) {
+    const s = Math.max(0, Number(at || 0) - Date.now() / 1000);
+    if (!at) return "";
+    if (s < 60) return "resets in a moment";
+    if (s < 3600) return `resets in ${Math.round(s / 60)} min`;
+    if (s < 86400) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return `resets in ${h} h${m ? ` ${m} min` : ""}`; }
+    const d = new Date(Number(at) * 1000);
+    return `resets ${d.toLocaleDateString(undefined, { weekday: "short" })} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  }
+
+  function sinceWords(at) {
+    const s = Math.max(0, Date.now() / 1000 - Number(at || 0));
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
+  }
+
+  function usageCard(plan) {
+    const rows = (plan.windows || []).map((w) => {
+      const pct = w.used == null ? null : Math.round(w.used * 100);
+      const level = w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
+      const words = pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : w.status === "warning" ? "Close to the limit" : "Fine so far";
+      return el("div", { class: `cx-use-row ${level}` },
+        el("div", { class: "cx-use-words" }, el("b", {}, w.label), el("span", {}, [words, soon(w.resets_at)].filter(Boolean).join(" · "))),
+        el("div", { class: "cx-use-bar", role: "meter", "aria-label": `${plan.name} ${w.label}`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct ?? 0) },
+          el("i", { style: `width:${pct == null ? (w.status === "rejected" ? 100 : 0) : Math.min(100, pct)}%` })));
+    });
+    const extra = [];
+    if (plan.credits != null) extra.push(el("div", { class: "cx-use-credit" }, el("b", {}, `$${Number(plan.credits).toFixed(2)}`), " of credit left"));
+    if (plan.limited_until) extra.push(el("p", { class: "cx-use-note full" }, `Used up: ${soon(plan.limited_until) || "for now"}.`));
+    if (plan.note) extra.push(el("p", { class: "cx-use-note" }, plan.checking ? "Asking…" : plan.note));
+    return el("div", { class: "cx-use-card" },
+      el("div", { class: "cx-use-head" }, el("span", { class: `cx-dot ${AGENT_OF[plan.account] || plan.account}` }), el("b", {}, plan.name),
+        el("small", {}, plan.account === "openrouter" ? "your key" : plan.plan ? `${plan.plan} plan` : "your plan"),
+        el("span", { class: "spacer" }), plan.seen_at ? el("small", { class: "cx-use-when" }, sinceWords(plan.seen_at)) : null),
+      ...rows, ...extra);
+  }
+
+  const AGENT_OF = { claude: "claude", chatgpt: "codex", gemini: "antigravity", openrouter: "opencode" };
+
+  async function openUsage(anchor) {
+    const panel = el("div", { class: "cx-menu cx-usage", role: "dialog", "aria-label": "Usage of your plans" },
+      el("div", { class: "cx-menu-title" }, "Usage of your plans"), el("p", { class: "cx-use-note" }, "Checking…"));
+    closeMenu();
+    place(panel, anchor, "down");
+    let tries = 0;
+    const draw = async (refresh) => {
+      const data = await call("codoh_usage", refresh);
+      if (!panel.isConnected || !data) return;
+      const plans = data.plans || [];
+      const refreshBtn = el("button", { class: "btn small", type: "button", onclick: () => { tries = 0; draw(true); } }, icon("refresh", "small"), "Refresh");
+      panel.replaceChildren(el("div", { class: "cx-menu-title" }, "Usage of your plans"),
+        ...(plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
+        el("div", { class: "cx-use-foot" }, el("small", {}, data.checking ? "Asking your plans…" : "As your AIs said it last"), refreshBtn));
+      place(panel, anchor, "down");  // its height changed
+      if (data.checking && tries++ < 12) setTimeout(() => draw(false), 1500);
+    };
+    draw(true);
+  }
+
   function appMenu(e) {
+    const anchor = e.currentTarget;
     const phone = App.phoneState || {};
     const link = App.abdohLink || {};
     const shared = Boolean(phone.tailscale && phone.tailscale.shared);
@@ -1469,6 +1535,7 @@
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
+        { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
         { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
@@ -1481,6 +1548,7 @@
     const byFolder = new Map();
     for (const f of state.folders) byFolder.set(f.path, { folder: f, chats: [] });
     for (const chat of state.chats) {
+      if (chat.kind === "theme") continue;  // a theme's chat opens from Settings → Themes
       if (filter && !String(chat.title).toLowerCase().includes(filter)) continue;
       if (!byFolder.has(chat.folder)) byFolder.set(chat.folder, { folder: { path: chat.folder, name: chat.folder.split(/[\\/]/).pop(), exists: true }, chats: [] });
       byFolder.get(chat.folder).chats.push(chat);
@@ -1652,6 +1720,11 @@
       icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null);
   }
 
+  /* A chat where the user's AI makes one of their themes (it isn't in the projects list). */
+  function isThemeChat(chat) {
+    return Boolean(chat && (chat.theme || ((C.state || {}).chats || []).some((c) => c.id === chat.id && c.kind === "theme")));
+  }
+
   function chatView() {
     const chat = C.chat;
     const git = C.git[chat.folder];
@@ -1659,8 +1732,11 @@
     const head = el("header", { class: "cx-head" },
       el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
       appMenuButton("cx-app-menu-head"),
-      el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
-        icon("folder"), chat.folder.split(/[\\/]/).pop()),
+      isThemeChat(chat)
+        ? el("button", { class: "cx-chip", type: "button", title: "Back to your themes (Settings → Themes)", onclick: () => window.openCodohSettings("themes") },
+          icon("palette"), "Themes")
+        : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
+          icon("folder"), chat.folder.split(/[\\/]/).pop()),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
@@ -1807,6 +1883,7 @@
       if (res && res.needs_download && window.openCodohSettings) window.openCodohSettings("voice");
       return;
     }
+    if (C.tidying) dropTidy();
     C.dictating = true;
     C.dictateStart = Date.now();
     const box = $("#cx-input");
@@ -1833,7 +1910,8 @@
     } finally { C.dictatePeek = false; }
   }
 
-  /* `text` where the dictation goes, with what was typed around it; the caret after it. */
+  /* `text` where the dictation goes, with what was typed around it; the caret after it. It's
+     grey until it's final: the AI tidies it first (story 294). */
   function putDictation(text) {
     const box = $("#cx-input");
     const around = C.dictateAround;
@@ -1841,11 +1919,52 @@
     const lead = text && around.before && !/\s$/.test(around.before) ? " " : "";
     const trail = text && around.after && !/^\s/.test(around.after) ? " " : "";
     box.value = `${around.before}${lead}${text}${trail}${around.after}`;
-    const caret = around.before.length + lead.length + text.length;
+    const start = around.before.length + lead.length;
+    C.pending = text ? { start, end: start + text.length } : null;
+    const caret = start + text.length;
     box.setSelectionRange(caret, caret);
     box.style.height = "auto";
     box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
     box.scrollTop = box.scrollHeight;
+    drawMirror(box);
+  }
+
+  /* The orchestrator makes what was said a clean message; meanwhile it shimmers, grey. Typing,
+     Escape or a new dictation drop it: the words as heard stay. */
+  async function tidyDictation(raw) {
+    const box = $("#cx-input");
+    if (!box || !C.pending) return;
+    const token = (C.tidyToken = (C.tidyToken || 0) + 1);
+    C.tidying = true;
+    drawMirror(box);
+    updateSend();
+    const late = new Promise((resolve) => setTimeout(() => resolve(null), 9000));
+    const res = await Promise.race([call("codoh_tidy_dictation", raw), late]);
+    if (token !== C.tidyToken || !C.pending || !box.isConnected) return;
+    const p = C.pending;
+    if (res && res.ok && res.text && box.value.slice(p.start, p.end) === raw) {
+      box.value = `${box.value.slice(0, p.start)}${res.text}${box.value.slice(p.end)}`;
+      const caret = p.start + res.text.length;
+      box.setSelectionRange(caret, caret);
+      box.style.height = "auto";
+      box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    }
+    finishTidy(box);
+  }
+
+  function dropTidy() {
+    C.tidyToken = (C.tidyToken || 0) + 1;
+    const box = $("#cx-input");
+    if (box) finishTidy(box, false);
+  }
+
+  function finishTidy(box, sendNow = true) {
+    C.tidying = false;
+    C.pending = null;
+    const go = sendNow && C.sendWhenTidy;
+    C.sendWhenTidy = false;
+    typedChanged(box);
+    if (go && (box.value.trim() || C.attachments.length)) send(box.value, C.running ? C.route : "");
   }
 
   async function finishDictation(cancel = false) {
@@ -1859,7 +1978,7 @@
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
-    const restore = () => { if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } };
+    const restore = () => { C.pending = null; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
     if (!res || !res.ok) { restore(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
     const text = String(res.text || "").trim();
@@ -1870,12 +1989,14 @@
     C.dictateAround = null;
     box.focus();
     updateSend();
+    tidyDictation(text);
   }
 
   function updateDictateButton() {
     const btn = $("#cx-mic");
     const cancelBtn = $("#cx-mic-cancel");
     if (!btn) return;
+    refit();
     btn.classList.toggle("recording", C.dictating);
     if (cancelBtn) cancelBtn.hidden = !C.dictating;
     if (C.dictating) {
@@ -1893,7 +2014,7 @@
     const chat = C.chat;
     const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
-    box.addEventListener("input", () => { resize(); typedChanged(box); mentionList(box); });
+    box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
     box.addEventListener("focus", () => loadPaths());
@@ -1905,6 +2026,13 @@
     });
     box.addEventListener("keydown", (e) => {
       if (C.mention && mentionKey(e, box)) return;
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidying) {  // sent when the tidy-up is in
+        e.preventDefault();
+        C.sendWhenTidy = true;
+        updateSend();
+        return;
+      }
+      if (e.key === "Escape" && C.tidying) { e.preventDefault(); dropTidy(); return; }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {  // while it works: the route pill's way (story 240)
         e.preventDefault();
         if (C.running && (e.ctrlKey || e.metaKey)) send(box.value, "steer");
@@ -1914,39 +2042,32 @@
       if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
     });
-    const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
-    const effort = EFFORTS.find((e) => e[0] === (chat.effort || "")) || EFFORTS[0];
-    const target = C.queueTarget;
-    const modelPill = el("button", {
-      class: `cx-pill${target ? " queue-target" : ""}`, id: "cx-model-pill", type: "button",
-      title: target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`,
-      onclick: modelMenu,
-    }, el("span", { class: `cx-dot ${target ? target.agent : chat.agent}` }),
-    target ? `Next → ${target.name}` : modelName(chat), icon("down", "small"));
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
-      el("div", { class: "cx-bar" },
-        modelPill,
-        el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
-          icon(mode[3]), mode[1], icon("down", "small")),
-        el("button", { class: "cx-pill", id: "cx-where-pill", type: "button", title: chat.where_note || "Where it runs", onclick: whereMenu },
-          icon(whereOf(chat)[3]), (chat.where || "local") === "local" ? "Here" : whereOf(chat)[0] === "cloud" ? "Cloud" : "Auto", icon("down", "small")),
-        el("button", { class: "cx-pill", id: "cx-effort-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
-          icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
-        el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
+      el("div", { class: "cx-bar", id: "cx-bar" },
+        el("div", { class: "cx-bar-left" },
+          el("button", { class: "cx-pill", id: "cx-model-pill", type: "button", onclick: modelMenu }),
+          el("button", { class: "cx-pill cx-tunable", id: "cx-mode-pill", type: "button", onclick: modeMenu }),
+          el("button", { class: "cx-pill cx-tunable", id: "cx-where-pill", type: "button", onclick: whereMenu }),
+          el("button", { class: "cx-pill cx-tunable", id: "cx-effort-pill", type: "button", onclick: effortMenu }),
+          el("button", { class: "cx-pill", id: "cx-tune-pill", type: "button", onclick: tuneMenu }),
+          el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip"))),
         el("span", { class: "spacer" }),
         el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
-          icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small")),
+          icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
-        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value, C.running ? C.route : "")) }, icon("send"))));
+        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
+          if (C.tidying) { C.sendWhenTidy = true; updateSend(); return; }
+          if (C.running && !box.value.trim() && !C.attachments.length) stop(); else send(box.value, C.running ? C.route : "");
+        } }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
     wrap.addEventListener("drop", (e) => {
@@ -1957,9 +2078,147 @@
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
     });
     const footer = el("footer", { class: "cx-composer" }, wrap);
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); });
+    fillPills(footer);
+    if (C.barWatch) C.barWatch.disconnect();
+    if (window.ResizeObserver) {
+      C.barWatch = new ResizeObserver(() => requestAnimationFrame(fitBar));
+      C.barWatch.observe(wrap);
+    }
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); fitBar(); });
     return footer;
   }
+
+  /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
+
+  const MODE_SHORT = { ask: "Ask", auto_edit: "Edit", plan: "Plan", full: "Full" };
+  const WHERE_SHORT = { local: "Here", cloud: "Cloud", auto: "Auto" };
+  const label = (full, short) => el("span", { class: "cx-pill-label" },
+    el("span", { class: "full" }, full), short ? el("span", { class: "short" }, short) : null);
+
+  /* ---------- effort: only what the model has (story 292) ---------- */
+
+  const EFFORT_LABEL = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  const EFFORT_SHORT = { ...EFFORT_LABEL, xhigh: "X-High" };
+
+  /* The model list's entry for a chat's (or a step's) model: `by` has account and model. */
+  function modelEntry(by) {
+    const list = groupOf(by.account).models || [];
+    const id = by.model || (by.account === "claude" ? "default" : (list[0] || {}).id);
+    return list.find((m) => m.id === id || (m.ids || []).includes(id)) || null;
+  }
+
+  /* The efforts the model has: a list ([] when it has none), or null when it didn't say. */
+  function effortsOf(by) {
+    const m = modelEntry(by);
+    return m && Array.isArray(m.efforts) ? m.efforts : null;
+  }
+
+  /* The effort in use: the one picked, or the one an old chat's model is fixed to. */
+  function chosenEffort(by, effort) {
+    if (effort) return effort;
+    const m = modelEntry(by);
+    if (m && m.variants && by.model && by.model !== m.id) {
+      return Object.keys(m.variants).find((k) => m.variants[k] === by.model) || "";
+    }
+    return "";
+  }
+
+  /* What an effort pill says: {label, short, title, none (no effort to pick)}. */
+  function effortInfo(by, effort = by.effort || "") {
+    const efforts = effortsOf(by);
+    if (efforts && !efforts.length) {
+      const fixed = /\((minimal|low|medium|high|x-?high|max)\)\s*$/i.test(modelName(by));
+      return { label: "Effort", short: "", none: true,
+        title: fixed ? "This model's effort is part of its name" : "This model has no effort setting" };
+    }
+    const now = chosenEffort(by, effort);
+    const m = modelEntry(by);
+    if (now) return { label: EFFORT_LABEL[now] || now, short: EFFORT_SHORT[now] || now, title: `Effort: ${EFFORT_LABEL[now] || now}`, none: false };
+    const auto = m && m.default_effort ? `Auto: ${EFFORT_LABEL[m.default_effort] || m.default_effort}, this model's default` : "How hard it thinks: the model's own default";
+    return { label: "Effort", short: "", title: auto, none: false };
+  }
+
+  /* The effort menu's section for a chat or a step. `run(value)` saves the choice. */
+  function effortSection(by = C.chat, effort = (C.chat && C.chat.effort) || "", run = (value) => configure({ effort: value }), title = "How hard it thinks") {
+    const efforts = effortsOf(by);
+    if (efforts && !efforts.length) return { title, empty: effortInfo(by, effort).title + "." };
+    const list = efforts ? efforts.map((e) => [e, EFFORT_LABEL[e] || e]) : EFFORTS.slice(1);
+    const m = modelEntry(by);
+    const now = chosenEffort(by, effort);
+    const autoLine = m && m.default_effort ? `${EFFORT_LABEL[m.default_effort] || m.default_effort}, the model's default` : "The model's own default";
+    return { title, options: [["", "Auto"], ...list].map(([value, name], i) => ({
+      label: name,
+      line: value === "" ? autoLine : i === list.length && list.length > 1 ? "Slowest, uses more of your plan" : i === 1 && list.length > 1 ? "Quickest" : "",
+      selected: now === value, run: () => run(value),
+    })) };
+  }
+
+  /* The model, mode, where and effort pills (and the one that holds the last three when the box
+     is narrow) show the chat's settings. `root`: the composer, before it's on the page. */
+  function fillPills(root = document) {
+    const chat = C.chat;
+    if (!chat) return;
+    const q = (id) => root.querySelector(`#${id}`);
+    const target = C.queueTarget;
+    const model = q("cx-model-pill");
+    if (model) {
+      const name = target ? `Next → ${target.name}` : modelName(chat);
+      model.classList.toggle("queue-target", Boolean(target));
+      model.title = target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`;
+      model.setAttribute("aria-label", model.title);
+      model.replaceChildren(el("span", { class: `cx-dot ${target ? target.agent : chat.agent}` }), el("span", { class: "cx-pill-name" }, name), icon("down", "small"));
+    }
+    const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
+    const where = whereOf(chat);
+    const whereWord = WHERE_SHORT[where[0]] || "Here";
+    const effort = effortInfo(chat);
+    const modePill = q("cx-mode-pill");
+    if (modePill) {
+      modePill.className = `cx-pill cx-tunable mode-${chat.mode}`;
+      modePill.title = `${mode[1]}: ${mode[2]}`;
+      modePill.setAttribute("aria-label", `Mode: ${mode[1]}`);
+      modePill.replaceChildren(icon(mode[3]), label(mode[1], MODE_SHORT[mode[0]]), icon("down", "small"));
+    }
+    const wherePill = q("cx-where-pill");
+    if (wherePill) {
+      wherePill.title = chat.where_note || `Where it runs: ${where[1]}`;
+      wherePill.setAttribute("aria-label", `Where it runs: ${where[1]}`);
+      wherePill.replaceChildren(icon(where[3]), label(whereWord), icon("down", "small"));
+    }
+    const effortPill = q("cx-effort-pill");
+    if (effortPill) {
+      effortPill.classList.toggle("none", effort.none);
+      effortPill.title = effort.title;
+      effortPill.setAttribute("aria-label", effort.title);
+      effortPill.replaceChildren(icon("gauge"), label(effort.label, effort.short), icon("down", "small"));
+    }
+    const tune = q("cx-tune-pill");
+    if (tune) {
+      tune.className = `cx-pill mode-${chat.mode}`;
+      const words = `${MODE_SHORT[mode[0]] || mode[1]} · ${whereWord} · ${effort.short || "Auto"}`;
+      tune.title = `${mode[1]} · runs ${where[1].toLowerCase()} · ${effort.title}`;
+      tune.setAttribute("aria-label", `Mode, where it runs and effort: ${words}`);
+      tune.replaceChildren(icon(mode[3]), icon(where[3]), icon("gauge"), el("span", { class: "cx-tune-text" }, words), icon("down", "small"));
+    }
+    requestAnimationFrame(fitBar);
+  }
+
+  /* Everything on one row: when it doesn't fit, the hint goes, then the labels get short, then
+     mode, where and effort become one pill, then that pill shows only icons, then the model's
+     name gets shorter ("…"). Measured, so it works with any theme's fonts. */
+  const FIT = ["fit1", "fit2", "fit3", "fit4", "fit5"];
+  function fitBar() {
+    const box = document.querySelector(".cx-composer .cx-box");
+    const bar = box && box.querySelector(".cx-bar");
+    if (!bar || !bar.isConnected) return;
+    box.classList.remove(...FIT);
+    const over = () => bar.scrollWidth > bar.clientWidth + 1;
+    for (const level of FIT) {
+      if (!over()) break;
+      box.classList.add(level);
+    }
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBar());
 
   function updateSend() {
     const button = $("#cx-send");
@@ -1969,19 +2228,30 @@
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     button.classList.toggle("stop", stopping);
-    button.title = stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
-    button.replaceChildren(icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
+    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
+    button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
     const pill = $("#cx-route-pill");
     if (pill) {
       pill.hidden = !C.running || Boolean(C.queueTarget);
       pill.className = `cx-pill cx-route-pill route-${C.route}`;
-      pill.replaceChildren(icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small"));
+      pill.replaceChildren(icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small"));
+      pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
     }
     box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
       : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
     const hint = $("#cx-hint");
     if (hint) hint.textContent = C.running ? (typed ? `${C.queueTarget ? `Enter to queue for ${C.queueTarget.name}` : route.hint} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+    refit();
+  }
+
+  /* Fit the row again when what's on it changed (not on every key). */
+  function refit() {
+    const pill = $("#cx-route-pill"), hint = $("#cx-hint");
+    const sig = [pill && pill.hidden, C.route, hint && hint.textContent, C.dictating, Boolean(C.queueTarget)].join("|");
+    if (sig === C.fitSig) return;
+    C.fitSig = sig;
+    requestAnimationFrame(fitBar);
   }
 
   /* ---------- @ a file or folder: the list above the message box (story 236) ---------- */
@@ -2022,23 +2292,40 @@
   function typedChanged(box) {
     updateSend();
     cloudHint(box.value);
-    const found = MN.spans(box.value, knownPath);
-    const mirror = $("#cx-input-mirror");
-    if (mirror) {
-      const parts = [];
-      let at = 0;
-      for (const m of found) {
-        parts.push(box.value.slice(at, m.start), el("mark", {}, box.value.slice(m.start, m.end)));
-        at = m.end;
-      }
-      parts.push(`${box.value.slice(at)}\n`);
-      mirror.replaceChildren(...parts);
-      mirror.scrollTop = box.scrollTop;
-      box.classList.toggle("has-mentions", found.length > 0);
-    }
+    const found = drawMirror(box);
     const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
     const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));
     if (key(pointed) !== key(C.pointed || [])) { C.pointed = pointed; renderAttachments(); }
+  }
+
+  /* The layer behind the box: the @mentions marked, or while dictated words aren't final, the
+     whole message drawn there with those words grey (a textarea can't colour its text). */
+  function drawMirror(box) {
+    const found = MN.spans(box.value, knownPath);
+    const mirror = $("#cx-input-mirror");
+    if (!mirror) return found;
+    const pend = C.pending && C.pending.end <= box.value.length ? C.pending : null;
+    const v = box.value;
+    if (pend) {
+      mirror.replaceChildren(v.slice(0, pend.start), el("span", { class: "cx-pending" }, v.slice(pend.start, pend.end)), `${v.slice(pend.end)}\n`);
+    } else {
+      const parts = [];
+      let at = 0;
+      for (const m of found) {
+        parts.push(v.slice(at, m.start), el("mark", {}, v.slice(m.start, m.end)));
+        at = m.end;
+      }
+      parts.push(`${v.slice(at)}\n`);
+      mirror.replaceChildren(...parts);
+    }
+    const wrap = mirror.parentElement;
+    if (wrap) {
+      wrap.classList.toggle("pending", Boolean(pend));
+      wrap.classList.toggle("tidying", Boolean(pend && C.tidying));
+    }
+    mirror.scrollTop = box.scrollTop;
+    box.classList.toggle("has-mentions", !pend && found.length > 0);
+    return found;
   }
 
   /* A chip's ×: its mention leaves the message. */
@@ -2192,6 +2479,17 @@
       }
       for (const o of (section.options || []).filter(Boolean)) menu.append(item(o));
     }
+    place(menu, anchor, where);
+    const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-item");
+    if (first) first.focus();
+  }
+
+  /* A menu or panel on the page, next to `anchor`: it closes on a click elsewhere or Escape. */
+  function place(menu, anchor, where = "up") {
+    if (C.menu && C.menu.menu === menu) {  // placed again (its size changed)
+      document.removeEventListener("mousedown", C.menu.away);
+      document.removeEventListener("keydown", C.menu.key, true);
+    }
     document.body.append(menu);
     if (where === "list") {
       const room = () => window.innerHeight - anchor.getBoundingClientRect().bottom - 14;
@@ -2210,8 +2508,6 @@
     const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); } };
     setTimeout(() => { if (!menu.isConnected) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
     C.menu = { menu, anchor, away, key };
-    const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-item");
-    if (first) first.focus();
   }
 
   function closeMenu() {
@@ -2231,17 +2527,12 @@
       const modelId = id === "default" && account === "claude" ? "" : id;
       if (C.running) {
         C.queueTarget = { account, model: modelId, name: name || id, agent: agent || account };
-        const pill = $("#cx-model-pill");
-        if (pill) {
-          pill.classList.add("queue-target");
-          pill.title = `Next queued message goes to ${C.queueTarget.name}`;
-          pill.replaceChildren(el("span", { class: `cx-dot ${C.queueTarget.agent}` }), `Next → ${C.queueTarget.name}`, icon("down", "small"));
-        }
+        fillPills();
         updateSend();
         return;
       }
       C.queueTarget = null;
-      configure({ model: `${account}:${modelId}` });
+      configure({ model: `${account}:${modelId}` }).then(() => keepEffort(name || id));
     };
     const sections = groups().map((g) => {
       const list = g.models || [];
@@ -2249,9 +2540,10 @@
       const activeModel = C.running && C.queueTarget ? C.queueTarget.model : chat.model;
       const current = activeAccount === g.account ? (activeModel || (g.account === "claude" ? "default" : (list[0] || {}).id)) : null;
       const options = g.ready ? list.map((m, i) => ({
-        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id,
+        label: m.name, id: m.id, dot: m.agent || g.agent, selected: current === m.id || (m.ids || []).includes(current),
         run: () => pick(g.account, m.id, m.name, m.agent || g.agent),
         line: g.account === "openrouter" ? [m.line, `in ${AGENT[m.agent] || m.agent}`].filter(Boolean).join(" · ")
+          : m.variants ? [`Efforts: ${m.efforts.map((e) => EFFORT_LABEL[e] || e).join(", ")}`, m.line].filter(Boolean).join(" · ")
           : m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""),
       })) : [];
       const empty = !g.ready ? (g.why || "Not connected.") : g.error || (options.length ? null : "Loading…");
@@ -2275,10 +2567,22 @@
     popover(anchor, sections);
   }
 
+  function modeSection() {
+    return { title: "How Codoh may act", options: MODES.map(([value, name, line, ic]) => ({
+      label: name, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
+    })) };
+  }
+
   function modeMenu(e) {
-    popover(e.currentTarget, [{ title: "How Codoh may act", options: MODES.map(([value, label, line, ic]) => ({
-      label, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
-    })) }]);
+    popover(e.currentTarget, [modeSection()]);
+  }
+
+  /* The box is narrow: mode, where it runs and effort in one menu. */
+  async function tuneMenu(e) {
+    const pill = e.currentTarget, id = C.chatId;
+    const where = await whereSection();
+    if (C.chatId !== id || !pill.isConnected) return;
+    popover(pill, [modeSection(), where, effortSection()]);
   }
 
   const WHERE = [
@@ -2295,8 +2599,13 @@
 
   async function whereMenu(e) {
     const pill = e.currentTarget, id = C.chatId;
-    const info = (await call("codoh_where", id)) || {};
+    const section = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
+    popover(pill, [section]);
+  }
+
+  async function whereSection() {
+    const info = (await call("codoh_where", C.chatId)) || {};
     const options = WHERE.map(([value, label, line, ic]) => ({
       label, icon: ic, selected: (C.chat.where || "local") === value,
       line: value === "cloud" && info.why_not ? info.why_not : line,
@@ -2304,7 +2613,7 @@
       run: () => configure({ where: value }),
     }));
     if (info.setup) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => cloudSetup(info.agent) });
-    popover(pill, [{ title: "Where it runs", options }]);
+    return { title: "Where it runs", options };
   }
 
   /* A long job typed for a chat that runs here: one tap sends it to the cloud instead. */
@@ -2329,10 +2638,25 @@
   }
 
   function effortMenu(e) {
-    popover(e.currentTarget, [{ title: "How hard it thinks", options: EFFORTS.map(([value, label]) => ({
-      label, line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
-      selected: (C.chat.effort || "") === value, run: () => configure({ effort: value }),
-    })) }]);
+    popover(e.currentTarget, [effortSection()]);
+  }
+
+  /* Another model: the effort it doesn't have becomes the nearest one it has (story 292). */
+  function keepEffort(name) {
+    const chat = C.chat;
+    const effort = chat && chat.effort;
+    if (!effort) return;
+    const efforts = effortsOf(chat);
+    if (!efforts) return;
+    if (!efforts.length) { configure({ effort: "" }); return; }
+    if (efforts.includes(effort)) return;
+    const order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+    const at = order.indexOf(effort);
+    const near = efforts.filter((e) => order.includes(e))
+      .sort((a, b) => Math.abs(order.indexOf(a) - at) - Math.abs(order.indexOf(b) - at) || order.indexOf(b) - order.indexOf(a))[0];
+    if (!near) return;
+    configure({ effort: near });
+    toast(`${name} has ${efforts.map((e) => EFFORT_LABEL[e] || e).join(" and ")}: using ${EFFORT_LABEL[near] || near}.`);
   }
 
   async function configure(changes) {
@@ -2435,7 +2759,7 @@
   }
 
   function refreshInspector() {
-    if (C.inspectorTab === "files") { C.treeCache.clear(); loadTree(""); }
+    if (C.inspectorTab === "files") reloadTree();
     else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1, 300, C.preview.focusEnd || 0);
     else if (C.inspectorTab === "changes") loadChanges();
   }
@@ -2465,6 +2789,7 @@
       const input = $("#cx-tree-search");
       if (input) input.value = "";
     }
+    if (!rel && !C.treeCache.has("") && C.treeOpen.size) return reloadTree();  // keep the open folders
     if (!C.treeCache.has(rel)) {
       const result = await call("codoh_tree", C.chat.folder, rel);
       if (!result || !result.ok) {
@@ -2475,6 +2800,72 @@
       C.treeCache.set(rel, result.entries || []);
     }
     drawTree();
+  }
+
+  /* The tree again from the disk: the top and every open folder, with one look at git.
+     An open folder that's gone closes. */
+  async function reloadTree() {
+    if (!C.chat) return;
+    const folder = C.chat.folder;
+    if (C.treeFolder !== folder) return loadTree("");
+    const rels = ["", ...C.treeOpen];
+    const res = await call("codoh_tree_many", folder, rels);
+    if (!res || !res.ok || !C.chat || C.chat.folder !== folder) return;
+    const cache = new Map();
+    for (const rel of rels) {
+      const listed = res.dirs && res.dirs[rel];
+      if (listed && listed.ok) cache.set(rel, listed.entries || []);
+      else if (rel) C.treeOpen.delete(rel);
+    }
+    C.treeCache = cache;
+    if (C.inspectorTab !== "files") return;
+    if (C.treeFilter.trim()) { loadTreeSearch(); return; }
+    const root = res.dirs && res.dirs[""];
+    const list = $("#cx-tree-list");
+    if (!cache.has("") && list) list.replaceChildren(el("p", { class: "cx-side-empty" }, (root && root.error) || "Couldn't read folder."));
+    else drawTree();
+  }
+
+  /* The previewed file again, where you were reading: it was saved, deleted or moved outside. */
+  async function reloadPreview() {
+    const p = C.preview;
+    if (!p || !p.path) return;
+    const body = $("#cx-pane-preview .cx-prev-body");
+    const top = body ? body.scrollTop : 0;
+    await openFilePreview(p.path, p.focus || 1, 300, p.focusEnd || 0, true);
+    const again = $("#cx-pane-preview .cx-prev-body");
+    if (again) again.scrollTop = top;
+  }
+
+  /* The files panel follows the disk (a file deleted in Explorer goes, one saved in an editor
+     reloads): every 2 s while it shows, and when Codoh's window comes back, it asks for cheap
+     stamps of the folders in the tree and of the previewed file, and reloads only what changed. */
+  function watchFiles(soon = false) {
+    clearTimeout(C.filesTimer);
+    if (C.visible) C.filesTimer = setTimeout(checkFiles, soon ? 0 : 2000);
+  }
+
+  async function checkFiles() {
+    try {
+      if (C.visible && !document.hidden && C.chat && C.changesOpen) await filesChanged();
+    } catch (e) { /* the next check tries again */ }
+    watchFiles();
+  }
+
+  async function filesChanged() {
+    const folder = C.chat.folder;
+    const tree = C.inspectorTab === "files" && C.treeFolder === folder && C.treeCache.has("");
+    const file = C.inspectorTab === "preview" && C.preview && C.preview.path ? C.preview.path : "";
+    const rels = tree ? [...C.treeCache.keys()] : [];
+    if (!rels.length && !file) return;
+    const res = await call("codoh_tree_stamps", folder, rels, file);
+    if (!res || !res.ok || !C.chat || C.chat.folder !== folder) return;
+    const before = C.stamps && C.stamps.folder === folder ? C.stamps : { dirs: {} };
+    const dirsMoved = rels.some((r) => r in before.dirs && before.dirs[r] !== res.dirs[r]);
+    const fileMoved = file && before.path === file && before.file !== res.file;
+    C.stamps = { folder, dirs: { ...before.dirs, ...res.dirs }, path: file || before.path, file: file ? res.file : before.file };
+    if (dirsMoved) await reloadTree();
+    if (fileMoved) await reloadPreview();
   }
 
   async function loadTreeSearch() {
@@ -2560,23 +2951,26 @@
     toast(`Attached ${res.attachment.name}`);
   }
 
-  async function openFilePreview(relPath, line = 1, limit = 300, end = 0) {
+  async function openFilePreview(relPath, line = 1, limit = 300, end = 0, quiet = false) {
     if (!C.chat) return;
     const rel = toRelPath(relPath);
     line = Number(line || 1);
     end = Number(end || 0) > line ? Number(end) : 0;
     if (end) limit = Math.max(limit, end - line + 120);  // the whole block, and some around it
-    C.inspectorTab = "preview";
-    C.changesOpen = true;
-    syncInspectorChips();
-    const pane = $("#cx-pane-preview");
-    if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+    if (!quiet) {  // quiet: the same file again (it changed on the disk), in place
+      C.inspectorTab = "preview";
+      C.changesOpen = true;
+      syncInspectorChips();
+      const pane = $("#cx-pane-preview");
+      if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+    }
     const markdownFile = isMarkdownFile(rel);
     const [result, doc] = await Promise.all([
       call("codoh_read_file", C.chat.folder, rel, end ? Math.round((line + end) / 2) : line, limit),
       markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
     ]);
     if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
+    if (quiet && (C.inspectorTab !== "preview" || !C.preview || C.preview.path !== rel)) return;
     // a line asked for (a file:line link): the source, at that line
     C.docLine = markdownFile && Number(line || 1) > 1;
     if (!result || !result.ok) {
@@ -2732,14 +3126,15 @@
       el("button", { type: "button", class: asDoc ? "" : "on", onclick: () => setDocView("source") }, "Source")) : null;
     const bar = el("div", { class: "cx-prev-bar" },
       switcher,
+      p.external ? el("span", { class: "cx-prev-outside", title: "This file isn't in the project folder: shown to read only" }, icon("folder", "small"), "Outside the project") : null,
       el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this file (Ctrl+F)", "aria-label": "Find in this file", onclick: () => openFind("preview") }, icon("search", "small")),
       rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
+      p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
         onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
+      p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
         onclick: () => insertMention(MN.token(p.path)) }, el("b", { class: "cx-at-ico" }, "@")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
         onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
@@ -4027,29 +4422,7 @@
       const modelChanged = C.chat && ["model", "agent", "account"].some((k) => k in result.chat && result.chat[k] !== C.chat[k]);
       C.chat = { ...C.chat, ...result.chat };
       if (renamed) { showName(C.chat.title); refreshState(); }
-      if (modeChanged) {
-        const modePill = $("#cx-mode-pill");
-        const modeInfo = MODES.find((m) => m[0] === C.chat.mode) || MODES[0];
-        if (modePill) {
-          modePill.className = `cx-pill mode-${C.chat.mode}`;
-          modePill.title = modeInfo[2];
-          modePill.replaceChildren(icon(modeInfo[3]), modeInfo[1], icon("down", "small"));
-        }
-      }
-      if (modelChanged && !C.queueTarget) {  // changed by voice or from the phone
-        const modelPill = $("#cx-model-pill");
-        if (modelPill) {
-          modelPill.title = `Model: ${modelName(C.chat)} (${agentName(C.chat.agent)}, your ${ACCOUNT[C.chat.account] || C.chat.account} plan)`;
-          modelPill.replaceChildren(el("span", { class: `cx-dot ${C.chat.agent}` }), modelName(C.chat), icon("down", "small"));
-        }
-      }
-      if (effortChanged) {
-        const effPill = $("#cx-effort-pill");
-        const effInfo = EFFORTS.find((e) => e[0] === (C.chat.effort || "")) || EFFORTS[0];
-        if (effPill) {
-          effPill.replaceChildren(icon("gauge"), effInfo[0] ? effInfo[1] : "Effort", icon("down", "small"));
-        }
-      }
+      if (modeChanged || effortChanged || (modelChanged && !C.queueTarget)) fillPills();  // by voice or the phone
     }
     const paneState = new Map();
     for (const pane of thread.querySelectorAll(".cx-stage-board .cx-step")) {
@@ -4443,6 +4816,7 @@
       render();
     }
     watchSetup();
+    watchFiles();
     setTimeout(async () => { const fresh = await call("codoh_models"); if (fresh) C.models = fresh; }, 4000);
   }
 
@@ -4454,8 +4828,13 @@
     clearTimeout(C.timer);
     clearTimeout(C.setupTimer);
     clearTimeout(C.termTimer);
+    clearTimeout(C.filesTimer);
     closeMenu();
   }
+
+  // back from Explorer or an editor: the files panel checks the disk at once
+  window.addEventListener("focus", () => { if (C.visible) watchFiles(true); });
+  document.addEventListener("visibilitychange", () => { if (C.visible && !document.hidden) watchFiles(true); });
 
   /* VS Code's keys while Codoh shows: Ctrl+B the chats list, Ctrl+Alt+B the panel, Ctrl+` the
      terminal; Esc leaves the whole-page panel. */
@@ -4493,6 +4872,16 @@
     /* Codoh's own list for a box outside this page (Settings): again closes it. */
     list: (anchor, sections) => { if (C.menu && C.menu.anchor === anchor) closeMenu(); else popover(anchor, sections, "list"); },
     closeList: closeMenu,
+    /* Text waiting in the message box (a theme's chat starts with it): the user goes on typing. */
+    draft: (text, chatId = "", tries = 0) => {
+      const input = $("#cx-input");
+      const ready = input && C.chat && (!chatId || (C.chat.id === chatId && C.chatId === chatId));
+      if (!ready) { if (tries < 40) setTimeout(() => window.Codoh.draft(text, chatId, tries + 1), 80); return; }
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(text.length, text.length);
+    },
     open: (id) => {
       if (id) {
         C.chatId = id;
