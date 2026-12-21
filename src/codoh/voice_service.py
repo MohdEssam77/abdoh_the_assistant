@@ -1,8 +1,9 @@
 """Standalone Codoh voice service: spoken notices, live dictation, and Abdoh coordination.
 
-When Abdoh is running and the localhost bridge is enabled, Codoh hands spoken notices to
-Abdoh's speaker queue via ``POST /ipc/speak`` so Piper is never loaded twice in RAM and the
-two apps never talk over each other. During live dictation, Codoh notifies Abdoh via
+Codoh says its own notices with its own voice, whether Abdoh runs or not (story 301): one
+notification and one voice per Codoh event. When Abdoh runs, Codoh first asks it (``GET
+/ipc/ping``, ``talking``) and waits while Abdoh talks or hears the user, so the two never talk
+over each other. During live dictation, Codoh notifies Abdoh via
 ``POST /ipc/mic`` (``busy: true`` / ``busy: false``) so Abdoh pauses wake-word listening
 while Codoh uses the microphone, and says so again every minute: Abdoh listens again by itself
 after 3 minutes without a word from Codoh (it may have crashed).
@@ -54,6 +55,8 @@ from codoh.config import BUNDLE_DIR
 log = logging.getLogger(__name__)
 
 HANDOFF_TIMEOUT = 1.5
+ABDOH_WAIT_SECONDS = 20.0  # Codoh waits at most this long for Abdoh to stop talking
+ABDOH_WAIT_STEP = 0.5
 DICTATION_TICK = 0.25
 MIC_LEASE_RENEW = 60.0  # seconds; well within Abdoh's MIC_LEASE_TTL (abdoh/ipc_server.py)
 _SENTINEL = object()
@@ -90,6 +93,7 @@ class CodohVoiceService:
     ) -> None:
         self.cfg = cfg
         self._ipc = ipc_client if ipc_client is not None else LocalBridgeClient("abdoh")
+        self.abdoh_wait = ABDOH_WAIT_SECONDS  # tests make it short
         self._speaker_factory = speaker_factory
         self._mic_factory = mic_factory
         self._transcriber_factory = transcriber_factory
@@ -137,19 +141,24 @@ class CodohVoiceService:
                 self._speaker = factory(self.cfg)
             return self._speaker
 
-    def _try_abdoh_handoff(self, text: str) -> bool:
+    def _abdoh_talking(self) -> bool:
+        """Abdoh runs and is talking or hearing the user right now."""
         if not getattr(self.cfg, "abdoh_bridge", True):
             return False
         try:
-            resp = self._ipc.post(
-                "/ipc/speak",
-                {"text": text, "source": "codoh"},
-                timeout=HANDOFF_TIMEOUT,
-            )
+            resp = self._ipc.get("/ipc/ping", timeout=HANDOFF_TIMEOUT)
         except Exception:
-            log.debug("Abdoh speaker handoff failed", exc_info=True)
+            log.debug("Couldn't ask Abdoh whether it's talking", exc_info=True)
             return False
-        return isinstance(resp, dict) and bool(resp.get("ok"))
+        return isinstance(resp, dict) and bool(resp.get("talking"))
+
+    def _wait_for_abdoh(self) -> None:
+        """Wait while Abdoh talks (at most `abdoh_wait` seconds), then speak anyway."""
+        waited = 0.0
+        while waited < self.abdoh_wait and self._abdoh_talking():
+            if self._closed.wait(ABDOH_WAIT_STEP):
+                return
+            waited += ABDOH_WAIT_STEP
 
     def speak_notice(
         self,
@@ -158,8 +167,8 @@ class CodohVoiceService:
     ) -> bool:
         """Speak a short Codoh notification if voice alerts are enabled.
 
-        Returns True if the notice was handed off to Abdoh or queued for local speech,
-        False if muted, empty, closed, or already stale according to ``still``.
+        Returns True if the notice was queued to be said (with Codoh's own voice), False if
+        muted, empty, closed, or already stale according to ``still``.
         """
         sentence = str(text or "").strip()
         if not sentence or self._closed.is_set():
@@ -175,9 +184,6 @@ class CodohVoiceService:
             except Exception:
                 log.debug("Notice staleness check failed", exc_info=True)
                 return False
-
-        if self._try_abdoh_handoff(sentence):
-            return True
 
         self._ensure_worker()
         self._queue.put((sentence, still))
@@ -272,6 +278,15 @@ class CodohVoiceService:
                             continue
                     except Exception:
                         log.debug("Notice staleness check failed in worker", exc_info=True)
+                        continue
+                self._wait_for_abdoh()
+                if self._closed.is_set():
+                    return
+                if still is not None:
+                    try:
+                        if not still():
+                            continue
+                    except Exception:
                         continue
                 try:
                     self._maybe_auto_download_piper()
