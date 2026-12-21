@@ -584,6 +584,68 @@ async def check_run_buttons(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return [f"Codoh's Run buttons: {line}" for line in found]
 
 
+async def check_palette(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl+K: an exact title comes first, and each kind opens its own thing (story 312)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+
+        async def search(text: str) -> list[str]:
+            await page.keyboard.press("Control+k")
+            box = page.locator(".cx-palette-box")
+            await box.wait_for()
+            await box.fill(text)
+            await page.wait_for_timeout(250)  # the files and scripts come in after
+            await box.fill(text)
+            rows = page.locator(".cx-palette-row")
+            return [
+                f"{await rows.nth(i).locator('.cx-palette-kind').inner_text()}: "
+                f"{await rows.nth(i).locator('b').inner_text()}"
+                for i in range(min(3, await rows.count()))
+            ]
+
+        top = await search("add a dark mode toggle")
+        if not top or top[0] != "Chat: Add a dark mode toggle":
+            found.append(f"an exact title isn't first: {top}")
+        await page.keyboard.press("Enter")
+        try:
+            await (
+                page.locator(".cx-topbar, .cx-main")
+                .get_by_text("Add a dark mode toggle")
+                .first.wait_for(timeout=3000)
+            )
+        except Exception:
+            found.append("Enter didn't open the chat")
+        top = await search("daycard")
+        if not top or top[0] != "File: DayCard.tsx":
+            found.append(f"the file isn't first: {top}")
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(".cx-pv-name", has_text="DayCard.tsx").wait_for(timeout=3000)
+        except Exception:
+            found.append("Enter didn't preview the file")
+        top = await search("run dev")
+        if not top or top[0] != "Run: Run dev":
+            found.append(f"the script isn't first: {top}")
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(".cx-term-tab", has_text="dev").wait_for(timeout=3000)
+        except Exception:
+            found.append("Enter didn't run the script")
+        top = await search("voice")
+        if not top or top[0] != "Settings: Voice & Dictation":
+            found.append(f"the settings page isn't first: {top}")
+        await page.keyboard.press("Escape")
+        if await page.locator(".cx-palette").count():
+            found.append("Esc didn't close it")
+        await context.close()
+    return [f"Codoh's Ctrl+K: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -609,6 +671,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_edit_from_here(browser, gate, at)
         found += await check_fork(browser, gate, at)
         found += await check_run_buttons(browser, gate, at)
+        found += await check_palette(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
