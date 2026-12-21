@@ -663,6 +663,13 @@ effort picks the nearest one and tells you.
 **Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
 The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
 
+**Agents** (in the box, next to the context ring): once the agent calls a subagent (Claude
+Code's Task, to search the web or look through the code), an **Agents** button shows with how
+many there are; it isn't there before (on a narrow window it's in the box's ⋯). It opens the
+**Agent map**: the chat's own agent (its model and how full its context is) and under it each
+subagent, with what it is doing now or how it ended, how many steps it took and how long. A
+click on one opens its card in the chat (its folded steps too) and shows it.
+
 **Usage** (the box's ⋯, and the phone's ⋯ menu): how much of each connected plan is used,
 with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT), Antigravity's (Gemini:
 each model's quota, asked with `agy usage --json`) and OpenRouter's credit.
@@ -742,6 +749,13 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
   already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
   chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
+- **The agents stay up to date** (Settings → AI → *Keep the agents up to date*, on by default,
+  `update_agents` in Codoh's `config.yaml`): a minute after Codoh starts and then every 6 hours,
+  Codoh runs `claude update` and `agy update`, and fetches a newer Codex release next to the one
+  in use (the two newest are kept). Then it asks each one for its models again, so a new model
+  shows in the pickers without you doing anything. An agent with a chat at work waits 15
+  minutes. Claude Code's copy inside VS Code's extension and a Codex you installed yourself are
+  left alone: VS Code and you keep those new.
 - **OpenRouter's models**, with your OpenRouter key (Settings → AI), paid from your OpenRouter
   credit: the model menu lists the ones that can use tools, with a search box (there are
   hundreds) and each one's price. Each runs in the agent of its maker: Anthropic's in **Claude
@@ -2150,7 +2164,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
 | `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |
 | `morning_brief_spoken` | `false` | Abdoh gives the brief at that time by itself, without waiting to be woken |
-| `duck_others` | `true` | Other apps go quieter while Abdoh listens and answers |
+| `duck_others` | `true` | Other apps go quieter (or pause) while Abdoh listens and answers, and while Codoh says a notice. Talk over either and they stay down until Abdoh has answered you |
 | `duck_percent` | `30` | ... to this share of their own volume |
 | `tts_rate` | `175` | Speaking speed |
 | `claude.connectors` | `[Gmail, Google Calendar]` | claude.ai connectors Claude may use (Claude Code only) |

@@ -24,6 +24,7 @@
     theme: params.get("theme") || "system",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
+    update_agents: true,
     orchestrator_account: "",
     orchestrator_model: "",
     steps_at_once: false,
@@ -88,6 +89,9 @@
     items: [
       item("user", { text: "The daily forecast shows NaN for the high and low temperature. Can you find out why and fix it?" }),
       item("assistant", { by: BY.opus, text: "Let me look at how the daily summary is computed." }),
+      // a subagent the agent called (the Agent map): its steps, how long it took
+      tool("task", "Find where the daily summary is built", { at: now - 3400, ended: now - 3319, steps: 4,
+        output: "dailySummary in src/forecast.ts builds each day from the hourly series; the tests are in src/forecast.test.ts." }),
       tool("search", "dailySummary", { detail: "in src" }),
       tool("read", "src/forecast.ts"),
       tool("read", "src/forecast.test.ts"),
@@ -118,6 +122,7 @@
       task,
       item("assistant", { by: BY.opus, text: "I'll add a `WeekView` next to `DayView`, reuse the hourly series for the sparklines, and wire it into the tabs." }),
       tool("read", "src/views/DayView.tsx"),
+      tool("task", "Check how the units toggle is wired", { status: "running", at: now - 42, steps: 3, doing: "Reading src/units.ts" }),
       tool("edit", "src/views/WeekView.tsx", { diff: "--- a/src/views/WeekView.tsx\n+++ b/src/views/WeekView.tsx\n@@ -0,0 +1,3 @@\n+export function WeekView({ days }: Props) {\n+  return <ul className=\"week\">{days.map(Day)}</ul>;\n+}" }),
       steer,
       ask,

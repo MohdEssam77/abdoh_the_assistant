@@ -201,3 +201,14 @@ console.log(JSON.stringify([groups, window.CodohSettings.modelGroups(null)]));
     assert {"value": "chatgpt::gpt-x", "name": "GPT X"} in models
     assert "gemini::gem" not in [m["value"] for m in models]  # that plan isn't set up
     assert nothing == []
+
+
+def test_the_agents_button_is_there_only_once_a_subagent_was_called():
+    js = (WEB_DIR / "codoh.js").read_text(encoding="utf-8")
+    assert 'id: "cx-agents", type: "button", hidden: true' in js  # none yet: no button
+    found = js[js.index("function subagents()") :][:300]
+    assert 'i.kind === "tool" && i.kind_of === "task"' in found  # each Task (Agent) card
+    drawn = js[js.index("function drawAgents()") :][:900]
+    assert "btn.hidden = !all.length" in drawn
+    applied = js[js.index("function apply(result") :]
+    assert "drawAgents();" in applied[: applied.index("\n  }\n")]  # with every update

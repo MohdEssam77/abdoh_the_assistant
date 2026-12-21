@@ -111,6 +111,7 @@ class CodohConfig:
     default_mode: str = "ask"  # ask | edit | plan | auto
     default_effort: str = ""  # "" | low | medium | high | max
     command_limit_minutes: int = 10  # an agent's command running longer is stopped (0: never)
+    update_agents: bool = True  # Claude Code, Codex and Antigravity kept up to date (new models)
 
     # Voice & Dictation
     voice_notify: bool = True

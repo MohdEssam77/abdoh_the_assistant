@@ -329,3 +329,94 @@ def test_a_notice_talked_over_never_leaves_the_thinking_tick_on(monkeypatch):
     daemon.stop_event.set()
     assert speaker.said == ["Heads up: swimming starts in 10 minutes."]
     assert not daemon.earcons.ticking and "tick:thinking" not in daemon.earcons.events
+
+
+class TalkedOverSpeaker(FakeSpeaker):
+    """While it says the notice, you talk over it, once (the main loop's watch hears you)."""
+
+    def __init__(self):
+        super().__init__()
+        self.daemon = None
+        self.heard = []
+
+    def say(self, text):
+        daemon, self.daemon = self.daemon, None
+        if daemon is not None:
+            self.heard.append(daemon._heard_voice(daemon.mic))
+        super().say(text)
+
+
+def test_music_paused_for_a_notice_stays_paused_while_you_answer_it(monkeypatch):
+    """The owner, 2026-12-21: a Codoh notice paused the music; saying "okay, I'm coming in a
+    bit" over it started the music again, and Abdoh's answer paused it once more."""
+    from test_ducking import FakeDucker
+
+    from abdoh import daemon as module
+
+    monkeypatch.setattr(module, "INTERRUPTION_WAIT_SECONDS", 0.05)
+    speaker = TalkedOverSpeaker()
+    router = Router()
+    router.replies = ["Sure, Codoh will wait."]
+    daemon = make(router, FakeWatch(), heard=["Okay, I am coming in a bit."], speaker=speaker)
+    order = []
+    daemon.ducker = FakeDucker(order)
+    speaker.daemon = daemon
+    daemon.say_later("Codoh wants to run a command. Allow it?")
+    for _ in range(300):
+        if speaker.heard and not daemon._handle_lock.locked():
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError("not talked over")
+    assert speaker.heard == ["Okay, I am coming in a bit."]
+    assert ("release",) not in order  # the music stays paused: your request comes next
+    assert daemon.talking()  # and nothing else is said before its answer
+    daemon._handle_spoken(speaker.heard[0])  # the main loop answers it
+    assert speaker.said[-1] == "Sure, Codoh will wait."
+    assert ("release",) not in order
+    daemon._unduck_unless_listening()  # the conversation is over: the music comes back
+    assert order[-1] == ("release",)
+    daemon.stop_event.set()
+
+
+def test_saying_thanks_over_a_notice_gives_the_music_back(monkeypatch):
+    from test_ducking import FakeDucker
+
+    from abdoh import daemon as module
+
+    monkeypatch.setattr(module, "INTERRUPTION_WAIT_SECONDS", 0.05)
+    speaker = TalkedOverSpeaker()
+    daemon = make(Router(), FakeWatch(), heard=["Okay, okay, all right, thanks."], speaker=speaker)
+    order = []
+    daemon.ducker = FakeDucker(order)
+    speaker.daemon = daemon
+    daemon.say_later("Codoh is done: Built.")
+    for _ in range(300):
+        if order and order[-1] == ("release",):
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError("the music stayed paused")
+    assert not daemon._your_turn
+    daemon.stop_event.set()
+
+
+def test_codohs_notice_holds_the_music_and_a_talk_with_abdoh_keeps_it_held():
+    from test_ducking import FakeDucker
+
+    daemon = make(Router(), FakeWatch())
+    order = []
+    daemon.ducker = FakeDucker(order)
+    daemon.hold_others(True)  # Codoh starts its sentence
+    assert order == [("duck", 30)] and daemon.talking()  # Abdoh's own notices wait meanwhile
+    daemon.hold_others(False)
+    assert order[-1] == ("release",)
+    order.clear()
+    daemon.hold_others(True)
+    daemon._recording = True  # you call Abdoh while Codoh talks
+    daemon.hold_others(False)
+    assert ("release",) not in order  # your conversation gives the music back when it ends
+    daemon._recording = False
+    daemon._unduck_unless_listening()
+    assert order[-1] == ("release",)
+    daemon.stop_event.set()

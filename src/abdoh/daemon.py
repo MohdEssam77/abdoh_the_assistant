@@ -243,6 +243,10 @@ class Daemon:
         self._turn_uncertain_wake = False  # woke faintly: don't let ambient chatter snowball
         self._replace_you = False  # next _handle_text replaces the pending You bubble in-place
         self._next_request: str | None = None  # said over a reply: handle it next
+        # You talked over Abdoh and your request comes next: paused music stays paused until it
+        # is answered (it played for the moment between, 2026-12-21)
+        self._your_turn = False
+        self._held = False  # Codoh is saying a notice with its own voice (hold_others)
         self._media_touched = False  # user asked Abdoh to control media: don't auto-resume it
         self._via_voice = False  # this request interrupted a reply
         self._via_speech = False  # ... was heard while Abdoh keeps listening (no wake word)
@@ -1793,6 +1797,8 @@ class Daemon:
         return not (
             self._handle_lock.locked()
             or self._recording
+            or self._your_turn
+            or self._held
             or self._heard_for > 0
             or self._awaiting_answer
             or self._answer_window
@@ -2540,9 +2546,23 @@ class Daemon:
 
     def _unduck_unless_listening(self) -> None:
         """The others get their volume back, unless a spoken conversation is still going on
-        (the main loop gives it back when that ends)."""
-        if not self._recording and not self._awaiting_answer:
+        (the main loop gives it back when that ends): Abdoh hears you, waits for your answer,
+        or is about to answer what you said over it."""
+        if not (self._recording or self._awaiting_answer or self._your_turn or self._held):
             self._unduck()
+
+    def hold_others(self, on: bool) -> None:
+        """Codoh says a notice with its own voice (ipc_server's /ipc/hold): the other apps pause
+        or go quieter for it as for Abdoh's own words, and come back after it, unless you're
+        talking with Abdoh by then (that conversation gives them back when it ends)."""
+        if bool(on) == self._held:
+            return
+        self._held = bool(on)
+        log.info("Codoh is talking: the others stay down" if on else "Codoh stopped talking")
+        if on:
+            self._duck()
+        elif not self._handle_lock.locked():  # else the reply being said gives them back
+            self._unduck_unless_listening()
 
     def _on_listen(self) -> None:
         if self._quiet_wake:  # paused: no sound, nothing lowered, only "start listening" counts
@@ -3721,6 +3741,8 @@ class Daemon:
             and self._merged_count < MAX_CONTINUE_MERGES
         )
         earlier = self._request if merging else ""
+        if kind not in ("stop", "stop_listening"):
+            self._your_turn = True  # set before it stops: the notice it ends sees it
         self.stop_speaking()
         self._floor.set()
         if kind == "stop_listening":
@@ -4647,8 +4669,9 @@ class Daemon:
         try:
             self._listen_and_answer(mic)
         finally:
-            if not self._awaiting_answer or self.stop_event.is_set():
-                self._unduck()
+            self._your_turn = False  # whatever happened to it, never keep the music paused
+            if not (self._awaiting_answer or self._held) or self.stop_event.is_set():
+                self._unduck()  # (while Codoh talks, the end of its notice gives them back)
 
     def _listen_and_answer(self, mic) -> None:
         answer, self._awaiting_answer = self._awaiting_answer, False
@@ -5094,19 +5117,22 @@ class Daemon:
         quiet)."""
         self._merged_count = 0
         self._replace_you = False
-        while text and not self.stop_event.is_set():
-            self.handle_text(text, voice=True, aside=aside, woken=woken)
-            # If this was a single continuation of an unanswered wake turn, keep `woken` so
-            # Claude still knows it may be ambient speech and can ACTION ignore.
-            if self._answered or not self._replace_you:
-                woken = False
-                aside = OVER_REPLY
-            text, self._next_request = self._next_request, None
-            if text and self.paused and not self._wants_listening(text):
-                log.info("Paused; ignoring %r", text)  # "stop listening" came first
-                return
-            if text:
-                self.speaker.language = getattr(self.transcriber, "last_language", "")
+        try:
+            while text and not self.stop_event.is_set():
+                self.handle_text(text, voice=True, aside=aside, woken=woken)
+                # If this was a single continuation of an unanswered wake turn, keep `woken` so
+                # Claude still knows it may be ambient speech and can ACTION ignore.
+                if self._answered or not self._replace_you:
+                    woken = False
+                    aside = OVER_REPLY
+                text, self._next_request = self._next_request, None
+                if text and self.paused and not self._wants_listening(text):
+                    log.info("Paused; ignoring %r", text)  # "stop listening" came first
+                    return
+                if text:
+                    self.speaker.language = getattr(self.transcriber, "last_language", "")
+        finally:
+            self._your_turn = False  # answered: the caller gives the others their sound back
 
     def _wants_listening(self, text: str) -> bool:
         """ "Abdoh, start listening" (in any words), while paused."""

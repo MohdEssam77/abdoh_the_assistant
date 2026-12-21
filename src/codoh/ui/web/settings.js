@@ -334,6 +334,16 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Keep the agents up to date"),
+          el("small", {}, "Claude Code, Codex and Antigravity update themselves now and then, so new models show up here.")
+        ),
+        switchControl(settings.update_agents !== false, async (on) => {
+          await call("save_settings", { update_agents: on });
+          await refreshData();
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Automatic account fallback"),
           el("small", {}, "Hand a chat to the next connected account when a plan hits its rate limit.")
         ),

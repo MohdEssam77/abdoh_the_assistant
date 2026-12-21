@@ -11,7 +11,7 @@ restart with `--resume`. Checked with Claude Code 2.1.332 (ABDOH_EPIC_9.md, sect
 Events for the manager (`on_event(dict)`):
   ready {models, account}; commands {commands}; context {context, skills}; compacted {before,
   after}; session {id}; status {text}; text {delta};
-  tool {id, name, input};
+  tool {id, name, input, parent}: `parent` is the Task (Agent) tool whose subagent used it;
   tool_result {id, ok, output, result}; approval {id, tool, input, description, suggestions};
   done {ok, error, limit, resets_at, stopped, cost, seconds}
 """
@@ -424,10 +424,13 @@ class ClaudeChat:
                 self.session_id = sid
                 self._emit({"type": "session", "id": sid})
         elif kind == "stream_event":
-            self._stream_event(event.get("event") or {})
+            if not event.get("parent_tool_use_id"):  # a subagent's words aren't the reply
+                self._stream_event(event.get("event") or {})
         elif kind == "assistant":
-            self._last_uuid = str(event.get("uuid") or self._last_uuid)
-            self._assistant(event.get("message") or {})
+            parent = str(event.get("parent_tool_use_id") or "")  # a subagent's (Task)
+            if not parent:
+                self._last_uuid = str(event.get("uuid") or self._last_uuid)
+            self._assistant(event.get("message") or {}, parent)
         elif kind == "user":
             self._tool_results(event)
         elif kind == "rate_limit_event":
@@ -455,7 +458,7 @@ class ClaudeChat:
                 self._streamed.add(getattr(self, "_current", ""))
                 self._emit({"type": "text", "delta": delta["text"]})
 
-    def _assistant(self, message: dict) -> None:
+    def _assistant(self, message: dict, parent: str = "") -> None:
         streamed = message.get("id") in self._streamed
         for block in message.get("content") or []:
             if not isinstance(block, dict):
@@ -467,8 +470,11 @@ class ClaudeChat:
                         "id": block.get("id") or "",
                         "name": block.get("name") or "",
                         "input": block.get("input") or {},
+                        "parent": parent,
                     }
                 )
+            elif parent:
+                continue  # what a subagent says goes back to the main agent, not to you
             elif block.get("type") == "text" and block.get("text") and not streamed:
                 self._emit({"type": "text", "delta": block["text"]})  # no deltas came
 

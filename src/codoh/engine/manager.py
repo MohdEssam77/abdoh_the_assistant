@@ -967,6 +967,41 @@ class Codoh:
         groups = [g for g in self.models()["accounts"] if g["ready"]]
         return model_list.find(name, groups)
 
+    # ----- the agents kept new (abdoh_core/ai/agents/updates.py) -----
+
+    def working(self, agent: str) -> bool:
+        """One of this agent's chats is working now."""
+        with self._lock:
+            return any(c.running and c.data.get("agent") == agent for c in self._chats.values())
+
+    def update_claude(self, updater=None) -> bool:
+        """Claude Code's own updater, unless it's an editor's copy. True when it got newer:
+        its models and commands are asked again."""
+        from abdoh_core.ai.agents import updates
+
+        exe = self.claude_exe()
+        if not exe or updates.in_editor(Path(exe)):
+            return False
+        if not (updater or updates.self_update)(Path(exe), "Claude Code"):
+            return False
+        self.claude_models = []
+        self._commands = {k: v for k, v in self._commands.items() if k[0] != "claude"}
+        self._probe_claude()
+        return True
+
+    def keep_agents_new(self, stop: threading.Event):
+        """Claude Code, Codex and Antigravity checked for updates now and then (the app
+        starts this; tests don't)."""
+        from abdoh_core.ai.agents.updates import Agent, Updates
+
+        agents = [
+            Agent("Claude Code", self.update_claude, lambda: self.working("claude")),
+            Agent("Codex", self.codex.update, lambda: self.working("codex")),
+            Agent("Antigravity", self.agy.update, lambda: self.working("antigravity")),
+        ]
+        enabled = lambda: bool(getattr(self.cfg, "update_agents", True))  # noqa: E731
+        return Updates(agents, enabled=enabled).start(stop)
+
     def _probe_claude(self) -> None:
         if self.claude_models or self._probing:
             return
@@ -3802,11 +3837,18 @@ class Codoh:
                     event.get("name", ""), event.get("input") or {}, Path(chat.data["folder"])
                 )
                 found["kind_of"] = found.pop("kind")
+                task = chat.by_id.get(worker["tools"].get(event.get("parent") or "", ""))
+                if task is not None:
+                    found["under"] = task["id"]
                 item = chat.add("tool", section=section_id, by=by, **found)
                 worker["tools"][event.get("id", "")] = item["id"]
                 self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 header["worker_status"] = f"{doing} {item['title']}".strip()[:60]
+                if task is not None:
+                    task["steps"] = int(task.get("steps") or 0) + 1
+                    task["doing"] = f"{doing} {item['title']}".strip()[:80]
+                    chat.bump(task)
                 chat.bump(header)
                 return
             if kind == "tool_result":
@@ -3822,6 +3864,8 @@ class Codoh:
                         Path(chat.data["folder"]),
                     )
                     item["kind_of"], item["kind"] = item["kind"], "tool"
+                    if item["kind_of"] == "task":
+                        item["ended"] = time.time()
                     chat.bump(item)
                 header["worker_status"] = "Thinking"
                 chat.bump(header)
@@ -4726,11 +4770,18 @@ class Codoh:
                     event.get("name", ""), event.get("input") or {}, Path(chat.data["folder"])
                 )
                 found["kind_of"] = found.pop("kind")
+                task = chat.by_id.get(chat.tools.get(event.get("parent") or "", ""))
+                if task is not None:  # a subagent's step: the Agent map counts it
+                    found["under"] = task["id"]
                 item = chat.add("tool", **found)
                 chat.tools[event.get("id", "")] = item["id"]
                 self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 chat.status = f"{doing} {item['title']}".strip()[:80]
+                if task is not None:
+                    task["steps"] = int(task.get("steps") or 0) + 1
+                    task["doing"] = chat.status
+                    chat.bump(task)
                 chat.bump()
                 return
             if kind == "tool_result":
@@ -4743,6 +4794,8 @@ class Codoh:
                         Path(chat.data["folder"]),
                     )  # fmt: skip
                     item["kind_of"], item["kind"] = item["kind"], "tool"
+                    if item["kind_of"] == "task":
+                        item["ended"] = time.time()  # how long the subagent took
                     chat.bump(item)
                 chat.status = "Thinking"
                 return
@@ -4919,6 +4972,8 @@ class Codoh:
                 chat.bump(item)
             if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
                 item["status"] = "stopped" if event.get("stopped") else "done"
+                if item.get("kind_of") == "task":
+                    item.setdefault("ended", time.time())
                 chat.bump(item)
 
     def _limit_reached(self, chat: Chat, event: dict) -> str | None:

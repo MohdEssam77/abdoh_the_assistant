@@ -73,6 +73,7 @@
     command: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
     web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     task: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+    agents: '<circle cx="6" cy="5.5" r="2.3"/><circle cx="17.5" cy="11.5" r="2.3"/><circle cx="17.5" cy="18.5" r="2.3"/><path d="M6 7.8V16.5a2 2 0 0 0 2 2h7.2M6 11.5h9.2"/>',
     todo: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
     other: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -1475,7 +1476,11 @@
     const anchor = e.currentTarget;
     const ctx = C.context;
     const who = agentName(C.chat && C.chat.agent);
+    const agents = subagents();
+    const working = agents.filter(busyAgent).length;
     popover(anchor, [{ options: [
+      agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
+        line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
       { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
       { label: "Context", icon: "list", line: ctx ? `${ctx.percent}% full · ${tok(ctx.used)} of ${tok(ctx.size)} tokens` : "How full the chat's context is", run: () => openContext(anchor) },
       { label: "Compact now", icon: "shrink", line: "Sum up the chat so far, to free the context", run: () => compactNow() },
@@ -2138,6 +2143,7 @@
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
           icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small")),
+        el("button", { class: "cx-pill cx-agents-pill", id: "cx-agents", type: "button", hidden: true, "aria-haspopup": "dialog", onclick: (e) => openAgents(e.currentTarget) }),
         el("button", { class: "cx-ctx", id: "cx-ctx", type: "button", hidden: true, onclick: (e) => openContext(e.currentTarget) }),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
@@ -3145,6 +3151,99 @@
     draw();
     const res = await call("codoh_context", C.chatId);
     if (res && res.ok && res.context && panel.isConnected) { C.context = res.context; drawContext(); }
+  }
+
+  /* ---------- the Agent map: the subagents the chat's agent called ---------- */
+
+  /* Its Task (Agent) cards, oldest first: one per subagent. */
+  function subagents() {
+    return [...C.items.values()].filter((i) => i.kind === "tool" && i.kind_of === "task")
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
+  }
+
+  const busyAgent = (a) => a.status === "running" || a.status === "waiting";
+  const AGENT_STATE = { done: "Finished", failed: "Failed", stopped: "Stopped", waiting: "Waiting for you" };
+
+  /* How long a subagent took (or has been at it): "1m 21s"; "" when not known (an old card). */
+  function lasted(a) {
+    const end = a.ended || (busyAgent(a) ? Date.now() / 1000 : 0);
+    if (!end || !a.at) return "";
+    const s = Math.max(0, Math.round(end - a.at));
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  }
+
+  /* The box's Agents button: there only once the agent has called a subagent. */
+  function drawAgents() {
+    const btn = $("#cx-agents");
+    if (!btn) return;
+    const all = subagents();
+    const working = all.filter(busyAgent).length;
+    const sig = `${all.length}:${working}`;
+    if (btn.dataset.sig !== sig) {  // drawn again only when it changed
+      btn.dataset.sig = sig;
+      btn.hidden = !all.length;
+      btn.classList.toggle("working", working > 0);
+      btn.title = working ? `Agent map: ${working} of ${all.length} working` : `Agent map: ${all.length} agent${all.length === 1 ? "" : "s"}`;
+      btn.setAttribute("aria-label", btn.title);
+      btn.replaceChildren(icon("agents", "small"), el("span", { class: "cx-agents-text" }, "Agents"),
+        el("span", { class: "cx-agents-count" }, String(all.length)));
+      fitBar();
+    }
+    if (C.agentsPanel && C.agentsPanel.panel.isConnected) C.agentsPanel.draw();
+  }
+
+  /* The map: the chat's own agent, and under it each subagent with what it does or how it
+     ended and how long it took. A click goes to its card in the chat. */
+  function openAgents(anchor) {
+    const where = sideOf(anchor);
+    const panel = el("div", { class: "cx-menu cx-agent-map", role: "dialog", "aria-label": "Agent map" });
+    closeMenu();
+    let timer = 0;
+    const draw = () => {
+      const chat = C.chat || {};
+      const all = subagents();
+      const working = all.filter(busyAgent).length;
+      const ctx = C.context;
+      const row = (a) => {
+        const steps = a.steps ? `${a.steps} step${a.steps === 1 ? "" : "s"}` : "";
+        const line = busyAgent(a) && a.status === "running" ? a.doing || "Working" : AGENT_STATE[a.status] || "Finished";
+        return el("button", { class: `cx-am-row ${a.status || "done"}`, type: "button", onclick: () => { closeMenu(); showItem(a.id); } },
+          el("span", { class: "cx-am-dot" }),
+          el("span", { class: "cx-am-text" }, el("b", {}, a.title || "A subagent"), el("small", {}, [line, steps].filter(Boolean).join(" · "))),
+          el("small", { class: "cx-am-time" }, lasted(a)), icon("chev", "small"));
+      };
+      steadyDraw(panel, anchor, where, [
+        el("div", { class: "cx-am-head" }, el("b", {}, "Agent map"),
+          el("button", { class: "cx-icon-btn", type: "button", title: "Close", "aria-label": "Close", onclick: () => closeMenu() }, icon("x", "small"))),
+        el("small", { class: "cx-am-count" }, `${all.length} agent${all.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}`),
+        el("button", { class: `cx-am-row main${C.running ? " running" : ""}`, type: "button", onclick: () => { closeMenu(); jumpToLatest(); } },
+          el("span", { class: `cx-dot ${chat.agent || ""}${C.running ? " running" : ""}` }),
+          el("span", { class: "cx-am-text" }, el("b", {}, chat.title || "This chat"),
+            el("small", {}, ["Main agent", modelName(chat), ctx ? `${tok(ctx.used)} tokens in context` : ""].filter(Boolean).join(" · "))),
+          icon("chev", "small")),
+        el("div", { class: "cx-am-tree" }, ...all.map(row))]);
+      clearTimeout(timer);
+      if (working) timer = setTimeout(() => { if (panel.isConnected) draw(); }, 1000);  // the time goes on
+    };
+    C.agentsPanel = { panel, draw };
+    draw();
+  }
+
+  /* An item's card in the chat: its folded steps opened, the card opened, scrolled to, flashed. */
+  function showItem(id) {
+    const node = C.nodes.get(id);
+    if (!node || !node.isConnected) return;
+    const group = node.closest(".cx-steps");
+    const body = group && group.querySelector(":scope > .cx-steps-body");
+    if (body && body.hidden) group.querySelector(":scope > .cx-steps-head").click();
+    const head = node.querySelector(".cx-tool-head");
+    if (head && !node.classList.contains("open")) head.click();
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+    node.classList.remove("cx-flash");
+    void node.offsetWidth;  // the flash runs again
+    node.classList.add("cx-flash");
   }
 
   /* ---------- menus ---------- */
@@ -5697,6 +5796,7 @@
     if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");
+    drawAgents();
   }
 
   /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),

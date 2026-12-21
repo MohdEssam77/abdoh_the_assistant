@@ -893,3 +893,71 @@ def test_the_credit_is_checked_first_and_the_cost_said_after(tmp_path, monkeypat
     while "That cost about $0.10 of your OpenRouter credit ($0.20 left)." not in texts():
         assert time.monotonic() < deadline
         time.sleep(0.01)
+
+
+def test_claude_code_kept_new_lists_its_new_models(world, monkeypatch):
+    """The owner, 2026-12-21: a new Opus was out, and Codoh listed the old models."""
+    import time as clock
+
+    codoh = world.codoh
+    codoh.claude_models = [{"id": "opus", "name": "Opus 5.5"}]
+    codoh._probe = lambda exe, folder: {"models": [{"id": "opus", "name": "Opus 5.6"}]}
+    updated = []
+    assert codoh.update_claude(lambda exe, name: updated.append(exe) or True)
+    for _ in range(100):
+        if codoh.claude_models and codoh.claude_models[0]["name"] == "Opus 5.6":
+            break
+        clock.sleep(0.01)
+    assert codoh.claude_models == [{"id": "opus", "name": "Opus 5.6"}]
+    assert updated == [world.tmp_path / "claude.exe"]
+    # Not newer: nothing asked again; an editor's copy is the editor's to update
+    assert not codoh.update_claude(lambda exe, name: False)
+    editor = (
+        world.tmp_path / ".vscode/extensions/anthropic.claude-code-2.1.353-win32-x64/claude.exe"
+    )
+    codoh._find_code = lambda _: editor
+    assert not codoh.update_claude(lambda exe, name: updated.append(exe) or True)
+    assert len(updated) == 1
+
+
+def test_an_agent_at_work_waits_for_its_update(world):
+    codoh = world.codoh
+    cid = world.chat()
+    assert not codoh.working("claude")
+    codoh._chats[cid].running = True
+    assert codoh.working("claude") and not codoh.working("codex")
+
+
+def test_a_subagents_steps_count_on_its_card(world):
+    """The Agent map: each subagent's card says how many steps it took, what it does now, and
+    when it ended; its steps say whose they are."""
+    codoh = world.codoh
+    cid = world.chat()
+    codoh.send(cid, "Find the bug")
+    emit = world.engines[0].on_event
+    emit(
+        {"type": "tool", "id": "task-1", "name": "Agent", "input": {"description": "Find the bug"}}
+    )
+    read = {"file_path": str(world.folder / "calc.py")}
+    emit({"type": "tool", "id": "t1", "name": "Read", "input": read, "parent": "task-1"})
+    emit({"type": "tool_result", "id": "t1", "ok": True, "output": "x", "result": None})
+    emit(
+        {
+            "type": "tool",
+            "id": "t2",
+            "name": "Grep",
+            "input": {"pattern": "add"},
+            "parent": "task-1",
+        }
+    )
+    task = next(i for i in items(codoh, cid, "tool") if i["kind_of"] == "task")
+    assert task["steps"] == 2 and task["doing"].startswith("Searching")
+    assert task["status"] == "running" and "ended" not in task
+    steps = [i for i in items(codoh, cid, "tool") if i["kind_of"] != "task"]
+    assert [s.get("under") for s in steps] == [task["id"], task["id"]]
+    emit(
+        {"type": "tool_result", "id": "task-1", "ok": True, "output": "In calc.py", "result": None}
+    )
+    task = next(i for i in items(codoh, cid, "tool") if i["kind_of"] == "task")
+    assert task["status"] == "done" and task["ended"] >= task["at"]
+    emit({"type": "done", "ok": True, "error": None, "seconds": 3})

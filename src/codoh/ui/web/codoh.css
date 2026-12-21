@@ -446,6 +446,10 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-box.fit3 #cx-tune-pill .cx-tune-text { margin-left: 2px; }
 .cx-box.fit4 #cx-tune-pill .cx-tune-text { display: none; }
 .cx-box.fit6 #cx-ctx { display: none; }
+.cx-box.fit2 .cx-agents-text { display: none; }
+.cx-box.fit2 .cx-agents-pill { padding: 0 7px; }
+.cx-box.fit5 .cx-agents-count { display: none; }
+.cx-box.fit6 #cx-agents { display: none; }  /* still in the box's ⋯ */
 .cx-box.fit4 .cx-pill-name { max-width: 120px; }
 .cx-box.fit4 .cx-route-text { display: none; }
 .cx-box.fit5 #cx-model-pill { flex-shrink: 1; }
@@ -1547,3 +1551,48 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 
 /* A limit Antigravity says doesn't apply now (its weekly limit does): faint (story 305). */
 .cx-use-row.off { opacity: 0.55; }
+
+/* ----- the Agent map: the box's Agents button and its panel ----- */
+.cx-agents-pill { gap: 5px; padding: 0 8px 0 9px; }
+.cx-agents-pill[hidden] { display: none; }
+.cx-agents-count {
+  display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px;
+  border-radius: 999px; background: var(--hover); font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.cx-agents-pill.working { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+.cx-agents-pill.working .cx-agents-count { background: var(--info-soft); animation: cx-pulse-soft 1.6s ease-in-out infinite; }
+.cx-menu.cx-agent-map { width: 400px; max-width: calc(100vw - 16px); max-height: min(70vh, 560px); overflow-y: auto; padding: 10px 8px 8px; }
+.cx-am-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px 0 8px; }
+.cx-am-head b { font-size: 15px; }
+.cx-am-count { display: block; padding: 2px 8px 6px; color: var(--muted); font-size: 12.5px; }
+.cx-am-row {
+  position: relative; display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0;
+  border-radius: 10px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.cx-am-row:hover, .cx-am-row:focus-visible { background: var(--hover); outline: none; }
+.cx-am-row > .cx-ico { color: var(--faint); }
+.cx-am-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.cx-am-text b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-am-text small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-am-time { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cx-am-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--good); }
+.cx-am-row.running .cx-am-dot { background: var(--info); animation: cx-pulse 1.4s ease-in-out infinite; }
+.cx-am-row.waiting .cx-am-dot { background: var(--warn); }
+.cx-am-row.failed .cx-am-dot { background: var(--danger); }
+.cx-am-row.stopped .cx-am-dot { background: var(--faint); }
+/* the tree's lines: from the main agent down to each subagent */
+.cx-am-tree { padding-left: 22px; }
+.cx-am-tree > .cx-am-row::before {
+  content: ""; position: absolute; left: -10px; top: 0; height: 50%; width: 9px;
+  border-left: 1.5px solid var(--border-strong); border-bottom: 1.5px solid var(--border-strong); border-bottom-left-radius: 7px;
+}
+.cx-am-tree > .cx-am-row:first-child::before { top: -14px; height: calc(50% + 14px); }
+.cx-am-tree > .cx-am-row:not(:last-child)::after {
+  content: ""; position: absolute; left: -10px; top: 50%; bottom: 0; border-left: 1.5px solid var(--border-strong);
+}
+/* a card the map went to */
+.cx-flash { animation: cx-flash 1.8s ease-out; }
+@keyframes cx-flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) {
+  .cx-agents-pill.working .cx-agents-count, .cx-am-row.running .cx-am-dot { animation: none; }
+}
