@@ -4,7 +4,8 @@ Opens each page of Abdoh and of Codoh with the made-up demo data (?demo) and wit
 install (?demo=empty: nothing made yet, values Python sends as null), in Microsoft Edge without
 a window, and prints any page whose text has one of those words, that stayed (nearly) empty, or
 whose scripts failed. It also checks Codoh's message box at a few window sizes: as wide as the
-chat, and all its buttons on one row. No Abdoh, Codoh, microphone or account needed.
+chat, all its buttons on one row, and a tall box keeping its height after a pick. No Abdoh,
+Codoh, microphone or account needed.
 Usage: python scripts/check_pages.py   (exits 1 when it found one)
 """
 
@@ -94,6 +95,57 @@ async def check_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
     return found
 
 
+TALL = """() => {
+  const box = document.querySelector('#cx-input');
+  const icons = [...document.querySelectorAll('.cx-composer .cx-bar .cx-ico')]
+    .filter((i) => i.getBoundingClientRect().width > 0).length;
+  return { h: Math.round(box.getBoundingClientRect().height), text: box.value,
+           focus: document.activeElement === box, icons,
+           hint: !!document.querySelector('#cx-hint') };
+}"""
+PICKS = ("#cx-effort-pill", "#cx-mode-pill", "#cx-model-pill")
+
+
+async def check_tall_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A tall message box keeps its height, text, focus and icons after a pick (story 300)."""
+    found: list[str] = []
+    async with gate:
+        for width in (1450, 900):
+            context = await browser.new_context(viewport={"width": width, "height": 900})
+            page = await context.new_page()
+            await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+            await page.evaluate(SETTLED)
+            await page.click("#cx-input")
+            for i in range(8):
+                await page.keyboard.type(f"line {i} of a long prompt")
+                await page.keyboard.press("Shift+Enter")
+            await page.wait_for_timeout(150)
+            before = await page.evaluate(TALL)
+            if before["hint"]:
+                found.append(f"Codoh at {width}px: the box still has the Enter to send hint")
+            for pill in PICKS:
+                if not await page.is_visible(pill):
+                    continue
+                await page.click(pill)
+                await page.wait_for_timeout(150)
+                items = page.locator(".cx-menu .cx-menu-item:not(.on)")
+                if await items.count():
+                    await items.first.click()
+                await page.wait_for_timeout(400)
+                after = await page.evaluate(TALL)
+                for key in ("h", "text", "focus"):
+                    if after[key] != before[key]:
+                        was, now = repr(before[key])[:40], repr(after[key])[:40]
+                        found.append(f"Codoh at {width}px, after a pick in {pill}: the box's "
+                                     f"{key} went from {was} to {now}")  # fmt: skip
+                if after["icons"] < before["icons"] - 1:  # effort may lose its arrow, no more
+                    found.append(f"Codoh at {width}px, after a pick in {pill}: icons went from "
+                                 f"{before['icons']} to {after['icons']}")  # fmt: skip
+                before = after
+            await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -108,6 +160,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         checks = [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
         found += await check_box(browser, gate, at)
+        found += await check_tall_box(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
