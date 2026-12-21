@@ -146,6 +146,49 @@ async def check_tall_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+WHOLE = """() => {
+  const rows = document.querySelectorAll('#cx-pane-preview .cx-prev-row');
+  const focus = document.querySelector('#cx-pane-preview .cx-prev-row.focus');
+  const body = document.querySelector('#cx-pane-preview .cx-prev-body');
+  const f = focus && focus.getBoundingClientRect(), b = body && body.getBoundingClientRect();
+  const shown = f && b && f.top >= b.top && f.bottom <= b.bottom;
+  const more = [...document.querySelectorAll('#cx-pane-preview button')]
+    .some((b) => /show more/i.test(b.textContent));
+  return { rows: rows.length, focus: focus ? focus.querySelector('.n').textContent : '',
+           shown: !!shown, more };
+}"""
+
+
+async def check_whole_file(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Preview shows the whole file, at the line asked for, no "Show more" (story 302)."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        await page.goto(
+            f"{at['codoh']}?demo&chat=demo-4&steps=done&file=src/long.ts:2400",
+            wait_until="networkidle",
+        )
+        await page.evaluate(SETTLED)
+        try:  # the other blocks are drawn on idle frames
+            await page.wait_for_function(
+                "document.querySelectorAll('#cx-pane-preview .cx-prev-row').length >= 3000",
+                timeout=15000,
+            )
+        except Exception:
+            pass  # reported below
+        await page.wait_for_timeout(300)
+        got = await page.evaluate(WHOLE)
+        await context.close()
+    found = []
+    if got["rows"] != 3000:
+        found.append(f"Codoh Preview: {got['rows']} of a 3000-line file shown")
+    if got["focus"] != "2400" or not got["shown"]:
+        found.append(f"Codoh Preview: line 2400 isn't shown ({got})")
+    if got["more"]:
+        found.append("Codoh Preview: still a Show more button")
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -161,6 +204,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
         found += await check_box(browser, gate, at)
         found += await check_tall_box(browser, gate, at)
+        found += await check_whole_file(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

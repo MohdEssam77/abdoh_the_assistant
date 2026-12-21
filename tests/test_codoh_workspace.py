@@ -59,18 +59,25 @@ def test_find_files_matches_case_insensitively_and_skips_ignored(tmp_path):
     assert not any(".venv" in p for p in paths)
 
 
-def test_read_file_preview_centers_on_line_and_detects_binary(tmp_path):
+def test_read_file_preview_gives_the_whole_file_and_detects_binary(tmp_path, monkeypatch):
+    """Preview shows the whole file, `focus` the line asked for (story 302)."""
     big = tmp_path / "big.py"
-    big.write_text("\n".join(f"line_{i} = {i}" for i in range(1, 501)), encoding="utf-8")
+    big.write_text("\n".join(f"line_{i} = {i}" for i in range(1, 2001)), encoding="utf-8")
 
-    preview = workspace.read_file_preview(tmp_path, "big.py", line=250, limit=40)
+    preview = workspace.read_file_preview(tmp_path, "big.py", line=250)
     assert preview["ok"] is True
     assert preview["binary"] is False
     assert preview["lang"] == "py"
     assert preview["focus"] == 250
-    assert preview["start"] <= 250 <= preview["end"]
-    assert len(preview["lines"]) == 40
-    assert preview["truncated"] is True
+    assert (preview["start"], preview["end"], preview["total"]) == (1, 2000, 2000)
+    assert len(preview["lines"]) == 2000
+    assert preview["lines"][-1] == "line_2000 = 2000"
+    assert preview["truncated"] is False
+
+    # Only a file over the byte limit is cut
+    monkeypatch.setattr(workspace, "MAX_PREVIEW_BYTES", 1000)
+    cut = workspace.read_file_preview(tmp_path, "big.py")
+    assert cut["truncated"] is True and 0 < len(cut["lines"]) < 2000
 
     binary = tmp_path / "img.bin"
     binary.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00")
