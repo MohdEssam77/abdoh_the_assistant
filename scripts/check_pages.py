@@ -396,6 +396,40 @@ async def check_slash_menu(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return [f"Codoh's / menu: {line}" for line in found]
 
 
+async def check_context(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The ring's colour by how full the context is, the suggestion from 80% (dismissed once),
+    the Context panel's parts, and Compact sending /compact (story 307)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 860})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        for pct, level, hint in ((69, "", False), (70, "high", False), (84, "high", True),
+                                 (90, "full", True)):  # fmt: skip
+            await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done&context={pct}",
+                            wait_until="networkidle")  # fmt: skip
+            await page.evaluate(SETTLED)
+            got = await page.evaluate("document.querySelector('#cx-ctx').className")
+            if got.split()[1:] != ([level] if level else []):
+                found.append(f"at {pct}% the ring is {got!r}")
+            if await page.locator("#cx-ctx-hint").is_visible() != hint:
+                found.append(f"at {pct}% the suggestion {'is missing' if hint else 'shows'}")
+        await page.locator("#cx-ctx-hint button[title='Not now']").click()
+        if await page.locator("#cx-ctx-hint").is_visible():
+            found.append("Not now didn't hide the suggestion")
+        await page.locator("#cx-ctx").click()
+        rows = await page.locator(".cx-ctx-panel .cx-ctx-row").count()
+        if rows < 4:
+            found.append(f"the Context panel has {rows} rows")
+        await page.locator(".cx-ctx-panel button", has_text="Compact now").click()
+        try:
+            await page.locator(".cx-msg.user", has_text="/compact").first.wait_for(timeout=4000)
+        except Exception:
+            found.append("Compact now didn't send /compact")
+        await context.close()
+    return [f"Codoh's context ring: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -416,6 +450,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_preview_tabs(browser, gate, at)
         found += await check_watch_dialog(browser, gate, at)
         found += await check_slash_menu(browser, gate, at)
+        found += await check_context(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
