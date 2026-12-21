@@ -52,6 +52,7 @@ class FakeAbdohDaemon:
         self._mic_leased = False
         self.spoken: list[str] = []
         self.lease_events: list[bool] = []
+        self.holds: list[bool] = []  # the music held for Codoh's notice, then given back
 
     @property
     def mic_leased(self) -> bool:
@@ -66,6 +67,9 @@ class FakeAbdohDaemon:
 
     def talking(self) -> bool:
         return self.busy_talking
+
+    def hold_others(self, on: bool) -> None:
+        self.holds.append(bool(on))
 
 
 class FakeBrain:
@@ -209,6 +213,44 @@ def test_codoh_says_its_own_notices_and_abdoh_repeats_none(tmp_path):
             assert client.get("/ipc/ping")["talking"] is True
         finally:
             voice.close()
+
+
+def test_abdoh_holds_the_music_while_codoh_says_a_notice(tmp_path):
+    """Abdoh paused the music for Codoh's notices when it said them; now that Codoh says them,
+    it asks Abdoh to do the same around each one (the owner, 2026-12-21)."""
+    ipc_dir = tmp_path / "ipc"
+    daemon = FakeAbdohDaemon(tmp_path / "abdoh")
+    codoh_cfg = CodohConfig(app_dir=tmp_path / "codoh", abdoh_bridge=True, voice_notify=True)
+    held_then = []
+    local_speaker = FakeLocalSpeaker()
+    say = local_speaker.say
+    local_speaker.say = lambda text: (held_then.append(list(daemon.holds)), say(text))
+
+    with AbdohIpcServer(daemon, directory=ipc_dir):
+        client = LocalBridgeClient("abdoh", directory=ipc_dir)
+        voice = CodohVoiceService(
+            codoh_cfg, ipc_client=client, speaker_factory=lambda _c: local_speaker
+        )
+        try:
+            assert voice.speak_notice("Codoh wants to run a command. Allow it?") is True
+            assert voice.wait_idle(5.0)
+            assert held_then == [[True]]  # held while it spoke
+            assert daemon.holds == [True, False]  # and given back after
+        finally:
+            voice.close()
+
+
+def test_a_hold_codoh_never_ends_runs_out(tmp_path):
+    ipc_dir = tmp_path / "ipc"
+    daemon = FakeAbdohDaemon(tmp_path / "abdoh")
+    with AbdohIpcServer(daemon, directory=ipc_dir) as server:
+        server.hold_ttl = 0.1
+        client = LocalBridgeClient("abdoh", directory=ipc_dir)
+        assert client.post("/ipc/hold", {"busy": True, "owner": "codoh"})["ok"] is True
+        deadline = time.monotonic() + 2.0
+        while daemon.holds != [True, False] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert daemon.holds == [True, False]  # the music doesn't stay paused for ever
 
 
 def test_codoh_dictation_acquires_and_releases_abdoh_mic_lease(tmp_path):

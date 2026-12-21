@@ -7,6 +7,8 @@ Exposes:
   Codoh's notices are refused: Codoh says them itself (story 301)
 - ``POST /ipc/mic`` (``{"busy": bool, "owner": str}``) -> tracks active mic leases with a
   180 s safety TTL and pauses/resumes wake-word listening without altering manual ``daemon.paused``
+- ``POST /ipc/hold`` (``{"busy": bool}``) -> Codoh is saying a notice: the other apps pause or go
+  quieter for it as for Abdoh's own words (``daemon.hold_others``), at most 90 s
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from abdoh_core.ipc import LocalBridgeServer
 log = logging.getLogger(__name__)
 
 MIC_LEASE_TTL = 180.0
+HOLD_TTL = 90.0  # a notice is one sentence: a Codoh that never says it's done can't keep the music
 
 
 class AbdohIpcServer:
@@ -42,6 +45,8 @@ class AbdohIpcServer:
         self._lease_lock = threading.Lock()
         self._leases: dict[str, float] = {}
         self._timer: threading.Timer | None = None
+        self.hold_ttl = HOLD_TTL
+        self._hold_timer: threading.Timer | None = None
         self._running = False
         self._server = LocalBridgeServer(
             "abdoh",
@@ -50,6 +55,7 @@ class AbdohIpcServer:
                 ("GET", "/ipc/ping"): self._handle_ping,
                 ("POST", "/ipc/speak"): self._handle_speak,
                 ("POST", "/ipc/mic"): self._handle_mic,
+                ("POST", "/ipc/hold"): self._handle_hold,
             },
             directory=self.directory,
         )
@@ -73,6 +79,7 @@ class AbdohIpcServer:
         with self._lease_lock:
             self._cancel_timer_locked()
             self._leases.clear()
+            self._end_hold_timer_locked()
         self._apply_mic_lease(False)
         if not self._running and self._server.record is None:
             return
@@ -163,6 +170,32 @@ class AbdohIpcServer:
             self._schedule_timer_locked()
         self._apply_mic_lease(active)
         return {"ok": True, "busy": active, "owners": owners}
+
+    def _end_hold_timer_locked(self) -> None:
+        timer, self._hold_timer = self._hold_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _apply_hold(self, busy: bool) -> None:
+        holder = getattr(self.daemon, "hold_others", None)
+        if callable(holder):
+            try:
+                holder(bool(busy))
+            except Exception:
+                log.debug("Couldn't hold the other apps for Codoh", exc_info=True)
+
+    def _handle_hold(self, payload: dict) -> dict:
+        busy = bool((payload or {}).get("busy", False))
+        with self._lease_lock:
+            self._end_hold_timer_locked()
+            if busy:
+                timer = threading.Timer(self.hold_ttl, self._apply_hold, args=(False,))
+                timer.name = "abdoh-ipc-hold-ttl"
+                timer.daemon = True
+                self._hold_timer = timer
+                timer.start()
+        self._apply_hold(busy)
+        return {"ok": True, "busy": busy}
 
     def __enter__(self) -> AbdohIpcServer:
         self.start()

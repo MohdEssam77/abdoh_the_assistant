@@ -2150,7 +2150,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
 | `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |
 | `morning_brief_spoken` | `false` | Abdoh gives the brief at that time by itself, without waiting to be woken |
-| `duck_others` | `true` | Other apps go quieter while Abdoh listens and answers |
+| `duck_others` | `true` | Other apps go quieter (or pause) while Abdoh listens and answers, and while Codoh says a notice. Talk over either and they stay down until Abdoh has answered you |
 | `duck_percent` | `30` | ... to this share of their own volume |
 | `tts_rate` | `175` | Speaking speed |
 | `claude.connectors` | `[Gmail, Google Calendar]` | claude.ai connectors Claude may use (Claude Code only) |

@@ -3,7 +3,8 @@
 Codoh says its own notices with its own voice, whether Abdoh runs or not (story 301): one
 notification and one voice per Codoh event. When Abdoh runs, Codoh first asks it (``GET
 /ipc/ping``, ``talking``) and waits while Abdoh talks or hears the user, so the two never talk
-over each other. During live dictation, Codoh notifies Abdoh via
+over each other. While it says one, it asks Abdoh to pause or lower the other apps the way
+Abdoh does for its own words (``POST /ipc/hold``). During live dictation, Codoh notifies Abdoh via
 ``POST /ipc/mic`` (``busy: true`` / ``busy: false``) so Abdoh pauses wake-word listening
 while Codoh uses the microphone, and says so again every minute: Abdoh listens again by itself
 after 3 minutes without a word from Codoh (it may have crashed).
@@ -160,6 +161,20 @@ class CodohVoiceService:
                 return
             waited += ABDOH_WAIT_STEP
 
+    def _hold_others(self, busy: bool) -> bool:
+        """Ask Abdoh to pause or lower the music for the notice (busy) and give it back after
+        it. True when Abdoh took it (an Abdoh without /ipc/hold, or none: nothing happens)."""
+        if not getattr(self.cfg, "abdoh_bridge", True):
+            return False
+        try:
+            resp = self._ipc.post(
+                "/ipc/hold", {"busy": busy, "owner": "codoh"}, timeout=HANDOFF_TIMEOUT
+            )
+        except Exception:
+            log.debug("Couldn't ask Abdoh to hold the music", exc_info=True)
+            return False
+        return isinstance(resp, dict) and bool(resp.get("ok"))
+
     def speak_notice(
         self,
         text: str,
@@ -288,12 +303,17 @@ class CodohVoiceService:
                             continue
                     except Exception:
                         continue
+                held = False
                 try:
                     self._maybe_auto_download_piper()
                     speaker = self._get_speaker()
+                    held = self._hold_others(True)
                     speaker.say(text)
                 except Exception:
                     log.exception("Codoh couldn't speak notice")
+                finally:
+                    if held:
+                        self._hold_others(False)
             finally:
                 self._queue.task_done()
 
