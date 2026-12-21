@@ -2710,7 +2710,8 @@
       el("div", { class: "cx-changes-head" },
         el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes"), tab("history", "History")),
         el("span", { class: "spacer" }),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: refreshInspector }, icon("refresh")),
+        el("button", { class: "cx-icon-btn cx-insp-refresh", id: "cx-insp-refresh", type: "button", title: REFRESH_TITLE[C.inspectorTab] || "Refresh",
+          "aria-label": REFRESH_TITLE[C.inspectorTab] || "Refresh", onclick: refreshInspector }, icon("refresh")),
         el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Close (Ctrl+Alt+B)", onclick: closeInspector }, icon("x"))),
       el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
@@ -2741,6 +2742,8 @@
     const changesChip = $("#cx-chip-changes");
     if (changesChip) changesChip.classList.toggle("on", C.changesOpen && C.inspectorTab === "changes");
     $$(".cx-insp-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === C.inspectorTab));
+    const refresh = $("#cx-insp-refresh");
+    if (refresh) { refresh.title = REFRESH_TITLE[C.inspectorTab] || "Refresh"; refresh.setAttribute("aria-label", refresh.title); }
     for (const id of ["files", "preview", "changes", "history"]) {
       const pane = $(`#cx-pane-${id}`);
       if (pane) pane.hidden = C.inspectorTab !== id;
@@ -2767,10 +2770,38 @@
     else openInspector(tab);
   }
 
-  function refreshInspector() {
-    if (C.inspectorTab === "files") reloadTree();
-    else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1, 300, C.preview.focusEnd || 0);
-    else if (C.inspectorTab === "changes") loadChanges();
+  /* The panel's refresh button: the tab it shows, from the disk and git again (story 303). The
+     icon spins while it works, and a second click waits for the first. */
+  const REFRESH_TITLE = { files: "Refresh the files", preview: "Refresh the file", changes: "Refresh the changes", history: "Refresh the history" };
+  async function refreshInspector() {
+    if (C.refreshing) return;
+    const btn = $("#cx-insp-refresh");
+    C.refreshing = true;
+    if (btn) { btn.classList.add("spinning"); btn.disabled = true; }
+    const started = Date.now();
+    try {
+      const tab = C.inspectorTab;
+      if (tab === "files") await (C.treeFilter.trim() ? loadTreeSearch() : reloadTree());
+      else if (tab === "preview") await reloadPreview();
+      else if (tab === "changes") await loadChanges();
+      else if (tab === "history") await reloadHistory();
+    } catch (e) {
+      toast("Couldn't refresh it.", true);
+    } finally {
+      const rest = Math.max(0, 350 - (Date.now() - started));  // long enough to see it spin
+      setTimeout(() => {
+        C.refreshing = false;
+        const b = $("#cx-insp-refresh");
+        if (b) { b.classList.remove("spinning"); b.disabled = false; }
+      }, rest);
+    }
+  }
+
+  /* History again from the top; the commit that was open stays open (its diff read again). */
+  async function reloadHistory() {
+    const sel = C.hist && C.hist.sel;
+    await loadHistory(true);
+    if (sel && C.hist && C.hist.commits.some((c) => c.hash === sel)) await showCommit(sel);
   }
 
   function renderInspectorTab() {
@@ -4936,6 +4967,10 @@
     } else if (e.key === "F3" && C.find) {
       e.preventDefault();
       findStep(e.shiftKey ? -1 : 1);
+    } else if ((e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "r"))
+      && C.changesOpen && document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes")) {
+      e.preventDefault();  // the side panel's tab, never the whole window (story 303)
+      refreshInspector();
     } else if (e.ctrlKey && !e.shiftKey && key === "b") {
       e.preventDefault();
       if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(C.inspectorTab || "files"); } else toggleSide();
