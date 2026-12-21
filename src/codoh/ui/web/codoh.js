@@ -1885,6 +1885,7 @@
     const btn = $("#cx-mic");
     const cancelBtn = $("#cx-mic-cancel");
     if (!btn) return;
+    refit();
     btn.classList.toggle("recording", C.dictating);
     if (cancelBtn) cancelBtn.hidden = !C.dictating;
     if (C.dictating) {
@@ -1923,35 +1924,25 @@
       if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
     });
-    const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
-    const effort = EFFORTS.find((e) => e[0] === (chat.effort || "")) || EFFORTS[0];
-    const target = C.queueTarget;
-    const modelPill = el("button", {
-      class: `cx-pill${target ? " queue-target" : ""}`, id: "cx-model-pill", type: "button",
-      title: target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`,
-      onclick: modelMenu,
-    }, el("span", { class: `cx-dot ${target ? target.agent : chat.agent}` }),
-    target ? `Next → ${target.name}` : modelName(chat), icon("down", "small"));
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
-      el("div", { class: "cx-bar" },
-        modelPill,
-        el("button", { class: `cx-pill mode-${chat.mode}`, id: "cx-mode-pill", type: "button", title: mode[2], onclick: modeMenu },
-          icon(mode[3]), mode[1], icon("down", "small")),
-        el("button", { class: "cx-pill", id: "cx-where-pill", type: "button", title: chat.where_note || "Where it runs", onclick: whereMenu },
-          icon(whereOf(chat)[3]), (chat.where || "local") === "local" ? "Here" : whereOf(chat)[0] === "cloud" ? "Cloud" : "Auto", icon("down", "small")),
-        el("button", { class: "cx-pill", id: "cx-effort-pill", type: "button", title: "How hard it thinks", onclick: effortMenu },
-          icon("gauge"), effort[0] ? effort[1] : "Effort", icon("down", "small")),
-        el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
+      el("div", { class: "cx-bar", id: "cx-bar" },
+        el("div", { class: "cx-bar-left" },
+          el("button", { class: "cx-pill", id: "cx-model-pill", type: "button", onclick: modelMenu }),
+          el("button", { class: "cx-pill cx-tunable", id: "cx-mode-pill", type: "button", onclick: modeMenu }),
+          el("button", { class: "cx-pill cx-tunable", id: "cx-where-pill", type: "button", onclick: whereMenu }),
+          el("button", { class: "cx-pill cx-tunable", id: "cx-effort-pill", type: "button", onclick: effortMenu }),
+          el("button", { class: "cx-pill", id: "cx-tune-pill", type: "button", onclick: tuneMenu }),
+          el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip"))),
         el("span", { class: "spacer" }),
         el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
-          icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small")),
+          icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
@@ -1966,9 +1957,95 @@
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
     });
     const footer = el("footer", { class: "cx-composer" }, wrap);
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); });
+    fillPills(footer);
+    if (C.barWatch) C.barWatch.disconnect();
+    if (window.ResizeObserver) {
+      C.barWatch = new ResizeObserver(() => requestAnimationFrame(fitBar));
+      C.barWatch.observe(wrap);
+    }
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); fitBar(); });
     return footer;
   }
+
+  /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
+
+  const MODE_SHORT = { ask: "Ask", auto_edit: "Edit", plan: "Plan", full: "Full" };
+  const WHERE_SHORT = { local: "Here", cloud: "Cloud", auto: "Auto" };
+  const label = (full, short) => el("span", { class: "cx-pill-label" },
+    el("span", { class: "full" }, full), short ? el("span", { class: "short" }, short) : null);
+
+  /* What the effort pill says for this chat: [label, short, tooltip, dimmed]. */
+  function effortInfo(chat) {
+    const info = EFFORTS.find((e) => e[0] === (chat.effort || "")) || EFFORTS[0];
+    return { label: info[0] ? info[1] : "Effort", short: info[0] ? info[1] : "", title: info[0] ? `Effort: ${info[1]}` : "How hard it thinks: the model's own default", none: false };
+  }
+
+  /* The model, mode, where and effort pills (and the one that holds the last three when the box
+     is narrow) show the chat's settings. `root`: the composer, before it's on the page. */
+  function fillPills(root = document) {
+    const chat = C.chat;
+    if (!chat) return;
+    const q = (id) => root.querySelector(`#${id}`);
+    const target = C.queueTarget;
+    const model = q("cx-model-pill");
+    if (model) {
+      const name = target ? `Next → ${target.name}` : modelName(chat);
+      model.classList.toggle("queue-target", Boolean(target));
+      model.title = target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`;
+      model.setAttribute("aria-label", model.title);
+      model.replaceChildren(el("span", { class: `cx-dot ${target ? target.agent : chat.agent}` }), el("span", { class: "cx-pill-name" }, name), icon("down", "small"));
+    }
+    const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
+    const where = whereOf(chat);
+    const whereWord = WHERE_SHORT[where[0]] || "Here";
+    const effort = effortInfo(chat);
+    const modePill = q("cx-mode-pill");
+    if (modePill) {
+      modePill.className = `cx-pill cx-tunable mode-${chat.mode}`;
+      modePill.title = `${mode[1]}: ${mode[2]}`;
+      modePill.setAttribute("aria-label", `Mode: ${mode[1]}`);
+      modePill.replaceChildren(icon(mode[3]), label(mode[1], MODE_SHORT[mode[0]]), icon("down", "small"));
+    }
+    const wherePill = q("cx-where-pill");
+    if (wherePill) {
+      wherePill.title = chat.where_note || `Where it runs: ${where[1]}`;
+      wherePill.setAttribute("aria-label", `Where it runs: ${where[1]}`);
+      wherePill.replaceChildren(icon(where[3]), label(whereWord), icon("down", "small"));
+    }
+    const effortPill = q("cx-effort-pill");
+    if (effortPill) {
+      effortPill.classList.toggle("none", effort.none);
+      effortPill.title = effort.title;
+      effortPill.setAttribute("aria-label", effort.title);
+      effortPill.replaceChildren(icon("gauge"), label(effort.label, effort.short), icon("down", "small"));
+    }
+    const tune = q("cx-tune-pill");
+    if (tune) {
+      tune.className = `cx-pill mode-${chat.mode}`;
+      const words = `${MODE_SHORT[mode[0]] || mode[1]} · ${whereWord} · ${effort.short || "Auto"}`;
+      tune.title = `${mode[1]} · runs ${where[1].toLowerCase()} · ${effort.title}`;
+      tune.setAttribute("aria-label", `Mode, where it runs and effort: ${words}`);
+      tune.replaceChildren(icon(mode[3]), icon(where[3]), icon("gauge"), el("span", { class: "cx-tune-text" }, words), icon("down", "small"));
+    }
+    requestAnimationFrame(fitBar);
+  }
+
+  /* Everything on one row: when it doesn't fit, the hint goes, then the labels get short, then
+     mode, where and effort become one pill, then that pill shows only icons, then the model's
+     name gets shorter ("…"). Measured, so it works with any theme's fonts. */
+  const FIT = ["fit1", "fit2", "fit3", "fit4", "fit5"];
+  function fitBar() {
+    const box = document.querySelector(".cx-composer .cx-box");
+    const bar = box && box.querySelector(".cx-bar");
+    if (!bar || !bar.isConnected) return;
+    box.classList.remove(...FIT);
+    const over = () => bar.scrollWidth > bar.clientWidth + 1;
+    for (const level of FIT) {
+      if (!over()) break;
+      box.classList.add(level);
+    }
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBar());
 
   function updateSend() {
     const button = $("#cx-send");
@@ -1985,12 +2062,23 @@
     if (pill) {
       pill.hidden = !C.running || Boolean(C.queueTarget);
       pill.className = `cx-pill cx-route-pill route-${C.route}`;
-      pill.replaceChildren(icon(ROUTES[C.route].icon), ROUTES[C.route].label, icon("down", "small"));
+      pill.replaceChildren(icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small"));
+      pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
     }
     box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
       : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
     const hint = $("#cx-hint");
     if (hint) hint.textContent = C.running ? (typed ? `${C.queueTarget ? `Enter to queue for ${C.queueTarget.name}` : route.hint} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+    refit();
+  }
+
+  /* Fit the row again when what's on it changed (not on every key). */
+  function refit() {
+    const pill = $("#cx-route-pill"), hint = $("#cx-hint");
+    const sig = [pill && pill.hidden, C.route, hint && hint.textContent, C.dictating, Boolean(C.queueTarget)].join("|");
+    if (sig === C.fitSig) return;
+    C.fitSig = sig;
+    requestAnimationFrame(fitBar);
   }
 
   /* ---------- @ a file or folder: the list above the message box (story 236) ---------- */
@@ -2240,12 +2328,7 @@
       const modelId = id === "default" && account === "claude" ? "" : id;
       if (C.running) {
         C.queueTarget = { account, model: modelId, name: name || id, agent: agent || account };
-        const pill = $("#cx-model-pill");
-        if (pill) {
-          pill.classList.add("queue-target");
-          pill.title = `Next queued message goes to ${C.queueTarget.name}`;
-          pill.replaceChildren(el("span", { class: `cx-dot ${C.queueTarget.agent}` }), `Next → ${C.queueTarget.name}`, icon("down", "small"));
-        }
+        fillPills();
         updateSend();
         return;
       }
@@ -2284,10 +2367,22 @@
     popover(anchor, sections);
   }
 
+  function modeSection() {
+    return { title: "How Codoh may act", options: MODES.map(([value, name, line, ic]) => ({
+      label: name, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
+    })) };
+  }
+
   function modeMenu(e) {
-    popover(e.currentTarget, [{ title: "How Codoh may act", options: MODES.map(([value, label, line, ic]) => ({
-      label, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
-    })) }]);
+    popover(e.currentTarget, [modeSection()]);
+  }
+
+  /* The box is narrow: mode, where it runs and effort in one menu. */
+  async function tuneMenu(e) {
+    const pill = e.currentTarget, id = C.chatId;
+    const where = await whereSection();
+    if (C.chatId !== id || !pill.isConnected) return;
+    popover(pill, [modeSection(), where, effortSection()]);
   }
 
   const WHERE = [
@@ -2304,8 +2399,13 @@
 
   async function whereMenu(e) {
     const pill = e.currentTarget, id = C.chatId;
-    const info = (await call("codoh_where", id)) || {};
+    const section = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
+    popover(pill, [section]);
+  }
+
+  async function whereSection() {
+    const info = (await call("codoh_where", C.chatId)) || {};
     const options = WHERE.map(([value, label, line, ic]) => ({
       label, icon: ic, selected: (C.chat.where || "local") === value,
       line: value === "cloud" && info.why_not ? info.why_not : line,
@@ -2313,7 +2413,7 @@
       run: () => configure({ where: value }),
     }));
     if (info.setup) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => cloudSetup(info.agent) });
-    popover(pill, [{ title: "Where it runs", options }]);
+    return { title: "Where it runs", options };
   }
 
   /* A long job typed for a chat that runs here: one tap sends it to the cloud instead. */
@@ -2337,11 +2437,15 @@
     }, 900);
   }
 
-  function effortMenu(e) {
-    popover(e.currentTarget, [{ title: "How hard it thinks", options: EFFORTS.map(([value, label]) => ({
-      label, line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
+  function effortSection() {
+    return { title: "How hard it thinks", options: EFFORTS.map(([value, name]) => ({
+      label: name, line: value === "" ? "The model's own default" : value === "max" ? "Slowest, uses more of your plan" : value === "low" ? "Quickest" : "",
       selected: (C.chat.effort || "") === value, run: () => configure({ effort: value }),
-    })) }]);
+    })) };
+  }
+
+  function effortMenu(e) {
+    popover(e.currentTarget, [effortSection()]);
   }
 
   async function configure(changes) {
@@ -4036,29 +4140,7 @@
       const modelChanged = C.chat && ["model", "agent", "account"].some((k) => k in result.chat && result.chat[k] !== C.chat[k]);
       C.chat = { ...C.chat, ...result.chat };
       if (renamed) { showName(C.chat.title); refreshState(); }
-      if (modeChanged) {
-        const modePill = $("#cx-mode-pill");
-        const modeInfo = MODES.find((m) => m[0] === C.chat.mode) || MODES[0];
-        if (modePill) {
-          modePill.className = `cx-pill mode-${C.chat.mode}`;
-          modePill.title = modeInfo[2];
-          modePill.replaceChildren(icon(modeInfo[3]), modeInfo[1], icon("down", "small"));
-        }
-      }
-      if (modelChanged && !C.queueTarget) {  // changed by voice or from the phone
-        const modelPill = $("#cx-model-pill");
-        if (modelPill) {
-          modelPill.title = `Model: ${modelName(C.chat)} (${agentName(C.chat.agent)}, your ${ACCOUNT[C.chat.account] || C.chat.account} plan)`;
-          modelPill.replaceChildren(el("span", { class: `cx-dot ${C.chat.agent}` }), modelName(C.chat), icon("down", "small"));
-        }
-      }
-      if (effortChanged) {
-        const effPill = $("#cx-effort-pill");
-        const effInfo = EFFORTS.find((e) => e[0] === (C.chat.effort || "")) || EFFORTS[0];
-        if (effPill) {
-          effPill.replaceChildren(icon("gauge"), effInfo[0] ? effInfo[1] : "Effort", icon("down", "small"));
-        }
-      }
+      if (modeChanged || effortChanged || (modelChanged && !C.queueTarget)) fillPills();  // by voice or the phone
     }
     const paneState = new Map();
     for (const pane of thread.querySelectorAll(".cx-stage-board .cx-step")) {
