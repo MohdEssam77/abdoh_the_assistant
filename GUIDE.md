@@ -810,6 +810,15 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   folders show, best match first, as you type (↑ ↓, Enter or Tab to pick, Esc to close); the
   pick goes in as `@path` and the agent reads that file or folder. Switch the model with the
   model chip under the box instead; old messages that start with "@opus" still work.
+- **Commands with /**: type **/** at the start of the box (or of a line) for a list, filtered as
+  you type (↑ ↓, Enter or Tab, Esc). Codoh's own come first and run in Codoh, for every agent:
+  `/usage`, `/clear` (a fresh start: the agent forgets the chat, the messages stay on the page),
+  `/model`, `/effort`, `/mode`. Below are the agent's own commands and skills, by where they come
+  from (built in, this project, your skills, plugins): Claude Code's (asked in the project's
+  folder before the chat starts), Antigravity's, and Codex's skills (picked as `$name`). Picking
+  one puts it in the box and it goes to the agent as typed; one the chat's agent doesn't have
+  (after a change of model) isn't sent. Claude Code's commands that only work in its terminal
+  (`/config`, `/login`, ...) aren't listed. The phone's box has the same list.
 - **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.

@@ -2013,7 +2013,7 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
@@ -2026,6 +2026,7 @@
       if (files.length) { e.preventDefault(); uploadBrowserFiles(files); }
     });
     box.addEventListener("keydown", (e) => {
+      if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidying) {  // sent when the tidy-up is in
         e.preventDefault();
@@ -2093,7 +2094,7 @@
   function refreshComposer(refocus = true) {
     const box = $("#cx-input");
     if (!box || !C.chat) return;
-    box.placeholder = `Ask ${agentName(C.chat.agent)} to build, fix or explain something… (@ for files)`;
+    box.placeholder = `Ask ${agentName(C.chat.agent)} to build, fix or explain something… (@ for files, / for commands)`;
     fillPills();
     const here = document.activeElement;
     const inBar = here && here.closest && here.closest(".cx-composer");
@@ -2254,7 +2255,7 @@
       pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
     }
     box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
-      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
+      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files, / for commands)`;
     refit();
   }
 
@@ -2368,6 +2369,7 @@
 
   function mentionList(box) {
     if (!C.chat || box.selectionStart !== box.selectionEnd) { closeMentions(); return; }
+    if (slashList(box)) return;
     const tok = MN.tokenAt(box.value, box.selectionStart);
     if (!tok) { closeMentions(); return; }
     const list = $("#cx-mentions");
@@ -2452,10 +2454,169 @@
 
   function closeMentions() {
     C.mention = null;
+    C.slash = null;
     const list = $("#cx-mentions");
     if (list) { list.hidden = true; list.replaceChildren(); }
     const box = $("#cx-input");
     if (box) box.setAttribute("aria-expanded", "false");
+  }
+
+  /* ---------- the / menu (story 306) ---------- */
+
+  /* Codoh's own commands, for every agent: they run here, never sent. Later stories add theirs
+     (context, compact, fork, skills). `anchor` is where a menu they open goes. */
+  const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-input"); };
+  const CODOH_COMMANDS = [
+    { name: "usage", about: "How much of your plans is used", run: () => openUsage(pillOr("cx-model-pill")) },
+    { name: "clear", about: "A fresh start: the agent forgets this chat; the messages stay here", run: () => clearChat() },
+    { name: "model", about: "Pick the model for this chat", run: () => modelMenu({ currentTarget: pillOr("cx-model-pill") }) },
+    { name: "effort", about: "How hard it thinks", run: () => effortMenu({ currentTarget: pillOr("cx-effort-pill") }) },
+    { name: "mode", about: "Ask first, edit on its own, plan, or full access", run: () => modeMenu({ currentTarget: pillOr("cx-mode-pill") }) },
+  ];
+
+  async function clearChat() {
+    const res = await call("codoh_clear", C.chatId);
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't start afresh.", true); return; }
+    toast(`${agentName(C.chat && C.chat.agent)} starts afresh: it doesn't see the messages above.`);
+    poll(true);
+  }
+
+  /* The agent's own commands and skills: asked once per chat, again while it's still finding
+     them (Claude Code is started in the folder to list them). */
+  function agentCommands(again = false) {
+    const id = C.chatId;
+    const kept = C.cmds && C.cmds.chatId === id ? C.cmds : null;
+    if (kept && !again && (kept.data.known || Date.now() - kept.at < 4000)) return kept.data;
+    if (!kept || !kept.asking) {
+      const mine = C.cmds = { chatId: id, data: (kept && kept.data) || { items: [], known: false, loading: true }, at: Date.now(), asking: true };
+      call("codoh_commands", id).then((data) => {
+        if (C.cmds !== mine) return;
+        mine.data = data || { items: [], known: false };
+        mine.asking = false;
+        mine.at = Date.now();
+        const box = $("#cx-input");
+        if (box && C.slash) slashList(box);
+        if (data && data.loading) setTimeout(() => { if (C.cmds === mine && C.slash) { agentCommands(true); } }, 1500);
+      });
+    }
+    return C.cmds.data;
+  }
+
+  /* "/" at the start of the box or of a line, up to the caret. */
+  function slashToken(box) {
+    const caret = box.selectionStart;
+    const m = /(^|\n)\/([\w:.-]*)$/.exec(box.value.slice(0, caret));
+    if (!m) return null;
+    const after = /^[\w:.-]*/.exec(box.value.slice(caret))[0];
+    return { start: m.index + m[1].length, end: caret + after.length, query: m[2].toLowerCase() };
+  }
+
+  function slashMatches(items, query) {
+    if (!query) return items;
+    const score = (c) => c.name.toLowerCase().startsWith(query) ? 0 : c.name.toLowerCase().includes(query) ? 1
+      : query.length > 2 && (c.about || "").toLowerCase().includes(query) ? 2 : 3;
+    return items.map((c) => [score(c), c]).filter(([s]) => s < 3).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+  }
+
+  /* True when the / menu is open (the @ list then stays shut). */
+  function slashList(box) {
+    const tok = slashToken(box);
+    if (!tok) { if (C.slash) closeMentions(); return false; }
+    const list = $("#cx-mentions");
+    if (!list) return false;
+    const data = agentCommands();
+    const who = agentName(C.chat.agent);
+    const found = [
+      ...slashMatches(CODOH_COMMANDS, tok.query).map((c) => ({ ...c, codoh: true, group: "Codoh" })),
+      ...slashMatches(data.items || [], tok.query).map((c) => ({ ...c, group: `${who} · ${c.group}` })),
+    ];
+    const same = C.slash && C.slash.tok.query === tok.query;
+    C.mention = null;
+    C.slash = { found, at: same ? Math.min(C.slash.at, Math.max(0, found.length - 1)) : 0, tok, data, who };
+    drawSlash(box);
+    return true;
+  }
+
+  function drawSlash(box) {
+    const list = $("#cx-mentions");
+    const s = C.slash;
+    if (!list || !s) return;
+    list.hidden = false;
+    const rows = [];
+    let group = "";
+    s.found.forEach((c, i) => {
+      if (c.group !== group) { group = c.group; rows.push(el("div", { class: "cx-menu-title" }, group)); }
+      rows.push(el("button", {
+        class: `cx-mention cx-slash${i === s.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === s.at),
+        title: c.about || "", onmousedown: (e) => { e.preventDefault(); s.at = i; pickSlash(box); },
+      }, el("b", {}, `${c.insert && c.insert.startsWith("$") ? "$" : "/"}${c.name}`),
+      c.hint ? el("span", { class: "cx-slash-hint" }, c.hint) : null,
+      c.about ? el("small", { class: "cx-slash-about" }, c.about) : null));
+    });
+    const waiting = s.data.loading || (!s.data.known && !(s.data.items || []).length && C.cmds && C.cmds.asking);
+    if (waiting) rows.push(el("div", { class: "cx-mention-empty" }, `Asking ${s.who} for its commands and skills…`));
+    if (!s.found.length && !waiting) rows.push(el("div", { class: "cx-mention-empty" }, `No command matches “/${s.tok.query}”.`));
+    list.replaceChildren(el("div", { class: "cx-mention-rows" }, ...rows));
+    const on = list.querySelector(".cx-slash.on");
+    if (on) on.scrollIntoView({ block: "nearest" });
+    box.setAttribute("aria-expanded", "true");
+  }
+
+  function slashKey(e, box) {
+    const s = C.slash;
+    if (e.key === "Escape") { e.preventDefault(); closeMentions(); return true; }
+    if (!s.found.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      s.at = (s.at + (e.key === "ArrowDown" ? 1 : s.found.length - 1)) % s.found.length;
+      drawSlash(box);
+      return true;
+    }
+    if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab") { e.preventDefault(); pickSlash(box); return true; }
+    return false;
+  }
+
+  /* Codoh's command runs (what was typed after / goes); the agent's goes in the box as typed. */
+  function pickSlash(box) {
+    const s = C.slash;
+    const c = s && s.found[s.at];
+    if (!c) return;
+    const before = box.value.slice(0, s.tok.start), after = box.value.slice(s.tok.end);
+    closeMentions();
+    if (c.codoh) {
+      box.value = (before + after.replace(/^\s+/, "")).replace(/\n$/, "");
+      box.setSelectionRange(before.length, before.length);
+      typedChanged(box);
+      box.dispatchEvent(new Event("input"));
+      c.run();
+      return;
+    }
+    const ins = c.insert || `/${c.name} `;
+    box.value = before + ins + after.replace(/^\s+/, "");
+    const caret = before.length + ins.length;
+    box.focus();
+    box.setSelectionRange(caret, caret);
+    box.dispatchEvent(new Event("input"));
+  }
+
+  /* A message that is just a command: Codoh's runs here; one the agent doesn't have isn't sent
+     (switching model can leave one behind). True when it was handled. */
+  function slashTyped(raw) {
+    const m = /^\/([\w:.-]+)(\s[\s\S]*)?$/.exec(raw);
+    if (!m) return false;
+    const name = m[1].toLowerCase();
+    const own = CODOH_COMMANDS.find((c) => c.name === name);
+    if (own && !(m[2] || "").trim()) {
+      const input = $("#cx-input");
+      if (input) { input.value = ""; input.dispatchEvent(new Event("input")); }
+      own.run();
+      return true;
+    }
+    const data = C.cmds && C.cmds.chatId === C.chatId ? C.cmds.data : null;
+    if (own || !data || !data.known || data.loading) return false;
+    if ((data.items || []).some((c) => (c.insert || "").trim() === `/${m[1]}`)) return false;
+    toast(`${agentName(C.chat && C.chat.agent)} doesn't have /${m[1]}.`, true);
+    return true;
   }
 
   /* ---------- menus ---------- */
@@ -5054,6 +5215,7 @@
   async function send(text, route = "") {
     const raw = String(text || "").trim();
     if ((!raw && !C.attachments.length) || !C.chatId) return;
+    if (!C.attachments.length && !C.quote && slashTyped(raw)) return;
     const chatId = C.chatId;
     const quote = C.quote;
     const fullText = withQuote(raw, quote);

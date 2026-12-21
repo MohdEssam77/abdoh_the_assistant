@@ -485,6 +485,11 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-mention small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .cx-mention:hover, .cx-mention.on { background: var(--accent-soft); }
 .cx-mention-empty { padding: 8px 10px; color: var(--muted); font-size: 12.5px; }
+/* The / menu (story 306) */
+.cx-slash { gap: 8px; padding: 6px 10px; }
+.cx-slash b { white-space: nowrap; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; }
+.cx-slash .cx-slash-hint { color: var(--faint); font-size: 12px; white-space: nowrap; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+.cx-slash .cx-slash-about { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-left: 12px; }
 
 /* ----- menus ----- */
 .cx-menu {

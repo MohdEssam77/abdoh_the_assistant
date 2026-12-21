@@ -320,6 +320,17 @@
     chat.updated = Date.now() / 1000;
     demoReply(chat, text);
   }
+  // The / menu's Claude Code commands and skills (story 306)
+  const DEMO_COMMANDS = [
+    { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", hint: "", group: "Built in", insert: "/init " },
+    { name: "review", about: "Review a pull request", hint: "[pr]", group: "Built in", insert: "/review " },
+    { name: "security-review", about: "Complete a security review of the pending changes on the current branch", hint: "", group: "Built in", insert: "/security-review " },
+    { name: "goal", about: "Set a goal: keep working until the condition is met", hint: "", group: "Built in", insert: "/goal " },
+    { name: "release-notes-weather", about: "Write the release notes for the weather app from the merged pull requests.", hint: "[version]", group: "This project", insert: "/release-notes-weather " },
+    { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", hint: "", group: "Your skills", insert: "/commit-tidy " },
+    { name: "pdf", about: "Read, merge, split or fill in PDF files.", hint: "", group: "Skills", insert: "/pdf " },
+  ];
+
   function demoStop(chat) {
     chat.running = false; chat.status = "";
     if (chat.ask && chat.ask.state === "waiting") { chat.ask.state = "expired"; touch(chat, chat.ask); }
@@ -511,6 +522,12 @@ function demoRoute(chat, text, route) {
       return { ok: true };
     },
     codoh_stop: async (id) => { demoStop(codoh.chats[id]); return { ok: true }; },
+    codoh_clear: async (id) => {
+      const chat = codoh.chats[id];
+      if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));
+      return { ok: true };
+    },
+    codoh_commands: async () => ({ agent: "claude", known: true, loading: false, items: DEMO_COMMANDS }),
     codoh_answer: async (id, itemId, decision, answers) => {
       const chat = codoh.chats[id];
       const ask = chat.items.find((i) => i.id === itemId);

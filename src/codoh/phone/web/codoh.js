@@ -1262,7 +1262,7 @@ window.PhoneCodoh = (() => {
   /* ---------- composer ---------- */
 
   function composer() {
-    const box = el("textarea", { id: "pc-input", rows: 1, placeholder: "Tell Codoh… (@ for files)", "aria-label": "Message Codoh", enterkeyhint: "send" });
+    const box = el("textarea", { id: "pc-input", rows: 1, placeholder: "Tell Codoh… (@ files, / commands)", "aria-label": "Message Codoh", enterkeyhint: "send" });
     const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
     box.addEventListener("input", () => { grow(); mentionList(box); composerState(); });
     box.addEventListener("focus", () => loadPaths());
@@ -1299,7 +1299,7 @@ window.PhoneCodoh = (() => {
     button.classList.toggle("stop", stopping);
     button.replaceChildren(icon(stopping ? "stop" : "send"));
     button.setAttribute("aria-label", stopping ? "Stop" : P.running ? ROUTES[P.route][0] : "Send");
-    box.placeholder = P.running ? "Codoh is working… add, ask, or queue" : "Tell Codoh… (@ for files)";
+    box.placeholder = P.running ? "Codoh is working… add, ask, or queue" : "Tell Codoh… (@ files, / commands)";
     const name = document.getElementById("pc-model-name");
     if (name) name.textContent = modelName(P.chat);
     const routes = document.getElementById("pc-routes");
@@ -1336,6 +1336,13 @@ window.PhoneCodoh = (() => {
   async function send(text, route) {
     text = String(text || "").trim();
     if (!text && !P.attachments.length) return;
+    const own = /^\/(\w+)$/.exec(text) && PHONE_COMMANDS.find((c) => c.name === text.slice(1).toLowerCase());
+    if (own && !P.attachments.length) {
+      const box = document.getElementById("pc-input");
+      if (box) { box.value = ""; box.dispatchEvent(new Event("input")); }
+      own.run();
+      return;
+    }
     const chatId = P.chatId;
     const box = document.getElementById("pc-input");
     const atts = [...P.attachments];
@@ -1405,8 +1412,53 @@ window.PhoneCodoh = (() => {
     return P.paths;
   }
 
+  /* ---------- the / menu (story 306): Codoh's commands, then the agent's ---------- */
+
+  const PHONE_COMMANDS = [
+    { name: "usage", about: "How much of your plans is used", run: () => { if (window.openPhoneMenu) window.openPhoneMenu(); } },
+    { name: "clear", about: "A fresh start: the agent forgets this chat", run: async () => {
+      const r = await tryCall("POST", "/api/codoh/clear", { id: P.chatId });
+      if (r && r.ok) toast("A fresh start");
+    } },
+    { name: "model", about: "Model, mode and effort", run: () => chatMenu() },
+    { name: "mode", about: "Ask first, edit on its own, plan, or full access", run: () => chatMenu() },
+    { name: "effort", about: "How hard it thinks", run: () => chatMenu() },
+  ];
+
+  async function phoneCommands() {
+    if (P.cmds && P.cmds.id === P.chatId && (P.cmds.data.known || Date.now() - P.cmds.at < 4000)) return P.cmds.data;
+    let data = null;
+    try { data = await call("GET", `/api/codoh/commands?${q({ id: P.chatId })}`); } catch (e) { /* none */ }
+    P.cmds = { id: P.chatId, at: Date.now(), data: data && data.ok ? data : { items: [], known: false } };
+    return P.cmds.data;
+  }
+
+  async function slashList(box) {
+    const list = document.getElementById("pc-mentions");
+    const m = /(^|\n)\/([\w:.-]*)$/.exec(box.value.slice(0, box.selectionStart));
+    if (!m) return false;
+    const start = m.index + m[1].length, end = box.selectionStart, query = m[2].toLowerCase();
+    const data = await phoneCommands();
+    const match = (c) => !query || c.name.toLowerCase().includes(query);
+    const own = PHONE_COMMANDS.filter(match);
+    const theirs = (data.items || []).filter(match).slice(0, 40);
+    const row = (c, run) => el("button", { class: "pc-mention pc-slash", type: "button", onclick: run },
+      el("span", {}, `${(c.insert || "").startsWith("$") ? "$" : "/"}${c.name}`), el("small", {}, c.about || c.group || ""));
+    list.hidden = !(own.length || theirs.length);
+    list.replaceChildren(
+      ...own.map((c) => row(c, () => { box.value = box.value.slice(0, start) + box.value.slice(end); list.hidden = true; box.dispatchEvent(new Event("input")); c.run(); })),
+      ...theirs.map((c) => row(c, () => {
+        box.setRangeText(c.insert || `/${c.name} `, start, end, "end");
+        list.hidden = true;
+        box.focus();
+        box.dispatchEvent(new Event("input"));
+      })));
+    return true;
+  }
+
   async function mentionList(box) {
     const list = document.getElementById("pc-mentions");
+    if (await slashList(box)) return;
     const at = MN ? MN.tokenAt(box.value, box.selectionStart) : null;
     if (!at) { list.hidden = true; return; }
     const paths = await loadPaths();

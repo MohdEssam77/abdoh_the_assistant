@@ -141,6 +141,12 @@
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
     }
+    if (p === "/api/codoh/commands") {
+      return { ok: true, agent: "claude", known: true, loading: false, items: [
+        { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", group: "Built in", insert: "/init " },
+        { name: "review", about: "Review a pull request", group: "Built in", insert: "/review " },
+        { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", group: "Your skills", insert: "/commit-tidy " }] };
+    }
     if (p === "/api/codoh/usage") {
       const t = Date.now() / 1000;
       return { ok: true, checking: false, top: { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, plans: [
@@ -194,6 +200,7 @@
       d.status = "Thinking";
       return { ok: true };
     }
+    if (p === "/api/codoh/clear") return { ok: true };
     if (p === "/api/codoh/stop") {
       const d = chatOf(body.id);
       d.running = false;
