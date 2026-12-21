@@ -646,6 +646,50 @@ async def check_palette(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
     return [f"Codoh's Ctrl+K: {line}" for line in found]
 
 
+async def check_recall(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """↑ in an empty box brings back earlier messages newest first, ↓ goes forward, ↑ in a box
+    with text moves the caret; a draft waits in its chat (story 313)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.click()
+        seen = []
+        for key in ("ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown"):
+            await page.keyboard.press(key)
+            seen.append((await box.input_value())[:12])
+        want = ["Double-check", "The daily fo", "The daily fo", "Double-check", ""]
+        if seen != want:
+            found.append(f"↑↑↑↓↓ gave {seen}")
+        await box.fill("one line\ntwo")
+        await page.keyboard.press("ArrowUp")
+        caret = await box.evaluate("(b) => b.selectionStart")
+        if await box.input_value() != "one line\ntwo" or caret > len("one line"):
+            found.append("↑ in a box with text didn't move the caret")
+        await box.fill("half a thought")
+        await page.locator(".cx-chat-title", has_text="Add a dark mode toggle").click()
+        await page.wait_for_function(
+            "document.querySelector('#cx-input') && "
+            "document.querySelector('#cx-input').value === ''"
+        )
+        await page.locator(".cx-chat-title", has_text="Fix the empty days").click()
+        try:
+            await page.wait_for_function(
+                "document.querySelector('#cx-input') && "
+                "document.querySelector('#cx-input').value === "
+                "'half a thought'",
+                timeout=3000,
+            )
+        except Exception:
+            found.append("the draft wasn't kept for its chat")
+        await context.close()
+    return [f"Codoh's earlier messages: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -672,6 +716,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_fork(browser, gate, at)
         found += await check_run_buttons(browser, gate, at)
         found += await check_palette(browser, gate, at)
+        found += await check_recall(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
