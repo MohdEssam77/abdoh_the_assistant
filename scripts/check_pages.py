@@ -541,6 +541,49 @@ async def check_fork(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
     return [f"Codoh's fork: {line}" for line in found]
 
 
+async def check_run_buttons(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Run lists the project's scripts; dev runs in its own terminal tab, its address is
+    offered and opens in Preview; Add a command keeps one of your own (story 311)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.locator("#cx-chip-run").click()
+        names = await page.locator(".cx-runs .cx-run-go b").all_text_contents()
+        if names[:4] != ["dev", "build", "test", "lint"]:
+            found.append(f"scripts listed: {names}")
+        await page.locator(".cx-run-go", has_text="dev").first.click()
+        try:
+            await page.locator(".cx-term-tab", has_text="dev").first.wait_for(timeout=3000)
+            offer = page.locator("#cx-term-offer button", has_text="Open in Preview")
+            await offer.wait_for(timeout=3000)
+            await offer.click()
+            web = page.locator(".cx-pv-web")
+            await web.wait_for(timeout=3000)
+            if await web.get_attribute("src") != "http://localhost:5173/":
+                found.append(f"Preview opened {await web.get_attribute('src')}")
+        except Exception as error:
+            found.append(f"the run's address wasn't offered in Preview ({type(error).__name__})")
+        await page.locator("#cx-chip-run").click()
+        if not await page.locator(".cx-run-row.on", has_text="dev").count():
+            found.append("dev isn't shown as running")
+        await page.locator(".cx-runs .cx-menu-item", has_text="Add a command").click()
+        form = page.locator(".modal")
+        await form.wait_for()
+        boxes = form.locator("input")
+        await boxes.nth(0).fill("api")
+        await boxes.nth(1).fill("uvicorn app:api --reload")
+        await form.locator("button", has_text="Add").click()
+        await page.locator("#cx-chip-run").click()
+        if not await page.locator(".cx-runs .cx-run-go", has_text="uvicorn app:api").count():
+            found.append("your own command isn't in Run")
+        await context.close()
+    return [f"Codoh's Run buttons: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -565,6 +608,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_skills(browser, gate, at)
         found += await check_edit_from_here(browser, gate, at)
         found += await check_fork(browser, gate, at)
+        found += await check_run_buttons(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
