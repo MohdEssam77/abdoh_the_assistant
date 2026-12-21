@@ -151,6 +151,7 @@ def top(cards: list[dict]) -> dict | None:
 
 # ----- Antigravity: `agy usage --json` (story 305) -----
 
+AGY_SECONDS = 60  # its first run starts Antigravity's server: well over 15 s at times
 AGY_WINDOWS = {"weekly": "Weekly", "5h": "5-hour", "five_hour": "5-hour", "daily": "Daily"}
 
 
@@ -196,7 +197,7 @@ def ask_antigravity(exe: Path, run=subprocess.run) -> bool:
 
     try:
         done = run([str(exe), "usage", "--json"], capture_output=True, text=True,
-                   encoding="utf-8", errors="replace", timeout=15, env=plan_env(),
+                   encoding="utf-8", errors="replace", timeout=AGY_SECONDS, env=plan_env(),
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # fmt: skip
     except (OSError, subprocess.TimeoutExpired) as e:
         log.info("Usage: couldn't ask Antigravity: %s", e)

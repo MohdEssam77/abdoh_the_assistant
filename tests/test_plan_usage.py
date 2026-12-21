@@ -196,3 +196,44 @@ def test_the_usage_panel_asks_antigravity_at_most_once_a_minute(world: World, mo
     assert gemini["note"] == ""
     world.codoh.usage(refresh=True)  # within the minute: not asked again
     assert len(asked) == 1
+
+
+def _wait_agy(world: World) -> None:
+    deadline = __import__("time").monotonic() + 5
+    while world.codoh._agy_asking and __import__("time").monotonic() < deadline:
+        __import__("time").sleep(0.02)
+
+
+def test_usage_is_asked_ahead_and_soon_again_when_agy_couldnt_say(world: World, monkeypatch):
+    world.gemini = True
+    clock = [1000.0]
+    world.codoh._now = lambda: clock[0]
+    said = [False]
+    asked = []
+
+    def ask(exe, **kw):
+        asked.append(exe)
+        return said[0]
+
+    monkeypatch.setattr(usage, "ask_antigravity", ask)
+    world.codoh.state()  # Codoh's start: asked before the panel opens
+    _wait_agy(world)
+    assert len(asked) == 1
+    world.codoh.state()  # kept fresh every few minutes, not on every look
+    _wait_agy(world)
+    assert len(asked) == 1
+    clock[0] += 16  # it couldn't say (a slow first start): asked again within seconds
+    world.codoh.usage(refresh=True)
+    _wait_agy(world)
+    assert len(asked) == 2
+    said[0] = True
+    clock[0] += 16
+    world.codoh.usage(refresh=True)
+    _wait_agy(world)
+    clock[0] += 16  # it said: then once a minute
+    world.codoh.usage(refresh=True)
+    assert len(asked) == 3
+    clock[0] += 300  # and kept up to date in the background
+    world.codoh.state()
+    _wait_agy(world)
+    assert len(asked) == 4

@@ -93,6 +93,21 @@ def test_history_pages_refs_and_search(repo, tmp_path):
 
 
 @needs_git
+def test_codohs_own_checkpoints_stay_out_of_the_history(repo, tmp_path):
+    from codoh.engine import checkpoints
+
+    (repo / "f.txt").write_text("edited by the agent\n", encoding="utf-8")
+    checkpoints.snapshot(repo, f"{checkpoints.PREFIX}/chat-1/1-after")
+    look = checkpoints.snapshot(repo, "")  # Edit from here's look: no ref left behind
+    assert look  # a commit to compare with, but no ref
+    assert git(repo, "for-each-ref", "--format=%(refname)", "refs/codoh").split() == [
+        f"{checkpoints.PREFIX}/chat-1/1-after"
+    ]
+    shown = gitops.do(repo, tmp_path, "log", {"limit": 50})["commits"]
+    assert len(shown) == 7 and not any("checkpoint" in x["subject"] for x in shown)
+
+
+@needs_git
 def test_a_commit_shows_its_files_and_diffs(repo, tmp_path):
     side = gitops.do(repo, tmp_path, "log", {"search": "the side"})["commits"][0]
     got = gitops.do(repo, tmp_path, "show", {"ref": side["short"]})

@@ -174,6 +174,8 @@ USAGE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
                "openrouter": "OpenRouter"}  # fmt: skip
 USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this often
 AGY_USAGE_SECONDS = 60.0  # Antigravity's usage (free to ask) at most this often (story 305)
+AGY_RETRY_SECONDS = 15.0  # ... and again this soon when it couldn't answer
+USAGE_KEEP_SECONDS = 300.0  # the free usages (Antigravity, OpenRouter) asked again this often
 
 
 def _until_text(limit: dict | None) -> str:
@@ -512,6 +514,7 @@ class Codoh:
         self._now = clock_fn
         self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
         self._usage_asked_at = -1e9
+        self._usage_kept_at = -1e9  # the free usages, kept fresh (_keep_usage)
         self._agy_asking = False  # `agy usage --json` runs now (story 305)
         self._agy_asked_at = -1e9
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
@@ -780,12 +783,23 @@ class Codoh:
         return {"plans": cards, "top": plan_usage.top(cards),
                 "checking": any(c["checking"] for c in cards)}  # fmt: skip
 
+    def _keep_usage(self, ready: dict) -> None:
+        """Usage ready before the panel opens: the free ones (Antigravity, OpenRouter) asked at
+        start and every few minutes, in the background (Claude and Codex say it as they work)."""
+        if self._now() - self._usage_kept_at < USAGE_KEEP_SECONDS:
+            return
+        self._usage_kept_at = self._now()
+        if (ready.get("gemini") or {}).get("ready"):
+            self._ask_agy_usage()
+        if (ready.get("openrouter") or {}).get("ready"):
+            self._ask_credits()
+
     def _usage_top(self) -> dict | None:
         """The window closest to its limit, from what the AIs said (never asks anyone)."""
         from abdoh_core.ai import usage as plan_usage
 
         cards = []
-        for account in ("claude", "chatgpt"):
+        for account in ("claude", "chatgpt", "gemini"):
             seen = plan_usage.seen(account)
             if seen:
                 cards.append({"account": account, "name": USAGE_NAMES[account],
@@ -834,11 +848,14 @@ class Codoh:
             self._agy_asking, self._agy_asked_at = True, self._now()
 
         def run() -> None:
+            said = False
             try:
-                plan_usage.ask_antigravity(exe)
+                said = plan_usage.ask_antigravity(exe)
             except Exception:
                 log.debug("Codoh: couldn't ask Antigravity for its usage", exc_info=True)
             finally:
+                if not said:  # asked again soon, not in a minute
+                    self._agy_asked_at = self._now() - AGY_USAGE_SECONDS + AGY_RETRY_SECONDS
                 self._agy_asking = False
 
         threading.Thread(target=run, name="codoh-agy-usage", daemon=True).start()
@@ -997,10 +1014,12 @@ class Codoh:
                             c["running"] = True
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
+        accounts = self.accounts()
+        self._keep_usage(accounts)
         return {
             "folders": folders,
             "chats": chats,
-            "accounts": self.accounts(),
+            "accounts": accounts,
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited),
@@ -3132,7 +3151,7 @@ class Codoh:
         if record is None or checkpoints.root(folder) is None:
             return {"ok": True, "files": [], "by_hand": [], "can_files": False}
         try:
-            now = checkpoints.snapshot(folder, f"{checkpoints.PREFIX}/{chat_id}/peek")
+            now = checkpoints.snapshot(folder, "")  # a look: no ref left behind
             files = [f["path"] for f in checkpoints.changed(folder, record["before"], now)]
             last = next((r["after"] for r in reversed(chat.data["checkpoints"]) if r["after"]), "")
             by_hand = [f["path"] for f in checkpoints.changed(folder, last, now)] if last else []

@@ -59,7 +59,7 @@ def root(folder: str | Path) -> Path | None:
 
 def snapshot(folder: str | Path, ref: str, parent: str = "") -> str:
     """Record the working tree as a commit kept at `ref`; its hash. `parent`: the checkpoint
-    before (else the branch's latest commit, if any)."""
+    before (else the branch's latest commit, if any). No `ref`: only a look (nothing kept)."""
     top = root(folder)
     if top is None:
         raise CheckpointError("Not a git project.")
@@ -74,11 +74,12 @@ def snapshot(folder: str | Path, ref: str, parent: str = "") -> str:
         _git(top, "add", "-A", "--", ".", env=env)
         tree = _git(top, "write-tree", env=env).strip()
         base = parent or head
-        args = ["commit-tree", tree, "-m", f"Codoh checkpoint {ref.rsplit('/', 1)[-1]}"]
+        args = ["commit-tree", tree, "-m", f"Codoh checkpoint {ref.rsplit('/', 1)[-1] or 'look'}"]
         if base:
             args[2:2] = ["-p", base]
         commit = _git(top, *args, env=env).strip()
-        _git(top, "update-ref", ref, commit)
+        if ref:
+            _git(top, "update-ref", ref, commit)
         return commit
     finally:
         try:
