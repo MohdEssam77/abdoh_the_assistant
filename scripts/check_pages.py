@@ -430,6 +430,76 @@ async def check_context(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
     return [f"Codoh's context ring: {line}" for line in found]
 
 
+STEADY = """(sel) => new Promise((done) => setTimeout(() => {
+  const node = document.querySelector(sel);  // once its opening animation is over
+  let changes = 0;
+  const watch = new MutationObserver((list) => { changes += list.length; });
+  watch.observe(node, { childList: true, subtree: true, characterData: true });
+  const top = node.getBoundingClientRect().top;
+  setTimeout(() => {
+    watch.disconnect();
+    done({ changes, moved: node.getBoundingClientRect().top !== top });
+  }, 3500);
+}, 600))"""
+
+
+async def check_box_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The box's ⋯ (usage, context, skills, commands), not the Codoh menu or the chat's; Usage
+    and Context open at once and stay put while they're open."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 860})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done&context=60",
+                        wait_until="networkidle")  # fmt: skip
+        await page.evaluate(SETTLED)
+        more = page.locator("#cx-box-more")
+        if "usage-near" not in (await more.get_attribute("class") or ""):
+            found.append("a plan at 91% left no dot on the box's ⋯")
+        await more.click()
+        labels = await page.locator(".cx-menu .cx-menu-item b").all_text_contents()
+        want = ["Usage", "Context", "Compact now", "Skills", "Commands", "Start afresh"]
+        if [x.strip() for x in labels] != want:
+            found.append(f"the box's ⋯ holds {labels}")
+        await page.locator(".cx-menu-item:has(b:text-is('Usage'))").click()
+        await page.locator(".cx-usage .cx-use-card").first.wait_for()
+        box_top = (await page.locator("#cx-input").bounding_box())["y"]
+        if (await page.locator(".cx-usage").bounding_box())["y"] > box_top:
+            found.append("Usage opened below the box")
+        steady = await page.evaluate(STEADY, ".cx-usage")
+        if steady["changes"] or steady["moved"]:
+            found.append(f"Usage didn't stay put while open ({steady})")
+        await page.keyboard.press("Escape")
+        await more.click()
+        await page.locator(".cx-menu-item:has(b:text-is('Usage'))").click()
+        if not await page.locator(".cx-usage .cx-use-card").count():
+            found.append("Usage opened again without what it knew")
+        await page.keyboard.press("Escape")
+        await page.locator("#cx-ctx").click()
+        await page.locator(".cx-ctx-panel .cx-ctx-row").first.wait_for()
+        steady = await page.evaluate(STEADY, ".cx-ctx-panel")
+        if steady["changes"] or steady["moved"]:
+            found.append(f"Context didn't stay put while open ({steady})")
+        await page.keyboard.press("Escape")
+        await more.click()
+        await page.locator(".cx-menu-item:has(b:text-is('Commands'))").click()
+        try:
+            await page.locator(".cx-slash").first.wait_for(timeout=3000)
+        except Exception:
+            found.append("Commands didn't open the / menu")
+        await page.keyboard.press("Escape")
+        await page.locator(".cx-app-menu").first.click()
+        if await page.locator(".cx-menu-item:has(b:text-is('Usage'))").count():
+            found.append("Usage is still in the Codoh menu")
+        await page.keyboard.press("Escape")
+        await page.locator("#cx-chat-more").click()
+        if await page.locator(".cx-menu-item:has(b:text-is('Skills'))").count():
+            found.append("Skills is still in the chat's menu")
+        await context.close()
+    return [f"Codoh's box menu: {line}" for line in found]
+
+
 async def check_skills(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """/skills opens the agent's skills by group with where they live; a bad name is refused
     and a good one opens its SKILL.md (story 308)."""
@@ -712,6 +782,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_slash_menu(browser, gate, at)
         found += await check_context(browser, gate, at)
         found += await check_skills(browser, gate, at)
+        found += await check_box_menu(browser, gate, at)
         found += await check_edit_from_here(browser, gate, at)
         found += await check_fork(browser, gate, at)
         found += await check_run_buttons(browser, gate, at)

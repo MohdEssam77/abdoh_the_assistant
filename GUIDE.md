@@ -659,7 +659,11 @@ it for all three), and a long model name ends in "…".
 picks that variant. A model with no effort setting says so; switching to a model without your
 effort picks the nearest one and tells you.
 
-**Usage** (the ⋯ menu at the top, and the phone's ⋯ menu): how much of each connected plan is used,
+**The box's ⋯** (next to the paper clip) holds what belongs to talking with the agent: **Usage**,
+**Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
+The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
+
+**Usage** (the box's ⋯, and the phone's ⋯ menu): how much of each connected plan is used,
 with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT), Antigravity's (Gemini:
 each model's quota, asked with `agy usage --json`) and OpenRouter's credit.
 It's read from what the plans report while they work; with Claude idle for 10 minutes, opening it

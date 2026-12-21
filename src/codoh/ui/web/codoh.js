@@ -1456,11 +1456,44 @@
   /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
      name, and above the chat while the chats list is hidden. */
   function appMenuButton(cls = "") {
-    const top = (C.state || {}).usage_top;
-    const near = top && top.used >= 0.9;
-    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}${near ? " usage-near" : ""}`, type: "button",
-      title: near ? `Codoh menu · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "Codoh menu",
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
       "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
+  }
+
+  /* The box's ⋯: what belongs to talking with the agent (usage, context, skills, commands);
+     the chat's ⋯ is about the chat, the Codoh menu about the app. Its dot: a plan near its limit. */
+  function markBoxMore() {
+    const btn = $("#cx-box-more");
+    if (!btn) return;
+    const top = (C.state || {}).usage_top;
+    const near = Boolean(top && top.used >= 0.9);
+    btn.classList.toggle("usage-near", near);
+    btn.title = near ? `More · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "More: usage, context, skills, commands";
+  }
+
+  function boxMenu(e) {
+    const anchor = e.currentTarget;
+    const ctx = C.context;
+    const who = agentName(C.chat && C.chat.agent);
+    popover(anchor, [{ options: [
+      { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
+      { label: "Context", icon: "list", line: ctx ? `${ctx.percent}% full · ${tok(ctx.used)} of ${tok(ctx.size)} tokens` : "How full the chat's context is", run: () => openContext(anchor) },
+      { label: "Compact now", icon: "shrink", line: "Sum up the chat so far, to free the context", run: () => compactNow() },
+      { label: "Skills", icon: "sparkle", line: `${who}'s skills and commands; add one`, run: () => openSkills() },
+      { label: "Commands", icon: "command", line: "Every / command (or type / in the box)", run: () => slashFromMenu() },
+      { label: "Start afresh", icon: "refresh", line: `/clear: ${who} forgets this chat, the messages stay`, run: () => clearChat() },
+    ] }], "up");
+  }
+
+  /* The / menu from the box's ⋯: a "/" where a command can start. */
+  function slashFromMenu() {
+    const box = $("#cx-input");
+    if (!box) return;
+    const text = box.value;
+    box.value = text && !text.endsWith("\n") ? `${text}\n/` : `${text}/`;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.dispatchEvent(new Event("input"));
   }
 
   /* ---------- how much of each plan is used (story 293) ---------- */
@@ -1515,24 +1548,47 @@
 
   const AGENT_OF = { claude: "claude", chatgpt: "codex", gemini: "antigravity", openrouter: "opencode" };
 
-  async function openUsage(anchor) {
-    const panel = el("div", { class: "cx-menu cx-usage", role: "dialog", "aria-label": "Usage of your plans" },
-      el("div", { class: "cx-menu-title" }, "Usage of your plans"), el("p", { class: "cx-use-note" }, "Checking…"));
+  /* Above an anchor low on the page (the box), under one high up (a top bar). */
+  const sideOf = (anchor) => (anchor.getBoundingClientRect().top > window.innerHeight / 2 ? "up" : "down");
+
+  /* A panel that stays put while its content changes: drawn again only when what it shows
+     differs, and placed again only when its height did. */
+  function steadyDraw(panel, anchor, where, children) {
+    const sig = children.map((node) => node.outerHTML).join("");
+    if (panel._sig === sig) return;
+    panel._sig = sig;
+    const before = panel.offsetHeight;
+    panel.replaceChildren(...children);
+    if (!panel.isConnected || panel.offsetHeight !== before) place(panel, anchor, where);
+  }
+
+  /* Usage: what Codoh knows shows at once (Codoh asks ahead, in the background); it asks again
+     and keeps the panel up to date while it's open, without drawing it again for nothing. */
+  function openUsage(anchor) {
+    const where = sideOf(anchor);
+    const panel = el("div", { class: "cx-menu cx-usage", role: "dialog", "aria-label": "Usage of your plans" });
     closeMenu();
-    place(panel, anchor, "down");
-    let tries = 0;
-    const draw = async (refresh) => {
-      const data = await call("codoh_usage", refresh);
-      if (!panel.isConnected || !data) return;
-      const plans = data.plans || [];
-      const refreshBtn = el("button", { class: "btn small", type: "button", onclick: () => { tries = 0; draw(true); } }, icon("refresh", "small"), "Refresh");
-      panel.replaceChildren(el("div", { class: "cx-menu-title" }, "Usage of your plans"),
-        ...(plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
-        el("div", { class: "cx-use-foot" }, el("small", {}, data.checking ? "Asking your plans…" : "As your AIs said it last"), refreshBtn));
-      place(panel, anchor, "down");  // its height changed
-      if (data.checking && tries++ < 12) setTimeout(() => draw(false), 1500);
+    const paint = (data) => {
+      const plans = data ? data.plans || [] : [];
+      const refreshBtn = el("button", { class: "btn small", type: "button", onclick: () => ask(true) }, icon("refresh", "small"), "Refresh");
+      steadyDraw(panel, anchor, where, [
+        el("div", { class: "cx-menu-title" }, "Usage of your plans"),
+        ...(!data ? [el("p", { class: "cx-use-note" }, "Checking…")]
+          : plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
+        el("div", { class: "cx-use-foot" }, el("small", {}, !data || data.checking ? "Asking your plans…" : "Kept up to date while it's open"), refreshBtn)]);
     };
-    draw(true);
+    let timer = 0;
+    const ask = async (refresh) => {
+      clearTimeout(timer);
+      const data = await call("codoh_usage", refresh);
+      if (!panel.isConnected) return;
+      if (data) { C.usageData = data; paint(data); }
+      // while a plan is being asked: soon, to show its answer; else ask again (each plan says
+      // how often it may be asked: Claude's tiny reply at most every 10 min)
+      timer = data && data.checking ? setTimeout(() => ask(false), 1500) : setTimeout(() => ask(true), 30000);
+    };
+    paint(C.usageData || null);
+    ask(true);
   }
 
   function appMenu(e) {
@@ -1550,7 +1606,6 @@
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
-        { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
         { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
@@ -1617,7 +1672,6 @@
     popover(anchor, [{ options: [
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
-      open ? { label: "Skills", line: `${agentName(chat.agent)}'s skills and commands`, icon: "sparkle", run: () => openSkills() } : null,
       open && !chat.running ? { label: "Fork", line: "A new chat that goes on from here", icon: "branch", run: () => forkChat() } : null,
       !open ? null : stepsShown()  // how the chat on screen is shown
         ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
@@ -1764,7 +1818,7 @@
       el("span", { class: "spacer" }),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "More", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
+      el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
@@ -2077,7 +2131,9 @@
           el("button", { class: "cx-pill cx-tunable", id: "cx-where-pill", type: "button", onclick: whereMenu }),
           el("button", { class: "cx-pill cx-tunable", id: "cx-effort-pill", type: "button", onclick: effortMenu }),
           el("button", { class: "cx-pill", id: "cx-tune-pill", type: "button", onclick: tuneMenu }),
-          el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip"))),
+          el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
+          el("button", { class: "cx-icon-btn cx-box-more", id: "cx-box-more", type: "button", title: "More: usage, context, skills, commands", "aria-label": "More",
+            "aria-haspopup": "menu", onclick: boxMenu }, icon("dots"))),
         el("span", { class: "spacer" }),
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
@@ -2106,7 +2162,7 @@
       C.barWatch = new ResizeObserver(() => requestAnimationFrame(fitBar));
       C.barWatch.observe(wrap);
     }
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); fitBar(); });
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); markBoxMore(); fitBar(); });
     return footer;
   }
 
@@ -3053,14 +3109,15 @@
   }
 
   async function openContext(anchor) {
+    const where = sideOf(anchor);
     const panel = el("div", { class: "cx-menu cx-ctx-panel", role: "dialog", "aria-label": "Context" });
     closeMenu();
     const draw = () => {
       const ctx = C.context;
       const who = agentName(C.chat && C.chat.agent);
       if (!ctx) {
-        panel.replaceChildren(el("div", { class: "cx-menu-title" }, "Context"),
-          el("p", { class: "cx-use-note" }, `${who} says how full it is after its first reply.`));
+        steadyDraw(panel, anchor, where, [el("div", { class: "cx-menu-title" }, "Context"),
+          el("p", { class: "cx-use-note" }, `${who} says how full it is after its first reply.`)]);
         return;
       }
       const used = (ctx.parts || []).filter((p) => p.kind === "used");
@@ -3073,7 +3130,7 @@
       const free = Math.max(0, ctx.size - ctx.used - buffer.reduce((n, p) => n + p.tokens, 0));
       const rows = [...shown.map((p, i) => [p.name, p.tokens, CTX_PARTS[i % CTX_PARTS.length]]),
         ...buffer.map((p) => [p.name, p.tokens, "buffer"]), ["Free", free, "free"]];
-      panel.replaceChildren(
+      steadyDraw(panel, anchor, where, [
         el("div", { class: "cx-menu-title" }, "Context"),
         el("div", { class: `cx-ctx-total ${ctxLevel(ctx.percent)}` }, el("b", {}, `${ctx.percent}%`), el("span", {}, `${tok(ctx.used)} of ${tok(ctx.size)} tokens`)),
         bar,
@@ -3082,12 +3139,10 @@
           el("span", {}, name), el("small", {}, tok(n))))),
         ctx.auto_at ? el("p", { class: "cx-use-note" }, `${who} compacts it by itself at ${ctx.auto_at}%.`) : null,
         el("div", { class: "cx-use-foot" }, el("small", {}, C.running ? "Compacts when this reply ends" : ""),
-          el("button", { class: "btn small", type: "button", onclick: () => compactNow() }, icon("gauge", "small"), "Compact now")));
-      place(panel, anchor, "up");
+          el("button", { class: "btn small", type: "button", onclick: () => compactNow() }, icon("gauge", "small"), "Compact now"))]);
     };
     C.ctxPanel = { panel, draw };
     draw();
-    place(panel, anchor, "up");
     const res = await call("codoh_context", C.chatId);
     if (res && res.ok && res.context && panel.isConnected) { C.context = res.context; drawContext(); }
   }
@@ -3137,7 +3192,7 @@
       document.removeEventListener("mousedown", C.menu.away);
       document.removeEventListener("keydown", C.menu.key, true);
     }
-    document.body.append(menu);
+    if (!menu.isConnected) document.body.append(menu);
     if (where === "list") {
       const room = () => window.innerHeight - anchor.getBoundingClientRect().bottom - 14;
       if (room() < 300) anchor.scrollIntoView({ block: "start" });
@@ -5230,6 +5285,7 @@
     const state = await call("codoh_state");
     if (!state) return;
     C.state = state;
+    markBoxMore();
     const sideNode = $(".cx-side");
     if (sideNode) sideNode.replaceWith(side());
     if (!C.chat && $(".cx-main")) $(".cx-main").replaceWith(main());

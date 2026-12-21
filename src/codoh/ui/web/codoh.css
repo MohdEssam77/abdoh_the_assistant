@@ -1517,8 +1517,8 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 @media (prefers-reduced-motion: reduce) { .cx-cloud.running .cx-cloud-head .cx-ico { animation: none; } }
 
 /* ----- how much of each plan is used: the ⋯ menu's Usage (story 293) ----- */
-.cx-app-menu.usage-near { position: relative; }
-.cx-app-menu.usage-near::after {
+.cx-box-more.usage-near { position: relative; }
+.cx-box-more.usage-near::after {
   content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--warn); box-shadow: 0 0 0 2px var(--panel);
 }
