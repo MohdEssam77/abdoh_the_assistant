@@ -218,6 +218,10 @@ class CodohApi:
     def codoh_models(self, refresh: bool = False) -> dict:
         return self._manager.models(bool(refresh))
 
+    def codoh_tidy_dictation(self, text: str = "") -> dict:
+        """Voice typing made into a clean message by the orchestrator (story 294)."""
+        return self._manager.tidy_dictation(str(text or ""))
+
     def codoh_usage(self, refresh: bool = False) -> dict:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
         return self._manager.usage(bool(refresh))

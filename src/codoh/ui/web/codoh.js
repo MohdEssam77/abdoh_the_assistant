@@ -1883,6 +1883,7 @@
       if (res && res.needs_download && window.openCodohSettings) window.openCodohSettings("voice");
       return;
     }
+    if (C.tidying) dropTidy();
     C.dictating = true;
     C.dictateStart = Date.now();
     const box = $("#cx-input");
@@ -1909,7 +1910,8 @@
     } finally { C.dictatePeek = false; }
   }
 
-  /* `text` where the dictation goes, with what was typed around it; the caret after it. */
+  /* `text` where the dictation goes, with what was typed around it; the caret after it. It's
+     grey until it's final: the AI tidies it first (story 294). */
   function putDictation(text) {
     const box = $("#cx-input");
     const around = C.dictateAround;
@@ -1917,11 +1919,52 @@
     const lead = text && around.before && !/\s$/.test(around.before) ? " " : "";
     const trail = text && around.after && !/^\s/.test(around.after) ? " " : "";
     box.value = `${around.before}${lead}${text}${trail}${around.after}`;
-    const caret = around.before.length + lead.length + text.length;
+    const start = around.before.length + lead.length;
+    C.pending = text ? { start, end: start + text.length } : null;
+    const caret = start + text.length;
     box.setSelectionRange(caret, caret);
     box.style.height = "auto";
     box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
     box.scrollTop = box.scrollHeight;
+    drawMirror(box);
+  }
+
+  /* The orchestrator makes what was said a clean message; meanwhile it shimmers, grey. Typing,
+     Escape or a new dictation drop it: the words as heard stay. */
+  async function tidyDictation(raw) {
+    const box = $("#cx-input");
+    if (!box || !C.pending) return;
+    const token = (C.tidyToken = (C.tidyToken || 0) + 1);
+    C.tidying = true;
+    drawMirror(box);
+    updateSend();
+    const late = new Promise((resolve) => setTimeout(() => resolve(null), 9000));
+    const res = await Promise.race([call("codoh_tidy_dictation", raw), late]);
+    if (token !== C.tidyToken || !C.pending || !box.isConnected) return;
+    const p = C.pending;
+    if (res && res.ok && res.text && box.value.slice(p.start, p.end) === raw) {
+      box.value = `${box.value.slice(0, p.start)}${res.text}${box.value.slice(p.end)}`;
+      const caret = p.start + res.text.length;
+      box.setSelectionRange(caret, caret);
+      box.style.height = "auto";
+      box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    }
+    finishTidy(box);
+  }
+
+  function dropTidy() {
+    C.tidyToken = (C.tidyToken || 0) + 1;
+    const box = $("#cx-input");
+    if (box) finishTidy(box, false);
+  }
+
+  function finishTidy(box, sendNow = true) {
+    C.tidying = false;
+    C.pending = null;
+    const go = sendNow && C.sendWhenTidy;
+    C.sendWhenTidy = false;
+    typedChanged(box);
+    if (go && (box.value.trim() || C.attachments.length)) send(box.value, C.running ? C.route : "");
   }
 
   async function finishDictation(cancel = false) {
@@ -1935,7 +1978,7 @@
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
-    const restore = () => { if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } };
+    const restore = () => { C.pending = null; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
     if (!res || !res.ok) { restore(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
     const text = String(res.text || "").trim();
@@ -1946,6 +1989,7 @@
     C.dictateAround = null;
     box.focus();
     updateSend();
+    tidyDictation(text);
   }
 
   function updateDictateButton() {
@@ -1970,7 +2014,7 @@
     const chat = C.chat;
     const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
-    box.addEventListener("input", () => { resize(); typedChanged(box); mentionList(box); });
+    box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
     box.addEventListener("focus", () => loadPaths());
@@ -1982,6 +2026,13 @@
     });
     box.addEventListener("keydown", (e) => {
       if (C.mention && mentionKey(e, box)) return;
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidying) {  // sent when the tidy-up is in
+        e.preventDefault();
+        C.sendWhenTidy = true;
+        updateSend();
+        return;
+      }
+      if (e.key === "Escape" && C.tidying) { e.preventDefault(); dropTidy(); return; }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {  // while it works: the route pill's way (story 240)
         e.preventDefault();
         if (C.running && (e.ctrlKey || e.metaKey)) send(box.value, "steer");
@@ -2013,7 +2064,10 @@
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
-        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => (C.running && !box.value.trim() && !C.attachments.length ? stop() : send(box.value, C.running ? C.route : "")) }, icon("send"))));
+        el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
+          if (C.tidying) { C.sendWhenTidy = true; updateSend(); return; }
+          if (C.running && !box.value.trim() && !C.attachments.length) stop(); else send(box.value, C.running ? C.route : "");
+        } }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
     wrap.addEventListener("drop", (e) => {
@@ -2174,8 +2228,8 @@
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     button.classList.toggle("stop", stopping);
-    button.title = stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
-    button.replaceChildren(icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
+    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
+    button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
     const pill = $("#cx-route-pill");
     if (pill) {
@@ -2238,23 +2292,40 @@
   function typedChanged(box) {
     updateSend();
     cloudHint(box.value);
-    const found = MN.spans(box.value, knownPath);
-    const mirror = $("#cx-input-mirror");
-    if (mirror) {
-      const parts = [];
-      let at = 0;
-      for (const m of found) {
-        parts.push(box.value.slice(at, m.start), el("mark", {}, box.value.slice(m.start, m.end)));
-        at = m.end;
-      }
-      parts.push(`${box.value.slice(at)}\n`);
-      mirror.replaceChildren(...parts);
-      mirror.scrollTop = box.scrollTop;
-      box.classList.toggle("has-mentions", found.length > 0);
-    }
+    const found = drawMirror(box);
     const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
     const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));
     if (key(pointed) !== key(C.pointed || [])) { C.pointed = pointed; renderAttachments(); }
+  }
+
+  /* The layer behind the box: the @mentions marked, or while dictated words aren't final, the
+     whole message drawn there with those words grey (a textarea can't colour its text). */
+  function drawMirror(box) {
+    const found = MN.spans(box.value, knownPath);
+    const mirror = $("#cx-input-mirror");
+    if (!mirror) return found;
+    const pend = C.pending && C.pending.end <= box.value.length ? C.pending : null;
+    const v = box.value;
+    if (pend) {
+      mirror.replaceChildren(v.slice(0, pend.start), el("span", { class: "cx-pending" }, v.slice(pend.start, pend.end)), `${v.slice(pend.end)}\n`);
+    } else {
+      const parts = [];
+      let at = 0;
+      for (const m of found) {
+        parts.push(v.slice(at, m.start), el("mark", {}, v.slice(m.start, m.end)));
+        at = m.end;
+      }
+      parts.push(`${v.slice(at)}\n`);
+      mirror.replaceChildren(...parts);
+    }
+    const wrap = mirror.parentElement;
+    if (wrap) {
+      wrap.classList.toggle("pending", Boolean(pend));
+      wrap.classList.toggle("tidying", Boolean(pend && C.tidying));
+    }
+    mirror.scrollTop = box.scrollTop;
+    box.classList.toggle("has-mentions", !pend && found.length > 0);
+    return found;
   }
 
   /* A chip's ×: its mention leaves the message. */

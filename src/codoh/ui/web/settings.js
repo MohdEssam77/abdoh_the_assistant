@@ -526,6 +526,16 @@
           : null
       ),
       dlBox,
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Tidy up voice typing with AI"),
+          el("small", {}, "When you stop, your orchestrator AI fixes punctuation, joins sentences a pause split, and adds brackets and bullet points. It never adds or drops anything.")
+        ),
+        switchControl(settings.tidy_dictation !== false, async (on) => {
+          await call("save_settings", { tidy_dictation: Boolean(on) });
+          await refreshData();
+        })
+      ),
       el("div", { class: "row stack" },
         el("label", { style: "font-weight:600;font-size:13px" }, "Microphone"),
         micSelect,

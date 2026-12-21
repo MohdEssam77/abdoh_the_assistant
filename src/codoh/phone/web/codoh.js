@@ -579,6 +579,22 @@ window.PhoneCodoh = (() => {
     return { name: file.name, data, mime: file.type || "application/octet-stream" };
   }
 
+  /* What was said, grey until the computer's orchestrator tidied it into a clean message
+     (story 294). Typing meanwhile keeps the words as heard. */
+  async function tidyDictation(box, before, raw) {
+    let typed = false;
+    const mark = () => { typed = true; box.classList.remove("pc-tidying"); };
+    box.classList.add("pc-tidying");
+    box.addEventListener("input", mark, { once: true });
+    let r = null;
+    try { r = await call("POST", "/api/codoh/tidy", { text: raw }, { timeout: 12000 }); } catch (e) { r = null; }
+    box.removeEventListener("input", mark);
+    box.classList.remove("pc-tidying");
+    if (typed || !r || !r.ok || !r.text || box.value !== `${before}${raw}`) return;
+    box.value = `${before}${r.text}`;
+    box.dispatchEvent(new Event("input"));
+  }
+
   /* Dictation via standalone Codoh /api/voice (CodohVoiceService STT). */
   function dictateButton(box) {
     const state = { on: false, stream: null, node: null, src: null, chunks: [], rate: 16000 };
@@ -611,8 +627,12 @@ window.PhoneCodoh = (() => {
       button.classList.add("busy");
       try {
         const r = await call("POST", "/api/voice", pcm, { timeout: 60000 });
-        if (r && r.text) { box.value = `${box.value.trim() ? `${box.value.trimEnd()} ` : ""}${r.text}`; box.dispatchEvent(new Event("input")); }
-        else toast("Nothing heard.");
+        if (r && r.text) {
+          const before = box.value.trim() ? `${box.value.trimEnd()} ` : "";
+          box.value = `${before}${r.text}`;
+          box.dispatchEvent(new Event("input"));
+          tidyDictation(box, before, r.text);
+        } else toast("Nothing heard.");
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
       button.classList.remove("busy");
     });

@@ -137,6 +137,10 @@
     }
     if (p === "/api/codoh/folder") return { ok: true, git: { branch: "feature/dark-mode", changed: 2 } };
     if (p === "/api/codoh/models") return { ok: true, accounts: MODELS };
+    if (p === "/api/codoh/tidy") {
+      const text = String(body.text || "");
+      return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
+    }
     if (p === "/api/codoh/usage") {
       const t = Date.now() / 1000;
       return { ok: true, checking: false, top: { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, plans: [

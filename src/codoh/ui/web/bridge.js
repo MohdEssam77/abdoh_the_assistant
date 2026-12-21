@@ -28,6 +28,7 @@
     voice_notify: true,
     call_barge_in: true,
     command_limit_minutes: 10,
+    tidy_dictation: true,
     run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
@@ -52,7 +53,9 @@
     { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "", chat: { id: "demo-1", updated: Date.now() / 1000 - 7200 } },
     { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
   ];
-  let demoDictation = 0;  // the demo's dictation: one more word each time it's asked
+  let demoDictation = 0;  // the demo's dictation: two more words each time it's asked
+  const DEMO_SAID = "add unit tests for the forecast helper. Like for the empty days and the hottest day and also the night temperatures which are wrong sometimes";
+  const DEMO_TIDY = "Add unit tests for the forecast helper, for:\n- the empty days\n- the hottest day\n- the night temperatures (they're wrong sometimes)";
   const demoOpenRouter = params.get("openrouter") === "1";  // ?openrouter=1: a key is saved
 
   // ----- a weather app project with a finished chat, a busy one and live replies -----
@@ -770,11 +773,16 @@ function demoRoute(chat, text, route) {
     call_state: async () => ({ on: false, state: "off" }),
     codoh_dictate_start: async () => ({ ok: true }),
     codoh_dictate_text: async () => {
-      const words = "Add unit tests for the forecast helper".split(" ");
-      demoDictation = Math.min(words.length, demoDictation + 1);
+      const words = DEMO_SAID.split(" ");
+      demoDictation = Math.min(words.length, demoDictation + 2);
       return { ok: true, text: words.slice(0, demoDictation).join(" ") };
     },
-    codoh_dictate_stop: async (cancel) => { demoDictation = 0; return { ok: true, text: cancel ? "" : "Add unit tests for the forecast helper" }; },
+    codoh_dictate_stop: async (cancel) => { demoDictation = 0; return { ok: true, text: cancel ? "" : DEMO_SAID }; },
+    // Story 294: the orchestrator tidies what was said (?tidy=slow keeps it waiting, for a picture)
+    codoh_tidy_dictation: async (text) => {
+      await new Promise((r) => setTimeout(r, params.get("tidy") === "slow" ? 600000 : 1200));
+      return { ok: true, tidied: text === DEMO_SAID, text: text === DEMO_SAID ? DEMO_TIDY : text };
+    },
     codoh_reveal: async () => true,
     codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),
     async ai_accounts_state() {

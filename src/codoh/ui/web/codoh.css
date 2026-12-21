@@ -1305,6 +1305,18 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 /* Story 264: dictation shows as it's said */
 .cx-composer textarea.dictating { caret-color: transparent; }
 .cx-composer textarea.finishing { opacity: .7; }
+/* Story 294: dictated words are grey until they're final; the mirror behind the box draws the
+   whole message meanwhile (a textarea can't colour part of its text) */
+.cx-input-wrap.pending textarea { color: transparent; caret-color: var(--text); }
+.cx-input-wrap.pending textarea.dictating { caret-color: transparent; }
+.cx-input-wrap.pending .cx-input-mirror { color: var(--text); }
+.cx-input-mirror .cx-pending { color: var(--faint); }
+.cx-input-wrap.tidying .cx-pending {
+  background: linear-gradient(90deg, var(--faint) 25%, var(--text) 50%, var(--faint) 75%); background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: cx-shimmer 1.6s linear infinite;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+@media (prefers-reduced-motion: reduce) { .cx-input-wrap.tidying .cx-pending { animation: none; background: none; color: var(--faint); } }
 
 /* ----- voice call ----- */
 .call-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(3px); }

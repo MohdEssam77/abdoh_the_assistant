@@ -596,6 +596,19 @@ class Codoh:
         ours = {health: account for account, health in HEALTH.items()}
         return [ours[a] for a in _cfg_ai_order(self.cfg) if a in ours]
 
+    # ----- voice typing, tidied (story 294) -----
+
+    def tidy_dictation(self, text: str) -> dict:
+        """What was dictated, made into a clean message by the orchestrator (or as heard when
+        that's off, there's no AI, or it went wrong): {"ok", "text", "tidied"}."""
+        from codoh.engine import tidy
+
+        raw = str(text or "").strip()
+        if not getattr(self.cfg, "tidy_dictation", True):
+            return {"ok": True, "text": raw, "tidied": False}
+        final, tidied = tidy.tidy(raw, self.ask_ai)
+        return {"ok": True, "text": final, "tidied": tidied}
+
     # ----- how much of each plan is used (story 293) -----
 
     def usage(self, refresh: bool = False) -> dict:
