@@ -180,11 +180,13 @@
     if (p === "/api/codoh/diff") return { ok: true, text: DIFFS[arg("path")] || THEME_DIFF };
     if (p === "/api/codoh/log") return { ok: true, commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
     if (p === "/api/codoh/show") return { ok: true, hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", message: "Add dark mode toggle", author: "You", time: now - 1200, files: [{ path: "src/theme.css", state: "M", added: 6, removed: 0 }] };
+    if (p === "/api/codoh/term/runs") return { ok: true, own: [], found: [["dev", "vite"], ["build", "vite build"], ["preview", "vite preview"]].map(([name]) => ({ name, command: `npm run ${name}`, from: "package.json", key: `package.json:${name}` })) };
     if (p === "/api/codoh/term/list") return { ok: true, terminals: [{ id: "t1", name: "shell" }], active_id: "t1" };
     if (p === "/api/codoh/term/poll") return { ok: true, cwd: PORTFOLIO, lines: termLines.filter((l) => l.n > Number(arg("since") || 0)) };
     if (p === "/api/codoh/term") {
       if (body.op === "run") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› ${body.command}` }, { n: termLines.length + 2, text: "(demo output)" });
       if (body.op === "clear") termLines = [];
+      if (body.op === "script") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› npm run ${String(body.key).split(":").pop()}` }, { n: termLines.length + 2, text: "(demo output)" });
       return { ok: true, id: "t1" };
     }
     if (p === "/api/codoh/answer") {

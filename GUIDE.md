@@ -837,6 +837,15 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
   the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
+- **Run**: the **Run** pill in the chat's top bar lists the project's scripts: `package.json`
+  scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
+  targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,
+  a command and, if you like, its preview address) for that folder in Codoh's own store:
+  nothing is written into the project. A run opens as a tab of its own name in the terminal
+  panel, with its Stop button; when its output shows a local address
+  (`http://localhost:5173/`), **Open in Preview** shows the page in Preview's tabs. A running
+  one is marked in Run: pick it to see it, or stop it there. On the phone: **Run** in the
+  chat's menu runs or stops one (with "Allow terminal from phone" on).
 - **Fork a chat**: `/fork` (or **Fork** in the chat's ⋯ menu) makes a new chat, "Fork of …",
   in the same folder with the same model and the conversation so far; the first chat stays as it
   is. **Fork from here**, on a reply's "Done" line or by one of your messages, keeps the

@@ -321,7 +321,9 @@
     chat.updated = Date.now() / 1000;
     demoReply(chat, text);
   }
-  let demoCut = null;  // Edit from here's Undo (story 309)
+  let demoCut = null;
+  const DEMO_RUNS = [["dev", "vite"], ["build", "tsc && vite build"], ["test", "vitest run"], ["lint", "eslint src"]]
+    .map(([name, about]) => ({ name, command: `npm run ${name}`, from: "package.json", about, key: `package.json:${name}` }));  // Edit from here's Undo (story 309)
 
   // How full a chat's context is (story 307): ?context=85 makes it nearly full
   const demoContext = (chat) => {
@@ -785,9 +787,40 @@ function demoRoute(chat, text, route) {
     codoh_term_poll: async (chatId, since, termId) => {
       codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
       const active = codoh.terms.find((t) => t.id === termId) || codoh.terms[0];
-      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: 1, cwd: active.cwd, cwd_full: active.cwd_full, running: false, command: "", exit_code: 0, lines: [], terminals: codoh.terms };
+      const lines = (active.lines || []).filter((l) => l.n > (since || 0));
+      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: (active.lines || []).length || 1, cwd: active.cwd, cwd_full: active.cwd_full,
+        running: !!active.running, command: active.command || "", exit_code: 0, address: active.address || "", lines, terminals: codoh.terms };
     },
-    codoh_term_stop: async () => ({ ok: true, stopped: false }),
+    codoh_term_stop: async (chatId, termId) => {
+      const t = (codoh.terms || []).find((x) => x.id === termId);
+      if (t && t.running) { t.running = false; t.address = ""; t.lines.push({ n: t.lines.length + 1, kind: "meta", text: "Stopped." }); }
+      return { ok: true, stopped: !!t };
+    },
+    // Run buttons (story 311): the weather app's scripts; dev starts a dev server
+    codoh_runs: async () => {
+      const tabs = new Map((codoh.terms || []).map((t) => [t.name, t]));
+      const shown = (r) => { const t = tabs.get(r.name); return t ? { ...r, term_id: t.id, running: !!t.running, address: t.address || "" } : r; };
+      return { ok: true, found: DEMO_RUNS.map(shown), own: (codoh.ownRuns || []).map((r) => shown({ ...r, key: `own:${r.name}`, from: "yours" })) };
+    },
+    codoh_run_save: async (id, run, oldName) => {
+      if (!run.name || !run.command) return { ok: false, error: "Give it a name and a command (one line)." };
+      codoh.ownRuns = [...(codoh.ownRuns || []).filter((r) => r.name !== oldName && r.name !== run.name), { name: run.name, command: run.command, url: run.url || "" }];
+      return { ok: true, run };
+    },
+    codoh_run_delete: async (id, name) => { codoh.ownRuns = (codoh.ownRuns || []).filter((r) => r.name !== name); return { ok: true }; },
+    codoh_run_start: async (id, key) => {
+      const run = [...DEMO_RUNS, ...(codoh.ownRuns || []).map((r) => ({ ...r, key: `own:${r.name}` }))].find((r) => r.key === key);
+      if (!run) return { ok: false, error: "That script isn't there any more." };
+      codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+      let t = codoh.terms.find((x) => x.name === run.name);
+      if (!t) { codoh.termN = (codoh.termN || 1) + 1; t = { id: `t${codoh.termN}`, name: run.name, cwd: "weather-app", cwd_full: WEATHER, exit_code: 0 }; codoh.terms.push(t); }
+      const server = run.name === "dev";
+      const out = server ? ["", "> weather-app@0.4.0 dev", "> vite", "", "  VITE v7.1.2  ready in 412 ms", "", "  ➜  Local:   http://localhost:5173/", "  ➜  Network: use --host to expose"]
+        : ["", `> weather-app@0.4.0 ${run.name}`, "Done."];
+      t.lines = [{ n: 1, kind: "cmd", text: `$ ${run.command}` }, ...out.map((text, i) => ({ n: i + 2, kind: "out", text }))];
+      Object.assign(t, { running: server, command: run.command, address: server ? "http://localhost:5173/" : "" });
+      return { ok: true, term_id: t.id, url: run.url || "" };
+    },
     codoh_term_clear: async () => ({ ok: true }),
     codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
     codoh_attach_project_file: async (chatId, rel) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: rel.split("/").pop(), rel, path: rel, kind: "file", size: 1024 } }),

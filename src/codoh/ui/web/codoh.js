@@ -55,6 +55,7 @@
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    play: '<path d="M7.5 5v14l11-7z"/>',
     branch: '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4-6 3-11 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
@@ -117,7 +118,7 @@
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
-    termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
+    termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null, runUrls: {}, runOffer: new Map(),
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
     attachments: [], queueTarget: null, route: "auto", paused: false, dictating: false, dictateStart: 0, dictateTimer: null,
@@ -1756,6 +1757,8 @@
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
         icon("command"), "Terminal"),
+      isThemeChat(chat) ? null : el("button", { class: "cx-chip quiet", id: "cx-chip-run", type: "button", title: "Run the project's scripts", "aria-haspopup": "dialog",
+        onclick: (e) => openRuns(e.currentTarget) }, icon("play"), "Run"),
       gitChips(git),
       el("span", { class: "spacer" }),
       title,
@@ -2494,6 +2497,118 @@
     { name: "mode", about: "Ask first, edit on its own, plan, or full access", run: () => modeMenu({ currentTarget: pillOr("cx-mode-pill") }) },
   ];
 
+  /* ---------- Run buttons (story 311) ---------- */
+
+  const isWeb = (path) => /^https?:\/\//i.test(String(path || ""));
+  const webName = (url) => url.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+
+  /* A web page in Preview: the dev server a run started. */
+  function webView(url) {
+    const frame = el("iframe", { class: "cx-pv-web", src: url, title: url });
+    const bar = el("div", { class: "cx-prev-bar" },
+      icon("web", "small"), el("span", { class: "cx-pv-url mono", title: url }, url),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Load it again", "aria-label": "Load it again", onclick: () => { frame.src = url; } }, icon("refresh", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Open in your browser", "aria-label": "Open in your browser", onclick: () => call("open_link", url) }, icon("external", "small")));
+    return [bar, frame];
+  }
+
+  function openWebPreview(url) {
+    if (!C.chat) return;
+    if (!C.pv) pvLoad();
+    C.inspectorTab = "preview";
+    C.changesOpen = true;
+    syncInspectorChips();
+    pvRemember();
+    pvOpenTab(url, 1, 0, false);
+    pvRead(url);
+    drawPreview();
+  }
+
+  async function openRuns(anchor) {
+    const panel = el("div", { class: "cx-menu cx-runs", role: "dialog", "aria-label": "Run" }, el("div", { class: "cx-menu-empty" }, "Looking for the project's scripts…"));
+    place(panel, anchor, "down");
+    const res = await call("codoh_runs", C.chatId);
+    if (!panel.isConnected) return;
+    if (!res || !res.ok) { panel.replaceChildren(el("div", { class: "cx-menu-empty" }, (res && res.error) || "Couldn't look for scripts.")); return; }
+    const row = (r, mine) => el("div", { class: `cx-run-row${r.running ? " on" : ""}` },
+      el("button", { class: "cx-run-go", type: "button", title: r.running ? `${r.name} is running: show it` : r.command,
+        onclick: () => { closeMenu(); if (r.running) showRun(r.term_id); else startRun(r); } },
+        r.running ? el("span", { class: "cx-spin" }) : icon("play", "small"),
+        el("span", { class: "cx-menu-text" }, el("b", {}, r.name), el("small", { class: "mono" }, r.command))),
+      r.running ? el("button", { class: "cx-icon-btn", type: "button", title: `Stop ${r.name}`, "aria-label": `Stop ${r.name}`,
+        onclick: async () => { closeMenu(); await call("codoh_term_stop", C.chatId, r.term_id); syncTerminal(false); } }, icon("stop", "small")) : null,
+      mine ? el("button", { class: "cx-icon-btn", type: "button", title: `Change ${r.name}`, "aria-label": `Change ${r.name}`,
+        onclick: () => { closeMenu(); runForm(r); } }, icon("pencil", "small")) : null);
+    const groups = new Map();
+    for (const r of res.found) groups.set(r.from, [...(groups.get(r.from) || []), r]);
+    const sections = [...groups.entries()].map(([from, runs]) => [el("div", { class: "cx-menu-title" }, from), ...runs.map((r) => row(r, false))]);
+    panel.replaceChildren(
+      el("div", { class: "cx-runs-list" },
+        ...sections.flat(),
+        res.own.length ? el("div", { class: "cx-menu-title" }, "Yours") : null,
+        ...res.own.map((r) => row(r, true)),
+        !res.found.length && !res.own.length ? el("div", { class: "cx-menu-empty" }, "No scripts found in package.json, pyproject.toml, a Makefile or manage.py.") : null),
+      el("button", { class: "cx-menu-item", type: "button", onclick: () => { closeMenu(); runForm(null); } },
+        icon("plus"), el("span", { class: "cx-menu-text" }, el("b", {}, "Add a command"), el("small", {}, "Kept by Codoh for this folder"))));
+    place(panel, anchor, "down");
+  }
+
+  async function startRun(r) {
+    const res = await call("codoh_run_start", C.chatId, r.key);
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't run it.", true); return; }
+    if (res.url) C.runUrls[res.term_id] = res.url;
+    C.runOffer.delete(res.term_id);
+    showRun(res.term_id);
+  }
+
+  function showRun(termId) {
+    if (!C.termOpen) toggleTerminal();
+    if (termId) selectTerminalTab(termId);
+    syncTerminal(false);
+  }
+
+  /* A dev server's address in a run's output (or the one given with the command): Preview
+     offers to open it, once per run. */
+  function drawRunOffer() {
+    const slot = $("#cx-term-offer");
+    if (!slot) return;
+    const tabs = [...C.termTabs].sort((a, b) => (b.id === C.termActiveId) - (a.id === C.termActiveId));
+    const tab = tabs.find((t) => t.running && (t.address || C.runUrls[t.id]) && C.runOffer.get(t.id) !== (t.address || C.runUrls[t.id]));
+    if (!tab) { slot.hidden = true; slot.replaceChildren(); return; }
+    const url = tab.address || C.runUrls[tab.id];
+    const done = () => { C.runOffer.set(tab.id, url); drawRunOffer(); };
+    slot.hidden = false;
+    slot.replaceChildren(icon("web", "small"), el("span", {}, el("b", {}, tab.name), ` is up at ${webName(url)}`),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn small primary", type: "button", onclick: () => { done(); openWebPreview(url); } }, "Open in Preview"),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Not now", "aria-label": "Not now", onclick: done }, icon("x", "small")));
+  }
+
+  function runForm(run) {
+    const name = el("input", { type: "text", class: "cx-input-line", maxlength: "40", placeholder: "dev", value: run ? run.name : "" });
+    const command = el("input", { type: "text", class: "cx-input-line mono", spellcheck: "false", placeholder: "npm run dev -- --port 3000", value: run ? run.command : "" });
+    const url = el("input", { type: "text", class: "cx-input-line", spellcheck: "false", placeholder: "http://localhost:3000 (optional)", value: run ? run.url || "" : "" });
+    const save = async () => {
+      const res = await call("codoh_run_save", C.chatId, { name: name.value, command: command.value, url: url.value }, run ? run.name : "");
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't keep it.", true); return; }
+      dialog.close();
+      toast(`${res.run.name} is in Run.`);
+    };
+    const body = el("div", { class: "cx-run-form" },
+      el("label", {}, el("span", {}, "Name"), name),
+      el("label", {}, el("span", {}, "Command"), command),
+      el("label", {}, el("span", {}, "Preview address"), url),
+      el("p", { class: "cx-use-note" }, "It runs in the project's folder, in a terminal tab of its own. Codoh keeps it: nothing is written into the project."));
+    const actions = [
+      run ? el("button", { class: "btn danger", type: "button", onclick: async () => { await call("codoh_run_delete", C.chatId, run.name); dialog.close(); toast(`${run.name} is gone from Run.`); } }, "Remove") : null,
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
+      el("button", { class: "btn primary", type: "button", onclick: save }, run ? "Save" : "Add"),
+    ].filter(Boolean);
+    const dialog = openModal({ title: run ? `Change ${run.name}` : "Add a command to Run", body, actions });
+    name.focus();
+  }
+
   /* Fork (story 310): a new chat with the conversation so far, or up to a message's reply. */
   async function forkChat(itemId = "") {
     const res = await call("codoh_fork", C.chatId, itemId);
@@ -2935,7 +3050,9 @@
     const away = (e) => { if (!menu.contains(e.target) && !(anchor.contains && anchor.contains(e.target))) closeMenu(); };
     // first: Escape closes the menu only, not the window it's in
     const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); } };
-    setTimeout(() => { if (!menu.isConnected) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
+    // (only while this placing is the menu's latest: one placed again at once mustn't leave
+    // its first listener behind, closing the next menu)
+    setTimeout(() => { if (!menu.isConnected || !C.menu || C.menu.away !== away) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
     C.menu = { menu, anchor, away, key };
   }
 
@@ -3483,6 +3600,7 @@
 
   async function pvRead(rel) {
     if (!C.chat) return { ok: false };
+    if (isWeb(rel)) { const page = { ok: true, web: true, path: rel }; C.pvData.set(rel, page); return page; }
     const markdownFile = isMarkdownFile(rel);
     C.pvLoading.add(rel);
     const [result, doc] = await Promise.all([
@@ -3628,7 +3746,7 @@
      same name show their folder. */
   function pvStrip(groups, side) {
     const all = C.pv.groups.flatMap((g) => g.tabs);
-    const name = (path) => path.split("/").pop();
+    const name = (path) => isWeb(path) ? webName(path) : path.split("/").pop();
     const twice = (path) => all.filter((x) => x.path !== path && name(x.path) === name(path)).length > 0;
     const seen = new Set();
     const order = groups.length > 1 ? [C.pv.at, ...groups.filter((gi) => gi !== C.pv.at)] : groups;
@@ -3837,6 +3955,7 @@
       return;
     }
     const p = { ...data, focus: tab.focus, focusEnd: tab.focusEnd };
+    if (p.web) { pane.replaceChildren(...webView(p.path)); return; }
     if (p.error) {
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
       return;
@@ -4855,6 +4974,7 @@
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
+      el("div", { class: "cx-term-offer", id: "cx-term-offer", hidden: true }),
       el("div", { class: "cx-term-out", id: "cx-term-out" }),
       el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input));
     queueMicrotask(() => {
@@ -4939,6 +5059,7 @@
       const stopBtn = $("#cx-term-stop");
       if (stopBtn) stopBtn.hidden = !C.termRunning;
       renderTermTabs();
+      drawRunOffer();
       const out = $("#cx-term-out");
       if (out && (result.lines || []).length) {
         const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 60;

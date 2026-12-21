@@ -291,10 +291,11 @@ GETS = (
     "/api/codoh/folder",
     "/api/codoh/term/list",
     "/api/codoh/term/poll",
+    "/api/codoh/term/runs",
 )
 ROUTES = ("auto", "steer", "side", "after", "noted", "stop")
 QUEUE_OPS = ("edit", "hold", "release", "move", "remove", "clear", "send_now", "resume")
-TERM_OPS = ("run", "stop", "clear", "new", "close")
+TERM_OPS = ("run", "stop", "clear", "new", "close", "script")
 
 
 def _int(value, default: int = 0) -> int:
@@ -336,6 +337,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         chat_id = str(q("id") or "")
         if route == "/api/codoh/term/list":
             return codoh.term_list(chat_id)
+        if route == "/api/codoh/term/runs":  # Run buttons (story 311)
+            return codoh.runs(chat_id)
         return codoh.term_poll(chat_id, _int(q("since")), str(q("term") or ""))
     folder = known_folder(codoh, str(q("folder") or ""))
     repo = str(q("repo") or "")
@@ -445,5 +448,6 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
             "clear": lambda: codoh.term_clear(chat_id, term),
             "new": lambda: codoh.term_new(chat_id, str(d("name") or "")),
             "close": lambda: codoh.term_close(chat_id, term),
+            "script": lambda: codoh.run_start(chat_id, str(d("key") or "")),
         }[op]()
     raise KeyError(route)

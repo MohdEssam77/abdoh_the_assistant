@@ -407,6 +407,19 @@ class CodohApi:
         """/fork and Fork from here: a new chat with the conversation so far (story 310)."""
         return self._manager.fork(str(chat_id), str(item_id or ""))
 
+    # Run buttons (story 311)
+    def codoh_runs(self, chat_id: str) -> dict:
+        return self._manager.runs(str(chat_id))
+
+    def codoh_run_save(self, chat_id: str, run: dict, old_name: str = "") -> dict:
+        return self._manager.run_save(str(chat_id), dict(run or {}), str(old_name or ""))
+
+    def codoh_run_delete(self, chat_id: str, name: str) -> dict:
+        return self._manager.run_delete(str(chat_id), str(name))
+
+    def codoh_run_start(self, chat_id: str, key: str) -> dict:
+        return self._manager.run_start(str(chat_id), str(key))
+
     def codoh_clear(self, chat_id: str) -> dict:
         """/clear: a fresh session for the chat's agent (story 306)."""
         return self._manager.clear(str(chat_id))

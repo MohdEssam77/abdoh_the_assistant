@@ -67,6 +67,11 @@ def _write(path: Path, data) -> None:
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
+def _folder_key(folder: str | Path) -> str:
+    """One key for a folder however it's written (case and slashes on Windows)."""
+    return str(Path(str(folder or ""))).replace("\\", "/").rstrip("/").lower()
+
+
 def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
@@ -95,6 +100,23 @@ class CodohStore:
     def forget_folder(self, path: str) -> None:
         rest = [f for f in self.folders() if Path(f["path"]) != Path(path)]
         _write(self.root / "folders.json", rest)
+
+    # ----- the user's own Run buttons, per folder (story 311) -----
+
+    def runs(self, folder: str | Path) -> list[dict]:
+        found = _read(self.root / "runs.json", {})
+        kept = found.get(_folder_key(folder)) if isinstance(found, dict) else None
+        return [r for r in kept or [] if isinstance(r, dict) and r.get("name")]
+
+    def save_runs(self, folder: str | Path, runs: list[dict]) -> None:
+        with self._index_lock:
+            found = _read(self.root / "runs.json", {})
+            found = found if isinstance(found, dict) else {}
+            if runs:
+                found[_folder_key(folder)] = runs
+            else:
+                found.pop(_folder_key(folder), None)
+            _write(self.root / "runs.json", found)
 
     # ----- the cloud -----
 

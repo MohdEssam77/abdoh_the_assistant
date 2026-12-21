@@ -1331,6 +1331,66 @@ class Codoh:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
         return self.terminals.new_session(chat_id, folder, name=name)
 
+    # ----- Run buttons (story 311) -----
+
+    def runs(self, chat_id: str) -> dict:
+        """The project's scripts and the user's own, and which are running (by tab name)."""
+        from codoh.engine import project_runs
+
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        found = [{**r, "key": f"{r['from']}:{r['name']}"} for r in project_runs.found(folder)]
+        own = [{**r, "key": f"own:{r['name']}", "from": "yours"} for r in self.store.runs(folder)]
+        tabs = {t["name"]: t for t in self.terminals.list_sessions(chat_id, folder)}
+        for run in found + own:
+            tab = tabs.get(run["name"])
+            if tab is not None:
+                run["term_id"], run["running"] = tab["id"], tab["running"]
+                run["address"] = tab.get("address") or ""
+        return {"ok": True, "found": found, "own": own}
+
+    def run_save(self, chat_id: str, run: dict, old_name: str = "") -> dict:
+        """Add or change one of the user's own Run buttons for this folder."""
+        from codoh.engine import project_runs
+
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        checked = project_runs.own(run)
+        if checked is None:
+            return {"ok": False, "error": "Give it a name and a command (one line)."}
+        kept = [r for r in self.store.runs(folder) if r["name"] not in (old_name, checked["name"])]
+        self.store.save_runs(folder, [*kept, checked])
+        return {"ok": True, "run": checked}
+
+    def run_delete(self, chat_id: str, name: str) -> dict:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        self.store.save_runs(folder, [r for r in self.store.runs(folder) if r["name"] != name])
+        return {"ok": True}
+
+    def run_start(self, chat_id: str, key: str) -> dict:
+        """Run a script by its key, in a terminal tab of its own name (that tab again if it's
+        there; nothing new if it's still running). {"ok", "term_id", "already"}"""
+        listed = self.runs(chat_id)
+        if not listed.get("ok"):
+            return listed
+        run = next((r for r in listed["found"] + listed["own"] if r["key"] == key), None)
+        if run is None:
+            return {"ok": False, "error": "That script isn't there any more."}
+        if run.get("running"):
+            return {"ok": True, "term_id": run["term_id"], "already": True}
+        term_id = run.get("term_id", "")
+        if not term_id:
+            made = self.term_new(chat_id, run["name"])
+            if not made.get("ok"):
+                return made
+            term_id = made["terminal"]["id"]
+        result = self.term_run(chat_id, run["command"], term_id)
+        return {**result, "term_id": term_id, "url": run.get("url", "")}
+
     def term_close(self, chat_id: str, term_id: str) -> dict:
         if not term_id:
             return {"ok": False, "error": "Missing terminal id."}

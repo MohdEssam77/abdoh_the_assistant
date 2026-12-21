@@ -859,11 +859,37 @@ window.PhoneCodoh = (() => {
       { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
       { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
+      { label: "Run", line: "The project's scripts", icon: "term", run: runSheet },
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
       { label: "Delete chat", icon: "trash", danger: true, run: () => deleteChat(c) },
     ].filter(Boolean));
+  }
+
+  /* Run buttons (story 311): run a project script, or stop one; its output is in Terminal. */
+  async function runSheet() {
+    let r;
+    try { r = await call("GET", `/api/codoh/term/runs?${q({ id: P.chatId })}`); } catch (error) {
+      toast(error.status === 403 ? "Running scripts needs “Allow terminal from phone” on: Settings → Phone App on your computer." : "Can't reach Codoh right now.");
+      return;
+    }
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't look for scripts."); return; }
+    const runs = [...(r.found || []), ...(r.own || [])];
+    if (!runs.length) { toast("No scripts found in this project."); return; }
+    const show = (termId) => { P.term.id = termId; showTab("terminal"); };
+    choose("Run", runs.map((x) => ({
+      label: x.name, line: x.running ? `Running · ${x.command}` : x.command, icon: x.running ? "stop" : "term", on: !!x.running,
+      run: async () => {
+        if (x.running) {
+          choose(x.name, [{ label: "Show its output", icon: "term", run: () => show(x.term_id) },
+            { label: `Stop ${x.name}`, icon: "stop", danger: true, run: async () => { await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "stop", term: x.term_id }); toast(`${x.name} stopped`); } }]);
+          return;
+        }
+        const s = await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "script", key: x.key });
+        if (s && s.ok) { toast(`Running ${x.name}`); show(s.term_id); }
+      },
+    })));
   }
 
   function showTab(k) {
