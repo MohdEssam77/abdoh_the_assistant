@@ -555,6 +555,31 @@ button.cx-chip.quiet { cursor: pointer; }
   background: var(--panel-2); min-width: 0;
 }
 .cx-prev-outside { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--warn, #e0a84a); background: color-mix(in srgb, var(--warn, #e0a84a) 14%, transparent); }
+/* Preview's tabs, and two files side by side (story 304). */
+.cx-pv { flex: 1; min-height: 0; display: flex; }
+.cx-pv-group { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.cx-pv.split .cx-pv-group:first-child { flex: 0 0 var(--pv-left, 50%); }
+.cx-pv-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cx-pv-divider { flex: none; width: 5px; cursor: col-resize; background: var(--border); touch-action: none; }
+.cx-pv-divider:hover { background: var(--accent-soft); }
+.cx-pv-tabs { display: flex; align-items: flex-end; gap: 4px; padding: 4px 4px 0; border-bottom: 1px solid var(--border); background: var(--panel-2); min-height: 34px; }
+.cx-pv-tablist { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; }
+.cx-pv-tab {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 220px; padding: 5px 4px 6px 10px; border-radius: 7px 7px 0 0;
+  font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; user-select: none; flex: none;
+}
+.cx-pv-tab:hover { background: var(--hover, var(--accent-soft)); color: var(--text); }
+.cx-pv-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cx-pv-tab.on { background: var(--panel); color: var(--text); box-shadow: inset 0 -2px 0 var(--border-strong); }
+.cx-pv-group.focused .cx-pv-tab.on { box-shadow: inset 0 -2px 0 var(--accent); }
+.cx-pv-tab.loading .cx-pv-name { opacity: 0.6; }
+.cx-pv-name { overflow: hidden; text-overflow: ellipsis; }
+.cx-pv-dir { color: var(--faint); font-size: 11px; }
+.cx-pv-x { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 5px; background: transparent; color: var(--faint); cursor: pointer; opacity: 0; padding: 0; }
+.cx-pv-tab:hover .cx-pv-x, .cx-pv-tab.on .cx-pv-x, .cx-pv-x:focus-visible { opacity: 1; }
+.cx-pv-x:hover { background: var(--border); color: var(--text); }
+.cx-pv-split { flex: none; margin-bottom: 3px; }
+.cx-pv-split.on { color: var(--accent); }
 .cx-prev-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); direction: rtl; text-align: left; }
 .cx-prev-body { flex: 1; min-height: 0; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text); font: 12px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; }
 .cx-prev-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); white-space: pre; padding-right: 14px; }

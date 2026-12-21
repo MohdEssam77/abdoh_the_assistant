@@ -1640,11 +1640,31 @@ window.PhoneCodoh = (() => {
   const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
   const MARKDOWN = /\.(md|markdown|mdx)$/i;
 
+  /* The files opened in this chat, newest first (story 304): the phone's "tabs", a list to
+     switch between (no side by side here: too narrow). */
+  const OPEN_FILES_MAX = 12;
+  function openFiles(add = "") {
+    if (P.openFilesChat !== P.chatId) { P.openFiles = []; P.openFilesChat = P.chatId; }
+    if (add) P.openFiles = [add, ...P.openFiles.filter((x) => x !== add)].slice(0, OPEN_FILES_MAX);
+    return P.openFiles;
+  }
+
+  function switchFile(path) {
+    const others = openFiles().filter((x) => x !== path);
+    choose("Open files", [
+      ...others.map((x) => ({ label: short(x), icon: "file", run: () => { pop(); openFile(x); } })),
+      { label: "Close this file", icon: "x", run: () => { P.openFiles = openFiles().filter((x) => x !== path); pop(); } },
+    ]);
+  }
+
   async function openFile(path, line = 1) {
+    const open = openFiles(path);
     const body = el("div", { class: "pc-scroll pc-viewer" }, skeleton(10));
     const seg = el("div", { class: "pc-seg", hidden: true });
     const view = { node: el("section", { class: "pc-sub" },
       header({ title: short(path), sub: path, right: [seg,
+        open.length > 1 ? el("button", { class: "pc-btn pc-open-files", type: "button", "aria-label": `Open files (${open.length})`, onclick: () => switchFile(path) },
+          icon("file"), el("span", { class: "pc-count" }, String(open.length))) : null,
         el("button", { class: "pc-btn", type: "button", "aria-label": "File actions", onclick: () => choose(short(path), [
           { label: "Mention in chat", icon: "at", run: () => { pop(); mention(path); } },
           { label: "Save to phone", icon: "save", run: () => saveFile(path) },

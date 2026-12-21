@@ -108,7 +108,7 @@
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
-    state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null, previewDraw: 0,
+    state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
@@ -1235,7 +1235,7 @@
   const CAN_FIND = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
 
   function findRoot(scope) {
-    return scope === "preview" ? $("#cx-pane-preview .cx-prev-body") : $("#cx-thread");
+    return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
   function placeFind() {
@@ -2868,10 +2868,12 @@
 
   /* The previewed file again, where you were reading: it was saved, deleted or moved outside. */
   async function reloadPreview() {
-    const p = C.preview;
-    if (!p || !p.path) return;
-    const body = $("#cx-pane-preview .cx-prev-body");
-    await openFilePreview(p.path, p.focus || 1, 0, p.focusEnd || 0, true, body ? body.scrollTop : null);
+    if (!C.pv) return;
+    pvRemember();
+    const shown = [...new Set(C.pv.groups.map((g) => g.active).filter(Boolean))];
+    for (const path of [...C.pvData.keys()]) if (!shown.includes(path)) C.pvData.delete(path);  // read when shown
+    await Promise.all(shown.map((path) => pvRead(path)));
+    drawPreview();
   }
 
   /* The files panel follows the disk (a file deleted in Explorer goes, one saved in an editor
@@ -2988,40 +2990,268 @@
     toast(`Attached ${res.attachment.name}`);
   }
 
-  /* A file in Preview: the whole of it, at `line` (`end`: a block from line to end). `_limit` is
-     no longer used: Preview always has the whole file (story 302). `quiet`: the same file again,
-     in place (`keepTop`: the scroll to keep). */
-  async function openFilePreview(relPath, line = 1, _limit = 0, end = 0, quiet = false, keepTop = null) {
+  /* A file in Preview: the whole of it, at `line` (`end`: a block from line to end), as a tab
+     (story 304). `_limit` is no longer used: Preview always has the whole file (story 302).
+     `quiet`: the same file again (it changed on the disk), in place. `side`: in the right half. */
+  async function openFilePreview(relPath, line = 1, _limit = 0, end = 0, quiet = false, _keepTop = null, side = false) {
     if (!C.chat) return;
+    if (!C.pv) pvLoad();
     const rel = toRelPath(relPath);
     line = Number(line || 1);
     end = Number(end || 0) > line ? Number(end) : 0;
-    if (!quiet) {  // quiet: the same file again (it changed on the disk), in place
-      C.inspectorTab = "preview";
-      C.changesOpen = true;
-      syncInspectorChips();
-      const pane = $("#cx-pane-preview");
-      if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
-    }
-    const markdownFile = isMarkdownFile(rel);
-    const [result, doc] = await Promise.all([
-      call("codoh_read_file", C.chat.folder, rel, line),
-      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
-    ]);
-    if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
-    if (quiet && (C.inspectorTab !== "preview" || !C.preview || C.preview.path !== rel)) return;
-    // a line asked for (a file:line link): the source, at that line
-    C.docLine = markdownFile && Number(line || 1) > 1;
-    if (!result || !result.ok) {
-      C.preview = { path: rel, error: (result && result.error) || "Couldn't open that file." };
+    if (quiet) {
+      if (!pvShown(rel)) { C.pvData.delete(rel); return; }  // read again when it's shown
+      pvRemember();
+      await pvRead(rel);
       drawPreview();
       return;
     }
-    C.preview = result;
-    if (line > 1) { result.focus = line; result.focusEnd = end || line; }
-    C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
+    C.inspectorTab = "preview";
+    C.changesOpen = true;
+    syncInspectorChips();
+    pvRemember();
+    pvOpenTab(rel, line, end, side);
+    C.docLine = isMarkdownFile(rel) && line > 1;  // a line asked for (a file:line link): the source, at that line
     if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
-    drawPreview(quiet ? keepTop : null);
+    drawPreview();  // the tab at once, "Loading…" until the file is in
+    const data = await pvRead(rel);
+    if (data.ok) C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
+    drawPreview();
+  }
+
+  /* ---------- Preview's tabs, and two files side by side (story 304) ---------- */
+
+  /* C.pv: { groups: [{ tabs: [{ path, focus, focusEnd, top, used, fresh }], active }], at, ratio }:
+     one group, or two side by side; `at` is the group you're in. Kept per chat. The files' text is
+     in C.pvData (by path), read again when the disk changes. */
+  const PV_MAX = 12;  // tabs a group keeps: a 13th closes the one used longest ago
+  const PV_SIDE_MIN = 640;  // under this width, side by side shows as tabs
+  const pvKey = () => `abdoh.codoh.pv.${C.chatId}`;
+
+  function pvLoad() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(pvKey()) || "null"); } catch (e) { saved = null; }
+    const tabOf = (x) => ({ path: String(x.path), focus: x.focus || 0, focusEnd: x.focusEnd || 0, top: x.top || 0, used: x.used || 0 });
+    const groupOf = (g) => {
+      const tabs = (g && Array.isArray(g.tabs) ? g.tabs : []).filter((x) => x && x.path).slice(0, PV_MAX).map(tabOf);
+      const active = g && tabs.some((x) => x.path === g.active) ? g.active : (tabs[0] || {}).path || "";
+      return { tabs, active };
+    };
+    const groups = saved && Array.isArray(saved.groups) ? saved.groups.slice(0, 2).map(groupOf).filter((g) => g.tabs.length) : [];
+    if (!groups.length) groups.push({ tabs: [], active: "" });
+    C.pv = { groups, at: Math.min(Number(saved && saved.at) || 0, groups.length - 1), ratio: Number(saved && saved.ratio) || 0.5 };
+    C.pvChat = C.chatId;
+    pvSync();
+  }
+
+  function pvSave() {
+    if (!C.pv) return;
+    const plain = { ...C.pv, groups: C.pv.groups.map((g) => ({ active: g.active, tabs: g.tabs.map(({ fresh, ...x }) => x) })) };
+    try { localStorage.setItem(pvKey(), JSON.stringify(plain)); } catch (e) { /* no storage: tabs last this session */ }
+  }
+
+  const pvGroup = (gi) => C.pv && C.pv.groups[gi === undefined ? C.pv.at : gi];
+  function pvTab(gi) {
+    const g = pvGroup(gi);
+    return g ? g.tabs.find((x) => x.path === g.active) || null : null;
+  }
+  const pvShown = (path) => !!C.pv && C.pv.groups.some((g) => g.active === path);
+
+  /* C.preview: the file shown where you are (copy path, Find, the tree's mark, the disk watch). */
+  function pvSync() {
+    const tab = pvTab();
+    const data = tab && C.pvData.get(tab.path);
+    C.preview = tab ? { ...(data || { path: tab.path, loading: true }), focus: tab.focus, focusEnd: tab.focusEnd } : null;
+  }
+
+  async function pvRead(rel) {
+    if (!C.chat) return { ok: false };
+    const markdownFile = isMarkdownFile(rel);
+    C.pvLoading.add(rel);
+    const [result, doc] = await Promise.all([
+      call("codoh_read_file", C.chat.folder, rel, 1),
+      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
+    ]);
+    C.pvLoading.delete(rel);
+    let data;
+    if (!result || !result.ok) data = { ok: false, path: rel, error: (result && result.error) || "Couldn't open that file." };
+    else {
+      data = result;
+      if (doc && doc.ok) { data.doc = doc.text; data.docCut = doc.truncated; }
+    }
+    C.pvData.set(rel, data);
+    return data;
+  }
+
+  /* Each shown tab's scroll, kept before the panel is drawn again. */
+  function pvRemember() {
+    if (!C.pv) return;
+    $$("#cx-pane-preview .cx-pv-group").forEach((node) => {
+      const body = node.querySelector(".cx-prev-body");
+      const g = C.pv.groups[Number(node.dataset.group)];
+      const tab = g && body && g.tabs.find((x) => x.path === body._path);
+      if (tab) tab.top = body.scrollTop;
+    });
+    pvSave();
+  }
+
+  function pvOpenTab(rel, line, end, side) {
+    if (side && C.pv.groups.length < 2) C.pv.groups.push({ tabs: [], active: "" });
+    let gi = side ? 1 : C.pv.at;
+    if (!side && !C.pv.groups[gi].tabs.some((x) => x.path === rel)) {  // open in the other half: go there
+      const other = C.pv.groups.findIndex((g) => g.tabs.some((x) => x.path === rel));
+      if (other >= 0) gi = other;
+    }
+    const g = C.pv.groups[gi];
+    let tab = g.tabs.find((x) => x.path === rel);
+    if (!tab) { tab = { path: rel, focus: 0, focusEnd: 0, top: 0, used: 0 }; g.tabs.push(tab); }
+    if (line > 1) { tab.focus = line; tab.focusEnd = end || line; tab.fresh = true; }
+    tab.used = Date.now();
+    g.active = rel;
+    C.pv.at = gi;
+    while (g.tabs.length > PV_MAX) {
+      const old = g.tabs.filter((x) => x.path !== rel).sort((a, b) => a.used - b.used)[0];
+      g.tabs = g.tabs.filter((x) => x !== old);
+    }
+    pvSave();
+  }
+
+  function pvActivate(gi, path) {
+    pvRemember();
+    const g = C.pv.groups[gi];
+    const tab = g && g.tabs.find((x) => x.path === path);
+    if (!tab) return;
+    g.active = path;
+    tab.used = Date.now();
+    C.pv.at = gi;
+    pvSave();
+    drawPreview();
+  }
+
+  function pvClose(gi, path) {
+    pvRemember();
+    const g = C.pv.groups[gi];
+    if (!g) return;
+    const at = g.tabs.findIndex((x) => x.path === path);
+    if (at < 0) return;
+    g.tabs.splice(at, 1);
+    if (g.active === path) g.active = (g.tabs[Math.max(0, at - 1)] || {}).path || "";
+    if (!g.tabs.length && C.pv.groups.length > 1) {
+      C.pv.groups.splice(gi, 1);
+      C.pv.at = 0;
+    }
+    if (!pvShown(path) && !C.pv.groups.some((x) => x.tabs.some((y) => y.path === path))) C.pvData.delete(path);
+    if (C.lineSel && C.lineSel.path === path) C.lineSel = null;
+    pvSave();
+    drawPreview();
+  }
+
+  function pvCloseOthers(gi, path) {
+    const g = C.pv.groups[gi];
+    if (!g) return;
+    g.tabs = g.tabs.filter((x) => x.path === path);
+    g.active = path;
+    pvSave();
+    drawPreview();
+  }
+
+  /* Side by side: the file you're on opens in a right half too; again, the halves become one. */
+  function pvToggleSide() {
+    pvRemember();
+    if (C.pv.groups.length > 1) {
+      const [left, right] = C.pv.groups;
+      for (const x of right.tabs) if (!left.tabs.some((y) => y.path === x.path)) left.tabs.push(x);
+      left.tabs = left.tabs.slice(-PV_MAX);
+      C.pv.groups = [left];
+      C.pv.at = 0;
+    } else {
+      const tab = pvTab(0);
+      if (!tab) return;
+      C.pv.groups.push({ tabs: [{ ...tab, fresh: false }], active: tab.path });
+      C.pv.at = 1;
+      const pane = $("#cx-pane-preview");
+      if (pane && pane.clientWidth < PV_SIDE_MIN && !C.inspMax) {  // no room for two: use the whole page
+        toggleExpand(true);
+        const expand = $("#cx-insp-expand");
+        if (expand) expand.replaceChildren(icon("shrink"));
+      }
+    }
+    pvSave();
+    drawPreview();
+  }
+
+  function pvMove(step) {
+    const g = pvGroup();
+    if (!g || g.tabs.length < 2) return;
+    const at = g.tabs.findIndex((x) => x.path === g.active);
+    pvActivate(C.pv.at, g.tabs[(at + step + g.tabs.length) % g.tabs.length].path);
+  }
+
+  /* You clicked in a half: it's the one Find, copy path and the keys work in. */
+  function pvFocus(gi) {
+    if (!C.pv || C.pv.at === gi) return;
+    C.pv.at = gi;
+    $$("#cx-pane-preview .cx-pv-group").forEach((node) => node.classList.toggle("focused", Number(node.dataset.group) === gi));
+    pvSync();
+    pvSave();
+  }
+
+  function pvTabMenu(e, gi, path) {
+    e.preventDefault();
+    const sides = C.pv.groups.length > 1;
+    popover(e.currentTarget, [{ options: [
+      sides ? null : { label: "Open to the side", icon: "columns", run: () => { C.pv.at = gi; pvActivate(gi, path); pvToggleSide(); } },
+      { label: "Close", icon: "x", run: () => pvClose(gi, path) },
+      { label: "Close the others", run: () => pvCloseOthers(gi, path) },
+      { label: "Copy relative path", icon: "copy", run: () => copy(path, "Path copied.") },
+    ].filter(Boolean) }]);
+  }
+
+  /* The tabs of the groups given, each with its × (a middle click closes too). Two files with the
+     same name show their folder. */
+  function pvStrip(groups, side) {
+    const all = C.pv.groups.flatMap((g) => g.tabs);
+    const name = (path) => path.split("/").pop();
+    const twice = (path) => all.filter((x) => x.path !== path && name(x.path) === name(path)).length > 0;
+    const seen = new Set();
+    const order = groups.length > 1 ? [C.pv.at, ...groups.filter((gi) => gi !== C.pv.at)] : groups;
+    const tabs = order.flatMap((gi) => C.pv.groups[gi].tabs.filter((tab) => !seen.has(tab.path) && seen.add(tab.path)).map((tab) => {
+      const on = C.pv.groups[gi].active === tab.path && (groups.length === 1 || gi === C.pv.at);
+      const dir = twice(tab.path) ? tab.path.split("/").slice(-2, -1)[0] || "" : "";
+      return el("div", { class: `cx-pv-tab${on ? " on" : ""}${C.pvLoading.has(tab.path) ? " loading" : ""}`, role: "tab", tabindex: "0",
+        "aria-selected": on ? "true" : "false", title: tab.path,
+        onclick: () => pvActivate(gi, tab.path),
+        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pvActivate(gi, tab.path); } },
+        onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); pvClose(gi, tab.path); } },
+        oncontextmenu: (e) => pvTabMenu(e, gi, tab.path) },
+      el("span", { class: "cx-pv-name" }, name(tab.path)),
+      dir ? el("span", { class: "cx-pv-dir" }, dir) : null,
+      el("button", { class: "cx-pv-x", type: "button", title: "Close (Ctrl+W)", "aria-label": `Close ${name(tab.path)}`,
+        onclick: (e) => { e.stopPropagation(); pvClose(gi, tab.path); } }, icon("x", "small")));
+    }));
+    const splitBtn = !side || groups[0] === 1
+      ? el("button", { class: `cx-icon-btn cx-pv-split${C.pv.groups.length > 1 ? " on" : ""}`, type: "button",
+        title: C.pv.groups.length > 1 ? "One file at a time" : "Side by side", "aria-pressed": C.pv.groups.length > 1 ? "true" : "false",
+        onclick: pvToggleSide }, icon("columns", "small"))
+      : null;
+    return el("div", { class: "cx-pv-tabs", role: "tablist", "aria-label": "Open files" }, el("div", { class: "cx-pv-tablist" }, tabs), splitBtn);
+  }
+
+  function pvDivider(root) {
+    const bar = el("div", { class: "cx-pv-divider", role: "separator", "aria-orientation": "vertical", title: "Drag to resize" });
+    bar.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      bar.setPointerCapture(e.pointerId);
+      const box = root.getBoundingClientRect();
+      const move = (ev) => {
+        C.pv.ratio = Math.min(0.8, Math.max(0.2, (ev.clientX - box.left) / box.width));
+        root.style.setProperty("--pv-left", `${(C.pv.ratio * 100).toFixed(1)}%`);
+      };
+      const up = () => { bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); pvSave(); };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up);
+    });
+    return bar;
   }
 
   /* ---------- Markdown files read as documents (story 237) ---------- */
@@ -3144,14 +3374,52 @@
     setLinePick(null);
   }
 
-  function drawPreview(keepTop = null) {
+  /* Preview: the open files' tabs, and one file or two side by side (story 304). */
+  function drawPreview() {
     const pane = $("#cx-pane-preview");
     if (!pane) return;
-    const p = C.preview;
-    if (!p) {
+    if (!C.pv || C.pvChat !== C.chatId) pvLoad();
+    if (pane.querySelector(".cx-pv-group")) pvRemember();
+    pvSync();
+    if (!C.pv.groups.some((g) => g.tabs.length)) {
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Click any file link or file in the tree to preview it here."));
       return;
     }
+    if (!C.pvWatch && window.ResizeObserver) {  // side by side when there's room, tabs when not
+      C.pvWatch = new ResizeObserver(() => {
+        const wide = pane.clientWidth >= PV_SIDE_MIN;
+        if (C.pv && C.pv.groups.length > 1 && wide !== C.pvWide && !pane.hidden) drawPreview();
+      });
+      C.pvWatch.observe(pane);
+    }
+    C.pvWide = pane.clientWidth >= PV_SIDE_MIN;
+    const side = C.pv.groups.length > 1 && C.pvWide;
+    const shown = side ? [0, 1] : [C.pv.at];
+    const root = el("div", { class: `cx-pv${side ? " split" : ""}`, style: `--pv-left: ${((C.pv.ratio || 0.5) * 100).toFixed(1)}%` });
+    const views = shown.map((gi, i) => {
+      const view = el("div", { class: "cx-pv-view" });
+      const node = el("section", { class: `cx-pv-group${gi === C.pv.at ? " focused" : ""}`, "data-group": String(gi), onpointerdown: () => pvFocus(gi) },
+        pvStrip(side ? [gi] : C.pv.groups.map((_, k) => k), side), view);
+      if (side && i === 1) root.append(pvDivider(root));
+      root.append(node);
+      return [view, gi];
+    });
+    pane.replaceChildren(root);  // on the page first: each half's scroll is set at once
+    views.forEach(([view, gi]) => drawPreviewIn(view, gi));
+    pvSync();
+  }
+
+  /* One group's file: its bar, its lines (or the document), the picked lines' bar. */
+  function drawPreviewIn(pane, gi) {
+    const tab = pvTab(gi);
+    if (!tab) { pane.replaceChildren(el("p", { class: "cx-side-empty" }, "No file here.")); return; }
+    const data = C.pvData.get(tab.path);
+    if (!data) {
+      pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+      if (!C.pvLoading.has(tab.path)) pvRead(tab.path).then(() => { if (C.pv && pvShown(tab.path)) drawPreview(); });
+      return;
+    }
+    const p = { ...data, focus: tab.focus, focusEnd: tab.focusEnd };
     if (p.error) {
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
       return;
@@ -3181,27 +3449,35 @@
     }
     if (rendered) {
       const scroller = el("div", { class: "cx-prev-body cx-doc-scroll" }, rendered.doc);
+      scroller._path = p.path;
       pane.replaceChildren(bar, scroller);
+      if (!tab.fresh) scroller.scrollTop = tab.top || 0;
+      tab.fresh = false;
       requestAnimationFrame(() => findAgain("preview"));
       if (C.pendingHash) { const hash = C.pendingHash; C.pendingHash = ""; requestAnimationFrame(() => scrollToHeading(hash)); }
       return;
     }
     const body = el("div", { class: "cx-prev-body" });
+    body._path = p.path;
     const sel = C.lineSel && C.lineSel.path === p.path ? C.lineSel : null;
-    const fill = previewLines(body, p, sel);
+    const fill = previewLines(body, p, sel, tab.fresh ? 0 : Math.floor((tab.top || 0) / PREVIEW_ROW_PX) + 1);
     const note = p.truncated
       ? el("div", { class: "cx-prev-note" },
         el("span", {}, `This file is too big to show whole: the first 5 MB of ${((p.size || 0) / 1048576).toFixed(1)} MB.`),
         el("button", { class: "btn small", type: "button", onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small"), "Open in editor"))
       : null;
-    pane.replaceChildren(bar, body, note, el("div", { class: "cx-prev-mention", id: "cx-prev-mention", hidden: true }));
+    const mention = el("div", { class: "cx-prev-mention", hidden: true });
+    mention._path = p.path;
+    pane.replaceChildren(bar, body, note, mention);
     drawLinePick();
-    if (keepTop !== null && keepTop !== undefined) {
-      body.scrollTop = keepTop;  // the same file again (refreshed, changed on the disk): where you were
-    } else if (fill.focusRow) {
+    if (tab.fresh && fill.focusRow) {  // a line asked for: there
       const block = p.focusEnd && p.focusEnd > p.focus;  // a block: from its first line, as much as fits
-      requestAnimationFrame(() => fill.focusRow.scrollIntoView({ block: block ? "start" : "center" }));
+      fill.focusRow.scrollIntoView({ block: block ? "start" : "center" });
+    } else {
+      body.scrollTop = tab.top || 0;  // where you were in this tab
     }
+    tab.top = body.scrollTop;
+    tab.fresh = false;
   }
 
   /* The whole file in Preview (story 302): in blocks of PREVIEW_BLOCK lines that keep their
@@ -3211,10 +3487,9 @@
   const PREVIEW_BLOCK = 500;
   const PREVIEW_ROW_PX = 18.6;  // 12px × 1.55, as .cx-prev-body sets it
   const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 200 }) : setTimeout(fn, 16));
-  function previewLines(body, p, sel) {
+  function previewLines(body, p, sel, at = 0) {
     const lines = p.lines || [];
     const first = p.start || 1;
-    const draw = ++C.previewDraw;
     const rows = new Array(lines.length);
     body._rows = rows;
     body._first = first;
@@ -3242,12 +3517,12 @@
       b.node.append(frag);
       b.node.style.minHeight = "";
     };
-    const focusAt = Math.max(0, (p.focus || first) - first);
+    const focusAt = Math.min(lines.length - 1, Math.max(0, (at || p.focus || first) - first));  // `at`: where the tab was
     const firstBlock = blocks[Math.floor(focusAt / PREVIEW_BLOCK)];
     if (firstBlock) fillBlock(firstBlock);
     const order = blocks.slice().sort((a, b) => Math.abs(a.at - focusAt) - Math.abs(b.at - focusAt));
     const next = () => {
-      if (draw !== C.previewDraw || !body.isConnected) return;
+      if (!body.isConnected) return;  // drawn again since, or closed
       const b = order.find((x) => !x.done);
       if (!b) { findAgain("preview"); return; }
       fillBlock(b);
@@ -3261,33 +3536,33 @@
   /* The picked lines: their rows marked in place (never the whole file drawn again), and the
      "Mention in chat" bar. */
   function markPicked(old, now) {
-    const body = $("#cx-pane-preview .cx-prev-body");
-    if (!body || !body._rows) return;
     const touch = (range, on) => {
       if (!range) return;
-      for (let no = range.from; no <= range.to; no += 1) {
-        const row = body._rows[no - body._first];
-        if (row) row.classList.toggle("sel", on);
-      }
+      $$("#cx-pane-preview .cx-prev-body").filter((body) => body._rows && body._path === range.path).forEach((body) => {
+        for (let no = range.from; no <= range.to; no += 1) {
+          const row = body._rows[no - body._first];
+          if (row) row.classList.toggle("sel", on);
+        }
+      });
     };
     touch(old, false);
     touch(now, true);
   }
 
   function drawLinePick() {
-    const bar = $("#cx-prev-mention");
-    if (!bar) return;
-    const sel = C.lineSel && C.preview && C.lineSel.path === C.preview.path ? C.lineSel : null;
-    bar.hidden = !sel;
-    if (!sel) { bar.replaceChildren(); return; }
-    bar.replaceChildren(
-      el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
-      el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => setLinePick(null) }, icon("x", "small")));
+    $$("#cx-pane-preview .cx-prev-mention").forEach((bar) => {
+      const sel = C.lineSel && C.lineSel.path === bar._path ? C.lineSel : null;
+      bar.hidden = !sel;
+      if (!sel) { bar.replaceChildren(); return; }
+      bar.replaceChildren(
+        el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
+        el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => setLinePick(null) }, icon("x", "small")));
+    });
   }
 
   function setLinePick(sel) {
-    const old = C.lineSel && C.preview && C.lineSel.path === C.preview.path ? C.lineSel : null;
+    const old = C.lineSel;
     C.lineSel = sel;
     markPicked(old, sel);
     drawLinePick();
@@ -4409,6 +4684,7 @@
     const result = await call("codoh_chat", id, 0);
     if (!result || !result.ok) { C.chat = null; C.chatId = ""; render(); return; }
     C.chat = result.chat;
+    if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
     render();
     apply(result, true);
@@ -4967,6 +5243,13 @@
     } else if (e.key === "F3" && C.find) {
       e.preventDefault();
       findStep(e.shiftKey ? -1 : 1);
+    } else if (e.ctrlKey && e.key === "Tab" && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && C.pv) {
+      e.preventDefault();
+      pvMove(e.shiftKey ? -1 : 1);
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "w" && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && C.pv) {
+      e.preventDefault();
+      const g = pvGroup();
+      if (g && g.active) pvClose(C.pv.at, g.active);
     } else if ((e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "r"))
       && C.changesOpen && document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes")) {
       e.preventDefault();  // the side panel's tab, never the whole window (story 303)

@@ -537,3 +537,7 @@
 .pc-cloud small { color: var(--muted); }
 .pc-cloud-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .pc-cloud-row a { text-decoration: none; }
+
+/* The files opened in this chat (story 304): a count, and a list to switch between. */
+.pc-open-files { position: relative; }
+.pc-open-files .pc-count { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 15px; text-align: center; }
