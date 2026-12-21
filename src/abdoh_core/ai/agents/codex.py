@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
+from abdoh_core.ai.agents import commands
 from abdoh_core.ai.agents.appserver import AppServer, AppServerError
 from abdoh_core.proc import child_env
 
@@ -236,6 +237,15 @@ class CodexChat:
                 self.session_id = thread["id"]
                 self._emit({"type": "session", "id": self.session_id})
             self._ready = True
+            self._skills(server)
+
+    def _skills(self, server: AppServer) -> None:
+        """Its skills, for Codoh's / menu (story 306): an older Codex has no skills/list."""
+        try:
+            answer = server.request("skills/list", {"cwds": [str(self.folder)]})
+        except AppServerError:
+            return
+        self._emit({"type": "commands", "commands": commands.from_codex(answer or {})})
 
     def _sandbox(self, server: AppServer) -> None:
         """Codex's Windows sandbox, set up when it isn't yet (no admin rights asked)."""

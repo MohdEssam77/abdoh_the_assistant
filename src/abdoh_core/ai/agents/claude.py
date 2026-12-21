@@ -9,7 +9,8 @@ permission mode change mid-chat (`set_model`, `set_permission_mode`); a chat com
 restart with `--resume`. Checked with Claude Code 2.1.332 (ABDOH_EPIC_9.md, section 2).
 
 Events for the manager (`on_event(dict)`):
-  ready {models, account}; session {id}; status {text}; text {delta}; tool {id, name, input};
+  ready {models, account}; commands {commands}; session {id}; status {text}; text {delta};
+  tool {id, name, input};
   tool_result {id, ok, output, result}; approval {id, tool, input, description, suggestions};
   done {ok, error, limit, resets_at, stopped, cost, seconds}
 """
@@ -25,6 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
+from abdoh_core.ai.agents import commands
 from abdoh_core.ai.agents.cards import text_of
 from abdoh_core.proc import NO_WINDOW, child_env, error_message, limit_message
 
@@ -72,11 +74,13 @@ def plan_name(init: dict) -> str:
 
 def probe(exe: Path, folder: Path, popen=subprocess.Popen, seconds: float = 20.0) -> dict | None:
     """Ask Claude Code which models the plan has, without asking Claude anything: start it,
-    send `initialize`, read the answer, stop it. {models, plan}, or None."""
+    send `initialize`, read the answer, stop it. {models, plan, commands}, or None."""
     found: dict = {}
     ready = threading.Event()
 
     def on_event(event: dict) -> None:
+        if event.get("type") == "commands":  # said just before ready
+            found["commands"] = event.get("commands") or []
         if event.get("type") == "ready":
             found.update(models=event.get("models") or [], plan=event.get("plan") or "")
             ready.set()
@@ -375,6 +379,8 @@ class ClaudeChat:
             data = response.get("response") or {}
             if "models" in data or "account" in data:
                 self._emit({"type": "ready", "models": models_from(data), "plan": plan_name(data)})
+                if "commands" in data:  # its slash commands and skills: Codoh's / menu
+                    self._emit({"type": "commands", "commands": commands.from_claude(data)})
             elif response.get("subtype") == "error":
                 log.info("Codoh: Claude Code refused %s", str(response)[:200])
         elif kind == "control_request":

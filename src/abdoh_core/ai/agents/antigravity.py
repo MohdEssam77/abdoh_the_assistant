@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.ai.agents import commands
 from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.acp import (
     AcpAgent,
@@ -337,6 +338,9 @@ class AntigravityChat:
         self._finish("cancelled" if self._stopping else "", AppServerError(self.DIED, gone=True))
 
     def _on_update(self, session_id: str, update: dict) -> None:
+        if update.get("sessionUpdate") == "available_commands_update":  # Codoh's / menu
+            self._emit({"type": "commands", "commands": commands.from_acp(update)})
+            return
         if self._loading or (session_id and self.session_id and session_id != self.session_id):
             return
         kind = update.get("sessionUpdate")

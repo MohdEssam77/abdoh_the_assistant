@@ -222,6 +222,10 @@ class CodohApi:
         """Voice typing made into a clean message by the orchestrator (story 294)."""
         return self._manager.tidy_dictation(str(text or ""))
 
+    def codoh_commands(self, chat_id: str) -> dict:
+        """The agent's slash commands and skills for the / menu (story 306)."""
+        return self._manager.commands(str(chat_id))
+
     def codoh_usage(self, refresh: bool = False) -> dict:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
         return self._manager.usage(bool(refresh))
@@ -374,6 +378,10 @@ class CodohApi:
 
     def codoh_stop(self, chat_id: str) -> dict:
         return self._manager.stop(str(chat_id))
+
+    def codoh_clear(self, chat_id: str) -> dict:
+        """/clear: a fresh session for the chat's agent (story 306)."""
+        return self._manager.clear(str(chat_id))
 
     def codoh_steps_edit(self, chat_id: str, n, changes) -> dict:
         return self._manager.steps_edit(str(chat_id), int(n), dict(changes or {}))

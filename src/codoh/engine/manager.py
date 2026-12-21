@@ -58,6 +58,7 @@ MODEL_LIKE = re.compile(
     r"deepseek|kimi|glm|astra|nova)"
 )
 NEW_CHAT = "New chat"
+CLEARED = "A fresh start: {who} doesn't see the messages above any more (/clear)."
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
 HANDOFF = """(This chat started with another coding assistant, {before}. It's yours now: here is \
@@ -498,6 +499,10 @@ class Codoh:
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
+        # The agents' slash commands and skills (story 306): (agent, folder) -> the latest list;
+        # (agent, "") is what it said anywhere, until it speaks in that folder.
+        self._commands: dict[tuple[str, str], list[dict]] = {}
+        self._commands_asking: set[str] = set()
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
@@ -613,6 +618,40 @@ class Codoh:
         return {"ok": True, "text": final, "tidied": tidied}
 
     # ----- how much of each plan is used (story 293) -----
+
+    def commands(self, chat_id: str) -> dict:
+        """The / menu's agent part (story 306): {"agent", "items", "known", "loading"}. Claude
+        Code is asked in the chat's folder before the chat starts (its project's skills too)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"agent": "", "items": [], "known": False, "loading": False}
+        agent = str(chat.data.get("agent") or "")
+        folder = str(chat.data.get("folder") or "")
+        found = self._commands.get((agent, folder))
+        if found is None and agent == "claude":
+            self._ask_commands(folder)
+        known = found if found is not None else self._commands.get((agent, ""))
+        return {"agent": agent, "items": list(known or []), "known": known is not None,
+                "loading": found is None and folder in self._commands_asking}  # fmt: skip
+
+    def _ask_commands(self, folder: str) -> None:
+        exe = self.claude_exe()
+        if not exe or not folder or folder in self._commands_asking or not Path(folder).is_dir():
+            return
+        self._commands_asking.add(folder)
+
+        def run() -> None:
+            try:
+                found = self._probe(exe, Path(folder))
+                if found and found.get("commands") is not None:
+                    self._commands[("claude", folder)] = found["commands"]
+                    self._commands.setdefault(("claude", ""), found["commands"])
+            except Exception:
+                log.debug("Codoh: couldn't ask Claude Code for its commands", exc_info=True)
+            finally:
+                self._commands_asking.discard(folder)
+
+        threading.Thread(target=run, name="codoh-commands", daemon=True).start()
 
     def usage(self, refresh: bool = False) -> dict:
         """Each connected plan's usage, as its AI said it last: {"plans": [{account, name, plan,
@@ -851,6 +890,8 @@ class Codoh:
                 if found and found.get("models"):
                     self.claude_models = found["models"]
                     self.claude_plan = found.get("plan") or self.claude_plan
+                if found and found.get("commands") is not None:
+                    self._commands.setdefault(("claude", ""), found["commands"])
             except Exception:
                 log.debug("Codoh: couldn't ask Claude Code for its models", exc_info=True)
             finally:
@@ -2649,7 +2690,8 @@ class Codoh:
         if agent is not None and getattr(agent, "agent", "") == data["agent"] and agent.alive():
             return  # it's been in this chat all along (its session id isn't known yet)
         users = [n for n, i in enumerate(chat.items) if i.get("kind") == "user"]
-        before = chat.items[: users[-1]] if users else []
+        start = int(data.get("fresh_at", 0) or 0)  # /clear: what came before is left out
+        before = chat.items[start : users[-1]] if users else []
         if not any(i.get("kind") == "assistant" for i in before):
             return  # nothing was answered yet (the first message, one that failed)
         made = next((i.get("by") for i in reversed(before)
@@ -2754,6 +2796,25 @@ class Codoh:
             NAMES.get(data.get("agent", ""), ""),
             ACCOUNTS.get(data.get("account", ""), ""),
         ]
+
+    def clear(self, chat_id: str) -> dict:
+        """/clear (story 306): the agent starts a fresh session in the same chat; the messages
+        stay on the page, but no agent sees them again."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat isn't there any more."}
+        with chat.lock:
+            if chat.running:
+                return {"ok": False, "error": "Wait for the reply to end, or stop it first."}
+            proc, chat.proc = chat.proc, None
+            chat.data["sessions"] = {}
+            chat.data.pop("handoff", None)
+            chat.data["fresh_at"] = len(chat.items)
+            chat.add("note", text=CLEARED.format(who=who(chat.by)))
+            self._save(chat)
+        if proc is not None:
+            proc.close()
+        return {"ok": True}
 
     def stop(self, chat_id: str) -> dict:
         chat = self._chat(chat_id)
@@ -3258,7 +3319,7 @@ class Codoh:
                 return
             header = chat.by_id.get(section_id) or {}
             by = worker["by"]
-            if kind == "ready" or kind == "session":
+            if kind in ("ready", "session", "commands"):
                 return
             if kind == "note":
                 chat.add("note", text=str(event.get("text") or ""), section=section_id)
@@ -4101,8 +4162,8 @@ class Codoh:
         if session.get("session"):  # it was here: what came since
             if any(i.get("kind") == "user" for i in chat.items[upto:]):
                 data["handoff"] = summary(chat.items[upto:], before_who, rejoin=True)
-        elif any(i.get("kind") == "user" for i in chat.items):
-            data["handoff"] = summary(chat.items, before_who)
+        elif any(i.get("kind") == "user" for i in chat.items[int(data.get("fresh_at", 0) or 0) :]):
+            data["handoff"] = summary(chat.items[int(data.get("fresh_at", 0) or 0) :], before_who)
         name = ACCOUNTS.get(account, account)
         if account == "openrouter":
             name = f"{model or name} in {RUNNER_NAMES.get(data['agent'], data['agent'])}"
@@ -4153,6 +4214,12 @@ class Codoh:
                 if event.get("models"):
                     self.claude_models = event["models"]
                 self.claude_plan = event.get("plan") or self.claude_plan
+                return
+            if kind == "commands":  # its slash commands and skills, for the / menu (story 306)
+                folder = str(chat.data.get("folder") or "")
+                agent = getattr(chat.proc, "agent", "") or str(chat.data.get("agent") or "")
+                self._commands[(agent, folder)] = list(event.get("commands") or [])
+                self._commands.setdefault((agent, ""), self._commands[(agent, folder)])
                 return
             if kind == "session":  # the agent's own session, kept per agent
                 chat.data["sessions"].setdefault(chat.key, {})["session"] = event.get("id", "")

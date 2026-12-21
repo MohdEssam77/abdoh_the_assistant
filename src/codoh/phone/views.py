@@ -280,6 +280,7 @@ GETS = (
     "/api/codoh/chat",
     "/api/codoh/models",
     "/api/codoh/usage",
+    "/api/codoh/commands",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -327,6 +328,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return models(codoh)
     if route == "/api/codoh/usage":  # the menu's Usage (story 293)
         return {"ok": True, **codoh.usage(bool(q("refresh")))}
+    if route == "/api/codoh/commands":  # the / menu (story 306)
+        return {"ok": True, **codoh.commands(str(q("id") or ""))}
     if route.startswith("/api/codoh/term/"):
         if not terminal_allowed:
             raise PermissionError(NO_TERMINAL)
@@ -388,6 +391,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.tidy_dictation(str(d("text") or "")[:20000])
     if route == "/api/codoh/rename":
         return codoh.rename(chat_id, str(d("title") or ""))
+    if route == "/api/codoh/clear":  # /clear (story 306)
+        return codoh.clear(chat_id)
     if route == "/api/codoh/name":
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
