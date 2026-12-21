@@ -215,3 +215,27 @@ def test_open_app_rejects_shell_metacharacters_and_uses_startfile(monkeypatch):
         with pytest.raises(ActionError):
             open_app(bad)
     assert started == ["notepad"]
+
+
+def test_say_lines_are_said_the_moment_they_are_reached():
+    order = []
+
+    class Slow(FakeComputer):
+        def play_youtube(self, query):
+            order.append("youtube")
+            return "Here are the YouTube results."
+
+    computer = Slow()
+    cmd = Command(
+        "back", ["i am back"], [("say", "welcome back"), ("play_youtube", "jazz"), ("say", "enjoy")]
+    )
+    spoken = run_actions(cmd, computer=computer, say_now=lambda text: order.append(text))
+    assert order == ["welcome back", "youtube", "Here are the YouTube results. enjoy"]
+    assert spoken == []
+
+
+def test_what_actions_before_a_say_line_said_comes_with_it_in_order():
+    said = []
+    cmd = Command("tea", ["tea timer"], [("timer", "4 minutes"), ("say", "Tea in four minutes.")])
+    assert run_actions(cmd, computer=FakeComputer(), say_now=said.append) == []
+    assert said == ["Okay, 4 minutes timer starting now. Tea in four minutes."]

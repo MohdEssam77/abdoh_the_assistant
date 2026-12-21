@@ -643,3 +643,28 @@ def test_only_a_silent_mic_after_the_hotkey_is_reported():
     daemon._via_hotkey = True
     daemon._heard_nothing(5)
     assert daemon.speaker.said == [MIC_TOO_QUIET]
+
+
+def test_a_commands_say_line_is_said_before_its_slow_actions(tmp_path):
+    path = tmp_path / "commands.yaml"
+    path.write_text('- name: back\n  triggers: ["i am back"]\n  actions:\n    - say: "hi"\n')
+    heard_before_the_rest = []
+
+    def slow_run(command, allow_run, computer=None, slots=None, say_now=None):
+        say_now("welcome back")
+        for _ in range(500):  # finding the YouTube video, say
+            if daemon.speaker.said:
+                break
+            threading.Event().wait(0.01)
+        heard_before_the_rest.append(list(daemon.speaker.said))
+        say_now("enjoy")
+        return []
+
+    bus = Bus()
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path), run=slow_run)
+    daemon = make_daemon(router, bus=bus)
+    daemon.handle_text("I am back")
+    assert heard_before_the_rest == [["welcome back"]]
+    assert daemon.speaker.said == ["welcome back", "enjoy"]
+    history = [text for kind, text in bus.pending_events() if kind == "history"]
+    assert history[-2:] == ["Abdoh: welcome back", "Abdoh: enjoy"]

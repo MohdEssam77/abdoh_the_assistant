@@ -306,8 +306,13 @@ def run_actions(
     *,
     computer=None,
     slots: dict[str, str] | None = None,
+    say_now: Callable[[str], object] | None = None,
 ) -> list[str]:
-    """Run a command's actions in order. Returns the lines to speak."""
+    """Run a command's actions in order. Returns the lines to speak. With `say_now`, each
+    `say` line goes to it the moment it's reached (said while the slower actions go on, such
+    as finding a YouTube video) instead of waiting for the end."""
+    from abdoh.system_skills import Question  # here: computer imports this module
+
     spoken: list[str] = []
     for kind, arg in command.actions:
         text = run_action(
@@ -320,7 +325,11 @@ def run_actions(
             computer=computer,
             slots=slots,
         )
-        if text:
+        asks = any(isinstance(line, Question) for line in spoken)  # kept for the end
+        if text and kind == "say" and say_now is not None and not asks:
+            say_now(" ".join([*spoken, text]))  # with what the actions before it said, in order
+            spoken.clear()
+        elif text:
             spoken.append(text)
     return spoken
 

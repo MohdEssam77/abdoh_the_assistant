@@ -330,6 +330,9 @@ class Daemon:
         router.on_thinking = self._thinking
         router.on_activity = self._activity
         router.on_action = self._did
+        router.say_now = self._say_now
+        self._said_now: list[str] = []  # the command's "say" lines already said this turn
+        self._say_thread: threading.Thread | None = None  # the latest one, being said
         router.on_show_screen = self._show_screen
         router.on_send_file = self._send_file
         router.on_save_picture = self._save_picture
@@ -2138,6 +2141,26 @@ class Daemon:
             self.bus.emit("history", f"Abdoh: {text}")
         self._speak(text)
 
+    def _say_now(self, text: str) -> None:
+        """A command's "say" line, said at once while its other actions go on ("welcome back"
+        while the YouTube video is found). Lines are said in order, one after the other."""
+        self._answered = True
+        self._said_now.append(text)
+        before = self._say_thread
+
+        def run() -> None:
+            if before is not None:
+                before.join()
+            self.say(text)
+
+        self._say_thread = threading.Thread(target=run, name="abdoh-say-now", daemon=True)
+        self._say_thread.start()
+
+    def _finish_saying_now(self) -> None:
+        """Wait for the command's "say" lines to be said, before anything else is."""
+        if self._say_thread is not None:
+            self._say_thread.join()
+
     def _speak(self, text: str, prepared=None) -> bool:
         """Say it, after you've finished talking and in one voice with everything else. False
         if it wasn't said (stopped meanwhile, or voice replies are off)."""
@@ -2670,6 +2693,7 @@ class Daemon:
         self._watching = False
         self._spoke = self._answered = False
         self._media_touched = False
+        self._said_now, self._say_thread = [], None
         self._request = text
         self._turn_uncertain_wake = bool(isinstance(woken, tuple) and woken[0] < CLEAR_WAKE)
         replace_you, self._replace_you = self._replace_you, False
@@ -2693,11 +2717,15 @@ class Daemon:
             except Exception:
                 log.exception("Error handling %r", text)
                 reply = SORRY
+            self._finish_saying_now()
             if isinstance(reply, str):
                 spent = time.perf_counter() - started
                 log.info("Timing: answered in %.2fs, without Claude", spent)
-                kept = str(reply) or ("Done." if isinstance(reply, Done) else "")
-                if isinstance(reply, Done) and self.cfg.confirm_actions != "words":
+                said_now = " ".join(self._said_now)
+                kept = str(reply) or said_now or ("Done." if isinstance(reply, Done) else "")
+                if isinstance(reply, Done) and not reply and said_now:
+                    pass  # the command's own "say" lines were said already: no done sound
+                elif isinstance(reply, Done) and self.cfg.confirm_actions != "words":
                     self._done(reply)  # "open Spotify": done, no words needed
                 elif reply:
                     self._answered = True
