@@ -509,6 +509,38 @@ async def check_edit_from_here(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"Codoh's Edit from here: {line}" for line in found]
 
 
+async def check_fork(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Fork from here on a reply's Done line opens a new chat with the conversation up to it;
+    /fork forks the whole chat (story 310)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        done = page.locator(".cx-done").first
+        await done.hover()
+        await done.locator(".cx-done-fork").click()
+        try:
+            await page.locator(".cx-note", has_text="Forked from").wait_for(timeout=3000)
+        except Exception:
+            found.append("Fork from here didn't open the fork")
+        if await page.locator(".cx-msg.user").count() != 1:
+            found.append(f"{await page.locator('.cx-msg.user').count()} messages in the fork")
+        if not await page.locator(".cx-chat-title", has_text="Fork of").count():
+            found.append("the fork isn't called Fork of …")
+        await page.locator("#cx-input").fill("/fork")
+        await page.locator(".cx-slash").wait_for()
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(".toast", has_text="Forked").last.wait_for(timeout=3000)
+        except Exception:
+            found.append("/fork didn't fork")
+        await context.close()
+    return [f"Codoh's fork: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -532,6 +564,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_context(browser, gate, at)
         found += await check_skills(browser, gate, at)
         found += await check_edit_from_here(browser, gate, at)
+        found += await check_fork(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
