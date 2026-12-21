@@ -133,6 +133,10 @@ class ClaudeChat:
         self._streamed: set[str] = set()  # messages whose text came as deltas
         self._started_at = 0.0
         self.last_used = time.monotonic()
+        # Edit from here (story 309): the next start resumes the session only up to this
+        # message (a copy of it: --fork-session), and the uuid each reply ended at.
+        self.resume_at = ""
+        self._last_uuid = ""
 
     # ----- the process -----
 
@@ -163,6 +167,8 @@ class ClaudeChat:
             args += ["--effort", self.effort]
         if self.session_id:
             args += ["--resume", self.session_id]
+            if self.resume_at:
+                args += ["--resume-session-at", self.resume_at, "--fork-session"]
         return args
 
     def alive(self) -> bool:
@@ -188,6 +194,7 @@ class ClaudeChat:
             self._proc = None
             raise RuntimeError(START_FAILED) from e
         log.info("Codoh: Claude Code started in %s", self.folder)
+        self.resume_at = ""  # cut once: its copy is the chat's session from now on
         proc = self._proc
         threading.Thread(
             target=self._read, args=(proc,), name="abdoh-codoh-claude", daemon=True
@@ -416,6 +423,7 @@ class ClaudeChat:
         elif kind == "stream_event":
             self._stream_event(event.get("event") or {})
         elif kind == "assistant":
+            self._last_uuid = str(event.get("uuid") or self._last_uuid)
             self._assistant(event.get("message") or {})
         elif kind == "user":
             self._tool_results(event)
@@ -502,6 +510,7 @@ class ClaudeChat:
                 "stopped": stopped,
                 "cost": event.get("total_cost_usd"),
                 "seconds": round(seconds, 1),
+                "uuid": self._last_uuid,  # where this reply ended (Edit from here)
             }
         )
         self.ask_context()

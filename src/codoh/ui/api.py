@@ -392,6 +392,17 @@ class CodohApi:
     def codoh_stop(self, chat_id: str) -> dict:
         return self._manager.stop(str(chat_id))
 
+    def codoh_rewind_preview(self, chat_id: str, item_id: str) -> dict:
+        """Edit from here: which files would go back (story 309)."""
+        return self._manager.rewind_preview(str(chat_id), str(item_id))
+
+    def codoh_rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
+        """Edit from here: back to before this message, with the files or without."""
+        return self._manager.rewind(str(chat_id), str(item_id), bool(files))
+
+    def codoh_rewind_undo(self, chat_id: str, undo_id: str) -> dict:
+        return self._manager.rewind_undo(str(chat_id), str(undo_id))
+
     def codoh_clear(self, chat_id: str) -> dict:
         """/clear: a fresh session for the chat's agent (story 306)."""
         return self._manager.clear(str(chat_id))

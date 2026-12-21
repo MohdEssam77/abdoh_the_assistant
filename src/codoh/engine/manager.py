@@ -506,6 +506,7 @@ class Codoh:
         self._commands_asking: set[str] = set()
         self._loaded_skills: dict[str, list[dict]] = {}  # folder -> Claude Code's (story 308)
         self.home: Path | None = None  # where the agents' own folders are (tests change it)
+        self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
@@ -957,6 +958,7 @@ class Codoh:
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
         self._close_idle()
+        self.prune_checkpoints()
         folders = []
         for f in self.store.folders():
             path = Path(f["path"])
@@ -1564,6 +1566,9 @@ class Codoh:
 
         with self._lock:
             chat = self._chats.pop(chat_id, None)
+        data = chat.data if chat is not None else self.store.load(chat_id)
+        if data and data.get("checkpoints"):  # its checkpoints go with it (story 309)
+            self._forget_checkpoints(str(data.get("folder") or ""), chat_id)
         if chat is not None:
             if chat.proc is not None:
                 chat.proc.close()
@@ -2775,6 +2780,8 @@ class Codoh:
             chat.add("note", text=told)
         chat.data["where_note"] = told
         handoff = chat.data.pop("handoff", "") if join else ""
+        if join and place == where.LOCAL and not chat.section:
+            self._before_reply(chat)
         prompt, images = codoh_attachments.prepare_prompt(text, attachments)
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
@@ -2791,6 +2798,12 @@ class Codoh:
             if refused:
                 raise RuntimeError(refused)
             agent = self._agent(chat, place)
+            cut = chat.data["sessions"].get(chat.key, {}).pop("cut", None)
+            if cut:  # Edit from here: the agent's own way to forget what was cut
+                if cut.get("at") and hasattr(agent, "resume_at"):
+                    agent.resume_at = cut["at"]
+                if cut.get("turns") and hasattr(agent, "rollback_turns"):
+                    agent.rollback_turns = int(cut["turns"])
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
@@ -2867,6 +2880,205 @@ class Codoh:
             chat.data.pop("handoff", None)
             chat.data["fresh_at"] = len(chat.items)
             chat.add("note", text=CLEARED.format(who=who(chat.by)))
+            self._save(chat)
+        if proc is not None:
+            proc.close()
+        return {"ok": True}
+
+    # ----- checkpoints: what each reply changed, and Edit from here (story 309) -----
+
+    def _forget_checkpoints(self, folder: str, chat_id: str, days: float | None = None) -> None:
+        from codoh.engine import checkpoints
+
+        def run() -> None:
+            try:
+                checkpoints.drop(folder, chat_id, days)
+            except checkpoints.CheckpointError:
+                log.debug("Codoh: couldn't drop checkpoints in %s", folder, exc_info=True)
+
+        threading.Thread(target=run, name="codoh-checkpoints", daemon=True).start()
+
+    def prune_checkpoints(self) -> None:
+        """Checkpoints older than 30 days go (once a run, in the background)."""
+        from codoh.engine import checkpoints
+
+        if self._pruned:
+            return
+        self._pruned = True
+        for f in self.store.folders():
+            self._forget_checkpoints(str(f.get("path") or ""), "", checkpoints.KEEP_DAYS)
+
+    def _before_reply(self, chat: Chat) -> None:
+        """The files as they are before a reply (a git project only; never fails a send)."""
+        from codoh.engine import checkpoints
+
+        folder = str(chat.data.get("folder") or "")
+        if checkpoints.root(folder) is None:
+            return
+        records = chat.data.setdefault("checkpoints", [])
+        user = next((i["id"] for i in reversed(chat.items) if i.get("kind") == "user"), "")
+        n = (records[-1]["n"] + 1) if records else 1
+        sess = chat.data["sessions"].get(chat.key, {})
+        try:
+            before = checkpoints.snapshot(
+                folder, f"{checkpoints.PREFIX}/{chat.data['id']}/{n}-before"
+            )
+        except checkpoints.CheckpointError as e:
+            log.info("Codoh: no checkpoint before this reply: %s", e)
+            return
+        records.append({"n": n, "user": user, "before": before, "after": "", "key": chat.key,
+                        "at": sess.get("at", ""), "session": sess.get("session", "")})  # fmt: skip
+
+    def _after_reply(self, chat: Chat) -> None:
+        """The files after the reply: "3 files changed" under it when it changed any."""
+        from codoh.engine import checkpoints
+
+        records = chat.data.get("checkpoints") or []
+        record = records[-1] if records else None
+        if record is None or record.get("after"):
+            return
+        folder = str(chat.data.get("folder") or "")
+        ref = f"{checkpoints.PREFIX}/{chat.data['id']}/{record['n']}-after"
+        try:
+            record["after"] = checkpoints.snapshot(folder, ref, parent=record["before"])
+            files = checkpoints.changed(folder, record["before"], record["after"])
+        except checkpoints.CheckpointError as e:
+            log.info("Codoh: no checkpoint after this reply: %s", e)
+            return
+        if files:
+            chat.add("changes", files=len(files), checkpoint=record["after"],
+                     added=sum(f["added"] for f in files),
+                     removed=sum(f["removed"] for f in files))  # fmt: skip
+        self._save(chat)
+
+    def rewind_preview(self, chat_id: str, item_id: str) -> dict:
+        """Before Edit from here: can the files go back, which ones, and which of them were
+        changed by hand after the last reply."""
+        from codoh.engine import checkpoints
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        record = self._record_of(chat, item_id)
+        folder = str(chat.data.get("folder") or "")
+        if record is None or checkpoints.root(folder) is None:
+            return {"ok": True, "files": [], "by_hand": [], "can_files": False}
+        try:
+            now = checkpoints.snapshot(folder, f"{checkpoints.PREFIX}/{chat_id}/peek")
+            files = [f["path"] for f in checkpoints.changed(folder, record["before"], now)]
+            last = next((r["after"] for r in reversed(chat.data["checkpoints"]) if r["after"]), "")
+            by_hand = [f["path"] for f in checkpoints.changed(folder, last, now)] if last else []
+        except checkpoints.CheckpointError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "files": files, "by_hand": [p for p in by_hand if p in files],
+                "can_files": True}  # fmt: skip
+
+    def _record_of(self, chat: Chat, item_id: str) -> dict | None:
+        return next((r for r in chat.data.get("checkpoints") or [] if r["user"] == item_id), None)
+
+    def rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
+        """Edit from here (as T3 Code): the conversation goes back to before this message of
+        the user's, and with `files` the project's files too. What was cut is kept for Undo.
+        {"ok", "text", "attachments", "undo", "files"}."""
+        from codoh.engine import checkpoints
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            if chat.running or chat.workers:
+                return {"ok": False, "error": "Wait for the reply to end, or stop it first."}
+            at = next((n for n, i in enumerate(chat.items) if i["id"] == item_id), None)
+            if at is None or chat.items[at].get("kind") != "user":
+                return {"ok": False, "error": "That message isn't there any more."}
+            record = self._record_of(chat, item_id)
+            folder = str(chat.data.get("folder") or "")
+            undo_id = new_id()
+            undo = {"id": undo_id, "kept": at, "sessions": copy.deepcopy(chat.data["sessions"]),
+                    "handoff": chat.data.get("handoff"), "files_at": "",
+                    "checkpoints": list(chat.data.get("checkpoints") or [])}  # fmt: skip
+            put_back: list[str] = []
+            if files:
+                if record is None:
+                    return {"ok": False, "error": "This message has no checkpoint: only the "
+                            "conversation can go back."}  # fmt: skip
+                try:
+                    undo["files_at"], changed = checkpoints.restore(
+                        folder, record["before"], f"{checkpoints.PREFIX}/{chat_id}/undo-{undo_id}"
+                    )
+                except checkpoints.CheckpointError as e:
+                    return {"ok": False, "error": f"The files couldn't go back: {e}"}
+                put_back = [f["path"] for f in changed]
+            user = chat.items[at]
+            cut = chat.items[at:]
+            del chat.items[at:]
+            for item in cut:
+                chat.by_id.pop(item["id"], None)
+            undo["items"] = cut
+            chat.data["undo"] = undo
+            if record is not None:
+                chat.data["checkpoints"] = [r for r in undo["checkpoints"] if r["n"] < record["n"]]
+            self._cut_sessions(chat, record, cut)
+            proc, chat.proc = chat.proc, None
+            chat.queue.clear()
+            chat.bump()
+            self._save(chat)
+        if proc is not None:
+            proc.close()
+        return {"ok": True, "text": user.get("text", ""), "undo": undo_id, "files": put_back,
+                "attachments": user.get("attachments") or []}  # fmt: skip
+
+    def _cut_sessions(self, chat: Chat, record: dict | None, cut: list[dict]) -> None:
+        """Each agent forgets what was cut its own way: Claude Code resumes a copy of its session
+        up to the reply before, Codex rolls back its turns, the others start afresh with a
+        summary of what's kept (as T3 Code)."""
+        data = chat.data
+        agent = data.get("agent", "")
+        sess = data["sessions"].get(chat.key, {})
+        kept_sessions: dict = {}
+        if record is not None and sess.get("session"):
+            if agent == "claude" and record.get("key") == chat.key:
+                if record.get("at") and record.get("session"):
+                    kept_sessions[chat.key] = {"session": record["session"],
+                                               "cut": {"at": record["at"]}}  # fmt: skip
+            elif agent == "codex" and record.get("key") == chat.key:
+                turns = sum(1 for i in cut if i.get("kind") == "user"
+                            and not i.get("answer_to") and i.get("state") != "queued")  # fmt: skip
+                kept_sessions[chat.key] = {"session": sess["session"], "cut": {"turns": turns}}
+        data["sessions"] = kept_sessions
+        data.pop("handoff", None)
+        if not kept_sessions and any(i.get("kind") == "assistant" for i in chat.items):
+            data["handoff"] = summary(chat.items[int(data.get("fresh_at", 0) or 0) :], who(chat.by))
+
+    def rewind_undo(self, chat_id: str, undo_id: str) -> dict:
+        """Undo, right after Edit from here: the conversation and the files come back."""
+        from codoh.engine import checkpoints
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            undo = chat.data.get("undo") or {}
+            if undo.get("id") != undo_id or chat.running or len(chat.items) != undo["kept"]:
+                return {"ok": False, "error": "It can't be undone any more."}
+            if undo.get("files_at"):
+                try:
+                    redo = f"{checkpoints.PREFIX}/{chat_id}/redo-{undo_id}"
+                    checkpoints.restore(chat.data["folder"], undo["files_at"], redo)
+                except checkpoints.CheckpointError as e:
+                    return {"ok": False, "error": f"The files couldn't come back: {e}"}
+            for item in undo["items"]:
+                chat.items.append(item)
+                chat.by_id[item["id"]] = item
+            chat.data["sessions"] = undo["sessions"]
+            chat.data["checkpoints"] = undo["checkpoints"]
+            if undo.get("handoff"):
+                chat.data["handoff"] = undo["handoff"]
+            else:
+                chat.data.pop("handoff", None)
+            chat.data.pop("undo", None)
+            proc, chat.proc = chat.proc, None
+            chat.bump()
             self._save(chat)
         if proc is not None:
             proc.close()
@@ -4421,8 +4633,12 @@ class Codoh:
                     self._save(chat)
                     said = ""
                 else:
+                    if event.get("uuid"):  # Claude Code: where this reply ended (story 309)
+                        chat.data["sessions"].setdefault(chat.key, {})["at"] = event["uuid"]
                     self._turn_over(chat)
                     resend = self._done(chat, event)
+                    if resend is None and not chat.section:
+                        self._after_reply(chat)
                 if resend is None:
                     if chat.queue and chat.queue[0].get("now"):  # "Stop and send"
                         queued_send = self._pop_queue(chat)
