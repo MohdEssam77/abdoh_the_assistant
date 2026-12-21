@@ -666,7 +666,20 @@ class CodohApi:
 
     def themes_custom(self) -> dict:
         self._themes_stamp = custom_themes.stamp(self._cfg.app_dir)
-        return {"ok": True, "themes": custom_themes.all_themes(self._cfg.app_dir)}
+        return {"ok": True, "themes": self._themes_list()}
+
+    def _themes_list(self) -> list[dict]:
+        """The user's themes, each with its latest chat (for "Edit with AI" and its line)."""
+        found = custom_themes.all_themes(self._cfg.app_dir)
+        for theme in found:
+            try:
+                chat = self._manager.theme_chat(theme["id"], theme.get("name", ""))
+            except Exception:
+                chat = None
+            theme["chat"] = None
+            if chat:
+                theme["chat"] = {"id": chat["id"], "updated": chat.get("updated") or 0}
+        return found
 
     def _themes_changed(self) -> None:
         """Twice a second at most (the page's poll): a theme's files changed, so the window and
@@ -679,7 +692,7 @@ class CodohApi:
         if mark == getattr(self, "_themes_stamp", None):
             return
         self._themes_stamp = mark
-        found = custom_themes.all_themes(self._cfg.app_dir)
+        found = self._themes_list()
         self._state.feed("themes", found)
         hub = getattr(self._phone, "hub", None)
         if hub is not None and hasattr(hub, "set_custom_themes"):
@@ -709,6 +722,7 @@ class CodohApi:
         slug = theme["id"].removeprefix(custom_themes.PREFIX)
         try:
             self._manager.rename(chat_id, f"Theme: {theme['name']}")
+            self._manager.tag_theme(chat_id, theme["id"])
         except Exception:
             log.debug("Codoh: couldn't name the theme's chat", exc_info=True)
         wish = str(wish or "").strip()
@@ -723,15 +737,20 @@ class CodohApi:
             return {"ok": False, "error": "That theme is gone."}
         if self._cfg.theme != theme["id"]:
             self.save_settings({"theme": theme["id"]})
+        slug = theme["id"].removeprefix(custom_themes.PREFIX)
+        earlier = self._manager.theme_chat(theme["id"], theme.get("name", ""))
+        if earlier is not None:  # go on where the user and their AI left off
+            return {"ok": True, "chat": earlier["id"], "slug": slug, "theme": theme,
+                    "reused": True}  # fmt: skip
         chat = self._manager.new_chat(str(custom_themes.root(self._cfg.app_dir)))
         if not chat.get("ok"):
             return chat
         chat_id = chat["chat"]["id"]
         try:
             self._manager.rename(chat_id, f"Theme: {theme['name']}")
+            self._manager.tag_theme(chat_id, theme["id"])
         except Exception:
             log.debug("Codoh: couldn't name the theme's chat", exc_info=True)
-        slug = theme["id"].removeprefix(custom_themes.PREFIX)
         return {"ok": True, "chat": chat_id, "slug": slug, "theme": theme}
 
     def theme_delete(self, theme_id: str) -> dict:

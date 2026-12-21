@@ -702,8 +702,13 @@ class Codoh:
         folders = []
         for f in self.store.folders():
             path = Path(f["path"])
+            if self._is_themes_folder(path):
+                continue  # theme chats open from Settings → Themes, never as a project
             folders.append({**f, "exists": path.is_dir()})
         chats = self.store.chats()
+        for c in chats:
+            if self._is_themes_folder(Path(str(c.get("folder") or ""))):
+                c["kind"] = "theme"
         with self._lock:
             for chat in self._chats.values():
                 if chat.running:
@@ -723,6 +728,24 @@ class Codoh:
         }
 
     # ----- folders -----
+
+    def _is_themes_folder(self, path: Path) -> bool:
+        """The folder of the user's own themes (custom_themes.root): its chats are theme
+        chats, and it isn't one of the user's projects."""
+        from codoh import custom_themes
+
+        root = getattr(self, "_themes_root", None)
+        if root is None:
+            try:
+                root = self._themes_root = str(
+                    (Path(self.cfg.app_dir) / custom_themes.FOLDER).resolve()
+                ).casefold()
+            except (AttributeError, OSError, TypeError):
+                return False
+        try:
+            return str(path.resolve()).casefold() == root
+        except OSError:
+            return False
 
     def _folder_git(self, folder: Path) -> dict | None:
         info = self._git.info(folder)
@@ -1151,6 +1174,27 @@ class Codoh:
             chat.data["title_by"] = "user"  # the AI never renames it now
             self._save(chat)
         return {"ok": True}
+
+    def tag_theme(self, chat_id: str, theme_id: str) -> None:
+        """The chat is where the user's AI makes this theme (Settings → Themes opens it)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return
+        with chat.lock:
+            chat.data["theme"] = str(theme_id or "")
+            self._save(chat)
+
+    def theme_chat(self, theme_id: str, name: str = "") -> dict | None:
+        """The latest chat of a theme: tagged with it, or (made before tags) named after it in
+        the Themes folder."""
+        named = f"Theme: {name}" if name else None
+        for c in self.store.chats():  # the latest first
+            if c.get("theme") == theme_id:
+                return c
+            if named and not c.get("theme") and c.get("title") == named:
+                if self._is_themes_folder(Path(str(c.get("folder") or ""))):
+                    return c
+        return None
 
     # ----- names (ABDOH_EPIC_17.md, story 235) -----
 

@@ -49,7 +49,7 @@
 
   // the user's own themes (Settings > Themes): one made with AI already
   let demoThemes = [
-    { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "" },
+    { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "", chat: { id: "demo-1", updated: Date.now() / 1000 - 7200 } },
     { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
   ];
   let demoDictation = 0;  // the demo's dictation: one more word each time it's asked
@@ -745,7 +745,7 @@ function demoRoute(chat, text, route) {
       setTimeout(() => window.CodohShell && window.CodohShell.customThemes(demoThemes), 50);
       return { ok: true, theme, chat: "demo-1", slug, sent: Boolean(wish) };
     },
-    theme_edit: async (id) => ({ ok: true, chat: "demo-1", slug: String(id).replace("custom:", "") }),
+    theme_edit: async (id) => ({ ok: true, chat: "demo-1", slug: String(id).replace("custom:", ""), reused: id === "custom:midnight-mint" }),
     theme_delete: async (id) => { demoThemes = demoThemes.filter((t) => t.id !== id); return { ok: true }; },
     call_mute: async (muted) => ({ ok: true, muted: Boolean(muted) }),
     call_state: async () => ({ on: false, state: "off" }),

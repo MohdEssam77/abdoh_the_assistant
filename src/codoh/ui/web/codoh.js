@@ -1481,6 +1481,7 @@
     const byFolder = new Map();
     for (const f of state.folders) byFolder.set(f.path, { folder: f, chats: [] });
     for (const chat of state.chats) {
+      if (chat.kind === "theme") continue;  // a theme's chat opens from Settings → Themes
       if (filter && !String(chat.title).toLowerCase().includes(filter)) continue;
       if (!byFolder.has(chat.folder)) byFolder.set(chat.folder, { folder: { path: chat.folder, name: chat.folder.split(/[\\/]/).pop(), exists: true }, chats: [] });
       byFolder.get(chat.folder).chats.push(chat);
@@ -1652,6 +1653,11 @@
       icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null);
   }
 
+  /* A chat where the user's AI makes one of their themes (it isn't in the projects list). */
+  function isThemeChat(chat) {
+    return Boolean(chat && (chat.theme || ((C.state || {}).chats || []).some((c) => c.id === chat.id && c.kind === "theme")));
+  }
+
   function chatView() {
     const chat = C.chat;
     const git = C.git[chat.folder];
@@ -1659,8 +1665,11 @@
     const head = el("header", { class: "cx-head" },
       el("button", { class: "cx-icon-btn cx-side-toggle", id: "cx-side-toggle", type: "button", title: "Show or hide chats (Ctrl+B)", "aria-label": "Show or hide chats", onclick: toggleSide }, icon("side")),
       appMenuButton("cx-app-menu-head"),
-      el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
-        icon("folder"), chat.folder.split(/[\\/]/).pop()),
+      isThemeChat(chat)
+        ? el("button", { class: "cx-chip", type: "button", title: "Back to your themes (Settings → Themes)", onclick: () => window.openCodohSettings("themes") },
+          icon("palette"), "Themes")
+        : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
+          icon("folder"), chat.folder.split(/[\\/]/).pop()),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },

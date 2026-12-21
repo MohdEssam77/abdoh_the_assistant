@@ -110,7 +110,7 @@ def slim(item: dict) -> dict:
 def chats(state: dict) -> dict:
     """Codoh's chats (running first, then most recently updated) and known project folders."""
     found = sorted(
-        state.get("chats") or [],
+        [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
         key=lambda c: (not c.get("running"), -(c.get("updated") or 0)),
     )[:CHATS]
     return {

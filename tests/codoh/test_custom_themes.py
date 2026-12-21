@@ -121,6 +121,13 @@ class FakeManager:
     def ask_ai(self, *a, **k):
         return ""
 
+    def tag_theme(self, chat_id: str, theme_id: str) -> None:
+        self.tags = {**getattr(self, "tags", {}), theme_id: chat_id}
+
+    def theme_chat(self, theme_id: str, name: str = ""):
+        chat_id = getattr(self, "tags", {}).get(theme_id)
+        return {"id": chat_id, "updated": 5} if chat_id else None
+
 
 class FakeHub:
     def __init__(self) -> None:
@@ -173,6 +180,10 @@ def test_editing_a_theme_opens_a_chat_without_sending_anything(tmp_path: Path):
     r = api.theme_edit("custom:mint")
     assert r["ok"] and r["slug"] == "mint" and manager.sent == []
     assert cfg.theme == "custom:mint"
+    # the second time it opens the same chat, where the user and their AI left off
+    again = api.theme_edit("custom:mint")
+    assert again["chat"] == r["chat"] and again["reused"] and len(manager.chats) == 1
+    assert api.themes_custom()["themes"][0]["chat"] == {"id": r["chat"], "updated": 5}
 
 
 def test_the_page_works_out_the_colours_a_theme_leaves_out():

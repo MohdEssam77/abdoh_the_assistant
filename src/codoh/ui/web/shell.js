@@ -161,6 +161,7 @@ function applyTheme(theme) {
 
 /* The user's own themes changed (an AI is making one): show it now. */
 function customThemes(list) {
+  App.themeChats = Object.fromEntries((list || []).filter((t) => t && t.chat).map((t) => [t.id, t.chat]));
   CodohThemes.register(list);
   applyTheme(App.wanted);
   if (window.CodohSettings && window.CodohSettings.onThemes) window.CodohSettings.onThemes();

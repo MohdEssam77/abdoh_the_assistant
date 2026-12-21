@@ -670,9 +670,11 @@
     const group = (title, lead, cards) => el("div", { class: "card" },
       el("h3", {}, title), lead ? el("p", { class: "lead" }, lead) : null, el("div", { class: "st-themes" }, cards));
     const of = (dark) => CodohThemes.list.filter((t) => t.dark === dark).map((t) => card(t.id, t.name));
+    const chats = (typeof App !== "undefined" && App.themeChats) || {};
     const mine = CodohThemes.custom().map((t) => card(t.id, t.name, el("div", { class: "st-theme-tools" },
-      el("button", { class: "btn small", type: "button", title: "Change it with your AI", onclick: () => editTheme(t.id) }, "Edit with AI"),
-      el("button", { class: "btn small danger", type: "button", title: "Delete this theme", onclick: () => deleteTheme(t) }, "Delete"))));
+      el("button", { class: "btn small", type: "button", title: chats[t.id] ? "Open its chat and go on changing it" : "Change it with your AI", onclick: () => editTheme(t.id) }, "Edit with AI"),
+      el("button", { class: "btn small danger", type: "button", title: "Delete this theme", onclick: () => deleteTheme(t) }, "Delete"),
+      chats[t.id] ? el("small", { class: "st-theme-chat" }, `Chat · ${ago(chats[t.id].updated)}`) : null)));
     return el("div", {}, makeThemeCard(mine), group("Dark themes", null, of(true)), group("Light themes", null, of(false)),
       group("Follow Windows", "Indigo Day or Indigo Night, whichever Windows is set to.", [card("system", "Follow Windows")]));
   }
@@ -715,7 +717,16 @@
   async function editTheme(id) {
     const r = await call("theme_edit", id);
     if (!r || !r.ok) { toast((r && r.error) || "Couldn't open the theme.", true); return; }
-    openThemeChat(r, true);
+    openThemeChat(r, !r.reused);
+  }
+
+  /* "2 h ago" for a theme's chat. */
+  function ago(at) {
+    const s = Math.max(0, Date.now() / 1000 - Number(at || 0));
+    if (!at || s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
   }
 
   async function deleteTheme(t) {

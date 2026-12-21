@@ -400,7 +400,8 @@ select.input { padding-right: 28px; }
 /* the user's own themes: make one with AI, then edit or delete it */
 .st-theme-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .st-theme-wrap > .st-theme { width: 100%; }
-.st-theme-tools { display: flex; gap: 6px; }
+.st-theme-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-theme-chat { flex-basis: 100%; color: var(--faint); font-size: 11px; text-align: center; }
 .st-theme-tools .btn { flex: 1; justify-content: center; padding: 4px 6px; min-height: 28px; font-size: 12px; }
 .st-theme-make { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 9%, var(--panel)) 0%, var(--panel) 55%); }
 .st-theme-form { display: grid; gap: 8px; }
