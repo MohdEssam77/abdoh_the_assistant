@@ -617,6 +617,15 @@ right-click it): rename, name it with AI, open its folder, delete. The open chat
 Ember), five light ones (Indigo Day, Abdoh Day, Cherry Blossom, Citrus, Lagoon), or follow Windows.
 A click colours the window and the phone app at once.
 
+**Your own themes** (Settings → Themes → Your themes): give it a name and describe it ("dark
+forest green, cream text, rounded and soft"), then press **Create with AI**. Codoh makes the theme
+in a **Themes** folder, wears it, and opens a chat there where your own AI (any plan: Claude,
+ChatGPT, Gemini) writes it. Every change shows at once, in the window and on the phone, while the
+AI is still working. A theme is `theme.json` (its colours: only the background and an accent are
+needed, Codoh works out the rest) and an optional `theme.css`, in
+`%APPDATA%\Codoh\Themes\<name>\`. **Edit with AI** opens a new chat to change one, **Delete**
+removes it. Only the look changes, never what Codoh does.
+
 **Dictation** (Settings → Voice & Dictation): pick the speech model (Parakeet v3 is recommended,
 and runs on the graphics card when Abdoh has downloaded the full-size model for it) and the
 microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
@@ -1470,7 +1479,8 @@ AI. When several people fit it asks which one, and when nobody does it offers na
 like it. An email to an address it looked up is always read back first, also with **Send email
 without asking** on. The contact list itself isn't sent to the AI. Connected Google before this
 existed? Press **Reconnect** in Settings → Email and calendar once, and tick the contacts box.
-Claude Code's own Gmail and Calendar connectors don't use this look-up.
+Every AI can look people up there too (also Claude Code when it sends with its own Gmail
+connector): it asks Abdoh's contacts for the addresses first, never your old emails.
 
 **Before your events.** Abdoh speaks up by itself before an event in your calendar ("Heads up: the
 dentist starts in 10 minutes, at Dr. Weber's"), with a short sound first, and when it's free

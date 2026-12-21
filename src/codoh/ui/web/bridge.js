@@ -46,6 +46,11 @@
     version: "0.23.0",
   };
 
+  // the user's own themes (Settings > Themes): one made with AI already
+  let demoThemes = [
+    { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "" },
+    { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
+  ];
   let demoDictation = 0;  // the demo's dictation: one more word each time it's asked
   const demoOpenRouter = params.get("openrouter") === "1";  // ?openrouter=1: a key is saved
 
@@ -730,6 +735,17 @@ function demoRoute(chat, text, route) {
       return { ok: true };
     },
     call_stop: async () => ({ ok: true }),
+    themes_custom: async () => ({ ok: true, themes: empty ? [] : demoThemes }),
+    theme_create: async (name, wish) => {
+      const slug = String(name || "my-theme").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const theme = { id: `custom:${slug}`, name: name || "My theme", dark: true, custom: true, bg: "#14111f", accent: "#f0a35e", css: "" };
+      demoThemes.push(theme);
+      settings.theme = theme.id;
+      setTimeout(() => window.CodohShell && window.CodohShell.customThemes(demoThemes), 50);
+      return { ok: true, theme, chat: "demo-1", slug, sent: Boolean(wish) };
+    },
+    theme_edit: async (id) => ({ ok: true, chat: "demo-1", slug: String(id).replace("custom:", "") }),
+    theme_delete: async (id) => { demoThemes = demoThemes.filter((t) => t.id !== id); return { ok: true }; },
     call_mute: async (muted) => ({ ok: true, muted: Boolean(muted) }),
     call_state: async () => ({ on: false, state: "off" }),
     codoh_dictate_start: async () => ({ ok: true }),
