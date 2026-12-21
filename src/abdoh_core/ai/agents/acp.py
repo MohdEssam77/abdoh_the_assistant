@@ -236,6 +236,11 @@ class AcpAgent:
     def can_load(self) -> bool:
         return bool((self.info.get("agentCapabilities") or {}).get("loadSession"))
 
+    def can_fork(self) -> bool:
+        """session/fork (ACP's sessionCapabilities.fork; Antigravity has it)."""
+        caps = self.info.get("agentCapabilities") or {}
+        return "fork" in (caps.get("sessionCapabilities") or caps.get("session_capabilities") or {})
+
     def takes_images(self) -> bool:
         capabilities = (self.info.get("agentCapabilities") or {}).get("promptCapabilities") or {}
         return bool(capabilities.get("image"))
@@ -257,6 +262,10 @@ class AcpAgent:
     def new_session(self, cwd, seconds: float = 60.0) -> dict:
         return self.server.request("session/new", {"cwd": str(cwd), "mcpServers": []},
                                    seconds) or {}  # fmt: skip
+
+    def fork_session(self, session_id: str, cwd, seconds: float = 120.0) -> dict:
+        params = {"sessionId": session_id, "cwd": str(cwd), "mcpServers": []}
+        return self.server.request("session/fork", params, seconds) or {}
 
     def load_session(self, session_id: str, cwd, seconds: float = 120.0) -> dict:
         params = {"sessionId": session_id, "cwd": str(cwd), "mcpServers": []}

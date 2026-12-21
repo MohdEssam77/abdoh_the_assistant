@@ -136,6 +136,7 @@ class ClaudeChat:
         # Edit from here (story 309): the next start resumes the session only up to this
         # message (a copy of it: --fork-session), and the uuid each reply ended at.
         self.resume_at = ""
+        self.fork = False  # Fork (story 310): go on in a copy of the session, not the session
         self._last_uuid = ""
 
     # ----- the process -----
@@ -168,7 +169,9 @@ class ClaudeChat:
         if self.session_id:
             args += ["--resume", self.session_id]
             if self.resume_at:
-                args += ["--resume-session-at", self.resume_at, "--fork-session"]
+                args += ["--resume-session-at", self.resume_at]
+            if self.resume_at or self.fork:
+                args.append("--fork-session")
         return args
 
     def alive(self) -> bool:
@@ -194,7 +197,7 @@ class ClaudeChat:
             self._proc = None
             raise RuntimeError(START_FAILED) from e
         log.info("Codoh: Claude Code started in %s", self.folder)
-        self.resume_at = ""  # cut once: its copy is the chat's session from now on
+        self.resume_at, self.fork = "", False  # once: its copy is the chat's session from now on
         proc = self._proc
         threading.Thread(
             target=self._read, args=(proc,), name="abdoh-codoh-claude", daemon=True

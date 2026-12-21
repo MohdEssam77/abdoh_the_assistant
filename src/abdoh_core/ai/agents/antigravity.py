@@ -100,6 +100,7 @@ class AntigravityChat:
         self.mode = mode
         self.effort = effort
         self.session_id = session_id
+        self.fork = False  # Fork (story 310): go on in a copy of the session (session/fork)
         self._popen = popen
         self._agent: AcpAgent | None = None
         self._lock = threading.Lock()
@@ -151,7 +152,21 @@ class AntigravityChat:
                 return
             agent.hello()
             session = None
-            if self.session_id and agent.can_load():
+            fork, self.fork = self.fork, False
+            if self.session_id and fork:  # Fork (story 310): a copy of the session
+                if agent.can_fork():
+                    self._loading = True  # what it may replay of the old session isn't new
+                    try:
+                        session = agent.fork_session(self.session_id, self.folder)
+                    except AppServerError as e:
+                        if needs_sign_in(e):
+                            raise
+                        log.info("Codoh: %s couldn't fork %s: %s", self.who, self.session_id, e)
+                    finally:
+                        self._loading = False
+                if session is None:
+                    self._emit({"type": "note", "text": self.FRESH})
+            elif self.session_id and agent.can_load():
                 self._loading = True
                 try:
                     session = agent.load_session(self.session_id, self.folder)
@@ -166,10 +181,10 @@ class AntigravityChat:
                 self._emit({"type": "note", "text": self.FRESH})
             if session is None:
                 session = agent.new_session(self.folder)
-                found = str(session.get("sessionId") or "")
-                if found and found != self.session_id:
-                    self.session_id = found
-                    self._emit({"type": "session", "id": found})
+            found = str(session.get("sessionId") or "")  # a new one, or the fork's copy
+            if found and found != self.session_id:
+                self.session_id = found
+                self._emit({"type": "session", "id": found})
             self._session = session
             self._applied = {"model": current_model(session), "mode": "", "effort": ""}
             self._ready = True

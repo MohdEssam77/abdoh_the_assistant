@@ -152,6 +152,7 @@ class CodexChat:
         self._setup = threading.Lock()  # one handshake at a time
         self._ready = False  # initialized, with a thread
         self.rollback_turns = 0  # Edit from here (story 309): turns to drop when it resumes
+        self.fork = False  # Fork (story 310): a copy of the thread (thread/fork), not the thread
         self._sandboxed = True
         self._thread_model = ""  # the model Codex picked when the chat didn't say
         self._was_plan = False
@@ -219,16 +220,19 @@ class CodexChat:
             policy, sandbox, _ = self._policy()
             started = None
             if self.session_id:
+                how = "thread/fork" if self.fork else "thread/resume"
+                self.fork = False
                 try:
                     started = server.request(
-                        "thread/resume", {"threadId": self.session_id, "excludeTurns": True}
+                        how, {"threadId": self.session_id, "excludeTurns": True}
                     )
                 except AppServerError as e:
-                    log.info("Codoh: Codex couldn't resume %s: %s", self.session_id, e)
+                    log.info("Codoh: Codex couldn't %s %s: %s", how, self.session_id, e)
                     self._emit({"type": "note", "text": FRESH})
             if started is not None and self.rollback_turns:
+                thread_id = str(((started or {}).get("thread") or {}).get("id") or self.session_id)
                 try:
-                    back = {"threadId": self.session_id, "numTurns": self.rollback_turns}
+                    back = {"threadId": thread_id, "numTurns": self.rollback_turns}
                     server.request("thread/rollback", back)
                 except AppServerError as e:
                     log.info("Codoh: Codex couldn't go back %s turns: %s", self.rollback_turns, e)
