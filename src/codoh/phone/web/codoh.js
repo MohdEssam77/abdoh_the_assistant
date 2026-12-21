@@ -640,14 +640,17 @@ window.PhoneCodoh = (() => {
     try { stream = await openMic(); } catch (error) { callOn = false; return toast(error.message || "The microphone isn't available."); }
     const call_ = { on: true, state: "listening", muted: false, stream, chunks: [], talking: false, since: 0, last: 0, over: 0, turn: 0, busy: false, floor: 0.004, fresh: "1" };
     const state = el("div", { class: "pc-call-state" }, "Listening");
-    const lines = el("div", { class: "pc-call-lines" });
+    const clock = el("div", { class: "pc-call-time" }); // like a phone call: how long, never a transcript
     const mute = el("button", { class: "pc-call-btn", type: "button" }, "Mute");
     const orb = el("div", { class: "call-logo", "data-state": "listening" }, el("div", { class: "call-logo-mark", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" aria-hidden="true"><path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><rect class="bar" x="7.9" y="9.5" width="2.2" height="5" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="10.9" y="7.5" width="2.2" height="9" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="13.9" y="9.1" width="2.2" height="5.8" rx="1.1" fill="currentColor" stroke="none"/></svg>' }));
-    const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, lines, el("div", { class: "pc-call-row" }, mute,
+    const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, clock, el("div", { class: "pc-call-row" }, mute,
       el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
     document.body.appendChild(root);
     const show = (s) => { call_.state = s; root.dataset.state = orb.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
-    const say = (who, text) => { lines.appendChild(el("p", { class: `pc-say-${who}` }, el("b", {}, who === "you" ? "You" : "Codoh"), " ", text)); while (lines.children.length > 6) lines.firstChild.remove(); lines.scrollTop = lines.scrollHeight; };
+    const began = Date.now();
+    const tick = () => { const s = Math.floor((Date.now() - began) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+    tick();
+    const ticker = setInterval(tick, 1000);
     mute.onclick = () => { call_.muted = !call_.muted; mute.textContent = call_.muted ? "Unmute" : "Mute"; call_.chunks = []; call_.talking = false; show(call_.state); };
     let src = null, node = null;
     function end() {
@@ -657,6 +660,7 @@ window.PhoneCodoh = (() => {
       if (node) { node.disconnect(); node.onaudioprocess = null; }
       if (src) src.disconnect();
       if (stream) stream.getTracks().forEach((t) => t.stop());
+      clearInterval(ticker);
       root.remove();
     }
     function speak(text) {
@@ -675,8 +679,7 @@ window.PhoneCodoh = (() => {
         call_.fresh = "0";
         if (over()) return;
         if (r && r.text) {
-          say("you", r.text);
-          if (r.reply) { say("codoh", r.reply); call_.chunks = []; call_.over = 0; show("speaking"); await speak(r.reply); }
+          if (r.reply) { call_.chunks = []; call_.over = 0; show("speaking"); await speak(r.reply); }
           if (over()) return;
           if (r.hang_up) return end();
         }

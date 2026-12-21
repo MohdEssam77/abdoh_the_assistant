@@ -1322,7 +1322,7 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
   .call-logo *, .call-logo::before, .call-logo::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 .call-state { font-size: 16px; font-weight: 650; }
-.call-time { min-height: 16px; font-size: 12px; color: var(--muted); }
+.call-time { min-height: 18px; margin-bottom: 10px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .call-lines { width: 100%; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
 .call-line { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--muted); }
 .call-line b { color: var(--text); margin-right: 4px; }
