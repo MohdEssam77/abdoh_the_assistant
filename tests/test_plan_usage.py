@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,25 @@ CLAUDE = {
         "seven_day": {"utilization": 0.5, "resetsAt": 1798369200, "status": "allowed"},
         "five_hour": {"utilization": 0.34, "resetsAt": 1797863400, "status": "allowed"},
     },
+}  # fmt: skip
+
+
+# as `agy usage --json` (Antigravity 1.6.1) answers, descriptions shortened
+AGY = {
+    "conversation_id": "", "status": "SUCCESS", "response": "Gemini Models\tWeekly...",
+    "command": {"name": "usage", "data": {"description": "Within each group...", "groups": [
+        {"name": "Gemini Models", "buckets": [
+            {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly",
+             "remaining_fraction": 0, "reset_time": "2026-12-22T23:41:45Z"},
+            {"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h",
+             "disabled": True, "remaining_fraction": 0.972,
+             "description": "You have hit your weekly limit, the 5-hour limit does not apply."},
+        ]},
+        {"name": "Claude and GPT models", "buckets": [
+            {"id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly",
+             "remaining_fraction": 0.25, "reset_time": "2026-12-27T09:38:26Z"},
+        ]},
+    ]}},
 }  # fmt: skip
 
 
@@ -89,7 +109,7 @@ def test_the_usage_panel_has_every_connected_plan(world: World, monkeypatch):
     claude = next(p for p in found["plans"] if p["account"] == "claude")
     assert claude["windows"][0]["used"] == 0.34
     gemini = next(p for p in found["plans"] if p["account"] == "gemini")
-    assert gemini["note"] and gemini["windows"] == []
+    assert gemini["windows"] == []  # Antigravity not asked yet
     assert found["top"]["name"] == "Claude" and found["top"]["used"] == 0.5
     assert world.codoh.state()["usage_top"]["used"] == 0.5
     # it was said just now: Claude Code isn't asked again
@@ -114,3 +134,65 @@ def test_claude_is_asked_when_it_said_nothing_for_a_while(world: World, monkeypa
     assert done.wait(5)
     claude = next(p for p in world.codoh.usage()["plans"] if p["account"] == "claude")
     assert claude["windows"] and not claude["checking"]
+
+
+# ----- Antigravity (story 305) -----
+
+
+def test_antigravitys_windows_from_agy_usage_json():
+    windows = usage.antigravity_windows(AGY)
+    assert [w["label"] for w in windows] == [
+        "Gemini models · Weekly", "Gemini models · 5-hour", "Claude and GPT models · Weekly",
+    ]  # fmt: skip
+    weekly, five, other = windows
+    assert weekly["used"] == 1.0 and weekly["status"] == "rejected"
+    when = datetime(2026, 12, 22, 23, 41, 45, tzinfo=UTC).timestamp()
+    assert weekly["resets_at"] == when
+    assert five["status"] == "off" and five["used"] is None and "weekly limit" in five["note"]
+    assert other["used"] == 0.75 and other["status"] == "allowed"
+    card = {"account": "gemini", "name": "Gemini", "windows": windows}
+    assert usage.top([card])["used"] == 1.0  # a limit not in use isn't the closest one
+
+
+def test_antigravity_is_asked_with_agy_usage_json(tmp_path: Path):
+    asked = []
+
+    def run(args, **kw):
+        asked.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="note: hi\n" + json.dumps(AGY) + "\n")
+
+    assert usage.ask_antigravity(tmp_path / "agy.exe", run=run)
+    assert asked[0][1:] == ["usage", "--json"]  # not `-p "/usage"`: that goes to the model
+    assert len(usage.seen("gemini")["windows"]) == 3
+
+    def broken(args, **kw):
+        raise subprocess.TimeoutExpired(args, 15)
+
+    def nonsense(args, **kw):
+        return subprocess.CompletedProcess(args, 1, stdout="Error: not signed in\n")
+
+    usage.clear_all()
+    assert not usage.ask_antigravity(tmp_path / "agy.exe", run=broken)
+    assert not usage.ask_antigravity(tmp_path / "agy.exe", run=nonsense)
+    assert usage.seen("gemini") is None
+
+
+def test_the_usage_panel_asks_antigravity_at_most_once_a_minute(world: World, monkeypatch):
+    world.gemini = True
+    asked = []
+
+    def ask(exe, **kw):
+        asked.append(exe)
+        usage.note("gemini", usage.antigravity_windows(AGY))
+        return True
+
+    monkeypatch.setattr(usage, "ask_antigravity", ask)
+    world.codoh.usage(refresh=True)
+    deadline = __import__("time").monotonic() + 5
+    while (not asked or world.codoh._agy_asking) and __import__("time").monotonic() < deadline:
+        __import__("time").sleep(0.02)
+    gemini = next(p for p in world.codoh.usage()["plans"] if p["account"] == "gemini")
+    assert [w["label"] for w in gemini["windows"]][0] == "Gemini models · Weekly"
+    assert gemini["note"] == ""
+    world.codoh.usage(refresh=True)  # within the minute: not asked again
+    assert len(asked) == 1

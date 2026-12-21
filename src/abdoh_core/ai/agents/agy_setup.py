@@ -41,6 +41,13 @@ CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 _KEYS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI")
 
 
+def tier_of(session: dict) -> str:
+    """The plan in a new ACP session's `_meta.antigravity.tier` ("Google AI Pro"), or ""."""
+    meta = ((session or {}).get("_meta") or {}).get("antigravity") or {}
+    tier = meta.get("tier") or {}
+    return str(tier.get("name") or "") if isinstance(tier, dict) else ""
+
+
 def plan_env() -> dict:
     """The environment for agy with the Google account (not a key someone set)."""
     return {k: v for k, v in child_env().items() if k not in _KEYS}
@@ -95,7 +102,7 @@ def account(exe: Path, folder: Path, popen=subprocess.Popen, seconds: float = 60
         agent.hello(seconds)
         session = agent.new_session(folder, seconds)
         return {"signed_in": True, "models": models_of(session), "model": current_model(session),
-                "error": ""}  # fmt: skip
+                "plan": tier_of(session), "error": ""}  # fmt: skip
     except AppServerError as e:
         if needs_sign_in(e):
             return nothing
@@ -186,6 +193,11 @@ class AgySetup:
     def models(self) -> list[dict]:
         with self._lock:
             return list((self._account or {}).get("models") or [])
+
+    def plan(self) -> str:
+        """The Google plan's name, as Antigravity says it ("Google AI Pro"), or ""."""
+        with self._lock:
+            return str((self._account or {}).get("plan") or "")
 
     def refresh(self) -> None:
         """Ask Antigravity again (after signing in or out, or a used-up limit)."""

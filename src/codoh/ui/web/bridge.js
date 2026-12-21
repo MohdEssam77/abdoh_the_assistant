@@ -424,7 +424,11 @@ function demoRoute(chat, text, route) {
         { account: "chatgpt", name: "ChatGPT", plan: "Plus", seen_at: t - 240, note: "", credits: null, limited_until: 0, checking: false,
           windows: [{ key: "primary", label: "5-hour", used: 0.91, resets_at: t + 2400, status: "allowed" },
             { key: "secondary", label: "Weekly", used: 0.37, resets_at: t + 2 * 86400, status: "allowed" }] },
-        { account: "gemini", name: "Gemini", plan: "", seen_at: 0, note: "Antigravity doesn't say how much is left.", credits: null, limited_until: 0, checking: false, windows: [] },
+        { account: "gemini", name: "Gemini", plan: "Google AI Pro", seen_at: Date.now() / 1000 - 30, note: "", credits: null, limited_until: 0, checking: false, windows: [
+          { key: "gemini-weekly", label: "Gemini models · Weekly", used: 0.64, resets_at: Date.now() / 1000 + 2 * 86400, status: "allowed" },
+          { key: "gemini-5h", label: "Gemini models · 5-hour", used: 0.21, resets_at: Date.now() / 1000 + 3 * 3600, status: "allowed" },
+          { key: "3p-weekly", label: "Claude and GPT models · Weekly", used: 1, resets_at: Date.now() / 1000 + 5 * 86400, status: "rejected" },
+          { key: "3p-5h", label: "Claude and GPT models · 5-hour", used: null, resets_at: 0, status: "off", note: "The weekly limit applies instead." }] },
         ...(demoOpenRouter ? [{ account: "openrouter", name: "OpenRouter", plan: "your key", seen_at: t - 30, note: "", credits: 4.2, limited_until: 0, checking: false, windows: [] }] : []),
       ];
       return { plans, top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, checking: false };

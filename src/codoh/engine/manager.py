@@ -164,6 +164,7 @@ def clock(epoch: float) -> str:
 USAGE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
                "openrouter": "OpenRouter"}  # fmt: skip
 USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this often
+AGY_USAGE_SECONDS = 60.0  # Antigravity's usage (free to ask) at most this often (story 305)
 
 
 def _until_text(limit: dict | None) -> str:
@@ -489,6 +490,8 @@ class Codoh:
         self._now = clock_fn
         self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
         self._usage_asked_at = -1e9
+        self._agy_asking = False  # `agy usage --json` runs now (story 305)
+        self._agy_asked_at = -1e9
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
@@ -567,7 +570,7 @@ class Codoh:
             },
             "gemini": {
                 "ready": agy["state"] == "ready",
-                "plan": "",
+                "plan": str(getattr(self.agy, "plan", lambda: "")() or ""),  # "Google AI Pro"
                 "why": agy_why,
                 "setup": agy["state"],
             },
@@ -647,7 +650,11 @@ class Codoh:
                 if not card["windows"]:
                     card["note"] = "Codoh shows it after ChatGPT's next reply."
             elif account == "gemini":
-                card["note"] = "Antigravity doesn't say how much is left."
+                if refresh:
+                    self._ask_agy_usage()
+                card["checking"] = bool(self._agy_asking)
+                if not card["windows"]:
+                    card["note"] = "Couldn't ask Antigravity yet." if not card["checking"] else ""
             elif account == "openrouter":
                 if refresh:
                     self._ask_credits()
@@ -695,6 +702,31 @@ class Codoh:
                 self._usage_asking = False
 
         threading.Thread(target=run, name="codoh-usage", daemon=True).start()
+
+    def _ask_agy_usage(self) -> None:
+        """Antigravity's limits (`agy usage --json`: instant, no quota), at most once a minute,
+        in the background (story 305)."""
+        from abdoh_core.ai import usage as plan_usage
+
+        exe = self.agy.exe()
+        with self._lock:
+            if (
+                exe is None
+                or self._agy_asking
+                or self._now() - self._agy_asked_at < AGY_USAGE_SECONDS
+            ):
+                return
+            self._agy_asking, self._agy_asked_at = True, self._now()
+
+        def run() -> None:
+            try:
+                plan_usage.ask_antigravity(exe)
+            except Exception:
+                log.debug("Codoh: couldn't ask Antigravity for its usage", exc_info=True)
+            finally:
+                self._agy_asking = False
+
+        threading.Thread(target=run, name="codoh-agy-usage", daemon=True).start()
 
     def _ask_credits(self) -> None:
         """OpenRouter's credit left, in the background (its own cache keeps it a minute)."""

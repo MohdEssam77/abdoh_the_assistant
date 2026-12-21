@@ -1480,9 +1480,10 @@
   function usageCard(plan) {
     const rows = (plan.windows || []).map((w) => {
       const pct = w.used == null ? null : Math.round(w.used * 100);
-      const level = w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
-      const words = pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : w.status === "warning" ? "Close to the limit" : "Fine so far";
-      return el("div", { class: `cx-use-row ${level}` },
+      const off = w.status === "off";  // Antigravity: this limit doesn't apply now (story 305)
+      const level = off ? "off" : w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
+      const words = off ? "Not in use now" : pct != null && pct >= 100 ? "Used up" : pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : w.status === "warning" ? "Close to the limit" : "Fine so far";
+      return el("div", { class: `cx-use-row ${level}`, title: w.note || "" },
         el("div", { class: "cx-use-words" }, el("b", {}, w.label), el("span", {}, [words, soon(w.resets_at)].filter(Boolean).join(" · "))),
         el("div", { class: "cx-use-bar", role: "meter", "aria-label": `${plan.name} ${w.label}`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct ?? 0) },
           el("i", { style: `width:${pct == null ? (w.status === "rejected" ? 100 : 0) : Math.min(100, pct)}%` })));

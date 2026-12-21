@@ -467,11 +467,13 @@ async function showUsage(refresh = false) {
     el("div", { class: "usage-head" }, el("b", {}, plan.name), el("small", {}, plan.account === "openrouter" ? "your key" : plan.plan ? `${plan.plan} plan` : "")),
     ...(plan.windows || []).map((w) => {
       const pct = w.used == null ? null : Math.round(w.used * 100);
-      const level = w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
+      const off = w.status === "off";  // Antigravity: this limit doesn't apply now (story 305)
+      const level = off ? "off" : w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
       const bar = el("div", { class: "usage-bar" }, el("i", {}));
       bar.firstChild.style.width = `${pct == null ? (w.status === "rejected" ? 100 : 0) : Math.min(100, pct)}%`;
+      const words = off ? "Not in use now" : pct != null && pct >= 100 ? "Used up" : pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : "Fine so far";
       return el("div", { class: `usage-row ${level}` },
-        el("div", { class: "usage-words" }, el("span", {}, w.label), el("small", {}, [pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : "Fine so far", soon(w.resets_at)].filter(Boolean).join(" · "))),
+        el("div", { class: "usage-words" }, el("span", {}, w.label), el("small", {}, [words, off ? "" : soon(w.resets_at)].filter(Boolean).join(" · "))),
         bar);
     }),
     plan.credits != null ? el("small", { class: "usage-note" }, `$${Number(plan.credits).toFixed(2)} of credit left`) : null,

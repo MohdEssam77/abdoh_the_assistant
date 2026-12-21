@@ -1441,3 +1441,6 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-use-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 2px; }
 .cx-use-foot small { color: var(--faint); font-size: 11px; }
 @media (prefers-reduced-motion: reduce) { .cx-use-bar i { transition: none; } }
+
+/* A limit Antigravity says doesn't apply now (its weekly limit does): faint (story 305). */
+.cx-use-row.off { opacity: 0.55; }
