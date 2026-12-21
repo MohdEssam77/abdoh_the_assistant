@@ -1222,11 +1222,13 @@ class AppApi:
         return [{**r.to_dict(), "schedule_label": describe_schedule(r.schedule)}
                 for r in self._routines().list_routines()]  # fmt: skip
 
-    def routine_schedules(self) -> list[dict]:
-        """The edit dialog's "How often" list (story 251)."""
-        from abdoh.routines import SCHEDULE_CHOICES
+    def routine_schedules(self, connector=False) -> list[dict]:
+        """The edit dialog's "How often" list (story 251); a connector check's starts at every
+        5 minutes (story 298)."""
+        from abdoh.routines import CONNECTOR_SCHEDULE_CHOICES, SCHEDULE_CHOICES
 
-        return [{"value": v, "label": label} for v, label in SCHEDULE_CHOICES]
+        choices = CONNECTOR_SCHEDULE_CHOICES if connector else SCHEDULE_CHOICES
+        return [{"value": v, "label": label} for v, label in choices]
 
     def routine_edit(self, routine_id, changes=None) -> dict:
         """Change a routine's name, what it watches, schedule, notes or downloads folder."""

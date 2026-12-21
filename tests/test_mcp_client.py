@@ -37,6 +37,7 @@ class Fake:
         self.codes = {}  # code → the verifier it wants
         self.challenges = {}  # code → the PKCE challenge it was given (S256)
         self.expires = 1  # seconds the first token lasts
+        self.answers = {}  # tool → what it answers (else "ran <tool> <arguments>")
         self.registered = []
         self.refreshed = 0
         fake = self
@@ -121,6 +122,9 @@ class Fake:
                     if params["name"] == "fail":
                         return self._reply(message, {"isError": True, "content": [
                             {"type": "text", "text": "Not found"}]})  # fmt: skip
+                    if params["name"] in fake.answers:
+                        text = fake.answers[params["name"]]
+                        return self._reply(message, {"content": [{"type": "text", "text": text}]})
                     args = json.dumps(params["arguments"])
                     return self._reply(message, {"content": [
                         {"type": "text", "text": f"ran {params['name']} {args}"},

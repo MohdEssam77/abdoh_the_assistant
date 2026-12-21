@@ -48,7 +48,10 @@ const Bridge = (() => {
       on: true, permission: "ask", status: "connected", status_text: "Connected", error: "", checked_at: Date.now() / 1000 - 1800,
       tools, changes, tool_names: [], waiting: false, readonly_header: false, ...more });
     let demoConnectors = params.get("connectors") === "none" ? [] : [
-      demoConnector("github", "GitHub", "#24292f", 31, 0, { sign_in: "token", host: "api.githubcopilot.com", permission: "read only", readonly_header: true }),
+      demoConnector("github", "GitHub", "#24292f", 31, 0, { sign_in: "token", host: "api.githubcopilot.com", permission: "read only", readonly_header: true,
+        watchable: [{ name: "list_commits", description: "Get the list of commits of a branch in a repository.", args: "owner* (string), repo* (string), sha (string), author (string)" },
+          { name: "list_pull_requests", description: "List pull requests in a repository.", args: "owner* (string), repo* (string), state (string)" },
+          { name: "list_issues", description: "List issues in a repository.", args: "owner* (string), repo* (string), state (string), labels (array)" }] }),
       demoConnector("notion", "Notion", "#191919", 14, 6, { host: "mcp.notion.com", checked_at: Date.now() / 1000 - 7200 }),
       demoConnector("todoist", "Todoist", "#e44332", 22, 15, { host: "ai.todoist.net", status: "sign in", status_text: "Sign in again", error: "Sign in again.", checked_at: Date.now() / 1000 - 86400 * 2 }),
     ];
@@ -686,8 +689,8 @@ const Bridge = (() => {
         return { ok: true, routine: r };
       },
       routine_run: async () => ({ ok: true }),
-      routine_schedules: async () => [
-        ["every 15m", "Every 15 minutes"], ["every 30m", "Every 30 minutes"], ["every 1h", "Every hour"], ["every 2h", "Every 2 hours"],
+      routine_schedules: async (connector) => [
+        ...(connector ? [["every 5m", "Every 5 minutes"]] : []), ["every 15m", "Every 15 minutes"], ["every 30m", "Every 30 minutes"], ["every 1h", "Every hour"], ["every 2h", "Every 2 hours"],
         ["every 4h", "Every 4 hours"], ["every 6h", "Every 6 hours"], ["every 12h", "Every 12 hours"], ["daily 08:00", "Every day at 08:00"],
         ["daily 20:00", "Every day at 20:00"], ["weekdays 08:00", "Weekdays at 08:00"], ["every 2d", "Every 2 days"], ["every 7d", "Every week"],
       ].map(([value, label]) => ({ value, label })),
@@ -731,6 +734,7 @@ const Bridge = (() => {
     ],
     routines: [
       { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", schedule_label: "Every 2 hours", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines", notes: "If there's a new exercise sheet, download it.", save_to: "D:\\Uni\\Sheets" },
+      { id: "r-push", name: "Pushes to my app repo", what: "Tell me when someone pushes to MohdEssam77/app", mode: "ongoing", schedule: "every 30m", schedule_label: "Every 30 minutes", sources: ["connector:github"], watch: { connector: "github", tool: "list_commits", args: { owner: "MohdEssam77", repo: "app" } }, status: "active", last_run: Date.now() / 1000 - 600, last_summary: "Sara pushed 2 commits to main: “fix login timeout” and “tidy the settings page”." },
       { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", schedule_label: "Every day at 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
     ],
     deadlines: [

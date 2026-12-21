@@ -2878,12 +2878,14 @@ class Daemon:
             self._routines.follow_up = self._routine_follow_up
         return self._routines
 
-    def routine_schedule(self, text: str) -> str:
+    def routine_schedule(self, text: str, shortest: float | None = None) -> str:
         """The user's words as a schedule ("every 2h"): the rules first, then (only when they
-        can't tell) a short question to the AI; "" when it isn't one (story 251)."""
-        from abdoh.routines import SCHEDULE_PROMPT, normalize_schedule
+        can't tell) a short question to the AI; "" when it isn't one (story 251). `shortest`:
+        the least time between checks (5 minutes for a connector check, story 298)."""
+        from abdoh.routines import SCHEDULE_PROMPT, SHORTEST_SECONDS, normalize_schedule
 
-        found = normalize_schedule(text)
+        shortest = SHORTEST_SECONDS if shortest is None else shortest
+        found = normalize_schedule(text, shortest)
         if found or not str(text or "").strip() or self.router.brain is None:
             return found
         from contextlib import nullcontext
@@ -2896,16 +2898,17 @@ class Daemon:
             log.debug("Couldn't ask the AI about a schedule", exc_info=True)
             return ""
         line = next((ln.strip().strip("\"'`.") for ln in answer.splitlines() if ln.strip()), "")
-        return normalize_schedule(line)
+        return normalize_schedule(line, shortest)
 
     def edit_routine(self, routine_id: str, changes: dict) -> dict:
         """Change a routine from the Browser page or by voice: any of name, what, schedule,
         notes, save_to (a folder). The schedule is read as the user wrote it."""
         store = self.routines_store()
-        if store.get(routine_id) is None:
+        routine = store.get(routine_id)
+        if routine is None:
             return {"ok": False, "error": "No such routine."}
         try:
-            changes = self._routine_fields(changes)
+            changes = self._routine_fields(changes, bool(routine.watch or changes.get("watch")))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         r = store.update(routine_id, **changes)
@@ -2916,21 +2919,31 @@ class Daemon:
     def add_routine(self, what: str, sources: list[str], fields: dict) -> dict:
         """A new routine from the Browser page: what and where, and the same fields as
         edit_routine."""
+        fields = dict(fields or {})
         try:
-            fields = self._routine_fields({**fields, "what": what})
+            fields = self._routine_fields({**fields, "what": what}, bool(fields.get("watch")))
         except ValueError as e:
             return {"ok": False, "error": str(e)}
+        if fields.get("watch"):
+            sources = [f"connector:{fields['watch']['connector']}"]
         r = self.routines_store().add(sources=sources, **fields)
         self._routines_changed()
         return {"ok": True, "routine": r.to_dict()}
 
-    def _routine_fields(self, fields: dict) -> dict:
+    def _routine_fields(self, fields: dict, connector: bool = False) -> dict:
         """What the routine dialog (or a voice command) gave, ready to keep. Raises ValueError
-        saying what's wrong with it."""
+        saying what's wrong with it. `connector`: a connector check (as often as every 5
+        minutes)."""
+        from abdoh.routines import CONNECTOR_SHORTEST_SECONDS, SHORTEST_SECONDS
+
+        watch = dict(fields or {}).get("watch")
         known = ("name", "what", "schedule", "notes", "save_to")
         fields = {k: str(v) for k, v in dict(fields or {}).items() if k in known and v is not None}
+        if watch:
+            fields["watch"] = self._checked_watch(watch)
         if "schedule" in fields:
-            schedule = self.routine_schedule(fields["schedule"])
+            shortest = CONNECTOR_SHORTEST_SECONDS if connector else SHORTEST_SECONDS
+            schedule = self.routine_schedule(fields["schedule"], shortest)
             if not schedule:
                 raise ValueError(f"I couldn't read “{fields['schedule']}” as how often. Try "
                                  "“every 3 hours” or “weekdays at 07:00”.")  # fmt: skip
@@ -2941,6 +2954,26 @@ class Daemon:
                 raise ValueError("Give the whole folder, like D:\\Uni\\Sheets.")
             fields["save_to"] = str(folder)
         return fields
+
+    def _checked_watch(self, watch) -> dict:
+        """A connector check for a routine: the connector is connected, its tool only reads.
+        Raises ValueError saying what's wrong."""
+        from abdoh.routines import clean_watch
+
+        watch = clean_watch(watch if isinstance(watch, dict) else {})
+        item = self.connectors().find(watch["connector"])
+        if item is None:
+            raise ValueError(f"There's no connector called {watch['connector'] or 'that'}: "
+                             "connect it on the Connectors page first.")  # fmt: skip
+        if not watch["tool"]:
+            raise ValueError(f"Say which of {item['name']}'s tools to check.")
+        tool = self.connectors().tool(item["id"], watch["tool"])
+        if item.get("tools") and tool is None:
+            raise ValueError(f"{item['name']} has no tool called {watch['tool']}.")
+        if tool is not None and not tool.get("read_only"):
+            raise ValueError(f"{watch['tool']} changes things in {item['name']}: a routine only "
+                             "watches with tools that read.")  # fmt: skip
+        return {**watch, "connector": item["id"]}
 
     def _routine_follow_up(self, routine, alerts) -> str:
         """A routine's notes ask for something done with what's new ("download new sheets"):
@@ -3055,6 +3088,10 @@ class Daemon:
     def _routine_action(self, arg: str) -> str:
         """ACTION routine: add | <what> | <schedule> | <sources>, list, status | <which>,
         pause | <which>, resume | <which>, stop | <which>, run | <which>. What to say."""
+        import json
+
+        from abdoh.routines import CONNECTOR_SHORTEST_SECONDS
+
         parts = [p.strip() for p in str(arg or "").split("|")]
         cmd = parts[0].lower() if parts else ""
         store = self.routines_store()
@@ -3072,10 +3109,30 @@ class Daemon:
             what = parts[1] if len(parts) > 1 else ""
             if not what:
                 return "Tell me what the routine should keep track of."
-            schedule = self.routine_schedule(parts[2]) if len(parts) > 2 and parts[2] else ""
-            schedule = schedule or "every 2h"
             sources = [s.strip() for s in parts[3].split(",")] if len(parts) > 3 else []
             sources = [s for s in sources if s]
+            watch = None
+            connector = next((s for s in sources if s.lower().startswith("connector:")), "")
+            if connector:  # a connector check (story 298): | <tool> | <JSON arguments>
+                args = "|".join(parts[5:]).strip() if len(parts) > 5 else ""
+                try:
+                    found = json.loads(args) if args else {}
+                    watch = self._checked_watch({"connector": connector.split(":", 1)[1],
+                                                 "tool": parts[4] if len(parts) > 4 else "",
+                                                 "args": found})  # fmt: skip
+                except ValueError as e:
+                    return str(e) if not isinstance(e, json.JSONDecodeError) else (
+                        "Those arguments aren't JSON.")  # fmt: skip
+                sources = [f"connector:{watch['connector']}"]
+            shortest = CONNECTOR_SHORTEST_SECONDS if watch else None
+            schedule = (self.routine_schedule(parts[2], shortest)
+                        if len(parts) > 2 and parts[2] else "")  # fmt: skip
+            schedule = schedule or "every 2h"
+            if watch:
+                r = store.add(what=what, schedule=schedule, sources=sources, watch=watch)
+                self._routines_changed()
+                log.info("New connector watch: %s (%s, %s)", r.name, r.schedule, watch["tool"])
+                return ""
             if not sources:  # "keep checking my CMS courses": the site it names
                 site = self.browser_manager().vault.find(what)
                 sources = [f"browser:{site.id}"] if site is not None else []
@@ -3160,6 +3217,8 @@ class Daemon:
         brain = self.router.brain
         apart = getattr(brain, "apart", None)
         alone = (lambda: apart(self.ROUTINE_CHECK_SECONDS)) if apart is not None else nullcontext
+        if routine.watch:
+            return self._check_connector(routine, state, alone)
         sites = [s.split(":", 1)[1] for s in routine.sources if s.startswith("browser:")]
         if sites:
             return self._check_site(routine, state, sites[0], alone)
@@ -3175,6 +3234,57 @@ class Daemon:
             )
         items, summary, found = parse_items(answer)
         return RoutineCheckResult(ok=True, items=items, summary=summary, matched_once=found)
+
+    ROUTINE_RESULT_CHARS = 8_000  # the most of a connector's answer one check sends the AI
+
+    def _check_connector(self, routine, state, alone):
+        """A connector check (story 298): its read-only tool is called; the same answer as last
+        time ends it there (no AI). A new one goes to the AI with the old one and the routine's
+        wish, and what it says is the alert. A failure is told once."""
+        import hashlib
+
+        from abdoh.connectors import ConnectorError
+        from abdoh.routines import RoutineCheckResult, connector_change_prompt
+
+        watch = routine.watch
+        connectors = self.connectors()
+        item = connectors.get(watch["connector"])
+        if item is None:
+            gone = "That connector isn't connected any more."
+            return RoutineCheckResult(ok=False, tell_failure=True, summary=gone)
+        tool = connectors.tool(item["id"], watch["tool"])
+        if tool is not None and not tool.get("read_only"):
+            changes = f"{watch['tool']} changes things: not watched."
+            return RoutineCheckResult(ok=False, tell_failure=True, summary=changes)
+        try:
+            result = connectors.call(item["id"], watch["tool"], watch.get("args") or {})
+        except ConnectorError as e:
+            return RoutineCheckResult(ok=False, tell_failure=True, summary=str(e))
+        if result.get("error"):
+            words = " ".join(result["text"].split())[:200]
+            said = f"{item['name']} said: {words}"
+            return RoutineCheckResult(ok=False, tell_failure=True, summary=said)
+        text = result["text"]
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest == state.last_hash:  # the hash gate: nothing new, no AI
+            same = f"No changes in {item['name']}."
+            return RoutineCheckResult(ok=True, content_hash=digest, summary=same)
+        if not state.last_hash:  # the first check learns what's there
+            first = f"Watching {item['name']}: I'll say what changes."
+            return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=first)
+        if self.router.brain is None:
+            return RoutineCheckResult(ok=False, summary="No AI is connected to read the change.")
+        cut = self.ROUTINE_RESULT_CHARS
+        prompt = connector_change_prompt(routine.what, item["name"], state.last_text[:cut],
+                                         text[:cut], notes=routine.notes)  # fmt: skip
+        with alone():
+            answer = self._ask_apart(prompt).strip()
+        if not answer or answer.strip(" .\"'").upper() == "NOTHING":
+            quiet = f"{item['name']} changed, nothing that matters."
+            return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=quiet)
+        news = " ".join(answer.split())[:600]
+        return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=news,
+                                  news=news, matched_once=routine.mode == "once")  # fmt: skip
 
     def _check_site(self, routine, state, which: str, alone):
         from abdoh.browser.agent import BrowserAgent

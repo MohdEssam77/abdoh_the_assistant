@@ -561,6 +561,9 @@ class Connectors:
                 "tools": len(item.get("tools") or []),
                 "changes": sum(1 for t in item.get("tools") or [] if not t.get("read_only")),
                 "tool_names": [t["name"] for t in (item.get("tools") or [])[:60]],
+                "watchable": [{"name": t["name"], "description": t.get("description", ""),
+                               "args": t.get("args", "")}
+                              for t in item.get("tools") or [] if t.get("read_only")],
                 "waiting": bool(sign_in and sign_in.state == "waiting"),
                 "readonly_header": bool(kind.readonly_header),
             })  # fmt: skip
