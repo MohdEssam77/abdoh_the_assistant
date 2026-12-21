@@ -600,8 +600,9 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 > share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once. Either
 > installer puts Parakeet v3, the speech model, there.
 > Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
-> "tell Codoh to run the tests", "what is Codoh doing?", and spoken alerts when Codoh needs you
-> or is done (Settings → Codoh (Coding App) → Speak Codoh alerts through Abdoh). Where the text below says "the
+> "tell Codoh to run the tests", "what is Codoh doing?". When a chat is done or needs you,
+> Codoh itself says so with its own voice and shows its own notification (it waits while Abdoh
+> is talking); Abdoh doesn't repeat it. Where the text below says "the
 > Codoh page" or the phone's `</>` button, read: the Codoh app's window or its phone app.
 > The code is three packages: `abdoh_core` (shared), `abdoh` and `codoh`, which never import
 > each other.
@@ -659,7 +660,8 @@ picks that variant. A model with no effort setting says so; switching to a model
 effort picks the nearest one and tells you.
 
 **Usage** (the ⋯ menu at the top, and the phone's ⋯ menu): how much of each connected plan is used,
-with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT) and OpenRouter's credit.
+with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT), Antigravity's (Gemini:
+each model's quota, asked with `agy usage --json`) and OpenRouter's credit.
 It's read from what the plans report while they work; with Claude idle for 10 minutes, opening it
 asks Claude Code once with the smallest model. The ⋯ button gets a dot when a plan is at 90%.
 
@@ -881,6 +883,17 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   a dot on it means something new came in.
 - **Line blocks**: a link like `forecast.ts:4-9` (or `#L4-L9`) opens Preview with the whole
   block lit, from its first line.
+- **Preview shows the whole file** (up to 5 MB; past that a note and **Open in editor**), at
+  the line asked for. Each file gets a **tab** (12 at most): × or a middle click closes one, a
+  right-click offers Open to the side, Close the others and Copy path; **Ctrl+Tab**,
+  **Ctrl+Shift+Tab** and **Ctrl+W** move between them and close one. **Side by side** (the
+  button by the tabs, or Open to the side) shows two files with a divider to drag; in a narrow
+  pane they're tabs again. Each tab keeps its place, and the tabs come back with the chat.
+- **Refresh** (the side panel's ↻, or **F5** / **Ctrl+R** in the panel) reloads the tab you're
+  on: Files, Preview (keeping your place), Changes or History (keeping the open commit).
+- **The box keeps its size**: picking a model, mode, effort or place doesn't redraw it, so a
+  long message keeps its height, its caret and its scroll. The keys (Enter to send,
+  Shift+Enter for a new line, Esc to stop) are in the send button's tooltip.
 - **Talk instead of typing**: the 🎤 button writes what you say into the box as you say it
   (pieces end at your pauses; the piece you're saying is read again as it grows). Press it
   again (or the ■) to stop, × to drop it. With Munsit's Arabic recognition on, the text comes
