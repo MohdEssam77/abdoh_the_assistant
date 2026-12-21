@@ -837,6 +837,10 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
   the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
+- **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
+  open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
+  title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
+  terminal, a settings page), Esc closes.
 - **Run**: the **Run** pill in the chat's top bar lists the project's scripts: `package.json`
   scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
   targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,

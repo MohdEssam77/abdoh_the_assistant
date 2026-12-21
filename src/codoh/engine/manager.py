@@ -35,7 +35,7 @@ from codoh.engine import side as codoh_side
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
-from codoh.engine.store import FOLDER, CodohStore, new_id
+from codoh.engine.store import FOLDER, CodohStore, last_reply, new_id
 
 log = logging.getLogger(__name__)
 
@@ -406,9 +406,11 @@ class Chat:
         return self.target
 
     def summary(self) -> dict:
-        return {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
-                                               "account", "model", "mode", "effort", "where",
-                                               "where_note", "created", "updated")}  # fmt: skip
+        out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
+                                              "account", "model", "mode", "effort", "where",
+                                              "where_note", "created", "updated")}  # fmt: skip
+        out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
+        return out
 
 
 def _copied(item: dict) -> dict:

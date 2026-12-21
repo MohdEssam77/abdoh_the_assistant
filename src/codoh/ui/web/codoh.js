@@ -2497,6 +2497,107 @@
     { name: "mode", about: "Ask first, edit on its own, plan, or full access", run: () => modeMenu({ currentTarget: pillOr("cx-mode-pill") }) },
   ];
 
+  /* ---------- Ctrl+K: one search over everything (story 312) ---------- */
+
+  const SETTINGS_PAGES = [["ai", "AI & Orchestrator", "Models, plans, the AI order"], ["voice", "Voice & Dictation", "Speaking, dictation, spoken alerts"],
+    ["phone", "Phone App", "Codoh on your phone"], ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
+    ["abdoh", "Abdoh", "The link with Abdoh"]];
+  const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
+  const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
+
+  /* How well `text` answers `q`: the whole of it first, then its start, a word's start,
+     anywhere in it, its letters in order; 0: not at all. */
+  function palScore(text, q) {
+    const t = String(text || "").toLowerCase();
+    if (!q) return 1;
+    if (t === q) return 100;
+    if (t.startsWith(q)) return 80;
+    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp("(^|[\\s/._-])" + esc).test(t)) return 60;
+    if (t.includes(q)) return 40;
+    let at = 0;
+    for (const ch of q) { at = t.indexOf(ch, at); if (at < 0) return 0; at += 1; }
+    return q.length > 2 ? 15 : 0;
+  }
+
+  function palEntries() {
+    const st = C.state || {};
+    const folderName = (f) => String(f || "").split(/[\\/]/).filter(Boolean).pop() || f;
+    const plain = (s) => String(s || "").replace(/[`*_#>]/g, "");
+    const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: plain(c.last) || folderName(c.folder), also: plain(c.last),
+      when: c.updated || 0, run: () => openChat(c.id) }));
+    const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: f.path, run: () => {
+      const latest = (st.chats || []).filter((c) => c.folder === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+      if (latest) openChat(latest.id); else newChat(f.path);
+    } }));
+    const commands = [
+      { kind: "command", title: "New chat", line: "In this project, with this model", run: () => newChat() },
+      { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
+      { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
+      { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
+      ...(C.chat ? CODOH_COMMANDS.map((c) => ({ kind: "command", title: `/${c.name}`, line: c.about, run: () => c.run() })) : []),
+    ];
+    const settings = SETTINGS_PAGES.map(([id, title, line]) => ({ kind: "setting", title, line, run: () => window.openCodohSettings(id) }));
+    return [...chats, ...commands, ...projects, ...settings];
+  }
+
+  function openPalette() {
+    if ($(".cx-palette")) { $(".cx-palette input").focus(); return; }
+    closeMenu();
+    const box = el("input", { class: "cx-palette-box", type: "search", placeholder: "Search chats, files, commands, settings…", "aria-label": "Search everything",
+      spellcheck: "false", autocomplete: "off" });
+    const list = el("div", { class: "cx-palette-list", role: "listbox" });
+    const back = el("div", { class: "cx-palette-back", onmousedown: (e) => { if (e.target === back) shut(); } },
+      el("div", { class: "cx-palette", role: "dialog", "aria-label": "Search everything" }, el("div", { class: "cx-palette-head" }, icon("search"), box), list,
+        el("div", { class: "cx-palette-foot" }, el("span", {}, "↑↓ to choose"), el("span", {}, "Enter to open"), el("span", {}, "Esc to close"))));
+    const before = document.activeElement;
+    const shut = () => { back.remove(); if (before && before.isConnected && before.focus) before.focus(); };
+    const base = palEntries();
+    let runs = [], files = [], shown = [], at = 0;
+    const draw = () => {
+      const q = box.value.trim().toLowerCase();
+      const all = [...base, ...runs, ...(q ? files : [])];
+      shown = all.map((e) => ({ e, s: Math.max(palScore(e.title, q), e.also ? Math.min(30, palScore(e.also, q)) : 0) }))
+        .filter((x) => x.s > 0)
+        .sort((a, b) => b.s - a.s || PAL_ORDER.indexOf(a.e.kind) - PAL_ORDER.indexOf(b.e.kind) || (b.e.when || 0) - (a.e.when || 0))
+        .slice(0, q ? 40 : 14).map((x) => x.e);
+      at = Math.min(at, Math.max(0, shown.length - 1));
+      list.replaceChildren(...shown.map((e, i) => el("button", { class: `cx-palette-row${i === at ? " on" : ""}`, type: "button", role: "option", "aria-selected": i === at ? "true" : "false",
+        onmousemove: () => { if (at !== i) { at = i; mark(); } }, onclick: () => go(i) },
+        icon({ chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" }[e.kind] || "dots", "small"),
+        el("span", { class: "cx-palette-text" }, el("b", {}, e.title), e.line ? el("small", {}, e.line) : null),
+        el("span", { class: "cx-palette-kind" }, PAL_KINDS[e.kind]))),
+      shown.length ? "" : el("p", { class: "cx-palette-empty" }, "Nothing found."));
+    };
+    const mark = () => list.querySelectorAll(".cx-palette-row").forEach((n, i) => {
+      n.classList.toggle("on", i === at); n.setAttribute("aria-selected", i === at ? "true" : "false");
+      if (i === at) n.scrollIntoView({ block: "nearest" });
+    });
+    const go = (i) => { const e = shown[i]; if (!e) return; back.remove(); e.run(); };
+    box.addEventListener("input", () => { at = 0; draw(); });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); at = Math.min(shown.length - 1, at + 1); mark(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, at - 1); mark(); }
+      else if (e.key === "Enter") { e.preventDefault(); go(at); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); }
+    });
+    document.body.append(back);
+    draw();
+    box.focus();
+    if (C.chat) {  // the open project's files and Run scripts, as they come
+      loadPaths().then((p) => {
+        if (!p || !back.isConnected) return;
+        files = p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, run: () => openFilePreview(x.path, 1) }));
+        draw();
+      });
+      call("codoh_runs", C.chatId).then((r) => {
+        if (!r || !r.ok || !back.isConnected) return;
+        runs = [...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) }));
+        draw();
+      });
+    }
+  }
+
   /* ---------- Run buttons (story 311) ---------- */
 
   const isWeb = (path) => /^https?:\/\//i.test(String(path || ""));
@@ -5775,6 +5876,11 @@
   }, true);
   window.addEventListener("resize", placeFind);
   document.addEventListener("keydown", (e) => {
+    if (C.visible && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k" && !document.querySelector(".modal")) {
+      e.preventDefault();
+      openPalette();
+      return;
+    }
     if (!C.visible || !C.chat) return;
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "f" && !document.querySelector(".modal")) {

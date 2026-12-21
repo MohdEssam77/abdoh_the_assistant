@@ -67,6 +67,13 @@ def _write(path: Path, data) -> None:
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
 
+def last_reply(items: list[dict], chars: int = 160) -> str:
+    """The start of a chat's last reply, on one line (Ctrl+K searches and shows it)."""
+    last = next((i.get("text") for i in reversed(items)
+                 if i.get("kind") == "assistant" and i.get("text")), "")  # fmt: skip
+    return " ".join(str(last).split())[:chars]
+
+
 def _folder_key(folder: str | Path) -> str:
     """One key for a folder however it's written (case and slashes on Windows)."""
     return str(Path(str(folder or ""))).replace("\\", "/").rstrip("/").lower()
@@ -160,7 +167,8 @@ class CodohStore:
         _write(self._chat_path(chat["id"]), chat)
         with self._index_lock:
             index = _read(self.root / "index.json", {})
-            index[chat["id"]] = {key: chat.get(key) for key in SUMMARY}
+            index[chat["id"]] = {**{key: chat.get(key) for key in SUMMARY},
+                                 "last": last_reply(chat.get("items") or [])}  # fmt: skip
             _write(self.root / "index.json", index)
 
     def delete(self, chat_id: str) -> None:
