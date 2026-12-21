@@ -2841,6 +2841,7 @@ class Daemon:
         self.watching.tick()
         self._tick_routines(slept=slept)
         self._keep_sites_signed_in(wall)
+        self._recheck_connectors(wall)
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -3266,6 +3267,25 @@ class Daemon:
 
         self._routines_thread = threading.Thread(target=run, daemon=True, name="abdoh-routines")
         self._routines_thread.start()
+
+    def connectors(self):
+        """The online services connected through MCP (connectors.py), shared with the window."""
+        from abdoh.connectors import Connectors
+
+        connectors = Connectors.of(self.cfg.app_dir)
+        if connectors.changed is None:
+            connectors.changed = lambda: self.bus.emit("connectors", None)
+        return connectors
+
+    def _recheck_connectors(self, wall: float | None = None) -> None:
+        """At start and every few hours: are the connectors still working? In the background;
+        nothing is said (the Connectors page shows it, and Abdoh says so when it uses one)."""
+        if not (self.cfg.app_dir / "connectors.json").exists():
+            return
+        try:
+            self.connectors().recheck_due(wall)
+        except Exception:
+            log.exception("Couldn't check the connectors")
 
     def _keep_sites_signed_in(self, wall: float | None = None) -> None:
         """A watched site that signs people out when it isn't used (webmail, say) is read in the

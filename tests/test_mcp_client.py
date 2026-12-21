@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -33,7 +34,9 @@ class Fake:
         self.token = token
         self.sessions = set()
         self.seen = []  # (method, headers)
-        self.codes = {}
+        self.codes = {}  # code → the verifier it wants
+        self.challenges = {}  # code → the PKCE challenge it was given (S256)
+        self.expires = 1  # seconds the first token lasts
         self.registered = []
         self.refreshed = 0
         fake = self
@@ -74,11 +77,14 @@ class Fake:
                 if self.path == "/token":
                     form = {k: v[0] for k, v in parse_qs(body.decode()).items()}
                     if form["grant_type"] == "authorization_code":
-                        ok = fake.codes.get(form["code"]) == form["code_verifier"]
+                        verifier = form["code_verifier"]
+                        ok = fake.codes.get(form["code"]) == verifier or (
+                            fake.challenges.get(form["code"]) == auth._b64url(
+                                hashlib.sha256(verifier.encode()).digest()))  # fmt: skip
                         if not ok:
                             return self._send(400, b'{"error":"invalid_grant"}')
                         tokens = {"access_token": "tok-1", "refresh_token": "ref-1",
-                                  "expires_in": 1}  # fmt: skip
+                                  "expires_in": fake.expires}  # fmt: skip
                         return self._send(200, json.dumps(tokens).encode())
                     fake.refreshed += 1
                     return self._send(200, json.dumps({"access_token": "tok-2",
@@ -259,3 +265,10 @@ def test_the_vault_keeps_secrets_encrypted(tmp_path):
     assert vault.get("github") == {}
     with pytest.raises(ValueError):
         vault.put("../evil", {})
+
+
+def test_a_token_without_an_expiry_works_until_refused():
+    record = {"access_token": "a", "expires_at": 0.0}
+    assert auth.fresh(record, lambda r: None) == "a"
+    with pytest.raises(auth.McpAuthError):
+        auth.fresh(record, lambda r: None, force=True)  # refused, and no way to refresh it

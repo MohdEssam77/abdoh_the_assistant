@@ -116,7 +116,8 @@ def _tokens(answer: dict, now: float, old: dict | None = None) -> dict:
     return {
         "access_token": str(answer["access_token"]),
         "refresh_token": str(answer.get("refresh_token") or old.get("refresh_token") or ""),
-        "expires_at": now + float(answer.get("expires_in") or 3600),
+        # 0: the server didn't say (the token works until it answers 401)
+        "expires_at": now + float(answer["expires_in"]) if answer.get("expires_in") else 0.0,
         "token_type": str(answer.get("token_type") or "Bearer"),
     }
 
@@ -258,15 +259,17 @@ def _callback_server(sign_in: SignIn) -> HTTPServer:
     return HTTPServer(("127.0.0.1", 0), Handler)
 
 
-def fresh(record: dict, save, http=None, now=time.time) -> str:
-    """The access token, refreshed first when it's about to expire (`save(record)` keeps the
-    new one). Raises McpAuthError when it can't be refreshed: sign in again."""
+def fresh(record: dict, save, http=None, now=time.time, force: bool = False) -> str:
+    """The access token, refreshed first when it's about to expire, or when `force` (the server
+    just refused it); `save(record)` keeps the new one. Raises McpAuthError when it can't be
+    refreshed: sign in again."""
     if not record or not record.get("access_token"):
         raise McpAuthError("Sign in again.")
-    if float(record.get("expires_at") or 0) - now() > REFRESH_EARLY:
+    expires = float(record.get("expires_at") or 0)
+    if not force and (not expires or expires - now() > REFRESH_EARLY):
         return str(record["access_token"])
     if not record.get("refresh_token") or not record.get("token_url"):
-        if float(record.get("expires_at") or 0) > now():
+        if not force and expires > now():
             return str(record["access_token"])
         raise McpAuthError("Sign in again.")
     answer = _json(_http(http), "POST", record["token_url"], data={
