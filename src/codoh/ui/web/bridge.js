@@ -320,6 +320,18 @@
     chat.updated = Date.now() / 1000;
     demoReply(chat, text);
   }
+  // How full a chat's context is (story 307): ?context=85 makes it nearly full
+  const demoContext = (chat) => {
+    if (!chat || !chat.items.length) return null;
+    const pct = Number(params.get("context") || 0) || (chat.id === "demo-4" ? 38 : 12);
+    const size = 1000000, used = Math.round(size * pct / 100);
+    const fixed = { "System prompt": 3866, "System tools": 26797, "MCP tools": 6867, "Memory files": 2140, "Skills": 7085 };
+    const rest = Math.max(0, used - Object.values(fixed).reduce((a, b) => a + b, 0));
+    return { used, size, percent: pct, auto_at: 97, parts: [
+      ...Object.entries(fixed).map(([name, tokens]) => ({ name, tokens, kind: "used" })),
+      { name: "Messages", tokens: rest, kind: "used" }, { name: "Autocompact buffer", tokens: 33000, kind: "buffer" }] };
+  };
+
   // The / menu's Claude Code commands and skills (story 306)
   const DEMO_COMMANDS = [
     { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", hint: "", group: "Built in", insert: "/init " },
@@ -486,7 +498,7 @@ function demoRoute(chat, text, route) {
       const chat = codoh.chats[id];
       if (!chat) return { ok: false, error: "That chat is gone." };
       return { ok: true, chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
-        running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0,
+        running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, context: demoContext(chat),
         queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
     },
     codoh_send: async (id, text, attachments, target, route) => {
@@ -522,6 +534,7 @@ function demoRoute(chat, text, route) {
       return { ok: true };
     },
     codoh_stop: async (id) => { demoStop(codoh.chats[id]); return { ok: true }; },
+    codoh_context: async (id) => ({ ok: true, context: demoContext(codoh.chats[id]), agent: "claude" }),
     codoh_clear: async (id) => {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));

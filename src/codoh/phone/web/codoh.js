@@ -1337,7 +1337,7 @@ window.PhoneCodoh = (() => {
     text = String(text || "").trim();
     if (!text && !P.attachments.length) return;
     const own = /^\/(\w+)$/.exec(text) && PHONE_COMMANDS.find((c) => c.name === text.slice(1).toLowerCase());
-    if (own && !P.attachments.length) {
+    if (own && !own.sendAsTyped && !P.attachments.length) {
       const box = document.getElementById("pc-input");
       if (box) { box.value = ""; box.dispatchEvent(new Event("input")); }
       own.run();
@@ -1415,6 +1415,7 @@ window.PhoneCodoh = (() => {
   /* ---------- the / menu (story 306): Codoh's commands, then the agent's ---------- */
 
   const PHONE_COMMANDS = [
+    { name: "compact", about: "Sum up the chat so far, to free the context", sendAsTyped: true, run: () => send("/compact", P.running ? "after" : P.route) },
     { name: "usage", about: "How much of your plans is used", run: () => { if (window.openPhoneMenu) window.openPhoneMenu(); } },
     { name: "clear", about: "A fresh start: the agent forgets this chat", run: async () => {
       const r = await tryCall("POST", "/api/codoh/clear", { id: P.chatId });

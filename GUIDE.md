@@ -819,6 +819,15 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   one puts it in the box and it goes to the agent as typed; one the chat's agent doesn't have
   (after a change of model) isn't sent. Claude Code's commands that only work in its terminal
   (`/config`, `/login`, ...) aren't listed. The phone's box has the same list.
+- **How full the context is**: a small ring by the send button fills as the chat's context
+  does (amber from 70%, red from 90%); hover it for "38k of 1M tokens (4%)". Click it (or type
+  `/context`) for the **Context** panel: what fills it (for Claude Code: system prompt, tools,
+  MCP tools, memory files, skills, messages, the buffer it keeps, and what's free), when the
+  agent compacts by itself, and **Compact now**. From 80% a line above the box offers to
+  compact (× hides it until the chat is under 80% again). **Compact** (or `/compact`, with what
+  to keep after it if you like) has the agent sum up the chat so far; a "Compacted: 410k → 31k"
+  line marks it. While a reply runs it waits its turn like a message. Every agent: Claude Code
+  and Antigravity run their own compact, Codex its `thread/compact/start`.
 - **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.

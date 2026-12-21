@@ -738,6 +738,7 @@
       case "approval":
         return askNode(item);
       case "note":
+        if (item.compacted) return el("div", { class: "cx-note cx-compacted" }, el("span", {}, icon("gauge", "small"), item.text));
         return el("div", { class: "cx-note" }, el("span", {}, icon("note"), item.text));
       case "error":
         return el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "That didn't work"), el("p", {}, item.text)),
@@ -2048,6 +2049,7 @@
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
+      el("div", { class: "cx-ctx-hint", id: "cx-ctx-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar", id: "cx-bar" },
@@ -2062,6 +2064,7 @@
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
           icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small")),
+        el("button", { class: "cx-ctx", id: "cx-ctx", type: "button", hidden: true, onclick: (e) => openContext(e.currentTarget) }),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
@@ -2220,7 +2223,7 @@
      when it doesn't fit, the labels get short, then
      mode, where and effort become one pill, then that pill shows only icons, then the model's
      name gets shorter ("…"). Measured, so it works with any theme's fonts. */
-  const FIT = ["fit2", "fit3", "fit4", "fit5"];
+  const FIT = ["fit2", "fit3", "fit4", "fit5", "fit6"];
   function fitBar() {
     const box = document.querySelector(".cx-composer .cx-box");
     const bar = box && box.querySelector(".cx-bar");
@@ -2467,6 +2470,8 @@
      (context, compact, fork, skills). `anchor` is where a menu they open goes. */
   const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-input"); };
   const CODOH_COMMANDS = [
+    { name: "context", about: "How full the context is", run: () => openContext(pillOr("cx-ctx")) },
+    { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
     { name: "usage", about: "How much of your plans is used", run: () => openUsage(pillOr("cx-model-pill")) },
     { name: "clear", about: "A fresh start: the agent forgets this chat; the messages stay here", run: () => clearChat() },
     { name: "model", about: "Pick the model for this chat", run: () => modelMenu({ currentTarget: pillOr("cx-model-pill") }) },
@@ -2606,6 +2611,7 @@
     if (!m) return false;
     const name = m[1].toLowerCase();
     const own = CODOH_COMMANDS.find((c) => c.name === name);
+    if (own && own.sendAsTyped) return false;  // /compact goes to the agent, with what to keep
     if (own && !(m[2] || "").trim()) {
       const input = $("#cx-input");
       if (input) { input.value = ""; input.dispatchEvent(new Event("input")); }
@@ -2617,6 +2623,93 @@
     if ((data.items || []).some((c) => (c.insert || "").trim() === `/${m[1]}`)) return false;
     toast(`${agentName(C.chat && C.chat.agent)} doesn't have /${m[1]}.`, true);
     return true;
+  }
+
+  /* ---------- how full the context is (story 307) ---------- */
+
+  const CTX_PARTS = ["#6366f1", "#0ea5e9", "#14b8a6", "#f59e0b", "#ec4899", "#8b5cf6", "#84cc16", "#ef4444"];
+  const ctxLevel = (p) => p >= 90 ? "full" : p >= 70 ? "high" : "";
+  const tok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0);
+
+  function ringSvg(p) {
+    const r = 7, c = 2 * Math.PI * r;
+    return `<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${r}" class="cx-ctx-track"/>`
+      + `<circle cx="9" cy="9" r="${r}" class="cx-ctx-fill" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c * (1 - Math.min(p, 100) / 100)).toFixed(2)}" transform="rotate(-90 9 9)"/></svg>`;
+  }
+
+  /* The ring in the box, the suggestion from 80%, and the panel when it's open. */
+  function drawContext() {
+    const ring = $("#cx-ctx");
+    const ctx = C.context;
+    if (ring) {
+      ring.hidden = !ctx;
+      if (ctx) {
+        ring.className = `cx-ctx ${ctxLevel(ctx.percent)}`;
+        ring.innerHTML = ringSvg(ctx.percent);
+        ring.title = `Context: ${tok(ctx.used)} of ${tok(ctx.size)} tokens (${ctx.percent}%)`;
+        ring.setAttribute("aria-label", ring.title);
+      }
+      fitBar();
+    }
+    const hint = $("#cx-ctx-hint");
+    if (hint) {
+      C.ctxDismissed = C.ctxDismissed || new Set();
+      if (ctx && ctx.percent < 80) C.ctxDismissed.delete(C.chatId);
+      const show = Boolean(ctx && ctx.percent >= 80 && !C.ctxDismissed.has(C.chatId) && !/compact/i.test(C.status || ""));
+      hint.hidden = !show;
+      if (show) {
+        hint.replaceChildren(icon("gauge", "small"), el("span", { class: "cx-ctx-hint-text" }, `The context is ${ctx.percent}% full. Compact it?`),
+          el("button", { class: "btn small", type: "button", onclick: () => compactNow() }, "Compact"),
+          el("button", { class: "cx-icon-btn", type: "button", title: "Not now", "aria-label": "Not now", onclick: () => { C.ctxDismissed.add(C.chatId); drawContext(); } }, icon("x", "small")));
+      }
+    }
+    if (C.ctxPanel && C.ctxPanel.panel.isConnected) C.ctxPanel.draw();
+  }
+
+  /* /compact: the agent sums up the chat; while it works it waits in the queue like a message. */
+  function compactNow(keep = "") {
+    closeMenu();
+    send(`/compact${keep ? ` ${keep}` : ""}`, C.running ? "after" : "");
+  }
+
+  async function openContext(anchor) {
+    const panel = el("div", { class: "cx-menu cx-ctx-panel", role: "dialog", "aria-label": "Context" });
+    closeMenu();
+    const draw = () => {
+      const ctx = C.context;
+      const who = agentName(C.chat && C.chat.agent);
+      if (!ctx) {
+        panel.replaceChildren(el("div", { class: "cx-menu-title" }, "Context"),
+          el("p", { class: "cx-use-note" }, `${who} says how full it is after its first reply.`));
+        return;
+      }
+      const used = (ctx.parts || []).filter((p) => p.kind === "used");
+      const shown = used.length ? used : [{ name: "Used", tokens: ctx.used, kind: "used" }];
+      const buffer = (ctx.parts || []).filter((p) => p.kind === "buffer");
+      const share = (n) => `${Math.max(0, (n * 100) / ctx.size).toFixed(2)}%`;
+      const bar = el("div", { class: "cx-ctx-bar" },
+        ...shown.map((p, i) => el("span", { style: `width:${share(p.tokens)};background:${CTX_PARTS[i % CTX_PARTS.length]}`, title: `${p.name}: ${tok(p.tokens)}` })),
+        ...buffer.map((p) => el("span", { class: "buffer", style: `width:${share(p.tokens)}`, title: `${p.name}: ${tok(p.tokens)}` })));
+      const free = Math.max(0, ctx.size - ctx.used - buffer.reduce((n, p) => n + p.tokens, 0));
+      const rows = [...shown.map((p, i) => [p.name, p.tokens, CTX_PARTS[i % CTX_PARTS.length]]),
+        ...buffer.map((p) => [p.name, p.tokens, "buffer"]), ["Free", free, "free"]];
+      panel.replaceChildren(
+        el("div", { class: "cx-menu-title" }, "Context"),
+        el("div", { class: `cx-ctx-total ${ctxLevel(ctx.percent)}` }, el("b", {}, `${ctx.percent}%`), el("span", {}, `${tok(ctx.used)} of ${tok(ctx.size)} tokens`)),
+        bar,
+        el("div", { class: "cx-ctx-rows" }, ...rows.map(([name, n, colour]) => el("div", { class: "cx-ctx-row" },
+          el("i", { class: `cx-ctx-dot ${colour === "buffer" || colour === "free" ? colour : ""}`, style: colour.startsWith("#") ? `background:${colour}` : "" }),
+          el("span", {}, name), el("small", {}, tok(n))))),
+        ctx.auto_at ? el("p", { class: "cx-use-note" }, `${who} compacts it by itself at ${ctx.auto_at}%.`) : null,
+        el("div", { class: "cx-use-foot" }, el("small", {}, C.running ? "Compacts when this reply ends" : ""),
+          el("button", { class: "btn small", type: "button", onclick: () => compactNow() }, icon("gauge", "small"), "Compact now")));
+      place(panel, anchor, "up");
+    };
+    C.ctxPanel = { panel, draw };
+    draw();
+    place(panel, anchor, "up");
+    const res = await call("codoh_context", C.chatId);
+    if (res && res.ok && res.context && panel.isConnected) { C.context = res.context; drawContext(); }
   }
 
   /* ---------- menus ---------- */
@@ -4969,6 +5062,7 @@
     C.status = result.status;
     C.seconds = result.seconds;
     C.rev = result.rev;
+    if ("context" in result) { C.context = result.context || null; drawContext(); }
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
       const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
