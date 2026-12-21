@@ -22,6 +22,7 @@ from pathlib import Path
 from abdoh_core import proc_tree
 from abdoh_core.ai.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh_core.ai.agents import models as model_list
+from abdoh_core.ai.agents.context import tokens as context_tokens
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.away import Presence
@@ -503,6 +504,7 @@ class Codoh:
         # (agent, "") is what it said anywhere, until it speaks in that folder.
         self._commands: dict[tuple[str, str], list[dict]] = {}
         self._commands_asking: set[str] = set()
+        self._loaded_skills: dict[str, list[dict]] = {}  # folder -> Claude Code's (story 308)
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
@@ -633,6 +635,17 @@ class Codoh:
         known = found if found is not None else self._commands.get((agent, ""))
         return {"agent": agent, "items": list(known or []), "known": known is not None,
                 "loading": found is None and folder in self._commands_asking}  # fmt: skip
+
+    def context(self, chat_id: str) -> dict:
+        """The Context panel (story 307): what's known now; Claude Code is asked again (the
+        answer comes as the chat's next change)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        proc = chat.proc
+        if proc is not None and not chat.running and hasattr(proc, "ask_context"):
+            proc.ask_context()
+        return {"ok": True, "context": chat.data.get("context"), "agent": chat.data.get("agent")}
 
     def _ask_commands(self, folder: str) -> None:
         exe = self.claude_exe()
@@ -1369,6 +1382,7 @@ class Codoh:
                 "rev": chat.rev,
                 "items": [_copied(i) for i in items],
                 "running": chat.running,
+                "context": chat.data.get("context"),
                 "status": chat.status,
                 "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
                 "queued": [q["text"] for q in chat.queue],
@@ -3319,7 +3333,7 @@ class Codoh:
                 return
             header = chat.by_id.get(section_id) or {}
             by = worker["by"]
-            if kind in ("ready", "session", "commands"):
+            if kind in ("ready", "session", "commands", "context", "compacted"):
                 return
             if kind == "note":
                 chat.add("note", text=str(event.get("text") or ""), section=section_id)
@@ -4220,6 +4234,26 @@ class Codoh:
                 agent = getattr(chat.proc, "agent", "") or str(chat.data.get("agent") or "")
                 self._commands[(agent, folder)] = list(event.get("commands") or [])
                 self._commands.setdefault((agent, ""), self._commands[(agent, folder)])
+                return
+            if kind == "context":  # how full its context is (story 307), kept with the chat
+                if event.get("context"):
+                    chat.data["context"] = dict(event["context"])
+                    chat.bump()
+                    self._save(chat)
+                if event.get("skills") is not None:  # Claude Code's loaded skills (story 308)
+                    folder = str(chat.data.get("folder") or "")
+                    self._loaded_skills[folder] = list(event["skills"])
+                return
+            if kind == "compacted":  # its context was summed up (/compact, or by itself)
+                before, after = event.get("before"), event.get("after")
+                text = "Compacted"
+                if before and after:
+                    was, now = context_tokens(int(before)), context_tokens(int(after))
+                    text = f"Compacted: {was} → {now}"
+                chat.add("note", text=text, compacted=True)
+                proc_asked = chat.proc
+                if proc_asked is not None and hasattr(proc_asked, "ask_context"):
+                    threading.Thread(target=proc_asked.ask_context, daemon=True).start()
                 return
             if kind == "session":  # the agent's own session, kept per agent
                 chat.data["sessions"].setdefault(chat.key, {})["session"] = event.get("id", "")

@@ -9,7 +9,8 @@ permission mode change mid-chat (`set_model`, `set_permission_mode`); a chat com
 restart with `--resume`. Checked with Claude Code 2.1.332 (ABDOH_EPIC_9.md, section 2).
 
 Events for the manager (`on_event(dict)`):
-  ready {models, account}; commands {commands}; session {id}; status {text}; text {delta};
+  ready {models, account}; commands {commands}; context {context, skills}; compacted {before,
+  after}; session {id}; status {text}; text {delta};
   tool {id, name, input};
   tool_result {id, ok, output, result}; approval {id, tool, input, description, suggestions};
   done {ok, error, limit, resets_at, stopped, cost, seconds}
@@ -26,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
-from abdoh_core.ai.agents import commands
+from abdoh_core.ai.agents import commands, context
 from abdoh_core.ai.agents.cards import text_of
 from abdoh_core.proc import NO_WINDOW, child_env, error_message, limit_message
 
@@ -381,6 +382,9 @@ class ClaudeChat:
                 self._emit({"type": "ready", "models": models_from(data), "plan": plan_name(data)})
                 if "commands" in data:  # its slash commands and skills: Codoh's / menu
                     self._emit({"type": "commands", "commands": commands.from_claude(data)})
+            elif "categories" in data:  # get_context_usage: how full the context is (story 307)
+                self._emit({"type": "context", "context": context.from_claude(data),
+                            "skills": context.skills_of_claude(data)})  # fmt: skip
             elif response.get("subtype") == "error":
                 log.info("Codoh: Claude Code refused %s", str(response)[:200])
         elif kind == "control_request":
@@ -397,6 +401,13 @@ class ClaudeChat:
                         "tool_use_id": request.get("tool_use_id") or "",
                     }
                 )
+        elif kind == "system" and event.get("subtype") == "compact_boundary":
+            done = event.get("compact_metadata") or {}
+            self._emit({"type": "compacted", "before": done.get("pre_tokens"),
+                        "after": done.get("post_tokens")})  # fmt: skip
+        elif kind == "system" and event.get("subtype") == "status":
+            if event.get("status") == "compacting":
+                self._emit({"type": "status", "text": "Compacting"})
         elif kind == "system" and event.get("subtype") == "init":
             sid = event.get("session_id")
             if sid and sid != self.session_id:
@@ -493,3 +504,13 @@ class ClaudeChat:
                 "seconds": round(seconds, 1),
             }
         )
+        self.ask_context()
+
+    def ask_context(self) -> None:
+        """How full the context is now: a `context` event comes (story 307)."""
+        with self._lock:
+            if self.alive():
+                try:
+                    self._control({"subtype": "get_context_usage"})
+                except (OSError, ValueError):
+                    pass

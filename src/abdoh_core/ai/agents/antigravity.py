@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from abdoh_core.ai.agents import commands
+from abdoh_core.ai.agents import commands, context
 from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.acp import (
     AcpAgent,
@@ -340,6 +340,11 @@ class AntigravityChat:
     def _on_update(self, session_id: str, update: dict) -> None:
         if update.get("sessionUpdate") == "available_commands_update":  # Codoh's / menu
             self._emit({"type": "commands", "commands": commands.from_acp(update)})
+            return
+        if update.get("sessionUpdate") == "usage_update":  # how full the context is (story 307)
+            found = context.from_acp(update)
+            if found:
+                self._emit({"type": "context", "context": found})
             return
         if self._loading or (session_id and self.session_id and session_id != self.session_id):
             return

@@ -30,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
-from abdoh_core.ai.agents import commands
+from abdoh_core.ai.agents import commands, context
 from abdoh_core.ai.agents.appserver import AppServer, AppServerError
 from abdoh_core.proc import child_env
 
@@ -300,7 +300,10 @@ class CodexChat:
             self._prepare(server)
             if self._stopping:
                 raise _Stopped
-            result = server.request("turn/start", self._turn_params(text, images))
+            if text.strip().split(" ", 1)[0] == "/compact":  # Codoh's /compact (story 307)
+                result = server.request("thread/compact/start", {"threadId": self.session_id})
+            else:
+                result = server.request("turn/start", self._turn_params(text, images))
             self._turn = str(((result or {}).get("turn") or {}).get("id") or self._turn)
             if self._stopping:
                 self._interrupt(server)
@@ -438,6 +441,10 @@ class CodexChat:
             self._completed(params.get("item") or {})
         elif method == "turn/plan/updated":
             self._plan(params)
+        elif method == "thread/tokenUsage/updated":  # how full the context is (story 307)
+            found = context.from_codex(params)
+            if found:
+                self._emit({"type": "context", "context": found})
         elif method == "turn/started":
             self._turn = str((params.get("turn") or {}).get("id") or self._turn)
         elif method == "turn/completed":
@@ -493,6 +500,9 @@ class CodexChat:
 
     def _completed(self, item: dict) -> None:
         kind, item_id = item.get("type"), str(item.get("id") or "")
+        if kind == "contextCompaction":  # /compact (or its own) finished
+            self._emit({"type": "compacted", "before": None, "after": None})
+            return
         self._items.pop(item_id, None)
         status = item.get("status")
         if kind == "agentMessage" and item_id not in self._texts:

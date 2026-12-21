@@ -226,6 +226,10 @@ class CodohApi:
         """The agent's slash commands and skills for the / menu (story 306)."""
         return self._manager.commands(str(chat_id))
 
+    def codoh_context(self, chat_id: str) -> dict:
+        """How full the chat's context is (story 307): the Context panel."""
+        return self._manager.context(str(chat_id))
+
     def codoh_usage(self, refresh: bool = False) -> dict:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
         return self._manager.usage(bool(refresh))
