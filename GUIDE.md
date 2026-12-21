@@ -626,6 +626,17 @@ needed, Codoh works out the rest) and an optional `theme.css`, in
 `%APPDATA%\Codoh\Themes\<name>\`. **Edit with AI** opens a new chat to change one, **Delete**
 removes it. Only the look changes, never what Codoh does.
 
+**On the phone** (the ⋯ menu): turn notifications on (on an iPhone, from the app on the Home
+Screen; when they're blocked it says where to allow them), pick a theme just for the phone or keep
+**Same as computer** (your own themes are there too), and the text size of the chats.
+
+**A command that never ends** (Settings → AI & Orchestrator): a command an agent runs that is
+still going after 10 minutes (or the time you pick, or never) is stopped. It was most likely
+waiting for input nobody could give. Only that command stops: the agent hears it failed and goes on.
+
+**Calls** show Codoh's logo, whether it listens, thinks or speaks, and how long the call has been
+on, but not what was said. Talk over Codoh to cut in.
+
 **Dictation** (Settings → Voice & Dictation): pick the speech model (Parakeet v3 is recommended,
 and runs on the graphics card when Abdoh has downloaded the full-size model for it) and the
 microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh

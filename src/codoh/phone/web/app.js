@@ -32,7 +32,7 @@ const S = {
   wake: null,
 };
 
-const notes = { key: "", on: false };
+const notes = { key: "", on: false, busy: false };
 const audioState = { ctx: null };
 
 const $ = (selector) => document.querySelector(selector);
@@ -173,11 +173,18 @@ function deviceName() {
   return "Phone";
 }
 
+const OWN_THEME = "codoh.phone.ownTheme";  // a theme just for this phone ("": the computer's)
+const TEXT_SIZE = "codoh.phone.textSize";
+const kept = (key) => { try { return localStorage.getItem(key) || ""; } catch (error) { return ""; } };
+const keep = (key, value) => { try { localStorage.setItem(key, value); } catch (error) { /* private mode */ } };
+
 function applyPhoneTheme(theme) {
   const asked = params.get("theme"); // a link's theme stays (the screenshots)
-  S.theme = theme;
-  const id = window.CodohThemes.apply(asked || theme);
-  if (!asked) try { localStorage.setItem(THEME, id); } catch (error) { /* private mode */ }
+  if (theme !== undefined) S.theme = theme;  // the computer's
+  const own = kept(OWN_THEME);
+  const mine = own && window.CodohThemes.find(own) ? own : "";
+  const id = window.CodohThemes.apply(asked || mine || S.theme || "system");
+  if (!asked && S.theme) keep(THEME, S.theme);  // the computer's, for the next start
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", window.CodohThemes.current(id).bg);
 }
 
@@ -276,28 +283,39 @@ function sameKey(subscription, expectedB64) {
 
 function pushProblem() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-    return "This browser doesn't support web push notifications.";
+    return iPhone() && !standalone() ? "Add Codoh to your Home Screen to enable iPhone notifications."
+      : "This browser doesn't support web push notifications.";
   }
   if (location.protocol !== "https:") return "Notifications require HTTPS (Tailscale Share).";
   if (iPhone() && !standalone()) return "Add Codoh to your Home Screen to enable iPhone notifications.";
+  if (Notification.permission === "denied") {
+    return iPhone() ? "Notifications are off for Codoh. Allow them in the iPhone's Settings → Notifications → Codoh, then turn this on again."
+      : "Notifications are blocked for Codoh: allow them in the browser's settings for this site.";
+  }
   return "";
 }
 
-async function pushWorker() {
-  if (!("serviceWorker" in navigator)) return null;
-  return navigator.serviceWorker.ready;
+/* The service worker, once it's running, or null after a few seconds. Waiting for it with no
+   end left the switch on with nothing saved (the switch then showed off at the next open). */
+function pushWorker() {
+  if (!("serviceWorker" in navigator)) return Promise.resolve(null);
+  return Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 4000))]);
 }
 
 function showPush(problem = "") {
   const toggle = $("#notify");
   const note = $("#notify-note");
   if (!toggle || !note) return;
+  if (!problem && !notes.on && !DEMO) problem = pushProblem();  // why it can't be on, said at once
   toggle.checked = notes.on;
-  const issue = problem || (!DEMO ? pushProblem() : "");
-  toggle.disabled = Boolean(issue && !notes.on);
-  note.textContent = issue || "Get notified when Codoh needs approval, asks a question, or finishes.";
+  toggle.disabled = Boolean(notes.busy);
+  note.textContent = problem || (notes.on ? "On: approvals, questions and finished work come here when the app is closed."
+    : "Get notified when Codoh needs approval, asks a question, or finishes.");
+  const row = $("#notify-row");
+  if (row) row.classList.toggle("problem", Boolean(problem));
 }
 
+/* On every open: is it on, here and on the computer? The subscription goes again. */
 async function refreshPush() {
   let data;
   try { data = await api("GET", "/api/push"); } catch (error) { return showPush(); }
@@ -307,68 +325,63 @@ async function refreshPush() {
     try {
       const worker = await pushWorker();
       let subscription = worker && await worker.pushManager.getSubscription();
-      if (subscription && !sameKey(subscription, notes.key)) {
+      if (subscription && !sameKey(subscription, notes.key)) { // the computer's keys are new
         await subscription.unsubscribe();
         subscription = Notification.permission === "granted"
-          ? await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(notes.key) })
-          : null;
+          ? await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(notes.key) }) : null;
       }
       if (subscription && Notification.permission === "granted") {
         await api("POST", "/api/push", { subscription: subscription.toJSON() });
         notes.on = true;
-      } else if (notes.on) {
+      } else if (worker && notes.on) { // the computer has one this phone dropped
         await api("POST", "/api/push", { off: true });
         notes.on = false;
       }
-    } catch (error) { /* retry next time */ }
+    } catch (error) { /* tried again next time */ }
   }
   showPush();
 }
 
+/* The switch (a tap: the phone asks to allow them right here). */
 async function togglePush(want) {
-  if (DEMO) {
-    await api("POST", "/api/push", want ? { subscription: {} } : { off: true });
-    notes.on = want;
-    showPush();
-    toast(want ? "Notifications enabled" : "Notifications turned off");
-    return;
-  }
-  if (!want) {
-    try {
+  const problem = want && !DEMO ? pushProblem() : "";
+  if (problem) { notes.on = false; return showPush(problem); }
+  notes.busy = true;
+  showPush();
+  try {
+    if (DEMO) {
+      await api("POST", "/api/push", want ? { subscription: {} } : { off: true });
+      notes.on = want;
+    } else if (want) {
+      const allowed = await Notification.requestPermission(); // first, while it's still the tap
+      if (allowed !== "granted") throw { shown: true, message: pushProblem() || "Notifications weren't allowed. Tap the switch again to allow them." };
+      if (!notes.key) notes.key = (await api("GET", "/api/push")).key || "";
+      if (!notes.key) throw { shown: true, message: "The computer didn't send its notification key. Try again in a moment." };
       const worker = await pushWorker();
-      const sub = worker && await worker.pushManager.getSubscription();
-      if (sub) await sub.unsubscribe();
+      if (!worker) throw { shown: true, message: "Notifications can't start here: close Codoh and open it again from the Home Screen." };
+      const old = await worker.pushManager.getSubscription();
+      if (old && !sameKey(old, notes.key)) await old.unsubscribe();
+      const subscription = (old && sameKey(old, notes.key) ? old : null)
+        || await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(notes.key) });
+      const saved = await api("POST", "/api/push", { subscription: subscription.toJSON() });
+      if (!saved || saved.on !== true) throw { shown: true, message: "The computer didn't keep the notifications. Try again." };
+      notes.on = true;
+    } else {
+      const worker = await pushWorker();
+      const subscription = worker && await worker.pushManager.getSubscription();
+      if (subscription) await subscription.unsubscribe();
       await api("POST", "/api/push", { off: true });
       notes.on = false;
-      showPush();
-      toast("Notifications turned off");
-    } catch (error) {
-      showPush(error.message || "Couldn't turn off notifications.");
     }
-    return;
-  }
-  const issue = pushProblem();
-  if (issue) return showPush(issue);
-  try {
-    const perm = await Notification.requestPermission();
-    if (perm !== "granted") {
-      notes.on = false;
-      showPush("Notifications were denied in browser settings.");
-      return;
-    }
-    const worker = await pushWorker();
-    const sub = await worker.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: keyBytes(notes.key),
-    });
-    await api("POST", "/api/push", { subscription: sub.toJSON() });
-    notes.on = true;
-    showPush();
-    toast("Notifications enabled");
+    toast(notes.on ? "Notifications are on" : "Notifications are off");
   } catch (error) {
-    notes.on = false;
-    showPush(error.message || "Couldn't enable notifications.");
+    notes.busy = false;
+    if (error instanceof Unpaired) return unpaired();
+    notes.on = want ? false : notes.on;
+    return showPush(error.shown ? error.message : (error && error.message) || "Notifications couldn't be changed right now. Try again.");
   }
+  notes.busy = false;
+  showPush();
 }
 
 /* ---------- presence & long-poll event loop ---------- */
@@ -428,6 +441,44 @@ async function poll() {
 function openPhoneMenu() {
   $("#menu").hidden = false;
   showPush();
+  showThemePicks();
+  showTextSize();
+}
+
+/* The theme: the computer's (it changes with it), or one of them just for this phone, the
+   user's own themes too. */
+function showThemePicks() {
+  const host = $("#theme-picks");
+  if (!host) return;
+  const own = kept(OWN_THEME);
+  const T = window.CodohThemes;
+  const pick = (id, name, colours) => {
+    const on = id === own || (!id && !own);
+    const dot = el("i", { class: "theme-dot" });
+    dot.style.background = colours ? `linear-gradient(135deg, ${colours[0]} 0 50%, ${colours[1]} 50% 100%)` : "conic-gradient(var(--accent), var(--bg), var(--accent))";
+    return el("button", { class: `theme-pick${on ? " on" : ""}`, type: "button", role: "radio", "aria-checked": String(on),
+      onclick: () => { keep(OWN_THEME, id); applyPhoneTheme(); showThemePicks(); } }, dot, el("span", {}, name));
+  };
+  host.replaceChildren(
+    pick("", "Same as computer"),
+    ...[...T.custom(), ...T.list].map((t) => pick(t.id, t.name, [t.bg, t.accent])),
+  );
+  const chosen = host.querySelector(".theme-pick.on");
+  if (chosen) chosen.scrollIntoView({ block: "nearest", inline: "center" });
+}
+
+function applyTextSize() {
+  const size = kept(TEXT_SIZE) || "normal";
+  document.documentElement.dataset.textSize = size;
+}
+
+function showTextSize() {
+  const now = kept(TEXT_SIZE) || "normal";
+  for (const b of document.querySelectorAll("#text-size button")) {
+    b.classList.toggle("on", b.dataset.size === now);
+    b.setAttribute("aria-checked", String(b.dataset.size === now));
+    b.onclick = () => { keep(TEXT_SIZE, b.dataset.size); applyTextSize(); showTextSize(); };
+  }
 }
 
 function closePhoneMenu() {
@@ -484,6 +535,7 @@ async function openApp() {
 }
 
 async function start() {
+  applyTextSize();
   try { applyPhoneTheme(localStorage.getItem(THEME) || "system"); } catch (e) { applyPhoneTheme("system"); }
   if (DEMO) {
     await loadScript("demo.js");
