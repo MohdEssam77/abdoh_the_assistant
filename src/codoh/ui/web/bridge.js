@@ -24,6 +24,7 @@
     theme: params.get("theme") || "system",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
+    update_agents: true,
     orchestrator_account: "",
     orchestrator_model: "",
     steps_at_once: false,

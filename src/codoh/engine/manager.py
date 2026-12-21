@@ -967,6 +967,41 @@ class Codoh:
         groups = [g for g in self.models()["accounts"] if g["ready"]]
         return model_list.find(name, groups)
 
+    # ----- the agents kept new (abdoh_core/ai/agents/updates.py) -----
+
+    def working(self, agent: str) -> bool:
+        """One of this agent's chats is working now."""
+        with self._lock:
+            return any(c.running and c.data.get("agent") == agent for c in self._chats.values())
+
+    def update_claude(self, updater=None) -> bool:
+        """Claude Code's own updater, unless it's an editor's copy. True when it got newer:
+        its models and commands are asked again."""
+        from abdoh_core.ai.agents import updates
+
+        exe = self.claude_exe()
+        if not exe or updates.in_editor(Path(exe)):
+            return False
+        if not (updater or updates.self_update)(Path(exe), "Claude Code"):
+            return False
+        self.claude_models = []
+        self._commands = {k: v for k, v in self._commands.items() if k[0] != "claude"}
+        self._probe_claude()
+        return True
+
+    def keep_agents_new(self, stop: threading.Event):
+        """Claude Code, Codex and Antigravity checked for updates now and then (the app
+        starts this; tests don't)."""
+        from abdoh_core.ai.agents.updates import Agent, Updates
+
+        agents = [
+            Agent("Claude Code", self.update_claude, lambda: self.working("claude")),
+            Agent("Codex", self.codex.update, lambda: self.working("codex")),
+            Agent("Antigravity", self.agy.update, lambda: self.working("antigravity")),
+        ]
+        enabled = lambda: bool(getattr(self.cfg, "update_agents", True))  # noqa: E731
+        return Updates(agents, enabled=enabled).start(stop)
+
     def _probe_claude(self) -> None:
         if self.claude_models or self._probing:
             return

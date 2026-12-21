@@ -8,6 +8,7 @@ account, whose Gemini plan (Google AI Pro, Ultra) pays (story 171).
   sign-in itself; Abdoh never sees it.
 - **The account**: signed in or not, and its models, asked through ACP now and then.
 - **Signing out**: only Antigravity does it (`/logout`): Abdoh opens it in a window for that.
+- **Keeping it new**: Antigravity's own `agy update` (`update`, from agents/updates.py).
 """
 
 import logging
@@ -198,6 +199,19 @@ class AgySetup:
         """The Google plan's name, as Antigravity says it ("Google AI Pro"), or ""."""
         with self._lock:
             return str((self._account or {}).get("plan") or "")
+
+    def update(self, updater=None) -> bool:
+        """Antigravity's own updater. True when its version changed: its models are asked
+        again then."""
+        from abdoh_core.ai.agents.updates import self_update
+
+        exe = self.exe()
+        if exe is None or not (updater or self_update)(exe, "Antigravity", env=plan_env()):
+            return False
+        with self._lock:
+            self._version = ""
+        self.refresh()
+        return True
 
     def refresh(self) -> None:
         """Ask Antigravity again (after signing in or out, or a used-up limit)."""

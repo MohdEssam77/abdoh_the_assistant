@@ -742,6 +742,13 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
   already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
   chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
+- **The agents stay up to date** (Settings → AI → *Keep the agents up to date*, on by default,
+  `update_agents` in Codoh's `config.yaml`): a minute after Codoh starts and then every 6 hours,
+  Codoh runs `claude update` and `agy update`, and fetches a newer Codex release next to the one
+  in use (the two newest are kept). Then it asks each one for its models again, so a new model
+  shows in the pickers without you doing anything. An agent with a chat at work waits 15
+  minutes. Claude Code's copy inside VS Code's extension and a Codex you installed yourself are
+  left alone: VS Code and you keep those new.
 - **OpenRouter's models**, with your OpenRouter key (Settings → AI), paid from your OpenRouter
   credit: the model menu lists the ones that can use tools, with a search box (there are
   hundreds) and each one's price. Each runs in the agent of its maker: Anthropic's in **Claude
