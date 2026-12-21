@@ -249,6 +249,52 @@ async def check_refresh(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
     return found
 
 
+TABS = "() => [...document.querySelectorAll('.cx-pv-tab')].map((x) => x.title)"
+GROUPS = "document.querySelectorAll('.cx-pv-group').length"
+
+
+async def check_preview_tabs(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Preview's tabs: open, same file once, at most 12, close, side by side (story 304)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1700, "height": 900})
+        page = await context.new_page()
+        view = "demo&chat=demo-4&steps=done&file=src/long.ts:2400"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.wait_for_selector("#cx-pane-preview .cx-prev-row.focus", timeout=15000)
+
+        async def open_file(path: str) -> None:
+            await page.evaluate(f"window.Codoh.preview({path!r}, 1)")
+            await page.wait_for_timeout(250)
+
+        await open_file("src/a.ts")
+        await open_file("src/b.ts")
+        await open_file("src/a.ts")  # already open: switches to it
+        tabs = await page.evaluate(TABS)
+        if tabs != ["src/long.ts", "src/a.ts", "src/b.ts"]:
+            found.append(f"Codoh Preview tabs: {tabs} after opening 3 files (one twice)")
+        for i in range(14):
+            await open_file(f"src/more{i}.ts")
+        tabs = await page.evaluate(TABS)
+        if len(tabs) != 12 or "src/more13.ts" not in tabs or "src/long.ts" in tabs:
+            found.append(f"Codoh Preview: {len(tabs)} tabs after 17 files, not the newest 12")
+        await page.click(".cx-pv-tab.on .cx-pv-x")
+        await page.wait_for_timeout(250)
+        if "src/more13.ts" in await page.evaluate(TABS):
+            found.append("Codoh Preview: closing a tab left it there")
+        await page.click(".cx-pv-split")
+        await page.wait_for_timeout(500)
+        if await page.evaluate(GROUPS) != 2:
+            found.append("Codoh Preview: Side by side didn't show two files")
+        await page.set_viewport_size({"width": 600, "height": 900})
+        await page.wait_for_timeout(600)
+        if await page.evaluate(GROUPS) != 1:
+            found.append("Codoh Preview: side by side in a narrow window didn't turn into tabs")
+        await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -266,6 +312,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_tall_box(browser, gate, at)
         found += await check_whole_file(browser, gate, at)
         found += await check_refresh(browser, gate, at)
+        found += await check_preview_tabs(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
