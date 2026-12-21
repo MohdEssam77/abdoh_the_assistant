@@ -308,3 +308,11 @@ def test_the_notes_reach_the_ai_and_a_follow_up_gets_whats_new(tmp_path):
     assert len(asked) == 1 and alerts[0].message.endswith("I saved sheet2.pdf to Uni.")
     prompt = extract_prompt("CMS", "CMS", "page", [], NOW, notes="Download new sheets.")
     assert "The user's notes about it: Download new sheets." in prompt
+
+
+def test_a_date_in_the_news_is_never_the_users_deadline():
+    """ "WhatsApp faces a Dec 31 deadline in India" landed in Coming up as the user's."""
+    from abdoh.routines import CHECK, EXTRACT
+
+    for prompt in (CHECK, EXTRACT):
+        assert "never" in prompt and "news" in prompt and "leave" in prompt
