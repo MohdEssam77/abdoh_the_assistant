@@ -342,6 +342,60 @@ async def check_watch_dialog(browser, gate: asyncio.Semaphore, at: dict[str, str
     return [f"Abdoh's watch dialog: {line}" for line in found]
 
 
+async def check_slash_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Typing / lists Codoh's commands, then the agent's by group; picking the agent's puts it
+    in the box, Codoh's run here, and one the agent doesn't have isn't sent (story 306)."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 860})
+        page = await context.new_page()
+        found: list[str] = []
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.click()
+        await box.press("/")
+        await page.locator(".cx-slash").first.wait_for()
+        titles = await page.locator("#cx-mentions .cx-menu-title").all_text_contents()
+        if titles[:3] != ["Codoh", "Claude Code · Built in", "Claude Code · This project"]:
+            found.append(f"the groups are {titles}")
+        await box.type("rev")
+        first = await page.locator(".cx-slash").first.inner_text()
+        if not first.startswith("/review"):
+            found.append(f"/rev lists {first!r} first")
+        await box.press("Enter")
+        if await box.input_value() != "/review ":
+            found.append(f"picking /review left {await box.input_value()!r} in the box")
+        if await page.locator("#cx-mentions").is_visible():
+            found.append("the menu stayed open after a pick")
+        await box.fill("")
+        await box.type("/usage")
+        await box.press("Enter")
+        try:
+            await page.locator(".cx-usage").wait_for(timeout=3000)
+        except Exception:
+            found.append("/usage didn't open Usage")
+        if await box.input_value():
+            found.append("/usage was left in the box")
+        await page.keyboard.press("Escape")
+        await box.fill("")
+        await box.type("/nope-not-here")
+        await box.press("Enter")
+        if not await page.locator(".toast", has_text="doesn't have /nope-not-here").count():
+            found.append("an unknown command didn't say so")
+        if await box.input_value() != "/nope-not-here":
+            found.append("an unknown command was taken out of the box")
+        await box.fill("")
+        await box.type("/clear")
+        await box.press("Enter")
+        try:
+            await page.locator(".cx-note", has_text="A fresh start").wait_for(timeout=4000)
+        except Exception:
+            found.append("/clear left no note")
+        await context.close()
+    return [f"Codoh's / menu: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -361,6 +415,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_refresh(browser, gate, at)
         found += await check_preview_tabs(browser, gate, at)
         found += await check_watch_dialog(browser, gate, at)
+        found += await check_slash_menu(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
