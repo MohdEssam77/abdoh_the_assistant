@@ -663,6 +663,13 @@ effort picks the nearest one and tells you.
 **Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
 The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
 
+**Agents** (in the box, next to the context ring): once the agent calls a subagent (Claude
+Code's Task, to search the web or look through the code), an **Agents** button shows with how
+many there are; it isn't there before (on a narrow window it's in the box's ⋯). It opens the
+**Agent map**: the chat's own agent (its model and how full its context is) and under it each
+subagent, with what it is doing now or how it ended, how many steps it took and how long. A
+click on one opens its card in the chat (its folded steps too) and shows it.
+
 **Usage** (the box's ⋯, and the phone's ⋯ menu): how much of each connected plan is used,
 with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT), Antigravity's (Gemini:
 each model's quota, asked with `agy usage --json`) and OpenRouter's credit.

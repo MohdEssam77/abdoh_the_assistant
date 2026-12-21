@@ -926,3 +926,38 @@ def test_an_agent_at_work_waits_for_its_update(world):
     assert not codoh.working("claude")
     codoh._chats[cid].running = True
     assert codoh.working("claude") and not codoh.working("codex")
+
+
+def test_a_subagents_steps_count_on_its_card(world):
+    """The Agent map: each subagent's card says how many steps it took, what it does now, and
+    when it ended; its steps say whose they are."""
+    codoh = world.codoh
+    cid = world.chat()
+    codoh.send(cid, "Find the bug")
+    emit = world.engines[0].on_event
+    emit(
+        {"type": "tool", "id": "task-1", "name": "Agent", "input": {"description": "Find the bug"}}
+    )
+    read = {"file_path": str(world.folder / "calc.py")}
+    emit({"type": "tool", "id": "t1", "name": "Read", "input": read, "parent": "task-1"})
+    emit({"type": "tool_result", "id": "t1", "ok": True, "output": "x", "result": None})
+    emit(
+        {
+            "type": "tool",
+            "id": "t2",
+            "name": "Grep",
+            "input": {"pattern": "add"},
+            "parent": "task-1",
+        }
+    )
+    task = next(i for i in items(codoh, cid, "tool") if i["kind_of"] == "task")
+    assert task["steps"] == 2 and task["doing"].startswith("Searching")
+    assert task["status"] == "running" and "ended" not in task
+    steps = [i for i in items(codoh, cid, "tool") if i["kind_of"] != "task"]
+    assert [s.get("under") for s in steps] == [task["id"], task["id"]]
+    emit(
+        {"type": "tool_result", "id": "task-1", "ok": True, "output": "In calc.py", "result": None}
+    )
+    task = next(i for i in items(codoh, cid, "tool") if i["kind_of"] == "task")
+    assert task["status"] == "done" and task["ended"] >= task["at"]
+    emit({"type": "done", "ok": True, "error": None, "seconds": 3})

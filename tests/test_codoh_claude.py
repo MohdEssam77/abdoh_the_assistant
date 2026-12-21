@@ -336,3 +336,35 @@ def test_finished_cards_take_claude_codes_patch():
     long = cards.card("Bash", {"command": "x"})
     cards.finish(long, True, "y" * (cards.OUTPUT_CHARS + 50))
     assert long["output"].startswith("…") and len(long["output"]) < cards.OUTPUT_CHARS + 10
+
+
+def test_a_subagents_steps_say_whose_they_are_and_its_words_stay_its_own(tmp_path):
+    """The Agent map: what a subagent (Task) does is marked with its Task's id; what it says
+    goes back to the main agent, so it isn't part of the reply."""
+    chat, events, popen = make(tmp_path)
+    chat.send("find the bug")
+    proc = popen.procs[0]
+    asked = {"description": "Find the bug", "prompt": "Look", "subagent_type": "Explore"}
+    task = {"type": "tool_use", "id": "task-1", "name": "Agent", "input": asked}
+    proc.say({"type": "assistant", "message": {"id": "m1", "content": [task]}})
+    inner = {"parent_tool_use_id": "task-1"}
+    delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Looking"}}
+    proc.say({"type": "stream_event", **inner, "event": delta})
+    read = {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "app.py"}}
+    said = [{"type": "text", "text": "Let me read it."}, read]
+    proc.say(
+        {"type": "assistant", **inner, "uuid": "sub-1", "message": {"id": "m2", "content": said}}
+    )
+    result = {"type": "tool_result", "tool_use_id": "t1", "content": "print(1)"}
+    proc.say({"type": "user", **inner, "message": {"content": [result]}})
+    found = {"type": "tool_result", "tool_use_id": "task-1", "content": "It's in app.py."}
+    proc.say({"type": "user", "message": {"content": [found]}})
+    proc.say({"type": "result", "subtype": "success"})
+    wait_for(events, "done")
+    tools = [e for e in events if e["type"] == "tool"]
+    assert [(t["id"], t["parent"]) for t in tools] == [("task-1", ""), ("t1", "task-1")]
+    assert not [e for e in events if e["type"] == "text"]  # nothing of the subagent's words
+    assert [e["id"] for e in events if e["type"] == "tool_result"] == ["t1", "task-1"]
+    done = wait_for(events, "done")
+    assert done["uuid"] != "sub-1"  # Edit from here: the main agent's messages only
+    chat.close()
