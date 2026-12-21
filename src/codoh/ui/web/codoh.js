@@ -2045,6 +2045,7 @@
     box.addEventListener("keydown", (e) => {
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e, box)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidying) {  // sent when the tidy-up is in
         e.preventDefault();
         C.sendWhenTidy = true;
@@ -5310,6 +5311,9 @@
       poll(true);
       return;
     }
+    const leaving = $("#cx-input");
+    if (C.chatId && leaving) keepDraft(C.chatId, leaving.value);  // its draft waits for it (story 313)
+    C.recall = null;
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
@@ -5330,8 +5334,68 @@
     restoreScroll();
     folderGit(C.chat.folder);
     const input = $("#cx-input");
+    const draft = takeDraft(id);
+    if (input && draft && !input.value) { input.value = draft; input.dispatchEvent(new Event("input")); closeMentions(); }
     if (input) input.focus();
     schedule();
+  }
+
+  /* ---------- Earlier prompts with ↑, and a draft per chat (story 313) ---------- */
+
+  const DRAFTS_KEY = "abdoh.codoh.drafts";
+  const DRAFTS_MOST = 40;
+
+  function drafts() {
+    try { return JSON.parse(localStorage.getItem(DRAFTS_KEY) || "{}") || {}; } catch { return {}; }
+  }
+
+  function keepDraft(chatId, text) {
+    const all = drafts();
+    delete all[chatId];
+    if (String(text || "").trim()) all[chatId] = String(text);
+    const kept = Object.entries(all).slice(-DRAFTS_MOST);  // the latest kept
+    try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: not kept */ }
+  }
+
+  function takeDraft(chatId) {
+    const text = drafts()[chatId] || "";
+    if (text) keepDraft(chatId, "");
+    return text;
+  }
+
+  /* This chat's earlier messages, newest first (the same one twice in a row once). */
+  function earlierPrompts() {
+    const said = [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && i.state !== "queued" && String(i.text || "").trim())
+      .map((i) => i.text).reverse();
+    return said.filter((text, n) => n === 0 || text !== said[n - 1]);
+  }
+
+  /* ↑ in an empty box: the message before; ↓: the one after, then the empty box again. While
+     a recalled message is in the box as it was, ↑↓ go on through them; typing ends it. */
+  function recallKey(e, box) {
+    const r = C.recall;
+    const recalling = r && r.chatId === C.chatId && box.value === r.text;
+    if (e.key === "ArrowUp") {
+      if (!recalling && box.value !== "") return false;  // the caret moves, as in any box
+      const list = recalling ? r.list : earlierPrompts();
+      const at = recalling ? r.at + 1 : 0;
+      e.preventDefault();
+      if (at < list.length) showRecalled(box, list, at);
+      return true;
+    }
+    if (!recalling) return false;
+    e.preventDefault();
+    if (r.at === 0) { C.recall = null; box.value = ""; box.dispatchEvent(new Event("input")); closeMentions(); }
+    else showRecalled(box, r.list, r.at - 1);
+    return true;
+  }
+
+  function showRecalled(box, list, at) {
+    C.recall = { chatId: C.chatId, list, at, text: list[at] };
+    box.value = list[at];
+    box.dispatchEvent(new Event("input"));
+    closeMentions();  // a recalled "@file" or "/command" doesn't open its list
+    box.setSelectionRange(box.value.length, box.value.length);
   }
 
   async function folderGit(folder) {

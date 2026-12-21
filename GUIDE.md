@@ -837,6 +837,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
   the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
+- **Earlier messages with ↑**: in an empty box, ↑ brings back the chat's earlier messages,
+  newest first, ↓ goes forward again (and back to the empty box); typing ends it. What you
+  were typing waits in each chat's box when you switch chats, even after a restart.
 - **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
   open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
   title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
