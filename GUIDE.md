@@ -819,6 +819,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   one puts it in the box and it goes to the agent as typed; one the chat's agent doesn't have
   (after a change of model) isn't sent. Claude Code's commands that only work in its terminal
   (`/config`, `/login`, ...) aren't listed. The phone's box has the same list.
+- **Skills**: `/skills`, or **Skills** in the open chat's ⋯ menu, lists the agent's skills and
+  commands as the `/` menu groups them, with the SKILL.md each lives in (**Open** shows it in
+  Preview) and **Open the folder** for each place. **Add a skill**: a name (small letters,
+  digits and dashes) and when to use it; Codoh writes a SKILL.md to fill in, for this project or
+  every project, where the chat's agent looks: Claude Code `.claude/skills/` (`~/.claude/skills/`),
+  Codex `.codex/skills/` (`~/.codex/skills/`), Antigravity `.agents/skills/`
+  (`~/.gemini/config/skills/`). The agent starts afresh between replies to pick it up (its
+  session goes on). Codoh never deletes a skill: delete its folder for that.
 - **How full the context is**: a small ring by the send button fills as the chat's context
   does (amber from 70%, red from 90%); hover it for "38k of 1M tokens (4%)". Click it (or type
   `/context`) for the **Context** panel: what fills it (for Claude Code: system prompt, tools,

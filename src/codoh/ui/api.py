@@ -226,6 +226,15 @@ class CodohApi:
         """The agent's slash commands and skills for the / menu (story 306)."""
         return self._manager.commands(str(chat_id))
 
+    def codoh_skills(self, chat_id: str) -> dict:
+        """The Skills panel (story 308)."""
+        return self._manager.skills(str(chat_id))
+
+    def codoh_add_skill(self, chat_id: str, name: str, use_when: str, scope: str = "project"):
+        """A new skill's SKILL.md, for this project or every project (story 308)."""
+        return self._manager.add_skill(str(chat_id), str(name or ""), str(use_when or ""),
+                                       str(scope or "project"))  # fmt: skip
+
     def codoh_context(self, chat_id: str) -> dict:
         """How full the chat's context is (story 307): the Context panel."""
         return self._manager.context(str(chat_id))

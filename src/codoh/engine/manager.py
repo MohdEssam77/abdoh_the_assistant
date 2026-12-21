@@ -505,6 +505,7 @@ class Codoh:
         self._commands: dict[tuple[str, str], list[dict]] = {}
         self._commands_asking: set[str] = set()
         self._loaded_skills: dict[str, list[dict]] = {}  # folder -> Claude Code's (story 308)
+        self.home: Path | None = None  # where the agents' own folders are (tests change it)
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
@@ -646,6 +647,47 @@ class Codoh:
         if proc is not None and not chat.running and hasattr(proc, "ask_context"):
             proc.ask_context()
         return {"ok": True, "context": chat.data.get("context"), "agent": chat.data.get("agent")}
+
+    def skills(self, chat_id: str) -> dict:
+        """The Skills panel (story 308): the agent's commands and skills (the / menu's), the
+        SKILL.md files in its places, and those places."""
+        from codoh.engine import skills
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        agent = str(chat.data.get("agent") or "")
+        folder = str(chat.data.get("folder") or "")
+        files = skills.listed(agent, folder, self.home)
+        known = {f["path"].lower() for f in files}
+        for s in self._loaded_skills.get(folder, []) if agent == "claude" else []:
+            if s.get("path") and s["path"].lower() not in known:  # plugins' and the like
+                files.append({"name": s["name"], "about": "", "scope": "other", "path": s["path"]})
+        return {"ok": True, "agent": agent, "places": skills.places(agent, folder, self.home),
+                "files": files, "commands": self.commands(chat_id)}  # fmt: skip
+
+    def add_skill(self, chat_id: str, name: str, use_when: str, scope: str = "project") -> dict:
+        """A new SKILL.md for the chat's agent, for this project or every project. The agent
+        starts afresh between replies to pick it up (its session goes on)."""
+        from codoh.engine import skills
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        agent = str(chat.data.get("agent") or "")
+        folder = str(chat.data.get("folder") or "")
+        try:
+            path = skills.add(agent, scope, folder, name, use_when, self.home)
+        except (skills.SkillError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        self._commands.pop((agent, folder), None)
+        with chat.lock:
+            proc = None if chat.running else chat.proc
+            if proc is not None:
+                chat.proc = None
+        if proc is not None:
+            proc.close()
+        return {"ok": True, "path": str(path)}
 
     def _ask_commands(self, folder: str) -> None:
         exe = self.claude_exe()

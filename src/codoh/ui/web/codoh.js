@@ -1604,6 +1604,7 @@
     popover(anchor, [{ options: [
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
+      open ? { label: "Skills", line: `${agentName(chat.agent)}'s skills and commands`, icon: "sparkle", run: () => openSkills() } : null,
       !open ? null : stepsShown()  // how the chat on screen is shown
         ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
         : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
@@ -2472,6 +2473,7 @@
   const CODOH_COMMANDS = [
     { name: "context", about: "How full the context is", run: () => openContext(pillOr("cx-ctx")) },
     { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
+    { name: "skills", about: "The agent's skills and commands; add one", run: () => openSkills() },
     { name: "usage", about: "How much of your plans is used", run: () => openUsage(pillOr("cx-model-pill")) },
     { name: "clear", about: "A fresh start: the agent forgets this chat; the messages stay here", run: () => clearChat() },
     { name: "model", about: "Pick the model for this chat", run: () => modelMenu({ currentTarget: pillOr("cx-model-pill") }) },
@@ -2623,6 +2625,72 @@
     if ((data.items || []).some((c) => (c.insert || "").trim() === `/${m[1]}`)) return false;
     toast(`${agentName(C.chat && C.chat.agent)} doesn't have /${m[1]}.`, true);
     return true;
+  }
+
+  /* ---------- Skills (story 308) ---------- */
+
+  const SKILL_SCOPES = { project: "This project", user: "Every project", other: "Elsewhere" };
+
+  async function openSkills() {
+    const chatId = C.chatId;
+    const who = agentName(C.chat && C.chat.agent);
+    const body = el("div", { class: "cx-skills" }, el("p", { class: "cx-use-note" }, "Looking…"));
+    const dialog = openModal({ title: `Skills · ${who}`, body, wide: true });
+    const draw = async () => {
+      const data = await call("codoh_skills", chatId);
+      if (!body.isConnected) return;
+      if (!data || !data.ok) { body.replaceChildren(el("p", { class: "cx-use-note" }, (data && data.error) || "Couldn't look.")); return; }
+      const files = data.files || [];
+      const byName = new Map(files.map((f) => [f.name.toLowerCase(), f]));
+      const cmds = (data.commands && data.commands.items) || [];
+      const groups = new Map();
+      for (const c of cmds) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }
+      const listed = new Set(cmds.map((c) => c.name.toLowerCase()));
+      const waiting = files.filter((f) => !listed.has(f.name.toLowerCase()));
+      const row = (name, about, file, prefix = "/") => el("div", { class: "cx-skill" },
+        el("div", { class: "cx-skill-text" }, el("b", {}, `${prefix}${name}`), about ? el("small", {}, about) : null,
+          file ? el("code", { title: file.path }, `${SKILL_SCOPES[file.scope] || ""} · ${file.path}`) : null),
+        file ? el("button", { class: "btn small", type: "button", onclick: () => { dialog.close(); openFilePreview(file.path); } }, "Open") : null);
+      const sections = [];
+      if (waiting.length) {
+        sections.push(el("h3", {}, "Added, not loaded yet"), el("p", { class: "cx-use-note" }, `${who} picks these up when it starts afresh (Codoh does that between replies).`),
+          ...waiting.map((f) => row(f.name, f.about, f, "")));
+      }
+      for (const [group, list] of groups) {
+        sections.push(el("h3", {}, group), ...list.map((c) => row(c.name, c.about, byName.get(c.name.toLowerCase()), (c.insert || "").startsWith("$") ? "$" : "/")));
+      }
+      if (!cmds.length && !waiting.length) {
+        sections.push(el("p", { class: "cx-use-note" }, data.commands && data.commands.loading ? `Asking ${who}…` : `${who} hasn't listed any yet: it does once the chat has started.`));
+      }
+      const places = (data.places || []).map((p) => el("div", { class: "cx-skill-place" },
+        el("span", {}, el("b", {}, SKILL_SCOPES[p.scope] || p.scope), el("code", {}, p.path)),
+        p.exists ? el("button", { class: "btn small", type: "button", onclick: () => call("codoh_reveal", p.path) }, icon("folder", "small"), "Open the folder") : el("small", {}, "Not made yet")));
+      body.replaceChildren(addSkillForm(chatId, data, () => dialog.close()), ...sections,
+        places.length ? el("h3", {}, "Where they live") : null, ...places,
+        el("p", { class: "cx-use-note" }, "To remove one, delete its folder: Codoh never deletes skills."));
+      if (data.commands && data.commands.loading) setTimeout(draw, 1500);
+    };
+    draw();
+  }
+
+  function addSkillForm(chatId, data, done) {
+    const name = el("input", { class: "cx-input-line", placeholder: "review-api", "aria-label": "The skill's name", spellcheck: "false", maxlength: "64" });
+    const when = el("input", { class: "cx-input-line", placeholder: "Use when the user asks to review an API change", "aria-label": "When to use it" });
+    const scope = el("select", { "aria-label": "For" }, ...(data.places || []).filter((p) => p.scope !== "other").map((p) => el("option", { value: p.scope }, SKILL_SCOPES[p.scope] || p.scope)));
+    const add = el("button", { class: "btn primary small", type: "button", onclick: async () => {
+      add.disabled = true;
+      const res = await call("codoh_add_skill", chatId, name.value.trim(), when.value.trim(), scope.value);
+      add.disabled = false;
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't add it.", true); return; }
+      toast(`Added ${name.value.trim()}: write its steps, then use it with /${name.value.trim()}`);
+      done();
+      openFilePreview(res.path);
+    } }, icon("plus", "small"), "Add a skill");
+    name.addEventListener("input", () => { name.value = name.value.toLowerCase().replace(/\s+/g, "-"); });
+    return el("div", { class: "cx-skill-add" },
+      el("h3", {}, "Add a skill"),
+      el("div", { class: "cx-skill-add-row" }, name, when, scope, add),
+      el("small", { class: "cx-use-note" }, "Codoh writes a SKILL.md to fill in: its steps, the commands to run, what to check."));
   }
 
   /* ---------- how full the context is (story 307) ---------- */

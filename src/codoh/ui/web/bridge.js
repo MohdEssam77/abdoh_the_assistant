@@ -535,6 +535,13 @@ function demoRoute(chat, text, route) {
     },
     codoh_stop: async (id) => { demoStop(codoh.chats[id]); return { ok: true }; },
     codoh_context: async (id) => ({ ok: true, context: demoContext(codoh.chats[id]), agent: "claude" }),
+    codoh_skills: async () => ({ ok: true, agent: "claude", commands: { agent: "claude", known: true, loading: false, items: DEMO_COMMANDS },
+      places: [{ scope: "project", path: "C:\\Users\\sam\\code\\weather-app\\.claude\\skills", exists: true },
+        { scope: "user", path: "C:\\Users\\sam\\.claude\\skills", exists: true }],
+      files: [{ name: "release-notes-weather", about: "Write the release notes for the weather app.", scope: "project", path: "C:\\Users\\sam\\code\\weather-app\\.claude\\skills\\release-notes-weather\\SKILL.md" },
+        { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", scope: "user", path: "C:\\Users\\sam\\.claude\\skills\\commit-tidy\\SKILL.md" }] }),
+    codoh_add_skill: async (id, name, useWhen, scope) => (/^[a-z0-9-]+$/.test(name) && useWhen
+      ? { ok: true, path: "src/long.ts" } : { ok: false, error: "A skill's name is small letters, digits and dashes, like review-api." }),
     codoh_clear: async (id) => {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));
