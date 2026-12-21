@@ -430,6 +430,43 @@ async def check_context(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
     return [f"Codoh's context ring: {line}" for line in found]
 
 
+async def check_skills(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """/skills opens the agent's skills by group with where they live; a bad name is refused
+    and a good one opens its SKILL.md (story 308)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.click()
+        await box.type("/skills")
+        await box.press("Enter")
+        await page.locator(".cx-skill").first.wait_for()
+        heads = await page.locator(".cx-skills h3").all_text_contents()
+        for want in ("Add a skill", "Built in", "This project", "Where they live"):
+            if want not in heads:
+                found.append(f"no {want!r} part ({heads})")
+        if await page.locator(".cx-skill button", has_text="Open").count() != 2:
+            found.append("the skills with a file have no Open")
+        add = page.locator(".cx-skill-add")
+        await add.locator("input").first.fill("bad/name")
+        await add.locator("input").nth(1).fill("Use when it rains")
+        await add.locator("button", has_text="Add a skill").click()
+        if not await page.locator(".toast", has_text="small letters").count():
+            found.append("a bad name wasn't refused")
+        await add.locator("input").first.fill("rain-check")
+        await add.locator("button", has_text="Add a skill").click()
+        try:
+            await page.locator(".cx-pv-tab", has_text="long.ts").wait_for(timeout=4000)
+        except Exception:
+            found.append("the new SKILL.md didn't open in Preview")
+        await context.close()
+    return [f"Codoh's Skills: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -451,6 +488,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_watch_dialog(browser, gate, at)
         found += await check_slash_menu(browser, gate, at)
         found += await check_context(browser, gate, at)
+        found += await check_skills(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
