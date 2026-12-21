@@ -467,6 +467,48 @@ async def check_skills(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return [f"Codoh's Skills: {line}" for line in found]
 
 
+async def check_edit_from_here(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A reply's "files changed" opens its diff; Edit from here offers both choices, puts the
+    message back in the box and cuts the chat; Undo brings it back (story 309)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.locator(".cx-reply-changes-btn").click()
+        try:
+            await page.locator(".cx-reply-view .cx-scm-file").first.wait_for(timeout=3000)
+            shown = ".cx-reply-diff .cx-diff, .cx-reply-diff table, .cx-reply-diff pre"
+            await page.locator(shown).first.wait_for(timeout=3000)
+        except Exception:
+            found.append("the reply's changes didn't show")
+        await page.keyboard.press("Escape")
+        users = page.locator(".cx-msg.user")
+        before = await users.count()
+        await users.nth(1).hover()
+        await users.nth(1).locator("button[aria-label='Edit from here']").click()
+        dialog = page.locator(".modal")
+        await dialog.wait_for()
+        for label in ("Keep the files as they are", "Take back the files too"):
+            if not await dialog.locator("button", has_text=label).count():
+                found.append(f"no {label!r}")
+        if "changed by hand since" not in await dialog.inner_text():
+            found.append("no warning for a file changed by hand")
+        await dialog.locator("button", has_text="Take back the files too").click()
+        await page.locator(".toast", has_text="Undo").wait_for()
+        if await users.count() != before - 1:
+            found.append(f"{await users.count()} messages after the cut (from {before})")
+        if not (await page.locator("#cx-input").input_value()).startswith("Double-check"):
+            found.append("the message didn't come back to the box")
+        await page.locator(".toast button", has_text="Undo").click()
+        back = f"document.querySelectorAll('.cx-msg.user').length === {before}"
+        await page.wait_for_function(back)
+        await context.close()
+    return [f"Codoh's Edit from here: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -489,6 +531,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_slash_menu(browser, gate, at)
         found += await check_context(browser, gate, at)
         found += await check_skills(browser, gate, at)
+        found += await check_edit_from_here(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
