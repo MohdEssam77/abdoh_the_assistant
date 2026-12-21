@@ -837,6 +837,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
   the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
+- **Fork a chat**: `/fork` (or **Fork** in the chat's ⋯ menu) makes a new chat, "Fork of …",
+  in the same folder with the same model and the conversation so far; the first chat stays as it
+  is. **Fork from here**, on a reply's "Done" line or by one of your messages, keeps the
+  conversation up to that reply. Claude Code and Codex go on in their own copy of the session
+  (from any reply), Antigravity too from the last reply; otherwise the agent starts afresh with
+  a summary of what was kept. Not from the end while a reply is running.
 - **How full the context is**: a small ring by the send button fills as the chat's context
   does (amber from 70%, red from 90%); hover it for "38k of 1M tokens (4%)". Click it (or type
   `/context`) for the **Context** panel: what fills it (for Claude Code: system prompt, tools,

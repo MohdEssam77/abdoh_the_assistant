@@ -556,6 +556,17 @@ function demoRoute(chat, text, route) {
       if (demoCut && demoCut.id === id) { codoh.chats[id].items.push(...demoCut.items); demoCut = null; }
       return { ok: true };
     },
+    codoh_fork: async (id, itemId) => {
+      const chat = codoh.chats[id];
+      const at = itemId ? chat.items.findIndex((i) => i.id === itemId) : chat.items.length - 1;
+      let end = chat.items.findIndex((i, n) => n > at && i.kind === "user");
+      if (end < 0) end = chat.items.length;
+      while (end > 0 && chat.items[end - 1].kind === "note") end -= 1;
+      const fork = { ...chat, id: `demo-fork-${Object.keys(codoh.chats).length}`, title: `Fork of ${chat.title}`, title_by: "fork", updated: Date.now() / 1000, running: false,
+        items: [...chat.items.slice(0, end), item("note", { text: `Forked from “${chat.title}”. What follows happens only here.` })] };
+      codoh.chats[fork.id] = fork;
+      return { ok: true, chat: summaryOf(fork) };
+    },
     codoh_clear: async (id) => {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));

@@ -75,6 +75,13 @@ happened since, oldest first. The files on disk are as it left them.)
 (End of the summary.)
 
 """
+# A fork, or Edit from here, with an agent that can't copy or cut its session (stories 309, 310)
+AGAIN = """(This chat goes on in a new session of yours: here is what happened in it so far, \
+oldest first, each part with who did it. Look at the files on disk for how they are now.)
+{lines}
+(End of the summary.)
+
+"""
 WHICH_MODEL = "Which one: {names}?"
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 # Codex for the ChatGPT plan (agents/codex_setup.py), by its state
@@ -189,11 +196,21 @@ def who(by: dict | None, plan: bool = True) -> str:
     return f"{agent} ({inside})" if inside else agent
 
 
+# Fork (story 310): the agents that copy their own session; the note at the top of a fork
+FORKABLE = ("claude", "codex", "antigravity")
+FORKED = "Forked from “{title}”. What follows happens only here."
+
+
 def summary(
-    items: list[dict], before: str, chars: int = SUMMARY_CHARS, rejoin: bool = False
+    items: list[dict],
+    before: str,
+    chars: int = SUMMARY_CHARS,
+    rejoin: bool = False,
+    again: bool = False,
 ) -> str:
     """The chat in lines, for the agent that takes it over (the latest kept), each part with
-    who did it. `rejoin`: for an agent that worked on it before (only what came since)."""
+    who did it. `rejoin`: for an agent that worked on it before (only what came since);
+    `again`: the same agent in a new session (a fork, Edit from here)."""
     lines = []
     for item in items:
         kind = item.get("kind")
@@ -213,7 +230,8 @@ def summary(
         if total > chars:
             break
         text.append(line)
-    return (REJOIN if rejoin else HANDOFF).format(before=before, lines="\n".join(reversed(text)))
+    template = AGAIN if again else REJOIN if rejoin else HANDOFF
+    return template.format(before=before, lines="\n".join(reversed(text)))
 
 
 def _cfg_code_path(cfg) -> str:
@@ -2804,6 +2822,8 @@ class Codoh:
                     agent.resume_at = cut["at"]
                 if cut.get("turns") and hasattr(agent, "rollback_turns"):
                     agent.rollback_turns = int(cut["turns"])
+                if cut.get("fork") and hasattr(agent, "fork"):
+                    agent.fork = True
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
@@ -2884,6 +2904,92 @@ class Codoh:
         if proc is not None:
             proc.close()
         return {"ok": True}
+
+    # ----- Fork (story 310) -----
+
+    def _mark_done(self, chat: Chat, added: list[dict], uuid: str) -> None:
+        """A reply's "done" keeps which session it was in (and for Claude Code, where it ended),
+        so a fork from it can be the agent's own copy of that session."""
+        session = chat.data["sessions"].get(chat.key, {}).get("session", "")
+        for item in added:
+            if item.get("kind") == "done" and session:
+                item["session"], item["key"] = session, chat.key
+                if uuid:
+                    item["uuid"] = uuid
+
+    def fork(self, chat_id: str, item_id: str = "") -> dict:
+        """/fork, or Fork from here: a new chat in the same folder with the same model, holding
+        the conversation up to that message's reply (the whole chat without `item_id`). The
+        agent's own copy of its session when it can; otherwise a summary to start from."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat isn't there any more."}
+        with chat.lock:
+            items = chat.items
+            end = len(items)
+            if item_id:
+                at = next((n for n, i in enumerate(items) if i["id"] == item_id), None)
+                if at is None:
+                    return {"ok": False, "error": "That message isn't there any more."}
+                end = next((n for n in range(at + 1, len(items)) if self._turn_start(items[n])),
+                           len(items))  # fmt: skip
+            if chat.running and end == len(items):
+                return {"ok": False, "error": "Wait for the reply to end, or fork from an "
+                        "earlier message."}  # fmt: skip
+            kept = [copy.deepcopy(i) for i in items[:end]
+                    if not (i.get("kind") == "user" and i.get("state") == "queued")]  # fmt: skip
+            while kept and kept[-1].get("kind") == "note":  # "Now with ...": the next turn's
+                kept.pop()
+            if not any(i.get("kind") == "user" for i in kept):
+                return {"ok": False, "error": "There's nothing to fork yet."}
+            sessions, handoff = self._fork_sessions(chat, kept, items[end:])
+            source = chat.data
+            title = source.get("title") or NEW_CHAT
+            fresh = int(source.get("fresh_at", 0) or 0)
+        now = self._now()
+        same = ("folder", "target", "agent", "account", "model", "mode", "effort", "where")
+        data = {key: copy.deepcopy(source.get(key)) for key in same}
+        data.update({"id": new_id(), "title": f"Fork of {title}"[:120], "title_by": "fork",
+                     "created": now, "updated": now, "sessions": sessions, "items": kept,
+                     "fork_of": chat_id})  # fmt: skip
+        if handoff:
+            data["handoff"] = handoff
+        if 0 < fresh <= len(kept):
+            data["fresh_at"] = fresh
+        forked = Chat(data)
+        forked.add("note", text=FORKED.format(title=title))
+        self.store.save(data)
+        with self._lock:
+            self._chats[data["id"]] = forked
+        return {"ok": True, "chat": forked.summary()}
+
+    @staticmethod
+    def _turn_start(item: dict) -> bool:
+        """A message of the user's that began a turn (not an answer to a question, not queued)."""
+        return (item.get("kind") == "user" and not item.get("answer_to")
+                and item.get("state") not in ("queued", "not_sent"))  # fmt: skip
+
+    def _fork_sessions(self, chat: Chat, kept: list[dict], later: list[dict]) -> tuple[dict, str]:
+        """The fork's agent session: Claude Code's copy up to the kept reply (--fork-session,
+        --resume-session-at), Codex's thread/fork (rolled back past the later turns),
+        Antigravity's session/fork from the end; else a summary of what's kept."""
+        agent = chat.data.get("agent", "")
+        sid = chat.data["sessions"].get(chat.key, {}).get("session", "")
+        if sid and agent in FORKABLE:
+            if not later:
+                return {chat.key: {"session": sid, "cut": {"fork": True}}}, ""
+            last = next((i for i in reversed(kept) if i.get("kind") == "done"), None)
+            same = last is not None and last.get("session") == sid and last.get("key") == chat.key
+            if same and agent == "claude" and last.get("uuid"):
+                return {chat.key: {"session": sid, "cut": {"fork": True, "at": last["uuid"]}}}, ""
+            if same and agent == "codex":
+                turns = sum(1 for i in later if i.get("kind") == "done" and i.get("session") == sid)
+                cut = {"fork": True, "turns": turns}
+                return {chat.key: {"session": sid, "cut": cut}}, ""
+        fresh = int(chat.data.get("fresh_at", 0) or 0)
+        if not any(i.get("kind") == "assistant" for i in kept[fresh:]):
+            return {}, ""
+        return {}, summary(kept[fresh:], who(chat.by), again=True)
 
     # ----- checkpoints: what each reply changed, and Edit from here (story 309) -----
 
@@ -3048,7 +3154,8 @@ class Codoh:
         data["sessions"] = kept_sessions
         data.pop("handoff", None)
         if not kept_sessions and any(i.get("kind") == "assistant" for i in chat.items):
-            data["handoff"] = summary(chat.items[int(data.get("fresh_at", 0) or 0) :], who(chat.by))
+            fresh = int(data.get("fresh_at", 0) or 0)
+            data["handoff"] = summary(chat.items[fresh:], who(chat.by), again=True)
 
     def rewind_undo(self, chat_id: str, undo_id: str) -> dict:
         """Undo, right after Edit from here: the conversation and the files come back."""
@@ -4636,7 +4743,9 @@ class Codoh:
                     if event.get("uuid"):  # Claude Code: where this reply ended (story 309)
                         chat.data["sessions"].setdefault(chat.key, {})["at"] = event["uuid"]
                     self._turn_over(chat)
+                    upto = len(chat.items)
                     resend = self._done(chat, event)
+                    self._mark_done(chat, chat.items[upto:], event.get("uuid", ""))
                     if resend is None and not chat.section:
                         self._after_reply(chat)
                 if resend is None:

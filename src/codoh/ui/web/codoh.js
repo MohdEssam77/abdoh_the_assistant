@@ -724,7 +724,9 @@
           item.state ? reactionNode(item) : null,
           ["queued", "pending", "deciding", "on_card"].includes(item.state) ? null
             : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
-              "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small"))));
+              "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small")),
+              el("button", { class: "cx-icon-btn", type: "button", title: "Fork from here: a new chat with the conversation up to this message's reply",
+                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small"))));
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
@@ -753,7 +755,9 @@
       case "cloud":
         return cloudNode(item);
       case "done":
-        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`);
+        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`,
+          el("button", { class: "cx-done-fork", type: "button", title: "A new chat with the conversation up to here; this one stays as it is",
+            onclick: () => forkChat(item.id) }, icon("branch", "small"), "Fork from here"));
       case "steps":
         return planCard(item);
       case "plan":
@@ -1612,6 +1616,7 @@
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
       open ? { label: "Skills", line: `${agentName(chat.agent)}'s skills and commands`, icon: "sparkle", run: () => openSkills() } : null,
+      open && !chat.running ? { label: "Fork", line: "A new chat that goes on from here", icon: "branch", run: () => forkChat() } : null,
       !open ? null : stepsShown()  // how the chat on screen is shown
         ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
         : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
@@ -2483,10 +2488,20 @@
     { name: "skills", about: "The agent's skills and commands; add one", run: () => openSkills() },
     { name: "usage", about: "How much of your plans is used", run: () => openUsage(pillOr("cx-model-pill")) },
     { name: "clear", about: "A fresh start: the agent forgets this chat; the messages stay here", run: () => clearChat() },
+    { name: "fork", about: "A new chat that goes on from here; this one stays as it is", run: () => forkChat() },
     { name: "model", about: "Pick the model for this chat", run: () => modelMenu({ currentTarget: pillOr("cx-model-pill") }) },
     { name: "effort", about: "How hard it thinks", run: () => effortMenu({ currentTarget: pillOr("cx-effort-pill") }) },
     { name: "mode", about: "Ask first, edit on its own, plan, or full access", run: () => modeMenu({ currentTarget: pillOr("cx-mode-pill") }) },
   ];
+
+  /* Fork (story 310): a new chat with the conversation so far, or up to a message's reply. */
+  async function forkChat(itemId = "") {
+    const res = await call("codoh_fork", C.chatId, itemId);
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't fork the chat.", true); return; }
+    await refreshState();
+    await openChat(res.chat.id);
+    toast("Forked: what you say here stays in this chat.");
+  }
 
   async function clearChat() {
     const res = await call("codoh_clear", C.chatId);

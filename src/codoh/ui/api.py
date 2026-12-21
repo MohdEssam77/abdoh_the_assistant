@@ -403,6 +403,10 @@ class CodohApi:
     def codoh_rewind_undo(self, chat_id: str, undo_id: str) -> dict:
         return self._manager.rewind_undo(str(chat_id), str(undo_id))
 
+    def codoh_fork(self, chat_id: str, item_id: str = "") -> dict:
+        """/fork and Fork from here: a new chat with the conversation so far (story 310)."""
+        return self._manager.fork(str(chat_id), str(item_id or ""))
+
     def codoh_clear(self, chat_id: str) -> dict:
         """/clear: a fresh session for the chat's agent (story 306)."""
         return self._manager.clear(str(chat_id))

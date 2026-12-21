@@ -486,6 +486,11 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-mention small { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .cx-mention:hover, .cx-mention.on { background: var(--accent-soft); }
 .cx-mention-empty { padding: 8px 10px; color: var(--muted); font-size: 12.5px; }
+/* Fork (story 310) */
+.cx-done-fork { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 6px; border: 0; border-radius: 6px; background: none; color: var(--faint); font: inherit; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.cx-done:hover .cx-done-fork, .cx-done-fork:focus-visible { opacity: 1; }
+.cx-done-fork:hover { color: var(--text); background: var(--hover); }
+.cx-msg-tools { display: flex; flex-direction: column; gap: 2px; }
 /* Checkpoints (story 309) */
 .cx-msg.user { position: relative; }
 .cx-msg-tools { position: absolute; left: -34px; top: 4px; opacity: 0; transition: opacity .12s; }
