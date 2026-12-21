@@ -834,6 +834,10 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   History) or the terminal to resize it; drag far enough and it closes. **Ctrl+B** hides the
   chats list (a dot on its button shows other chats still working), **Ctrl+`** the terminal,
   and the right pane can fill the window (Esc brings it back). Sizes are kept.
+- **Files and Preview follow the disk**: a file added, deleted, renamed or saved outside Codoh
+  (Explorer, another editor) shows within 2 seconds, or at once when you come back to Codoh's
+  window. Open folders stay open; a folder deleted outside closes. Only what changed is read
+  again, and nothing is checked while the pane is closed.
 - **Markdown files read as documents**: a `.md` file opens in Preview as a page, with an
   outline, tables, code and pictures; **Source** shows the text.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each

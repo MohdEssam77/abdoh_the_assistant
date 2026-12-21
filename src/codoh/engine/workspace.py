@@ -82,6 +82,58 @@ def lang_for(path: Path) -> str:
     return _LANG_BY_EXT.get(path.suffix.lower(), "")
 
 
+STAMP_ENTRIES = 4000
+
+
+def _dir_stamp(target: Path) -> str:
+    """What one folder holds, as a short hash: its names, and each file's size and time."""
+    import hashlib
+
+    seen: list[str] = []
+    try:
+        with os.scandir(target) as it:
+            for entry in it:
+                if len(seen) >= STAMP_ENTRIES:
+                    break
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in IGNORE_DIRS:
+                            seen.append(f"d:{entry.name}")
+                        continue
+                    st = entry.stat(follow_symlinks=False)  # free on Windows: scandir has it
+                    seen.append(f"f:{entry.name}:{st.st_size}:{st.st_mtime_ns}")
+                except OSError:
+                    continue
+    except OSError:
+        return ""
+    seen.sort()
+    return hashlib.blake2b("\n".join(seen).encode("utf-8", "replace"), digest_size=8).hexdigest()
+
+
+def stamps(folder: Path, rels: list[str], file: str = "") -> dict:
+    """Cheap signs of change for the files panel (asked every few seconds): one stamp per
+    folder shown in the tree ("" = gone) and one for the file in the preview, so a file
+    added, deleted, renamed or saved outside Codoh shows at once."""
+    root = Path(folder)
+    if not root.is_dir():
+        return {"ok": False, "error": "That folder doesn't exist."}
+    root_resolved = root.resolve()
+    dirs: dict[str, str] = {}
+    for rel in list(dict.fromkeys(str(r or "") for r in rels or [""]))[:64]:
+        target = root_resolved if not rel.strip() else codoh_git.inside(root_resolved, rel)
+        dirs[rel] = _dir_stamp(target) if target is not None and target.is_dir() else ""
+    file_stamp = ""
+    if str(file or "").strip():
+        target = codoh_git.inside(root_resolved, str(file))
+        try:
+            if target is not None and target.is_file():
+                st = target.stat()
+                file_stamp = f"{st.st_size}:{st.st_mtime_ns}"
+        except OSError:
+            file_stamp = ""
+    return {"ok": True, "dirs": dirs, "file": file_stamp}
+
+
 def resolve_inside(folder: Path, path: str) -> Path | None:
     """Resolve `path` strictly inside `folder`, stripping common git diff a/ b/ prefixes
     only when the raw path doesn't exist inside `folder`."""

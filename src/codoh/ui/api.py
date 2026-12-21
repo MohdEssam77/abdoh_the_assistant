@@ -419,6 +419,13 @@ class CodohApi:
     def codoh_tree(self, folder: str, rel: str = "") -> dict:
         return self._manager.tree(str(folder or ""), str(rel or ""))
 
+    def codoh_tree_many(self, folder: str, rels: list | None = None) -> dict:
+        return self._manager.tree_many(str(folder or ""), [str(r or "") for r in rels or [""]])
+
+    def codoh_tree_stamps(self, folder: str, rels: list | None = None, file: str = "") -> dict:
+        names = [str(r or "") for r in rels or [""]]
+        return self._manager.tree_stamps(str(folder or ""), names, str(file or ""))
+
     def codoh_read_doc(self, folder: str, path: str) -> dict:
         return self._manager.read_document(str(folder or ""), str(path or ""))
 

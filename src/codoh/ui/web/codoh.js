@@ -2759,7 +2759,7 @@
   }
 
   function refreshInspector() {
-    if (C.inspectorTab === "files") { C.treeCache.clear(); loadTree(""); }
+    if (C.inspectorTab === "files") reloadTree();
     else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1, 300, C.preview.focusEnd || 0);
     else if (C.inspectorTab === "changes") loadChanges();
   }
@@ -2789,6 +2789,7 @@
       const input = $("#cx-tree-search");
       if (input) input.value = "";
     }
+    if (!rel && !C.treeCache.has("") && C.treeOpen.size) return reloadTree();  // keep the open folders
     if (!C.treeCache.has(rel)) {
       const result = await call("codoh_tree", C.chat.folder, rel);
       if (!result || !result.ok) {
@@ -2799,6 +2800,72 @@
       C.treeCache.set(rel, result.entries || []);
     }
     drawTree();
+  }
+
+  /* The tree again from the disk: the top and every open folder, with one look at git.
+     An open folder that's gone closes. */
+  async function reloadTree() {
+    if (!C.chat) return;
+    const folder = C.chat.folder;
+    if (C.treeFolder !== folder) return loadTree("");
+    const rels = ["", ...C.treeOpen];
+    const res = await call("codoh_tree_many", folder, rels);
+    if (!res || !res.ok || !C.chat || C.chat.folder !== folder) return;
+    const cache = new Map();
+    for (const rel of rels) {
+      const listed = res.dirs && res.dirs[rel];
+      if (listed && listed.ok) cache.set(rel, listed.entries || []);
+      else if (rel) C.treeOpen.delete(rel);
+    }
+    C.treeCache = cache;
+    if (C.inspectorTab !== "files") return;
+    if (C.treeFilter.trim()) { loadTreeSearch(); return; }
+    const root = res.dirs && res.dirs[""];
+    const list = $("#cx-tree-list");
+    if (!cache.has("") && list) list.replaceChildren(el("p", { class: "cx-side-empty" }, (root && root.error) || "Couldn't read folder."));
+    else drawTree();
+  }
+
+  /* The previewed file again, where you were reading: it was saved, deleted or moved outside. */
+  async function reloadPreview() {
+    const p = C.preview;
+    if (!p || !p.path) return;
+    const body = $("#cx-pane-preview .cx-prev-body");
+    const top = body ? body.scrollTop : 0;
+    await openFilePreview(p.path, p.focus || 1, 300, p.focusEnd || 0, true);
+    const again = $("#cx-pane-preview .cx-prev-body");
+    if (again) again.scrollTop = top;
+  }
+
+  /* The files panel follows the disk (a file deleted in Explorer goes, one saved in an editor
+     reloads): every 2 s while it shows, and when Codoh's window comes back, it asks for cheap
+     stamps of the folders in the tree and of the previewed file, and reloads only what changed. */
+  function watchFiles(soon = false) {
+    clearTimeout(C.filesTimer);
+    if (C.visible) C.filesTimer = setTimeout(checkFiles, soon ? 0 : 2000);
+  }
+
+  async function checkFiles() {
+    try {
+      if (C.visible && !document.hidden && C.chat && C.changesOpen) await filesChanged();
+    } catch (e) { /* the next check tries again */ }
+    watchFiles();
+  }
+
+  async function filesChanged() {
+    const folder = C.chat.folder;
+    const tree = C.inspectorTab === "files" && C.treeFolder === folder && C.treeCache.has("");
+    const file = C.inspectorTab === "preview" && C.preview && C.preview.path ? C.preview.path : "";
+    const rels = tree ? [...C.treeCache.keys()] : [];
+    if (!rels.length && !file) return;
+    const res = await call("codoh_tree_stamps", folder, rels, file);
+    if (!res || !res.ok || !C.chat || C.chat.folder !== folder) return;
+    const before = C.stamps && C.stamps.folder === folder ? C.stamps : { dirs: {} };
+    const dirsMoved = rels.some((r) => r in before.dirs && before.dirs[r] !== res.dirs[r]);
+    const fileMoved = file && before.path === file && before.file !== res.file;
+    C.stamps = { folder, dirs: { ...before.dirs, ...res.dirs }, path: file || before.path, file: file ? res.file : before.file };
+    if (dirsMoved) await reloadTree();
+    if (fileMoved) await reloadPreview();
   }
 
   async function loadTreeSearch() {
@@ -2884,23 +2951,26 @@
     toast(`Attached ${res.attachment.name}`);
   }
 
-  async function openFilePreview(relPath, line = 1, limit = 300, end = 0) {
+  async function openFilePreview(relPath, line = 1, limit = 300, end = 0, quiet = false) {
     if (!C.chat) return;
     const rel = toRelPath(relPath);
     line = Number(line || 1);
     end = Number(end || 0) > line ? Number(end) : 0;
     if (end) limit = Math.max(limit, end - line + 120);  // the whole block, and some around it
-    C.inspectorTab = "preview";
-    C.changesOpen = true;
-    syncInspectorChips();
-    const pane = $("#cx-pane-preview");
-    if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+    if (!quiet) {  // quiet: the same file again (it changed on the disk), in place
+      C.inspectorTab = "preview";
+      C.changesOpen = true;
+      syncInspectorChips();
+      const pane = $("#cx-pane-preview");
+      if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+    }
     const markdownFile = isMarkdownFile(rel);
     const [result, doc] = await Promise.all([
       call("codoh_read_file", C.chat.folder, rel, end ? Math.round((line + end) / 2) : line, limit),
       markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
     ]);
     if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
+    if (quiet && (C.inspectorTab !== "preview" || !C.preview || C.preview.path !== rel)) return;
     // a line asked for (a file:line link): the source, at that line
     C.docLine = markdownFile && Number(line || 1) > 1;
     if (!result || !result.ok) {
@@ -4745,6 +4815,7 @@
       render();
     }
     watchSetup();
+    watchFiles();
     setTimeout(async () => { const fresh = await call("codoh_models"); if (fresh) C.models = fresh; }, 4000);
   }
 
@@ -4756,8 +4827,13 @@
     clearTimeout(C.timer);
     clearTimeout(C.setupTimer);
     clearTimeout(C.termTimer);
+    clearTimeout(C.filesTimer);
     closeMenu();
   }
+
+  // back from Explorer or an editor: the files panel checks the disk at once
+  window.addEventListener("focus", () => { if (C.visible) watchFiles(true); });
+  document.addEventListener("visibilitychange", () => { if (C.visible && !document.hidden) watchFiles(true); });
 
   /* VS Code's keys while Codoh shows: Ctrl+B the chats list, Ctrl+Alt+B the panel, Ctrl+` the
      terminal; Esc leaves the whole-page panel. */

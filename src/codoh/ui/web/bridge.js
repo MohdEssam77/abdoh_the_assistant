@@ -656,6 +656,12 @@ function demoRoute(chat, text, route) {
         "src/lib/units.ts", "src/lib/fetchWeather.ts", "tests/daycard.test.tsx", "docs/architecture.md", "public/icon.svg"],
       states: { "src/forecast.ts": "changed", "src/forecast.test.ts": "new" },
     }),
+    codoh_tree_many: async (folder, rels = [""]) => {
+      const dirs = {};
+      for (const rel of rels) dirs[rel] = await api.codoh_tree(folder, rel);
+      return { ok: true, dirs };
+    },
+    codoh_tree_stamps: async (folder, rels = [""], file = "") => ({ ok: true, dirs: Object.fromEntries(rels.map((r) => [r, "demo"])), file: file ? "demo" : "" }),
     codoh_find_files: async (folder, query = "") => ({
       ok: true, query,
       files: [

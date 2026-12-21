@@ -1093,6 +1093,24 @@ class Codoh:
         statuses = self._git_statuses(root) if root.is_dir() else {}
         return workspace.list_dir(root, rel, statuses=statuses)
 
+    def tree_many(self, folder: str, rels: list[str]) -> dict:
+        """Several folders of the tree at once, with one look at git (the live refresh)."""
+        from codoh.engine import workspace
+
+        root = Path(str(folder or ""))
+        if not root.is_dir():
+            return {"ok": False, "error": "That folder doesn't exist."}
+        statuses = self._git_statuses(root)
+        listed: dict[str, dict] = {}
+        for rel in list(dict.fromkeys(str(r or "") for r in rels or [""]))[:64]:
+            listed[rel] = workspace.list_dir(root, rel, statuses=statuses)
+        return {"ok": True, "dirs": listed}
+
+    def tree_stamps(self, folder: str, rels: list[str], file: str = "") -> dict:
+        from codoh.engine import workspace
+
+        return workspace.stamps(Path(str(folder or "")), rels, file)
+
     def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
         from codoh.engine import workspace
 
