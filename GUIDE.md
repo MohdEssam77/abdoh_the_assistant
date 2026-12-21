@@ -646,7 +646,7 @@ listens with Windows' default one. What you say shows grey while it's still bein
 stop, Codoh's orchestrator AI tidies it into a clear message (punctuation, sentences a pause cut
 in two joined again, brackets and bullet points where you listed things; never new content),
 and it turns white. Press Enter during the tidy-up and it's sent as soon as it's done (at most a
-few seconds; if the AI is slow the text stays as you said it). Typing into it keeps your own
+9 seconds; when the AI is slower, or you press Esc, the text stays as you said it). Typing into it keeps your own
 words. "Tidy up voice typing with AI" turns this off; the phone does the same.
 
 **The message box** is as wide as the chat. Its controls stay on one row: when the window is
