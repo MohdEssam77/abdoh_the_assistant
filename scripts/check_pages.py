@@ -4,7 +4,8 @@ Opens each page of Abdoh and of Codoh with the made-up demo data (?demo) and wit
 install (?demo=empty: nothing made yet, values Python sends as null), in Microsoft Edge without
 a window, and prints any page whose text has one of those words, that stayed (nearly) empty, or
 whose scripts failed. It also checks Codoh's message box at a few window sizes: as wide as the
-chat, all its buttons on one row, and a tall box keeping its height after a pick. No Abdoh,
+chat, all its buttons on one row, and a tall box keeping its height after a pick; and Abdoh's
+connector watch asking for fields, not JSON. No Abdoh,
 Codoh, microphone or account needed.
 Usage: python scripts/check_pages.py   (exits 1 when it found one)
 """
@@ -295,6 +296,52 @@ async def check_preview_tabs(browser, gate: asyncio.Semaphore, at: dict[str, str
     return found
 
 
+async def check_watch_dialog(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Watching a connector asks for its details as fields, never JSON, and Choose… lists the
+    user's GitHub repositories: picking one fills owner and repo (story 305A)."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1100, "height": 760})
+        page = await context.new_page()
+        found: list[str] = []
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['abdoh']}?demo&page=browser", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.click("#br-watch")
+        dialog = page.locator(".modal-back").last
+        await dialog.locator("[data-name=repo]").wait_for()
+        if "JSON" in await dialog.inner_text():
+            found.append("the dialog still asks for JSON")
+        await dialog.locator("button", has_text="Choose…").first.click()
+        await dialog.locator(".browser-pick-item").first.wait_for()
+        shown = await dialog.locator(".browser-pick-item").count()
+        if shown < 3:
+            found.append(f"Choose… listed {shown} repositories")
+        await dialog.locator(".browser-picker input").fill("thes")
+        await page.wait_for_function("document.querySelectorAll('.browser-pick-item').length === 1")
+        await dialog.locator(".browser-picker input").press("Enter")
+        got = (
+            await dialog.locator("[data-name=owner]").input_value(),
+            await dialog.locator("[data-name=repo]").input_value(),
+        )
+        if got != ("sara-dev", "thesis"):
+            found.append(f"picking a repository filled {got}")
+        if await dialog.locator(".browser-picker").count():
+            found.append("the list stayed open after a pick")
+        await dialog.locator("select").nth(1).select_option("list_pull_requests")
+        state = dialog.locator("select[data-name=state] option")
+        if await state.count() != 4:
+            found.append(f"state's list has {await state.count()} options, not Any + 3")
+        if await dialog.locator("[data-name=repo]").input_value() != "thesis":
+            found.append("the repository was lost when the tool changed")
+        await dialog.locator("[data-name=repo]").fill("")
+        await dialog.locator("textarea").fill("Tell me about new pull requests")
+        await dialog.locator("button", has_text="Watch it").click()
+        if not await page.locator(".toast", has_text="Fill in Repo").count():
+            found.append("saving without a repository didn't ask for it")
+        await context.close()
+    return [f"Abdoh's watch dialog: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -313,6 +360,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_whole_file(browser, gate, at)
         found += await check_refresh(browser, gate, at)
         found += await check_preview_tabs(browser, gate, at)
+        found += await check_watch_dialog(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
