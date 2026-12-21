@@ -189,6 +189,66 @@ async def check_whole_file(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+COUNT_CALLS = """() => {
+  const api = window.pywebview.api;
+  window.__calls = [];
+  for (const name of Object.keys(api)) {
+    const real = api[name];
+    if (typeof real !== 'function' || real.__counted) continue;
+    api[name] = (...args) => { window.__calls.push([name, args[2] || '']); return real(...args); };
+    api[name].__counted = true;
+  }
+}"""
+REFRESH_ASKS = {  # the tab: what its refresh must ask for again
+    "files": ("codoh_tree_many", ""),
+    "preview": ("codoh_read_file", ""),
+    "changes": ("codoh_changes", ""),
+    "history": ("codoh_git", "log"),
+}
+
+
+async def check_refresh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The side panel's refresh reloads every tab, spins, and Preview keeps its place (303)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        view = "demo&chat=demo-4&steps=done&file=src/long.ts:100"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.wait_for_selector("#cx-pane-preview .cx-prev-row.focus", timeout=15000)
+        await page.evaluate(COUNT_CALLS)
+        for tab, (name, op) in REFRESH_ASKS.items():
+            await page.click(f".cx-insp-tab[data-tab={tab}]")
+            await page.wait_for_timeout(400)
+            if tab == "preview":
+                await page.evaluate(
+                    "document.querySelector('#cx-pane-preview .cx-prev-body').scrollTop = 4000"
+                )
+            await page.evaluate("window.__calls = []")
+            await page.click("#cx-insp-refresh")
+            spun = await page.evaluate(
+                "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
+            )
+            await page.wait_for_timeout(900)
+            calls = await page.evaluate("window.__calls")
+            still = await page.evaluate(
+                "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
+            )
+            if not any(c[0] == name and (not op or c[1] == op) for c in calls):
+                found.append(f"Codoh: refresh on {tab} didn't ask for {name} {op} ({calls})")
+            if not spun or still:
+                found.append(f"Codoh: refresh on {tab} didn't spin and stop (spun={spun})")
+            if tab == "preview":
+                top = await page.evaluate(
+                    "document.querySelector('#cx-pane-preview .cx-prev-body').scrollTop"
+                )
+                if abs(top - 4000) > 40:
+                    found.append(f"Codoh: refresh moved Preview from 4000 to {top}px")
+        await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -205,6 +265,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_box(browser, gate, at)
         found += await check_tall_box(browser, gate, at)
         found += await check_whole_file(browser, gate, at)
+        found += await check_refresh(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

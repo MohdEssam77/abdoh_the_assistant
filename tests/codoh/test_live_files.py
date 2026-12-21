@@ -99,8 +99,9 @@ def test_the_page_checks_the_disk_while_the_files_panel_shows():
     js = CODOH_JS.read_text(encoding="utf-8")
     assert 'call("codoh_tree_stamps"' in js and 'call("codoh_tree_many"' in js
     assert 'window.addEventListener("focus"' in js  # back from Explorer: at once
-    # a refresh keeps the open folders (it used to reload only the top)
-    assert 'if (C.inspectorTab === "files") reloadTree();' in js
+    # a refresh keeps the open folders (it used to reload only the top), and every tab has one
+    assert 'if (tab === "files") await (C.treeFilter.trim() ? loadTreeSearch() : reloadTree());' in js
+    assert 'else if (tab === "history") await reloadHistory();' in js
 
 
 def test_the_computers_preview_opens_a_file_outside_the_project_marked_as_outside(world: World):
