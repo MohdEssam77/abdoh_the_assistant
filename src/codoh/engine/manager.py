@@ -2867,9 +2867,26 @@ class Codoh:
             if chat.running or chat.paused or not chat.queue or self._held(chat):
                 return {"ok": True}
             entry = self._pop_queue(chat)
-        return self.send(chat_id, entry["text"], by_voice=entry.get("by_voice", False),
-                         by_phone=entry.get("by_phone", False),
-                         attachments=entry.get("attachments"))  # fmt: skip
+        return self._send_entry(chat, entry)
+
+    def _send_entry(self, chat: Chat, entry: dict) -> dict:
+        """A queued message sent, to the model it was queued for. One that can't go (its
+        folder is gone, ...) waits in the queue again: never lost."""
+        match, before = entry.get("match"), len(chat.items)
+        result = self.send(
+            chat.data["id"],
+            entry["text"],
+            by_voice=entry.get("by_voice", False),
+            by_phone=entry.get("by_phone", False),
+            attachments=entry.get("attachments"),
+            target=f"{match['account']}:{match['model']}" if match else "",
+        )
+        if not result.get("ok") and len(chat.items) == before:
+            with chat.lock:
+                chat.queue.insert(0, entry)
+                chat.paused = True
+                chat.bump()
+        return result
 
     def queue_move(self, chat_id: str, entry_id: str, index: int) -> dict:
         chat = self._chat(chat_id)
@@ -2904,8 +2921,7 @@ class Codoh:
                 chat.queue.insert(0, entry)
                 entry["now"] = True
             return self.stop(chat_id)
-        return self.send(chat_id, entry["text"], by_phone=entry.get("by_phone", False),
-                         attachments=entry.get("attachments"))  # fmt: skip
+        return self._send_entry(chat, entry)
 
     def queue_resume(self, chat_id: str) -> dict:
         """The paused queue (after Stop) goes on: its next message is sent."""
@@ -2918,9 +2934,7 @@ class Codoh:
             if chat.running or not chat.queue:
                 return {"ok": True}
             entry = self._pop_queue(chat)
-        return self.send(chat_id, entry["text"], by_voice=entry.get("by_voice", False),
-                         by_phone=entry.get("by_phone", False),
-                         attachments=entry.get("attachments"))  # fmt: skip
+        return self._send_entry(chat, entry)
 
     def _pop_queue(self, chat: Chat, most: int = 0) -> dict:
         """The next queued message; those after it for the same model go with it, as one
@@ -5055,13 +5069,7 @@ class Codoh:
         if said and kind == "done":
             self._tell_done(said, chat)
         if queued_send is not None:
-            self.send(
-                chat.data["id"],
-                queued_send["text"],
-                by_voice=queued_send.get("by_voice", False),
-                by_phone=queued_send.get("by_phone", False),
-                attachments=queued_send.get("attachments"),
-            )
+            self._send_entry(chat, queued_send)
         elif resend is not None:
             with chat.lock:
                 if isinstance(resend, tuple):
