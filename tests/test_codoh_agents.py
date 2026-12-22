@@ -49,6 +49,14 @@ def test_a_mention_and_the_rest_of_the_message():
     assert mention("@astra fix it", GROUPS) == ([], "@astra fix it", "astra")
 
 
+def test_a_name_on_a_line_of_its_own():
+    found, rest, name = mention("@opus 5.5\nfix the bug\n\nand the docs", GROUPS)
+    assert [m["model"] for m in found] == ["opus"] and name == "opus 5.5"
+    assert rest == "fix the bug\n\nand the docs"
+    assert mention("@opus\n\n> 5 steps", GROUPS)[1] == "> 5 steps"
+    assert mention("@", GROUPS) == ([], "@", "")
+
+
 def test_an_agent_for_each_account():
     assert agent_for("claude") == "claude" and agent_for("chatgpt") == "codex"
 

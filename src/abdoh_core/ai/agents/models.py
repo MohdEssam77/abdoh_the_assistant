@@ -79,13 +79,15 @@ def mention(text: str, groups: list[dict]) -> tuple[list[dict] | None, str, str]
     stripped = str(text or "").lstrip()
     if not stripped.startswith("@"):
         return None, text, ""
-    words = stripped[1:].split(" ")
-    for n in range(min(MAX_WORDS, len(words)), 0, -1):
-        query = " ".join(words[:n]).strip()
+    said = stripped[1:]
+    # the name's words are on the message's first line; what it says may begin on the next one
+    words = list(re.finditer(r"\S+", said.split("\n", 1)[0]))[:MAX_WORDS]
+    for word in reversed(words):
+        query = " ".join(said[: word.end()].split())
         found = find(query, groups)
         if found:
-            return found, " ".join(words[n:]).strip(), query
-    return [], text, words[0]
+            return found, said[word.end() :].strip(), query
+    return [], text, words[0].group() if words else ""
 
 
 # ----- efforts that come as separate models (story 292) -----
