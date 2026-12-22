@@ -996,28 +996,16 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
     gate = asyncio.Semaphore(AT_ONCE)
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=edge)
-        checks = [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
+        steps = [check_box, check_tall_box, check_whole_file, check_refresh, check_preview_tabs,
+                 check_watch_dialog, check_slash_menu, check_context, check_skills,
+                 check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
+                 check_palette, check_recall, check_cloud_stop, check_git_chip,
+                 check_update_bar]  # fmt: skip
+        # none needs another's result, so they go side by side, AT_ONCE pages at a time
+        checks = [step(browser, gate, at) for step in steps]
+        checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
+        checks += [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
-        found += await check_box(browser, gate, at)
-        found += await check_tall_box(browser, gate, at)
-        found += await check_whole_file(browser, gate, at)
-        found += await check_refresh(browser, gate, at)
-        found += await check_preview_tabs(browser, gate, at)
-        found += await check_watch_dialog(browser, gate, at)
-        found += await check_slash_menu(browser, gate, at)
-        found += await check_context(browser, gate, at)
-        found += await check_skills(browser, gate, at)
-        found += await check_box_menu(browser, gate, at)
-        found += await check_edit_from_here(browser, gate, at)
-        found += await check_fork(browser, gate, at)
-        found += await check_run_buttons(browser, gate, at)
-        found += await check_palette(browser, gate, at)
-        found += await check_recall(browser, gate, at)
-        found += await check_cloud_stop(browser, gate, at)
-        found += await check_git_chip(browser, gate, at)
-        found += await check_update_bar(browser, gate, at)
-        found += await check_mods(browser, gate)
-        found += await check_chat_sites(browser, gate)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
