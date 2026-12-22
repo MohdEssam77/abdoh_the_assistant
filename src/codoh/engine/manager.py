@@ -98,6 +98,7 @@ WHICH_MODEL = "Which one: {names}?"
 # list from when Codoh started).
 MODELS_SECONDS = 3600.0
 MODELS_CHECK_SECONDS = 600.0  # how often keep_models_new looks whether they are due
+PROBE_PAUSE_SECONDS = 60.0  # Claude Code couldn't say its models: not asked again before this
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 # Codex for the ChatGPT plan (agents/codex_setup.py), by its state
 CODEX_WHY = {
@@ -550,6 +551,7 @@ class Codoh:
         self.claude_plan = ""
         self._probing = False
         self._claude_asked = time.monotonic()  # of the last probe (none yet: empty)
+        self._claude_silent = -1e9  # when it last couldn't say its models (not signed in, ...)
         # The agents' slash commands and skills (story 306): (agent, folder) -> the latest list;
         # (agent, "") is what it said anywhere, until it speaks in that folder.
         self._commands: dict[tuple[str, str], list[dict]] = {}
@@ -939,6 +941,8 @@ class Codoh:
         the ChatGPT plan's from Codex (asked now and then in the background)."""
         from abdoh_core.ai.agents.claude import MODELS
 
+        if refresh:
+            self._claude_silent = -1e9
         self._probe_claude()
         if refresh:
             self.codex.refresh()
@@ -1014,7 +1018,8 @@ class Codoh:
             return False
         if not (updater or updates.self_update)(Path(exe), "Claude Code"):
             return False
-        self._claude_asked = -1e9  # asked again now; its old list stays until the new is in
+        # asked again now; its old list stays until the new is in
+        self._claude_asked = self._claude_silent = -1e9
         self._commands = {k: v for k, v in self._commands.items() if k[0] != "claude"}
         self._probe_claude()
         return True
@@ -1070,14 +1075,18 @@ class Codoh:
     def _probe_claude(self) -> None:
         """Claude Code asked for the plan's models: at first, again each MODELS_SECONDS (a new
         model shows without an update) and right after it updated."""
-        stale = time.monotonic() - self._claude_asked >= MODELS_SECONDS
-        if (self.claude_models and not stale) or self._probing:
+        now = time.monotonic()
+        if self.claude_models:
+            due = now - self._claude_asked >= MODELS_SECONDS
+        else:  # none yet: each message asks for them, and each try starts Claude Code
+            due = now - self._claude_silent >= PROBE_PAUSE_SECONDS
+        if not due or self._probing:
             return
         exe = self.claude_exe()
         if not exe:
             return
         self._probing = True
-        self._claude_asked = time.monotonic()
+        self._claude_asked = now
         folder = self.store.root
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -1092,6 +1101,8 @@ class Codoh:
             except Exception:
                 log.debug("Codoh: couldn't ask Claude Code for its models", exc_info=True)
             finally:
+                if not self.claude_models:
+                    self._claude_silent = time.monotonic()
                 self._probing = False
 
         threading.Thread(target=run, name="codoh-models", daemon=True).start()
