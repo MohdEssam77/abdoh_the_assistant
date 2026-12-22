@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from codoh.engine import replies
+
 MAX_LINES = 200  # of a range, in the prompt
 MAX_MENTIONS = 20
 
@@ -57,7 +59,7 @@ def find(folder: str | Path, text: str) -> list[dict]:
         return []
     found: list[dict] = []
     seen: set[tuple[str, int, int]] = set()
-    for m in _TOKEN.finditer(str(text or "")):
+    for m in _TOKEN.finditer(replies.blanked(text)):  # not those in a quoted answer
         raw = _clean(m.group(1))
         path, start, end = _split(raw)
         if not path:

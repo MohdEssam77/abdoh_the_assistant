@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 
 from abdoh_core.ai.runner import CLOUD, LOCAL
+from codoh.engine import replies
 
 log = logging.getLogger(__name__)
 
@@ -46,14 +47,15 @@ def choice(value, default: str = DEFAULT) -> str:
 def judge(text: str, ask: Callable[[str, float], str] | None = None) -> tuple[str, str]:
     """(local or cloud, why) for a request."""
     text = str(text or "").replace("’", "'")
-    if NEEDS_HERE.search(text):
+    own = replies.own_words(text)
+    if NEEDS_HERE.search(own):
         return LOCAL, ""
-    if LONG_JOB.search(text):
+    if LONG_JOB.search(own):
         return CLOUD, REASON
-    if ask is None or len(text) < ASK_CHARS:
+    if ask is None or len(own) < ASK_CHARS:
         return LOCAL, ""
     try:
-        said = str(ask(_prompt(text), ASK_SECONDS) or "").strip().upper()
+        said = str(ask(_prompt(replies.short(text)), ASK_SECONDS) or "").strip().upper()
     except Exception:
         log.debug("Codoh: the orchestrator didn't judge where to run", exc_info=True)
         return LOCAL, ""

@@ -17,6 +17,8 @@ import json
 import re
 import threading
 
+from codoh.engine import replies
+
 ROUTES = ("steer", "side", "after", "noted", "stop")
 AUTO_ROUTES = ("steer", "side", "after", "noted")  # what the AI may pick
 AI_SECONDS = 6.0
@@ -54,7 +56,7 @@ _ORDERS = re.compile(
 
 def rules(text: str) -> str | None:
     """The route the quick rules give, or None when they can't tell."""
-    t = " ".join(str(text or "").split())
+    t = " ".join(replies.own_words(text).split())
     if not t:
         return None
     if _STOP.match(t):
@@ -125,7 +127,8 @@ def decide(
 
     def work() -> None:
         try:
-            answer.append(str(ask_ai(prompt(task, doing, last, message), seconds) or ""))
+            asked = prompt(task, doing, last, replies.short(message))
+            answer.append(str(ask_ai(asked, seconds) or ""))
         except Exception:
             answer.append("")
 

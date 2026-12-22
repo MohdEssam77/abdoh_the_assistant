@@ -13,6 +13,7 @@ import json
 import re
 
 from abdoh_core.ai.agents import models as model_list
+from codoh.engine import replies
 
 PLAN, REVIEW, DISCUSS, COMBINE, CHANGE = "plan", "review", "discuss", "combine", "change"
 KINDS = (PLAN, REVIEW, DISCUSS, COMBINE, CHANGE)
@@ -509,7 +510,7 @@ def parse(text: str, groups: list[dict], own: dict | None = None) -> list[dict] 
     {model ({account, agent, model, name} or None when the card must ask), asked (the name as
     typed), choices (when it may be one of several), task, kind, stage, parallel}. A part that
     names no model joins the step before it. `own`: the chat's own model, which "you" means."""
-    parts = [p for p in _SPLIT.split(str(text or "")) if p and p.strip()]
+    parts = [p for p in _SPLIT.split(replies.own_words(text)) if p and p.strip()]
     steps: list[dict] = []
     stage = -1
     for part in parts:
@@ -926,16 +927,17 @@ including two agents of the same model), return:
 model entry so Codoh can ask the user to pick one.
    - At most {max_steps} steps total.
 
-User message:
+User message{quotes}:
 \"\"\"
 {text}
 \"\"\""""
+QUOTES = " (lines that start with > are parts of an earlier answer it replies to, not a request)"
 
 
 def needs_planner(text: str, groups: list[dict]) -> bool:
     """Fast local pre-filter (<1ms): True only when the message mentions a ready model name,
     an @mention, or explicit multi-agent cues so plain prompts pay zero extra latency."""
-    raw = str(text or "").strip()
+    raw = replies.own_words(text).strip()
     if not raw:
         return False
     # Single clean "@Model rest..." with no other cues or model names goes straight through
@@ -1000,6 +1002,7 @@ def planner_prompt(text: str, groups: list[dict], own: dict | None = None) -> st
         own=own_label,
         models="\n".join(lines) or "(none)",
         max_steps=MAX_STEPS,
+        quotes=QUOTES if replies.own_words(text) != str(text or "") else "",
         text=str(text or "").strip()[:6000],
     )
 
