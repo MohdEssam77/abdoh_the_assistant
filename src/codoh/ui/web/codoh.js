@@ -1005,8 +1005,8 @@
   }
 
   function retry() {
-    const users = [...C.items.values()].filter((i) => i.kind === "user");
-    if (users.length) send(users[users.length - 1].text);
+    const last = [...C.items.values()].filter((i) => i.kind === "user").pop();
+    if (last) send(last.text, "", false, last.attachments || []);
   }
 
   /* ---------- one task, several agents: the plan card and each step ---------- */
@@ -3039,6 +3039,9 @@
       if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
       await openChat(chatId, { force: true });
       if (C.reply) C.reply.set(res.text || "", true);
+      C.attachments = res.attachments || [];  // its files too
+      renderAttachments();
+      updateSend();
       undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
         async () => {
           const back = await call("codoh_rewind_undo", chatId, res.undo);
@@ -6050,13 +6053,14 @@
   }
 
   /* A message to the agent. `typed`: it's what the box has, which goes empty (and gets it back
-     when it can't be sent); another one (Try again, a suggestion) leaves the box as it is. */
-  async function send(text, route = "", typed = false) {
+     when it can't be sent); another one (Try again, a suggestion) leaves the box as it is, and
+     has its own `files`. */
+  async function send(text, route = "", typed = false, files = []) {
     const raw = String(text || "").trim();
     if (!C.chatId || (!raw && !typed)) return;
     const chatId = C.chatId;
     const input = $("#cx-input");
-    const attachments = typed ? [...C.attachments] : [];
+    const attachments = typed ? [...C.attachments] : files;
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
     const how = C.running && !target && route && route !== "auto" ? route : "";
 
@@ -6100,7 +6104,7 @@
     if (!result.ok && (result.choices || []).length) {
       removeEntry();
       restoreComposer();
-      whichModel(result, raw, typed);
+      whichModel(result, raw, typed, files);
       return;
     }
     if (!result.ok) {
@@ -6130,11 +6134,11 @@
 
   /* "@gpt fix it" and it's not clear which: the models it may be, and the message goes to the
      one picked. */
-  function whichModel(result, text, typed) {
+  function whichModel(result, text, typed, files) {
     const anchor = $("#cx-send") || $("#cx-input");
     popover(anchor, [{ title: "Which one?", options: result.choices.map((m) => ({
       label: m.name, line: paidBy(m), dot: m.agent,
-      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`), "", typed),
+      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`), "", typed, files),
     })) }]);
   }
 

@@ -2394,9 +2394,13 @@ class Codoh:
         from codoh.engine import attachments as codoh_attachments
 
         text = str(text or "").strip()
-        attached = codoh_attachments.normalize(attachments)
         chat = self._chat(chat_id)
-        if chat is None or (not text and not attached):
+        if chat is None:
+            return {"ok": False, "error": "Nothing to send."}
+        attached = codoh_attachments.normalize(
+            codoh_attachments.located(self.store.root, chat_id, chat.data["folder"], attachments)
+        )
+        if not text and not attached:
             return {"ok": False, "error": "Nothing to send."}
         if not text and attached:
             text = "Please inspect the attached file(s)."

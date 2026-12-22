@@ -1289,7 +1289,7 @@ window.PhoneCodoh = (() => {
 
   function retry() {
     const last = [...P.order].reverse().map((i) => P.items.get(i)).find((i) => i && i.kind === "user");
-    if (last) send(last.text, "");
+    if (last) send(last.text, "", false, last.attachments || []);
   }
 
   function toEnd(smooth) {
@@ -1461,11 +1461,12 @@ window.PhoneCodoh = (() => {
   }
 
   /* A message to the agent. `typed`: it's what the box has, which goes empty (and gets it back
-     when it can't be sent); another one (Try again) leaves the box as it is. */
-  async function send(text, route, typed = false) {
+     when it can't be sent); another one (Try again) leaves the box as it is, and has its own
+     `files`. */
+  async function send(text, route, typed = false, files = []) {
     text = String(text || "").trim();
     const chatId = P.chatId, reply = P.reply;
-    const atts = typed ? [...P.attachments] : [];
+    const atts = typed ? [...P.attachments] : files;
     if (!text && !atts.length) return;
     const body = { id: chatId, text, attachments: atts, route: P.running ? route : "" };
     if (typed) {

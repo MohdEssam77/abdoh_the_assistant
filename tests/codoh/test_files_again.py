@@ -3,6 +3,8 @@ Edit from here, every step of a plan."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from codoh.engine import attachments
 from tests.codoh._helpers import codoh_world, items_of  # noqa: F401
 
@@ -37,3 +39,32 @@ def test_the_next_plan_gets_the_files_too_when_a_limit_is_reached(world):
     told = text.split("\n\n")
     assert "match this design" in told  # the words themselves, without the model's name
     assert "notes.md" in told[-1] and images == ["screen.png"]
+
+
+def test_a_sent_messages_files_are_found_again(world):
+    cid = world.new_chat()
+    files = with_files(world, cid)
+    world.codoh.send(cid, "look at these", attachments=files)
+    agent = world.engines[-1]
+    agent.on_event({"type": "done", "error": "It broke."})
+    kept = items_of(world.codoh, cid, "user")[-1]["attachments"]  # what the page has of them
+    assert [sorted(a) for a in kept] == [["id", "kind", "name", "rel", "size"]] * 2
+
+    assert world.codoh.send(cid, "look at these", attachments=kept)["ok"]  # Try again
+    text, images = got(agent.sent[-1])
+    assert images == ["screen.png"] and "notes.md" in text
+    agent.on_event({"type": "done"})
+
+    Path(files[0]["path"]).unlink()  # one is gone: the others still go
+    assert world.codoh.send(cid, "and again", attachments=kept)["ok"]
+    text, images = got(agent.sent[-1])
+    assert images == [] and "notes.md" in text and "screen.png" not in text
+
+
+def test_only_the_chats_own_files_are_found(world, tmp_path):
+    cid = world.new_chat()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("no", encoding="utf-8")
+    asked = [{"id": "../../secret", "name": "x"}, {"id": "", "rel": "../secret.txt"}, "x", {}]
+    assert attachments.normalize(attachments.located(
+        world.codoh.store.root, cid, world.project, asked)) == []  # fmt: skip

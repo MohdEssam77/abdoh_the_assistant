@@ -181,6 +181,23 @@ def find(store_root: Path, chat_id: str, att_id: str) -> Path | None:
     return next((f for f in sorted(folder.glob(f"{token}-*")) if f.is_file()), None)
 
 
+def located(store_root: Path, chat_id: str, folder: str | Path, items: list | None) -> list[dict]:
+    """A sent message's files, to send again (Try again, Edit from here): the chat keeps them
+    without their path, so each is found again, in the chat's folder or the project. One that's
+    gone is left out."""
+    out: list[dict] = []
+    for raw in items or []:
+        if isinstance(raw, dict) and not raw.get("path"):
+            path = find(store_root, chat_id, str(raw.get("id") or ""))
+            if path is None and raw.get("rel"):
+                path = workspace.resolve_inside(Path(folder), str(raw["rel"]))
+            if path is None or not path.is_file():
+                continue
+            raw = {**raw, "path": str(path)}
+        out.append(raw)
+    return out
+
+
 def view(path: Path, name: str = "") -> dict:
     """What the page's viewer shows: a picture or a PDF as a data URL, a text file as text,
     anything else only its name, size and type (it opens in its own app)."""
