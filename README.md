@@ -1,5 +1,10 @@
 # Abdoh and Codoh
 
+[![Latest release](https://img.shields.io/github/v/release/MohdEssam77/abdoh_the_assistant)](https://github.com/MohdEssam77/abdoh_the_assistant/releases/latest)
+[![Tests](https://github.com/MohdEssam77/abdoh_the_assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/MohdEssam77/abdoh_the_assistant/actions/workflows/tests.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+
 Two free Windows apps from one repository. Install either one, or both: they work alone and link up
 when both run.
 
@@ -107,6 +112,12 @@ each other). Tests never need a microphone, speakers, network, API key or Claude
 `scripts/build_codoh_installer.py` builds `Codoh-Setup.exe`; pushing a `v*` tag builds and
 publishes both (see
 [GUIDE.md](GUIDE.md#6-install-it-like-an-app)).
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Please report security problems privately, as
+[SECURITY.md](SECURITY.md) explains.
 
 ## License
 

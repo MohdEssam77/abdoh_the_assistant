@@ -1,0 +1,22 @@
+name: Feature request
+description: An idea for Abdoh or Codoh
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app
+      options: [Abdoh, Codoh, Both]
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: What you'd like to do
+      description: What you'd say or click, and what should happen. The goal matters more than how it's built.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What you do today instead
