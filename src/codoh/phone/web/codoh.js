@@ -1011,7 +1011,14 @@ window.PhoneCodoh = (() => {
     for (const s of pending) nodes.push(s.node);
     if (!nodes.length) nodes.push(el("div", { class: "pc-start" }, icon("code"), el("b", {}, "Nothing here yet"), el("small", {}, "Tell Codoh what to build, fix or explain.")));
     if (P.running) nodes.push(workingLine());
-    thread.replaceChildren(...nodes);
+    // only what changed is put in or taken out: words being selected stay selected
+    const wanted = new Set(nodes);
+    for (const old of [...thread.childNodes]) if (!wanted.has(old)) old.remove();
+    let at = thread.firstChild;
+    for (const node of nodes) {
+      if (node === at) at = at.nextSibling;
+      else thread.insertBefore(node, at);
+    }
     jumpButtons();
   }
 
