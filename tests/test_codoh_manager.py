@@ -920,6 +920,79 @@ def test_claude_code_kept_new_lists_its_new_models(world, monkeypatch):
     assert len(updated) == 1
 
 
+def wait_for(check, seconds=3.0):
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not check() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return check()
+
+
+def test_claudes_models_are_asked_again_each_hour(world):
+    """The owner, 2026-12-22: Opus 5.6 was out and the menu kept the list from when Codoh
+    started. Claude Code is asked again after an hour, its old list kept until then."""
+    import threading
+    import time
+
+    from codoh.engine.manager import MODELS_SECONDS
+
+    codoh = world.codoh
+    asked = []
+    names = iter(["Opus 5.5", "Opus 5.6"])
+    go = threading.Event()
+
+    def probe(exe, folder):
+        asked.append(exe)
+        if len(asked) > 1:
+            go.wait(3)
+        return {"models": [{"id": "opus", "name": next(names)}], "plan": "Pro"}
+
+    codoh._probe = probe
+    codoh.models()
+    assert wait_for(lambda: codoh.claude_models and not codoh._probing)
+    codoh.models()  # just asked: not again
+    assert len(asked) == 1 and codoh.claude_models[0]["name"] == "Opus 5.5"
+    codoh._claude_asked = time.monotonic() - MODELS_SECONDS - 1
+    claude = next(g for g in codoh.models()["accounts"] if g["account"] == "claude")
+    assert claude["models"][0]["name"] == "Opus 5.5"  # the old list until the new is in
+    go.set()
+    assert wait_for(lambda: codoh.claude_models[0]["name"] == "Opus 5.6")
+    assert len(asked) == 2
+
+
+def test_the_page_sees_a_model_list_change(world):
+    codoh = world.codoh
+    cid = world.chat()
+    codoh.claude_models = [{"id": "opus", "name": "Opus 5.5"}]
+    key = codoh.models_key()
+    assert codoh.chat(cid)["models_key"] == key == codoh.state()["models_key"]
+    codoh.claude_models = [{"id": "opus", "name": "Opus 5.6"}]  # same id, a new model
+    assert codoh.models_key() != key
+    assert codoh.chat(cid)["models_key"] == codoh.models_key() == codoh.state()["models_key"]
+
+
+def test_the_model_lists_are_kept_new_with_the_window_closed(tmp_path):
+    import threading
+    import time
+
+    from codoh.engine.manager import MODELS_SECONDS
+
+    world = openrouter_world(tmp_path)
+    codoh = world.codoh
+    assert wait_for(lambda: codoh.claude_models and not codoh._probing)
+    listed = []
+    codoh._list_openrouter = lambda: listed.append(1) or OPENROUTER
+    codoh._probe = lambda exe, folder: {"models": [{"id": "opus", "name": "Opus 5.6"}]}
+    stop = threading.Event()
+    codoh.keep_models_new(stop, every=0.01)
+    time.sleep(0.1)
+    assert not listed and codoh.claude_models[0]["name"] == "Opus 5.5"  # not due yet
+    codoh._claude_asked = codoh._openrouter_asked = time.monotonic() - MODELS_SECONDS - 1
+    assert wait_for(lambda: listed and codoh.claude_models[0]["name"] == "Opus 5.6")
+    stop.set()
+
+
 def test_an_agent_at_work_waits_for_its_update(world):
     codoh = world.codoh
     cid = world.chat()

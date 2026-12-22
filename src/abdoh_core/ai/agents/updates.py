@@ -27,7 +27,9 @@ log = logging.getLogger(__name__)
 FIRST_SECONDS = 60.0  # after Codoh starts: not in the way of its own start
 EVERY_SECONDS = 6 * 3600.0
 BUSY_SECONDS = 15 * 60.0  # an agent at work is asked again this much later
-UPDATE_SECONDS = 600.0  # an updater taking longer than this is given up on
+# An updater taking longer than this is given up on. Claude Code's is a ~330 MB download: on the
+# owner's line (2026-12-22) it took 9 minutes 50 seconds, just inside the first 10-minute limit.
+UPDATE_SECONDS = 30 * 60.0
 
 
 def in_editor(exe: Path) -> bool:

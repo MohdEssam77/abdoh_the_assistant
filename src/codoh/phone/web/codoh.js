@@ -112,7 +112,7 @@ window.PhoneCodoh = (() => {
     open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
     chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", seconds: 0, queue: [], paused: false,
     route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
-    models: null, control: null, term: { id: "", since: 0, timer: null },
+    models: null, modelsAt: 0, control: null, term: { id: "", since: 0, timer: null },
   };
 
   async function call(method, path, body, opts) {
@@ -494,10 +494,14 @@ window.PhoneCodoh = (() => {
 
   /* ---------- new chat ---------- */
 
+  /* Asked again after a minute: a new model (an agent that updated) shows without reloading. */
   async function loadModels() {
-    if (P.models) return P.models;
-    try { const r = await call("GET", "/api/codoh/models"); P.models = (r && r.accounts) || []; } catch (e) { P.models = []; }
-    return P.models;
+    if (P.models && Date.now() - P.modelsAt < 60000) return P.models;
+    try {
+      const r = await call("GET", "/api/codoh/models");
+      if (r && r.accounts) { P.models = r.accounts; P.modelsAt = Date.now(); }
+    } catch (e) { /* the last list, if any */ }
+    return P.models || [];
   }
 
   function newChatSheet(folder = "") {

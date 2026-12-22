@@ -110,7 +110,7 @@
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
-    state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
+    state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
@@ -3325,7 +3325,9 @@
   async function modelMenu(e) {
     const anchor = e.currentTarget;
     const chat = C.chat;
-    if (!C.models) C.models = await call("codoh_models");
+    const fresh = await call("codoh_models");  // each time: a new model is in it at once
+    if (fresh) C.models = fresh;
+    if (C.chat !== chat || !anchor.isConnected) return;
     const pick = (account, id, name, agent) => {
       const modelId = id === "default" && account === "claude" ? "" : id;
       if (C.running) {
@@ -5384,6 +5386,7 @@
     const state = await call("codoh_state");
     if (!state) return;
     C.state = state;
+    noteModels(state.models_key);
     markBoxMore();
     const sideNode = $(".cx-side");
     if (sideNode) sideNode.replaceWith(side());
@@ -5797,6 +5800,18 @@
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");
     drawAgents();
+    noteModels(result.models_key);
+  }
+
+  /* A model list changed (a new model, an agent that updated): ask for the lists again, so the
+     menu and the pill have them before it's opened. */
+  async function noteModels(key) {
+    if (!key || key === C.modelsKey) return;
+    C.modelsKey = key;
+    const fresh = await call("codoh_models");
+    if (!fresh || key !== C.modelsKey) return;
+    C.models = fresh;
+    fillPills();
   }
 
   /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
@@ -6052,6 +6067,7 @@
     const [state, models] = await Promise.all([call("codoh_state"), call("codoh_models")]);
     C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
+    C.modelsKey = (state || {}).models_key || "";
     const known = C.chatId && (C.state.chats || []).some((c) => c.id === C.chatId);
     if (known && C.chat && C.chat.id === C.chatId && $("#cx-thread")) {
       const sideNode = $(".cx-side");

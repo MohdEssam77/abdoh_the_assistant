@@ -22,6 +22,7 @@ class Cli:
         self.calls.append(args[1:])
         assert kwargs["stdin"] == subprocess.DEVNULL  # it never waits for a key
         if args[1] == "update":
+            self.timeout = kwargs["timeout"]
             if self.fails:
                 raise subprocess.TimeoutExpired(args, 1)
             self.version = self.after
@@ -36,6 +37,14 @@ def test_an_update_is_seen_by_the_version_changing():
     assert not updates.self_update(Path("claude.exe"), "Claude Code", run=Cli(after="2.1.353"))
     assert not updates.self_update(Path("claude.exe"), "Claude Code", run=Cli(fails=True))
     assert not updates.self_update(Path("agy.exe"), "Antigravity", run=Cli(after="2.1.353", code=1))
+
+
+def test_a_slow_download_has_time_to_finish():
+    """The owner's line, 2026-12-22: Claude Code's update (~330 MB) took 9 minutes 50 seconds,
+    just inside the first 10-minute limit. Slower still, it would never have finished."""
+    cli = Cli()
+    assert updates.self_update(Path("claude.exe"), "Claude Code", run=cli)
+    assert cli.timeout >= 25 * 60
 
 
 def test_the_editors_copy_of_claude_code_is_left_to_the_editor():
