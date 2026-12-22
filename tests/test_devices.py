@@ -57,6 +57,38 @@ def test_a_new_default_speaker_is_a_change():
     assert len(changes) == 1
 
 
+def test_a_devices_name_is_freed_once_read(monkeypatch):
+    """Windows hands out a copy of the name each time: not freed, a look every two seconds
+    cost 12 MB a day in each app."""
+    freed = []
+    monkeypatch.setattr(devices, "_free", freed.append)
+    value = type("Value", (), {"text": "Headset (WH-1000XM4)"})()
+    store = type("Store", (), {"GetValue": lambda self, key: value})()
+    device = type("Device", (), {"OpenPropertyStore": lambda self, access: store})()
+    assert devices.property_text(device, "name") == "Headset (WH-1000XM4)"
+    assert freed == [value]
+
+
+def test_a_device_without_a_name_has_nothing_to_free(monkeypatch):
+    monkeypatch.setattr(devices, "_free", lambda value: pytest.fail("nothing was handed out"))
+    assert devices.property_text(object(), "name") == ""
+
+
+def test_microphone_names_are_read_once_a_minute():
+    now, read = [100.0], []
+
+    def name():
+        read.append(1)
+        return f"Mic {len(read)}"
+
+    names = devices.Names(lambda: now[0])
+    assert [names.of("{mic-1}", name) for _ in range(5)] == ["Mic 1"] * 5
+    now[0] += devices.NAME_SECONDS  # renamed in Windows meanwhile
+    assert names.of("{mic-1}", name) == "Mic 2"
+    assert names.of("{mic-2}", lambda: "") == ""  # couldn't be read: asked again next time
+    assert names.of("{mic-2}", name) == "Mic 3"
+
+
 def test_reading_windows_can_fail_quietly():
     calls = []
 
