@@ -3734,9 +3734,11 @@ class Codoh:
                 return {"ok": False, "error": STEPS_GONE}
             state = run["state"]
             if action in ("stop", "skip") and chat.running and (chat.section or chat.workers):
-                if action == "skip":
-                    run["skip"] = True  # the step stops, and the next one begins
-                return self.stop(chat_id)
+                run["skip"] = action == "skip"  # the step stops, and the next one begins
+                stopping = self.stop(chat_id)
+                if not stopping.get("ok"):
+                    run["skip"] = False
+                return stopping
             if chat.running:
                 return {"ok": False, "error": BUSY}
             if action == "run" and state == "planned":
@@ -4124,6 +4126,8 @@ class Codoh:
                     stage_steps = [
                         (i, s) for i, s in enumerate(run["steps"]) if s.get("stage") == stage_id
                     ]
+                    if run.pop("skip", False):
+                        self._skip_stopped(chat, stage_steps)
                     if any(s["state"] == "stopped" for _, s in stage_steps):
                         chat.running, chat.status, chat.section = False, "", ""
                         run["state"] = "stopped"
@@ -4170,6 +4174,23 @@ class Codoh:
         if advance_to is not None:
             with chat.lock:
                 self._go(chat, chat.run, advance_to)
+
+    def _skip_stopped(self, chat: Chat, stage_steps: list[tuple[int, dict]]) -> None:
+        """Skip on steps that ran side by side: those it stopped are skipped, and the run goes
+        on after them."""
+        stopped = [(i, s) for i, s in stage_steps if s["state"] == "stopped"]
+        if not stopped:
+            return
+        self._next_queued(chat, stopped=True)
+        for _, step in stopped:
+            step["state"] = "skipped"
+            header = chat.by_id.get(step.get("item", ""))
+            if header is not None:
+                header.update(state="skipped", worker_status="Skipped")
+                chat.bump(header)
+        numbers = [str(i + 1) for i, _ in stopped]
+        many = f"steps {', '.join(numbers[:-1])} and {numbers[-1]}"
+        chat.add("note", text=f"Skipped {many if len(numbers) > 1 else f'step {numbers[0]}'}.")
 
     @staticmethod
     def _next_step(run: dict, n: int) -> int | None:
