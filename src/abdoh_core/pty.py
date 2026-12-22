@@ -45,9 +45,11 @@ def run_in_terminal(
     seconds: float = 120.0,
     enough: Callable[[str], bool] | None = None,
     stop: threading.Event | None = None,
+    keys: Callable[[str], str | bytes | None] | None = None,
 ) -> str:
     """What `command` printed (plain text), until it ended, `enough(text)` is true, `stop` is set
-    or the time is up; a program still running then is ended. Raises TerminalError."""
+    or the time is up; a program still running then is ended. `keys(text)`: what to type when it
+    printed something new (a key, "\x1b" for Esc), or None. Raises TerminalError."""
     opener = _WindowsTerminal if sys.platform == "win32" else _UnixTerminal
     terminal = opener([str(c) for c in command], str(cwd), env)
     kept = bytearray()
@@ -71,12 +73,16 @@ def run_in_terminal(
         while time.monotonic() < ends and not (stop is not None and stop.is_set()):
             if not terminal.alive():
                 break
-            if enough is not None:
+            if enough is not None or keys is not None:
                 now = bytes(kept)
-                if now != raw:
+                fresh = now != raw
+                if fresh:
                     raw, text = now, _text(now)
-                if enough(text):
+                if enough is not None and enough(text):
                     break
+                typed = keys(text) if keys is not None else None  # also with nothing new
+                if typed:
+                    terminal.write(typed.encode("utf-8") if isinstance(typed, str) else typed)
             time.sleep(0.2)
     finally:
         terminal.close()  # its output ends: the reader gets the last of it, then nothing
@@ -141,6 +147,9 @@ class _WindowsTerminal:
         k.ReadFile.argtypes = [
             w.HANDLE, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD), ctypes.c_void_p,
         ]  # fmt: skip
+        k.WriteFile.argtypes = [
+            w.HANDLE, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD), ctypes.c_void_p,
+        ]  # fmt: skip
         k.CloseHandle.argtypes = [w.HANDLE]
         k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
         k.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
@@ -202,6 +211,13 @@ class _WindowsTerminal:
         ok = self._k.ReadFile(self._out, buffer, 4096, self._c.byref(count), None)
         return buffer.raw[: count.value] if ok else b""
 
+    def write(self, data: bytes) -> None:
+        """Type into the terminal (as keys pressed)."""
+        if not self._in or not data:
+            return
+        count = self._c.c_ulong()
+        self._k.WriteFile(self._in, data, len(data), self._c.byref(count), None)
+
     def alive(self) -> bool:
         return bool(self._process) and self._k.WaitForSingleObject(self._process, 0) == 0x102
 
@@ -241,6 +257,12 @@ class _UnixTerminal:
             return os.read(self._fd, 4096)
         except OSError:
             return b""
+
+    def write(self, data: bytes) -> None:
+        try:
+            os.write(self._fd, data)
+        except OSError:
+            pass
 
     def alive(self) -> bool:
         return self._process.poll() is None

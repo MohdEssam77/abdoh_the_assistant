@@ -219,7 +219,10 @@ def _stop(codoh) -> Result:
         elif run["state"] == "failed":
             codoh.steps_action(chat, "stop")
     else:
-        codoh.stop(chat)
+        stopped = codoh.stop(chat) or {}
+        if not stopped.get("ok", True):  # a cloud task that can't be stopped from here
+            return Result(str(stopped.get("error") or "Codoh couldn't stop it."), chat=chat,
+                          show=True)  # fmt: skip
     return Result(chat=chat, show=True)
 
 

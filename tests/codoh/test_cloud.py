@@ -191,7 +191,7 @@ Resume with: claude --teleport session_01AbCdEf
 def test_claude_starts_in_a_terminal_and_is_done_when_its_work_arrives(project):
     seen = {}
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None):
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
         seen.update(command=command, cwd=Path(cwd), status=git(cwd, "status", "--porcelain"))
         seen["head"] = git(cwd, "rev-parse", "HEAD").strip()
         assert not enough("Starting…")
@@ -378,7 +378,7 @@ def test_antigravity_works_in_a_terminal_that_stays_open(project):
     uid = "0f0e0d0c-1111-2222-3333-444455556666"
     commands = []
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None):
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
         commands.append(command)
         said = "remote\n? for shortcuts\n"
         assert not enough(said)  # it hasn't started yet
@@ -409,6 +409,99 @@ def test_antigravity_that_asks_its_first_questions_says_what_to_do(project):
 
     agent("antigravity", project, events, terminal=terminal).send("Fix it")
     assert "Antigravity's first questions" in events.last()["error"]
+
+
+def test_choices_reach_a_new_cloud_task():
+    assert cloud.flags("claude", "opus", "xhigh", "plan") == [
+        "--model", "opus", "--effort", "xhigh", "--permission-mode", "plan"]  # fmt: skip
+    # a cloud session refuses bypassPermissions: Full access is Accept edits there
+    assert cloud.flags("claude", "", "minimal", "full") == [
+        "--effort", "low", "--permission-mode", "acceptEdits"]  # fmt: skip
+    assert cloud.flags("claude", "", "", "ask") == []  # its own default
+    assert cloud.flags("codex", "gpt-5", "high", "plan") == ["--model", "gpt-5"]
+    assert cloud.flags("antigravity", "gemini", "minimal") == ["--model=gemini", "--effort=low"]
+    assert cloud.can_stop("antigravity") and not cloud.can_stop("claude")
+    assert "claude.ai" in cloud.cant_stop_words("claude")
+
+
+def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(project):
+    seen = {}
+
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
+        seen["command"] = command
+        asked = "Trust this folder?\n> No, exit\n  Yes, I trust this folder"
+        assert not enough(asked)  # it isn't a failure: Codoh answers it
+        seen["typed"] = keys(asked)
+        assert keys(asked) is None  # once
+        return asked + "\n" + SAID
+
+    events = Events()
+    a = agent("claude", project, events, terminal=terminal, model="sonnet", effort="high",
+              mode="auto_edit")  # fmt: skip
+    a.send("Fix the app")
+    while not a.task.get("id") and not events.done.is_set():
+        time.sleep(0.01)
+    assert seen["command"][3:] == ["--model", "sonnet", "--effort", "high",
+                                   "--permission-mode", "acceptEdits"]  # fmt: skip
+    assert seen["typed"] == "\x1b[B\r"
+    a.close()
+
+
+def test_stop_ends_antigravitys_turn_with_esc(project):
+    uid = "0f0e0d0c-1111-2222-3333-444455556666"
+    pressed = []
+    started = threading.Event()
+    agents = []
+
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
+        log_file = Path(next(c for c in command if c.startswith("--log-file=")).split("=", 1)[1])
+        log_file.write_text(f"I1220 Created conversation {uid}\n", encoding="utf-8")
+        said = "remote\n? for shortcuts\nworking… esc to cancel\n"
+        started.set()
+        while not enough(said):
+            typed = keys(said)
+            if typed:
+                pressed.append(typed)
+                said += "Interrupted.\n? for shortcuts\n"
+            time.sleep(0.05)
+        return said
+
+    events = Events()
+    a = agent("antigravity", project, events, terminal=terminal)
+    agents.append(a)
+    a.send("Fix it")
+    assert started.wait(10)
+    while not a.task.get("id"):
+        time.sleep(0.01)
+    a.interrupt()
+    assert events.last() == {"type": "done", "stopped": True}
+    assert pressed == ["\x1b"]
+    assert cloud.STOPPED_THERE in [e.get("text") for e in events if e["type"] == "note"]
+
+
+def test_mark_done_never_presses_esc(project):
+    uid = "0f0e0d0c-1111-2222-3333-444455556666"
+    pressed = []
+
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
+        log_file = Path(next(c for c in command if c.startswith("--log-file=")).split("=", 1)[1])
+        log_file.write_text(f"I1220 Created conversation {uid}\n", encoding="utf-8")
+        said = "working… esc to cancel\n"
+        while not enough(said):
+            typed = keys(said)
+            if typed:
+                pressed.append(typed)
+            time.sleep(0.05)
+        return said
+
+    events = Events()
+    a = agent("antigravity", project, events, terminal=terminal)
+    a.send("Explain it")
+    while not a.task.get("id"):
+        time.sleep(0.01)
+    a.mark_done()
+    assert events.last() == {"type": "done"}
+    assert pressed == []
 
 
 # ----- can it? -----
@@ -468,6 +561,18 @@ class FakeCloud:
 
     def watch(self):
         self.watched = True
+
+    def set_effort(self, effort):
+        self.kw["effort"] = effort
+
+    def set_mode(self, mode):
+        self.kw["mode"] = mode
+
+    def set_model(self, model):
+        self.kw["model"] = model
+
+    def interrupt(self):
+        self.interrupted = True
 
     def mark_done(self):
         self.marked = True
@@ -705,3 +810,33 @@ def test_claude_without_github_is_never_told_to_upload_the_repository(project):
     assert seen == [(project, True)]  # it ends at once, without an answer
     assert cloud.heads(project, "claude/*") == {}
     assert git(project, "status", "--porcelain") == ""
+
+
+def test_the_chats_choices_go_to_the_cloud_and_a_running_task_keeps_its_own(cloudy):
+    cid = cloudy.new_chat()
+    cloudy.codoh.configure(cid, {"where": "cloud", "effort": "xhigh", "mode": "plan"})
+    summary = cloudy.codoh._chat(cid).summary()
+    assert summary["cloud_takes"] == ["model", "effort", "mode"]
+    cloudy.codoh.send(cid, "Fix it")
+    [agent_] = FakeCloud.made
+    assert agent_.kw["effort"] == "xhigh" and agent_.kw["mode"] == "plan"
+    cloudy.codoh.configure(cid, {"effort": "low"})
+    cloudy.codoh.configure(cid, {"mode": "full"})
+    notes = [i["text"] for i in items(cloudy, cid, "note") if "keeps the model" in i["text"]]
+    assert len(notes) == 1  # said once
+
+
+def test_stop_never_pretends_for_a_cloud_task_it_cant_stop(cloudy):
+    cid = cloudy.new_chat()
+    cloudy.codoh.configure(cid, {"where": "cloud"})
+    cloudy.codoh.send(cid, "Fix it")
+    chat = cloudy.codoh._chat(cid)
+    assert chat.running
+    task = chat.summary()["cloud_task"]
+    assert task["stoppable"] is False and task["site"] == "claude.ai"
+    said = cloudy.codoh.stop(cid)
+    assert said["ok"] is False and "claude.ai" in said["error"] and said["url"]
+    assert chat.running and not getattr(FakeCloud.made[0], "interrupted", False)
+    from codoh.engine import voice
+
+    assert "claude.ai" in voice.act(cloudy.codoh, "stop").said
