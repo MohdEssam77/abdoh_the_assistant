@@ -887,16 +887,22 @@ async def check_mods(browser, gate: asyncio.Semaphore) -> list[str]:
 
 
 MODS = """async () => {
+  const has = (selector, words) =>
+    [...document.querySelectorAll(selector)].some((b) => b.textContent.includes(words));
   const run = document.getElementById("cx-chip-run");
   const term = document.getElementById("cx-chip-term");
-  const button = [...document.querySelectorAll(".cx-head .cx-mod-btn")].some((b) => b.textContent.includes("Hello"));
+  const button = has(".cx-head .cx-mod-btn", "Hello");
   document.getElementById("cx-chat-more").click();
   await new Promise((r) => setTimeout(r, 300));
-  const item = [...document.querySelectorAll('.cx-menu[data-menu="chat"] .cx-mod-item')].some((b) => b.textContent.includes("From a mod"));
+  const item = has('.cx-menu[data-menu="chat"] .cx-mod-item', "From a mod");
   const outline = getComputedStyle(document.querySelector(".cx-head")).outlineStyle === "solid";
   const broke = document.body.innerText.includes("“Bad” broke and was turned off");
   const loaded = window.CodohModsLoader.loaded().length;
-  return { loaded, run: run ? getComputedStyle(run).display : "missing", term: term ? term.textContent.trim() : "missing", button, item, outline, broke };
+  return {
+    loaded, button, item, outline, broke,
+    run: run ? getComputedStyle(run).display : "missing",
+    term: term ? term.textContent.trim() : "missing",
+  };
 }"""
 
 
