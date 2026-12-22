@@ -104,7 +104,10 @@
 
   /* ---------- Tab 1: AI & Orchestrator ---------- */
 
-  function keyRow(label, desc, hasKey, apiMethod, placeholder) {
+  /* The maker's logo for an account row (story 330). */
+  const logo = (key) => (window.Logos ? Logos.mark(key) : null);
+
+  function keyRow(label, desc, hasKey, apiMethod, placeholder, maker = "") {
     const input = el("input", {
       class: "input",
       type: "password",
@@ -138,6 +141,7 @@
       el(
         "div",
         { class: "btn-row" },
+        maker ? logo(maker) : null,
         el("b", {}, label),
         statusTag(hasKey, "Saved", "Not set"),
         el("span", { class: "muted", style: "font-size:12.5px" }, desc)
@@ -190,6 +194,7 @@
 
       // Claude Code
       el("div", { class: "row" },
+        logo("claude"),
         el("div", { class: "label" },
           el("b", {}, "Claude Code"),
           el("small", {}, code.ready
@@ -216,6 +221,7 @@
 
       // ChatGPT (Codex)
       el("div", { class: "row" },
+        logo("openai"),
         el("div", { class: "label" },
           el("b", {}, "ChatGPT (Codex)"),
           el("small", {}, chatgpt.ready
@@ -239,6 +245,7 @@
 
       // Gemini (Antigravity)
       el("div", { class: "row" },
+        logo("gemini"),
         el("div", { class: "label" },
           el("b", {}, "Gemini (Antigravity)"),
           el("small", {}, gemini.ready ? "Connected to your Google plan." : `Status: ${gemini.state || "missing"}`)
@@ -263,10 +270,11 @@
         d.accounts.openrouter_credit != null ? `Credit left: $${Number(d.accounts.openrouter_credit).toFixed(2)}` : "Access models across providers (sk-or-...)",
         Boolean(settings.has_openrouter_key),
         "save_openrouter_key",
-        "sk-or-v1-..."
+        "sk-or-v1-...",
+        "openrouter"
       ),
-      keyRow("Anthropic API key", "Pay-as-you-go Claude API (sk-ant-...)", Boolean(settings.has_api_key), "save_anthropic_key", "sk-ant-..."),
-      keyRow("Gemini API key", "Google AI Studio key", Boolean(settings.has_gemini_key), "save_gemini_key", "AIza...")
+      keyRow("Anthropic API key", "Pay-as-you-go Claude API (sk-ant-...)", Boolean(settings.has_api_key), "save_anthropic_key", "sk-ant-...", "claude"),
+      keyRow("Gemini API key", "Google AI Studio key", Boolean(settings.has_gemini_key), "save_gemini_key", "AIza...", "gemini")
     );
 
     // 2. Orchestrator & Planning
