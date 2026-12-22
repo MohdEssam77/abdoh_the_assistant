@@ -54,6 +54,16 @@
   };
 
   // the user's own themes (Settings > Themes): one made with AI already
+  const demoMods = [
+    { id: "hide-run", name: "Hide the Run chip", about: "The top bar without Run.", on: true, css: true, js: false, stamp: "1" },
+    { id: "fork-button", name: "A Fork button", about: "Forks the chat from the top bar.", on: false, css: false, js: true, stamp: "1" },
+  ];
+  // ?mods=live: two real mods from the page's mods/ (scripts/check_pages.py, check_mods)
+  const liveMods = params.get("mods") === "live" ? [
+    { id: "good", name: "Good", on: true, css: true, js: true, stamp: "1" },
+    { id: "bad", name: "Bad", on: true, css: false, js: true, stamp: "1" },
+    { id: "badsel", name: "Badsel", on: true, css: false, js: true, stamp: "1" },
+  ] : null;
   let demoThemes = [
     { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "", chat: { id: "demo-1", updated: Date.now() / 1000 - 7200 } },
     { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
@@ -898,6 +908,13 @@ function demoRoute(chat, text, route) {
     },
     call_stop: async () => ({ ok: true }),
     themes_custom: async () => ({ ok: true, themes: empty ? [] : demoThemes }),
+    // the user's mods (story 326): shown in Settings > Customize, never loaded in the demo
+    codoh_mods: async () => liveMods ? { folder: "mods", calls: ["codoh_state"], mods: liveMods } : ({ demo: true, folder: "C:\\Users\\you\\AppData\\Roaming\\Codoh\\mods", calls: ["codoh_state"], mods: empty ? [] : demoMods }),
+    codoh_mod_set: async (id, on) => { const m = (liveMods || demoMods).find((x) => x.id === id); if (m) m.on = Boolean(on); return { ok: Boolean(m) }; },
+    codoh_mod_rename: async (id, name) => { const m = demoMods.find((x) => x.id === id); if (m) m.name = name; return { ok: Boolean(m) }; },
+    codoh_mod_delete: async (id) => { const i = demoMods.findIndex((x) => x.id === id); if (i >= 0) demoMods.splice(i, 1); return { ok: i >= 0 }; },
+    codoh_mods_all_off: async () => { demoMods.forEach((m) => { m.on = false; }); return { ok: true, off: 2 }; },
+    codoh_customize: async () => ({ ok: true, chat: "demo-1" }),
     theme_create: async (name, wish) => {
       const slug = String(name || "my-theme").toLowerCase().replace(/[^a-z0-9]+/g, "-");
       const theme = { id: `custom:${slug}`, name: name || "My theme", dark: true, custom: true, bg: "#14111f", accent: "#f0a35e", css: "" };

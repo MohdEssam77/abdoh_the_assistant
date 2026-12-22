@@ -82,6 +82,7 @@ class CodohTray:
             "Codoh",
             menu(
                 item("Show Codoh", lambda: self.bus.emit("show"), default=True),
+                item("Open without mods", lambda: self.bus.emit("safe_mode")),
                 item(
                     "Voice notices",
                     self.toggle_voice,

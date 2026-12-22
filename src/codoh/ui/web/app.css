@@ -423,3 +423,12 @@ select.input { padding-right: 28px; }
 .update-bar.busy i { animation: update-pulse 1.2s ease-in-out infinite; }
 @keyframes update-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .update-bar i { transition: none; } .update-bar.busy i { animation: none; } }
+
+/* Settings > Customize: the user's mods (story 326) */
+.st-mods-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.st-mods { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.st-mod { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-top: 1px solid var(--border); }
+.st-mod:first-child { border-top: 0; }
+.st-mod-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-mod-text small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-mods-safe { border-color: var(--warn, #d9a400); }

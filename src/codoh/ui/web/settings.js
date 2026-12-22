@@ -8,6 +8,7 @@
     ["voice", "Voice & Dictation"],
     ["phone", "Phone App"],
     ["themes", "Themes"],
+    ["customize", "Customize"],
     ["general", "General"],
     ["abdoh", "Abdoh"],
   ];
@@ -703,6 +704,102 @@
       group("Follow Windows", "Indigo Day or Indigo Night, whichever Windows is set to.", [card("system", "Follow Windows")]));
   }
 
+  /* ---------- Customize: changing Codoh by asking (story 326) ---------- */
+
+  const CUSTOMIZE_IDEAS = [
+    ["Hide the Run chip", "Hide the Run chip in the top bar."],
+    ["A Fork button", "Add a Fork button to the chat's top bar that forks the chat."],
+    ["Terminal → Shell", "Rename the Terminal chip to Shell."],
+    ["Taller message box", "Make the message box start taller, about five lines."],
+  ];
+
+  function renderCustomizeTab() {
+    const wrap = el("div", {}, el("p", { class: "muted" }, "Loading your changes…"));
+    call("codoh_mods").then((r) => { if (wrap.isConnected) wrap.replaceChildren(customizeBody((r && r.mods) || [])); });
+    return wrap;
+  }
+
+  function customizeBody(mods) {
+    const box = el("textarea", { class: "input st-theme-wish", rows: "3", maxlength: "2000", "aria-label": "What to change",
+      placeholder: "What would you like different? e.g. “Hide the Run chip” or “Add a button that opens the terminal”." });
+    const go = el("button", { class: "btn primary", type: "button" }, el("i", { style: "display:contents", html: svg("sparkle") }), "Change it");
+    const ideas = el("div", { class: "st-theme-ideas" }, CUSTOMIZE_IDEAS.map(([label, text]) =>
+      el("button", { class: "chip", type: "button", onclick: () => { box.value = text; box.focus(); } }, label)));
+    go.onclick = () => customize(box.value, go);
+    box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go.click(); } });
+    const safe = window.CodohModsLoader && window.CodohModsLoader.safe();
+    const rows = mods.map((m) => {
+      const toggle = el("input", { type: "checkbox", class: "switch", checked: m.on, "aria-label": `${m.name} on`, title: m.on ? "On" : "Off" });
+      toggle.onchange = async () => {
+        const r = await call("codoh_mod_set", m.id, toggle.checked);
+        if (!r || !r.ok) { toggle.checked = !toggle.checked; toast("Couldn't change it.", true); return; }
+        reloadSoon(toggle.checked ? `“${m.name}” is on.` : `“${m.name}” is off.`);
+      };
+      return el("div", { class: "st-mod" },
+        toggle,
+        el("div", { class: "st-mod-text" }, el("b", {}, m.name), m.about ? el("small", {}, m.about) : null),
+        el("button", { class: "btn small", type: "button", onclick: () => {
+          box.value = `Change the mod “${m.name}” (mods/${m.id}/): `;
+          box.focus();
+          box.setSelectionRange(box.value.length, box.value.length);
+        } }, "Ask to change this"),
+        el("button", { class: "btn small", type: "button", onclick: () => renameMod(m) }, "Rename"),
+        el("button", { class: "btn small danger", type: "button", onclick: () => deleteMod(m) }, "Delete"));
+    });
+    return el("div", {},
+      safe ? el("div", { class: "card st-mods-safe" }, el("b", {}, "Codoh opened without your changes."),
+        el("span", {}, " Close and open it again (without Shift) to have them back.")) : null,
+      el("div", { class: "card st-theme-make" },
+        el("h3", {}, "Change Codoh"),
+        el("p", { class: "lead" }, "Say what you'd like different and your AI changes it in a chat: hide a button, rename or move something, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
+        el("div", { class: "st-theme-form" }, box, el("div", { class: "st-theme-go" }, ideas, go)),
+        el("p", { class: "muted small" }, "Only what you see and touch can change. How Codoh works inside (how it runs the agents, its settings) is part of the app and is replaced by every update, so a mod can't change it.")),
+      el("div", { class: "card" },
+        el("div", { class: "st-mods-head" }, el("h3", {}, "Your changes"),
+          mods.some((m) => m.on) ? el("button", { class: "btn small", type: "button", onclick: allModsOff }, "Turn all off") : null),
+        rows.length ? el("div", { class: "st-mods" }, rows) : el("p", { class: "muted" }, "None yet."),
+        el("p", { class: "muted small" }, "If a change ever gets in the way, hold Shift while Codoh opens, or use the tray's “Open without mods”.")));
+  }
+
+  async function customize(words, button) {
+    if (!String(words || "").trim()) { toast("Say what you'd like to change.", true); return; }
+    button.disabled = true;
+    const r = await call("codoh_customize", words);
+    button.disabled = false;
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't start it.", true); return; }
+    if (state.dialog) state.dialog.close();
+    if (window.Codoh && window.Codoh.open) window.Codoh.open(r.chat);
+    toast("Your AI is making the change. Codoh reloads when it's done.");
+  }
+
+  async function renameMod(m) {
+    const name = await promptBox("Rename this change", m.name);
+    if (!name || name === m.name) return;
+    const r = await call("codoh_mod_rename", m.id, name);
+    if (!r || !r.ok) { toast("Couldn't rename it.", true); return; }
+    renderTab();
+  }
+
+  async function deleteMod(m) {
+    if (!(await confirmBox(`Delete “${m.name}”? Its files go too.`, "Delete", true))) return;
+    const r = await call("codoh_mod_delete", m.id);
+    if (!r || !r.ok) { toast("Couldn't delete it.", true); return; }
+    reloadSoon(`“${m.name}” is gone.`);
+  }
+
+  async function allModsOff() {
+    const r = await call("codoh_mods_all_off");
+    if (!r || !r.ok) { toast("Couldn't turn them off.", true); return; }
+    reloadSoon("All your changes are off.");
+  }
+
+  /* A mod on or off shows after the page loads again: back on this tab. */
+  function reloadSoon(note) {
+    toast(note);
+    sessionStorage.setItem("codoh.settings.reopen", "customize");
+    setTimeout(() => window.CodohModsLoader ? window.CodohModsLoader.reload() : location.reload(), 600);
+  }
+
   /* "Make your own": a name and a wish; the user's own AI writes it in a chat, and every change
      shows at once. Only how Codoh looks changes. */
   function makeThemeCard(mine) {
@@ -941,6 +1038,7 @@
     else if (state.tab === "voice") body = renderVoiceTab();
     else if (state.tab === "phone") body = renderPhoneTab();
     else if (state.tab === "themes") body = renderThemesTab();
+    else if (state.tab === "customize") body = renderCustomizeTab();
     else if (state.tab === "abdoh") body = renderAbdohTab();
     else body = renderGeneralTab();
     state.content.replaceChildren(body);

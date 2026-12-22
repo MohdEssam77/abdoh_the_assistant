@@ -199,8 +199,11 @@ class LocalAssetServer:
         *,
         host: str = "127.0.0.1",
         port: int = 0,
+        mounts: dict[str, Path] | None = None,
     ) -> None:
         self.app_web_dir = Path(app_web_dir)
+        # /<name>/... served from another folder (Codoh's mods: its app folder's mods/)
+        self.mounts = {str(k): Path(v) for k, v in (mounts or {}).items()}
         self.shared_web_dir = Path(SHARED_WEB_DIR if shared_web_dir is None else shared_web_dir)
         self.host = host
         self._requested_port = port
@@ -217,6 +220,11 @@ class LocalAssetServer:
         parts = [p for p in trimmed.split("/") if p != ""]
         if not parts:
             parts = ["index.html"]
+        if parts[0] in self.mounts:
+            found = _safe_join(self.mounts[parts[0]], parts[1:]) if len(parts) > 1 else None
+            if found is None or found.suffix.lower() not in ASSET_TYPES:
+                return None
+            return found
         # Explicit /shared/... prefix serves directly from shared_web_dir
         if parts[0] == "shared" and len(parts) > 1:
             found = _safe_join(self.shared_web_dir, parts[1:])

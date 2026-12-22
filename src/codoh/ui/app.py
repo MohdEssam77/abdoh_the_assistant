@@ -47,6 +47,18 @@ def page_stamp(version: str, web_dir: Path | None = None, *extra_dirs: Path) -> 
     return _wv.page_stamp(version, *dirs)
 
 
+def shift_held() -> bool:
+    """Is Shift held down right now (Windows)? Codoh then opens without the user's mods."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000)
+    except Exception:
+        return False
+
+
 def manager_tray_status(manager: CodohManager) -> tuple[str, str]:
     """Compute (status_key, detail) for the tray icon from CodohManager's live chats."""
     try:
@@ -117,10 +129,16 @@ class CodohWindow:
             on_bridge_toggle=on_bridge_toggle,
             on_phone_toggle=on_phone_toggle,
         )
+        mods = Path(cfg.app_dir) / "mods"  # the user's mods (codoh/mods.py), served as /mods/
         self._assets = (
-            asset_server if asset_server is not None else LocalAssetServer(WEB_DIR, SHARED_WEB_DIR)
+            asset_server
+            if asset_server is not None
+            else LocalAssetServer(WEB_DIR, SHARED_WEB_DIR, mounts={"mods": mods})
         )
         page_url = self._assets.url("index.html") + f"?theme={self._theme}"
+        if shift_held():  # Shift while Codoh opens: without mods (story 325)
+            page_url += "&safe=1"
+        self._page_url = page_url
         self.window = self._webview.create_window(
             WINDOW_TITLE,
             url=page_url,
@@ -223,6 +241,12 @@ class CodohWindow:
 
         if kind == "show":
             self.show()
+        elif kind == "safe_mode":  # the tray's "Open without mods"
+            self.show()
+            try:
+                self.window.load_url(self._page_url.split("&safe=")[0] + "&safe=1")
+            except Exception:
+                log.exception("Couldn't open Codoh without mods")
         elif kind == "codoh_open":
             self.show()
             self.state.feed("codoh_open", str(value or ""))

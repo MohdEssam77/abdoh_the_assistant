@@ -1487,6 +1487,7 @@
   }
 
   function boxMenu(e) {
+    C.nextMenu = "box"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = e.currentTarget;
     const ctx = C.context;
     const who = agentName(C.chat && C.chat.agent);
@@ -1611,6 +1612,7 @@
   }
 
   function appMenu(e) {
+    C.nextMenu = "app"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = e.currentTarget;
     const phone = App.phoneState || {};
     const link = App.abdohLink || {};
@@ -1687,6 +1689,7 @@
 
   /* A chat's ⋯ menu: above the open chat, and on every chat in the list. */
   function chatMenu(anchor, chat) {
+    C.nextMenu = "chat"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const open = chat.id === C.chatId;
     popover(anchor, [{ options: [
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
@@ -3278,14 +3281,18 @@
 
   /* `where`: "up", "down" (moved up when there's no room), or "list": a box's own list, always
      under it, as wide as it, and only as high as there's room. */
-  function popover(anchor, sections, where = "up") {
+  function popover(anchor, sections, where = "up", name = "") {
     closeMenu();
-    const menu = el("div", { class: "cx-menu", role: "menu" });
+    // its name, for mods: given, or set by the function that opens it, a moment ago
+    const named = name || (C.nextMenu && Date.now() - C.nextMenuAt < 4000 ? C.nextMenu : "");
+    const menu = el("div", { class: "cx-menu", role: "menu", "data-menu": named || null });
+    C.nextMenu = "";
     for (const section of sections) {
       if (section.title) menu.append(el("div", { class: "cx-menu-title" }, section.title));
       if (section.empty) menu.append(el("div", { class: "cx-menu-empty" }, section.empty));
       const item = (o) => el("button", {
         class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
+        "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
         onclick: () => { closeMenu(); o.run(); },
       }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
       el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", {}, o.line) : null),
@@ -3351,6 +3358,7 @@
 
   /* One list: every account's models, in the user's AI order. */
   async function modelMenu(e) {
+    C.nextMenu = "model"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = e.currentTarget;
     const chat = C.chat;
     const fresh = await call("codoh_models");  // each time: a new model is in it at once
@@ -3407,11 +3415,13 @@
   }
 
   function modeMenu(e) {
+    C.nextMenu = "mode"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     popover(e.currentTarget, [modeSection()]);
   }
 
   /* The box is narrow: mode, where it runs and effort in one menu. */
   async function tuneMenu(e) {
+    C.nextMenu = "tune"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const pill = e.currentTarget, id = C.chatId;
     const where = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
@@ -3431,6 +3441,7 @@
   }
 
   async function whereMenu(e) {
+    C.nextMenu = "where"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const pill = e.currentTarget, id = C.chatId;
     const section = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
@@ -3471,6 +3482,7 @@
   }
 
   function effortMenu(e) {
+    C.nextMenu = "effort"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     popover(e.currentTarget, [effortSection()]);
   }
 
@@ -4753,6 +4765,7 @@
   }
 
   function fileMenu(e, f, staged, group, full) {
+    C.nextMenu = "file"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = el("span", { style: `position:fixed;left:${e.clientX}px;top:${e.clientY}px;width:1px;height:1px` });
     document.body.append(anchor);
     popover(anchor, [{ options: [
@@ -4853,6 +4866,7 @@
 
   /* The branch button: switch (local, or a remote one tracked), create from here, delete. */
   async function branchMenu(anchor) {
+    C.nextMenu = "branch"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const r = await gitDo("branches", {}, true);
     if (!r || !r.ok) return;
     const local = r.local.map((b) => ({
@@ -5014,6 +5028,7 @@
   }
 
   function commitMenu(e, c) {
+    C.nextMenu = "commit"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     popover(at(e), [{ title: `${c.short} · ${c.subject.slice(0, 40)}`, options: [
       { label: "Copy hash", icon: "copy", run: () => copy(c.hash, "Hash copied.") },
       { label: "Ask Codoh about this commit", icon: "sparkle", run: () => insertMention(`Explain commit ${c.short} (“${c.subject}”): what it changed and why.`) },
@@ -5025,6 +5040,7 @@
   }
 
   function refMenu(e, r) {
+    C.nextMenu = "ref"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     if (r.kind === "tag" || r.kind === "detached") return;
     const name = r.name;
     const current = r.kind === "head";
@@ -5552,6 +5568,7 @@
     if (input && draft && !input.value) { input.value = draft; input.dispatchEvent(new Event("input")); closeMentions(); }
     if (input) input.focus();
     schedule();
+    window.dispatchEvent(new CustomEvent("codoh:chat-opened", { detail: { id, folder: C.chat.folder } }));  // mods (story 325)
   }
 
   /* ---------- Earlier prompts with ↑, and a draft per chat (story 313) ---------- */
@@ -5845,6 +5862,7 @@
       }
       updateSend();
       if (!C.running) {
+        window.dispatchEvent(new CustomEvent("codoh:reply-done", { detail: { id: C.chatId, folder: C.chat.folder } }));  // mods (story 325)
         refreshState();
         folderGit(C.chat.folder);
         C.treeCache.clear();

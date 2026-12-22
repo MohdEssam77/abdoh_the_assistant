@@ -25,7 +25,7 @@ PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls", "away"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
                "settings=voice", "settings=phone", "settings=themes",
-               "settings=general", "settings=abdoh"]  # fmt: skip
+               "settings=customize", "settings=general", "settings=abdoh"]  # fmt: skip
 CODOH_PHONE_VIEWS = ["", "chat=c1"]
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")
 LEAST = 40  # characters of text: fewer means the page's scripts didn't run
@@ -835,6 +835,71 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+GOOD_MOD = """
+CodohMods.hide("top.run");
+CodohMods.rename("top.terminal", "Shell");
+CodohMods.addButton("top", { label: "Hello", run: () => CodohMods.toast("hi") });
+CodohMods.addMenuItem("chat", { label: "From a mod", line: "added", run: () => {} });
+"""
+
+
+async def check_mods(browser, gate: asyncio.Semaphore) -> list[str]:
+    """The user's mods load on Codoh's page; one that throws is turned off (325)."""
+    import tempfile
+
+    from abdoh_core.web import SHARED_WEB_DIR
+    from abdoh_core.webview_util import LocalAssetServer
+    from codoh.ui.app import WEB_DIR
+
+    found: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        mods = Path(tmp)
+        (mods / "good").mkdir()
+        (mods / "good" / "mod.js").write_text(GOOD_MOD, "utf-8")
+        (mods / "good" / "mod.css").write_text(".cx-head { outline: 1px solid red; }", "utf-8")
+        (mods / "bad").mkdir()
+        (mods / "bad" / "mod.js").write_text("throw new Error('broken on purpose');", "utf-8")
+        (mods / "badsel").mkdir()  # loads, then its selector breaks: only it goes off
+        (mods / "badsel" / "mod.js").write_text('CodohMods.rename("div[", "x");', "utf-8")
+        with LocalAssetServer(WEB_DIR, SHARED_WEB_DIR, mounts={"mods": mods}) as server:
+            async with gate:
+                context = await browser.new_context(viewport={"width": 1450, "height": 900})
+                page = await context.new_page()
+                page.on(
+                    "pageerror", lambda error: found.append(f"Codoh mods: script error: {error}")
+                )
+                await page.goto(f"{server.url('index.html')}?demo&chat=demo-1&mods=live",
+                                wait_until="networkidle")  # fmt: skip
+                await page.evaluate(SETTLED)
+                try:
+                    await page.wait_for_function(
+                        "document.body.innerText.includes('“Badsel” broke')", timeout=8000
+                    )
+                    got = await page.evaluate(MODS)
+                except Exception as e:
+                    got = {"error": str(e)}
+                want = {"run": "none", "term": "Shell", "button": True, "item": True,
+                        "outline": True, "broke": True, "loaded": 2}  # fmt: skip
+                if got != want:
+                    found.append(f"Codoh mods: {got} (wanted {want})")
+                await context.close()
+    return found
+
+
+MODS = """async () => {
+  const run = document.getElementById("cx-chip-run");
+  const term = document.getElementById("cx-chip-term");
+  const button = [...document.querySelectorAll(".cx-head .cx-mod-btn")].some((b) => b.textContent.includes("Hello"));
+  document.getElementById("cx-chat-more").click();
+  await new Promise((r) => setTimeout(r, 300));
+  const item = [...document.querySelectorAll('.cx-menu[data-menu="chat"] .cx-mod-item')].some((b) => b.textContent.includes("From a mod"));
+  const outline = getComputedStyle(document.querySelector(".cx-head")).outlineStyle === "solid";
+  const broke = document.body.innerText.includes("“Bad” broke and was turned off");
+  const loaded = window.CodohModsLoader.loaded().length;
+  return { loaded, run: run ? getComputedStyle(run).display : "missing", term: term ? term.textContent.trim() : "missing", button, item, outline, broke };
+}"""
+
+
 CHAT_FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "chat_apps"
 # What each site's scripts must read from its saved pages (ABDOH_EPIC_25.md, stories 320, 324).
 CHAT_EXPECTED = {
@@ -945,6 +1010,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_cloud_stop(browser, gate, at)
         found += await check_git_chip(browser, gate, at)
         found += await check_update_bar(browser, gate, at)
+        found += await check_mods(browser, gate)
         found += await check_chat_sites(browser, gate)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
