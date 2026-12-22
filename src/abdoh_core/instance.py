@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -57,7 +58,10 @@ class InstanceLock:
                 try:
                     conn, _ = server.accept()
                 except OSError:
-                    return  # closed
+                    if self._server is not server:
+                        return  # closed
+                    time.sleep(0.2)  # a connection that broke off: go on listening
+                    continue
                 with conn:
                     conn.settimeout(2)
                     try:
@@ -65,13 +69,15 @@ class InstanceLock:
                             on_show()
                     except OSError:
                         pass
+                    except Exception:
+                        log.exception("Couldn't show the window for a second start")
 
         threading.Thread(target=loop, name=f"{self.name}-instance", daemon=True).start()
 
     def release(self) -> None:
-        if self._server:
-            self._server.close()
-            self._server = None
+        server, self._server = self._server, None
+        if server:
+            server.close()
         if self._file:
             self._file.close()
             self._file = None
