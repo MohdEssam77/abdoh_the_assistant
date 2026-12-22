@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import socket
 import threading
 from pathlib import Path
 
-from abdoh_core import autostart, updates, webview_util
+import pytest
+
+from abdoh_core import autostart, files, updates, webview_util
 from abdoh_core.instance import InstanceLock, ask_running_instance_to_show
 
 
@@ -43,6 +46,38 @@ def test_instance_locks_for_abdoh_and_codoh_coexist(tmp_path):
     again = InstanceLock(tmp_path, name="codoh")
     assert again.acquire()
     again.release()
+
+
+def test_a_file_someone_is_reading_is_written_a_moment_later(tmp_path, monkeypatch):
+    """An antivirus or a backup looking at the file made saving a chat or the settings fail."""
+    path = tmp_path / "chat.json"
+    path.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(files, "SWAP_WAITS", (0, 0, 0))
+    real, busy = files.os.replace, [PermissionError(13, "in use"), PermissionError(13, "in use")]
+
+    def replace(source, target):
+        if busy:
+            raise busy.pop()
+        real(source, target)
+
+    monkeypatch.setattr(files.os, "replace", replace)
+    files.write_atomic(path, "new")
+    assert path.read_text(encoding="utf-8") == "new"
+
+
+def test_a_file_that_stays_locked_says_so_and_leaves_nothing_behind(tmp_path, monkeypatch):
+    path = tmp_path / "chat.json"
+    path.write_text("old", encoding="utf-8")
+    monkeypatch.setattr(files, "SWAP_WAITS", (0, 0))
+
+    def replace(source, target):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(files.os, "replace", replace)
+    with pytest.raises(PermissionError):
+        files.write_atomic(path, "new")
+    assert path.read_text(encoding="utf-8") == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["chat.json"]
 
 
 def test_parameterized_autostart_for_codoh(tmp_path):

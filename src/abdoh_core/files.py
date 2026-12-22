@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
+
+# Windows won't swap a file another program has open: an antivirus, a backup or the search index
+# looking at it right after it was written lets go within a moment.
+SWAP_WAITS = (0.01, 0.03, 0.06, 0.1, 0.2, 0.4)
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -15,7 +20,17 @@ def write_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        os.replace(tmp, path)
+        _swap(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _swap(tmp: str, path: Path) -> None:
+    for wait in SWAP_WAITS:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(tmp, path)
