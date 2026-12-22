@@ -3,6 +3,7 @@ Edit from here, every step of a plan."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from codoh.engine import attachments
@@ -68,3 +69,25 @@ def test_only_the_chats_own_files_are_found(world, tmp_path):
     asked = [{"id": "../../secret", "name": "x"}, {"id": "", "rel": "../secret.txt"}, "x", {}]
     assert attachments.normalize(attachments.located(
         world.codoh.store.root, cid, world.project, asked)) == []  # fmt: skip
+
+
+def test_every_step_gets_the_files(world):
+    world.chatgpt = True
+    world.cfg.steps_at_once = True
+    claude = {"account": "claude", "agent": "claude", "model": "opus"}
+    codex = {"account": "chatgpt", "agent": "codex", "model": "gpt-6.2-codex"}
+    world.codoh.plan_with_ai = lambda prompt: json.dumps({"mode": "steps", "steps": [
+        {**claude, "kind": "plan", "task": "Plan the page", "stage": 1},
+        {**codex, "kind": "build", "task": "Build it", "stage": 2},
+    ]})  # fmt: skip
+    cid = world.new_chat()
+    words = "Have Opus plan the page in this photo, then have Codex build it."
+    assert world.codoh.send(cid, words, attachments=with_files(world, cid))["ok"]
+    first = world.engines[-1]
+    assert got(first.sent[-1])[1] == ["screen.png"]
+    first.on_event({"type": "text", "delta": "Two columns."})
+    first.on_event({"type": "done"})
+    second = world.engines[-1]
+    text, images = got(second.sent[-1])
+    assert second.agent == "codex" and "Two columns." in text
+    assert images == ["screen.png"] and "notes.md" in text

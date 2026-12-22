@@ -4284,7 +4284,7 @@ class Codoh:
         self._bump_card(chat)
         return runs.turn_text(run["goal"], run["steps"], n, speaker, step.get("changes", ""))
 
-    def _turn_done(self, chat: Chat, run: dict, n: int, header: dict) -> str | None:
+    def _turn_done(self, chat: Chat, run: dict, n: int, header: dict) -> str | tuple | None:
         """A discussion's turn ended: AGREED or not, what the user wrote in meanwhile, and the
         next turn; after the final plan, the next step."""
         step = run["steps"][n]
@@ -4322,7 +4322,8 @@ class Codoh:
         if step["in_row"] >= len(talkers) or step["turn"] >= step["rounds"] * len(talkers):
             step["phase"] = "final"
         self._save(chat)
-        return self._turn(chat, run, n)
+        told = self._turn(chat, run, n)
+        return self._with_files(run, told) if step["turn"] < len(talkers) else told
 
     def _switch_to(self, chat: Chat, model: dict) -> None:
         """The chat goes on with a step's model, without a summary (the handoff has it)."""
@@ -4375,7 +4376,13 @@ class Codoh:
                 break
         return "\n\n".join(t for t in text if t)
 
-    def _step_done(self, chat: Chat, event: dict) -> str | None:
+    @staticmethod
+    def _with_files(run: dict, text: str | None) -> tuple | None:
+        """What a step is told, with the files the request came with: another agent does it, and
+        it hasn't seen them."""
+        return None if text is None else (text, run.get("attachments"))
+
+    def _step_done(self, chat: Chat, event: dict) -> str | tuple | None:
         """A step's reply ended. Returns what to send next: what was typed meanwhile (to the
         same step), or the next step's handoff. None: the run ended, failed or stopped."""
         run = chat.run
@@ -4410,7 +4417,7 @@ class Codoh:
                 chat.add("note", text=self._moved_text(account, target))
                 step["model"] = {"account": target, "agent": agent_for(target), "model": "",
                                  "name": ACCOUNTS.get(target, target)}  # fmt: skip
-                return self._step_begin(chat, run, n)
+                return self._with_files(run, self._step_begin(chat, run, n))
         if event.get("error") or event.get("limit"):
             self._step_failed(chat, run, event.get("error") or LIMIT_STAYS)
             return None
@@ -4451,7 +4458,7 @@ class Codoh:
         if len(indices) >= 2:
             self._start_parallel_stage(chat, run, indices)
             return None
-        return self._step_begin(chat, run, after)
+        return self._with_files(run, self._step_begin(chat, run, after))
 
     def _step_failed(self, chat: Chat, run: dict, error: str) -> None:
         """The step couldn't go on: its header offers Retry, another model, Skip or Stop."""
