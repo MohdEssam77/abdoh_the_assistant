@@ -3,6 +3,7 @@ a fake network) and the Gemini plan through Antigravity (a fake `agy acp`). Noth
 or runs agy."""
 
 import json
+import time
 
 import httpx
 import pytest
@@ -308,6 +309,18 @@ def test_the_plans_problems_have_kinds(tmp_path):
     plan.exe.unlink()
     with pytest.raises(BrainError, match="isn't installed"):
         list(plan.brain.stream("hi"))
+
+
+def test_a_used_up_plan_isnt_spoken_as_the_answer(tmp_path):
+    """Antigravity says it like an answer: Abdoh said "Individual quota reached..." and never
+    went on to the next AI."""
+    from tests.test_codoh_antigravity import USED_UP
+
+    plan = Plan(tmp_path, FakeAgy(lambda server, params: server.say(USED_UP)))
+    with pytest.raises(BrainError) as error:
+        list(plan.brain.stream("Hi"))
+    assert error.value.kind == "limit" and error.value.limit
+    assert 2 * 3600 < error.value.resets_at - time.time() < 2 * 3600 + 12 * 60
 
 
 def test_the_plan_joins_automatic_once_signed_in(app_dir, monkeypatch):

@@ -285,6 +285,14 @@ AS_AGENT = (
 )
 
 
+class _UsedUp:
+    """Antigravity's notice that the plan is used up, which it says as if it answered."""
+
+    def __init__(self, text: str, resets_at: float):
+        self.text = text
+        self.resets_at = resets_at
+
+
 class GeminiPlanBrain(Brain):
     """Gemini through `agy acp` as an agent, keeping a persistent session between requests
     (and a dedicated session inside `apart()`)."""
@@ -374,7 +382,7 @@ class GeminiPlanBrain(Brain):
         self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
 
     def _on_update(self, session_id: str, update: dict) -> None:
-        from abdoh_core.ai.agents.acp import text_of
+        from abdoh_core.ai.agents.acp import said_used_up, text_of
 
         with self._lock:
             pieces = self._pieces_by_session.get(session_id)
@@ -383,7 +391,10 @@ class GeminiPlanBrain(Brain):
         kind = update.get("sessionUpdate")
         if kind == "agent_message_chunk":
             text = text_of(update.get("content"))
-            if text:
+            resets = said_used_up(text)
+            if resets is not None:  # "quota reached", said as if it were the answer
+                pieces.put(_UsedUp(text, resets))
+            elif text:
                 pieces.put(text)
         elif kind == "tool_call":
             self._shown(session_id, update)
@@ -580,11 +591,18 @@ class GeminiPlanBrain(Brain):
 
             turn_started = True
             threading.Thread(target=turn, name="abdoh-gemini-plan", daemon=True).start()
+            used: _UsedUp | None = None
             try:
                 while True:
                     piece = pieces.get(timeout=limit + 5)
+                    if isinstance(piece, _UsedUp):
+                        used = piece
+                        continue
                     if piece is None:
                         break
+                    if used is not None:  # it went on after it: that was its text
+                        yield used.text
+                        used = None
                     yield piece
             except queue.Empty:
                 timed_out = True
@@ -597,6 +615,10 @@ class GeminiPlanBrain(Brain):
             if "error" in done:
                 errored = True
                 raise self._problem(done["error"])
+            if used is not None:
+                errored = True
+                log.info("Gemini plan: %s", used.text.strip())
+                raise BrainError(PLAN_LIMIT, kind=LIMIT, resets_at=used.resets_at or None)
             if done.get("reason") == "refusal":
                 raise BrainError("Gemini wouldn't answer that.")
             if done.get("reason") == "cancelled":
@@ -677,14 +699,14 @@ class GeminiPlanBrain(Brain):
         threading.Thread(target=boot, name="abdoh-gemini-warmup", daemon=True).start()
 
     def _problem(self, e) -> BrainError:
-        from abdoh_core.ai.agents.acp import needs_sign_in, used_up
+        from abdoh_core.ai.agents.acp import needs_sign_in, resets_at, used_up
 
         log.info("Gemini plan: %s", e)
         if needs_sign_in(e):
             self.setup.refresh()
             return BrainError(PLAN_SIGNED_OUT, kind=SIGNED_OUT)
         if used_up(e):
-            return BrainError(PLAN_LIMIT, kind=LIMIT)
+            return BrainError(PLAN_LIMIT, kind=LIMIT, resets_at=resets_at(e) or None)
         if getattr(e, "gone", False):
             self.close()
             return BrainError(PLAN_DIED, kind=UNREACHABLE)

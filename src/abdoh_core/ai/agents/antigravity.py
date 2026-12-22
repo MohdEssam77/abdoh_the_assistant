@@ -34,6 +34,8 @@ from abdoh_core.ai.agents.acp import (
     needs_sign_in,
     output_of,
     pick_option,
+    resets_at,
+    said_used_up,
     text_of,
     tool_of,
     used_up,
@@ -116,6 +118,7 @@ class AntigravityChat:
         self._calls: dict[str, dict] = {}  # tool calls of this turn, their updates merged
         self._shown: set[str] = set()  # tool calls with a card
         self._last = ""  # what the chat got last: "text" or "tool"
+        self._notice: tuple[str, float] | None = None  # "quota reached", said as its answer
         self.last_used = time.monotonic()
 
     # ----- the process -----
@@ -250,6 +253,7 @@ class AntigravityChat:
             self._stopping = False
             self._calls.clear()
             self._shown.clear()
+            self._notice = None
             self._started_at = self.last_used = time.monotonic()
             agent = self._agent
         threading.Thread(
@@ -331,7 +335,7 @@ class AntigravityChat:
         if needs_sign_in(error):
             return NOT_SIGNED_IN, False
         if used_up(error):
-            text = why("gemini", "limit", 0.0, time.time())
+            text = why("gemini", "limit", resets_at(error), time.time())
             return f"{text[:1].upper()}{text[1:]}.", True
         if getattr(error, "gone", False):
             return self.DIED, False
@@ -365,13 +369,26 @@ class AntigravityChat:
             return
         kind = update.get("sessionUpdate")
         if kind == "agent_message_chunk":
-            self._text(text_of(update.get("content")))
+            text = text_of(update.get("content"))
+            resets = said_used_up(text)
+            if resets is not None:  # not an answer, unless it goes on after it
+                self._notice = (text, resets)
+                return
+            self._not_a_notice()
+            self._text(text)
         elif kind == "agent_thought_chunk":
             self._emit({"type": "status", "text": "Thinking"})
         elif kind in ("tool_call", "tool_call_update"):
+            self._not_a_notice()
             self._call(update)
         elif kind == "plan":
             self._plan(update.get("entries") or [])
+
+    def _not_a_notice(self) -> None:
+        """It went on after what looked like its "quota reached" notice: that was its text."""
+        held, self._notice = self._notice, None
+        if held is not None:
+            self._text(held[0])
 
     def _text(self, text: str) -> None:
         if not text:
@@ -445,6 +462,9 @@ class AntigravityChat:
         self._last = ""
         seconds = time.monotonic() - self._started_at if self._started_at else 0.0
         message, limit = None, False
+        notice, self._notice = self._notice, None
+        if error is None and notice is not None:  # the plan is used up: it only said so
+            error = AppServerError(notice[0].strip())
         if error is not None and not stopped:
             message, limit = self.problem(error)
             log.warning("Codoh: %s reported an error: %s", self.who, str(error)[:300])
@@ -452,5 +472,5 @@ class AntigravityChat:
             message = self.REFUSED
         failed = message is not None
         self._emit({"type": "done", "ok": not failed, "error": message, "limit": limit,
-                    "resets_at": None, "stopped": stopped,
+                    "resets_at": (resets_at(error) or None) if limit else None, "stopped": stopped,
                     "seconds": round(seconds, 1)})  # fmt: skip
