@@ -5,5 +5,5 @@ Strict boundary: modules under ``abdoh_core`` must never import ``abdoh`` or ``c
 
 from __future__ import annotations
 
-__version__ = "0.23.0"
+__version__ = "0.24.0"
 __all__: list[str] = ["__version__"]
