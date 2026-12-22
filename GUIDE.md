@@ -1832,10 +1832,13 @@ shows up live above its answer ("Searching the web: weather in Berlin", "Reading
 WhatsApp on my second screen"), the phone shows the screen it's on, live: frames come as it
 changes (a few a second; a still screen costs almost nothing), and a picture of it goes into the
 conversation. Chips pick a screen (by Abdoh's numbers and your names for them) or **Follow** the
-one you're working on (each is that one screen at its own size, also with screens scaled
-differently in Windows); **Picture** keeps one in the conversation; tap the screen to hide the
-buttons. On a call, the call becomes a bar on top while you watch, and goes on (tap the bar to
-bring it back). Ask "show me my screen live" any time, or use **See the screen** in the controls.
+one in use: where the mouse or the window in front moved last (each is that one screen at its own
+size, also with screens scaled differently in Windows); **Picture** keeps one in the conversation;
+tap the screen to hide the buttons. On a call, the call becomes a bar on top while you watch, and
+goes on (tap the bar to bring it back). Ask "show me my screen live" any time, or use **See the
+screen** in the controls. When Abdoh uses the mouse and keyboard for you from the phone ("on my
+laptop, open my notes and find the Berlin list"), on a call too, the phone shows it live by
+itself, and **Follow** goes with it: "go to the middle screen" moves the picture there.
 
 **Files, both ways.** "Find my CV and send it to me": Abdoh looks for it and sends it, and the
 phone gets a card with **Open** (the phone's own viewer) and **Save to phone** (the phone's

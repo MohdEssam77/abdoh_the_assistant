@@ -464,9 +464,11 @@ ACTION show_screen: <why, in a few words>
 and their phone gets a picture of the screen where that is; to let them watch it live (they \
 want to see it happening, to stream it), write ACTION show_screen: live instead. After you open \
 or move an app, a website or a video for them, Abdoh sends a picture of the screen it's on and \
-shows that screen live by itself, so don't add it then. To put something on a screen they name \
-("on my second screen"), open it and move it there with the window action. To understand the \
-screen yourself, look at it as usual.
+shows that screen live by itself, so don't add it then. When you use the mouse and keyboard for \
+them (ACTION do), on a call too, their phone shows the screen live by itself and follows you \
+to another screen, so they see each step: don't add show_screen then either. To put something \
+on a screen they name ("on my second screen"), open it and move it there with the window action. \
+To understand the screen yourself, look at it as usual.
 A timer or reminder set from the phone rings on their phone (also when its app is closed), not on \
 the computer, so you can say it will ring there. A reminder set on the computer is said on the \
 computer and also comes to their phone as a notification, unless they turned that off (the \

@@ -907,13 +907,17 @@ class Daemon:
 
     def _control_session(self, on: bool) -> None:
         """Abdoh takes the mouse and keyboard (the screen's edge glows), or lets go. While it has
-        them, touching them yourself or pressing Esc twice stops it."""
+        them, touching them yourself or pressing Esc twice stops it. Asked from the phone, the
+        phone shows the screen live ("follow": it moves to another screen with Abdoh)."""
         hands = self._hands
         if on:
             if hands.active:
                 return
             hands.start()
             self.bus.emit("ai_control", True)
+            if self._phone_turn:  # asked from the phone (on a call too): it watches, live
+                log.info("Showing the phone the screen live while Abdoh uses it")
+                self.bus.emit("phone_live", {"screen": "follow"})
             if self.cfg.draw_on_screen:
                 from abdoh.claude.screen import grab_place, last_seen
 

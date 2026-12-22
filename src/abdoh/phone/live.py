@@ -7,7 +7,8 @@ next frame after the one it has (`frame(which, after)`) and waits a moment for i
 conversation's long polling. With nobody watching for IDLE seconds, the thread stops.
 
 **Which screen.** `which` is one of Abdoh's screen numbers ("2": displays.json's numbers, the
-ones you say: "my second screen"), or "follow": the screen of the window you're working in.
+ones you say: "my second screen"), or "follow": the screen in use, where the mouse or the window
+in front moved last (screen.working_point), so it follows Abdoh's hands to another screen too.
 A picture after opening something is of the screen where that app's window is (`app`), once
 it has settled there; the caption says which screen it is.
 
@@ -94,9 +95,10 @@ class Grabber:
         return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
     def front_point(self) -> tuple[int, int] | None:
-        from abdoh.claude.screen import front_window
+        """Where you, or Abdoh's hands, work now (the mouse or the window in front)."""
+        from abdoh.claude.screen import working_point
 
-        return front_window().center
+        return working_point()
 
     def app_point(self, name: str) -> tuple[int, int] | None:
         """The middle of a program's window ("WhatsApp"), or None (none, or minimized)."""

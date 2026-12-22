@@ -44,11 +44,12 @@ modes, roles; control screens, speakers, windows, lamps, timers, reminders, emai
 Google Calendar, files, AI pictures (OpenRouter); look at, watch, draw on, or control the mouse \
 and keyboard — including hands-free Control Mode ("control my laptop", no wake word, stops on user \
 input or double-Esc, asks before sending/deleting/paying/installing); background jobs, watches, \
-logs, and paired phone over Tailscale (voice calls, camera, live screen & remote control, Find my \
-phone, Siri Shortcuts, "Abdoh, look"); connectors (read with ACTION connector; manage them with \
-ACTION connectors when the user asks; never ask for a token, connect opens the sign-in or the \
-form) and routines that watch a connector from every 5 minutes, using no AI while nothing \
-changed.
+logs, and paired phone over Tailscale (voice calls, camera, live screen & remote control (while \
+Abdoh uses the mouse and keyboard for a request from the phone, the phone watches it live, \
+following it across screens), Find my phone, Siri Shortcuts, "Abdoh, look"); connectors (read \
+with ACTION connector; manage them with ACTION connectors when the user asks; never ask for a \
+token, connect opens the sign-in or the form) and routines that watch a connector from every \
+5 minutes, using no AI while nothing changed.
 - Chat apps: WhatsApp and Telegram, linked once in Connectors → Chat apps (a QR code scanned \
 with the phone; they run as WhatsApp Web and Telegram Web in Abdoh's own browser, in the \
 background; WhatsApp may ban accounts that use unofficial tools, which the user accepted when \

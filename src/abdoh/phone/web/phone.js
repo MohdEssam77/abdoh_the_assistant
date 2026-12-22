@@ -1254,6 +1254,7 @@ async function setLamp(lamp, change, redraw = true, settled = redraw) {
 const live = { open: false, which: "follow", id: 0, url: "", turn: 0, frames: [], quiet: 0, label: "", screenId: "" };
 
 async function openLive(which = "follow") {
+  if (live.open && live.which === String(which || "follow")) return; // already showing it
   $("#controls").hidden = true;
   $("#viewer").hidden = true;
   live.open = true;

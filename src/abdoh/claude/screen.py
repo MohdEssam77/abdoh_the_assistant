@@ -435,6 +435,13 @@ def _active_point(window: FrontWindow | None = None) -> tuple[int, int] | None:
     return mouse or foreground_center() or (window.center if window is not None else None)
 
 
+def working_point() -> tuple[int, int] | None:
+    """Where you (or Abdoh's hands) work now, in the screens' real pixels: the mouse or the
+    window in front, whichever moved last, as Abdoh's own look and edge glow follow it. Abdoh
+    moving the mouse to another screen (`set_active_point`) counts."""
+    return _active_point(front_window())
+
+
 def set_active_point(point: tuple[int, int]) -> None:
     """Explicitly point active-monitor tracking at `point` (e.g. after Abdoh moves the mouse to
     another monitor) so the next capture and edge glow follow that monitor immediately."""
