@@ -55,6 +55,7 @@
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    play: '<path d="M7.5 5v14l11-7z"/>',
     branch: '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6M18 9.2c0 4-6 3-11 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
@@ -72,6 +73,7 @@
     command: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/>',
     web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     task: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+    agents: '<circle cx="6" cy="5.5" r="2.3"/><circle cx="17.5" cy="11.5" r="2.3"/><circle cx="17.5" cy="18.5" r="2.3"/><path d="M6 7.8V16.5a2 2 0 0 0 2 2h7.2M6 11.5h9.2"/>',
     todo: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
     other: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -108,7 +110,7 @@
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
-    state: null, models: null, chatId: store("abdoh.codoh.chat") || "", chat: null,
+    state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
@@ -117,7 +119,7 @@
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
-    termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null,
+    termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null, runUrls: {}, runOffer: new Map(),
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
     attachments: [], queueTarget: null, route: "auto", paused: false, dictating: false, dictateStart: 0, dictateTimer: null,
@@ -721,7 +723,12 @@
                 icon(a.kind === "image" ? "image" : "file", "small"), a.name)))
               : null),
           ...sideCards(item.id),
-          item.state ? reactionNode(item) : null);
+          item.state ? reactionNode(item) : null,
+          ["queued", "pending", "deciding", "on_card"].includes(item.state) ? null
+            : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
+              "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small")),
+              el("button", { class: "cx-icon-btn", type: "button", title: "Fork from here: a new chat with the conversation up to this message's reply",
+                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small"))));
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
@@ -733,11 +740,16 @@
               el("small", {}, paidBy(by, !by.model))) : null,
             el("div", { class: "cx-ai-body" }, markdown(item.text))));
       }
+      case "changes":  // what a reply changed (story 309)
+        return el("div", { class: "cx-reply-changes" }, el("button", { class: "cx-reply-changes-btn", type: "button", title: "What this reply changed",
+          onclick: () => replyChanges(item) }, icon("diff", "small"),
+          `${item.files} ${item.files === 1 ? "file" : "files"} changed`, plusMinus(item.added || 0, item.removed || 0)));
       case "tool":
         return toolNode(item);
       case "approval":
         return askNode(item);
       case "note":
+        if (item.compacted) return el("div", { class: "cx-note cx-compacted" }, el("span", {}, icon("gauge", "small"), item.text));
         return el("div", { class: "cx-note" }, el("span", {}, icon("note"), item.text));
       case "error":
         return el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "That didn't work"), el("p", {}, item.text)),
@@ -745,7 +757,9 @@
       case "cloud":
         return cloudNode(item);
       case "done":
-        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`);
+        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`,
+          el("button", { class: "cx-done-fork", type: "button", title: "A new chat with the conversation up to here; this one stays as it is",
+            onclick: () => forkChat(item.id) }, icon("branch", "small"), "Fork from here"));
       case "steps":
         return planCard(item);
       case "plan":
@@ -764,12 +778,12 @@
   /* ---------- talking to it while it works (story 240) ---------- */
 
   const ROUTES = {
-    auto: { label: "Auto", line: "Codoh picks where it goes", icon: "sparkle", hint: "Enter: Codoh picks" },
-    steer: { label: "Add to this task", line: "The running agent gets it now (Ctrl+Enter)", icon: "plus", hint: "Enter adds it to the task" },
-    side: { label: "Ask on the side", line: "Answered here; Codoh isn't disturbed", icon: "bubble", hint: "Enter asks on the side" },
-    after: { label: "Send after", line: "Sent when this reply ends (Alt+Enter)", icon: "clock", hint: "Enter sends it after" },
-    noted: { label: "Noted", line: "Just a 👍: nothing is sent", icon: "check", hint: "" },
-    stop: { label: "Stop and send", line: "Stops the reply, then sends this", icon: "stop", hint: "Enter stops it and sends this" },
+    auto: { label: "Auto", line: "Codoh picks where it goes", icon: "sparkle" },
+    steer: { label: "Add to this task", line: "The running agent gets it now (Ctrl+Enter)", icon: "plus" },
+    side: { label: "Ask on the side", line: "Answered here; Codoh isn't disturbed", icon: "bubble" },
+    after: { label: "Send after", line: "Sent when this reply ends (Alt+Enter)", icon: "clock" },
+    noted: { label: "Noted", line: "Just a 👍: nothing is sent", icon: "check" },
+    stop: { label: "Stop and send", line: "Stops the reply, then sends this", icon: "stop" },
   };
   const CAPTIONS = {
     deciding: "Deciding…", pending: "Adding it at the next pause", on_card: "Waiting with the approval",
@@ -1235,7 +1249,7 @@
   const CAN_FIND = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
 
   function findRoot(scope) {
-    return scope === "preview" ? $("#cx-pane-preview .cx-prev-body") : $("#cx-thread");
+    return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
   function placeFind() {
@@ -1443,11 +1457,48 @@
   /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
      name, and above the chat while the chats list is hidden. */
   function appMenuButton(cls = "") {
-    const top = (C.state || {}).usage_top;
-    const near = top && top.used >= 0.9;
-    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}${near ? " usage-near" : ""}`, type: "button",
-      title: near ? `Codoh menu · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "Codoh menu",
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
       "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
+  }
+
+  /* The box's ⋯: what belongs to talking with the agent (usage, context, skills, commands);
+     the chat's ⋯ is about the chat, the Codoh menu about the app. Its dot: a plan near its limit. */
+  function markBoxMore() {
+    const btn = $("#cx-box-more");
+    if (!btn) return;
+    const top = (C.state || {}).usage_top;
+    const near = Boolean(top && top.used >= 0.9);
+    btn.classList.toggle("usage-near", near);
+    btn.title = near ? `More · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "More: usage, context, skills, commands";
+  }
+
+  function boxMenu(e) {
+    const anchor = e.currentTarget;
+    const ctx = C.context;
+    const who = agentName(C.chat && C.chat.agent);
+    const agents = subagents();
+    const working = agents.filter(busyAgent).length;
+    popover(anchor, [{ options: [
+      agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
+        line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
+      { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
+      { label: "Context", icon: "list", line: ctx ? `${ctx.percent}% full · ${tok(ctx.used)} of ${tok(ctx.size)} tokens` : "How full the chat's context is", run: () => openContext(anchor) },
+      { label: "Compact now", icon: "shrink", line: "Sum up the chat so far, to free the context", run: () => compactNow() },
+      { label: "Skills", icon: "sparkle", line: `${who}'s skills and commands; add one`, run: () => openSkills() },
+      { label: "Commands", icon: "command", line: "Every / command (or type / in the box)", run: () => slashFromMenu() },
+      { label: "Start afresh", icon: "refresh", line: `/clear: ${who} forgets this chat, the messages stay`, run: () => clearChat() },
+    ] }], "up");
+  }
+
+  /* The / menu from the box's ⋯: a "/" where a command can start. */
+  function slashFromMenu() {
+    const box = $("#cx-input");
+    if (!box) return;
+    const text = box.value;
+    box.value = text && !text.endsWith("\n") ? `${text}\n/` : `${text}/`;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    box.dispatchEvent(new Event("input"));
   }
 
   /* ---------- how much of each plan is used (story 293) ---------- */
@@ -1463,8 +1514,9 @@
     const s = Math.max(0, Number(at || 0) - Date.now() / 1000);
     if (!at) return "";
     if (s < 60) return "resets in a moment";
-    if (s < 3600) return `resets in ${Math.round(s / 60)} min`;
-    if (s < 86400) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return `resets in ${h} h${m ? ` ${m} min` : ""}`; }
+    const mins = Math.round(s / 60);  // rounded once: never "2 h 60 min"
+    if (mins < 60) return `resets in ${mins} min`;
+    if (s < 86400) { const h = Math.floor(mins / 60), m = mins % 60; return `resets in ${h} h${m ? ` ${m} min` : ""}`; }
     const d = new Date(Number(at) * 1000);
     return `resets ${d.toLocaleDateString(undefined, { weekday: "short" })} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
   }
@@ -1480,9 +1532,10 @@
   function usageCard(plan) {
     const rows = (plan.windows || []).map((w) => {
       const pct = w.used == null ? null : Math.round(w.used * 100);
-      const level = w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
-      const words = pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : w.status === "warning" ? "Close to the limit" : "Fine so far";
-      return el("div", { class: `cx-use-row ${level}` },
+      const off = w.status === "off";  // Antigravity: this limit doesn't apply now (story 305)
+      const level = off ? "off" : w.status === "rejected" || (pct != null && pct >= 100) ? "full" : pct != null && pct >= 80 ? "warn" : "";
+      const words = off ? "Not in use now" : pct != null && pct >= 100 ? "Used up" : pct != null ? `${pct}% used` : w.status === "rejected" ? "Used up" : w.status === "warning" ? "Close to the limit" : "Fine so far";
+      return el("div", { class: `cx-use-row ${level}`, title: w.note || "" },
         el("div", { class: "cx-use-words" }, el("b", {}, w.label), el("span", {}, [words, soon(w.resets_at)].filter(Boolean).join(" · "))),
         el("div", { class: "cx-use-bar", role: "meter", "aria-label": `${plan.name} ${w.label}`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct ?? 0) },
           el("i", { style: `width:${pct == null ? (w.status === "rejected" ? 100 : 0) : Math.min(100, pct)}%` })));
@@ -1500,24 +1553,47 @@
 
   const AGENT_OF = { claude: "claude", chatgpt: "codex", gemini: "antigravity", openrouter: "opencode" };
 
-  async function openUsage(anchor) {
-    const panel = el("div", { class: "cx-menu cx-usage", role: "dialog", "aria-label": "Usage of your plans" },
-      el("div", { class: "cx-menu-title" }, "Usage of your plans"), el("p", { class: "cx-use-note" }, "Checking…"));
+  /* Above an anchor low on the page (the box), under one high up (a top bar). */
+  const sideOf = (anchor) => (anchor.getBoundingClientRect().top > window.innerHeight / 2 ? "up" : "down");
+
+  /* A panel that stays put while its content changes: drawn again only when what it shows
+     differs, and placed again only when its height did. */
+  function steadyDraw(panel, anchor, where, children) {
+    const sig = children.map((node) => node.outerHTML).join("");
+    if (panel._sig === sig) return;
+    panel._sig = sig;
+    const before = panel.offsetHeight;
+    panel.replaceChildren(...children);
+    if (!panel.isConnected || panel.offsetHeight !== before) place(panel, anchor, where);
+  }
+
+  /* Usage: what Codoh knows shows at once (Codoh asks ahead, in the background); it asks again
+     and keeps the panel up to date while it's open, without drawing it again for nothing. */
+  function openUsage(anchor) {
+    const where = sideOf(anchor);
+    const panel = el("div", { class: "cx-menu cx-usage", role: "dialog", "aria-label": "Usage of your plans" });
     closeMenu();
-    place(panel, anchor, "down");
-    let tries = 0;
-    const draw = async (refresh) => {
-      const data = await call("codoh_usage", refresh);
-      if (!panel.isConnected || !data) return;
-      const plans = data.plans || [];
-      const refreshBtn = el("button", { class: "btn small", type: "button", onclick: () => { tries = 0; draw(true); } }, icon("refresh", "small"), "Refresh");
-      panel.replaceChildren(el("div", { class: "cx-menu-title" }, "Usage of your plans"),
-        ...(plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
-        el("div", { class: "cx-use-foot" }, el("small", {}, data.checking ? "Asking your plans…" : "As your AIs said it last"), refreshBtn));
-      place(panel, anchor, "down");  // its height changed
-      if (data.checking && tries++ < 12) setTimeout(() => draw(false), 1500);
+    const paint = (data) => {
+      const plans = data ? data.plans || [] : [];
+      const refreshBtn = el("button", { class: "btn small", type: "button", onclick: () => ask(true) }, icon("refresh", "small"), "Refresh");
+      steadyDraw(panel, anchor, where, [
+        el("div", { class: "cx-menu-title" }, "Usage of your plans"),
+        ...(!data ? [el("p", { class: "cx-use-note" }, "Checking…")]
+          : plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
+        el("div", { class: "cx-use-foot" }, el("small", {}, !data || data.checking ? "Asking your plans…" : "Kept up to date while it's open"), refreshBtn)]);
     };
-    draw(true);
+    let timer = 0;
+    const ask = async (refresh) => {
+      clearTimeout(timer);
+      const data = await call("codoh_usage", refresh);
+      if (!panel.isConnected) return;
+      if (data) { C.usageData = data; paint(data); }
+      // while a plan is being asked: soon, to show its answer; else ask again (each plan says
+      // how often it may be asked: Claude's tiny reply at most every 10 min)
+      timer = data && data.checking ? setTimeout(() => ask(false), 1500) : setTimeout(() => ask(true), 30000);
+    };
+    paint(C.usageData || null);
+    ask(true);
   }
 
   function appMenu(e) {
@@ -1535,7 +1611,6 @@
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
-        { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
         { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
@@ -1602,6 +1677,7 @@
     popover(anchor, [{ options: [
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
+      open && !chat.running ? { label: "Fork", line: "A new chat that goes on from here", icon: "branch", run: () => forkChat() } : null,
       !open ? null : stepsShown()  // how the chat on screen is shown
         ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
         : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
@@ -1741,11 +1817,13 @@
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
         icon("command"), "Terminal"),
+      isThemeChat(chat) ? null : el("button", { class: "cx-chip quiet", id: "cx-chip-run", type: "button", title: "Run the project's scripts", "aria-haspopup": "dialog",
+        onclick: (e) => openRuns(e.currentTarget) }, icon("play"), "Run"),
       gitChips(git),
       el("span", { class: "spacer" }),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "More", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
+      el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
@@ -2012,7 +2090,7 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
@@ -2025,7 +2103,9 @@
       if (files.length) { e.preventDefault(); uploadBrowserFiles(files); }
     });
     box.addEventListener("keydown", (e) => {
+      if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e, box)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidying) {  // sent when the tidy-up is in
         e.preventDefault();
         C.sendWhenTidy = true;
@@ -2046,6 +2126,7 @@
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
+      el("div", { class: "cx-ctx-hint", id: "cx-ctx-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
       el("div", { class: "cx-bar", id: "cx-bar" },
@@ -2055,12 +2136,15 @@
           el("button", { class: "cx-pill cx-tunable", id: "cx-where-pill", type: "button", onclick: whereMenu }),
           el("button", { class: "cx-pill cx-tunable", id: "cx-effort-pill", type: "button", onclick: effortMenu }),
           el("button", { class: "cx-pill", id: "cx-tune-pill", type: "button", onclick: tuneMenu }),
-          el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip"))),
+          el("button", { class: "cx-icon-btn", id: "cx-attach", type: "button", title: "Attach files or images (or paste/drop)", onclick: pickAttachments }, icon("clip")),
+          el("button", { class: "cx-icon-btn cx-box-more", id: "cx-box-more", type: "button", title: "More: usage, context, skills, commands", "aria-label": "More",
+            "aria-haspopup": "menu", onclick: boxMenu }, icon("dots"))),
         el("span", { class: "spacer" }),
-        el("span", { class: "cx-hint", id: "cx-hint" }, "Enter to send · Shift+Enter for a new line"),
         el("button", { class: `cx-pill cx-route-pill route-${C.route}`, id: "cx-route-pill", type: "button", hidden: !C.running,
           title: "Where a message goes while Codoh works", onclick: (e) => routeMenu(e.currentTarget, C.route, (r) => { C.route = r; updateSend(); }) },
           icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small")),
+        el("button", { class: "cx-pill cx-agents-pill", id: "cx-agents", type: "button", hidden: true, "aria-haspopup": "dialog", onclick: (e) => openAgents(e.currentTarget) }),
+        el("button", { class: "cx-ctx", id: "cx-ctx", type: "button", hidden: true, onclick: (e) => openContext(e.currentTarget) }),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
@@ -2084,8 +2168,20 @@
       C.barWatch = new ResizeObserver(() => requestAnimationFrame(fitBar));
       C.barWatch.observe(wrap);
     }
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); fitBar(); });
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); markBoxMore(); fitBar(); });
     return footer;
+  }
+
+  /* The chat's model, mode, effort or place changed: the box shows it in place. It is never
+     rebuilt, so what is typed keeps its height, caret, scroll and focus (story 300). */
+  function refreshComposer(refocus = true) {
+    const box = $("#cx-input");
+    if (!box || !C.chat) return;
+    box.placeholder = `Ask ${agentName(C.chat.agent)} to build, fix or explain something… (@ for files, / for commands)`;
+    fillPills();
+    const here = document.activeElement;
+    const inBar = here && here.closest && here.closest(".cx-composer");
+    if (refocus && (!here || here === document.body || inBar)) box.focus({ preventScroll: true });
   }
 
   /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
@@ -2203,10 +2299,11 @@
     requestAnimationFrame(fitBar);
   }
 
-  /* Everything on one row: when it doesn't fit, the hint goes, then the labels get short, then
+  /* Everything on one row (no hint text: the keys are in the send button's tooltip, story 300):
+     when it doesn't fit, the labels get short, then
      mode, where and effort become one pill, then that pill shows only icons, then the model's
      name gets shorter ("…"). Measured, so it works with any theme's fonts. */
-  const FIT = ["fit1", "fit2", "fit3", "fit4", "fit5"];
+  const FIT = ["fit2", "fit3", "fit4", "fit5", "fit6"];
   function fitBar() {
     const box = document.querySelector(".cx-composer .cx-box");
     const bar = box && box.querySelector(".cx-bar");
@@ -2228,7 +2325,9 @@
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     button.classList.toggle("stop", stopping);
-    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)" : C.running ? `${route.label} (Enter)` : "Send (Enter)";
+    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)"
+      : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter) · Esc to stop`
+      : "Send (Enter) · Shift+Enter for a new line";
     button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
     const pill = $("#cx-route-pill");
@@ -2239,16 +2338,14 @@
       pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
     }
     box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
-      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files)`;
-    const hint = $("#cx-hint");
-    if (hint) hint.textContent = C.running ? (typed ? `${C.queueTarget ? `Enter to queue for ${C.queueTarget.name}` : route.hint} · Esc to stop` : "Esc to stop") : "Enter to send · Shift+Enter for a new line";
+      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files, / for commands)`;
     refit();
   }
 
   /* Fit the row again when what's on it changed (not on every key). */
   function refit() {
-    const pill = $("#cx-route-pill"), hint = $("#cx-hint");
-    const sig = [pill && pill.hidden, C.route, hint && hint.textContent, C.dictating, Boolean(C.queueTarget)].join("|");
+    const pill = $("#cx-route-pill");
+    const sig = [pill && pill.hidden, C.route, C.dictating, Boolean(C.queueTarget)].join("|");
     if (sig === C.fitSig) return;
     C.fitSig = sig;
     requestAnimationFrame(fitBar);
@@ -2355,6 +2452,7 @@
 
   function mentionList(box) {
     if (!C.chat || box.selectionStart !== box.selectionEnd) { closeMentions(); return; }
+    if (slashList(box)) return;
     const tok = MN.tokenAt(box.value, box.selectionStart);
     if (!tok) { closeMentions(); return; }
     const list = $("#cx-mentions");
@@ -2439,10 +2537,713 @@
 
   function closeMentions() {
     C.mention = null;
+    C.slash = null;
     const list = $("#cx-mentions");
     if (list) { list.hidden = true; list.replaceChildren(); }
     const box = $("#cx-input");
     if (box) box.setAttribute("aria-expanded", "false");
+  }
+
+  /* ---------- the / menu (story 306) ---------- */
+
+  /* Codoh's own commands, for every agent: they run here, never sent. Later stories add theirs
+     (context, compact, fork, skills). `anchor` is where a menu they open goes. */
+  const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-input"); };
+  const CODOH_COMMANDS = [
+    { name: "context", about: "How full the context is", run: () => openContext(pillOr("cx-ctx")) },
+    { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
+    { name: "skills", about: "The agent's skills and commands; add one", run: () => openSkills() },
+    { name: "usage", about: "How much of your plans is used", run: () => openUsage(pillOr("cx-model-pill")) },
+    { name: "clear", about: "A fresh start: the agent forgets this chat; the messages stay here", run: () => clearChat() },
+    { name: "fork", about: "A new chat that goes on from here; this one stays as it is", run: () => forkChat() },
+    { name: "model", about: "Pick the model for this chat", run: () => modelMenu({ currentTarget: pillOr("cx-model-pill") }) },
+    { name: "effort", about: "How hard it thinks", run: () => effortMenu({ currentTarget: pillOr("cx-effort-pill") }) },
+    { name: "mode", about: "Ask first, edit on its own, plan, or full access", run: () => modeMenu({ currentTarget: pillOr("cx-mode-pill") }) },
+  ];
+
+  /* ---------- Ctrl+K: one search over everything (story 312) ---------- */
+
+  const SETTINGS_PAGES = [["ai", "AI & Orchestrator", "Models, plans, the AI order"], ["voice", "Voice & Dictation", "Speaking, dictation, spoken alerts"],
+    ["phone", "Phone App", "Codoh on your phone"], ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
+    ["abdoh", "Abdoh", "The link with Abdoh"]];
+  const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
+  const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
+
+  /* How well `text` answers `q`: the whole of it first, then its start, a word's start,
+     anywhere in it, its letters in order; 0: not at all. */
+  function palScore(text, q) {
+    const t = String(text || "").toLowerCase();
+    if (!q) return 1;
+    if (t === q) return 100;
+    if (t.startsWith(q)) return 80;
+    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp("(^|[\\s/._-])" + esc).test(t)) return 60;
+    if (t.includes(q)) return 40;
+    let at = 0;
+    for (const ch of q) { at = t.indexOf(ch, at); if (at < 0) return 0; at += 1; }
+    return q.length > 2 ? 15 : 0;
+  }
+
+  function palEntries() {
+    const st = C.state || {};
+    const folderName = (f) => String(f || "").split(/[\\/]/).filter(Boolean).pop() || f;
+    const plain = (s) => String(s || "").replace(/[`*_#>]/g, "");
+    const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: plain(c.last) || folderName(c.folder), also: plain(c.last),
+      when: c.updated || 0, run: () => openChat(c.id) }));
+    const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: f.path, run: () => {
+      const latest = (st.chats || []).filter((c) => c.folder === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+      if (latest) openChat(latest.id); else newChat(f.path);
+    } }));
+    const commands = [
+      { kind: "command", title: "New chat", line: "In this project, with this model", run: () => newChat() },
+      { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
+      { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
+      { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
+      ...(C.chat ? CODOH_COMMANDS.map((c) => ({ kind: "command", title: `/${c.name}`, line: c.about, run: () => c.run() })) : []),
+    ];
+    const settings = SETTINGS_PAGES.map(([id, title, line]) => ({ kind: "setting", title, line, run: () => window.openCodohSettings(id) }));
+    return [...chats, ...commands, ...projects, ...settings];
+  }
+
+  function openPalette() {
+    if ($(".cx-palette")) { $(".cx-palette input").focus(); return; }
+    closeMenu();
+    const box = el("input", { class: "cx-palette-box", type: "search", placeholder: "Search chats, files, commands, settings…", "aria-label": "Search everything",
+      spellcheck: "false", autocomplete: "off" });
+    const list = el("div", { class: "cx-palette-list", role: "listbox" });
+    const back = el("div", { class: "cx-palette-back", onmousedown: (e) => { if (e.target === back) shut(); } },
+      el("div", { class: "cx-palette", role: "dialog", "aria-label": "Search everything" }, el("div", { class: "cx-palette-head" }, icon("search"), box), list,
+        el("div", { class: "cx-palette-foot" }, el("span", {}, "↑↓ to choose"), el("span", {}, "Enter to open"), el("span", {}, "Esc to close"))));
+    const before = document.activeElement;
+    const shut = () => { back.remove(); if (before && before.isConnected && before.focus) before.focus(); };
+    const base = palEntries();
+    let runs = [], files = [], shown = [], at = 0;
+    const draw = () => {
+      const q = box.value.trim().toLowerCase();
+      const all = [...base, ...runs, ...(q ? files : [])];
+      shown = all.map((e) => ({ e, s: Math.max(palScore(e.title, q), e.also ? Math.min(30, palScore(e.also, q)) : 0) }))
+        .filter((x) => x.s > 0)
+        .sort((a, b) => b.s - a.s || PAL_ORDER.indexOf(a.e.kind) - PAL_ORDER.indexOf(b.e.kind) || (b.e.when || 0) - (a.e.when || 0))
+        .slice(0, q ? 40 : 14).map((x) => x.e);
+      at = Math.min(at, Math.max(0, shown.length - 1));
+      list.replaceChildren(...shown.map((e, i) => el("button", { class: `cx-palette-row${i === at ? " on" : ""}`, type: "button", role: "option", "aria-selected": i === at ? "true" : "false",
+        onmousemove: () => { if (at !== i) { at = i; mark(); } }, onclick: () => go(i) },
+        icon({ chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" }[e.kind] || "dots", "small"),
+        el("span", { class: "cx-palette-text" }, el("b", {}, e.title), e.line ? el("small", {}, e.line) : null),
+        el("span", { class: "cx-palette-kind" }, PAL_KINDS[e.kind]))),
+      shown.length ? "" : el("p", { class: "cx-palette-empty" }, "Nothing found."));
+    };
+    const mark = () => list.querySelectorAll(".cx-palette-row").forEach((n, i) => {
+      n.classList.toggle("on", i === at); n.setAttribute("aria-selected", i === at ? "true" : "false");
+      if (i === at) n.scrollIntoView({ block: "nearest" });
+    });
+    const go = (i) => { const e = shown[i]; if (!e) return; back.remove(); e.run(); };
+    box.addEventListener("input", () => { at = 0; draw(); });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); at = Math.min(shown.length - 1, at + 1); mark(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, at - 1); mark(); }
+      else if (e.key === "Enter") { e.preventDefault(); go(at); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); }
+    });
+    document.body.append(back);
+    draw();
+    box.focus();
+    if (C.chat) {  // the open project's files and Run scripts, as they come
+      loadPaths().then((p) => {
+        if (!p || !back.isConnected) return;
+        files = p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, run: () => openFilePreview(x.path, 1) }));
+        draw();
+      });
+      call("codoh_runs", C.chatId).then((r) => {
+        if (!r || !r.ok || !back.isConnected) return;
+        runs = [...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) }));
+        draw();
+      });
+    }
+  }
+
+  /* ---------- Run buttons (story 311) ---------- */
+
+  const isWeb = (path) => /^https?:\/\//i.test(String(path || ""));
+  const webName = (url) => url.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+
+  /* A web page in Preview: the dev server a run started. */
+  function webView(url) {
+    const frame = el("iframe", { class: "cx-pv-web", src: url, title: url });
+    const bar = el("div", { class: "cx-prev-bar" },
+      icon("web", "small"), el("span", { class: "cx-pv-url mono", title: url }, url),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Load it again", "aria-label": "Load it again", onclick: () => { frame.src = url; } }, icon("refresh", "small")),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Open in your browser", "aria-label": "Open in your browser", onclick: () => call("open_link", url) }, icon("external", "small")));
+    return [bar, frame];
+  }
+
+  function openWebPreview(url) {
+    if (!C.chat) return;
+    if (!C.pv) pvLoad();
+    C.inspectorTab = "preview";
+    C.changesOpen = true;
+    syncInspectorChips();
+    pvRemember();
+    pvOpenTab(url, 1, 0, false);
+    pvRead(url);
+    drawPreview();
+  }
+
+  async function openRuns(anchor) {
+    const panel = el("div", { class: "cx-menu cx-runs", role: "dialog", "aria-label": "Run" }, el("div", { class: "cx-menu-empty" }, "Looking for the project's scripts…"));
+    place(panel, anchor, "down");
+    const res = await call("codoh_runs", C.chatId);
+    if (!panel.isConnected) return;
+    if (!res || !res.ok) { panel.replaceChildren(el("div", { class: "cx-menu-empty" }, (res && res.error) || "Couldn't look for scripts.")); return; }
+    const row = (r, mine) => el("div", { class: `cx-run-row${r.running ? " on" : ""}` },
+      el("button", { class: "cx-run-go", type: "button", title: r.running ? `${r.name} is running: show it` : r.command,
+        onclick: () => { closeMenu(); if (r.running) showRun(r.term_id); else startRun(r); } },
+        r.running ? el("span", { class: "cx-spin" }) : icon("play", "small"),
+        el("span", { class: "cx-menu-text" }, el("b", {}, r.name), el("small", { class: "mono" }, r.command))),
+      r.running ? el("button", { class: "cx-icon-btn", type: "button", title: `Stop ${r.name}`, "aria-label": `Stop ${r.name}`,
+        onclick: async () => { closeMenu(); await call("codoh_term_stop", C.chatId, r.term_id); syncTerminal(false); } }, icon("stop", "small")) : null,
+      mine ? el("button", { class: "cx-icon-btn", type: "button", title: `Change ${r.name}`, "aria-label": `Change ${r.name}`,
+        onclick: () => { closeMenu(); runForm(r); } }, icon("pencil", "small")) : null);
+    const groups = new Map();
+    for (const r of res.found) groups.set(r.from, [...(groups.get(r.from) || []), r]);
+    const sections = [...groups.entries()].map(([from, runs]) => [el("div", { class: "cx-menu-title" }, from), ...runs.map((r) => row(r, false))]);
+    panel.replaceChildren(
+      el("div", { class: "cx-runs-list" },
+        ...sections.flat(),
+        res.own.length ? el("div", { class: "cx-menu-title" }, "Yours") : null,
+        ...res.own.map((r) => row(r, true)),
+        !res.found.length && !res.own.length ? el("div", { class: "cx-menu-empty" }, "No scripts found in package.json, pyproject.toml, a Makefile or manage.py.") : null),
+      el("button", { class: "cx-menu-item", type: "button", onclick: () => { closeMenu(); runForm(null); } },
+        icon("plus"), el("span", { class: "cx-menu-text" }, el("b", {}, "Add a command"), el("small", {}, "Kept by Codoh for this folder"))));
+    place(panel, anchor, "down");
+  }
+
+  async function startRun(r) {
+    const res = await call("codoh_run_start", C.chatId, r.key);
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't run it.", true); return; }
+    if (res.url) C.runUrls[res.term_id] = res.url;
+    C.runOffer.delete(res.term_id);
+    showRun(res.term_id);
+  }
+
+  function showRun(termId) {
+    if (!C.termOpen) toggleTerminal();
+    if (termId) selectTerminalTab(termId);
+    syncTerminal(false);
+  }
+
+  /* A dev server's address in a run's output (or the one given with the command): Preview
+     offers to open it, once per run. */
+  function drawRunOffer() {
+    const slot = $("#cx-term-offer");
+    if (!slot) return;
+    const tabs = [...C.termTabs].sort((a, b) => (b.id === C.termActiveId) - (a.id === C.termActiveId));
+    const tab = tabs.find((t) => t.running && (t.address || C.runUrls[t.id]) && C.runOffer.get(t.id) !== (t.address || C.runUrls[t.id]));
+    if (!tab) { slot.hidden = true; slot.replaceChildren(); return; }
+    const url = tab.address || C.runUrls[tab.id];
+    const done = () => { C.runOffer.set(tab.id, url); drawRunOffer(); };
+    slot.hidden = false;
+    slot.replaceChildren(icon("web", "small"), el("span", {}, el("b", {}, tab.name), ` is up at ${webName(url)}`),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn small primary", type: "button", onclick: () => { done(); openWebPreview(url); } }, "Open in Preview"),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Not now", "aria-label": "Not now", onclick: done }, icon("x", "small")));
+  }
+
+  function runForm(run) {
+    const name = el("input", { type: "text", class: "cx-input-line", maxlength: "40", placeholder: "dev", value: run ? run.name : "" });
+    const command = el("input", { type: "text", class: "cx-input-line mono", spellcheck: "false", placeholder: "npm run dev -- --port 3000", value: run ? run.command : "" });
+    const url = el("input", { type: "text", class: "cx-input-line", spellcheck: "false", placeholder: "http://localhost:3000 (optional)", value: run ? run.url || "" : "" });
+    const save = async () => {
+      const res = await call("codoh_run_save", C.chatId, { name: name.value, command: command.value, url: url.value }, run ? run.name : "");
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't keep it.", true); return; }
+      dialog.close();
+      toast(`${res.run.name} is in Run.`);
+    };
+    const body = el("div", { class: "cx-run-form" },
+      el("label", {}, el("span", {}, "Name"), name),
+      el("label", {}, el("span", {}, "Command"), command),
+      el("label", {}, el("span", {}, "Preview address"), url),
+      el("p", { class: "cx-use-note" }, "It runs in the project's folder, in a terminal tab of its own. Codoh keeps it: nothing is written into the project."));
+    const actions = [
+      run ? el("button", { class: "btn danger", type: "button", onclick: async () => { await call("codoh_run_delete", C.chatId, run.name); dialog.close(); toast(`${run.name} is gone from Run.`); } }, "Remove") : null,
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
+      el("button", { class: "btn primary", type: "button", onclick: save }, run ? "Save" : "Add"),
+    ].filter(Boolean);
+    const dialog = openModal({ title: run ? `Change ${run.name}` : "Add a command to Run", body, actions });
+    name.focus();
+  }
+
+  /* Fork (story 310): a new chat with the conversation so far, or up to a message's reply. */
+  async function forkChat(itemId = "") {
+    const res = await call("codoh_fork", C.chatId, itemId);
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't fork the chat.", true); return; }
+    await refreshState();
+    await openChat(res.chat.id);
+    toast("Forked: what you say here stays in this chat.");
+  }
+
+  async function clearChat() {
+    const res = await call("codoh_clear", C.chatId);
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't start afresh.", true); return; }
+    toast(`${agentName(C.chat && C.chat.agent)} starts afresh: it doesn't see the messages above.`);
+    poll(true);
+  }
+
+  /* The agent's own commands and skills: asked once per chat, again while it's still finding
+     them (Claude Code is started in the folder to list them). */
+  function agentCommands(again = false) {
+    const id = C.chatId;
+    const kept = C.cmds && C.cmds.chatId === id ? C.cmds : null;
+    if (kept && !again && (kept.data.known || Date.now() - kept.at < 4000)) return kept.data;
+    if (!kept || !kept.asking) {
+      const mine = C.cmds = { chatId: id, data: (kept && kept.data) || { items: [], known: false, loading: true }, at: Date.now(), asking: true };
+      call("codoh_commands", id).then((data) => {
+        if (C.cmds !== mine) return;
+        mine.data = data || { items: [], known: false };
+        mine.asking = false;
+        mine.at = Date.now();
+        const box = $("#cx-input");
+        if (box && C.slash) slashList(box);
+        if (data && data.loading) setTimeout(() => { if (C.cmds === mine && C.slash) { agentCommands(true); } }, 1500);
+      });
+    }
+    return C.cmds.data;
+  }
+
+  /* "/" at the start of the box or of a line, up to the caret. */
+  function slashToken(box) {
+    const caret = box.selectionStart;
+    const m = /(^|\n)\/([\w:.-]*)$/.exec(box.value.slice(0, caret));
+    if (!m) return null;
+    const after = /^[\w:.-]*/.exec(box.value.slice(caret))[0];
+    return { start: m.index + m[1].length, end: caret + after.length, query: m[2].toLowerCase() };
+  }
+
+  function slashMatches(items, query) {
+    if (!query) return items;
+    const score = (c) => c.name.toLowerCase().startsWith(query) ? 0 : c.name.toLowerCase().includes(query) ? 1
+      : query.length > 2 && (c.about || "").toLowerCase().includes(query) ? 2 : 3;
+    return items.map((c) => [score(c), c]).filter(([s]) => s < 3).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+  }
+
+  /* True when the / menu is open (the @ list then stays shut). */
+  function slashList(box) {
+    const tok = slashToken(box);
+    if (!tok) { if (C.slash) closeMentions(); return false; }
+    const list = $("#cx-mentions");
+    if (!list) return false;
+    const data = agentCommands();
+    const who = agentName(C.chat.agent);
+    const found = [
+      ...slashMatches(CODOH_COMMANDS, tok.query).map((c) => ({ ...c, codoh: true, group: "Codoh" })),
+      ...slashMatches(data.items || [], tok.query).map((c) => ({ ...c, group: `${who} · ${c.group}` })),
+    ];
+    const same = C.slash && C.slash.tok.query === tok.query;
+    C.mention = null;
+    C.slash = { found, at: same ? Math.min(C.slash.at, Math.max(0, found.length - 1)) : 0, tok, data, who };
+    drawSlash(box);
+    return true;
+  }
+
+  function drawSlash(box) {
+    const list = $("#cx-mentions");
+    const s = C.slash;
+    if (!list || !s) return;
+    list.hidden = false;
+    const rows = [];
+    let group = "";
+    s.found.forEach((c, i) => {
+      if (c.group !== group) { group = c.group; rows.push(el("div", { class: "cx-menu-title" }, group)); }
+      rows.push(el("button", {
+        class: `cx-mention cx-slash${i === s.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === s.at),
+        title: c.about || "", onmousedown: (e) => { e.preventDefault(); s.at = i; pickSlash(box); },
+      }, el("b", {}, `${c.insert && c.insert.startsWith("$") ? "$" : "/"}${c.name}`),
+      c.hint ? el("span", { class: "cx-slash-hint" }, c.hint) : null,
+      c.about ? el("small", { class: "cx-slash-about" }, c.about) : null));
+    });
+    const waiting = s.data.loading || (!s.data.known && !(s.data.items || []).length && C.cmds && C.cmds.asking);
+    if (waiting) rows.push(el("div", { class: "cx-mention-empty" }, `Asking ${s.who} for its commands and skills…`));
+    if (!s.found.length && !waiting) rows.push(el("div", { class: "cx-mention-empty" }, `No command matches “/${s.tok.query}”.`));
+    list.replaceChildren(el("div", { class: "cx-mention-rows" }, ...rows));
+    const on = list.querySelector(".cx-slash.on");
+    if (on) on.scrollIntoView({ block: "nearest" });
+    box.setAttribute("aria-expanded", "true");
+  }
+
+  function slashKey(e, box) {
+    const s = C.slash;
+    if (e.key === "Escape") { e.preventDefault(); closeMentions(); return true; }
+    if (!s.found.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      s.at = (s.at + (e.key === "ArrowDown" ? 1 : s.found.length - 1)) % s.found.length;
+      drawSlash(box);
+      return true;
+    }
+    if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab") { e.preventDefault(); pickSlash(box); return true; }
+    return false;
+  }
+
+  /* Codoh's command runs (what was typed after / goes); the agent's goes in the box as typed. */
+  function pickSlash(box) {
+    const s = C.slash;
+    const c = s && s.found[s.at];
+    if (!c) return;
+    const before = box.value.slice(0, s.tok.start), after = box.value.slice(s.tok.end);
+    closeMentions();
+    if (c.codoh) {
+      box.value = (before + after.replace(/^\s+/, "")).replace(/\n$/, "");
+      box.setSelectionRange(before.length, before.length);
+      typedChanged(box);
+      box.dispatchEvent(new Event("input"));
+      c.run();
+      return;
+    }
+    const ins = c.insert || `/${c.name} `;
+    box.value = before + ins + after.replace(/^\s+/, "");
+    const caret = before.length + ins.length;
+    box.focus();
+    box.setSelectionRange(caret, caret);
+    box.dispatchEvent(new Event("input"));
+  }
+
+  /* A message that is just a command: Codoh's runs here; one the agent doesn't have isn't sent
+     (switching model can leave one behind). True when it was handled. */
+  function slashTyped(raw) {
+    const m = /^\/([\w:.-]+)(\s[\s\S]*)?$/.exec(raw);
+    if (!m) return false;
+    const name = m[1].toLowerCase();
+    const own = CODOH_COMMANDS.find((c) => c.name === name);
+    if (own && own.sendAsTyped) return false;  // /compact goes to the agent, with what to keep
+    if (own && !(m[2] || "").trim()) {
+      const input = $("#cx-input");
+      if (input) { input.value = ""; input.dispatchEvent(new Event("input")); }
+      own.run();
+      return true;
+    }
+    const data = C.cmds && C.cmds.chatId === C.chatId ? C.cmds.data : null;
+    if (own || !data || !data.known || data.loading) return false;
+    if ((data.items || []).some((c) => (c.insert || "").trim() === `/${m[1]}`)) return false;
+    toast(`${agentName(C.chat && C.chat.agent)} doesn't have /${m[1]}.`, true);
+    return true;
+  }
+
+  /* ---------- Checkpoints: what a reply changed, and Edit from here (story 309) ---------- */
+
+  async function replyChanges(item) {
+    const folder = C.chat && C.chat.folder;
+    const list = el("div", { class: "cx-hist-files" }, el("p", { class: "cx-use-note" }, "Looking…"));
+    const slot = el("div", { class: "cx-reply-diff" });
+    openModal({ title: `This reply changed ${item.files} ${item.files === 1 ? "file" : "files"}`, body: el("div", { class: "cx-reply-view" }, list, slot), wide: true });
+    const r = await call("codoh_git", folder, "", "show", { ref: item.checkpoint });
+    if (!r || !r.ok) { list.replaceChildren(el("p", { class: "cx-use-note" }, (r && r.error) || "That checkpoint is gone.")); return; }
+    const open = async (f, row) => {
+      $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
+      const d = await call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path });
+      slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+    };
+    list.replaceChildren(...r.files.map((f) => {
+      const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
+        el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
+        el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
+        f.path.includes("/") ? el("small", { class: "cx-scm-dir" }, f.path.slice(0, f.path.lastIndexOf("/"))) : null,
+        el("span", { class: "spacer" }), plusMinus(f.added, f.removed));
+      return row;
+    }));
+    const first = list.querySelector(".cx-scm-file");
+    if (first) first.click();
+  }
+
+  /* As T3 Code: the message goes back to the box, and the chat goes back to before it, with
+     its files or without. Undo in the toast brings it all back. */
+  async function editFromHere(item) {
+    if (C.running) { toast("Wait for the reply to end, or stop it first.", true); return; }
+    const chatId = C.chatId;
+    const peek = await call("codoh_rewind_preview", chatId, item.id);
+    if (!peek || !peek.ok) { toast((peek && peek.error) || "Couldn't look at the files.", true); return; }
+    const files = peek.files || [];
+    const hand = new Set(peek.by_hand || []);
+    const go = async (withFiles) => {
+      dialog.close();
+      const res = await call("codoh_rewind", chatId, item.id, withFiles);
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
+      await openChat(chatId, { force: true });
+      const box = $("#cx-input");
+      if (box) { box.value = res.text || ""; box.dispatchEvent(new Event("input")); box.focus(); }
+      undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
+        async () => {
+          const back = await call("codoh_rewind_undo", chatId, res.undo);
+          if (!back || !back.ok) { toast((back && back.error) || "Couldn't undo it.", true); return; }
+          await openChat(chatId, { force: true });
+          toast("Undone.");
+        });
+    };
+    const body = el("div", { class: "cx-rewind" },
+      el("p", {}, "The chat goes back to before this message, which comes back to the box to change and send again. The messages after it leave the chat."),
+      peek.can_files && files.length ? el("div", { class: "cx-rewind-files" },
+        el("b", {}, `Taking back the files puts back ${files.length} ${files.length === 1 ? "file" : "files"}:`),
+        el("ul", {}, ...files.slice(0, 12).map((p) => el("li", {}, el("code", {}, p), hand.has(p) ? el("span", { class: "cx-rewind-warn" }, " changed by hand since") : null)),
+          files.length > 12 ? el("li", {}, `and ${files.length - 12} more`) : null)) : null,
+      !peek.can_files ? el("p", { class: "cx-use-note" }, "Only the conversation can go back here: Codoh keeps checkpoints in git projects.") : null);
+    const keep = el("button", { class: "btn", type: "button", onclick: () => go(false) }, "Keep the files as they are");
+    const take = peek.can_files && files.length ? el("button", { class: "btn primary", type: "button", onclick: () => go(true) }, "Take back the files too") : null;
+    const cancel = el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel");
+    const dialog = openModal({ title: "Edit from here", body, actions: [cancel, el("span", { class: "spacer" }), keep, take].filter(Boolean) });
+  }
+
+  function undoToast(text, undo) {
+    const host = $("#toasts");
+    if (!host) return;
+    const node = el("div", { class: "toast with-action" }, el("span", {}, text),
+      el("button", { class: "btn small", type: "button", onclick: () => { node.remove(); undo(); } }, "Undo"));
+    host.append(node);
+    setTimeout(() => node.remove(), 9000);
+  }
+
+  /* ---------- Skills (story 308) ---------- */
+
+  const SKILL_SCOPES = { project: "This project", user: "Every project", other: "Elsewhere" };
+
+  async function openSkills() {
+    const chatId = C.chatId;
+    const who = agentName(C.chat && C.chat.agent);
+    const body = el("div", { class: "cx-skills" }, el("p", { class: "cx-use-note" }, "Looking…"));
+    const dialog = openModal({ title: `Skills · ${who}`, body, wide: true });
+    const draw = async () => {
+      const data = await call("codoh_skills", chatId);
+      if (!body.isConnected) return;
+      if (!data || !data.ok) { body.replaceChildren(el("p", { class: "cx-use-note" }, (data && data.error) || "Couldn't look.")); return; }
+      const files = data.files || [];
+      const byName = new Map(files.map((f) => [f.name.toLowerCase(), f]));
+      const cmds = (data.commands && data.commands.items) || [];
+      const groups = new Map();
+      for (const c of cmds) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }
+      const listed = new Set(cmds.map((c) => c.name.toLowerCase()));
+      const waiting = files.filter((f) => !listed.has(f.name.toLowerCase()));
+      const row = (name, about, file, prefix = "/") => el("div", { class: "cx-skill" },
+        el("div", { class: "cx-skill-text" }, el("b", {}, `${prefix}${name}`), about ? el("small", {}, about) : null,
+          file ? el("code", { title: file.path }, `${SKILL_SCOPES[file.scope] || ""} · ${file.path}`) : null),
+        file ? el("button", { class: "btn small", type: "button", onclick: () => { dialog.close(); openFilePreview(file.path); } }, "Open") : null);
+      const sections = [];
+      if (waiting.length) {
+        sections.push(el("h3", {}, "Added, not loaded yet"), el("p", { class: "cx-use-note" }, `${who} picks these up when it starts afresh (Codoh does that between replies).`),
+          ...waiting.map((f) => row(f.name, f.about, f, "")));
+      }
+      for (const [group, list] of groups) {
+        sections.push(el("h3", {}, group), ...list.map((c) => row(c.name, c.about, byName.get(c.name.toLowerCase()), (c.insert || "").startsWith("$") ? "$" : "/")));
+      }
+      if (!cmds.length && !waiting.length) {
+        sections.push(el("p", { class: "cx-use-note" }, data.commands && data.commands.loading ? `Asking ${who}…` : `${who} hasn't listed any yet: it does once the chat has started.`));
+      }
+      const places = (data.places || []).map((p) => el("div", { class: "cx-skill-place" },
+        el("span", {}, el("b", {}, SKILL_SCOPES[p.scope] || p.scope), el("code", {}, p.path)),
+        p.exists ? el("button", { class: "btn small", type: "button", onclick: () => call("codoh_reveal", p.path) }, icon("folder", "small"), "Open the folder") : el("small", {}, "Not made yet")));
+      body.replaceChildren(addSkillForm(chatId, data, () => dialog.close()), ...sections,
+        places.length ? el("h3", {}, "Where they live") : null, ...places,
+        el("p", { class: "cx-use-note" }, "To remove one, delete its folder: Codoh never deletes skills."));
+      if (data.commands && data.commands.loading) setTimeout(draw, 1500);
+    };
+    draw();
+  }
+
+  function addSkillForm(chatId, data, done) {
+    const name = el("input", { class: "cx-input-line", placeholder: "review-api", "aria-label": "The skill's name", spellcheck: "false", maxlength: "64" });
+    const when = el("input", { class: "cx-input-line", placeholder: "Use when the user asks to review an API change", "aria-label": "When to use it" });
+    const scope = el("select", { "aria-label": "For" }, ...(data.places || []).filter((p) => p.scope !== "other").map((p) => el("option", { value: p.scope }, SKILL_SCOPES[p.scope] || p.scope)));
+    const add = el("button", { class: "btn primary small", type: "button", onclick: async () => {
+      add.disabled = true;
+      const res = await call("codoh_add_skill", chatId, name.value.trim(), when.value.trim(), scope.value);
+      add.disabled = false;
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't add it.", true); return; }
+      toast(`Added ${name.value.trim()}: write its steps, then use it with /${name.value.trim()}`);
+      done();
+      openFilePreview(res.path);
+    } }, icon("plus", "small"), "Add a skill");
+    name.addEventListener("input", () => { name.value = name.value.toLowerCase().replace(/\s+/g, "-"); });
+    return el("div", { class: "cx-skill-add" },
+      el("h3", {}, "Add a skill"),
+      el("div", { class: "cx-skill-add-row" }, name, when, scope, add),
+      el("small", { class: "cx-use-note" }, "Codoh writes a SKILL.md to fill in: its steps, the commands to run, what to check."));
+  }
+
+  /* ---------- how full the context is (story 307) ---------- */
+
+  const CTX_PARTS = ["#6366f1", "#0ea5e9", "#14b8a6", "#f59e0b", "#ec4899", "#8b5cf6", "#84cc16", "#ef4444"];
+  const ctxLevel = (p) => p >= 90 ? "full" : p >= 70 ? "high" : "";
+  const tok = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0);
+
+  function ringSvg(p) {
+    const r = 7, c = 2 * Math.PI * r;
+    return `<svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="${r}" class="cx-ctx-track"/>`
+      + `<circle cx="9" cy="9" r="${r}" class="cx-ctx-fill" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c * (1 - Math.min(p, 100) / 100)).toFixed(2)}" transform="rotate(-90 9 9)"/></svg>`;
+  }
+
+  /* The ring in the box, the suggestion from 80%, and the panel when it's open. */
+  function drawContext() {
+    const ring = $("#cx-ctx");
+    const ctx = C.context;
+    if (ring) {
+      ring.hidden = !ctx;
+      if (ctx) {
+        ring.className = `cx-ctx ${ctxLevel(ctx.percent)}`;
+        ring.innerHTML = ringSvg(ctx.percent);
+        ring.title = `Context: ${tok(ctx.used)} of ${tok(ctx.size)} tokens (${ctx.percent}%)`;
+        ring.setAttribute("aria-label", ring.title);
+      }
+      fitBar();
+    }
+    const hint = $("#cx-ctx-hint");
+    if (hint) {
+      C.ctxDismissed = C.ctxDismissed || new Set();
+      if (ctx && ctx.percent < 80) C.ctxDismissed.delete(C.chatId);
+      const show = Boolean(ctx && ctx.percent >= 80 && !C.ctxDismissed.has(C.chatId) && !/compact/i.test(C.status || ""));
+      hint.hidden = !show;
+      if (show) {
+        hint.replaceChildren(icon("gauge", "small"), el("span", { class: "cx-ctx-hint-text" }, `The context is ${ctx.percent}% full. Compact it?`),
+          el("button", { class: "btn small", type: "button", onclick: () => compactNow() }, "Compact"),
+          el("button", { class: "cx-icon-btn", type: "button", title: "Not now", "aria-label": "Not now", onclick: () => { C.ctxDismissed.add(C.chatId); drawContext(); } }, icon("x", "small")));
+      }
+    }
+    if (C.ctxPanel && C.ctxPanel.panel.isConnected) C.ctxPanel.draw();
+  }
+
+  /* /compact: the agent sums up the chat; while it works it waits in the queue like a message. */
+  function compactNow(keep = "") {
+    closeMenu();
+    send(`/compact${keep ? ` ${keep}` : ""}`, C.running ? "after" : "");
+  }
+
+  async function openContext(anchor) {
+    const where = sideOf(anchor);
+    const panel = el("div", { class: "cx-menu cx-ctx-panel", role: "dialog", "aria-label": "Context" });
+    closeMenu();
+    const draw = () => {
+      const ctx = C.context;
+      const who = agentName(C.chat && C.chat.agent);
+      if (!ctx) {
+        steadyDraw(panel, anchor, where, [el("div", { class: "cx-menu-title" }, "Context"),
+          el("p", { class: "cx-use-note" }, `${who} says how full it is after its first reply.`)]);
+        return;
+      }
+      const used = (ctx.parts || []).filter((p) => p.kind === "used");
+      const shown = used.length ? used : [{ name: "Used", tokens: ctx.used, kind: "used" }];
+      const buffer = (ctx.parts || []).filter((p) => p.kind === "buffer");
+      const share = (n) => `${Math.max(0, (n * 100) / ctx.size).toFixed(2)}%`;
+      const bar = el("div", { class: "cx-ctx-bar" },
+        ...shown.map((p, i) => el("span", { style: `width:${share(p.tokens)};background:${CTX_PARTS[i % CTX_PARTS.length]}`, title: `${p.name}: ${tok(p.tokens)}` })),
+        ...buffer.map((p) => el("span", { class: "buffer", style: `width:${share(p.tokens)}`, title: `${p.name}: ${tok(p.tokens)}` })));
+      const free = Math.max(0, ctx.size - ctx.used - buffer.reduce((n, p) => n + p.tokens, 0));
+      const rows = [...shown.map((p, i) => [p.name, p.tokens, CTX_PARTS[i % CTX_PARTS.length]]),
+        ...buffer.map((p) => [p.name, p.tokens, "buffer"]), ["Free", free, "free"]];
+      steadyDraw(panel, anchor, where, [
+        el("div", { class: "cx-menu-title" }, "Context"),
+        el("div", { class: `cx-ctx-total ${ctxLevel(ctx.percent)}` }, el("b", {}, `${ctx.percent}%`), el("span", {}, `${tok(ctx.used)} of ${tok(ctx.size)} tokens`)),
+        bar,
+        el("div", { class: "cx-ctx-rows" }, ...rows.map(([name, n, colour]) => el("div", { class: "cx-ctx-row" },
+          el("i", { class: `cx-ctx-dot ${colour === "buffer" || colour === "free" ? colour : ""}`, style: colour.startsWith("#") ? `background:${colour}` : "" }),
+          el("span", {}, name), el("small", {}, tok(n))))),
+        ctx.auto_at ? el("p", { class: "cx-use-note" }, `${who} compacts it by itself at ${ctx.auto_at}%.`) : null,
+        el("div", { class: "cx-use-foot" }, el("small", {}, C.running ? "Compacts when this reply ends" : ""),
+          el("button", { class: "btn small", type: "button", onclick: () => compactNow() }, icon("gauge", "small"), "Compact now"))]);
+    };
+    C.ctxPanel = { panel, draw };
+    draw();
+    const res = await call("codoh_context", C.chatId);
+    if (res && res.ok && res.context && panel.isConnected) { C.context = res.context; drawContext(); }
+  }
+
+  /* ---------- the Agent map: the subagents the chat's agent called ---------- */
+
+  /* Its Task (Agent) cards, oldest first: one per subagent. */
+  function subagents() {
+    return [...C.items.values()].filter((i) => i.kind === "tool" && i.kind_of === "task")
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
+  }
+
+  const busyAgent = (a) => a.status === "running" || a.status === "waiting";
+  const AGENT_STATE = { done: "Finished", failed: "Failed", stopped: "Stopped", waiting: "Waiting for you" };
+
+  /* How long a subagent took (or has been at it): "1m 21s"; "" when not known (an old card). */
+  function lasted(a) {
+    const end = a.ended || (busyAgent(a) ? Date.now() / 1000 : 0);
+    if (!end || !a.at) return "";
+    const s = Math.max(0, Math.round(end - a.at));
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  }
+
+  /* The box's Agents button: there only once the agent has called a subagent. */
+  function drawAgents() {
+    const btn = $("#cx-agents");
+    if (!btn) return;
+    const all = subagents();
+    const working = all.filter(busyAgent).length;
+    const sig = `${all.length}:${working}`;
+    if (btn.dataset.sig !== sig) {  // drawn again only when it changed
+      btn.dataset.sig = sig;
+      btn.hidden = !all.length;
+      btn.classList.toggle("working", working > 0);
+      btn.title = working ? `Agent map: ${working} of ${all.length} working` : `Agent map: ${all.length} agent${all.length === 1 ? "" : "s"}`;
+      btn.setAttribute("aria-label", btn.title);
+      btn.replaceChildren(icon("agents", "small"), el("span", { class: "cx-agents-text" }, "Agents"),
+        el("span", { class: "cx-agents-count" }, String(all.length)));
+      fitBar();
+    }
+    if (C.agentsPanel && C.agentsPanel.panel.isConnected) C.agentsPanel.draw();
+  }
+
+  /* The map: the chat's own agent, and under it each subagent with what it does or how it
+     ended and how long it took. A click goes to its card in the chat. */
+  function openAgents(anchor) {
+    const where = sideOf(anchor);
+    const panel = el("div", { class: "cx-menu cx-agent-map", role: "dialog", "aria-label": "Agent map" });
+    closeMenu();
+    let timer = 0;
+    const draw = () => {
+      const chat = C.chat || {};
+      const all = subagents();
+      const working = all.filter(busyAgent).length;
+      const ctx = C.context;
+      const row = (a) => {
+        const steps = a.steps ? `${a.steps} step${a.steps === 1 ? "" : "s"}` : "";
+        const line = busyAgent(a) && a.status === "running" ? a.doing || "Working" : AGENT_STATE[a.status] || "Finished";
+        return el("button", { class: `cx-am-row ${a.status || "done"}`, type: "button", onclick: () => { closeMenu(); showItem(a.id); } },
+          el("span", { class: "cx-am-dot" }),
+          el("span", { class: "cx-am-text" }, el("b", {}, a.title || "A subagent"), el("small", {}, [line, steps].filter(Boolean).join(" · "))),
+          el("small", { class: "cx-am-time" }, lasted(a)), icon("chev", "small"));
+      };
+      steadyDraw(panel, anchor, where, [
+        el("div", { class: "cx-am-head" }, el("b", {}, "Agent map"),
+          el("button", { class: "cx-icon-btn", type: "button", title: "Close", "aria-label": "Close", onclick: () => closeMenu() }, icon("x", "small"))),
+        el("small", { class: "cx-am-count" }, `${all.length} agent${all.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}`),
+        el("button", { class: `cx-am-row main${C.running ? " running" : ""}`, type: "button", onclick: () => { closeMenu(); jumpToLatest(); } },
+          el("span", { class: `cx-dot ${chat.agent || ""}${C.running ? " running" : ""}` }),
+          el("span", { class: "cx-am-text" }, el("b", {}, chat.title || "This chat"),
+            el("small", {}, ["Main agent", modelName(chat), ctx ? `${tok(ctx.used)} tokens in context` : ""].filter(Boolean).join(" · "))),
+          icon("chev", "small")),
+        el("div", { class: "cx-am-tree" }, ...all.map(row))]);
+      clearTimeout(timer);
+      if (working) timer = setTimeout(() => { if (panel.isConnected) draw(); }, 1000);  // the time goes on
+    };
+    C.agentsPanel = { panel, draw };
+    draw();
+  }
+
+  /* An item's card in the chat: its folded steps opened, the card opened, scrolled to, flashed. */
+  function showItem(id) {
+    const node = C.nodes.get(id);
+    if (!node || !node.isConnected) return;
+    const group = node.closest(".cx-steps");
+    const body = group && group.querySelector(":scope > .cx-steps-body");
+    if (body && body.hidden) group.querySelector(":scope > .cx-steps-head").click();
+    const head = node.querySelector(".cx-tool-head");
+    if (head && !node.classList.contains("open")) head.click();
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+    node.classList.remove("cx-flash");
+    void node.offsetWidth;  // the flash runs again
+    node.classList.add("cx-flash");
   }
 
   /* ---------- menus ---------- */
@@ -2490,7 +3291,7 @@
       document.removeEventListener("mousedown", C.menu.away);
       document.removeEventListener("keydown", C.menu.key, true);
     }
-    document.body.append(menu);
+    if (!menu.isConnected) document.body.append(menu);
     if (where === "list") {
       const room = () => window.innerHeight - anchor.getBoundingClientRect().bottom - 14;
       if (room() < 300) anchor.scrollIntoView({ block: "start" });
@@ -2506,7 +3307,9 @@
     const away = (e) => { if (!menu.contains(e.target) && !(anchor.contains && anchor.contains(e.target))) closeMenu(); };
     // first: Escape closes the menu only, not the window it's in
     const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); } };
-    setTimeout(() => { if (!menu.isConnected) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
+    // (only while this placing is the menu's latest: one placed again at once mustn't leave
+    // its first listener behind, closing the next menu)
+    setTimeout(() => { if (!menu.isConnected || !C.menu || C.menu.away !== away) return; document.addEventListener("mousedown", away); document.addEventListener("keydown", key, true); }, 0);
     C.menu = { menu, anchor, away, key };
   }
 
@@ -2522,7 +3325,9 @@
   async function modelMenu(e) {
     const anchor = e.currentTarget;
     const chat = C.chat;
-    if (!C.models) C.models = await call("codoh_models");
+    const fresh = await call("codoh_models");  // each time: a new model is in it at once
+    if (fresh) C.models = fresh;
+    if (C.chat !== chat || !anchor.isConnected) return;
     const pick = (account, id, name, agent) => {
       const modelId = id === "default" && account === "claude" ? "" : id;
       if (C.running) {
@@ -2673,10 +3478,7 @@
 
   /* The chat's model, mode or effort changed: the box and the start show it. */
   function configured() {
-    const footer = $(".cx-composer");
-    const text = $("#cx-input") ? $("#cx-input").value : "";
-    if (footer) footer.replaceWith(composer());
-    if ($("#cx-input")) $("#cx-input").value = text;
+    refreshComposer();
     updateSend();
     const start = $("#cx-start");
     if (start) start.replaceWith(emptyThread());
@@ -2701,7 +3503,8 @@
       el("div", { class: "cx-changes-head" },
         el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes"), tab("history", "History")),
         el("span", { class: "spacer" }),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Refresh", onclick: refreshInspector }, icon("refresh")),
+        el("button", { class: "cx-icon-btn cx-insp-refresh", id: "cx-insp-refresh", type: "button", title: REFRESH_TITLE[C.inspectorTab] || "Refresh",
+          "aria-label": REFRESH_TITLE[C.inspectorTab] || "Refresh", onclick: refreshInspector }, icon("refresh")),
         el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Close (Ctrl+Alt+B)", onclick: closeInspector }, icon("x"))),
       el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
@@ -2732,6 +3535,8 @@
     const changesChip = $("#cx-chip-changes");
     if (changesChip) changesChip.classList.toggle("on", C.changesOpen && C.inspectorTab === "changes");
     $$(".cx-insp-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === C.inspectorTab));
+    const refresh = $("#cx-insp-refresh");
+    if (refresh) { refresh.title = REFRESH_TITLE[C.inspectorTab] || "Refresh"; refresh.setAttribute("aria-label", refresh.title); }
     for (const id of ["files", "preview", "changes", "history"]) {
       const pane = $(`#cx-pane-${id}`);
       if (pane) pane.hidden = C.inspectorTab !== id;
@@ -2758,10 +3563,38 @@
     else openInspector(tab);
   }
 
-  function refreshInspector() {
-    if (C.inspectorTab === "files") reloadTree();
-    else if (C.inspectorTab === "preview" && C.preview) openFilePreview(C.preview.path, C.preview.focus || 1, 300, C.preview.focusEnd || 0);
-    else if (C.inspectorTab === "changes") loadChanges();
+  /* The panel's refresh button: the tab it shows, from the disk and git again (story 303). The
+     icon spins while it works, and a second click waits for the first. */
+  const REFRESH_TITLE = { files: "Refresh the files", preview: "Refresh the file", changes: "Refresh the changes", history: "Refresh the history" };
+  async function refreshInspector() {
+    if (C.refreshing) return;
+    const btn = $("#cx-insp-refresh");
+    C.refreshing = true;
+    if (btn) { btn.classList.add("spinning"); btn.disabled = true; }
+    const started = Date.now();
+    try {
+      const tab = C.inspectorTab;
+      if (tab === "files") await (C.treeFilter.trim() ? loadTreeSearch() : reloadTree());
+      else if (tab === "preview") await reloadPreview();
+      else if (tab === "changes") await loadChanges();
+      else if (tab === "history") await reloadHistory();
+    } catch (e) {
+      toast("Couldn't refresh it.", true);
+    } finally {
+      const rest = Math.max(0, 350 - (Date.now() - started));  // long enough to see it spin
+      setTimeout(() => {
+        C.refreshing = false;
+        const b = $("#cx-insp-refresh");
+        if (b) { b.classList.remove("spinning"); b.disabled = false; }
+      }, rest);
+    }
+  }
+
+  /* History again from the top; the commit that was open stays open (its diff read again). */
+  async function reloadHistory() {
+    const sel = C.hist && C.hist.sel;
+    await loadHistory(true);
+    if (sel && C.hist && C.hist.commits.some((c) => c.hash === sel)) await showCommit(sel);
   }
 
   function renderInspectorTab() {
@@ -2828,13 +3661,12 @@
 
   /* The previewed file again, where you were reading: it was saved, deleted or moved outside. */
   async function reloadPreview() {
-    const p = C.preview;
-    if (!p || !p.path) return;
-    const body = $("#cx-pane-preview .cx-prev-body");
-    const top = body ? body.scrollTop : 0;
-    await openFilePreview(p.path, p.focus || 1, 300, p.focusEnd || 0, true);
-    const again = $("#cx-pane-preview .cx-prev-body");
-    if (again) again.scrollTop = top;
+    if (!C.pv) return;
+    pvRemember();
+    const shown = [...new Set(C.pv.groups.map((g) => g.active).filter(Boolean))];
+    for (const path of [...C.pvData.keys()]) if (!shown.includes(path)) C.pvData.delete(path);  // read when shown
+    await Promise.all(shown.map((path) => pvRead(path)));
+    drawPreview();
   }
 
   /* The files panel follows the disk (a file deleted in Explorer goes, one saved in an editor
@@ -2951,38 +3783,269 @@
     toast(`Attached ${res.attachment.name}`);
   }
 
-  async function openFilePreview(relPath, line = 1, limit = 300, end = 0, quiet = false) {
+  /* A file in Preview: the whole of it, at `line` (`end`: a block from line to end), as a tab
+     (story 304). `_limit` is no longer used: Preview always has the whole file (story 302).
+     `quiet`: the same file again (it changed on the disk), in place. `side`: in the right half. */
+  async function openFilePreview(relPath, line = 1, _limit = 0, end = 0, quiet = false, _keepTop = null, side = false) {
     if (!C.chat) return;
+    if (!C.pv) pvLoad();
     const rel = toRelPath(relPath);
     line = Number(line || 1);
     end = Number(end || 0) > line ? Number(end) : 0;
-    if (end) limit = Math.max(limit, end - line + 120);  // the whole block, and some around it
-    if (!quiet) {  // quiet: the same file again (it changed on the disk), in place
-      C.inspectorTab = "preview";
-      C.changesOpen = true;
-      syncInspectorChips();
-      const pane = $("#cx-pane-preview");
-      if (pane) pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
-    }
-    const markdownFile = isMarkdownFile(rel);
-    const [result, doc] = await Promise.all([
-      call("codoh_read_file", C.chat.folder, rel, end ? Math.round((line + end) / 2) : line, limit),
-      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
-    ]);
-    if (result && result.ok && doc && doc.ok) { result.doc = doc.text; result.docCut = doc.truncated; }
-    if (quiet && (C.inspectorTab !== "preview" || !C.preview || C.preview.path !== rel)) return;
-    // a line asked for (a file:line link): the source, at that line
-    C.docLine = markdownFile && Number(line || 1) > 1;
-    if (!result || !result.ok) {
-      C.preview = { path: rel, error: (result && result.error) || "Couldn't open that file." };
+    if (quiet) {
+      if (!pvShown(rel)) { C.pvData.delete(rel); return; }  // read again when it's shown
+      pvRemember();
+      await pvRead(rel);
       drawPreview();
       return;
     }
-    C.preview = result;
-    if (line > 1) { result.focus = line; result.focusEnd = end || line; }
-    C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
+    C.inspectorTab = "preview";
+    C.changesOpen = true;
+    syncInspectorChips();
+    pvRemember();
+    pvOpenTab(rel, line, end, side);
+    C.docLine = isMarkdownFile(rel) && line > 1;  // a line asked for (a file:line link): the source, at that line
     if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
+    drawPreview();  // the tab at once, "Loading…" until the file is in
+    const data = await pvRead(rel);
+    if (data.ok) C.recent = [rel, ...(C.recent || []).filter((x) => x !== rel)].slice(0, 12);  // the @ picker's "recent"
     drawPreview();
+  }
+
+  /* ---------- Preview's tabs, and two files side by side (story 304) ---------- */
+
+  /* C.pv: { groups: [{ tabs: [{ path, focus, focusEnd, top, used, fresh }], active }], at, ratio }:
+     one group, or two side by side; `at` is the group you're in. Kept per chat. The files' text is
+     in C.pvData (by path), read again when the disk changes. */
+  const PV_MAX = 12;  // tabs a group keeps: a 13th closes the one used longest ago
+  const PV_SIDE_MIN = 640;  // under this width, side by side shows as tabs
+  const pvKey = () => `abdoh.codoh.pv.${C.chatId}`;
+
+  function pvLoad() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(pvKey()) || "null"); } catch (e) { saved = null; }
+    const tabOf = (x) => ({ path: String(x.path), focus: x.focus || 0, focusEnd: x.focusEnd || 0, top: x.top || 0, used: x.used || 0 });
+    const groupOf = (g) => {
+      const tabs = (g && Array.isArray(g.tabs) ? g.tabs : []).filter((x) => x && x.path).slice(0, PV_MAX).map(tabOf);
+      const active = g && tabs.some((x) => x.path === g.active) ? g.active : (tabs[0] || {}).path || "";
+      return { tabs, active };
+    };
+    const groups = saved && Array.isArray(saved.groups) ? saved.groups.slice(0, 2).map(groupOf).filter((g) => g.tabs.length) : [];
+    if (!groups.length) groups.push({ tabs: [], active: "" });
+    C.pv = { groups, at: Math.min(Number(saved && saved.at) || 0, groups.length - 1), ratio: Number(saved && saved.ratio) || 0.5 };
+    C.pvChat = C.chatId;
+    pvSync();
+  }
+
+  function pvSave() {
+    if (!C.pv) return;
+    const plain = { ...C.pv, groups: C.pv.groups.map((g) => ({ active: g.active, tabs: g.tabs.map(({ fresh, ...x }) => x) })) };
+    try { localStorage.setItem(pvKey(), JSON.stringify(plain)); } catch (e) { /* no storage: tabs last this session */ }
+  }
+
+  const pvGroup = (gi) => C.pv && C.pv.groups[gi === undefined ? C.pv.at : gi];
+  function pvTab(gi) {
+    const g = pvGroup(gi);
+    return g ? g.tabs.find((x) => x.path === g.active) || null : null;
+  }
+  const pvShown = (path) => !!C.pv && C.pv.groups.some((g) => g.active === path);
+
+  /* C.preview: the file shown where you are (copy path, Find, the tree's mark, the disk watch). */
+  function pvSync() {
+    const tab = pvTab();
+    const data = tab && C.pvData.get(tab.path);
+    C.preview = tab ? { ...(data || { path: tab.path, loading: true }), focus: tab.focus, focusEnd: tab.focusEnd } : null;
+  }
+
+  async function pvRead(rel) {
+    if (!C.chat) return { ok: false };
+    if (isWeb(rel)) { const page = { ok: true, web: true, path: rel }; C.pvData.set(rel, page); return page; }
+    const markdownFile = isMarkdownFile(rel);
+    C.pvLoading.add(rel);
+    const [result, doc] = await Promise.all([
+      call("codoh_read_file", C.chat.folder, rel, 1),
+      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
+    ]);
+    C.pvLoading.delete(rel);
+    let data;
+    if (!result || !result.ok) data = { ok: false, path: rel, error: (result && result.error) || "Couldn't open that file." };
+    else {
+      data = result;
+      if (doc && doc.ok) { data.doc = doc.text; data.docCut = doc.truncated; }
+    }
+    C.pvData.set(rel, data);
+    return data;
+  }
+
+  /* Each shown tab's scroll, kept before the panel is drawn again. */
+  function pvRemember() {
+    if (!C.pv) return;
+    $$("#cx-pane-preview .cx-pv-group").forEach((node) => {
+      const body = node.querySelector(".cx-prev-body");
+      const g = C.pv.groups[Number(node.dataset.group)];
+      const tab = g && body && g.tabs.find((x) => x.path === body._path);
+      if (tab) tab.top = body.scrollTop;
+    });
+    pvSave();
+  }
+
+  function pvOpenTab(rel, line, end, side) {
+    if (side && C.pv.groups.length < 2) C.pv.groups.push({ tabs: [], active: "" });
+    let gi = side ? 1 : C.pv.at;
+    if (!side && !C.pv.groups[gi].tabs.some((x) => x.path === rel)) {  // open in the other half: go there
+      const other = C.pv.groups.findIndex((g) => g.tabs.some((x) => x.path === rel));
+      if (other >= 0) gi = other;
+    }
+    const g = C.pv.groups[gi];
+    let tab = g.tabs.find((x) => x.path === rel);
+    if (!tab) { tab = { path: rel, focus: 0, focusEnd: 0, top: 0, used: 0 }; g.tabs.push(tab); }
+    if (line > 1) { tab.focus = line; tab.focusEnd = end || line; tab.fresh = true; }
+    tab.used = Date.now();
+    g.active = rel;
+    C.pv.at = gi;
+    while (g.tabs.length > PV_MAX) {
+      const old = g.tabs.filter((x) => x.path !== rel).sort((a, b) => a.used - b.used)[0];
+      g.tabs = g.tabs.filter((x) => x !== old);
+    }
+    pvSave();
+  }
+
+  function pvActivate(gi, path) {
+    pvRemember();
+    const g = C.pv.groups[gi];
+    const tab = g && g.tabs.find((x) => x.path === path);
+    if (!tab) return;
+    g.active = path;
+    tab.used = Date.now();
+    C.pv.at = gi;
+    pvSave();
+    drawPreview();
+  }
+
+  function pvClose(gi, path) {
+    pvRemember();
+    const g = C.pv.groups[gi];
+    if (!g) return;
+    const at = g.tabs.findIndex((x) => x.path === path);
+    if (at < 0) return;
+    g.tabs.splice(at, 1);
+    if (g.active === path) g.active = (g.tabs[Math.max(0, at - 1)] || {}).path || "";
+    if (!g.tabs.length && C.pv.groups.length > 1) {
+      C.pv.groups.splice(gi, 1);
+      C.pv.at = 0;
+    }
+    if (!pvShown(path) && !C.pv.groups.some((x) => x.tabs.some((y) => y.path === path))) C.pvData.delete(path);
+    if (C.lineSel && C.lineSel.path === path) C.lineSel = null;
+    pvSave();
+    drawPreview();
+  }
+
+  function pvCloseOthers(gi, path) {
+    const g = C.pv.groups[gi];
+    if (!g) return;
+    g.tabs = g.tabs.filter((x) => x.path === path);
+    g.active = path;
+    pvSave();
+    drawPreview();
+  }
+
+  /* Side by side: the file you're on opens in a right half too; again, the halves become one. */
+  function pvToggleSide() {
+    pvRemember();
+    if (C.pv.groups.length > 1) {
+      const [left, right] = C.pv.groups;
+      for (const x of right.tabs) if (!left.tabs.some((y) => y.path === x.path)) left.tabs.push(x);
+      left.tabs = left.tabs.slice(-PV_MAX);
+      C.pv.groups = [left];
+      C.pv.at = 0;
+    } else {
+      const tab = pvTab(0);
+      if (!tab) return;
+      C.pv.groups.push({ tabs: [{ ...tab, fresh: false }], active: tab.path });
+      C.pv.at = 1;
+      const pane = $("#cx-pane-preview");
+      if (pane && pane.clientWidth < PV_SIDE_MIN && !C.inspMax) {  // no room for two: use the whole page
+        toggleExpand(true);
+        const expand = $("#cx-insp-expand");
+        if (expand) expand.replaceChildren(icon("shrink"));
+      }
+    }
+    pvSave();
+    drawPreview();
+  }
+
+  function pvMove(step) {
+    const g = pvGroup();
+    if (!g || g.tabs.length < 2) return;
+    const at = g.tabs.findIndex((x) => x.path === g.active);
+    pvActivate(C.pv.at, g.tabs[(at + step + g.tabs.length) % g.tabs.length].path);
+  }
+
+  /* You clicked in a half: it's the one Find, copy path and the keys work in. */
+  function pvFocus(gi) {
+    if (!C.pv || C.pv.at === gi) return;
+    C.pv.at = gi;
+    $$("#cx-pane-preview .cx-pv-group").forEach((node) => node.classList.toggle("focused", Number(node.dataset.group) === gi));
+    pvSync();
+    pvSave();
+  }
+
+  function pvTabMenu(e, gi, path) {
+    e.preventDefault();
+    const sides = C.pv.groups.length > 1;
+    popover(e.currentTarget, [{ options: [
+      sides ? null : { label: "Open to the side", icon: "columns", run: () => { C.pv.at = gi; pvActivate(gi, path); pvToggleSide(); } },
+      { label: "Close", icon: "x", run: () => pvClose(gi, path) },
+      { label: "Close the others", run: () => pvCloseOthers(gi, path) },
+      { label: "Copy relative path", icon: "copy", run: () => copy(path, "Path copied.") },
+    ].filter(Boolean) }]);
+  }
+
+  /* The tabs of the groups given, each with its × (a middle click closes too). Two files with the
+     same name show their folder. */
+  function pvStrip(groups, side) {
+    const all = C.pv.groups.flatMap((g) => g.tabs);
+    const name = (path) => isWeb(path) ? webName(path) : path.split("/").pop();
+    const twice = (path) => all.filter((x) => x.path !== path && name(x.path) === name(path)).length > 0;
+    const seen = new Set();
+    const order = groups.length > 1 ? [C.pv.at, ...groups.filter((gi) => gi !== C.pv.at)] : groups;
+    const tabs = order.flatMap((gi) => C.pv.groups[gi].tabs.filter((tab) => !seen.has(tab.path) && seen.add(tab.path)).map((tab) => {
+      const on = C.pv.groups[gi].active === tab.path && (groups.length === 1 || gi === C.pv.at);
+      const dir = twice(tab.path) ? tab.path.split("/").slice(-2, -1)[0] || "" : "";
+      return el("div", { class: `cx-pv-tab${on ? " on" : ""}${C.pvLoading.has(tab.path) ? " loading" : ""}`, role: "tab", tabindex: "0",
+        "aria-selected": on ? "true" : "false", title: tab.path,
+        onclick: () => pvActivate(gi, tab.path),
+        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pvActivate(gi, tab.path); } },
+        onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); pvClose(gi, tab.path); } },
+        oncontextmenu: (e) => pvTabMenu(e, gi, tab.path) },
+      el("span", { class: "cx-pv-name" }, name(tab.path)),
+      dir ? el("span", { class: "cx-pv-dir" }, dir) : null,
+      el("button", { class: "cx-pv-x", type: "button", title: "Close (Ctrl+W)", "aria-label": `Close ${name(tab.path)}`,
+        onclick: (e) => { e.stopPropagation(); pvClose(gi, tab.path); } }, icon("x", "small")));
+    }));
+    const splitBtn = !side || groups[0] === 1
+      ? el("button", { class: `cx-icon-btn cx-pv-split${C.pv.groups.length > 1 ? " on" : ""}`, type: "button",
+        title: C.pv.groups.length > 1 ? "One file at a time" : "Side by side", "aria-pressed": C.pv.groups.length > 1 ? "true" : "false",
+        onclick: pvToggleSide }, icon("columns", "small"))
+      : null;
+    return el("div", { class: "cx-pv-tabs", role: "tablist", "aria-label": "Open files" }, el("div", { class: "cx-pv-tablist" }, tabs), splitBtn);
+  }
+
+  function pvDivider(root) {
+    const bar = el("div", { class: "cx-pv-divider", role: "separator", "aria-orientation": "vertical", title: "Drag to resize" });
+    bar.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      bar.setPointerCapture(e.pointerId);
+      const box = root.getBoundingClientRect();
+      const move = (ev) => {
+        C.pv.ratio = Math.min(0.8, Math.max(0.2, (ev.clientX - box.left) / box.width));
+        root.style.setProperty("--pv-left", `${(C.pv.ratio * 100).toFixed(1)}%`);
+      };
+      const up = () => { bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); pvSave(); };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up);
+    });
+    return bar;
   }
 
   /* ---------- Markdown files read as documents (story 237) ---------- */
@@ -3090,31 +4153,68 @@
     const p = C.preview;
     const sel = C.lineSel;
     if (e.shiftKey && sel && sel.path === p.path) {
-      C.lineSel = { path: p.path, from: Math.min(sel.anchor, no), to: Math.max(sel.anchor, no), anchor: sel.anchor };
+      setLinePick({ path: p.path, from: Math.min(sel.anchor, no), to: Math.max(sel.anchor, no), anchor: sel.anchor });
     } else if (sel && sel.path === p.path && sel.from === no && sel.to === no) {
-      C.lineSel = null;
+      setLinePick(null);
     } else {
-      C.lineSel = { path: p.path, from: no, to: no, anchor: no };
+      setLinePick({ path: p.path, from: no, to: no, anchor: no });
     }
-    drawPreview();
   }
 
   function mentionLines() {
     const sel = C.lineSel;
     if (!sel) return;
     insertMention(MN.token(sel.path, sel.from, sel.to));
-    C.lineSel = null;
-    drawPreview();
+    setLinePick(null);
   }
 
+  /* Preview: the open files' tabs, and one file or two side by side (story 304). */
   function drawPreview() {
     const pane = $("#cx-pane-preview");
     if (!pane) return;
-    const p = C.preview;
-    if (!p) {
+    if (!C.pv || C.pvChat !== C.chatId) pvLoad();
+    if (pane.querySelector(".cx-pv-group")) pvRemember();
+    pvSync();
+    if (!C.pv.groups.some((g) => g.tabs.length)) {
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Click any file link or file in the tree to preview it here."));
       return;
     }
+    if (!C.pvWatch && window.ResizeObserver) {  // side by side when there's room, tabs when not
+      C.pvWatch = new ResizeObserver(() => {
+        const wide = pane.clientWidth >= PV_SIDE_MIN;
+        if (C.pv && C.pv.groups.length > 1 && wide !== C.pvWide && !pane.hidden) drawPreview();
+      });
+      C.pvWatch.observe(pane);
+    }
+    C.pvWide = pane.clientWidth >= PV_SIDE_MIN;
+    const side = C.pv.groups.length > 1 && C.pvWide;
+    const shown = side ? [0, 1] : [C.pv.at];
+    const root = el("div", { class: `cx-pv${side ? " split" : ""}`, style: `--pv-left: ${((C.pv.ratio || 0.5) * 100).toFixed(1)}%` });
+    const views = shown.map((gi, i) => {
+      const view = el("div", { class: "cx-pv-view" });
+      const node = el("section", { class: `cx-pv-group${gi === C.pv.at ? " focused" : ""}`, "data-group": String(gi), onpointerdown: () => pvFocus(gi) },
+        pvStrip(side ? [gi] : C.pv.groups.map((_, k) => k), side), view);
+      if (side && i === 1) root.append(pvDivider(root));
+      root.append(node);
+      return [view, gi];
+    });
+    pane.replaceChildren(root);  // on the page first: each half's scroll is set at once
+    views.forEach(([view, gi]) => drawPreviewIn(view, gi));
+    pvSync();
+  }
+
+  /* One group's file: its bar, its lines (or the document), the picked lines' bar. */
+  function drawPreviewIn(pane, gi) {
+    const tab = pvTab(gi);
+    if (!tab) { pane.replaceChildren(el("p", { class: "cx-side-empty" }, "No file here.")); return; }
+    const data = C.pvData.get(tab.path);
+    if (!data) {
+      pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Loading file…"));
+      if (!C.pvLoading.has(tab.path)) pvRead(tab.path).then(() => { if (C.pv && pvShown(tab.path)) drawPreview(); });
+      return;
+    }
+    const p = { ...data, focus: tab.focus, focusEnd: tab.focusEnd };
+    if (p.web) { pane.replaceChildren(...webView(p.path)); return; }
     if (p.error) {
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
       return;
@@ -3144,37 +4244,123 @@
     }
     if (rendered) {
       const scroller = el("div", { class: "cx-prev-body cx-doc-scroll" }, rendered.doc);
+      scroller._path = p.path;
       pane.replaceChildren(bar, scroller);
+      if (!tab.fresh) scroller.scrollTop = tab.top || 0;
+      tab.fresh = false;
       requestAnimationFrame(() => findAgain("preview"));
       if (C.pendingHash) { const hash = C.pendingHash; C.pendingHash = ""; requestAnimationFrame(() => scrollToHeading(hash)); }
       return;
     }
     const body = el("div", { class: "cx-prev-body" });
-    let focusRow = null;
+    body._path = p.path;
     const sel = C.lineSel && C.lineSel.path === p.path ? C.lineSel : null;
-    (p.lines || []).forEach((text, i) => {
-      const no = (p.start || 1) + i;
-      const isFocus = p.focus && no >= p.focus && no <= (p.focusEnd || p.focus);
-      const picked = sel && no >= sel.from && no <= sel.to;
-      const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
-        el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
-        el("span", {}, highlight(text || " ", p.lang || "")));
-      if (isFocus && !focusRow) focusRow = row;
-      body.append(row);
-    });
+    const fill = previewLines(body, p, sel, tab.fresh ? 0 : Math.floor((tab.top || 0) / PREVIEW_ROW_PX) + 1);
     const note = p.truncated
       ? el("div", { class: "cx-prev-note" },
-        el("span", {}, `Showing lines ${p.start}–${p.end} of ${p.total}`),
-        p.total <= 1200 ? el("button", { class: "btn small", type: "button", onclick: () => openFilePreview(p.path, p.focus || 1, 500, p.focusEnd || 0) }, "Show more") : null)
+        el("span", {}, `This file is too big to show whole: the first 5 MB of ${((p.size || 0) / 1048576).toFixed(1)} MB.`),
+        el("button", { class: "btn small", type: "button", onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small"), "Open in editor"))
       : null;
-    const mention = sel ? el("div", { class: "cx-prev-mention" },
-      el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
-      el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => { C.lineSel = null; drawPreview(); } }, icon("x", "small"))) : null;
+    const mention = el("div", { class: "cx-prev-mention", hidden: true });
+    mention._path = p.path;
     pane.replaceChildren(bar, body, note, mention);
-    requestAnimationFrame(() => findAgain("preview"));
-    const block = p.focusEnd && p.focusEnd > p.focus;  // a block: from its first line, as much as fits
-    if (focusRow) requestAnimationFrame(() => focusRow.scrollIntoView({ block: block ? "start" : "center" }));
+    drawLinePick();
+    if (tab.fresh && fill.focusRow) {  // a line asked for: there
+      const block = p.focusEnd && p.focusEnd > p.focus;  // a block: from its first line, as much as fits
+      fill.focusRow.scrollIntoView({ block: block ? "start" : "center" });
+    } else {
+      body.scrollTop = tab.top || 0;  // where you were in this tab
+    }
+    tab.top = body.scrollTop;
+    tab.fresh = false;
+  }
+
+  /* The whole file in Preview (story 302): in blocks of PREVIEW_BLOCK lines that keep their
+     height until they're drawn, so any line can be scrolled to at once. The block with the line
+     asked for is drawn first, the others on idle frames, nearest first. Find runs again once
+     every line is in. */
+  const PREVIEW_BLOCK = 500;
+  const PREVIEW_ROW_PX = 18.6;  // 12px × 1.55, as .cx-prev-body sets it
+  const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn, { timeout: 200 }) : setTimeout(fn, 16));
+  function previewLines(body, p, sel, at = 0) {
+    const lines = p.lines || [];
+    const first = p.start || 1;
+    const rows = new Array(lines.length);
+    body._rows = rows;
+    body._first = first;
+    const blocks = [];
+    for (let at = 0; at < lines.length; at += PREVIEW_BLOCK) {
+      const n = Math.min(PREVIEW_BLOCK, lines.length - at);
+      const node = el("div", { class: "cx-prev-block", style: `min-height: ${(n * PREVIEW_ROW_PX).toFixed(1)}px` });
+      blocks.push({ node, at, n, done: false });
+      body.append(node);
+    }
+    const fillBlock = (b) => {
+      if (b.done) return;
+      b.done = true;
+      const frag = document.createDocumentFragment();
+      for (let i = b.at; i < b.at + b.n; i += 1) {
+        const no = first + i;
+        const isFocus = p.focus && no >= p.focus && no <= (p.focusEnd || p.focus);
+        const picked = sel && no >= sel.from && no <= sel.to;
+        const row = el("div", { class: `cx-prev-row${isFocus ? " focus" : ""}${picked ? " sel" : ""}` },
+          el("span", { class: "n", title: "Click to pick this line, Shift+click for a range", onclick: (e) => pickLine(e, no) }, String(no)),
+          el("span", {}, highlight(lines[i] || " ", p.lang || "")));
+        rows[i] = row;
+        frag.append(row);
+      }
+      b.node.append(frag);
+      b.node.style.minHeight = "";
+    };
+    const focusAt = Math.min(lines.length - 1, Math.max(0, (at || p.focus || first) - first));  // `at`: where the tab was
+    const firstBlock = blocks[Math.floor(focusAt / PREVIEW_BLOCK)];
+    if (firstBlock) fillBlock(firstBlock);
+    const order = blocks.slice().sort((a, b) => Math.abs(a.at - focusAt) - Math.abs(b.at - focusAt));
+    const next = () => {
+      if (!body.isConnected) return;  // drawn again since, or closed
+      const b = order.find((x) => !x.done);
+      if (!b) { findAgain("preview"); return; }
+      fillBlock(b);
+      idle(next);
+    };
+    if (blocks.every((b) => b.done)) requestAnimationFrame(() => findAgain("preview"));
+    else idle(next);
+    return { focusRow: p.focus ? rows[Math.max(0, p.focus - first)] || null : null };
+  }
+
+  /* The picked lines: their rows marked in place (never the whole file drawn again), and the
+     "Mention in chat" bar. */
+  function markPicked(old, now) {
+    const touch = (range, on) => {
+      if (!range) return;
+      $$("#cx-pane-preview .cx-prev-body").filter((body) => body._rows && body._path === range.path).forEach((body) => {
+        for (let no = range.from; no <= range.to; no += 1) {
+          const row = body._rows[no - body._first];
+          if (row) row.classList.toggle("sel", on);
+        }
+      });
+    };
+    touch(old, false);
+    touch(now, true);
+  }
+
+  function drawLinePick() {
+    $$("#cx-pane-preview .cx-prev-mention").forEach((bar) => {
+      const sel = C.lineSel && C.lineSel.path === bar._path ? C.lineSel : null;
+      bar.hidden = !sel;
+      if (!sel) { bar.replaceChildren(); return; }
+      bar.replaceChildren(
+        el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
+        el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => setLinePick(null) }, icon("x", "small")));
+    });
+  }
+
+  function setLinePick(sel) {
+    const old = C.lineSel;
+    C.lineSel = sel;
+    markPicked(old, sel);
+    drawLinePick();
   }
 
   function drawRepoTree() {
@@ -4047,6 +5233,7 @@
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
+      el("div", { class: "cx-term-offer", id: "cx-term-offer", hidden: true }),
       el("div", { class: "cx-term-out", id: "cx-term-out" }),
       el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input));
     queueMicrotask(() => {
@@ -4131,6 +5318,7 @@
       const stopBtn = $("#cx-term-stop");
       if (stopBtn) stopBtn.hidden = !C.termRunning;
       renderTermTabs();
+      drawRunOffer();
       const out = $("#cx-term-out");
       if (out && (result.lines || []).length) {
         const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 60;
@@ -4198,6 +5386,8 @@
     const state = await call("codoh_state");
     if (!state) return;
     C.state = state;
+    noteModels(state.models_key);
+    markBoxMore();
     const sideNode = $(".cx-side");
     if (sideNode) sideNode.replaceWith(side());
     if (!C.chat && $(".cx-main")) $(".cx-main").replaceWith(main());
@@ -4280,6 +5470,9 @@
       poll(true);
       return;
     }
+    const leaving = $("#cx-input");
+    if (C.chatId && leaving) keepDraft(C.chatId, leaving.value);  // its draft waits for it (story 313)
+    C.recall = null;
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
@@ -4293,14 +5486,75 @@
     const result = await call("codoh_chat", id, 0);
     if (!result || !result.ok) { C.chat = null; C.chatId = ""; render(); return; }
     C.chat = result.chat;
+    if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
     render();
     apply(result, true);
     restoreScroll();
     folderGit(C.chat.folder);
     const input = $("#cx-input");
+    const draft = takeDraft(id);
+    if (input && draft && !input.value) { input.value = draft; input.dispatchEvent(new Event("input")); closeMentions(); }
     if (input) input.focus();
     schedule();
+  }
+
+  /* ---------- Earlier prompts with ↑, and a draft per chat (story 313) ---------- */
+
+  const DRAFTS_KEY = "abdoh.codoh.drafts";
+  const DRAFTS_MOST = 40;
+
+  function drafts() {
+    try { return JSON.parse(localStorage.getItem(DRAFTS_KEY) || "{}") || {}; } catch { return {}; }
+  }
+
+  function keepDraft(chatId, text) {
+    const all = drafts();
+    delete all[chatId];
+    if (String(text || "").trim()) all[chatId] = String(text);
+    const kept = Object.entries(all).slice(-DRAFTS_MOST);  // the latest kept
+    try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: not kept */ }
+  }
+
+  function takeDraft(chatId) {
+    const text = drafts()[chatId] || "";
+    if (text) keepDraft(chatId, "");
+    return text;
+  }
+
+  /* This chat's earlier messages, newest first (the same one twice in a row once). */
+  function earlierPrompts() {
+    const said = [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && i.state !== "queued" && String(i.text || "").trim())
+      .map((i) => i.text).reverse();
+    return said.filter((text, n) => n === 0 || text !== said[n - 1]);
+  }
+
+  /* ↑ in an empty box: the message before; ↓: the one after, then the empty box again. While
+     a recalled message is in the box as it was, ↑↓ go on through them; typing ends it. */
+  function recallKey(e, box) {
+    const r = C.recall;
+    const recalling = r && r.chatId === C.chatId && box.value === r.text;
+    if (e.key === "ArrowUp") {
+      if (!recalling && box.value !== "") return false;  // the caret moves, as in any box
+      const list = recalling ? r.list : earlierPrompts();
+      const at = recalling ? r.at + 1 : 0;
+      e.preventDefault();
+      if (at < list.length) showRecalled(box, list, at);
+      return true;
+    }
+    if (!recalling) return false;
+    e.preventDefault();
+    if (r.at === 0) { C.recall = null; box.value = ""; box.dispatchEvent(new Event("input")); closeMentions(); }
+    else showRecalled(box, r.list, r.at - 1);
+    return true;
+  }
+
+  function showRecalled(box, list, at) {
+    C.recall = { chatId: C.chatId, list, at, text: list[at] };
+    box.value = list[at];
+    box.dispatchEvent(new Event("input"));
+    closeMentions();  // a recalled "@file" or "/command" doesn't open its list
+    box.setSelectionRange(box.value.length, box.value.length);
   }
 
   async function folderGit(folder) {
@@ -4415,6 +5669,7 @@
     C.status = result.status;
     C.seconds = result.seconds;
     C.rev = result.rev;
+    if ("context" in result) { C.context = result.context || null; drawContext(); }
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
       const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
@@ -4531,10 +5786,7 @@
       if (!C.running) C.route = "auto";  // the pill's choice lasts one reply
       if (!C.running && C.queueTarget) {
         C.queueTarget = null;
-        const footer = $(".cx-composer");
-        const val = $("#cx-input") ? $("#cx-input").value : "";
-        if (footer) footer.replaceWith(composer());
-        if ($("#cx-input")) $("#cx-input").value = val;
+        refreshComposer(false);
       }
       updateSend();
       if (!C.running) {
@@ -4547,6 +5799,19 @@
     if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");
+    drawAgents();
+    noteModels(result.models_key);
+  }
+
+  /* A model list changed (a new model, an agent that updated): ask for the lists again, so the
+     menu and the pill have them before it's opened. */
+  async function noteModels(key) {
+    if (!key || key === C.modelsKey) return;
+    C.modelsKey = key;
+    const fresh = await call("codoh_models");
+    if (!fresh || key !== C.modelsKey) return;
+    C.models = fresh;
+    fillPills();
   }
 
   /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
@@ -4664,6 +5929,7 @@
   async function send(text, route = "") {
     const raw = String(text || "").trim();
     if ((!raw && !C.attachments.length) || !C.chatId) return;
+    if (!C.attachments.length && !C.quote && slashTyped(raw)) return;
     const chatId = C.chatId;
     const quote = C.quote;
     const fullText = withQuote(raw, quote);
@@ -4801,6 +6067,7 @@
     const [state, models] = await Promise.all([call("codoh_state"), call("codoh_models")]);
     C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
+    C.modelsKey = (state || {}).models_key || "";
     const known = C.chatId && (C.state.chats || []).some((c) => c.id === C.chatId);
     if (known && C.chat && C.chat.id === C.chatId && $("#cx-thread")) {
       const sideNode = $(".cx-side");
@@ -4846,6 +6113,11 @@
   }, true);
   window.addEventListener("resize", placeFind);
   document.addEventListener("keydown", (e) => {
+    if (C.visible && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k" && !document.querySelector(".modal")) {
+      e.preventDefault();
+      openPalette();
+      return;
+    }
     if (!C.visible || !C.chat) return;
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "f" && !document.querySelector(".modal")) {
@@ -4854,6 +6126,17 @@
     } else if (e.key === "F3" && C.find) {
       e.preventDefault();
       findStep(e.shiftKey ? -1 : 1);
+    } else if (e.ctrlKey && e.key === "Tab" && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && C.pv) {
+      e.preventDefault();
+      pvMove(e.shiftKey ? -1 : 1);
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "w" && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && C.pv) {
+      e.preventDefault();
+      const g = pvGroup();
+      if (g && g.active) pvClose(C.pv.at, g.active);
+    } else if ((e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "r"))
+      && C.changesOpen && document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes")) {
+      e.preventDefault();  // the side panel's tab, never the whole window (story 303)
+      refreshInspector();
     } else if (e.ctrlKey && !e.shiftKey && key === "b") {
       e.preventDefault();
       if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(C.inspectorTab || "files"); } else toggleSide();
@@ -4869,6 +6152,11 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    /* A file in Preview (the demo's ?file=path:line, scripts/check_pages.py). */
+    preview: (path, line = 1, tries = 0) => {
+      if (!C.chat) { if (tries < 40) setTimeout(() => window.Codoh.preview(path, line, tries + 1), 80); return; }
+      openFilePreview(path, line);
+    },
     /* Codoh's own list for a box outside this page (Settings): again closes it. */
     list: (anchor, sections) => { if (C.menu && C.menu.anchor === anchor) closeMenu(); else popover(anchor, sections, "list"); },
     closeList: closeMenu,

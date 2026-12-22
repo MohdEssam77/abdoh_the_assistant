@@ -4,7 +4,9 @@ Opens each page of Abdoh and of Codoh with the made-up demo data (?demo) and wit
 install (?demo=empty: nothing made yet, values Python sends as null), in Microsoft Edge without
 a window, and prints any page whose text has one of those words, that stayed (nearly) empty, or
 whose scripts failed. It also checks Codoh's message box at a few window sizes: as wide as the
-chat, and all its buttons on one row. No Abdoh, Codoh, microphone or account needed.
+chat, all its buttons on one row, and a tall box keeping its height after a pick; and Abdoh's
+connector watch asking for fields, not JSON. No Abdoh,
+Codoh, microphone or account needed.
 Usage: python scripts/check_pages.py   (exits 1 when it found one)
 """
 
@@ -94,6 +96,670 @@ async def check_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
     return found
 
 
+TALL = """() => {
+  const box = document.querySelector('#cx-input');
+  const icons = [...document.querySelectorAll('.cx-composer .cx-bar .cx-ico')]
+    .filter((i) => i.getBoundingClientRect().width > 0).length;
+  return { h: Math.round(box.getBoundingClientRect().height), text: box.value,
+           focus: document.activeElement === box, icons,
+           hint: !!document.querySelector('#cx-hint') };
+}"""
+PICKS = ("#cx-effort-pill", "#cx-mode-pill", "#cx-model-pill")
+
+
+async def check_tall_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A tall message box keeps its height, text, focus and icons after a pick (story 300)."""
+    found: list[str] = []
+    async with gate:
+        for width in (1450, 900):
+            context = await browser.new_context(viewport={"width": width, "height": 900})
+            page = await context.new_page()
+            await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+            await page.evaluate(SETTLED)
+            await page.click("#cx-input")
+            for i in range(8):
+                await page.keyboard.type(f"line {i} of a long prompt")
+                await page.keyboard.press("Shift+Enter")
+            await page.wait_for_timeout(150)
+            before = await page.evaluate(TALL)
+            if before["hint"]:
+                found.append(f"Codoh at {width}px: the box still has the Enter to send hint")
+            for pill in PICKS:
+                if not await page.is_visible(pill):
+                    continue
+                await page.click(pill)
+                await page.wait_for_timeout(150)
+                items = page.locator(".cx-menu .cx-menu-item:not(.on)")
+                if await items.count():
+                    await items.first.click()
+                await page.wait_for_timeout(400)
+                after = await page.evaluate(TALL)
+                for key in ("h", "text", "focus"):
+                    if after[key] != before[key]:
+                        was, now = repr(before[key])[:40], repr(after[key])[:40]
+                        found.append(f"Codoh at {width}px, after a pick in {pill}: the box's "
+                                     f"{key} went from {was} to {now}")  # fmt: skip
+                if after["icons"] < before["icons"] - 1:  # effort may lose its arrow, no more
+                    found.append(f"Codoh at {width}px, after a pick in {pill}: icons went from "
+                                 f"{before['icons']} to {after['icons']}")  # fmt: skip
+                before = after
+            await context.close()
+    return found
+
+
+WHOLE = """() => {
+  const rows = document.querySelectorAll('#cx-pane-preview .cx-prev-row');
+  const focus = document.querySelector('#cx-pane-preview .cx-prev-row.focus');
+  const body = document.querySelector('#cx-pane-preview .cx-prev-body');
+  const f = focus && focus.getBoundingClientRect(), b = body && body.getBoundingClientRect();
+  const shown = f && b && f.top >= b.top && f.bottom <= b.bottom;
+  const more = [...document.querySelectorAll('#cx-pane-preview button')]
+    .some((b) => /show more/i.test(b.textContent));
+  return { rows: rows.length, focus: focus ? focus.querySelector('.n').textContent : '',
+           shown: !!shown, more };
+}"""
+
+
+async def check_whole_file(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Preview shows the whole file, at the line asked for, no "Show more" (story 302)."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        await page.goto(
+            f"{at['codoh']}?demo&chat=demo-4&steps=done&file=src/long.ts:2400",
+            wait_until="networkidle",
+        )
+        await page.evaluate(SETTLED)
+        try:  # the other blocks are drawn on idle frames
+            await page.wait_for_function(
+                "document.querySelectorAll('#cx-pane-preview .cx-prev-row').length >= 3000",
+                timeout=15000,
+            )
+        except Exception:
+            pass  # reported below
+        await page.wait_for_timeout(300)
+        got = await page.evaluate(WHOLE)
+        await context.close()
+    found = []
+    if got["rows"] != 3000:
+        found.append(f"Codoh Preview: {got['rows']} of a 3000-line file shown")
+    if got["focus"] != "2400" or not got["shown"]:
+        found.append(f"Codoh Preview: line 2400 isn't shown ({got})")
+    if got["more"]:
+        found.append("Codoh Preview: still a Show more button")
+    return found
+
+
+COUNT_CALLS = """() => {
+  const api = window.pywebview.api;
+  window.__calls = [];
+  for (const name of Object.keys(api)) {
+    const real = api[name];
+    if (typeof real !== 'function' || real.__counted) continue;
+    api[name] = (...args) => { window.__calls.push([name, args[2] || '']); return real(...args); };
+    api[name].__counted = true;
+  }
+}"""
+REFRESH_ASKS = {  # the tab: what its refresh must ask for again
+    "files": ("codoh_tree_many", ""),
+    "preview": ("codoh_read_file", ""),
+    "changes": ("codoh_changes", ""),
+    "history": ("codoh_git", "log"),
+}
+
+
+async def check_refresh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The side panel's refresh reloads every tab, spins, and Preview keeps its place (303)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        view = "demo&chat=demo-4&steps=done&file=src/long.ts:100"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.wait_for_selector("#cx-pane-preview .cx-prev-row.focus", timeout=15000)
+        await page.evaluate(COUNT_CALLS)
+        for tab, (name, op) in REFRESH_ASKS.items():
+            await page.click(f".cx-insp-tab[data-tab={tab}]")
+            await page.wait_for_timeout(400)
+            if tab == "preview":
+                await page.evaluate(
+                    "document.querySelector('#cx-pane-preview .cx-prev-body').scrollTop = 4000"
+                )
+            await page.evaluate("window.__calls = []")
+            await page.click("#cx-insp-refresh")
+            spun = await page.evaluate(
+                "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
+            )
+            await page.wait_for_timeout(900)
+            calls = await page.evaluate("window.__calls")
+            still = await page.evaluate(
+                "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
+            )
+            if not any(c[0] == name and (not op or c[1] == op) for c in calls):
+                found.append(f"Codoh: refresh on {tab} didn't ask for {name} {op} ({calls})")
+            if not spun or still:
+                found.append(f"Codoh: refresh on {tab} didn't spin and stop (spun={spun})")
+            if tab == "preview":
+                top = await page.evaluate(
+                    "document.querySelector('#cx-pane-preview .cx-prev-body').scrollTop"
+                )
+                if abs(top - 4000) > 40:
+                    found.append(f"Codoh: refresh moved Preview from 4000 to {top}px")
+        await context.close()
+    return found
+
+
+TABS = "() => [...document.querySelectorAll('.cx-pv-tab')].map((x) => x.title)"
+GROUPS = "document.querySelectorAll('.cx-pv-group').length"
+
+
+async def check_preview_tabs(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Preview's tabs: open, same file once, at most 12, close, side by side (story 304)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1700, "height": 900})
+        page = await context.new_page()
+        view = "demo&chat=demo-4&steps=done&file=src/long.ts:2400"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.wait_for_selector("#cx-pane-preview .cx-prev-row.focus", timeout=15000)
+
+        async def open_file(path: str) -> None:
+            await page.evaluate(f"window.Codoh.preview({path!r}, 1)")
+            await page.wait_for_timeout(250)
+
+        await open_file("src/a.ts")
+        await open_file("src/b.ts")
+        await open_file("src/a.ts")  # already open: switches to it
+        tabs = await page.evaluate(TABS)
+        if tabs != ["src/long.ts", "src/a.ts", "src/b.ts"]:
+            found.append(f"Codoh Preview tabs: {tabs} after opening 3 files (one twice)")
+        for i in range(14):
+            await open_file(f"src/more{i}.ts")
+        tabs = await page.evaluate(TABS)
+        if len(tabs) != 12 or "src/more13.ts" not in tabs or "src/long.ts" in tabs:
+            found.append(f"Codoh Preview: {len(tabs)} tabs after 17 files, not the newest 12")
+        await page.click(".cx-pv-tab.on .cx-pv-x")
+        await page.wait_for_timeout(250)
+        if "src/more13.ts" in await page.evaluate(TABS):
+            found.append("Codoh Preview: closing a tab left it there")
+        await page.click(".cx-pv-split")
+        await page.wait_for_timeout(500)
+        if await page.evaluate(GROUPS) != 2:
+            found.append("Codoh Preview: Side by side didn't show two files")
+        await page.set_viewport_size({"width": 600, "height": 900})
+        await page.wait_for_timeout(600)
+        if await page.evaluate(GROUPS) != 1:
+            found.append("Codoh Preview: side by side in a narrow window didn't turn into tabs")
+        await context.close()
+    return found
+
+
+async def check_watch_dialog(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Watching a connector asks for its details as fields, never JSON, and Choose… lists the
+    user's GitHub repositories: picking one fills owner and repo (story 305A)."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1100, "height": 760})
+        page = await context.new_page()
+        found: list[str] = []
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['abdoh']}?demo&page=browser", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.click("#br-watch")
+        dialog = page.locator(".modal-back").last
+        await dialog.locator("[data-name=repo]").wait_for()
+        if "JSON" in await dialog.inner_text():
+            found.append("the dialog still asks for JSON")
+        await dialog.locator("button", has_text="Choose…").first.click()
+        await dialog.locator(".browser-pick-item").first.wait_for()
+        shown = await dialog.locator(".browser-pick-item").count()
+        if shown < 3:
+            found.append(f"Choose… listed {shown} repositories")
+        await dialog.locator(".browser-picker input").fill("thes")
+        await page.wait_for_function("document.querySelectorAll('.browser-pick-item').length === 1")
+        await dialog.locator(".browser-picker input").press("Enter")
+        got = (
+            await dialog.locator("[data-name=owner]").input_value(),
+            await dialog.locator("[data-name=repo]").input_value(),
+        )
+        if got != ("sara-dev", "thesis"):
+            found.append(f"picking a repository filled {got}")
+        if await dialog.locator(".browser-picker").count():
+            found.append("the list stayed open after a pick")
+        await dialog.locator("select").nth(1).select_option("list_pull_requests")
+        state = dialog.locator("select[data-name=state] option")
+        if await state.count() != 4:
+            found.append(f"state's list has {await state.count()} options, not Any + 3")
+        if await dialog.locator("[data-name=repo]").input_value() != "thesis":
+            found.append("the repository was lost when the tool changed")
+        await dialog.locator("[data-name=repo]").fill("")
+        await dialog.locator("textarea").fill("Tell me about new pull requests")
+        await dialog.locator("button", has_text="Watch it").click()
+        if not await page.locator(".toast", has_text="Fill in Repo").count():
+            found.append("saving without a repository didn't ask for it")
+        await context.close()
+    return [f"Abdoh's watch dialog: {line}" for line in found]
+
+
+async def check_slash_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Typing / lists Codoh's commands, then the agent's by group; picking the agent's puts it
+    in the box, Codoh's run here, and one the agent doesn't have isn't sent (story 306)."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 860})
+        page = await context.new_page()
+        found: list[str] = []
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.click()
+        await box.press("/")
+        await page.locator(".cx-slash").first.wait_for()
+        titles = await page.locator("#cx-mentions .cx-menu-title").all_text_contents()
+        if titles[:3] != ["Codoh", "Claude Code · Built in", "Claude Code · This project"]:
+            found.append(f"the groups are {titles}")
+        await box.type("rev")
+        first = await page.locator(".cx-slash").first.inner_text()
+        if not first.startswith("/review"):
+            found.append(f"/rev lists {first!r} first")
+        await box.press("Enter")
+        if await box.input_value() != "/review ":
+            found.append(f"picking /review left {await box.input_value()!r} in the box")
+        if await page.locator("#cx-mentions").is_visible():
+            found.append("the menu stayed open after a pick")
+        await box.fill("")
+        await box.type("/usage")
+        await box.press("Enter")
+        try:
+            await page.locator(".cx-usage").wait_for(timeout=3000)
+        except Exception:
+            found.append("/usage didn't open Usage")
+        if await box.input_value():
+            found.append("/usage was left in the box")
+        await page.keyboard.press("Escape")
+        await box.fill("")
+        await box.type("/nope-not-here")
+        await box.press("Enter")
+        if not await page.locator(".toast", has_text="doesn't have /nope-not-here").count():
+            found.append("an unknown command didn't say so")
+        if await box.input_value() != "/nope-not-here":
+            found.append("an unknown command was taken out of the box")
+        await box.fill("")
+        await box.type("/clear")
+        await box.press("Enter")
+        try:
+            await page.locator(".cx-note", has_text="A fresh start").wait_for(timeout=4000)
+        except Exception:
+            found.append("/clear left no note")
+        await context.close()
+    return [f"Codoh's / menu: {line}" for line in found]
+
+
+async def check_context(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The ring's colour by how full the context is, the suggestion from 80% (dismissed once),
+    the Context panel's parts, and Compact sending /compact (story 307)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 860})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        for pct, level, hint in ((69, "", False), (70, "high", False), (84, "high", True),
+                                 (90, "full", True)):  # fmt: skip
+            await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done&context={pct}",
+                            wait_until="networkidle")  # fmt: skip
+            await page.evaluate(SETTLED)
+            got = await page.evaluate("document.querySelector('#cx-ctx').className")
+            if got.split()[1:] != ([level] if level else []):
+                found.append(f"at {pct}% the ring is {got!r}")
+            if await page.locator("#cx-ctx-hint").is_visible() != hint:
+                found.append(f"at {pct}% the suggestion {'is missing' if hint else 'shows'}")
+        await page.locator("#cx-ctx-hint button[title='Not now']").click()
+        if await page.locator("#cx-ctx-hint").is_visible():
+            found.append("Not now didn't hide the suggestion")
+        await page.locator("#cx-ctx").click()
+        rows = await page.locator(".cx-ctx-panel .cx-ctx-row").count()
+        if rows < 4:
+            found.append(f"the Context panel has {rows} rows")
+        await page.locator(".cx-ctx-panel button", has_text="Compact now").click()
+        try:
+            await page.locator(".cx-msg.user", has_text="/compact").first.wait_for(timeout=4000)
+        except Exception:
+            found.append("Compact now didn't send /compact")
+        await context.close()
+    return [f"Codoh's context ring: {line}" for line in found]
+
+
+STEADY = """(sel) => new Promise((done) => setTimeout(() => {
+  const node = document.querySelector(sel);  // once its opening animation is over
+  let changes = 0;
+  const watch = new MutationObserver((list) => { changes += list.length; });
+  watch.observe(node, { childList: true, subtree: true, characterData: true });
+  const top = node.getBoundingClientRect().top;
+  setTimeout(() => {
+    watch.disconnect();
+    done({ changes, moved: node.getBoundingClientRect().top !== top });
+  }, 3500);
+}, 600))"""
+
+
+async def check_box_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The box's ⋯ (usage, context, skills, commands), not the Codoh menu or the chat's; Usage
+    and Context open at once and stay put while they're open."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 860})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done&context=60",
+                        wait_until="networkidle")  # fmt: skip
+        await page.evaluate(SETTLED)
+        more = page.locator("#cx-box-more")
+        if "usage-near" not in (await more.get_attribute("class") or ""):
+            found.append("a plan at 91% left no dot on the box's ⋯")
+        await more.click()
+        labels = await page.locator(".cx-menu .cx-menu-item b").all_text_contents()
+        want = ["Usage", "Context", "Compact now", "Skills", "Commands", "Start afresh"]
+        if [x.strip() for x in labels] != want:
+            found.append(f"the box's ⋯ holds {labels}")
+        await page.locator(".cx-menu-item:has(b:text-is('Usage'))").click()
+        await page.locator(".cx-usage .cx-use-card").first.wait_for()
+        box_top = (await page.locator("#cx-input").bounding_box())["y"]
+        if (await page.locator(".cx-usage").bounding_box())["y"] > box_top:
+            found.append("Usage opened below the box")
+        steady = await page.evaluate(STEADY, ".cx-usage")
+        if steady["changes"] or steady["moved"]:
+            found.append(f"Usage didn't stay put while open ({steady})")
+        await page.keyboard.press("Escape")
+        await more.click()
+        await page.locator(".cx-menu-item:has(b:text-is('Usage'))").click()
+        if not await page.locator(".cx-usage .cx-use-card").count():
+            found.append("Usage opened again without what it knew")
+        await page.keyboard.press("Escape")
+        await page.locator("#cx-ctx").click()
+        await page.locator(".cx-ctx-panel .cx-ctx-row").first.wait_for()
+        steady = await page.evaluate(STEADY, ".cx-ctx-panel")
+        if steady["changes"] or steady["moved"]:
+            found.append(f"Context didn't stay put while open ({steady})")
+        await page.keyboard.press("Escape")
+        await more.click()
+        await page.locator(".cx-menu-item:has(b:text-is('Commands'))").click()
+        try:
+            await page.locator(".cx-slash").first.wait_for(timeout=3000)
+        except Exception:
+            found.append("Commands didn't open the / menu")
+        await page.keyboard.press("Escape")
+        await page.locator(".cx-app-menu").first.click()
+        if await page.locator(".cx-menu-item:has(b:text-is('Usage'))").count():
+            found.append("Usage is still in the Codoh menu")
+        await page.keyboard.press("Escape")
+        await page.locator("#cx-chat-more").click()
+        if await page.locator(".cx-menu-item:has(b:text-is('Skills'))").count():
+            found.append("Skills is still in the chat's menu")
+        await context.close()
+    return [f"Codoh's box menu: {line}" for line in found]
+
+
+async def check_skills(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """/skills opens the agent's skills by group with where they live; a bad name is refused
+    and a good one opens its SKILL.md (story 308)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.click()
+        await box.type("/skills")
+        await box.press("Enter")
+        await page.locator(".cx-skill").first.wait_for()
+        heads = await page.locator(".cx-skills h3").all_text_contents()
+        for want in ("Add a skill", "Built in", "This project", "Where they live"):
+            if want not in heads:
+                found.append(f"no {want!r} part ({heads})")
+        if await page.locator(".cx-skill button", has_text="Open").count() != 2:
+            found.append("the skills with a file have no Open")
+        add = page.locator(".cx-skill-add")
+        await add.locator("input").first.fill("bad/name")
+        await add.locator("input").nth(1).fill("Use when it rains")
+        await add.locator("button", has_text="Add a skill").click()
+        if not await page.locator(".toast", has_text="small letters").count():
+            found.append("a bad name wasn't refused")
+        await add.locator("input").first.fill("rain-check")
+        await add.locator("button", has_text="Add a skill").click()
+        try:
+            await page.locator(".cx-pv-tab", has_text="long.ts").wait_for(timeout=4000)
+        except Exception:
+            found.append("the new SKILL.md didn't open in Preview")
+        await context.close()
+    return [f"Codoh's Skills: {line}" for line in found]
+
+
+async def check_edit_from_here(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A reply's "files changed" opens its diff; Edit from here offers both choices, puts the
+    message back in the box and cuts the chat; Undo brings it back (story 309)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.locator(".cx-reply-changes-btn").click()
+        try:
+            await page.locator(".cx-reply-view .cx-scm-file").first.wait_for(timeout=3000)
+            shown = ".cx-reply-diff .cx-diff, .cx-reply-diff table, .cx-reply-diff pre"
+            await page.locator(shown).first.wait_for(timeout=3000)
+        except Exception:
+            found.append("the reply's changes didn't show")
+        await page.keyboard.press("Escape")
+        users = page.locator(".cx-msg.user")
+        before = await users.count()
+        await users.nth(1).hover()
+        await users.nth(1).locator("button[aria-label='Edit from here']").click()
+        dialog = page.locator(".modal")
+        await dialog.wait_for()
+        for label in ("Keep the files as they are", "Take back the files too"):
+            if not await dialog.locator("button", has_text=label).count():
+                found.append(f"no {label!r}")
+        if "changed by hand since" not in await dialog.inner_text():
+            found.append("no warning for a file changed by hand")
+        await dialog.locator("button", has_text="Take back the files too").click()
+        await page.locator(".toast", has_text="Undo").wait_for()
+        if await users.count() != before - 1:
+            found.append(f"{await users.count()} messages after the cut (from {before})")
+        if not (await page.locator("#cx-input").input_value()).startswith("Double-check"):
+            found.append("the message didn't come back to the box")
+        await page.locator(".toast button", has_text="Undo").click()
+        back = f"document.querySelectorAll('.cx-msg.user').length === {before}"
+        await page.wait_for_function(back)
+        await context.close()
+    return [f"Codoh's Edit from here: {line}" for line in found]
+
+
+async def check_fork(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Fork from here on a reply's Done line opens a new chat with the conversation up to it;
+    /fork forks the whole chat (story 310)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        done = page.locator(".cx-done").first
+        await done.hover()
+        await done.locator(".cx-done-fork").click()
+        try:
+            await page.locator(".cx-note", has_text="Forked from").wait_for(timeout=3000)
+        except Exception:
+            found.append("Fork from here didn't open the fork")
+        if await page.locator(".cx-msg.user").count() != 1:
+            found.append(f"{await page.locator('.cx-msg.user').count()} messages in the fork")
+        if not await page.locator(".cx-chat-title", has_text="Fork of").count():
+            found.append("the fork isn't called Fork of …")
+        await page.locator("#cx-input").fill("/fork")
+        await page.locator(".cx-slash").wait_for()
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(".toast", has_text="Forked").last.wait_for(timeout=3000)
+        except Exception:
+            found.append("/fork didn't fork")
+        await context.close()
+    return [f"Codoh's fork: {line}" for line in found]
+
+
+async def check_run_buttons(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Run lists the project's scripts; dev runs in its own terminal tab, its address is
+    offered and opens in Preview; Add a command keeps one of your own (story 311)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.locator("#cx-chip-run").click()
+        names = await page.locator(".cx-runs .cx-run-go b").all_text_contents()
+        if names[:4] != ["dev", "build", "test", "lint"]:
+            found.append(f"scripts listed: {names}")
+        await page.locator(".cx-run-go", has_text="dev").first.click()
+        try:
+            await page.locator(".cx-term-tab", has_text="dev").first.wait_for(timeout=3000)
+            offer = page.locator("#cx-term-offer button", has_text="Open in Preview")
+            await offer.wait_for(timeout=3000)
+            await offer.click()
+            web = page.locator(".cx-pv-web")
+            await web.wait_for(timeout=3000)
+            if await web.get_attribute("src") != "http://localhost:5173/":
+                found.append(f"Preview opened {await web.get_attribute('src')}")
+        except Exception as error:
+            found.append(f"the run's address wasn't offered in Preview ({type(error).__name__})")
+        await page.locator("#cx-chip-run").click()
+        if not await page.locator(".cx-run-row.on", has_text="dev").count():
+            found.append("dev isn't shown as running")
+        await page.locator(".cx-runs .cx-menu-item", has_text="Add a command").click()
+        form = page.locator(".modal")
+        await form.wait_for()
+        boxes = form.locator("input")
+        await boxes.nth(0).fill("api")
+        await boxes.nth(1).fill("uvicorn app:api --reload")
+        await form.locator("button", has_text="Add").click()
+        await page.locator("#cx-chip-run").click()
+        if not await page.locator(".cx-runs .cx-run-go", has_text="uvicorn app:api").count():
+            found.append("your own command isn't in Run")
+        await context.close()
+    return [f"Codoh's Run buttons: {line}" for line in found]
+
+
+async def check_palette(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl+K: an exact title comes first, and each kind opens its own thing (story 312)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+
+        async def search(text: str) -> list[str]:
+            await page.keyboard.press("Control+k")
+            box = page.locator(".cx-palette-box")
+            await box.wait_for()
+            await box.fill(text)
+            await page.wait_for_timeout(250)  # the files and scripts come in after
+            await box.fill(text)
+            rows = page.locator(".cx-palette-row")
+            return [
+                f"{await rows.nth(i).locator('.cx-palette-kind').inner_text()}: "
+                f"{await rows.nth(i).locator('b').inner_text()}"
+                for i in range(min(3, await rows.count()))
+            ]
+
+        top = await search("add a dark mode toggle")
+        if not top or top[0] != "Chat: Add a dark mode toggle":
+            found.append(f"an exact title isn't first: {top}")
+        await page.keyboard.press("Enter")
+        try:
+            await (
+                page.locator(".cx-topbar, .cx-main")
+                .get_by_text("Add a dark mode toggle")
+                .first.wait_for(timeout=3000)
+            )
+        except Exception:
+            found.append("Enter didn't open the chat")
+        top = await search("daycard")
+        if not top or top[0] != "File: DayCard.tsx":
+            found.append(f"the file isn't first: {top}")
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(".cx-pv-name", has_text="DayCard.tsx").wait_for(timeout=3000)
+        except Exception:
+            found.append("Enter didn't preview the file")
+        top = await search("run dev")
+        if not top or top[0] != "Run: Run dev":
+            found.append(f"the script isn't first: {top}")
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(".cx-term-tab", has_text="dev").wait_for(timeout=3000)
+        except Exception:
+            found.append("Enter didn't run the script")
+        top = await search("voice")
+        if not top or top[0] != "Settings: Voice & Dictation":
+            found.append(f"the settings page isn't first: {top}")
+        await page.keyboard.press("Escape")
+        if await page.locator(".cx-palette").count():
+            found.append("Esc didn't close it")
+        await context.close()
+    return [f"Codoh's Ctrl+K: {line}" for line in found]
+
+
+async def check_recall(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """↑ in an empty box brings back earlier messages newest first, ↓ goes forward, ↑ in a box
+    with text moves the caret; a draft waits in its chat (story 313)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.click()
+        seen = []
+        for key in ("ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown", "ArrowDown"):
+            await page.keyboard.press(key)
+            seen.append((await box.input_value())[:12])
+        want = ["Double-check", "The daily fo", "The daily fo", "Double-check", ""]
+        if seen != want:
+            found.append(f"↑↑↑↓↓ gave {seen}")
+        await box.fill("one line\ntwo")
+        await page.keyboard.press("ArrowUp")
+        caret = await box.evaluate("(b) => b.selectionStart")
+        if await box.input_value() != "one line\ntwo" or caret > len("one line"):
+            found.append("↑ in a box with text didn't move the caret")
+        await box.fill("half a thought")
+        await page.locator(".cx-chat-title", has_text="Add a dark mode toggle").click()
+        await page.wait_for_function(
+            "document.querySelector('#cx-input') && "
+            "document.querySelector('#cx-input').value === ''"
+        )
+        await page.locator(".cx-chat-title", has_text="Fix the empty days").click()
+        try:
+            await page.wait_for_function(
+                "document.querySelector('#cx-input') && "
+                "document.querySelector('#cx-input').value === "
+                "'half a thought'",
+                timeout=3000,
+            )
+        except Exception:
+            found.append("the draft wasn't kept for its chat")
+        await context.close()
+    return [f"Codoh's earlier messages: {line}" for line in found]
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -108,6 +774,20 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         checks = [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
         found += await check_box(browser, gate, at)
+        found += await check_tall_box(browser, gate, at)
+        found += await check_whole_file(browser, gate, at)
+        found += await check_refresh(browser, gate, at)
+        found += await check_preview_tabs(browser, gate, at)
+        found += await check_watch_dialog(browser, gate, at)
+        found += await check_slash_menu(browser, gate, at)
+        found += await check_context(browser, gate, at)
+        found += await check_skills(browser, gate, at)
+        found += await check_box_menu(browser, gate, at)
+        found += await check_edit_from_here(browser, gate, at)
+        found += await check_fork(browser, gate, at)
+        found += await check_run_buttons(browser, gate, at)
+        found += await check_palette(browser, gate, at)
+        found += await check_recall(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

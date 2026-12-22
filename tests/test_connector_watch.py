@@ -159,3 +159,18 @@ def test_a_watch_from_the_page(tmp_path, server):
     r = daemon.routines_store().get(done["routine"]["id"])
     assert r.sources == ["connector:repo"] and r.schedule == "every 5m"
     assert r.watch["args"] == {"owner": "me"}
+
+
+def test_a_watch_needs_the_details_its_tool_needs(tmp_path, server):
+    daemon = make(tmp_path, server)
+    connectors = daemon.connectors()
+    items = connectors.load()
+    items[0]["tools"][0]["fields"] = [
+        {"name": "owner", "type": "string", "needed": True},
+        {"name": "repo", "type": "string", "needed": True},
+    ]
+    connectors._save(items)
+    line = 'add | x | every 1h | connector:repo | list_commits | {"owner": "me"}'
+    assert "list_commits needs repo" in daemon._routine_action(line)
+    assert daemon.routines_store().list_routines() == []
+    assert daemon._routine_action(WATCH) == ""  # with both, it's watched

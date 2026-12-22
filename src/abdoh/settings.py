@@ -134,7 +134,6 @@ LABELS = {
     "duck_percent": "Other sounds while Abdoh listens",
     "wake_media_action": "Music and videos on wake",
     "wake_call_action": "Live calls on wake",
-    "codoh_notify": "Speak Codoh alerts through Abdoh",
     "mail_send_without_asking": "Send emails without asking first",
     "allow_run": "Run programs and commands on this computer",
     "allow_power": "Sleep, shut down and restart the computer",

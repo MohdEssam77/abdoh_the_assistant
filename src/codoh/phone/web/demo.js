@@ -141,6 +141,12 @@
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
     }
+    if (p === "/api/codoh/commands") {
+      return { ok: true, agent: "claude", known: true, loading: false, items: [
+        { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", group: "Built in", insert: "/init " },
+        { name: "review", about: "Review a pull request", group: "Built in", insert: "/review " },
+        { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", group: "Your skills", insert: "/commit-tidy " }] };
+    }
     if (p === "/api/codoh/usage") {
       const t = Date.now() / 1000;
       return { ok: true, checking: false, top: { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, plans: [
@@ -148,7 +154,11 @@
           windows: [{ key: "five_hour", label: "5-hour", used: 0.42, resets_at: t + 7800, status: "allowed" }, { key: "seven_day", label: "Weekly", used: 0.18, resets_at: t + 4 * 86400, status: "allowed" }] },
         { account: "chatgpt", name: "ChatGPT", plan: "Plus", seen_at: t - 240, note: "", credits: null, limited_until: 0, checking: false,
           windows: [{ key: "primary", label: "5-hour", used: 0.91, resets_at: t + 2400, status: "allowed" }] },
-        { account: "gemini", name: "Gemini", plan: "", seen_at: 0, note: "Antigravity doesn't say how much is left.", credits: null, limited_until: 0, checking: false, windows: [] },
+        { account: "gemini", name: "Gemini", plan: "Google AI Pro", seen_at: Date.now() / 1000 - 30, note: "", credits: null, limited_until: 0, checking: false, windows: [
+          { key: "gemini-weekly", label: "Gemini models · Weekly", used: 0.64, resets_at: Date.now() / 1000 + 2 * 86400, status: "allowed" },
+          { key: "gemini-5h", label: "Gemini models · 5-hour", used: 0.21, resets_at: Date.now() / 1000 + 3 * 3600, status: "allowed" },
+          { key: "3p-weekly", label: "Claude and GPT models · Weekly", used: 1, resets_at: Date.now() / 1000 + 5 * 86400, status: "rejected" },
+          { key: "3p-5h", label: "Claude and GPT models · 5-hour", used: null, resets_at: 0, status: "off", note: "The weekly limit applies instead." }] },
       ] };
     }
     if (p === "/api/codoh/find") {
@@ -170,11 +180,13 @@
     if (p === "/api/codoh/diff") return { ok: true, text: DIFFS[arg("path")] || THEME_DIFF };
     if (p === "/api/codoh/log") return { ok: true, commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
     if (p === "/api/codoh/show") return { ok: true, hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", message: "Add dark mode toggle", author: "You", time: now - 1200, files: [{ path: "src/theme.css", state: "M", added: 6, removed: 0 }] };
+    if (p === "/api/codoh/term/runs") return { ok: true, own: [], found: [["dev", "vite"], ["build", "vite build"], ["preview", "vite preview"]].map(([name]) => ({ name, command: `npm run ${name}`, from: "package.json", key: `package.json:${name}` })) };
     if (p === "/api/codoh/term/list") return { ok: true, terminals: [{ id: "t1", name: "shell" }], active_id: "t1" };
     if (p === "/api/codoh/term/poll") return { ok: true, cwd: PORTFOLIO, lines: termLines.filter((l) => l.n > Number(arg("since") || 0)) };
     if (p === "/api/codoh/term") {
       if (body.op === "run") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› ${body.command}` }, { n: termLines.length + 2, text: "(demo output)" });
       if (body.op === "clear") termLines = [];
+      if (body.op === "script") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› npm run ${String(body.key).split(":").pop()}` }, { n: termLines.length + 2, text: "(demo output)" });
       return { ok: true, id: "t1" };
     }
     if (p === "/api/codoh/answer") {
@@ -190,6 +202,7 @@
       d.status = "Thinking";
       return { ok: true };
     }
+    if (p === "/api/codoh/clear") return { ok: true };
     if (p === "/api/codoh/stop") {
       const d = chatOf(body.id);
       d.running = false;

@@ -45,12 +45,14 @@ class FakeCodohManager:
 class FakeAbdohDaemon:
     """Minimal Abdoh Daemon double exposing cfg, paused, mic_leased, and say_later."""
 
-    def __init__(self, app_dir: Path, *, codoh_notify: bool = True) -> None:
-        self.cfg = Config(app_dir=app_dir, codoh_notify=codoh_notify)
+    def __init__(self, app_dir: Path) -> None:
+        self.cfg = Config(app_dir=app_dir)
         self.paused = False
+        self.busy_talking = False
         self._mic_leased = False
         self.spoken: list[str] = []
         self.lease_events: list[bool] = []
+        self.holds: list[bool] = []  # the music held for Codoh's notice, then given back
 
     @property
     def mic_leased(self) -> bool:
@@ -62,6 +64,12 @@ class FakeAbdohDaemon:
 
     def say_later(self, text: str, still=None, sound=None) -> None:
         self.spoken.append(text)
+
+    def talking(self) -> bool:
+        return self.busy_talking
+
+    def hold_others(self, on: bool) -> None:
+        self.holds.append(bool(on))
 
 
 class FakeBrain:
@@ -178,32 +186,71 @@ def test_abdoh_router_actions_and_report_over_real_codoh_ipc(tmp_path):
         assert ("codoh_open", "c2") in events2
 
 
-def test_codoh_voice_notice_handoff_to_abdoh_and_mute_setting(tmp_path):
+def test_codoh_says_its_own_notices_and_abdoh_repeats_none(tmp_path):
+    """One voice per Codoh event: Codoh's. Abdoh refuses Codoh's notices (story 301)."""
     ipc_dir = tmp_path / "ipc"
-    daemon = FakeAbdohDaemon(tmp_path / "abdoh", codoh_notify=True)
+    daemon = FakeAbdohDaemon(tmp_path / "abdoh")
     codoh_cfg = CodohConfig(app_dir=tmp_path / "codoh", abdoh_bridge=True, voice_notify=True)
     local_speaker = FakeLocalSpeaker()
 
     with AbdohIpcServer(daemon, directory=ipc_dir) as abdoh_ipc:
         assert abdoh_ipc.running is True
+        client = LocalBridgeClient("abdoh", directory=ipc_dir)
         voice = CodohVoiceService(
-            codoh_cfg,
-            ipc_client=LocalBridgeClient("abdoh", directory=ipc_dir),
-            speaker_factory=lambda _c: local_speaker,
+            codoh_cfg, ipc_client=client, speaker_factory=lambda _c: local_speaker
         )
         try:
-            # Handed off to Abdoh's say_later; local speaker is not touched
             assert voice.speak_notice("Codoh is done: all tests pass.") is True
-            assert daemon.spoken == ["Codoh is done: all tests pass."]
-            assert local_speaker.said == []
+            assert voice.wait_idle(5.0)
+            assert local_speaker.said == ["Codoh is done: all tests pass."]
+            assert daemon.spoken == []
 
-            # When Abdoh mutes codoh_notify, Abdoh accepts and skips speaking
-            daemon.cfg.codoh_notify = False
-            assert voice.speak_notice("Codoh wants to run git status.") is True
-            assert daemon.spoken == ["Codoh is done: all tests pass."]
-            assert local_speaker.said == []
+            # An older Codoh that still hands its notice over is refused (it speaks itself)
+            answer = client.post("/ipc/speak", {"text": "Codoh needs you.", "source": "codoh"})
+            assert answer["ok"] is False and daemon.spoken == []
+            # Abdoh says whether it is talking, so Codoh can wait
+            daemon.busy_talking = True
+            assert client.get("/ipc/ping")["talking"] is True
         finally:
             voice.close()
+
+
+def test_abdoh_holds_the_music_while_codoh_says_a_notice(tmp_path):
+    """Abdoh paused the music for Codoh's notices when it said them; now that Codoh says them,
+    it asks Abdoh to do the same around each one (the owner, 2026-12-21)."""
+    ipc_dir = tmp_path / "ipc"
+    daemon = FakeAbdohDaemon(tmp_path / "abdoh")
+    codoh_cfg = CodohConfig(app_dir=tmp_path / "codoh", abdoh_bridge=True, voice_notify=True)
+    held_then = []
+    local_speaker = FakeLocalSpeaker()
+    say = local_speaker.say
+    local_speaker.say = lambda text: (held_then.append(list(daemon.holds)), say(text))
+
+    with AbdohIpcServer(daemon, directory=ipc_dir):
+        client = LocalBridgeClient("abdoh", directory=ipc_dir)
+        voice = CodohVoiceService(
+            codoh_cfg, ipc_client=client, speaker_factory=lambda _c: local_speaker
+        )
+        try:
+            assert voice.speak_notice("Codoh wants to run a command. Allow it?") is True
+            assert voice.wait_idle(5.0)
+            assert held_then == [[True]]  # held while it spoke
+            assert daemon.holds == [True, False]  # and given back after
+        finally:
+            voice.close()
+
+
+def test_a_hold_codoh_never_ends_runs_out(tmp_path):
+    ipc_dir = tmp_path / "ipc"
+    daemon = FakeAbdohDaemon(tmp_path / "abdoh")
+    with AbdohIpcServer(daemon, directory=ipc_dir) as server:
+        server.hold_ttl = 0.1
+        client = LocalBridgeClient("abdoh", directory=ipc_dir)
+        assert client.post("/ipc/hold", {"busy": True, "owner": "codoh"})["ok"] is True
+        deadline = time.monotonic() + 2.0
+        while daemon.holds != [True, False] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert daemon.holds == [True, False]  # the music doesn't stay paused for ever
 
 
 def test_codoh_dictation_acquires_and_releases_abdoh_mic_lease(tmp_path):

@@ -131,7 +131,8 @@ def history(folder: Path, skip: int = 0, limit: int = PAGE, all_branches: bool =
     if not _run(folder, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0:
         return {"ok": True, "commits": [], "width": 0, "more": False, "head": ""}
     head = _out(folder, "rev-parse", "HEAD", check=False).strip()
-    scope = ["--all"] if all_branches else ["HEAD"]
+    # every branch, but not Codoh's own checkpoints (refs/codoh/checkpoints, story 309)
+    scope = ["--exclude=refs/codoh/*", "--all"] if all_branches else ["HEAD"]
     search = str(search or "").strip()
     if search:
         found: dict[str, dict] = {}

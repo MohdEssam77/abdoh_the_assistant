@@ -22,6 +22,7 @@ from pathlib import Path
 from abdoh_core import proc_tree
 from abdoh_core.ai.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh_core.ai.agents import models as model_list
+from abdoh_core.ai.agents.context import tokens as context_tokens
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.away import Presence
@@ -34,7 +35,7 @@ from codoh.engine import side as codoh_side
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
-from codoh.engine.store import FOLDER, CodohStore, new_id
+from codoh.engine.store import FOLDER, CodohStore, last_reply, new_id
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ MODEL_LIKE = re.compile(
     r"deepseek|kimi|glm|astra|nova)"
 )
 NEW_CHAT = "New chat"
+CLEARED = "A fresh start: {who} doesn't see the messages above any more (/clear)."
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
 HANDOFF = """(This chat started with another coding assistant, {before}. It's yours now: here is \
@@ -73,7 +75,19 @@ happened since, oldest first. The files on disk are as it left them.)
 (End of the summary.)
 
 """
+# A fork, or Edit from here, with an agent that can't copy or cut its session (stories 309, 310)
+AGAIN = """(This chat goes on in a new session of yours: here is what happened in it so far, \
+oldest first, each part with who did it. Look at the files on disk for how they are now.)
+{lines}
+(End of the summary.)
+
+"""
 WHICH_MODEL = "Which one: {names}?"
+# Claude Code's and OpenRouter's model lists are asked again after this, so a new model shows
+# in the menu without an update (the owner, 2026-12-22: Opus 5.6 was out and the menu kept the
+# list from when Codoh started).
+MODELS_SECONDS = 3600.0
+MODELS_CHECK_SECONDS = 600.0  # how often keep_models_new looks whether they are due
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 # Codex for the ChatGPT plan (agents/codex_setup.py), by its state
 CODEX_WHY = {
@@ -164,6 +178,9 @@ def clock(epoch: float) -> str:
 USAGE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
                "openrouter": "OpenRouter"}  # fmt: skip
 USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this often
+AGY_USAGE_SECONDS = 60.0  # Antigravity's usage (free to ask) at most this often (story 305)
+AGY_RETRY_SECONDS = 15.0  # ... and again this soon when it couldn't answer
+USAGE_KEEP_SECONDS = 300.0  # the free usages (Antigravity, OpenRouter) asked again this often
 
 
 def _until_text(limit: dict | None) -> str:
@@ -186,11 +203,21 @@ def who(by: dict | None, plan: bool = True) -> str:
     return f"{agent} ({inside})" if inside else agent
 
 
+# Fork (story 310): the agents that copy their own session; the note at the top of a fork
+FORKABLE = ("claude", "codex", "antigravity")
+FORKED = "Forked from “{title}”. What follows happens only here."
+
+
 def summary(
-    items: list[dict], before: str, chars: int = SUMMARY_CHARS, rejoin: bool = False
+    items: list[dict],
+    before: str,
+    chars: int = SUMMARY_CHARS,
+    rejoin: bool = False,
+    again: bool = False,
 ) -> str:
     """The chat in lines, for the agent that takes it over (the latest kept), each part with
-    who did it. `rejoin`: for an agent that worked on it before (only what came since)."""
+    who did it. `rejoin`: for an agent that worked on it before (only what came since);
+    `again`: the same agent in a new session (a fork, Edit from here)."""
     lines = []
     for item in items:
         kind = item.get("kind")
@@ -210,7 +237,8 @@ def summary(
         if total > chars:
             break
         text.append(line)
-    return (REJOIN if rejoin else HANDOFF).format(before=before, lines="\n".join(reversed(text)))
+    template = AGAIN if again else REJOIN if rejoin else HANDOFF
+    return template.format(before=before, lines="\n".join(reversed(text)))
 
 
 def _cfg_code_path(cfg) -> str:
@@ -385,9 +413,11 @@ class Chat:
         return self.target
 
     def summary(self) -> dict:
-        return {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
-                                               "account", "model", "mode", "effort", "where",
-                                               "where_note", "created", "updated")}  # fmt: skip
+        out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
+                                              "account", "model", "mode", "effort", "where",
+                                              "where_note", "created", "updated")}  # fmt: skip
+        out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
+        return out
 
 
 def _copied(item: dict) -> dict:
@@ -484,17 +514,29 @@ class Codoh:
         self._list_openrouter = openrouter_models or openrouter.models
         self.openrouter_models: list[dict] = []
         self._listing = False
+        self._openrouter_asked = time.monotonic()  # of the last listing (none yet: empty)
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
         self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
         self._usage_asked_at = -1e9
+        self._usage_kept_at = -1e9  # the free usages, kept fresh (_keep_usage)
+        self._agy_asking = False  # `agy usage --json` runs now (story 305)
+        self._agy_asked_at = -1e9
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
+        self._claude_asked = time.monotonic()  # of the last probe (none yet: empty)
+        # The agents' slash commands and skills (story 306): (agent, folder) -> the latest list;
+        # (agent, "") is what it said anywhere, until it speaks in that folder.
+        self._commands: dict[tuple[str, str], list[dict]] = {}
+        self._commands_asking: set[str] = set()
+        self._loaded_skills: dict[str, list[dict]] = {}  # folder -> Claude Code's (story 308)
+        self.home: Path | None = None  # where the agents' own folders are (tests change it)
+        self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
@@ -567,7 +609,7 @@ class Codoh:
             },
             "gemini": {
                 "ready": agy["state"] == "ready",
-                "plan": "",
+                "plan": str(getattr(self.agy, "plan", lambda: "")() or ""),  # "Google AI Pro"
                 "why": agy_why,
                 "setup": agy["state"],
             },
@@ -611,6 +653,92 @@ class Codoh:
 
     # ----- how much of each plan is used (story 293) -----
 
+    def commands(self, chat_id: str) -> dict:
+        """The / menu's agent part (story 306): {"agent", "items", "known", "loading"}. Claude
+        Code is asked in the chat's folder before the chat starts (its project's skills too)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"agent": "", "items": [], "known": False, "loading": False}
+        agent = str(chat.data.get("agent") or "")
+        folder = str(chat.data.get("folder") or "")
+        found = self._commands.get((agent, folder))
+        if found is None and agent == "claude":
+            self._ask_commands(folder)
+        known = found if found is not None else self._commands.get((agent, ""))
+        return {"agent": agent, "items": list(known or []), "known": known is not None,
+                "loading": found is None and folder in self._commands_asking}  # fmt: skip
+
+    def context(self, chat_id: str) -> dict:
+        """The Context panel (story 307): what's known now; Claude Code is asked again (the
+        answer comes as the chat's next change)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        proc = chat.proc
+        if proc is not None and not chat.running and hasattr(proc, "ask_context"):
+            proc.ask_context()
+        return {"ok": True, "context": chat.data.get("context"), "agent": chat.data.get("agent")}
+
+    def skills(self, chat_id: str) -> dict:
+        """The Skills panel (story 308): the agent's commands and skills (the / menu's), the
+        SKILL.md files in its places, and those places."""
+        from codoh.engine import skills
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        agent = str(chat.data.get("agent") or "")
+        folder = str(chat.data.get("folder") or "")
+        files = skills.listed(agent, folder, self.home)
+        known = {f["path"].lower() for f in files}
+        for s in self._loaded_skills.get(folder, []) if agent == "claude" else []:
+            if s.get("path") and s["path"].lower() not in known:  # plugins' and the like
+                files.append({"name": s["name"], "about": "", "scope": "other", "path": s["path"]})
+        return {"ok": True, "agent": agent, "places": skills.places(agent, folder, self.home),
+                "files": files, "commands": self.commands(chat_id)}  # fmt: skip
+
+    def add_skill(self, chat_id: str, name: str, use_when: str, scope: str = "project") -> dict:
+        """A new SKILL.md for the chat's agent, for this project or every project. The agent
+        starts afresh between replies to pick it up (its session goes on)."""
+        from codoh.engine import skills
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        agent = str(chat.data.get("agent") or "")
+        folder = str(chat.data.get("folder") or "")
+        try:
+            path = skills.add(agent, scope, folder, name, use_when, self.home)
+        except (skills.SkillError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        self._commands.pop((agent, folder), None)
+        with chat.lock:
+            proc = None if chat.running else chat.proc
+            if proc is not None:
+                chat.proc = None
+        if proc is not None:
+            proc.close()
+        return {"ok": True, "path": str(path)}
+
+    def _ask_commands(self, folder: str) -> None:
+        exe = self.claude_exe()
+        if not exe or not folder or folder in self._commands_asking or not Path(folder).is_dir():
+            return
+        self._commands_asking.add(folder)
+
+        def run() -> None:
+            try:
+                found = self._probe(exe, Path(folder))
+                if found and found.get("commands") is not None:
+                    self._commands[("claude", folder)] = found["commands"]
+                    self._commands.setdefault(("claude", ""), found["commands"])
+            except Exception:
+                log.debug("Codoh: couldn't ask Claude Code for its commands", exc_info=True)
+            finally:
+                self._commands_asking.discard(folder)
+
+        threading.Thread(target=run, name="codoh-commands", daemon=True).start()
+
     def usage(self, refresh: bool = False) -> dict:
         """Each connected plan's usage, as its AI said it last: {"plans": [{account, name, plan,
         windows, credits, seen_at, note, limited_until, checking}], "top", "checking"}. Answers
@@ -647,7 +775,11 @@ class Codoh:
                 if not card["windows"]:
                     card["note"] = "Codoh shows it after ChatGPT's next reply."
             elif account == "gemini":
-                card["note"] = "Antigravity doesn't say how much is left."
+                if refresh:
+                    self._ask_agy_usage()
+                card["checking"] = bool(self._agy_asking)
+                if not card["windows"]:
+                    card["note"] = "Couldn't ask Antigravity yet." if not card["checking"] else ""
             elif account == "openrouter":
                 if refresh:
                     self._ask_credits()
@@ -658,12 +790,23 @@ class Codoh:
         return {"plans": cards, "top": plan_usage.top(cards),
                 "checking": any(c["checking"] for c in cards)}  # fmt: skip
 
+    def _keep_usage(self, ready: dict) -> None:
+        """Usage ready before the panel opens: the free ones (Antigravity, OpenRouter) asked at
+        start and every few minutes, in the background (Claude and Codex say it as they work)."""
+        if self._now() - self._usage_kept_at < USAGE_KEEP_SECONDS:
+            return
+        self._usage_kept_at = self._now()
+        if (ready.get("gemini") or {}).get("ready"):
+            self._ask_agy_usage()
+        if (ready.get("openrouter") or {}).get("ready"):
+            self._ask_credits()
+
     def _usage_top(self) -> dict | None:
         """The window closest to its limit, from what the AIs said (never asks anyone)."""
         from abdoh_core.ai import usage as plan_usage
 
         cards = []
-        for account in ("claude", "chatgpt"):
+        for account in ("claude", "chatgpt", "gemini"):
             seen = plan_usage.seen(account)
             if seen:
                 cards.append({"account": account, "name": USAGE_NAMES[account],
@@ -695,6 +838,34 @@ class Codoh:
                 self._usage_asking = False
 
         threading.Thread(target=run, name="codoh-usage", daemon=True).start()
+
+    def _ask_agy_usage(self) -> None:
+        """Antigravity's limits (`agy usage --json`: instant, no quota), at most once a minute,
+        in the background (story 305)."""
+        from abdoh_core.ai import usage as plan_usage
+
+        exe = self.agy.exe()
+        with self._lock:
+            if (
+                exe is None
+                or self._agy_asking
+                or self._now() - self._agy_asked_at < AGY_USAGE_SECONDS
+            ):
+                return
+            self._agy_asking, self._agy_asked_at = True, self._now()
+
+        def run() -> None:
+            said = False
+            try:
+                said = plan_usage.ask_antigravity(exe)
+            except Exception:
+                log.debug("Codoh: couldn't ask Antigravity for its usage", exc_info=True)
+            finally:
+                if not said:  # asked again soon, not in a minute
+                    self._agy_asked_at = self._now() - AGY_USAGE_SECONDS + AGY_RETRY_SECONDS
+                self._agy_asking = False
+
+        threading.Thread(target=run, name="codoh-agy-usage", daemon=True).start()
 
     def _ask_credits(self) -> None:
         """OpenRouter's credit left, in the background (its own cache keeps it a minute)."""
@@ -781,9 +952,11 @@ class Codoh:
         from abdoh_core.ai.agents.opencode import runner_for
 
         with self._lock:
-            if self.openrouter_models or self._listing:
+            fresh = time.monotonic() - self._openrouter_asked < MODELS_SECONDS
+            if (self.openrouter_models and fresh) or self._listing:
                 return
             self._listing = True
+            self._openrouter_asked = time.monotonic()
 
         def run() -> None:
             try:
@@ -803,13 +976,87 @@ class Codoh:
         groups = [g for g in self.models()["accounts"] if g["ready"]]
         return model_list.find(name, groups)
 
+    # ----- the agents kept new (abdoh_core/ai/agents/updates.py) -----
+
+    def working(self, agent: str) -> bool:
+        """One of this agent's chats is working now."""
+        with self._lock:
+            return any(c.running and c.data.get("agent") == agent for c in self._chats.values())
+
+    def update_claude(self, updater=None) -> bool:
+        """Claude Code's own updater, unless it's an editor's copy. True when it got newer:
+        its models and commands are asked again."""
+        from abdoh_core.ai.agents import updates
+
+        exe = self.claude_exe()
+        if not exe or updates.in_editor(Path(exe)):
+            return False
+        if not (updater or updates.self_update)(Path(exe), "Claude Code"):
+            return False
+        self._claude_asked = -1e9  # asked again now; its old list stays until the new is in
+        self._commands = {k: v for k, v in self._commands.items() if k[0] != "claude"}
+        self._probe_claude()
+        return True
+
+    def keep_agents_new(self, stop: threading.Event):
+        """Claude Code, Codex and Antigravity checked for updates now and then (the app
+        starts this; tests don't)."""
+        from abdoh_core.ai.agents.updates import Agent, Updates
+
+        agents = [
+            Agent("Claude Code", self.update_claude, lambda: self.working("claude")),
+            Agent("Codex", self.codex.update, lambda: self.working("codex")),
+            Agent("Antigravity", self.agy.update, lambda: self.working("antigravity")),
+        ]
+        enabled = lambda: bool(getattr(self.cfg, "update_agents", True))  # noqa: E731
+        return Updates(agents, enabled=enabled).start(stop)
+
+    def keep_models_new(self, stop: threading.Event, every: float = MODELS_CHECK_SECONDS):
+        """Claude Code's and OpenRouter's model lists asked again each MODELS_SECONDS, with
+        the window open or not (the app starts this; tests don't). Codex and Antigravity
+        ask again by themselves (their CHECK_SECONDS)."""
+
+        def loop() -> None:
+            while not stop.wait(every):
+                try:
+                    self._probe_claude()
+                    if self.openrouter_models:  # listed before: the key is there
+                        self._list_openrouter_models()
+                except Exception:
+                    log.debug("Codoh: couldn't ask for the models again", exc_info=True)
+
+        thread = threading.Thread(target=loop, name="codoh-model-lists", daemon=True)
+        thread.start()
+        return thread
+
+    def models_key(self) -> str:
+        """Changes when a model list or a model's name does (a new Opus): the page polls it
+        and asks for the lists again then."""
+        import json
+        import zlib
+
+        def names(models) -> list:
+            return [[m.get("id"), m.get("name")] for m in models or [] if isinstance(m, dict)]
+
+        lists = [self.claude_plan, names(self.claude_models), names(self.openrouter_models)]
+        for setup in (self.codex, self.agy):
+            try:
+                lists.append(names(setup.models()))
+            except Exception:
+                lists.append([])
+        return format(zlib.crc32(json.dumps(lists).encode("utf-8")), "08x")
+
     def _probe_claude(self) -> None:
-        if self.claude_models or self._probing:
+        """Claude Code asked for the plan's models: at first, again each MODELS_SECONDS (a new
+        model shows without an update) and right after it updated."""
+        stale = time.monotonic() - self._claude_asked >= MODELS_SECONDS
+        if (self.claude_models and not stale) or self._probing:
             return
         exe = self.claude_exe()
         if not exe:
             return
         self._probing = True
+        self._claude_asked = time.monotonic()
         folder = self.store.root
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -819,6 +1066,8 @@ class Codoh:
                 if found and found.get("models"):
                     self.claude_models = found["models"]
                     self.claude_plan = found.get("plan") or self.claude_plan
+                if found and found.get("commands") is not None:
+                    self._commands.setdefault(("claude", ""), found["commands"])
             except Exception:
                 log.debug("Codoh: couldn't ask Claude Code for its models", exc_info=True)
             finally:
@@ -829,6 +1078,7 @@ class Codoh:
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
         self._close_idle()
+        self.prune_checkpoints()
         folders = []
         for f in self.store.folders():
             path = Path(f["path"])
@@ -847,10 +1097,13 @@ class Codoh:
                             c["running"] = True
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
+        accounts = self.accounts()
+        self._keep_usage(accounts)
         return {
+            "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
-            "accounts": self.accounts(),
+            "accounts": accounts,
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited),
@@ -1145,14 +1398,13 @@ class Codoh:
 
         return workspace.read_image(Path(str(folder or "")), path)
 
-    def read_file(
-        self, folder: str, path: str, line: int = 1, limit: int = 300, outside: bool = False
-    ) -> dict:
-        """`outside`: the computer's Preview may open a full path elsewhere (never the phone)."""
+    def read_file(self, folder: str, path: str, line: int = 1, outside: bool = False) -> dict:
+        """The whole file, `line` the one to show first. `outside`: the computer's Preview may
+        open a full path elsewhere (never the phone)."""
         from codoh.engine import workspace
 
         root = Path(str(folder or ""))
-        return workspace.read_file_preview(root, path, line=line, limit=limit, outside=outside)
+        return workspace.read_file_preview(root, path, line=line, outside=outside)
 
     def _terminal_folder(self, chat_id: str) -> Path | None:
         chat = self._chat(chat_id)
@@ -1183,6 +1435,66 @@ class Codoh:
         if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
         return self.terminals.new_session(chat_id, folder, name=name)
+
+    # ----- Run buttons (story 311) -----
+
+    def runs(self, chat_id: str) -> dict:
+        """The project's scripts and the user's own, and which are running (by tab name)."""
+        from codoh.engine import project_runs
+
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        found = [{**r, "key": f"{r['from']}:{r['name']}"} for r in project_runs.found(folder)]
+        own = [{**r, "key": f"own:{r['name']}", "from": "yours"} for r in self.store.runs(folder)]
+        tabs = {t["name"]: t for t in self.terminals.list_sessions(chat_id, folder)}
+        for run in found + own:
+            tab = tabs.get(run["name"])
+            if tab is not None:
+                run["term_id"], run["running"] = tab["id"], tab["running"]
+                run["address"] = tab.get("address") or ""
+        return {"ok": True, "found": found, "own": own}
+
+    def run_save(self, chat_id: str, run: dict, old_name: str = "") -> dict:
+        """Add or change one of the user's own Run buttons for this folder."""
+        from codoh.engine import project_runs
+
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        checked = project_runs.own(run)
+        if checked is None:
+            return {"ok": False, "error": "Give it a name and a command (one line)."}
+        kept = [r for r in self.store.runs(folder) if r["name"] not in (old_name, checked["name"])]
+        self.store.save_runs(folder, [*kept, checked])
+        return {"ok": True, "run": checked}
+
+    def run_delete(self, chat_id: str, name: str) -> dict:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        self.store.save_runs(folder, [r for r in self.store.runs(folder) if r["name"] != name])
+        return {"ok": True}
+
+    def run_start(self, chat_id: str, key: str) -> dict:
+        """Run a script by its key, in a terminal tab of its own name (that tab again if it's
+        there; nothing new if it's still running). {"ok", "term_id", "already"}"""
+        listed = self.runs(chat_id)
+        if not listed.get("ok"):
+            return listed
+        run = next((r for r in listed["found"] + listed["own"] if r["key"] == key), None)
+        if run is None:
+            return {"ok": False, "error": "That script isn't there any more."}
+        if run.get("running"):
+            return {"ok": True, "term_id": run["term_id"], "already": True}
+        term_id = run.get("term_id", "")
+        if not term_id:
+            made = self.term_new(chat_id, run["name"])
+            if not made.get("ok"):
+                return made
+            term_id = made["terminal"]["id"]
+        result = self.term_run(chat_id, run["command"], term_id)
+        return {**result, "term_id": term_id, "url": run.get("url", "")}
 
     def term_close(self, chat_id: str, term_id: str) -> dict:
         if not term_id:
@@ -1289,14 +1601,17 @@ class Codoh:
             return {"ok": False, "error": "That chat is gone."}
         if look:
             self.viewing = chat_id  # the page asks for the chat it shows
+        models_key = self.models_key()
         with chat.lock:
             items = [i for i in chat.items if since <= 0 or i.get("rev", 0) > since]
             return {
                 "ok": True,
+                "models_key": models_key,
                 "chat": chat.summary(),
                 "rev": chat.rev,
                 "items": [_copied(i) for i in items],
                 "running": chat.running,
+                "context": chat.data.get("context"),
                 "status": chat.status,
                 "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
                 "queued": [q["text"] for q in chat.queue],
@@ -1436,6 +1751,9 @@ class Codoh:
 
         with self._lock:
             chat = self._chats.pop(chat_id, None)
+        data = chat.data if chat is not None else self.store.load(chat_id)
+        if data and data.get("checkpoints"):  # its checkpoints go with it (story 309)
+            self._forget_checkpoints(str(data.get("folder") or ""), chat_id)
         if chat is not None:
             if chat.proc is not None:
                 chat.proc.close()
@@ -2618,7 +2936,8 @@ class Codoh:
         if agent is not None and getattr(agent, "agent", "") == data["agent"] and agent.alive():
             return  # it's been in this chat all along (its session id isn't known yet)
         users = [n for n, i in enumerate(chat.items) if i.get("kind") == "user"]
-        before = chat.items[: users[-1]] if users else []
+        start = int(data.get("fresh_at", 0) or 0)  # /clear: what came before is left out
+        before = chat.items[start : users[-1]] if users else []
         if not any(i.get("kind") == "assistant" for i in before):
             return  # nothing was answered yet (the first message, one that failed)
         made = next((i.get("by") for i in reversed(before)
@@ -2646,6 +2965,8 @@ class Codoh:
             chat.add("note", text=told)
         chat.data["where_note"] = told
         handoff = chat.data.pop("handoff", "") if join else ""
+        if join and place == where.LOCAL and not chat.section:
+            self._before_reply(chat)
         prompt, images = codoh_attachments.prepare_prompt(text, attachments)
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
@@ -2662,6 +2983,14 @@ class Codoh:
             if refused:
                 raise RuntimeError(refused)
             agent = self._agent(chat, place)
+            cut = chat.data["sessions"].get(chat.key, {}).pop("cut", None)
+            if cut:  # Edit from here: the agent's own way to forget what was cut
+                if cut.get("at") and hasattr(agent, "resume_at"):
+                    agent.resume_at = cut["at"]
+                if cut.get("turns") and hasattr(agent, "rollback_turns"):
+                    agent.rollback_turns = int(cut["turns"])
+                if cut.get("fork") and hasattr(agent, "fork"):
+                    agent.fork = True
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
             chat.writing = None
             chat.bump()
@@ -2723,6 +3052,311 @@ class Codoh:
             NAMES.get(data.get("agent", ""), ""),
             ACCOUNTS.get(data.get("account", ""), ""),
         ]
+
+    def clear(self, chat_id: str) -> dict:
+        """/clear (story 306): the agent starts a fresh session in the same chat; the messages
+        stay on the page, but no agent sees them again."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat isn't there any more."}
+        with chat.lock:
+            if chat.running:
+                return {"ok": False, "error": "Wait for the reply to end, or stop it first."}
+            proc, chat.proc = chat.proc, None
+            chat.data["sessions"] = {}
+            chat.data.pop("handoff", None)
+            chat.data["fresh_at"] = len(chat.items)
+            chat.add("note", text=CLEARED.format(who=who(chat.by)))
+            self._save(chat)
+        if proc is not None:
+            proc.close()
+        return {"ok": True}
+
+    # ----- Fork (story 310) -----
+
+    def _mark_done(self, chat: Chat, added: list[dict], uuid: str) -> None:
+        """A reply's "done" keeps which session it was in (and for Claude Code, where it ended),
+        so a fork from it can be the agent's own copy of that session."""
+        session = chat.data["sessions"].get(chat.key, {}).get("session", "")
+        for item in added:
+            if item.get("kind") == "done" and session:
+                item["session"], item["key"] = session, chat.key
+                if uuid:
+                    item["uuid"] = uuid
+
+    def fork(self, chat_id: str, item_id: str = "") -> dict:
+        """/fork, or Fork from here: a new chat in the same folder with the same model, holding
+        the conversation up to that message's reply (the whole chat without `item_id`). The
+        agent's own copy of its session when it can; otherwise a summary to start from."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat isn't there any more."}
+        with chat.lock:
+            items = chat.items
+            end = len(items)
+            if item_id:
+                at = next((n for n, i in enumerate(items) if i["id"] == item_id), None)
+                if at is None:
+                    return {"ok": False, "error": "That message isn't there any more."}
+                end = next((n for n in range(at + 1, len(items)) if self._turn_start(items[n])),
+                           len(items))  # fmt: skip
+            if chat.running and end == len(items):
+                return {"ok": False, "error": "Wait for the reply to end, or fork from an "
+                        "earlier message."}  # fmt: skip
+            kept = [copy.deepcopy(i) for i in items[:end]
+                    if not (i.get("kind") == "user" and i.get("state") == "queued")]  # fmt: skip
+            while kept and kept[-1].get("kind") == "note":  # "Now with ...": the next turn's
+                kept.pop()
+            if not any(i.get("kind") == "user" for i in kept):
+                return {"ok": False, "error": "There's nothing to fork yet."}
+            sessions, handoff = self._fork_sessions(chat, kept, items[end:])
+            source = chat.data
+            title = source.get("title") or NEW_CHAT
+            fresh = int(source.get("fresh_at", 0) or 0)
+        now = self._now()
+        same = ("folder", "target", "agent", "account", "model", "mode", "effort", "where")
+        data = {key: copy.deepcopy(source.get(key)) for key in same}
+        data.update({"id": new_id(), "title": f"Fork of {title}"[:120], "title_by": "fork",
+                     "created": now, "updated": now, "sessions": sessions, "items": kept,
+                     "fork_of": chat_id})  # fmt: skip
+        if handoff:
+            data["handoff"] = handoff
+        if 0 < fresh <= len(kept):
+            data["fresh_at"] = fresh
+        forked = Chat(data)
+        forked.add("note", text=FORKED.format(title=title))
+        self.store.save(data)
+        with self._lock:
+            self._chats[data["id"]] = forked
+        return {"ok": True, "chat": forked.summary()}
+
+    @staticmethod
+    def _turn_start(item: dict) -> bool:
+        """A message of the user's that began a turn (not an answer to a question, not queued)."""
+        return (item.get("kind") == "user" and not item.get("answer_to")
+                and item.get("state") not in ("queued", "not_sent"))  # fmt: skip
+
+    def _fork_sessions(self, chat: Chat, kept: list[dict], later: list[dict]) -> tuple[dict, str]:
+        """The fork's agent session: Claude Code's copy up to the kept reply (--fork-session,
+        --resume-session-at), Codex's thread/fork (rolled back past the later turns),
+        Antigravity's session/fork from the end; else a summary of what's kept."""
+        agent = chat.data.get("agent", "")
+        sid = chat.data["sessions"].get(chat.key, {}).get("session", "")
+        if sid and agent in FORKABLE:
+            if not later:
+                return {chat.key: {"session": sid, "cut": {"fork": True}}}, ""
+            last = next((i for i in reversed(kept) if i.get("kind") == "done"), None)
+            same = last is not None and last.get("session") == sid and last.get("key") == chat.key
+            if same and agent == "claude" and last.get("uuid"):
+                return {chat.key: {"session": sid, "cut": {"fork": True, "at": last["uuid"]}}}, ""
+            if same and agent == "codex":
+                turns = sum(1 for i in later if i.get("kind") == "done" and i.get("session") == sid)
+                cut = {"fork": True, "turns": turns}
+                return {chat.key: {"session": sid, "cut": cut}}, ""
+        fresh = int(chat.data.get("fresh_at", 0) or 0)
+        if not any(i.get("kind") == "assistant" for i in kept[fresh:]):
+            return {}, ""
+        return {}, summary(kept[fresh:], who(chat.by), again=True)
+
+    # ----- checkpoints: what each reply changed, and Edit from here (story 309) -----
+
+    def _forget_checkpoints(self, folder: str, chat_id: str, days: float | None = None) -> None:
+        from codoh.engine import checkpoints
+
+        def run() -> None:
+            try:
+                checkpoints.drop(folder, chat_id, days)
+            except checkpoints.CheckpointError:
+                log.debug("Codoh: couldn't drop checkpoints in %s", folder, exc_info=True)
+
+        threading.Thread(target=run, name="codoh-checkpoints", daemon=True).start()
+
+    def prune_checkpoints(self) -> None:
+        """Checkpoints older than 30 days go (once a run, in the background)."""
+        from codoh.engine import checkpoints
+
+        if self._pruned:
+            return
+        self._pruned = True
+        for f in self.store.folders():
+            self._forget_checkpoints(str(f.get("path") or ""), "", checkpoints.KEEP_DAYS)
+
+    def _before_reply(self, chat: Chat) -> None:
+        """The files as they are before a reply (a git project only; never fails a send)."""
+        from codoh.engine import checkpoints
+
+        folder = str(chat.data.get("folder") or "")
+        if checkpoints.root(folder) is None:
+            return
+        records = chat.data.setdefault("checkpoints", [])
+        user = next((i["id"] for i in reversed(chat.items) if i.get("kind") == "user"), "")
+        n = (records[-1]["n"] + 1) if records else 1
+        sess = chat.data["sessions"].get(chat.key, {})
+        try:
+            before = checkpoints.snapshot(
+                folder, f"{checkpoints.PREFIX}/{chat.data['id']}/{n}-before"
+            )
+        except checkpoints.CheckpointError as e:
+            log.info("Codoh: no checkpoint before this reply: %s", e)
+            return
+        records.append({"n": n, "user": user, "before": before, "after": "", "key": chat.key,
+                        "at": sess.get("at", ""), "session": sess.get("session", "")})  # fmt: skip
+
+    def _after_reply(self, chat: Chat) -> None:
+        """The files after the reply: "3 files changed" under it when it changed any."""
+        from codoh.engine import checkpoints
+
+        records = chat.data.get("checkpoints") or []
+        record = records[-1] if records else None
+        if record is None or record.get("after"):
+            return
+        folder = str(chat.data.get("folder") or "")
+        ref = f"{checkpoints.PREFIX}/{chat.data['id']}/{record['n']}-after"
+        try:
+            record["after"] = checkpoints.snapshot(folder, ref, parent=record["before"])
+            files = checkpoints.changed(folder, record["before"], record["after"])
+        except checkpoints.CheckpointError as e:
+            log.info("Codoh: no checkpoint after this reply: %s", e)
+            return
+        if files:
+            chat.add("changes", files=len(files), checkpoint=record["after"],
+                     added=sum(f["added"] for f in files),
+                     removed=sum(f["removed"] for f in files))  # fmt: skip
+        self._save(chat)
+
+    def rewind_preview(self, chat_id: str, item_id: str) -> dict:
+        """Before Edit from here: can the files go back, which ones, and which of them were
+        changed by hand after the last reply."""
+        from codoh.engine import checkpoints
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        record = self._record_of(chat, item_id)
+        folder = str(chat.data.get("folder") or "")
+        if record is None or checkpoints.root(folder) is None:
+            return {"ok": True, "files": [], "by_hand": [], "can_files": False}
+        try:
+            now = checkpoints.snapshot(folder, "")  # a look: no ref left behind
+            files = [f["path"] for f in checkpoints.changed(folder, record["before"], now)]
+            last = next((r["after"] for r in reversed(chat.data["checkpoints"]) if r["after"]), "")
+            by_hand = [f["path"] for f in checkpoints.changed(folder, last, now)] if last else []
+        except checkpoints.CheckpointError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "files": files, "by_hand": [p for p in by_hand if p in files],
+                "can_files": True}  # fmt: skip
+
+    def _record_of(self, chat: Chat, item_id: str) -> dict | None:
+        return next((r for r in chat.data.get("checkpoints") or [] if r["user"] == item_id), None)
+
+    def rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
+        """Edit from here (as T3 Code): the conversation goes back to before this message of
+        the user's, and with `files` the project's files too. What was cut is kept for Undo.
+        {"ok", "text", "attachments", "undo", "files"}."""
+        from codoh.engine import checkpoints
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            if chat.running or chat.workers:
+                return {"ok": False, "error": "Wait for the reply to end, or stop it first."}
+            at = next((n for n, i in enumerate(chat.items) if i["id"] == item_id), None)
+            if at is None or chat.items[at].get("kind") != "user":
+                return {"ok": False, "error": "That message isn't there any more."}
+            record = self._record_of(chat, item_id)
+            folder = str(chat.data.get("folder") or "")
+            undo_id = new_id()
+            undo = {"id": undo_id, "kept": at, "sessions": copy.deepcopy(chat.data["sessions"]),
+                    "handoff": chat.data.get("handoff"), "files_at": "",
+                    "checkpoints": list(chat.data.get("checkpoints") or [])}  # fmt: skip
+            put_back: list[str] = []
+            if files:
+                if record is None:
+                    return {"ok": False, "error": "This message has no checkpoint: only the "
+                            "conversation can go back."}  # fmt: skip
+                try:
+                    undo["files_at"], changed = checkpoints.restore(
+                        folder, record["before"], f"{checkpoints.PREFIX}/{chat_id}/undo-{undo_id}"
+                    )
+                except checkpoints.CheckpointError as e:
+                    return {"ok": False, "error": f"The files couldn't go back: {e}"}
+                put_back = [f["path"] for f in changed]
+            user = chat.items[at]
+            cut = chat.items[at:]
+            del chat.items[at:]
+            for item in cut:
+                chat.by_id.pop(item["id"], None)
+            undo["items"] = cut
+            chat.data["undo"] = undo
+            if record is not None:
+                chat.data["checkpoints"] = [r for r in undo["checkpoints"] if r["n"] < record["n"]]
+            self._cut_sessions(chat, record, cut)
+            proc, chat.proc = chat.proc, None
+            chat.queue.clear()
+            chat.bump()
+            self._save(chat)
+        if proc is not None:
+            proc.close()
+        return {"ok": True, "text": user.get("text", ""), "undo": undo_id, "files": put_back,
+                "attachments": user.get("attachments") or []}  # fmt: skip
+
+    def _cut_sessions(self, chat: Chat, record: dict | None, cut: list[dict]) -> None:
+        """Each agent forgets what was cut its own way: Claude Code resumes a copy of its session
+        up to the reply before, Codex rolls back its turns, the others start afresh with a
+        summary of what's kept (as T3 Code)."""
+        data = chat.data
+        agent = data.get("agent", "")
+        sess = data["sessions"].get(chat.key, {})
+        kept_sessions: dict = {}
+        if record is not None and sess.get("session"):
+            if agent == "claude" and record.get("key") == chat.key:
+                if record.get("at") and record.get("session"):
+                    kept_sessions[chat.key] = {"session": record["session"],
+                                               "cut": {"at": record["at"]}}  # fmt: skip
+            elif agent == "codex" and record.get("key") == chat.key:
+                turns = sum(1 for i in cut if i.get("kind") == "user"
+                            and not i.get("answer_to") and i.get("state") != "queued")  # fmt: skip
+                kept_sessions[chat.key] = {"session": sess["session"], "cut": {"turns": turns}}
+        data["sessions"] = kept_sessions
+        data.pop("handoff", None)
+        if not kept_sessions and any(i.get("kind") == "assistant" for i in chat.items):
+            fresh = int(data.get("fresh_at", 0) or 0)
+            data["handoff"] = summary(chat.items[fresh:], who(chat.by), again=True)
+
+    def rewind_undo(self, chat_id: str, undo_id: str) -> dict:
+        """Undo, right after Edit from here: the conversation and the files come back."""
+        from codoh.engine import checkpoints
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            undo = chat.data.get("undo") or {}
+            if undo.get("id") != undo_id or chat.running or len(chat.items) != undo["kept"]:
+                return {"ok": False, "error": "It can't be undone any more."}
+            if undo.get("files_at"):
+                try:
+                    redo = f"{checkpoints.PREFIX}/{chat_id}/redo-{undo_id}"
+                    checkpoints.restore(chat.data["folder"], undo["files_at"], redo)
+                except checkpoints.CheckpointError as e:
+                    return {"ok": False, "error": f"The files couldn't come back: {e}"}
+            for item in undo["items"]:
+                chat.items.append(item)
+                chat.by_id[item["id"]] = item
+            chat.data["sessions"] = undo["sessions"]
+            chat.data["checkpoints"] = undo["checkpoints"]
+            if undo.get("handoff"):
+                chat.data["handoff"] = undo["handoff"]
+            else:
+                chat.data.pop("handoff", None)
+            chat.data.pop("undo", None)
+            proc, chat.proc = chat.proc, None
+            chat.bump()
+            self._save(chat)
+        if proc is not None:
+            proc.close()
+        return {"ok": True}
 
     def stop(self, chat_id: str) -> dict:
         chat = self._chat(chat_id)
@@ -3227,7 +3861,7 @@ class Codoh:
                 return
             header = chat.by_id.get(section_id) or {}
             by = worker["by"]
-            if kind == "ready" or kind == "session":
+            if kind in ("ready", "session", "commands", "context", "compacted"):
                 return
             if kind == "note":
                 chat.add("note", text=str(event.get("text") or ""), section=section_id)
@@ -3254,11 +3888,18 @@ class Codoh:
                     event.get("name", ""), event.get("input") or {}, Path(chat.data["folder"])
                 )
                 found["kind_of"] = found.pop("kind")
+                task = chat.by_id.get(worker["tools"].get(event.get("parent") or "", ""))
+                if task is not None:
+                    found["under"] = task["id"]
                 item = chat.add("tool", section=section_id, by=by, **found)
                 worker["tools"][event.get("id", "")] = item["id"]
                 self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 header["worker_status"] = f"{doing} {item['title']}".strip()[:60]
+                if task is not None:
+                    task["steps"] = int(task.get("steps") or 0) + 1
+                    task["doing"] = f"{doing} {item['title']}".strip()[:80]
+                    chat.bump(task)
                 chat.bump(header)
                 return
             if kind == "tool_result":
@@ -3274,6 +3915,8 @@ class Codoh:
                         Path(chat.data["folder"]),
                     )
                     item["kind_of"], item["kind"] = item["kind"], "tool"
+                    if item["kind_of"] == "task":
+                        item["ended"] = time.time()
                     chat.bump(item)
                 header["worker_status"] = "Thinking"
                 chat.bump(header)
@@ -4070,8 +4713,8 @@ class Codoh:
         if session.get("session"):  # it was here: what came since
             if any(i.get("kind") == "user" for i in chat.items[upto:]):
                 data["handoff"] = summary(chat.items[upto:], before_who, rejoin=True)
-        elif any(i.get("kind") == "user" for i in chat.items):
-            data["handoff"] = summary(chat.items, before_who)
+        elif any(i.get("kind") == "user" for i in chat.items[int(data.get("fresh_at", 0) or 0) :]):
+            data["handoff"] = summary(chat.items[int(data.get("fresh_at", 0) or 0) :], before_who)
         name = ACCOUNTS.get(account, account)
         if account == "openrouter":
             name = f"{model or name} in {RUNNER_NAMES.get(data['agent'], data['agent'])}"
@@ -4121,7 +4764,34 @@ class Codoh:
             if kind == "ready":  # Claude Code's models and plan (only it says this)
                 if event.get("models"):
                     self.claude_models = event["models"]
+                    self._claude_asked = time.monotonic()  # a chat's Claude Code just said
                 self.claude_plan = event.get("plan") or self.claude_plan
+                return
+            if kind == "commands":  # its slash commands and skills, for the / menu (story 306)
+                folder = str(chat.data.get("folder") or "")
+                agent = getattr(chat.proc, "agent", "") or str(chat.data.get("agent") or "")
+                self._commands[(agent, folder)] = list(event.get("commands") or [])
+                self._commands.setdefault((agent, ""), self._commands[(agent, folder)])
+                return
+            if kind == "context":  # how full its context is (story 307), kept with the chat
+                if event.get("context"):
+                    chat.data["context"] = dict(event["context"])
+                    chat.bump()
+                    self._save(chat)
+                if event.get("skills") is not None:  # Claude Code's loaded skills (story 308)
+                    folder = str(chat.data.get("folder") or "")
+                    self._loaded_skills[folder] = list(event["skills"])
+                return
+            if kind == "compacted":  # its context was summed up (/compact, or by itself)
+                before, after = event.get("before"), event.get("after")
+                text = "Compacted"
+                if before and after:
+                    was, now = context_tokens(int(before)), context_tokens(int(after))
+                    text = f"Compacted: {was} → {now}"
+                chat.add("note", text=text, compacted=True)
+                proc_asked = chat.proc
+                if proc_asked is not None and hasattr(proc_asked, "ask_context"):
+                    threading.Thread(target=proc_asked.ask_context, daemon=True).start()
                 return
             if kind == "session":  # the agent's own session, kept per agent
                 chat.data["sessions"].setdefault(chat.key, {})["session"] = event.get("id", "")
@@ -4152,11 +4822,18 @@ class Codoh:
                     event.get("name", ""), event.get("input") or {}, Path(chat.data["folder"])
                 )
                 found["kind_of"] = found.pop("kind")
+                task = chat.by_id.get(chat.tools.get(event.get("parent") or "", ""))
+                if task is not None:  # a subagent's step: the Agent map counts it
+                    found["under"] = task["id"]
                 item = chat.add("tool", **found)
                 chat.tools[event.get("id", "")] = item["id"]
                 self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 chat.status = f"{doing} {item['title']}".strip()[:80]
+                if task is not None:
+                    task["steps"] = int(task.get("steps") or 0) + 1
+                    task["doing"] = chat.status
+                    chat.bump(task)
                 chat.bump()
                 return
             if kind == "tool_result":
@@ -4169,6 +4846,8 @@ class Codoh:
                         Path(chat.data["folder"]),
                     )  # fmt: skip
                     item["kind_of"], item["kind"] = item["kind"], "tool"
+                    if item["kind_of"] == "task":
+                        item["ended"] = time.time()  # how long the subagent took
                     chat.bump(item)
                 chat.status = "Thinking"
                 return
@@ -4247,8 +4926,14 @@ class Codoh:
                     self._save(chat)
                     said = ""
                 else:
+                    if event.get("uuid"):  # Claude Code: where this reply ended (story 309)
+                        chat.data["sessions"].setdefault(chat.key, {})["at"] = event["uuid"]
                     self._turn_over(chat)
+                    upto = len(chat.items)
                     resend = self._done(chat, event)
+                    self._mark_done(chat, chat.items[upto:], event.get("uuid", ""))
+                    if resend is None and not chat.section:
+                        self._after_reply(chat)
                 if resend is None:
                     if chat.queue and chat.queue[0].get("now"):  # "Stop and send"
                         queued_send = self._pop_queue(chat)
@@ -4339,6 +5024,8 @@ class Codoh:
                 chat.bump(item)
             if item.get("kind") == "tool" and item.get("status") in ("running", "waiting"):
                 item["status"] = "stopped" if event.get("stopped") else "done"
+                if item.get("kind_of") == "task":
+                    item.setdefault("ended", time.time())
                 chat.bump(item)
 
     def _limit_reached(self, chat: Chat, event: dict) -> str | None:

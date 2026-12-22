@@ -1669,6 +1669,10 @@ class AppApi:
     def connector_cancel(self, cid) -> None:
         self._connectors().cancel(str(cid or ""))
 
+    def connector_choices(self, cid, field, query="") -> dict:
+        """What a watch's field can be (GitHub: your repositories), from the connector."""
+        return self._connectors().choices(str(cid or ""), str(field or ""), str(query or ""))
+
     def connector_check(self, cid) -> dict:
         return self._connectors().check(str(cid or ""))
 

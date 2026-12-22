@@ -440,6 +440,9 @@ class Router:
         self.on_activity: Callable[[str], None] = lambda text: None  # "Looking at your screen"
         # Each action Claude's answer did, as it's done: (kind, arg). The phone shows them.
         self.on_action: Callable[[str, str], None] = lambda kind, arg: None
+        # A command's "say" line, said the moment it's reached while its other actions go
+        # on (the daemon). None: they're said together at the end.
+        self.say_now: Callable[[str], None] | None = None
         self.phone = False  # the request being handled came from the phone (abdoh/phone)
         self.on_show_screen: Callable[[str], None] = lambda why: None  # ACTION show_screen
         # ACTION setting: "" when it was changed, else what to say (why it couldn't).
@@ -955,8 +958,10 @@ class Router:
             log.info("Matched command %r (score %.0f)", found.command.name, found.score)
             try:
                 computer = StepRecorder(self.computer, self._note_done) if self.computer else None
+                # Not among steps with Claude: there everything is said in turn, as it streams.
+                now = {"say_now": self.say_now} if self.say_now and not self._in_steps else {}
                 spoken = self._run(
-                    found.command, self.cfg.allow_run, computer=computer, slots=found.slots
+                    found.command, self.cfg.allow_run, computer=computer, slots=found.slots, **now
                 )
                 text = " ".join(spoken)
                 if any(isinstance(line, Question) for line in spoken):

@@ -600,8 +600,9 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 > share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once. Either
 > installer puts Parakeet v3, the speech model, there.
 > Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
-> "tell Codoh to run the tests", "what is Codoh doing?", and spoken alerts when Codoh needs you
-> or is done (Settings → Codoh (Coding App) → Speak Codoh alerts through Abdoh). Where the text below says "the
+> "tell Codoh to run the tests", "what is Codoh doing?". When a chat is done or needs you,
+> Codoh itself says so with its own voice and shows its own notification (it waits while Abdoh
+> is talking); Abdoh doesn't repeat it. Where the text below says "the
 > Codoh page" or the phone's `</>` button, read: the Codoh app's window or its phone app.
 > The code is three packages: `abdoh_core` (shared), `abdoh` and `codoh`, which never import
 > each other.
@@ -658,8 +659,20 @@ it for all three), and a long model name ends in "…".
 picks that variant. A model with no effort setting says so; switching to a model without your
 effort picks the nearest one and tells you.
 
-**Usage** (the ⋯ menu at the top, and the phone's ⋯ menu): how much of each connected plan is used,
-with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT) and OpenRouter's credit.
+**The box's ⋯** (next to the paper clip) holds what belongs to talking with the agent: **Usage**,
+**Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
+The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
+
+**Agents** (in the box, next to the context ring): once the agent calls a subagent (Claude
+Code's Task, to search the web or look through the code), an **Agents** button shows with how
+many there are; it isn't there before (on a narrow window it's in the box's ⋯). It opens the
+**Agent map**: the chat's own agent (its model and how full its context is) and under it each
+subagent, with what it is doing now or how it ended, how many steps it took and how long. A
+click on one opens its card in the chat (its folded steps too) and shows it.
+
+**Usage** (the box's ⋯, and the phone's ⋯ menu): how much of each connected plan is used,
+with when it resets: Claude's 5-hour and weekly limits, Codex's (ChatGPT), Antigravity's (Gemini:
+each model's quota, asked with `agy usage --json`) and OpenRouter's credit.
 It's read from what the plans report while they work; with Claude idle for 10 minutes, opening it
 asks Claude Code once with the smallest model. The ⋯ button gets a dot when a plan is at 90%.
 
@@ -736,6 +749,18 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Codex you installed yourself (a `codex.exe` on the PATH, 0.159 or newer) and a sign-in it
   already has (`~/.codex`) are used as they are. Sign out there too. Codoh's earlier ChatGPT
   chats (Codoh's own tools, before Codex) go on with Codex, which gets a summary of them.
+- **The agents stay up to date** (Settings → AI → *Keep the agents up to date*, on by default,
+  `update_agents` in Codoh's `config.yaml`): a minute after Codoh starts and then every 6 hours,
+  Codoh runs `claude update` and `agy update`, and fetches a newer Codex release next to the one
+  in use (the two newest are kept). Then it asks each one for its models again, so a new model
+  shows in the pickers without you doing anything. An agent with a chat at work waits 15
+  minutes. Claude Code's copy inside VS Code's extension and a Codex you installed yourself are
+  left alone: VS Code and you keep those new. Claude Code's update is a big download (about
+  330 MB), so Codoh gives an update up to 30 minutes.
+- **The model menu stays current**: Codoh asks Claude Code and OpenRouter for their models again
+  every hour, window open or not, and Codex and Antigravity every 10 minutes. When a list changes
+  (a new model, or an agent that updated), the open window takes the new list by itself. The menu
+  also asks for the latest list each time you open it, and the phone does after a minute.
 - **OpenRouter's models**, with your OpenRouter key (Settings → AI), paid from your OpenRouter
   credit: the model menu lists the ones that can use tools, with a search box (there are
   hundreds) and each one's price. Each runs in the agent of its maker: Anthropic's in **Claude
@@ -810,6 +835,64 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   folders show, best match first, as you type (↑ ↓, Enter or Tab to pick, Esc to close); the
   pick goes in as `@path` and the agent reads that file or folder. Switch the model with the
   model chip under the box instead; old messages that start with "@opus" still work.
+- **Commands with /**: type **/** at the start of the box (or of a line) for a list, filtered as
+  you type (↑ ↓, Enter or Tab, Esc). Codoh's own come first and run in Codoh, for every agent:
+  `/usage`, `/clear` (a fresh start: the agent forgets the chat, the messages stay on the page),
+  `/model`, `/effort`, `/mode`. Below are the agent's own commands and skills, by where they come
+  from (built in, this project, your skills, plugins): Claude Code's (asked in the project's
+  folder before the chat starts), Antigravity's, and Codex's skills (picked as `$name`). Picking
+  one puts it in the box and it goes to the agent as typed; one the chat's agent doesn't have
+  (after a change of model) isn't sent. Claude Code's commands that only work in its terminal
+  (`/config`, `/login`, ...) aren't listed. The phone's box has the same list.
+- **Skills**: `/skills`, or **Skills** in the open chat's ⋯ menu, lists the agent's skills and
+  commands as the `/` menu groups them, with the SKILL.md each lives in (**Open** shows it in
+  Preview) and **Open the folder** for each place. **Add a skill**: a name (small letters,
+  digits and dashes) and when to use it; Codoh writes a SKILL.md to fill in, for this project or
+  every project, where the chat's agent looks: Claude Code `.claude/skills/` (`~/.claude/skills/`),
+  Codex `.codex/skills/` (`~/.codex/skills/`), Antigravity `.agents/skills/`
+  (`~/.gemini/config/skills/`). The agent starts afresh between replies to pick it up (its
+  session goes on). Codoh never deletes a skill: delete its folder for that.
+- **What a reply changed, and Edit from here** (in a git project): before and after each reply
+  Codoh keeps a snapshot of the project's files, in hidden refs (`refs/codoh/checkpoints/...`)
+  that leave your branch, index and stash alone; they go when the chat is deleted, or after 30
+  days. Under a reply that changed files, **N files changed +a −r** shows what that reply did,
+  file by file. Hover one of your messages for the pencil, **Edit from here**: the chat goes
+  back to before that message, which comes back to the box to change and send again. **Take
+  back the files too** puts the project's files back as they were then (a file you changed by
+  hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
+  the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
+  its thread back; another agent starts afresh with a summary. Not while a reply is running.
+- **Earlier messages with ↑**: in an empty box, ↑ brings back the chat's earlier messages,
+  newest first, ↓ goes forward again (and back to the empty box); typing ends it. What you
+  were typing waits in each chat's box when you switch chats, even after a restart.
+- **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
+  open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
+  title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
+  terminal, a settings page), Esc closes.
+- **Run**: the **Run** pill in the chat's top bar lists the project's scripts: `package.json`
+  scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
+  targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,
+  a command and, if you like, its preview address) for that folder in Codoh's own store:
+  nothing is written into the project. A run opens as a tab of its own name in the terminal
+  panel, with its Stop button; when its output shows a local address
+  (`http://localhost:5173/`), **Open in Preview** shows the page in Preview's tabs. A running
+  one is marked in Run: pick it to see it, or stop it there. On the phone: **Run** in the
+  chat's menu runs or stops one (with "Allow terminal from phone" on).
+- **Fork a chat**: `/fork` (or **Fork** in the chat's ⋯ menu) makes a new chat, "Fork of …",
+  in the same folder with the same model and the conversation so far; the first chat stays as it
+  is. **Fork from here**, on a reply's "Done" line or by one of your messages, keeps the
+  conversation up to that reply. Claude Code and Codex go on in their own copy of the session
+  (from any reply), Antigravity too from the last reply; otherwise the agent starts afresh with
+  a summary of what was kept. Not from the end while a reply is running.
+- **How full the context is**: a small ring by the send button fills as the chat's context
+  does (amber from 70%, red from 90%); hover it for "38k of 1M tokens (4%)". Click it (or type
+  `/context`) for the **Context** panel: what fills it (for Claude Code: system prompt, tools,
+  MCP tools, memory files, skills, messages, the buffer it keeps, and what's free), when the
+  agent compacts by itself, and **Compact now**. From 80% a line above the box offers to
+  compact (× hides it until the chat is under 80% again). **Compact** (or `/compact`, with what
+  to keep after it if you like) has the agent sum up the chat so far; a "Compacted: 410k → 31k"
+  line marks it. While a reply runs it waits its turn like a message. Every agent: Claude Code
+  and Antigravity run their own compact, Codex its `thread/compact/start`.
 - **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.
@@ -823,6 +906,17 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   a dot on it means something new came in.
 - **Line blocks**: a link like `forecast.ts:4-9` (or `#L4-L9`) opens Preview with the whole
   block lit, from its first line.
+- **Preview shows the whole file** (up to 5 MB; past that a note and **Open in editor**), at
+  the line asked for. Each file gets a **tab** (12 at most): × or a middle click closes one, a
+  right-click offers Open to the side, Close the others and Copy path; **Ctrl+Tab**,
+  **Ctrl+Shift+Tab** and **Ctrl+W** move between them and close one. **Side by side** (the
+  button by the tabs, or Open to the side) shows two files with a divider to drag; in a narrow
+  pane they're tabs again. Each tab keeps its place, and the tabs come back with the chat.
+- **Refresh** (the side panel's ↻, or **F5** / **Ctrl+R** in the panel) reloads the tab you're
+  on: Files, Preview (keeping your place), Changes or History (keeping the open commit).
+- **The box keeps its size**: picking a model, mode, effort or place doesn't redraw it, so a
+  long message keeps its height, its caret and its scroll. The keys (Enter to send,
+  Shift+Enter for a new line, Esc to stop) are in the send button's tooltip.
 - **Talk instead of typing**: the 🎤 button writes what you say into the box as you say it
   (pieces end at your pauses; the piece you're saying is read again as it grows). Press it
   again (or the ■) to stop, × to drop it. With Munsit's Arabic recognition on, the text comes
@@ -1461,7 +1555,9 @@ Permissions; those work only when Claude answers).
   asks for a token in the conversation).
 - **Watching a connector**: a routine can check one instead of a page: "tell me when someone
   pushes to my app repo", or **Watch a connector** on the Browser page (the connector, which of
-  its read-only tools, its details, how often). How often is your choice, as for any routine, and
+  its read-only tools, its details, how often). Each detail is its own field (a list when the
+  service gives choices); **Choose…** lists what there is, such as your GitHub repositories with
+  a search, and fills owner and repo for you. How often is your choice, as for any routine, and
   starts at **every 5 minutes**. Each check is one call to the service: when its answer is the
   same as last time, nothing else happens (no AI). When it changed, the AI reads the old and new
   answers and tells you what matters; a service that can't be reached is told once.
@@ -2073,7 +2169,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
 | `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |
 | `morning_brief_spoken` | `false` | Abdoh gives the brief at that time by itself, without waiting to be woken |
-| `duck_others` | `true` | Other apps go quieter while Abdoh listens and answers |
+| `duck_others` | `true` | Other apps go quieter (or pause) while Abdoh listens and answers, and while Codoh says a notice. Talk over either and they stay down until Abdoh has answered you |
 | `duck_percent` | `30` | ... to this share of their own volume |
 | `tts_rate` | `175` | Speaking speed |
 | `claude.connectors` | `[Gmail, Google Calendar]` | claude.ai connectors Claude may use (Claude Code only) |

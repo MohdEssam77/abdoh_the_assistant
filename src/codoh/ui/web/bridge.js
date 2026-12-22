@@ -15,11 +15,16 @@
   if (params.get("settings")) {
     window.addEventListener("load", () => setTimeout(() => window.openCodohSettings(params.get("settings")), 600));
   }
+  if (params.get("file")) {  // ?file=src/long.ts:2400 opens it in Preview
+    const [file, at] = params.get("file").split(":");
+    window.addEventListener("load", () => setTimeout(() => window.Codoh.preview(file, Number(at || 1)), 300));
+  }
 
   const settings = {
     theme: params.get("theme") || "system",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
+    update_agents: true,
     orchestrator_account: "",
     orchestrator_model: "",
     steps_at_once: false,
@@ -84,6 +89,9 @@
     items: [
       item("user", { text: "The daily forecast shows NaN for the high and low temperature. Can you find out why and fix it?" }),
       item("assistant", { by: BY.opus, text: "Let me look at how the daily summary is computed." }),
+      // a subagent the agent called (the Agent map): its steps, how long it took
+      tool("task", "Find where the daily summary is built", { at: now - 3400, ended: now - 3319, steps: 4,
+        output: "dailySummary in src/forecast.ts builds each day from the hourly series; the tests are in src/forecast.test.ts." }),
       tool("search", "dailySummary", { detail: "in src" }),
       tool("read", "src/forecast.ts"),
       tool("read", "src/forecast.test.ts"),
@@ -92,6 +100,7 @@
       tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
       item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
       item("done", { seconds: 48 }),
+      item("changes", { files: 2, added: 8, removed: 3, checkpoint: "c0ffee1" }),  // what that reply changed (story 309)
       item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
       item("user", { text: "Double-check the fix in @src/forecast.ts:18-26, please", mentions: [{ path: "src/forecast.ts", kind: "file", start: 18, end: 26, at: 24, length: 22 }] }),
       item("assistant", { by: BY.gpt, text: "The fix is right: `Math.max(...temps)` is what was meant. One more thing I'd cover: a day where **every** hour is missing its temperature. I can add a test for it if you like." }),
@@ -113,6 +122,7 @@
       task,
       item("assistant", { by: BY.opus, text: "I'll add a `WeekView` next to `DayView`, reuse the hourly series for the sparklines, and wire it into the tabs." }),
       tool("read", "src/views/DayView.tsx"),
+      tool("task", "Check how the units toggle is wired", { status: "running", at: now - 42, steps: 3, doing: "Reading src/units.ts" }),
       tool("edit", "src/views/WeekView.tsx", { diff: "--- a/src/views/WeekView.tsx\n+++ b/src/views/WeekView.tsx\n@@ -0,0 +1,3 @@\n+export function WeekView({ days }: Props) {\n+  return <ul className=\"week\">{days.map(Day)}</ul>;\n+}" }),
       steer,
       ask,
@@ -270,7 +280,8 @@
     const skip = Number(args.skip || 0);
     return { ok: true, commits: skip ? [] : found, width, more: false, head: commits[0].hash, upstream: "origin/fix/forecast-nan" };
   };
-  const summaryOf = (c) => ({ id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running });
+  const lastOf = (c) => ([...(c.items || [])].reverse().find((i) => i.kind === "assistant" && i.text) || {}).text || "";
+  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -316,6 +327,33 @@
     chat.updated = Date.now() / 1000;
     demoReply(chat, text);
   }
+  let demoCut = null;
+  const DEMO_RUNS = [["dev", "vite"], ["build", "tsc && vite build"], ["test", "vitest run"], ["lint", "eslint src"]]
+    .map(([name, about]) => ({ name, command: `npm run ${name}`, from: "package.json", about, key: `package.json:${name}` }));  // Edit from here's Undo (story 309)
+
+  // How full a chat's context is (story 307): ?context=85 makes it nearly full
+  const demoContext = (chat) => {
+    if (!chat || !chat.items.length) return null;
+    const pct = chat.compacted ? 3 : Number(params.get("context") || 0) || (chat.id === "demo-4" ? 38 : 12);
+    const size = 1000000, used = Math.round(size * pct / 100);
+    const fixed = { "System prompt": 3866, "System tools": 26797, "MCP tools": 6867, "Memory files": 2140, "Skills": 7085 };
+    const rest = Math.max(0, used - Object.values(fixed).reduce((a, b) => a + b, 0));
+    return { used, size, percent: pct, auto_at: 97, parts: [
+      ...Object.entries(fixed).map(([name, tokens]) => ({ name, tokens, kind: "used" })),
+      { name: "Messages", tokens: rest, kind: "used" }, { name: "Autocompact buffer", tokens: 33000, kind: "buffer" }] };
+  };
+
+  // The / menu's Claude Code commands and skills (story 306)
+  const DEMO_COMMANDS = [
+    { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", hint: "", group: "Built in", insert: "/init " },
+    { name: "review", about: "Review a pull request", hint: "[pr]", group: "Built in", insert: "/review " },
+    { name: "security-review", about: "Complete a security review of the pending changes on the current branch", hint: "", group: "Built in", insert: "/security-review " },
+    { name: "goal", about: "Set a goal: keep working until the condition is met", hint: "", group: "Built in", insert: "/goal " },
+    { name: "release-notes-weather", about: "Write the release notes for the weather app from the merged pull requests.", hint: "[version]", group: "This project", insert: "/release-notes-weather " },
+    { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", hint: "", group: "Your skills", insert: "/commit-tidy " },
+    { name: "pdf", about: "Read, merge, split or fill in PDF files.", hint: "", group: "Skills", insert: "/pdf " },
+  ];
+
   function demoStop(chat) {
     chat.running = false; chat.status = "";
     if (chat.ask && chat.ask.state === "waiting") { chat.ask.state = "expired"; touch(chat, chat.ask); }
@@ -420,7 +458,11 @@ function demoRoute(chat, text, route) {
         { account: "chatgpt", name: "ChatGPT", plan: "Plus", seen_at: t - 240, note: "", credits: null, limited_until: 0, checking: false,
           windows: [{ key: "primary", label: "5-hour", used: 0.91, resets_at: t + 2400, status: "allowed" },
             { key: "secondary", label: "Weekly", used: 0.37, resets_at: t + 2 * 86400, status: "allowed" }] },
-        { account: "gemini", name: "Gemini", plan: "", seen_at: 0, note: "Antigravity doesn't say how much is left.", credits: null, limited_until: 0, checking: false, windows: [] },
+        { account: "gemini", name: "Gemini", plan: "Google AI Pro", seen_at: Date.now() / 1000 - 30, note: "", credits: null, limited_until: 0, checking: false, windows: [
+          { key: "gemini-weekly", label: "Gemini models · Weekly", used: 0.64, resets_at: Date.now() / 1000 + 2 * 86400, status: "allowed" },
+          { key: "gemini-5h", label: "Gemini models · 5-hour", used: 0.21, resets_at: Date.now() / 1000 + 3 * 3600, status: "allowed" },
+          { key: "3p-weekly", label: "Claude and GPT models · Weekly", used: 1, resets_at: Date.now() / 1000 + 5 * 86400, status: "rejected" },
+          { key: "3p-5h", label: "Claude and GPT models · 5-hour", used: null, resets_at: 0, status: "off", note: "The weekly limit applies instead." }] },
         ...(demoOpenRouter ? [{ account: "openrouter", name: "OpenRouter", plan: "your key", seen_at: t - 30, note: "", credits: 4.2, limited_until: 0, checking: false, windows: [] }] : []),
       ];
       return { plans, top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, checking: false };
@@ -467,7 +509,7 @@ function demoRoute(chat, text, route) {
       const chat = codoh.chats[id];
       if (!chat) return { ok: false, error: "That chat is gone." };
       return { ok: true, chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
-        running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0,
+        running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, context: demoContext(chat),
         queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
     },
     codoh_send: async (id, text, attachments, target, route) => {
@@ -480,6 +522,11 @@ function demoRoute(chat, text, route) {
       }
       if (/^\s*@/.test(text) && !at) return { ok: false, error: `I don't know a model called ${text.trim().slice(1).split(" ")[0]}. Pick one from the list.`, typed: text.trim().slice(1).split(" ")[0] };
       if (chat.running) return demoRoute(chat, text, route || "");
+      if (/^\/compact\b/.test(text.trim())) {  // story 307: the divider, and room again
+        chat.items.push(item("user", { text: text.trim() }), item("note", { text: "Compacted: 410k → 31k", compacted: true }));
+        chat.compacted = true;
+        return { ok: true };
+      }
       if (at) {
         const name = at[1].toLowerCase();
         const account = name.startsWith("gpt") ? "chatgpt" : "claude";
@@ -503,6 +550,42 @@ function demoRoute(chat, text, route) {
       return { ok: true };
     },
     codoh_stop: async (id) => { demoStop(codoh.chats[id]); return { ok: true }; },
+    codoh_context: async (id) => ({ ok: true, context: demoContext(codoh.chats[id]), agent: "claude" }),
+    codoh_skills: async () => ({ ok: true, agent: "claude", commands: { agent: "claude", known: true, loading: false, items: DEMO_COMMANDS },
+      places: [{ scope: "project", path: "C:\\Users\\sam\\code\\weather-app\\.claude\\skills", exists: true },
+        { scope: "user", path: "C:\\Users\\sam\\.claude\\skills", exists: true }],
+      files: [{ name: "release-notes-weather", about: "Write the release notes for the weather app.", scope: "project", path: "C:\\Users\\sam\\code\\weather-app\\.claude\\skills\\release-notes-weather\\SKILL.md" },
+        { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", scope: "user", path: "C:\\Users\\sam\\.claude\\skills\\commit-tidy\\SKILL.md" }] }),
+    codoh_add_skill: async (id, name, useWhen, scope) => (/^[a-z0-9-]+$/.test(name) && useWhen
+      ? { ok: true, path: "src/long.ts" } : { ok: false, error: "A skill's name is small letters, digits and dashes, like review-api." }),
+    codoh_rewind_preview: async () => ({ ok: true, can_files: true, files: ["src/chart/HourlyChart.tsx", "src/api/forecastCache.ts"], by_hand: ["src/api/forecastCache.ts"] }),
+    codoh_rewind: async (id, itemId) => {
+      const chat = codoh.chats[id];
+      const at = chat.items.findIndex((i) => i.id === itemId);
+      demoCut = { id, items: chat.items.splice(at) };
+      return { ok: true, text: demoCut.items[0].text, undo: "u1", files: ["src/chart/HourlyChart.tsx"], attachments: [] };
+    },
+    codoh_rewind_undo: async (id) => {
+      if (demoCut && demoCut.id === id) { codoh.chats[id].items.push(...demoCut.items); demoCut = null; }
+      return { ok: true };
+    },
+    codoh_fork: async (id, itemId) => {
+      const chat = codoh.chats[id];
+      const at = itemId ? chat.items.findIndex((i) => i.id === itemId) : chat.items.length - 1;
+      let end = chat.items.findIndex((i, n) => n > at && i.kind === "user");
+      if (end < 0) end = chat.items.length;
+      while (end > 0 && chat.items[end - 1].kind === "note") end -= 1;
+      const fork = { ...chat, id: `demo-fork-${Object.keys(codoh.chats).length}`, title: `Fork of ${chat.title}`, title_by: "fork", updated: Date.now() / 1000, running: false,
+        items: [...chat.items.slice(0, end), item("note", { text: `Forked from “${chat.title}”. What follows happens only here.` })] };
+      codoh.chats[fork.id] = fork;
+      return { ok: true, chat: summaryOf(fork) };
+    },
+    codoh_clear: async (id) => {
+      const chat = codoh.chats[id];
+      if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));
+      return { ok: true };
+    },
+    codoh_commands: async () => ({ agent: "claude", known: true, loading: false, items: DEMO_COMMANDS }),
     codoh_answer: async (id, itemId, decision, answers) => {
       const chat = codoh.chats[id];
       const ask = chat.items.find((i) => i.id === itemId);
@@ -674,7 +757,11 @@ function demoRoute(chat, text, route) {
     codoh_read_doc: async (folder, path) => ({ ok: true, path, truncated: false,
       text: path.toLowerCase().endsWith("readme.md") ? "# Weather app\n\n![Weather app icon](public/icon.svg) A small forecast for the next **seven days**, with hourly rain.\n\n## Getting started\n\n1. Install the packages\n   - `npm install`\n   - copy `.env.example` to `.env`\n2. Start it with `npm run dev`\n3. Open <http://localhost:5173> \u2014 see [the architecture](docs/architecture.md) for more.\n\n## How a day is summed up\n\n```mermaid\nflowchart LR\n  A[Hourly data] --> B{Any temperatures?}\n  B -- yes --> C[High and low]\n  B -- no --> D[Empty day card]\n```\n\nThe daily mean is $\\bar{t} = \\frac{1}{n}\\sum_{i=1}^{n} t_i$ over the hours that have a reading.\n\n| Field | Type | Empty day |\n|:------|:-----|----------:|\n| `high` | number | `null` |\n| `low` | number | `null` |\n| `rain` | hours | `0` |\n\n## To do\n\n- [x] Show empty days\n- [ ] Add a dark theme toggle\n- [ ] Weekly view\n\n> Data comes from Open-Meteo; see [their terms](https://open-meteo.com/en/terms).\n" : "# " + path.split("/").pop() + "\n\nNothing here yet." }),
     codoh_read_image: async () => ({ ok: true, url: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" fill="#f2a600"/><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/></svg>') }),
-    codoh_read_file: async (folder, path, line = 1) => ({
+    codoh_read_file: async (folder, path, line = 1) => (/long/.test(path) ? {  // a long file: Preview shows all of it
+      ok: true, path, name: path.split("/").pop(), lang: "ts", binary: false, size: 96000, truncated: false,
+      start: 1, end: 3000, total: 3000, focus: line || 1,
+      lines: Array.from({ length: 3000 }, (_, i) => `export const hour${i + 1} = { temperature: ${(i * 7) % 31}, rain: ${(i * 3) % 10} };`),
+    } : {
       ok: true, path, name: path.split("/").pop(), lang: path.endsWith(".ts") ? "ts" : "md",
       binary: false, size: 512, truncated: false, start: 1, end: 12, total: 12, focus: line || 1,
       lines: [
@@ -711,9 +798,40 @@ function demoRoute(chat, text, route) {
     codoh_term_poll: async (chatId, since, termId) => {
       codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
       const active = codoh.terms.find((t) => t.id === termId) || codoh.terms[0];
-      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: 1, cwd: active.cwd, cwd_full: active.cwd_full, running: false, command: "", exit_code: 0, lines: [], terminals: codoh.terms };
+      const lines = (active.lines || []).filter((l) => l.n > (since || 0));
+      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: (active.lines || []).length || 1, cwd: active.cwd, cwd_full: active.cwd_full,
+        running: !!active.running, command: active.command || "", exit_code: 0, address: active.address || "", lines, terminals: codoh.terms };
     },
-    codoh_term_stop: async () => ({ ok: true, stopped: false }),
+    codoh_term_stop: async (chatId, termId) => {
+      const t = (codoh.terms || []).find((x) => x.id === termId);
+      if (t && t.running) { t.running = false; t.address = ""; t.lines.push({ n: t.lines.length + 1, kind: "meta", text: "Stopped." }); }
+      return { ok: true, stopped: !!t };
+    },
+    // Run buttons (story 311): the weather app's scripts; dev starts a dev server
+    codoh_runs: async () => {
+      const tabs = new Map((codoh.terms || []).map((t) => [t.name, t]));
+      const shown = (r) => { const t = tabs.get(r.name); return t ? { ...r, term_id: t.id, running: !!t.running, address: t.address || "" } : r; };
+      return { ok: true, found: DEMO_RUNS.map(shown), own: (codoh.ownRuns || []).map((r) => shown({ ...r, key: `own:${r.name}`, from: "yours" })) };
+    },
+    codoh_run_save: async (id, run, oldName) => {
+      if (!run.name || !run.command) return { ok: false, error: "Give it a name and a command (one line)." };
+      codoh.ownRuns = [...(codoh.ownRuns || []).filter((r) => r.name !== oldName && r.name !== run.name), { name: run.name, command: run.command, url: run.url || "" }];
+      return { ok: true, run };
+    },
+    codoh_run_delete: async (id, name) => { codoh.ownRuns = (codoh.ownRuns || []).filter((r) => r.name !== name); return { ok: true }; },
+    codoh_run_start: async (id, key) => {
+      const run = [...DEMO_RUNS, ...(codoh.ownRuns || []).map((r) => ({ ...r, key: `own:${r.name}` }))].find((r) => r.key === key);
+      if (!run) return { ok: false, error: "That script isn't there any more." };
+      codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
+      let t = codoh.terms.find((x) => x.name === run.name);
+      if (!t) { codoh.termN = (codoh.termN || 1) + 1; t = { id: `t${codoh.termN}`, name: run.name, cwd: "weather-app", cwd_full: WEATHER, exit_code: 0 }; codoh.terms.push(t); }
+      const server = run.name === "dev";
+      const out = server ? ["", "> weather-app@0.4.0 dev", "> vite", "", "  VITE v7.1.2  ready in 412 ms", "", "  ➜  Local:   http://localhost:5173/", "  ➜  Network: use --host to expose"]
+        : ["", `> weather-app@0.4.0 ${run.name}`, "Done."];
+      t.lines = [{ n: 1, kind: "cmd", text: `$ ${run.command}` }, ...out.map((text, i) => ({ n: i + 2, kind: "out", text }))];
+      Object.assign(t, { running: server, command: run.command, address: server ? "http://localhost:5173/" : "" });
+      return { ok: true, term_id: t.id, url: run.url || "" };
+    },
     codoh_term_clear: async () => ({ ok: true }),
     codoh_pick_files: async () => ({ ok: true, attachments: [{ id: "att1", name: "mockup.png", rel: "", kind: "image", size: 42000 }] }),
     codoh_attach_project_file: async (chatId, rel) => ({ ok: true, attachment: { id: `att-${Date.now()}`, name: rel.split("/").pop(), rel, path: rel, kind: "file", size: 1024 } }),

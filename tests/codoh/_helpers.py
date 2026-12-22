@@ -24,6 +24,7 @@ class FakeEngine:
         self.interrupted = False
         self.closed = False
         self.last_used = 0.0
+        self.fork = False  # Fork (story 310): the manager sets it on a fork's first send
 
     def send(self, text, images=None):
         if images:

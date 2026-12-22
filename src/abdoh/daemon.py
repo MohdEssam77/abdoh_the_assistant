@@ -243,6 +243,10 @@ class Daemon:
         self._turn_uncertain_wake = False  # woke faintly: don't let ambient chatter snowball
         self._replace_you = False  # next _handle_text replaces the pending You bubble in-place
         self._next_request: str | None = None  # said over a reply: handle it next
+        # You talked over Abdoh and your request comes next: paused music stays paused until it
+        # is answered (it played for the moment between, 2026-12-21)
+        self._your_turn = False
+        self._held = False  # Codoh is saying a notice with its own voice (hold_others)
         self._media_touched = False  # user asked Abdoh to control media: don't auto-resume it
         self._via_voice = False  # this request interrupted a reply
         self._via_speech = False  # ... was heard while Abdoh keeps listening (no wake word)
@@ -326,6 +330,9 @@ class Daemon:
         router.on_thinking = self._thinking
         router.on_activity = self._activity
         router.on_action = self._did
+        router.say_now = self._say_now
+        self._said_now: list[str] = []  # the command's "say" lines already said this turn
+        self._say_thread: threading.Thread | None = None  # the latest one, being said
         router.on_show_screen = self._show_screen
         router.on_send_file = self._send_file
         router.on_save_picture = self._save_picture
@@ -1774,10 +1781,6 @@ class Daemon:
         It's shown in the conversation too."""
         if not text:
             return
-        if text.startswith("Codoh "):
-            if not sound:
-                sound = "notice"
-            self.bus.emit("codoh_notice", text)
         log.info("Abdoh will say when free: %s", text)
         self._later.append((text, still, time.monotonic(), sound))
         self._later_event.set()
@@ -1787,12 +1790,18 @@ class Daemon:
             self._later_thread = thread
             thread.start()
 
+    def talking(self) -> bool:
+        """Abdoh is talking, hearing you or waiting for your answer: Codoh waits to speak."""
+        return not self._free_to_talk()
+
     def _free_to_talk(self) -> bool:
         """Nothing else going on: no reply, nobody talking, no answer awaited, and Abdoh's last
         words have died away. (Not _hear_from: the wake-word loop moves it on every block.)"""
         return not (
             self._handle_lock.locked()
             or self._recording
+            or self._your_turn
+            or self._held
             or self._heard_for > 0
             or self._awaiting_answer
             or self._answer_window
@@ -2131,6 +2140,26 @@ class Daemon:
         if not self._quiet_turn or isinstance(text, Question):
             self.bus.emit("history", f"Abdoh: {text}")
         self._speak(text)
+
+    def _say_now(self, text: str) -> None:
+        """A command's "say" line, said at once while its other actions go on ("welcome back"
+        while the YouTube video is found). Lines are said in order, one after the other."""
+        self._answered = True
+        self._said_now.append(text)
+        before = self._say_thread
+
+        def run() -> None:
+            if before is not None:
+                before.join()
+            self.say(text)
+
+        self._say_thread = threading.Thread(target=run, name="abdoh-say-now", daemon=True)
+        self._say_thread.start()
+
+    def _finish_saying_now(self) -> None:
+        """Wait for the command's "say" lines to be said, before anything else is."""
+        if self._say_thread is not None:
+            self._say_thread.join()
 
     def _speak(self, text: str, prepared=None) -> bool:
         """Say it, after you've finished talking and in one voice with everything else. False
@@ -2540,9 +2569,23 @@ class Daemon:
 
     def _unduck_unless_listening(self) -> None:
         """The others get their volume back, unless a spoken conversation is still going on
-        (the main loop gives it back when that ends)."""
-        if not self._recording and not self._awaiting_answer:
+        (the main loop gives it back when that ends): Abdoh hears you, waits for your answer,
+        or is about to answer what you said over it."""
+        if not (self._recording or self._awaiting_answer or self._your_turn or self._held):
             self._unduck()
+
+    def hold_others(self, on: bool) -> None:
+        """Codoh says a notice with its own voice (ipc_server's /ipc/hold): the other apps pause
+        or go quieter for it as for Abdoh's own words, and come back after it, unless you're
+        talking with Abdoh by then (that conversation gives them back when it ends)."""
+        if bool(on) == self._held:
+            return
+        self._held = bool(on)
+        log.info("Codoh is talking: the others stay down" if on else "Codoh stopped talking")
+        if on:
+            self._duck()
+        elif not self._handle_lock.locked():  # else the reply being said gives them back
+            self._unduck_unless_listening()
 
     def _on_listen(self) -> None:
         if self._quiet_wake:  # paused: no sound, nothing lowered, only "start listening" counts
@@ -2650,6 +2693,7 @@ class Daemon:
         self._watching = False
         self._spoke = self._answered = False
         self._media_touched = False
+        self._said_now, self._say_thread = [], None
         self._request = text
         self._turn_uncertain_wake = bool(isinstance(woken, tuple) and woken[0] < CLEAR_WAKE)
         replace_you, self._replace_you = self._replace_you, False
@@ -2673,11 +2717,15 @@ class Daemon:
             except Exception:
                 log.exception("Error handling %r", text)
                 reply = SORRY
+            self._finish_saying_now()
             if isinstance(reply, str):
                 spent = time.perf_counter() - started
                 log.info("Timing: answered in %.2fs, without Claude", spent)
-                kept = str(reply) or ("Done." if isinstance(reply, Done) else "")
-                if isinstance(reply, Done) and self.cfg.confirm_actions != "words":
+                said_now = " ".join(self._said_now)
+                kept = str(reply) or said_now or ("Done." if isinstance(reply, Done) else "")
+                if isinstance(reply, Done) and not reply and said_now:
+                    pass  # the command's own "say" lines were said already: no done sound
+                elif isinstance(reply, Done) and self.cfg.confirm_actions != "words":
                     self._done(reply)  # "open Spotify": done, no words needed
                 elif reply:
                     self._answered = True
@@ -2973,6 +3021,14 @@ class Daemon:
         if tool is not None and not tool.get("read_only"):
             raise ValueError(f"{watch['tool']} changes things in {item['name']}: a routine only "
                              "watches with tools that read.")  # fmt: skip
+        if tool is not None:
+            from abdoh.connectors import tool_fields
+
+            given = watch.get("args") or {}
+            missing = [f["name"] for f in tool_fields(tool)
+                       if f["needed"] and given.get(f["name"]) in (None, "", [])]  # fmt: skip
+            if missing:
+                raise ValueError(f"{watch['tool']} needs {' and '.join(missing)}: say which.")
         return {**watch, "connector": item["id"]}
 
     def _routine_follow_up(self, routine, alerts) -> str:
@@ -3713,6 +3769,8 @@ class Daemon:
             and self._merged_count < MAX_CONTINUE_MERGES
         )
         earlier = self._request if merging else ""
+        if kind not in ("stop", "stop_listening"):
+            self._your_turn = True  # set before it stops: the notice it ends sees it
         self.stop_speaking()
         self._floor.set()
         if kind == "stop_listening":
@@ -4639,8 +4697,9 @@ class Daemon:
         try:
             self._listen_and_answer(mic)
         finally:
-            if not self._awaiting_answer or self.stop_event.is_set():
-                self._unduck()
+            self._your_turn = False  # whatever happened to it, never keep the music paused
+            if not (self._awaiting_answer or self._held) or self.stop_event.is_set():
+                self._unduck()  # (while Codoh talks, the end of its notice gives them back)
 
     def _listen_and_answer(self, mic) -> None:
         answer, self._awaiting_answer = self._awaiting_answer, False
@@ -5086,19 +5145,22 @@ class Daemon:
         quiet)."""
         self._merged_count = 0
         self._replace_you = False
-        while text and not self.stop_event.is_set():
-            self.handle_text(text, voice=True, aside=aside, woken=woken)
-            # If this was a single continuation of an unanswered wake turn, keep `woken` so
-            # Claude still knows it may be ambient speech and can ACTION ignore.
-            if self._answered or not self._replace_you:
-                woken = False
-                aside = OVER_REPLY
-            text, self._next_request = self._next_request, None
-            if text and self.paused and not self._wants_listening(text):
-                log.info("Paused; ignoring %r", text)  # "stop listening" came first
-                return
-            if text:
-                self.speaker.language = getattr(self.transcriber, "last_language", "")
+        try:
+            while text and not self.stop_event.is_set():
+                self.handle_text(text, voice=True, aside=aside, woken=woken)
+                # If this was a single continuation of an unanswered wake turn, keep `woken` so
+                # Claude still knows it may be ambient speech and can ACTION ignore.
+                if self._answered or not self._replace_you:
+                    woken = False
+                    aside = OVER_REPLY
+                text, self._next_request = self._next_request, None
+                if text and self.paused and not self._wants_listening(text):
+                    log.info("Paused; ignoring %r", text)  # "stop listening" came first
+                    return
+                if text:
+                    self.speaker.language = getattr(self.transcriber, "last_language", "")
+        finally:
+            self._your_turn = False  # answered: the caller gives the others their sound back
 
     def _wants_listening(self, text: str) -> bool:
         """ "Abdoh, start listening" (in any words), while paused."""

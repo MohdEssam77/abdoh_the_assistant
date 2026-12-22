@@ -237,3 +237,6 @@ html[data-text-size="large"] .pc-chat-main b { font-size: 17.5px; }
 
 /* voice typing: grey until the computer's AI tidied it (story 294) */
 textarea.pc-tidying { color: var(--faint, var(--muted)); transition: color 0.2s; }
+
+/* A limit Antigravity says doesn't apply now (story 305). */
+.usage-row.off { opacity: 0.55; }

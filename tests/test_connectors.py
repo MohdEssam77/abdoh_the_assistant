@@ -189,3 +189,96 @@ def test_the_window_api(tmp_path, fake):
     assert api.connector_add("github", {})["error"] == "Paste the token first."
     assert api.connector_disconnect("open")["ok"]
     assert api.connectors_state()["connected"] == []
+
+
+def test_a_tools_details_become_fields_to_fill():
+    schema = {"properties": {
+        "owner": {"type": "string", "description": "Repository  owner"},
+        "state": {"type": "string", "enum": ["open", "closed", "all"], "default": "open"},
+        "perPage": {"type": ["integer", "null"]},
+        "labels": {"type": "array", "items": {"type": "string"}},
+        "draft": {"type": "boolean"}}, "required": ["owner"]}  # fmt: skip
+    fields = cn.compact_tool({"name": "list_issues", "input": schema, "read_only": True})["fields"]
+    assert fields == [
+        {"name": "owner", "type": "string", "needed": True, "about": "Repository owner"},
+        {"name": "state", "type": "string", "needed": False, "choices": ["open", "closed", "all"],
+         "default": "open"},
+        {"name": "perPage", "type": "integer", "needed": False},
+        {"name": "labels", "type": "array", "needed": False},
+        {"name": "draft", "type": "boolean", "needed": False},
+    ]  # fmt: skip
+    # tools kept before fields existed still get them, from their short text
+    assert cn.tool_fields({"args": "owner* (string), n (integer/null), q"}) == [
+        {"name": "owner", "type": "string", "needed": True},
+        {"name": "n", "type": "integer", "needed": False},
+        {"name": "q", "type": "string", "needed": False},
+    ]  # fmt: skip
+
+
+def connected(tmp_path, kind, tools):
+    (tmp_path / "connectors.json").write_text(json.dumps({"connectors": [
+        {"id": kind, "kind": kind, "name": kind.title(), "on": True, "status": "connected",
+         "tools": [{"name": n, "read_only": ro, "args": a} for n, ro, a in tools]}]}))  # fmt: skip
+    return make(tmp_path)
+
+
+def test_choose_offers_your_github_repositories_then_all_of_github(tmp_path):
+    c = connected(tmp_path, "github", [("get_me", True, ""),
+                                       ("search_repositories", True, "query* (string)"),
+                                       ("list_commits", True, "owner* (string), repo* (string)"),
+                                       ("create_issue", False, "owner* (string)")])  # fmt: skip
+    asked = []
+    repos = {"user:sara-dev": [{"full_name": "sara-dev/app", "description": "The  app",
+                                "private": True}, {"full_name": "sara-dev/notes"}],
+             "user:sara-dev nope in:name": [],
+             "nope in:name": [{"name": "nope", "owner": {"login": "kim"}}]}  # fmt: skip
+
+    def call(cid, tool, arguments=None):
+        asked.append((tool, dict(arguments or {})))
+        if tool == "get_me":
+            return {"text": json.dumps({"login": "sara-dev"}), "error": False}
+        return {"text": json.dumps({"total_count": 2, "items": repos[arguments["query"]]}),
+                "error": False}  # fmt: skip
+
+    c.call = call
+    view = c.view()["connected"][0]
+    fields = {t["name"]: t["fields"] for t in view["watchable"]}
+    assert [(f["name"], f["needed"], f["pick"]) for f in fields["list_commits"]] == [
+        ("owner", True, True), ("repo", True, True)]  # fmt: skip
+    assert "create_issue" not in fields  # only tools that read are watched
+    mine = c.choices("github", "repo")
+    assert mine == {"ok": True, "items": [
+        {"label": "sara-dev/app", "about": "Private · The app",
+         "fill": {"owner": "sara-dev", "repo": "app"}},
+        {"label": "sara-dev/notes", "about": "", "fill": {"owner": "sara-dev", "repo": "notes"}},
+    ]}  # fmt: skip
+    other = c.choices("github", "owner", "nope")  # none of yours: all of GitHub
+    assert other["items"] == [{"label": "kim/nope", "about": "",
+                               "fill": {"owner": "kim", "repo": "nope"}}]  # fmt: skip
+    assert [a for a in asked if a[0] == "get_me"] == [("get_me", {})]  # asked once
+    assert asked[1] == ("search_repositories", {"query": "user:sara-dev", "perPage": cn.CHOICES})
+    assert not c.choices("github", "sha")["ok"]  # nothing to list: typed
+    assert not c.choices("nobody", "repo")["ok"]
+
+
+def test_choose_uses_a_connectors_own_list_tool(tmp_path):
+    c = connected(tmp_path, "todoist", [("find-projects", True, "search (string)"),
+                                        ("find-tasks", True, "projectId (string)"),
+                                        ("add-task", False, "")])  # fmt: skip
+    asked = []
+
+    def call(cid, tool, arguments=None):
+        asked.append((tool, dict(arguments or {})))
+        return {"text": json.dumps({"results": [{"id": "p1", "name": "Shopping"},
+                                                {"id": "p2", "name": "Work"}]}),
+                "error": False}  # fmt: skip
+
+    c.call = call
+    assert cn.lister_for(c.get("todoist"), "projectId") == "find-projects"
+    assert cn.lister_for(c.get("todoist"), "content") == ""
+    got = c.choices("todoist", "projectId", "shop")
+    assert got == {"ok": True, "items": [
+        {"label": "Shopping", "about": "p1", "fill": {"projectId": "p1"}}]}  # fmt: skip
+    assert asked == [("find-projects", {"search": "shop"})]
+    c.call = lambda *a, **k: {"text": "Not allowed", "error": True}
+    assert c.choices("todoist", "projectId") == {"ok": False, "error": "Not allowed"}

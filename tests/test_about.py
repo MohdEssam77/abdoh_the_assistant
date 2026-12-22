@@ -147,5 +147,5 @@ def test_about_knows_self_settings_and_new_features(tmp_path):
     assert "ACTION setting" in text
     assert "appearance theme: dark" in text
     assert "music and videos pause on wake" in text
-    assert "proactive Codoh alerts on" in text
+    assert "Codoh tells you itself when a coding chat is done" in text
     assert "integrated terminal" in text

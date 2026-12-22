@@ -1,4 +1,4 @@
-"""Offline unit tests for CodohVoiceService (handoff, fallback, mic lease, downloads)."""
+"""Offline unit tests for CodohVoiceService (own-voice notices, mic lease, downloads)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,9 @@ class FakeIpcClient:
         if callable(val):
             return val(payload)
         return val
+
+    def get(self, path: str, params: dict | None = None, timeout: float = 5.0, **_kw):
+        return self.post(path, params, timeout)
 
 
 class FakeSpeaker:
@@ -106,32 +109,59 @@ def _isolate_models(tmp_path: Path, monkeypatch, models_dir: Path | None = None)
     return target
 
 
-# ----- Spoken notices & Abdoh handoff -----
+# ----- Spoken notices: Codoh's own voice, waiting while Abdoh talks (story 301) -----
 
 
-def test_speak_notice_hands_off_to_abdoh_without_loading_local_speaker(tmp_path: Path):
+def test_speak_notice_uses_codohs_own_voice_and_never_hands_off(tmp_path: Path):
+    """Codoh says its own notices, even when Abdoh runs: one voice per event (story 301)."""
     cfg = CodohConfig(app_dir=tmp_path, voice_notify=True, abdoh_bridge=True)
-    ipc = FakeIpcClient({"/ipc/speak": {"ok": True, "spoken": True}})
-    factory_called = []
+    ipc = FakeIpcClient({"/ipc/ping": {"ok": True, "talking": False}})
+    speaker = FakeSpeaker()
 
-    def factory(_cfg):
-        factory_called.append(True)
-        return FakeSpeaker()
-
-    svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=factory)
+    svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=lambda _c: speaker)
     try:
         assert svc.speak_notice("Codoh finished the tests.") is True
-        assert ipc.calls == [
-            ("/ipc/speak", {"text": "Codoh finished the tests.", "source": "codoh"})
-        ]
-        assert factory_called == []  # local Piper never loaded!
+        assert svc.wait_idle(2.0)
+        assert speaker.spoken == ["Codoh finished the tests."]
+        assert all(path != "/ipc/speak" for path, _ in ipc.calls)
     finally:
         svc.close()
 
 
-def test_speak_notice_falls_back_to_local_speaker_when_abdoh_offline_or_refuses(tmp_path: Path):
+def test_speak_notice_waits_while_abdoh_talks(tmp_path: Path):
     cfg = CodohConfig(app_dir=tmp_path, voice_notify=True, abdoh_bridge=True)
-    ipc = FakeIpcClient({"/ipc/speak": None})
+    answers = iter([True, True, False])
+    ipc = FakeIpcClient({"/ipc/ping": lambda _p: {"ok": True, "talking": next(answers, False)}})
+    speaker = FakeSpeaker()
+
+    svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=lambda _c: speaker)
+    try:
+        assert svc.speak_notice("Codoh needs you.") is True
+        assert svc.wait_idle(5.0)
+        assert speaker.spoken == ["Codoh needs you."]
+        assert [path for path, _ in ipc.calls].count("/ipc/ping") == 3  # asked until quiet
+    finally:
+        svc.close()
+
+
+def test_speak_notice_speaks_anyway_when_abdoh_never_stops(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, voice_notify=True, abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/ping": {"ok": True, "talking": True}})
+    speaker = FakeSpeaker()
+
+    svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=lambda _c: speaker)
+    svc.abdoh_wait = 1.0
+    try:
+        assert svc.speak_notice("Codoh is done.") is True
+        assert svc.wait_idle(5.0)
+        assert speaker.spoken == ["Codoh is done."]
+    finally:
+        svc.close()
+
+
+def test_speak_notice_speaks_at_once_without_abdoh(tmp_path: Path):
+    cfg = CodohConfig(app_dir=tmp_path, voice_notify=True, abdoh_bridge=True)
+    ipc = FakeIpcClient({"/ipc/ping": None})  # Abdoh isn't running
     speaker = FakeSpeaker()
 
     svc = CodohVoiceService(cfg, ipc_client=ipc, speaker_factory=lambda _c: speaker)
@@ -139,7 +169,6 @@ def test_speak_notice_falls_back_to_local_speaker_when_abdoh_offline_or_refuses(
         assert svc.speak_notice("Build succeeded.") is True
         assert svc.wait_idle(2.0)
         assert speaker.spoken == ["Build succeeded."]
-        assert len(ipc.calls) == 1
     finally:
         svc.close()
 

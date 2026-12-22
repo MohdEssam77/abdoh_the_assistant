@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
+from abdoh_core.ai.agents import commands, context
 from abdoh_core.ai.agents.appserver import AppServer, AppServerError
 from abdoh_core.proc import child_env
 
@@ -150,6 +151,8 @@ class CodexChat:
         self._lock = threading.Lock()
         self._setup = threading.Lock()  # one handshake at a time
         self._ready = False  # initialized, with a thread
+        self.rollback_turns = 0  # Edit from here (story 309): turns to drop when it resumes
+        self.fork = False  # Fork (story 310): a copy of the thread (thread/fork), not the thread
         self._sandboxed = True
         self._thread_model = ""  # the model Codex picked when the chat didn't say
         self._was_plan = False
@@ -217,13 +220,25 @@ class CodexChat:
             policy, sandbox, _ = self._policy()
             started = None
             if self.session_id:
+                how = "thread/fork" if self.fork else "thread/resume"
+                self.fork = False
                 try:
                     started = server.request(
-                        "thread/resume", {"threadId": self.session_id, "excludeTurns": True}
+                        how, {"threadId": self.session_id, "excludeTurns": True}
                     )
                 except AppServerError as e:
-                    log.info("Codoh: Codex couldn't resume %s: %s", self.session_id, e)
+                    log.info("Codoh: Codex couldn't %s %s: %s", how, self.session_id, e)
                     self._emit({"type": "note", "text": FRESH})
+            if started is not None and self.rollback_turns:
+                thread_id = str(((started or {}).get("thread") or {}).get("id") or self.session_id)
+                try:
+                    back = {"threadId": thread_id, "numTurns": self.rollback_turns}
+                    server.request("thread/rollback", back)
+                except AppServerError as e:
+                    log.info("Codoh: Codex couldn't go back %s turns: %s", self.rollback_turns, e)
+                    self._emit({"type": "note", "text": FRESH})
+                    started = None
+                self.rollback_turns = 0
             if started is None:
                 params = {"cwd": str(self.folder), "approvalPolicy": policy, "sandbox": sandbox,
                           "serviceName": "abdoh"}  # fmt: skip
@@ -236,6 +251,15 @@ class CodexChat:
                 self.session_id = thread["id"]
                 self._emit({"type": "session", "id": self.session_id})
             self._ready = True
+            self._skills(server)
+
+    def _skills(self, server: AppServer) -> None:
+        """Its skills, for Codoh's / menu (story 306): an older Codex has no skills/list."""
+        try:
+            answer = server.request("skills/list", {"cwds": [str(self.folder)]})
+        except AppServerError:
+            return
+        self._emit({"type": "commands", "commands": commands.from_codex(answer or {})})
 
     def _sandbox(self, server: AppServer) -> None:
         """Codex's Windows sandbox, set up when it isn't yet (no admin rights asked)."""
@@ -290,7 +314,10 @@ class CodexChat:
             self._prepare(server)
             if self._stopping:
                 raise _Stopped
-            result = server.request("turn/start", self._turn_params(text, images))
+            if text.strip().split(" ", 1)[0] == "/compact":  # Codoh's /compact (story 307)
+                result = server.request("thread/compact/start", {"threadId": self.session_id})
+            else:
+                result = server.request("turn/start", self._turn_params(text, images))
             self._turn = str(((result or {}).get("turn") or {}).get("id") or self._turn)
             if self._stopping:
                 self._interrupt(server)
@@ -428,6 +455,10 @@ class CodexChat:
             self._completed(params.get("item") or {})
         elif method == "turn/plan/updated":
             self._plan(params)
+        elif method == "thread/tokenUsage/updated":  # how full the context is (story 307)
+            found = context.from_codex(params)
+            if found:
+                self._emit({"type": "context", "context": found})
         elif method == "turn/started":
             self._turn = str((params.get("turn") or {}).get("id") or self._turn)
         elif method == "turn/completed":
@@ -483,6 +514,9 @@ class CodexChat:
 
     def _completed(self, item: dict) -> None:
         kind, item_id = item.get("type"), str(item.get("id") or "")
+        if kind == "contextCompaction":  # /compact (or its own) finished
+            self._emit({"type": "compacted", "before": None, "after": None})
+            return
         self._items.pop(item_id, None)
         status = item.get("status")
         if kind == "agentMessage" and item_id not in self._texts:

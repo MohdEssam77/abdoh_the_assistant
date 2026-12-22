@@ -201,3 +201,33 @@ console.log(JSON.stringify([groups, window.CodohSettings.modelGroups(null)]));
     assert {"value": "chatgpt::gpt-x", "name": "GPT X"} in models
     assert "gemini::gem" not in [m["value"] for m in models]  # that plan isn't set up
     assert nothing == []
+
+
+def test_the_agents_button_is_there_only_once_a_subagent_was_called():
+    js = (WEB_DIR / "codoh.js").read_text(encoding="utf-8")
+    assert 'id: "cx-agents", type: "button", hidden: true' in js  # none yet: no button
+    found = js[js.index("function subagents()") :][:300]
+    assert 'i.kind === "tool" && i.kind_of === "task"' in found  # each Task (Agent) card
+    drawn = js[js.index("function drawAgents()") :][:900]
+    assert "btn.hidden = !all.length" in drawn
+    applied = js[js.index("function apply(result") :]
+    assert "drawAgents();" in applied[: applied.index("\n  }\n")]  # with every update
+
+
+def test_the_model_menu_shows_a_new_model_without_a_restart():
+    """The owner, 2026-12-22: Claude Code updated to know Opus 5.6, and the menu kept the list
+    from when the window opened."""
+    js = (WEB_DIR / "codoh.js").read_text(encoding="utf-8")
+    menu = js[js.index("async function modelMenu(") :][:400]
+    assert 'const fresh = await call("codoh_models");' in menu  # each time it opens
+    applied = js[js.index("function apply(result") :]
+    assert "noteModels(result.models_key);" in applied[: applied.index("\n  }\n")]
+    noted = js[js.index("async function noteModels(") :][:400]
+    assert "C.models = fresh;" in noted and "fillPills();" in noted
+    refreshed = js[js.index("async function refreshState(") :][:300]
+    assert "noteModels(state.models_key);" in refreshed
+    from codoh.phone.server import WEB_DIR as PHONE_WEB_DIR
+
+    phone = (PHONE_WEB_DIR / "codoh.js").read_text(encoding="utf-8")
+    loaded = phone[phone.index("async function loadModels(") :][:300]
+    assert "Date.now() - P.modelsAt < 60000" in loaded  # asked again after a minute

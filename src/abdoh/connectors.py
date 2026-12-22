@@ -35,6 +35,10 @@ FOLDER = "connectors"
 RECHECK_SECONDS = 6 * 3600.0  # connected ones are checked again this often (and at start)
 TOOL_WORDS = 240  # the most of a tool's description kept
 ARGS_WORDS = 400  # the most of a tool's arguments kept (names, types, which are needed)
+FIELDS = 12  # the most of a tool's arguments shown as fields when watching it
+CHOICES = 40  # the most things offered to choose from
+REPO_FIELDS = ("owner", "repo")  # GitHub: both filled by picking a repository
+LISTERS = ("list", "find", "get", "search")  # a tool that lists things starts with one
 PERMISSIONS = {"read only": "Read only", "ask": "Ask before changes", "allow": "Allow changes"}
 STRICTNESS = ("allow", "ask", "read only")  # least strict first
 STATUS = {"connected": "Connected", "checking": "Checking…", "sign in": "Sign in again",
@@ -161,11 +165,113 @@ def _args(schema: dict) -> str:
     return ", ".join(words)[:ARGS_WORDS]
 
 
+def _fields(schema: dict) -> list[dict]:
+    """A tool's arguments as fields to fill (story 305A): name, type, needed, and its choices,
+    help and default when the server gives them."""
+    props = (schema or {}).get("properties") or {}
+    needed = set((schema or {}).get("required") or [])
+    out = []
+    for name, spec in list(props.items())[:FIELDS]:
+        spec = spec if isinstance(spec, dict) else {}
+        kind = spec.get("type") or ""
+        if isinstance(kind, list):
+            kind = next((k for k in kind if k != "null"), "")
+        item = {"name": str(name), "type": str(kind or "string"), "needed": name in needed}
+        choices = spec.get("enum") or (
+            (spec.get("items") or {}).get("enum")
+            if kind == "array" and isinstance(spec.get("items"), dict)
+            else None
+        )
+        if isinstance(choices, list) and choices:
+            item["choices"] = [str(c) for c in choices][:30]
+        about = " ".join(str(spec.get("description") or "").split())
+        if about:
+            item["about"] = about[:160]
+        if isinstance(spec.get("default"), str | int | float | bool):
+            item["default"] = spec["default"]
+        out.append(item)
+    return out
+
+
+def fields_from_words(args: str) -> list[dict]:
+    """The fields of a tool kept before story 305A, from its short text "owner* (string)"."""
+    out = []
+    for part in str(args or "").split(", ")[:FIELDS]:
+        m = re.match(r"\s*([\w.-]+)(\*?)(?:\s*\(([^)]*)\))?", part)
+        if m:
+            kind = (m.group(3) or "string").split("/")[0].split(":")[0].strip() or "string"
+            out.append({"name": m.group(1), "type": kind, "needed": bool(m.group(2))})
+    return out
+
+
+def tool_fields(tool: dict) -> list[dict]:
+    return tool.get("fields") or fields_from_words(tool.get("args", ""))
+
+
+def _words(name: str) -> list[str]:
+    """ "list_projects", "find-projects", "listProjects" → ["list", "projects"]."""
+    return [w for w in re.split(r"[-_.\s]+", re.sub(r"([a-z])([A-Z])", r"\1_\2", name).lower())
+            if w]  # fmt: skip
+
+
+def _stem(field: str) -> str:
+    """What a field names: "project_id" → "project", "listId" → "list"."""
+    words = _words(field)
+    if len(words) > 1 and words[-1] in ("id", "ids", "gid", "key", "name"):
+        words = words[:-1]
+    return "_".join(words)
+
+
+def lister_for(item: dict, field: str) -> str:
+    """The read-only tool that lists what a field can be ("" when there's none): GitHub's
+    repository search for owner and repo, else e.g. list_projects for project_id."""
+    tools = {t["name"]: t for t in item.get("tools") or [] if t.get("read_only")}
+    if kind_of(item).id == "github":
+        return (
+            "search_repositories" if field in REPO_FIELDS and "search_repositories" in tools else ""
+        )
+    stem = _stem(field)
+    if len(stem) < 3:
+        return ""
+    for name, tool in tools.items():
+        words = _words(name)
+        if (2 <= len(words) <= 3 and words[0] in LISTERS
+                and words[-1] in (stem, stem + "s", stem + "es")
+                and all(f["name"] in ("query", "search", "limit")
+                        for f in tool_fields(tool) if f["needed"])):  # fmt: skip
+            return name
+    return ""
+
+
+def _listed(text: str) -> list[dict]:
+    """The things in a tool's answer: the first list of objects in its JSON."""
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    found = [data]
+    while found:
+        here = found.pop(0)
+        if isinstance(here, list) and any(isinstance(x, dict) for x in here):
+            return [x for x in here if isinstance(x, dict)]
+        if isinstance(here, dict):
+            found.extend(v for v in here.values() if isinstance(v, list | dict))
+    return []
+
+
+def _label(thing: dict) -> str:
+    for key in ("full_name", "name", "title", "content", "display_name", "login"):
+        if isinstance(thing.get(key), str) and thing[key].strip():
+            return " ".join(thing[key].split())[:120]
+    return ""
+
+
 def compact_tool(tool: dict) -> dict:
     description = " ".join(str(tool.get("description") or tool.get("title") or "").split())
     if len(description) > TOOL_WORDS:
         description = description[: TOOL_WORDS - 1].rsplit(" ", 1)[0] + "…"
     return {"name": tool["name"], "description": description, "args": _args(tool.get("input")),
+            "fields": _fields(tool.get("input")),
             "read_only": bool(tool.get("read_only"))}  # fmt: skip
 
 
@@ -199,6 +305,7 @@ class Connectors:
         self.open_browser = open_browser
         self._lock = threading.RLock()
         self._clients: dict[str, McpClient] = {}
+        self._logins: dict[str, str] = {}  # GitHub: whose repositories to offer
         self._sign_ins: dict[str, SignIn] = {}
         self._rechecked = 0.0
         self._checking = False
@@ -536,6 +643,79 @@ class Connectors:
             self._update(cid, status="connected", error="")
         return result
 
+    def choices(self, cid: str, field: str, query: str = "") -> dict:
+        """What a watch's field can be, asked of the connector's own read-only tools (story
+        305A): {"ok", "items": [{"label", "about", "fill": {field: value}}], "error"}."""
+        item = self.get(cid)
+        if item is None:
+            return {"ok": False, "error": "That connector isn't connected: open Connectors."}
+        lister = lister_for(item, str(field or ""))
+        if not lister:
+            return {"ok": False, "error": "There's nothing to choose from here: type it."}
+        query = " ".join(str(query or "").split())[:100]
+        try:
+            if lister == "search_repositories":
+                return {"ok": True, "items": self._repositories(item, query)}
+            tool = self.tool(item["id"], lister) or {}
+            names = {f["name"] for f in tool_fields(tool)}
+            asked = next((n for n in ("query", "search") if n in names), "")
+            things = self._ask(item["id"], lister, {asked: query} if asked and query else {})
+        except ConnectorError as e:
+            return {"ok": False, "error": str(e)}
+        key = "id" if _stem(field) != field and not field.endswith("name") else "name"
+        items = []
+        for thing in things:
+            label = _label(thing)
+            value = thing.get(key) if key in thing else thing.get("id", label)
+            if label and value not in (None, "") and (not query or query.lower() in label.lower()):
+                items.append({"label": label, "about": str(thing.get("id", ""))[:60],
+                              "fill": {field: str(value)}})  # fmt: skip
+        return {"ok": True, "items": items[:CHOICES]}
+
+    def _ask(self, cid: str, tool: str, arguments: dict) -> list[dict]:
+        result = self.call(cid, tool, arguments)
+        if result.get("error"):
+            raise ConnectorError(
+                " ".join(str(result.get("text") or "It didn't answer.").split())[:200]
+            )
+        return _listed(result.get("text", ""))
+
+    def _repositories(self, item: dict, query: str) -> list[dict]:
+        """GitHub: the user's own repositories (whose name has the words, if any), else those
+        of all GitHub that match."""
+        cid = item["id"]
+        login = self._logins.get(cid)
+        if login is None:
+            result = self.call(cid, "get_me", {})
+            try:
+                login = str(json.loads(result.get("text") or "{}").get("login") or "")
+            except (TypeError, ValueError, AttributeError):
+                login = ""
+            self._logins[cid] = login
+        words = f"{query} in:name" if query else ""
+        mine = f"user:{login} {words}".strip() if login else ""
+        found = (
+            self._ask(cid, "search_repositories", {"query": mine, "perPage": CHOICES})
+            if mine
+            else []
+        )
+        if not found and query:
+            found = self._ask(cid, "search_repositories", {"query": words, "perPage": CHOICES})
+        items = []
+        for repo in found:
+            full = str(repo.get("full_name") or "")
+            if "/" not in full:
+                owner = (repo.get("owner") or {}).get("login") if isinstance(
+                    repo.get("owner"), dict) else ""  # fmt: skip
+                full = f"{owner}/{repo.get('name', '')}" if owner and repo.get("name") else ""
+            if not full:
+                continue
+            owner, name = full.split("/", 1)
+            about = " ".join(str(repo.get("description") or "").split())[:100]
+            items.append({"label": full, "about": ("Private · " if repo.get("private") else "")
+                          + about, "fill": {"owner": owner, "repo": name}})  # fmt: skip
+        return items[:CHOICES]
+
     def tool(self, cid: str, name: str) -> dict | None:
         item = self.get(cid) or {}
         return next((t for t in item.get("tools") or [] if t["name"] == name), None)
@@ -562,7 +742,9 @@ class Connectors:
                 "changes": sum(1 for t in item.get("tools") or [] if not t.get("read_only")),
                 "tool_names": [t["name"] for t in (item.get("tools") or [])[:60]],
                 "watchable": [{"name": t["name"], "description": t.get("description", ""),
-                               "args": t.get("args", "")}
+                               "args": t.get("args", ""),
+                               "fields": [{**f, "pick": bool(lister_for(item, f["name"]))}
+                                          for f in tool_fields(t)]}
                               for t in item.get("tools") or [] if t.get("read_only")],
                 "waiting": bool(sign_in and sign_in.state == "waiting"),
                 "readonly_header": bool(kind.readonly_header),

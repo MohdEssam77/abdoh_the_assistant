@@ -9,7 +9,9 @@ permission mode change mid-chat (`set_model`, `set_permission_mode`); a chat com
 restart with `--resume`. Checked with Claude Code 2.1.332 (ABDOH_EPIC_9.md, section 2).
 
 Events for the manager (`on_event(dict)`):
-  ready {models, account}; session {id}; status {text}; text {delta}; tool {id, name, input};
+  ready {models, account}; commands {commands}; context {context, skills}; compacted {before,
+  after}; session {id}; status {text}; text {delta};
+  tool {id, name, input, parent}: `parent` is the Task (Agent) tool whose subagent used it;
   tool_result {id, ok, output, result}; approval {id, tool, input, description, suggestions};
   done {ok, error, limit, resets_at, stopped, cost, seconds}
 """
@@ -25,6 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
+from abdoh_core.ai.agents import commands, context
 from abdoh_core.ai.agents.cards import text_of
 from abdoh_core.proc import NO_WINDOW, child_env, error_message, limit_message
 
@@ -72,11 +75,13 @@ def plan_name(init: dict) -> str:
 
 def probe(exe: Path, folder: Path, popen=subprocess.Popen, seconds: float = 20.0) -> dict | None:
     """Ask Claude Code which models the plan has, without asking Claude anything: start it,
-    send `initialize`, read the answer, stop it. {models, plan}, or None."""
+    send `initialize`, read the answer, stop it. {models, plan, commands}, or None."""
     found: dict = {}
     ready = threading.Event()
 
     def on_event(event: dict) -> None:
+        if event.get("type") == "commands":  # said just before ready
+            found["commands"] = event.get("commands") or []
         if event.get("type") == "ready":
             found.update(models=event.get("models") or [], plan=event.get("plan") or "")
             ready.set()
@@ -128,6 +133,11 @@ class ClaudeChat:
         self._streamed: set[str] = set()  # messages whose text came as deltas
         self._started_at = 0.0
         self.last_used = time.monotonic()
+        # Edit from here (story 309): the next start resumes the session only up to this
+        # message (a copy of it: --fork-session), and the uuid each reply ended at.
+        self.resume_at = ""
+        self.fork = False  # Fork (story 310): go on in a copy of the session, not the session
+        self._last_uuid = ""
 
     # ----- the process -----
 
@@ -158,6 +168,10 @@ class ClaudeChat:
             args += ["--effort", self.effort]
         if self.session_id:
             args += ["--resume", self.session_id]
+            if self.resume_at:
+                args += ["--resume-session-at", self.resume_at]
+            if self.resume_at or self.fork:
+                args.append("--fork-session")
         return args
 
     def alive(self) -> bool:
@@ -183,6 +197,7 @@ class ClaudeChat:
             self._proc = None
             raise RuntimeError(START_FAILED) from e
         log.info("Codoh: Claude Code started in %s", self.folder)
+        self.resume_at, self.fork = "", False  # once: its copy is the chat's session from now on
         proc = self._proc
         threading.Thread(
             target=self._read, args=(proc,), name="abdoh-codoh-claude", daemon=True
@@ -375,6 +390,11 @@ class ClaudeChat:
             data = response.get("response") or {}
             if "models" in data or "account" in data:
                 self._emit({"type": "ready", "models": models_from(data), "plan": plan_name(data)})
+                if "commands" in data:  # its slash commands and skills: Codoh's / menu
+                    self._emit({"type": "commands", "commands": commands.from_claude(data)})
+            elif "categories" in data:  # get_context_usage: how full the context is (story 307)
+                self._emit({"type": "context", "context": context.from_claude(data),
+                            "skills": context.skills_of_claude(data)})  # fmt: skip
             elif response.get("subtype") == "error":
                 log.info("Codoh: Claude Code refused %s", str(response)[:200])
         elif kind == "control_request":
@@ -391,15 +411,26 @@ class ClaudeChat:
                         "tool_use_id": request.get("tool_use_id") or "",
                     }
                 )
+        elif kind == "system" and event.get("subtype") == "compact_boundary":
+            done = event.get("compact_metadata") or {}
+            self._emit({"type": "compacted", "before": done.get("pre_tokens"),
+                        "after": done.get("post_tokens")})  # fmt: skip
+        elif kind == "system" and event.get("subtype") == "status":
+            if event.get("status") == "compacting":
+                self._emit({"type": "status", "text": "Compacting"})
         elif kind == "system" and event.get("subtype") == "init":
             sid = event.get("session_id")
             if sid and sid != self.session_id:
                 self.session_id = sid
                 self._emit({"type": "session", "id": sid})
         elif kind == "stream_event":
-            self._stream_event(event.get("event") or {})
+            if not event.get("parent_tool_use_id"):  # a subagent's words aren't the reply
+                self._stream_event(event.get("event") or {})
         elif kind == "assistant":
-            self._assistant(event.get("message") or {})
+            parent = str(event.get("parent_tool_use_id") or "")  # a subagent's (Task)
+            if not parent:
+                self._last_uuid = str(event.get("uuid") or self._last_uuid)
+            self._assistant(event.get("message") or {}, parent)
         elif kind == "user":
             self._tool_results(event)
         elif kind == "rate_limit_event":
@@ -427,7 +458,7 @@ class ClaudeChat:
                 self._streamed.add(getattr(self, "_current", ""))
                 self._emit({"type": "text", "delta": delta["text"]})
 
-    def _assistant(self, message: dict) -> None:
+    def _assistant(self, message: dict, parent: str = "") -> None:
         streamed = message.get("id") in self._streamed
         for block in message.get("content") or []:
             if not isinstance(block, dict):
@@ -439,8 +470,11 @@ class ClaudeChat:
                         "id": block.get("id") or "",
                         "name": block.get("name") or "",
                         "input": block.get("input") or {},
+                        "parent": parent,
                     }
                 )
+            elif parent:
+                continue  # what a subagent says goes back to the main agent, not to you
             elif block.get("type") == "text" and block.get("text") and not streamed:
                 self._emit({"type": "text", "delta": block["text"]})  # no deltas came
 
@@ -485,5 +519,16 @@ class ClaudeChat:
                 "stopped": stopped,
                 "cost": event.get("total_cost_usd"),
                 "seconds": round(seconds, 1),
+                "uuid": self._last_uuid,  # where this reply ended (Edit from here)
             }
         )
+        self.ask_context()
+
+    def ask_context(self) -> None:
+        """How full the context is now: a `context` event comes (story 307)."""
+        with self._lock:
+            if self.alive():
+                try:
+                    self._control({"subtype": "get_context_usage"})
+                except (OSError, ValueError):
+                    pass

@@ -21,7 +21,7 @@ from abdoh_core.webview_util import (
     apply_window_theme,
     forget_old_page,
     is_dark_theme,
-    own_window_focused,
+    own_window_focused,  # noqa: F401  (the daemon takes it from here)
     webview2_available,  # noqa: F401
     windows_dark_mode,  # noqa: F401
 )
@@ -215,9 +215,6 @@ class WebWindow:
                 self.tray.show_mode(str(value or ""))
             elif kind == "remote_control" and self.tray and value and value.get("on"):
                 self.tray.notify(REMOTE_NOTICE.format(phone=value.get("phone") or "Your phone"))
-            elif kind == "codoh_notice" and self.tray and value:
-                if own_window_focused() is not True:
-                    self.tray.notify(str(value))
         except Exception:  # the page must still get the event
             log.exception("Couldn't update the tray icon")
         if kind == "show":

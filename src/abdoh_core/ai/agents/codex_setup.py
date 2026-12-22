@@ -5,6 +5,8 @@
 - **Downloading**: OpenAI's own Windows package from Codex's GitHub releases (no Node needed),
   about 200 MB, in the background with progress, checked against the SHA-256 the release gives.
   Each version goes in its own folder, so a Codex that's running is never overwritten.
+- **Keeping it new** (`update`, from agents/updates.py): a newer release is fetched next to the
+  one in use; new chats take it, and the two newest are kept.
 - **Signing in**: Codex's own "Sign in with ChatGPT" (OpenAI's page in the browser), through
   its app-server. Abdoh's own ChatGPT connection can't be handed to Codex: the protocol's way
   to pass tokens in is for OpenAI's own apps only. A Codex already signed in is used as it is
@@ -73,6 +75,17 @@ def installed(app_dir: Path) -> Path | None:
         if number:
             found.append((number, exe))
     return max(found)[1] if found else None
+
+
+def prune(app_dir: Path, keep: int = 2) -> None:
+    """Only the newest `keep` downloaded versions stay (a chat may still run the one before)."""
+    root = Path(app_dir) / FOLDER
+    found = sorted(
+        ((version_of(d.name), d) for d in root.glob("*") if d.is_dir() and version_of(d.name)),
+        reverse=True,
+    )
+    for _, folder in found[keep:]:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _version(exe: Path, run=subprocess.run) -> tuple | None:
@@ -351,16 +364,12 @@ class CodexSetup:
         def run() -> None:
             try:
                 version, asset = self._latest()
-                where = self.app_dir / asset.folder
 
                 def progress(done: int, total: int) -> None:
                     with self._lock:
                         self._progress = done / total if total else 0.0
 
-                self._fetch(asset, where, progress)
-                unpack(where / asset.files[0][0], self.app_dir / FOLDER / version)
-                shutil.rmtree(where, ignore_errors=True)
-                log.info("Codoh: Codex %s downloaded", version)
+                self._get(version, asset, progress)
                 with self._lock:
                     self._job, self._checked_at = "", -1e9
                     go_on = self._sign_in_after
@@ -372,6 +381,37 @@ class CodexSetup:
                     self._job, self._error = "", str(e) or NO_RELEASE
 
         self._later(run)
+
+    def _get(self, version: str, asset: Asset, progress=lambda done, total: None) -> None:
+        where = self.app_dir / asset.folder
+        self._fetch(asset, where, progress)
+        unpack(where / asset.files[0][0], self.app_dir / FOLDER / version)
+        shutil.rmtree(where, ignore_errors=True)
+        log.info("Codoh: Codex %s downloaded", version)
+
+    def update(self) -> bool:
+        """A newer Codex than the one Abdoh downloaded: fetched quietly next to it (Codex stays
+        ready meanwhile), then its models are asked again. False when there's nothing newer,
+        when the Codex is your own (or none), or when it couldn't."""
+        have = installed(self.app_dir)
+        number = version_of(have.parent.parent.name) if have is not None else None
+        if not number:
+            return False
+        with self._lock:
+            if self._job:
+                return False
+        try:
+            version, asset = self._latest()
+            if (version_of(version) or ()) <= number:
+                return False
+            self._get(version, asset)
+        except (download.DownloadError, download.Stopped, OSError) as e:
+            log.info("Codoh: couldn't update Codex: %s", e)
+            return False
+        with self._lock:
+            self._checked_at = -1e9
+        prune(self.app_dir)
+        return True
 
     def refresh_now_then_sign_in(self) -> None:
         """Just downloaded: maybe Codex is signed in already (the CLI's ~/.codex)."""

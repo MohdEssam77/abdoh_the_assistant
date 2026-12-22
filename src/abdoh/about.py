@@ -310,7 +310,7 @@ def _conversation(cfg: Config) -> str:
         else "always the wake word in lessons too",
         "talking over you stops you" if cfg.voice_interrupts else "only the wake word stops you",
         audio_line,
-        "proactive Codoh alerts on" if cfg.codoh_notify else "proactive Codoh alerts off",
+        "Codoh tells you itself when a coding chat is done or needs you (ask me how they're going)",
     ]
     return "; ".join(parts) + "."
 

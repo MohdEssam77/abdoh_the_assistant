@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
+from codoh.engine.project_runs import address_in
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class TerminalSession:
         self.rev = 0
         self.running = False
         self.command = ""
+        self.address = ""  # a dev server's local address in the output (story 311)
         self.exit_code: int | None = None
         self._proc: subprocess.Popen | None = None
         self._stopped = False
@@ -70,6 +72,8 @@ class TerminalSession:
             self._seq += 1
             self.rev += 1
             self._lines.append({"n": self._seq, "kind": kind, "text": clean})
+            if not self.address and kind in ("out", "err"):
+                self.address = address_in(clean)
             if len(self._lines) > MAX_LINES:
                 self._lines = self._lines[-MAX_LINES:]
 
@@ -123,6 +127,7 @@ class TerminalSession:
                 self.exit_code = 0
                 return {"ok": True, "cleared": True}
             self.command = cmd
+            self.address = ""
             self.exit_code = None
             self._stopped = False
 
@@ -241,6 +246,7 @@ class TerminalSession:
                 "cwd_full": str(self.cwd),
                 "running": self.running,
                 "exit_code": self.exit_code,
+                "address": self.address,
             }
 
     def poll(self, since: int = 0) -> dict:
@@ -258,6 +264,7 @@ class TerminalSession:
                 "running": self.running,
                 "command": self.command,
                 "exit_code": self.exit_code,
+                "address": self.address,
                 "lines": lines,
                 "reset": since > self._seq,
             }

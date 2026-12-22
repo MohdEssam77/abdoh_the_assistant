@@ -69,6 +69,7 @@ def run_codoh(
     state_dir: Path | None = None,
     phone_factory: Callable | None = None,
     ipc_factory: Callable | None = None,
+    keep_agents_new: bool = True,
 ) -> int:
     """Start standalone Codoh: single-instance lock, first-run migration, manager, voice,
     optional phone/IPC servers, tray, and desktop window."""
@@ -114,6 +115,10 @@ def run_codoh(
         manager.page_open = not headless
         # cloud tasks that went on while Codoh was closed
         threading.Thread(target=manager.resume_cloud, name="codoh-cloud", daemon=True).start()
+        updates_stop = threading.Event()
+        manager.keep_models_new(updates_stop)  # the model lists are asked again each hour
+        if keep_agents_new:
+            manager.keep_agents_new(updates_stop)  # new models show without you updating
 
         make_phone = phone_factory if phone_factory is not None else _default_phone_server
         phone_server = make_phone(cfg, manager, voice)
@@ -203,6 +208,7 @@ def run_codoh(
                 restart = bool(window.restart_requested)
         finally:
             watch_stop.set()
+            updates_stop.set()
             if ipc_server is not None and hasattr(ipc_server, "stop"):
                 try:
                     ipc_server.stop()

@@ -162,6 +162,7 @@ def test_legacy_codoh_steps_at_once_is_ignored_without_warning(
     from abdoh.config import REMOVED_KEYS, load_config
 
     assert "codoh_steps_at_once" in REMOVED_KEYS
+    assert "codoh_notify" in REMOVED_KEYS  # Codoh says its own notices now (story 301)
     (tmp_path / "config.yaml").write_text(
         "config_version: 9\ncodoh_steps_at_once: true\ncodoh_notify: false\n",
         encoding="utf-8",
@@ -169,7 +170,7 @@ def test_legacy_codoh_steps_at_once_is_ignored_without_warning(
     with caplog.at_level(logging.WARNING, logger="abdoh.config"):
         cfg = load_config(tmp_path)
     assert not hasattr(cfg, "codoh_steps_at_once")
-    assert cfg.codoh_notify is False
+    assert not hasattr(cfg, "codoh_notify")
     unknown_warnings = [
         r.getMessage() for r in caplog.records if "Unknown config key" in r.getMessage()
     ]

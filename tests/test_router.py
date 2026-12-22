@@ -4,7 +4,7 @@ import pytest
 
 from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.screen import ScreenCaptureError
-from abdoh.commands.actions import ActionError
+from abdoh.commands.actions import ActionError, run_actions
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
 from abdoh.router import COMMANDS_FILE_ERROR, NOTHING_TO_SAVE, UNKNOWN, Router
@@ -650,3 +650,15 @@ def test_a_reply_in_the_background_isnt_the_last_turn_and_its_result_comes_next(
     assert "| Folder | GB |" in prompt and "can I delete it?" in prompt
     list(router.handle("thanks"))
     assert "in the background" not in router.brain.asked[1][0]  # once
+
+
+def test_a_commands_say_lines_go_to_say_now(tmp_path):
+    path = tmp_path / "commands.yaml"
+    path.write_text(COMMANDS, encoding="utf-8")
+    opened, said = [], []
+    run = lambda *a, **kw: run_actions(*a, open_url=lambda u: opened.append(u) or True, **kw)  # noqa: E731
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path), run=run, act=FakeAct())
+    router.say_now = said.append
+    reply = router.handle("Good morning, Abdoh.")
+    assert said == ["Good morning!"]
+    assert reply == "" and opened == ["https://youtube.com/x"]

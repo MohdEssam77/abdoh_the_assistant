@@ -280,6 +280,7 @@ GETS = (
     "/api/codoh/chat",
     "/api/codoh/models",
     "/api/codoh/usage",
+    "/api/codoh/commands",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -290,11 +291,11 @@ GETS = (
     "/api/codoh/folder",
     "/api/codoh/term/list",
     "/api/codoh/term/poll",
+    "/api/codoh/term/runs",
 )
 ROUTES = ("auto", "steer", "side", "after", "noted", "stop")
 QUEUE_OPS = ("edit", "hold", "release", "move", "remove", "clear", "send_now", "resume")
-TERM_OPS = ("run", "stop", "clear", "new", "close")
-FILE_LINES = 400
+TERM_OPS = ("run", "stop", "clear", "new", "close", "script")
 
 
 def _int(value, default: int = 0) -> int:
@@ -328,12 +329,16 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return models(codoh)
     if route == "/api/codoh/usage":  # the menu's Usage (story 293)
         return {"ok": True, **codoh.usage(bool(q("refresh")))}
+    if route == "/api/codoh/commands":  # the / menu (story 306)
+        return {"ok": True, **codoh.commands(str(q("id") or ""))}
     if route.startswith("/api/codoh/term/"):
         if not terminal_allowed:
             raise PermissionError(NO_TERMINAL)
         chat_id = str(q("id") or "")
         if route == "/api/codoh/term/list":
             return codoh.term_list(chat_id)
+        if route == "/api/codoh/term/runs":  # Run buttons (story 311)
+            return codoh.runs(chat_id)
         return codoh.term_poll(chat_id, _int(q("since")), str(q("term") or ""))
     folder = known_folder(codoh, str(q("folder") or ""))
     repo = str(q("repo") or "")
@@ -361,12 +366,7 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
             return codoh.read_image(folder, path)
         if how == "doc":
             return codoh.read_document(folder, path)
-        return codoh.read_file(
-            folder,
-            path,
-            max(1, _int(q("line"), 1)),
-            min(_int(q("limit"), FILE_LINES), 2000),
-        )
+        return codoh.read_file(folder, path, max(1, _int(q("line"), 1)))  # the whole file
     if route == "/api/codoh/log":
         args = {
             "skip": _int(q("skip")),
@@ -394,6 +394,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.tidy_dictation(str(d("text") or "")[:20000])
     if route == "/api/codoh/rename":
         return codoh.rename(chat_id, str(d("title") or ""))
+    if route == "/api/codoh/clear":  # /clear (story 306)
+        return codoh.clear(chat_id)
     if route == "/api/codoh/name":
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
@@ -446,5 +448,6 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
             "clear": lambda: codoh.term_clear(chat_id, term),
             "new": lambda: codoh.term_new(chat_id, str(d("name") or "")),
             "close": lambda: codoh.term_close(chat_id, term),
+            "script": lambda: codoh.run_start(chat_id, str(d("key") or "")),
         }[op]()
     raise KeyError(route)

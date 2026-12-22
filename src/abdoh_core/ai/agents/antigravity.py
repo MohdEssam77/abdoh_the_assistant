@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.ai.agents import commands, context
 from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.acp import (
     AcpAgent,
@@ -99,6 +100,7 @@ class AntigravityChat:
         self.mode = mode
         self.effort = effort
         self.session_id = session_id
+        self.fork = False  # Fork (story 310): go on in a copy of the session (session/fork)
         self._popen = popen
         self._agent: AcpAgent | None = None
         self._lock = threading.Lock()
@@ -150,7 +152,21 @@ class AntigravityChat:
                 return
             agent.hello()
             session = None
-            if self.session_id and agent.can_load():
+            fork, self.fork = self.fork, False
+            if self.session_id and fork:  # Fork (story 310): a copy of the session
+                if agent.can_fork():
+                    self._loading = True  # what it may replay of the old session isn't new
+                    try:
+                        session = agent.fork_session(self.session_id, self.folder)
+                    except AppServerError as e:
+                        if needs_sign_in(e):
+                            raise
+                        log.info("Codoh: %s couldn't fork %s: %s", self.who, self.session_id, e)
+                    finally:
+                        self._loading = False
+                if session is None:
+                    self._emit({"type": "note", "text": self.FRESH})
+            elif self.session_id and agent.can_load():
                 self._loading = True
                 try:
                     session = agent.load_session(self.session_id, self.folder)
@@ -165,10 +181,10 @@ class AntigravityChat:
                 self._emit({"type": "note", "text": self.FRESH})
             if session is None:
                 session = agent.new_session(self.folder)
-                found = str(session.get("sessionId") or "")
-                if found and found != self.session_id:
-                    self.session_id = found
-                    self._emit({"type": "session", "id": found})
+            found = str(session.get("sessionId") or "")  # a new one, or the fork's copy
+            if found and found != self.session_id:
+                self.session_id = found
+                self._emit({"type": "session", "id": found})
             self._session = session
             self._applied = {"model": current_model(session), "mode": "", "effort": ""}
             self._ready = True
@@ -337,6 +353,14 @@ class AntigravityChat:
         self._finish("cancelled" if self._stopping else "", AppServerError(self.DIED, gone=True))
 
     def _on_update(self, session_id: str, update: dict) -> None:
+        if update.get("sessionUpdate") == "available_commands_update":  # Codoh's / menu
+            self._emit({"type": "commands", "commands": commands.from_acp(update)})
+            return
+        if update.get("sessionUpdate") == "usage_update":  # how full the context is (story 307)
+            found = context.from_acp(update)
+            if found:
+                self._emit({"type": "context", "context": found})
+            return
         if self._loading or (session_id and self.session_id and session_id != self.session_id):
             return
         kind = update.get("sessionUpdate")

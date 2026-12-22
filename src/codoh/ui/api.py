@@ -222,6 +222,23 @@ class CodohApi:
         """Voice typing made into a clean message by the orchestrator (story 294)."""
         return self._manager.tidy_dictation(str(text or ""))
 
+    def codoh_commands(self, chat_id: str) -> dict:
+        """The agent's slash commands and skills for the / menu (story 306)."""
+        return self._manager.commands(str(chat_id))
+
+    def codoh_skills(self, chat_id: str) -> dict:
+        """The Skills panel (story 308)."""
+        return self._manager.skills(str(chat_id))
+
+    def codoh_add_skill(self, chat_id: str, name: str, use_when: str, scope: str = "project"):
+        """A new skill's SKILL.md, for this project or every project (story 308)."""
+        return self._manager.add_skill(str(chat_id), str(name or ""), str(use_when or ""),
+                                       str(scope or "project"))  # fmt: skip
+
+    def codoh_context(self, chat_id: str) -> dict:
+        """How full the chat's context is (story 307): the Context panel."""
+        return self._manager.context(str(chat_id))
+
     def codoh_usage(self, refresh: bool = False) -> dict:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
         return self._manager.usage(bool(refresh))
@@ -375,6 +392,38 @@ class CodohApi:
     def codoh_stop(self, chat_id: str) -> dict:
         return self._manager.stop(str(chat_id))
 
+    def codoh_rewind_preview(self, chat_id: str, item_id: str) -> dict:
+        """Edit from here: which files would go back (story 309)."""
+        return self._manager.rewind_preview(str(chat_id), str(item_id))
+
+    def codoh_rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
+        """Edit from here: back to before this message, with the files or without."""
+        return self._manager.rewind(str(chat_id), str(item_id), bool(files))
+
+    def codoh_rewind_undo(self, chat_id: str, undo_id: str) -> dict:
+        return self._manager.rewind_undo(str(chat_id), str(undo_id))
+
+    def codoh_fork(self, chat_id: str, item_id: str = "") -> dict:
+        """/fork and Fork from here: a new chat with the conversation so far (story 310)."""
+        return self._manager.fork(str(chat_id), str(item_id or ""))
+
+    # Run buttons (story 311)
+    def codoh_runs(self, chat_id: str) -> dict:
+        return self._manager.runs(str(chat_id))
+
+    def codoh_run_save(self, chat_id: str, run: dict, old_name: str = "") -> dict:
+        return self._manager.run_save(str(chat_id), dict(run or {}), str(old_name or ""))
+
+    def codoh_run_delete(self, chat_id: str, name: str) -> dict:
+        return self._manager.run_delete(str(chat_id), str(name))
+
+    def codoh_run_start(self, chat_id: str, key: str) -> dict:
+        return self._manager.run_start(str(chat_id), str(key))
+
+    def codoh_clear(self, chat_id: str) -> dict:
+        """/clear: a fresh session for the chat's agent (story 306)."""
+        return self._manager.clear(str(chat_id))
+
     def codoh_steps_edit(self, chat_id: str, n, changes) -> dict:
         return self._manager.steps_edit(str(chat_id), int(n), dict(changes or {}))
 
@@ -442,9 +491,10 @@ class CodohApi:
     def codoh_find_files(self, folder: str, query: str = "") -> dict:
         return self._manager.find_files(str(folder or ""), str(query or ""))
 
-    def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 300) -> dict:
+    def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 0) -> dict:
+        """The whole file (story 302); `limit` is no longer used, kept for older pages."""
         return self._manager.read_file(
-            str(folder or ""), str(path or ""), int(line or 1), int(limit or 300), outside=True
+            str(folder or ""), str(path or ""), int(line or 1), outside=True
         )
 
     def codoh_term_list(self, chat_id: str) -> dict:

@@ -15,7 +15,7 @@ const Bridge = (() => {
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
       whisper_model: "small", languages: ["en"], speech_engine: "auto", arabic_speech: "whisper", has_munsit_key: false, match_threshold: 85,
       silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, watch_live: true, draw_on_screen: true, ink_color: "cyan", ink_seconds: 15, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, use_gpu: true, reminders_to_phone: true, calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
-      allow_run: false, allow_power: true, phone_control: false, check_updates: true, theme: "system", codoh_notify: true, setup_done: true, log_file: "~/.abdoh/abdoh.log",
+      allow_run: false, allow_power: true, phone_control: false, check_updates: true, theme: "system", setup_done: true, log_file: "~/.abdoh/abdoh.log",
       has_api_key: false,
       claude: {
         backend: "auto", code_path: "", code_model: "", model: "claude-opus-5-5", max_tokens: 4000,
@@ -43,15 +43,24 @@ const Bridge = (() => {
         link: "https://mcp.zapier.com", link_text: "Choose the actions at Zapier", example: "Add this to my Outlook calendar.", color: "#ff4f00", steps: [] },
     ];
     const demoSignIn = {};
+    const DEMO_OWNER = { name: "owner", type: "string", needed: true, pick: true, about: "Repository owner." };
+    const DEMO_REPO = { name: "repo", type: "string", needed: true, pick: true, about: "Repository name." };
+    const DEMO_REPOS = [["sara-dev", "abdoh-app", "The phone app.", true], ["sara-dev", "dotfiles", "", false], ["sara-dev", "thesis", "LaTeX and figures.", true],
+      ["sara-dev", "recipes", "Family recipes, as Markdown.", false], ["acme", "website", "acme.com", false]];
     const demoConnector = (id, name, color, tools, changes, more = {}) => ({
       id, kind: DEMO_CATALOG.some((k) => k.id === id) ? id : "custom", name, color, about: "", sign_in: "oauth", host: `mcp.${id}.com`,
       on: true, permission: "ask", status: "connected", status_text: "Connected", error: "", checked_at: Date.now() / 1000 - 1800,
       tools, changes, tool_names: [], waiting: false, readonly_header: false, ...more });
     let demoConnectors = params.get("connectors") === "none" ? [] : [
       demoConnector("github", "GitHub", "#24292f", 31, 0, { sign_in: "token", host: "api.githubcopilot.com", permission: "read only", readonly_header: true,
-        watchable: [{ name: "list_commits", description: "Get the list of commits of a branch in a repository.", args: "owner* (string), repo* (string), sha (string), author (string)" },
-          { name: "list_pull_requests", description: "List pull requests in a repository.", args: "owner* (string), repo* (string), state (string)" },
-          { name: "list_issues", description: "List issues in a repository.", args: "owner* (string), repo* (string), state (string), labels (array)" }] }),
+        watchable: [{ name: "list_commits", description: "Get the list of commits of a branch in a repository.", args: "owner* (string), repo* (string), sha (string), author (string)",
+          fields: [DEMO_OWNER, DEMO_REPO, { name: "sha", type: "string", needed: false, about: "Commit SHA, branch or tag name to list commits of." },
+            { name: "author", type: "string", needed: false, about: "Author username or email address to filter commits by." }] },
+          { name: "list_pull_requests", description: "List pull requests in a repository.", args: "owner* (string), repo* (string), state (string)",
+            fields: [DEMO_OWNER, DEMO_REPO, { name: "state", type: "string", needed: false, choices: ["open", "closed", "all"], about: "Filter by state." }] },
+          { name: "list_issues", description: "List issues in a repository.", args: "owner* (string), repo* (string), state (string), labels (array)",
+            fields: [DEMO_OWNER, DEMO_REPO, { name: "state", type: "string", needed: false, choices: ["OPEN", "CLOSED"] },
+              { name: "labels", type: "array", needed: false, about: "Filter by labels." }] }] }),
       demoConnector("notion", "Notion", "#191919", 14, 6, { host: "mcp.notion.com", checked_at: Date.now() / 1000 - 7200 }),
       demoConnector("todoist", "Todoist", "#e44332", 22, 15, { host: "ai.todoist.net", status: "sign in", status_text: "Sign in again", error: "Sign in again.", checked_at: Date.now() / 1000 - 86400 * 2 }),
     ];
@@ -645,6 +654,12 @@ const Bridge = (() => {
         return { state: done ? "done" : "waiting", error: "", status: done ? "connected" : "" };
       },
       connector_cancel: async (id) => { delete demoSignIn[id]; },
+      connector_choices: async (id, field, query = "") => {
+        const q = String(query).toLowerCase();
+        const items = DEMO_REPOS.filter(([o, n]) => !q || n.includes(q))
+          .map(([owner, repo, about, priv]) => ({ label: `${owner}/${repo}`, about: (priv ? "Private · " : "") + about, fill: { owner, repo } }));
+        return { ok: true, items };
+      },
       connector_check: async (id) => {
         const c = demoConnectors.find((x) => x.id === id);
         if (c && c.status === "sign in") return { ok: false, error: `${c.name} needs you to sign in again: open Connectors.` };
