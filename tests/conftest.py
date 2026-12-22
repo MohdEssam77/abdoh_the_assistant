@@ -129,6 +129,13 @@ def fresh_ai_health():
 
 
 @pytest.fixture(autouse=True)
+def no_answer_judge(monkeypatch):
+    """No test's yes is judged by an AI unless it sets its own judge (a daemon built in an
+    earlier test never leaves its judge behind)."""
+    monkeypatch.setattr("abdoh.system_skills._judge", None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_oneshot_ai(monkeypatch):
     """Tests never ask a real AI (Codoh's orchestrator does by default, with the Claude Code on
     this computer): no account answers, unless a test passes its own providers."""

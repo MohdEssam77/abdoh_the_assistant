@@ -690,14 +690,15 @@ class Router:
     def _answer_to_asked(self, request: str) -> str | None:
         """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped;
         the AI hears what was asked, and may have it asked again: ASKED_NOTE)."""
-        from abdoh.system_skills import is_no, is_yes
+        from abdoh.system_skills import answer_to
 
         asked, self._yes_asked = self._yes_asked, None
         if asked is None or time.monotonic() - asked.at > CONFIRM_SECONDS:
             return None
-        if is_yes(request):
+        meant = answer_to(asked.question or "", request)  # loosely (story 322A)
+        if meant == "yes":
             return asked.on_yes()
-        if is_no(request):
+        if meant == "no":
             return "Okay, I left it as it was."
         log.info("Not a plain yes or no to Abdoh's question: the AI hears what was asked")
         self._unanswered = asked
@@ -826,14 +827,15 @@ class Router:
         nothing. `loose`: said right after a reply without the wake word, so a "shut up"
         anywhere in it counts."""
         from abdoh.local_skills import start_request, stop_request
-        from abdoh.system_skills import is_no, is_yes
+        from abdoh.system_skills import answer_to
 
         asked, self._pause_asked = self._pause_asked, None
         if asked is not None and time.monotonic() - asked <= CONFIRM_SECONDS:
-            if is_yes(request):
+            meant = answer_to(PAUSE_QUESTION, request)
+            if meant == "yes":
                 log.info("Pausing listening")
                 return self._builtins["pause_listening"]()
-            if is_no(request):
+            if meant == "no":
                 return KEEP_LISTENING
         told = stop_request(remove_wake_words(text, self.wake_words) or request, loose=loose)
         if told == "pause_listening" and "pause_listening" in self._builtins:

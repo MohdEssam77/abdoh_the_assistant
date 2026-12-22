@@ -14,6 +14,7 @@ from dataclasses import fields
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from abdoh import system_skills
 from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech_detector
 from abdoh.audio.mic import BYTES_PER_SECOND, MicrophoneError
 from abdoh.audio.recorder import LONG_PAUSE_SECONDS, record_until_silence
@@ -28,6 +29,7 @@ from abdoh.system_skills import Done, Failed, Question
 log = logging.getLogger(__name__)
 
 MIC_RETRY_SECONDS = 5.0
+JUDGE_SECONDS = 6.0  # the loose yes: how long the quick AI may take to judge an answer
 # A device change waits this long for Abdoh's voice to finish before devices are read again.
 RELOAD_WAIT_SECONDS = 30.0
 # Housekeeping (see _housekeeping_tick): how often it looks, how often the speech model is
@@ -200,6 +202,7 @@ class Daemon:
     ):
         self.cfg = cfg
         self.router = router
+        system_skills.set_judge(self._judge_answer)  # a loose yes (story 322A)
         self.speaker = speaker
         self.mic_factory = mic_factory
         self.engine = engine
@@ -4460,6 +4463,18 @@ class Daemon:
             except Exception:
                 log.debug("Couldn't check foreground window", exc_info=True)
         return self._window_focused is not False
+
+    def _judge_answer(self, question: str, words: str) -> str:
+        """Whether the user's own `words` mean yes, no or something else, to a question Abdoh
+        asked (system_skills.answer_to): the cheapest model of the user's AI, a few seconds."""
+        from abdoh_core.ai.oneshot import ask_quick
+
+        backend = str(getattr(getattr(self.cfg, "claude", None), "backend", "auto") or "auto")
+        if backend == "off":
+            return ""
+        prompt = system_skills.JUDGE_PROMPT.format(question=question, words=words)
+        account = "" if backend == "auto" else backend
+        return ask_quick(self.cfg, prompt, seconds=JUDGE_SECONDS, account=account)
 
     def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
         """One question to Abdoh's active AI brain, apart from the user's conversation (its own

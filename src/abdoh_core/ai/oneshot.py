@@ -312,6 +312,27 @@ def _candidates(
     return [(acc, model) for acc, model in raw if not health.resting(acc, now=now)]
 
 
+# The cheapest model of each account, for a quick judgment (ask_quick).
+QUICK_MODELS = {
+    health.CODE: "haiku",
+    health.API: DEFAULT_ANTHROPIC_MODEL,
+    health.GEMINI_KEY: DEFAULT_GEMINI_KEY_MODEL,
+}
+
+
+def ask_quick(cfg: Any, prompt: str, seconds: float = 8.0, account: str = "") -> str:
+    """One short answer from the cheapest model of the user's first AI that can answer (or of
+    `account`), e.g. whether "send it bro" means yes; '' when none can."""
+    first = normalize_account(account)
+    if not first:
+        order = _candidates(cfg, None)
+        if not order:
+            return ""
+        first = order[0][0]
+    model = QUICK_MODELS.get(first) or _cfg_model(cfg, first)
+    return ask_once(cfg, prompt, seconds, (first, model))
+
+
 def ask_once(
     cfg: Any,
     prompt: str,
