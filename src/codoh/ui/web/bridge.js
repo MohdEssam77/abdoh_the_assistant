@@ -50,7 +50,7 @@
     has_munsit_key: false,
     autostart: false,
     app_dir: "~/.codoh",
-    version: "0.24.0",
+    version: "0.24.1",
   };
 
   // the user's own themes (Settings > Themes): one made with AI already
