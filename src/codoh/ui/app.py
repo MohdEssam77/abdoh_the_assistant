@@ -62,13 +62,7 @@ def shift_held() -> bool:
 
 def manager_tray_status(manager: CodohManager) -> tuple[str, str]:
     """Compute (status_key, detail) for the tray icon from CodohManager's live chats."""
-    try:
-        state = manager.state()
-    except Exception:
-        return ("idle", "")
-    chats = state.get("chats") or []
-    waiting = sum(1 for c in chats if c.get("waiting"))
-    running = sum(1 for c in chats if c.get("running"))
+    running, waiting = manager.activity()
     if waiting:
         return ("waiting", f"{waiting} waiting for your input")
     if running:

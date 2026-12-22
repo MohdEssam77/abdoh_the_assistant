@@ -3,8 +3,49 @@
 import threading
 import time
 
+import pytest
+
 from codoh.engine import manager as engine
+from codoh.ui.app import manager_tray_status
 from tests.codoh._helpers import codoh_world  # noqa: F401
+
+
+def test_the_tray_shows_who_works_and_waits_without_the_disk(world, monkeypatch):
+    codoh = world.codoh
+    first, second = world.new_chat(), world.new_chat()
+    monkeypatch.setattr(codoh.store, "chats", lambda: pytest.fail("read the chat list"))
+    monkeypatch.setattr(codoh, "claude_exe", lambda: pytest.fail("looked for Claude Code"))
+    assert manager_tray_status(codoh) == ("idle", "")
+    codoh._chat(first).running = True
+    assert manager_tray_status(codoh) == ("working", "1 chat working…")
+    codoh._chat(second).running = True
+    assert manager_tray_status(codoh) == ("working", "2 chats working…")
+    codoh._chat(second).status = "Waiting for you"
+    assert codoh.activity() == (2, 1)
+    assert manager_tray_status(codoh) == ("waiting", "1 waiting for your input")
+
+
+def test_agents_nobody_uses_are_closed_with_the_window_closed(world, monkeypatch):
+    codoh = world.codoh
+    cid = world.new_chat()
+    codoh.send(cid, "say hi")
+    agent = world.engines[-1]
+    asked = []
+    monkeypatch.setattr(codoh, "_keep_usage", lambda ready: asked.append(sorted(ready)))
+    monkeypatch.setattr(codoh, "prune_checkpoints", lambda: 1 / 0)  # it fails: the rest go on
+    agent.last_used = time.monotonic() - engine.IDLE_SECONDS - 1
+    stop = threading.Event()
+    thread = codoh.keep_tidy(stop, every=0.01)
+    deadline = time.monotonic() + 5
+    while len(asked) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(asked) >= 2 and not agent.closed  # it works: never closed
+    agent.on_event({"type": "done"})
+    while not agent.closed and time.monotonic() < deadline:
+        time.sleep(0.01)
+    stop.set()
+    thread.join(5)
+    assert agent.closed and not thread.is_alive()
 
 
 def test_a_claude_code_without_models_isnt_started_again_and_again(world, monkeypatch):

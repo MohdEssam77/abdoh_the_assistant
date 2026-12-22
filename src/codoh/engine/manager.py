@@ -56,6 +56,7 @@ STUCK_NOTE = (
     "Codoh stopped it. The agent goes on."
 )
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
+TIDY_SECONDS = 30.0  # how often keep_tidy looks for those, and for usage to ask again
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
 CLOUD_SUMMARY_CHARS = 8_000  # a cloud task's first words fit on a command line
@@ -1063,6 +1064,25 @@ class Codoh:
         thread.start()
         return thread
 
+    def keep_tidy(self, stop: threading.Event, every: float = TIDY_SECONDS):
+        """Agents unused for a while closed, old checkpoints dropped and the free usages kept
+        fresh, with the window open or not (the app starts this; tests don't)."""
+
+        def loop() -> None:
+            while True:
+                for job in (self.prune_checkpoints, self._close_idle,
+                            lambda: self._keep_usage(self.accounts())):  # fmt: skip
+                    try:
+                        job()
+                    except Exception:
+                        log.debug("Codoh: couldn't tidy up", exc_info=True)
+                if stop.wait(every):
+                    return
+
+        thread = threading.Thread(target=loop, name="codoh-tidy", daemon=True)
+        thread.start()
+        return thread
+
     def asking(self) -> dict[str, dict]:
         """The chats that wait for the user's OK or answer, and what for: the one that asked last
         first."""
@@ -1076,6 +1096,13 @@ class Codoh:
                 if item is not None:
                     found.append((chat.data["id"], dict(item)))
         return dict(sorted(found, key=lambda one: one[1].get("at", 0), reverse=True))
+
+    def activity(self) -> tuple[int, int]:
+        """How many chats work now, and how many of them wait for the user: from memory, so
+        the tray icon and Abdoh can ask all the time."""
+        with self._lock:
+            working = [c.status for c in self._chats.values() if c.running]
+        return len(working), working.count("Waiting for you")
 
     def models_key(self) -> str:
         """Changes when a model list or a model's name does (a new Opus): the page polls it
@@ -1131,8 +1158,6 @@ class Codoh:
 
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
-        self._close_idle()
-        self.prune_checkpoints()
         folders = []
         for f in self.store.folders():
             path = Path(f["path"])
@@ -1151,13 +1176,11 @@ class Codoh:
                             c["running"] = True
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
-        accounts = self.accounts()
-        self._keep_usage(accounts)
         return {
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
-            "accounts": accounts,
+            "accounts": self.accounts(),
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited, self._now()),

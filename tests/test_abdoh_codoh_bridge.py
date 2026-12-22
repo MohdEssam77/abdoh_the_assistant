@@ -30,13 +30,8 @@ class FakeCodohManager:
         self.actions: list[tuple[str, bool]] = []
         self.reports: list[str] = []
 
-    def state(self) -> dict:
-        return {
-            "chats": [
-                {"id": "c1", "running": True, "waiting": True},
-                {"id": "c2", "running": False, "waiting": False},
-            ]
-        }
+    def activity(self) -> tuple[int, int]:
+        return self.running_chats, self.waiting_chats
 
     def brief_for_abdoh(self) -> str:
         return self.brief_text
