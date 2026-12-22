@@ -111,3 +111,23 @@ def test_it_goes_when_the_reply_ends_just_as_you_say_so(world, monkeypatch, how)
         assert codoh.send(cid, "write the docs", route="stop")["ok"]
     assert agent.sent[-1].startswith("write the docs") and not agent.interrupted
     assert codoh.chat(cid)["queue_items"] == []
+
+
+def test_the_queue_is_still_there_after_a_restart(world):
+    codoh = world.codoh
+    cid = busy(world)
+    codoh.send(cid, "write the docs", target="claude:sonnet")
+    codoh.send(cid, "then the tests", route="after")
+    codoh.send(cid, "not this one", route="after")
+    codoh.queue_remove(cid, codoh.chat(cid)["queue_items"][2]["id"])
+    codoh.close_all()
+    again = world.codoh = world.make_manager()
+    page = again.chat(cid)
+    assert [q["text"] for q in page["queue_items"]] == ["write the docs", "then the tests"]
+    assert page["paused"] and not page["running"]  # nothing goes by itself
+    assert again.queue_resume(cid)["ok"]
+    agent = world.engines[-1]
+    assert agent.settings["model"] == "sonnet" and agent.sent[-1].startswith("write the docs")
+    agent.on_event({"type": "done"})
+    assert agent.sent[-1].startswith("then the tests")
+    assert world.make_manager().chat(cid)["queue_items"] == []  # sent once, not again

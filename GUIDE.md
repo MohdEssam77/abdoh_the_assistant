@@ -1002,7 +1002,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   after); **Change** under a message moves it, **Stop & send** stops and sends it. A message
   written while an approval waits goes with your Allow or Deny. Queued messages are numbered:
   edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Stop**
-  keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**). By voice it's the same
+  keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**), and so does closing or
+  updating Codoh. By voice it's the same
   ("tell Codoh to also run the linter"), and Abdoh says where it went.
 - **Tell Abdoh what Codoh should do**: "make a new chat in my portfolio folder and tell it to
   add a dark mode", "open the weather app folder in Codoh", "make a folder called space game in

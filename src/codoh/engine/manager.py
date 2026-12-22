@@ -331,8 +331,13 @@ class Chat:
         self.voice = False  # the latest message came from Abdoh: it says what happens next
         self.phone = False  # ... from the phone: its notices go there (ABDOH_EPIC_11.md)
         # Messages sent while a reply runs, sent when it ends (each is a dict with id, text,
-        # raw, by_voice, by_phone, match, attachments).
-        self.queue: list[dict] = []
+        # raw, by_voice, by_phone, match, attachments). Kept with the chat: Codoh was closed or
+        # updated meanwhile, and they still wait (paused, so nothing goes by itself).
+        self.queue: list[dict] = [
+            {k: v for k, v in q.items() if k != "now"}
+            for q in data.get("queue") or []
+            if isinstance(q, dict) and q.get("id") and q.get("text")
+        ]
         # Talking to it while it works (story 240): user items waiting for a soft steer, one
         # on its way (the interrupt was sent), those delivered in this turn (✅ when it ends),
         # Stop pressed by the user, side answers for the next turn, the queue paused, and the
@@ -342,7 +347,7 @@ class Chat:
         self.turn_steers: list[str] = []
         self.user_stop = False
         self.side_lines: list[str] = []
-        self.paused = False
+        self.paused = bool(self.queue)
         self.helper = None
         self.held: dict[str, float] = {}  # queued messages being edited -> since when
         for item in self.items:  # cut by a restart: what was still on its way wasn't sent
@@ -1910,7 +1915,7 @@ class Codoh:
             before = len(chat.queue)
             chat.queue = [q for q in chat.queue if q["id"] != item_id]
             if len(chat.queue) != before:
-                chat.bump()
+                self._queue_changed(chat)
         return {"ok": True}
 
     def queue_clear(self, chat_id: str) -> dict:
@@ -1921,11 +1926,19 @@ class Codoh:
             chat.paused = False
             if chat.queue:
                 chat.queue.clear()
-                chat.bump()
+                self._queue_changed(chat)
         return {"ok": True}
 
-    def _save(self, chat: Chat) -> None:
-        chat.data["updated"] = self._now()
+    def _queue_changed(self, chat: Chat) -> None:
+        """The queue is another one now: the page shows it, and it's kept with the chat."""
+        chat.bump()
+        self._save(chat, touch=False)
+
+    def _save(self, chat: Chat, touch: bool = True) -> None:
+        """`touch`: the chat was used now (it goes to the top of the list)."""
+        if touch:
+            chat.data["updated"] = self._now()
+        chat.data["queue"] = chat.queue
         try:
             self.store.save(chat.data)
         except OSError:
@@ -2496,7 +2509,7 @@ class Codoh:
         if item_id:
             entry["item"] = item_id  # its message in the chat (hidden while it waits)
         chat.queue.append(entry)
-        chat.bump()
+        self._queue_changed(chat)
         return entry
 
     def _mark(self, chat: Chat, item: dict, state: str, **fields) -> None:
@@ -2836,7 +2849,7 @@ class Codoh:
             hidden = chat.by_id.get(entry.get("item", ""))
             if hidden is not None:
                 hidden["text"] = text
-            chat.bump()
+            self._queue_changed(chat)
         return self.queue_hold(chat_id, entry_id, False)
 
     def queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
@@ -2891,7 +2904,7 @@ class Codoh:
             with chat.lock:
                 chat.queue.insert(0, entry)
                 chat.paused = True
-                chat.bump()
+                self._queue_changed(chat)
         return result
 
     def queue_move(self, chat_id: str, entry_id: str, index: int) -> dict:
@@ -2904,7 +2917,7 @@ class Codoh:
                 return {"ok": False, "error": "That one was sent already."}
             chat.queue.remove(entry)
             chat.queue.insert(max(0, min(int(index), len(chat.queue))), entry)
-            chat.bump()
+            self._queue_changed(chat)
         return {"ok": True}
 
     def queue_send_now(self, chat_id: str, entry_id: str) -> dict:
