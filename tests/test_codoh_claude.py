@@ -103,6 +103,26 @@ def test_it_starts_in_the_folder_as_plain_claude_code(tmp_path):
     chat.close()
 
 
+def test_a_closed_claude_code_doesnt_end_the_next_reply(tmp_path):
+    """Another effort closes Claude Code, and a message right after starts a new one: the old
+    one's reader, a moment late, ended the new reply with "stopped unexpectedly"."""
+    chat, events, popen = make(tmp_path)
+    chat.send("hi")
+    old = popen.procs[0]
+    old.kill = lambda: None  # its reader hears late that it's gone
+    old.say({"type": "result", "subtype": "success", "session_id": "s-1"})
+    wait_for(events, "done")
+    chat.set_effort("high")
+    chat.send("and now?")
+    old.lines.put(None)
+    time.sleep(0.1)
+    assert len(popen.procs) == 2 and chat.busy
+    assert len([e for e in events if e["type"] == "done"]) == 1
+    popen.procs[1].say({"type": "result", "subtype": "success", "session_id": "s-1"})
+    assert wait_for(events, "done", 2)["ok"]
+    chat.close()
+
+
 def test_a_saved_chat_comes_back(tmp_path):
     chat, _, popen = make(tmp_path, session_id="abc-123")
     chat.send("go on")

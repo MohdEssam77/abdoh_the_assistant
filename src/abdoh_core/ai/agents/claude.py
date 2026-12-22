@@ -320,6 +320,7 @@ class ClaudeChat:
     def close(self) -> None:
         with self._lock:
             proc, self._proc = self._proc, None
+            self.busy = False
         if proc is None:
             return
         try:
@@ -356,7 +357,7 @@ class ClaudeChat:
                 self._handle(event)
         except (OSError, ValueError):
             pass
-        if self.busy:  # it ended in the middle of a reply
+        if self.busy and self._proc is proc:  # it ended in the middle of a reply
             self.busy = False
             detail = self._error_text(proc)
             stopped = self._stopping
