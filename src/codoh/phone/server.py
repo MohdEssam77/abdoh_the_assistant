@@ -85,6 +85,7 @@ class CodohPhoneApp(PhoneHTTPBase):
         self.manager = manager
         self.hub = hub
         self._brains: dict[str, CallBrain] = {}
+        self._call_chats: dict[str, str] = {}  # each phone's chat on a call (story 318B)
 
     def _push_store(self):
         return self.hub.push
@@ -103,8 +104,11 @@ class CodohPhoneApp(PhoneHTTPBase):
         if self.manager is None:
             return error(400, desk.NO_CODOH)
         brain = self._brains.get(phone_id)
+        self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
         if str(query.get("new") or "") == "1" or brain is None:
-            brain = self._brains[phone_id] = CallBrain(self.manager, self.manager.ask_ai)
+            brain = self._brains[phone_id] = CallBrain(
+                self.manager, self.manager.ask_ai, chat=lambda: self._call_chats.get(phone_id, "")
+            )
         if len(body) > MAX_VOICE:
             return error(400, "That was too long: a minute at most.")
         res = self.hub.transcribe(body)

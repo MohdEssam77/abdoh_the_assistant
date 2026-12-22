@@ -377,8 +377,8 @@ class CodohApi:
     def codoh_cloud_agents(self) -> list[dict]:
         return self._manager.cloud_agents()
 
-    def call_start(self) -> dict:
-        return self._call.start()
+    def call_start(self, chat_id: str = "") -> dict:
+        return self._call.start(str(chat_id or ""))
 
     def call_stop(self) -> dict:
         return self._call.stop()
@@ -474,6 +474,9 @@ class CodohApi:
     def codoh_tree_stamps(self, folder: str, rels: list | None = None, file: str = "") -> dict:
         names = [str(r or "") for r in rels or [""]]
         return self._manager.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
+
+    def codoh_git_stamp(self, folder: str) -> dict:
+        return self._manager.git_stamp(str(folder or ""))
 
     def codoh_read_doc(self, folder: str, path: str) -> dict:
         return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)

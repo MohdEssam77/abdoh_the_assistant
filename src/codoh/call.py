@@ -34,13 +34,21 @@ class CodohCall:
         self._vad = None
         self._vad_tried = False
         self.on = False
+        self._chat = ""  # the chat the call was started from
+
+    def _about(self) -> str:
+        """The chat the call is about now: the one the page shows, else the one it began on."""
+        return str(getattr(self.manager, "viewing", "") or "") or self._chat
 
     # ----- the page's controls -----
 
-    def start(self) -> dict:
+    def start(self, chat_id: str = "") -> dict:
+        """`chat_id`: the chat the call is about (the page's open one); it follows the page
+        to another chat during the call (story 318B)."""
         with self._lock:
             if self.on:
                 return {"ok": True, "already": True}
+            self._chat = str(chat_id or "")
             try:
                 transcriber = self.voice._ensure_transcriber()
             except Exception as e:
@@ -62,7 +70,7 @@ class CodohCall:
                 log.warning("Couldn't open the microphone for a call: %s", e)
                 return {"ok": False, "error": f"Couldn't open the microphone: {e}"}
             speaker = self.voice._get_speaker()
-            brain = CallBrain(self.manager, self.ask)
+            brain = CallBrain(self.manager, self.ask, chat=self._about)
             self._stop = threading.Event()
             self._engine = CallEngine(
                 mic,
