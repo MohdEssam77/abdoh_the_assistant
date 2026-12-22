@@ -680,6 +680,17 @@ def _abdoh_connectors(cfg: Config) -> str:
         return ""
 
 
+def _chat_apps() -> str:
+    """WhatsApp and Telegram, once one is linked (abdoh/chat_apps, story 321)."""
+    try:
+        from abdoh.chat_apps import current
+        from abdoh.chat_apps.actions import prompt_section
+
+        return prompt_section(current()[0])
+    except Exception:
+        return ""
+
+
 def stamp(prompt: str, now: datetime | None = None, state: str = "") -> str:
     """A message with the current date and time in front, and how Abdoh is right now (see
     STAMPED and abdoh.about.state_line)."""
@@ -835,7 +846,7 @@ def system_prompt(
         if cfg.claude.allow_screen
         else "",
         logs=LOGS if cfg.claude.allow_logs else "",
-        google=_google(cfg, connectors) + _abdoh_connectors(cfg),
+        google=_google(cfg, connectors) + _abdoh_connectors(cfg) + _chat_apps(),
         show=SHOW,
         background=BACKGROUND,
         browser=BROWSER_PROMPT,

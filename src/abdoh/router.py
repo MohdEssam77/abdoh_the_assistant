@@ -24,6 +24,7 @@ from abdoh.claude.reply import (
     BOARD_PDF,
     BROWSER,
     CALENDAR,
+    CHAT,
     CODOH,
     CODOH_STATE,
     CONNECTOR,
@@ -545,6 +546,8 @@ class Router:
         self.gmail = None  # the mailbox (abdoh/google/mailbox.py); None: the connected one
         self.calendar = None  # Google Calendar (abdoh/google/calendar.py), the same way
         self.contacts = None  # Google Contacts (abdoh/google/contacts.py), the same way
+        self.chat_apps = None  # WhatsApp and Telegram (abdoh/chat_apps.ChatApps), and ...
+        self.away = None  # ... the away replies (abdoh/chat_apps/away.Away)
         self._contacts_client = None  # kept, so the contacts aren't fetched for every name
         self._contacts_stamp = None
         # Abdoh's connectors (abdoh/connectors.py, story 297); None: the app folder's own
@@ -681,11 +684,13 @@ class Router:
             return Question(reply) if asks else reply
         return _prepend(prefix, reply) if prefix else reply
 
-    def ask_first(self, on_yes: Callable[[], str], question: str = "") -> None:
+    def ask_first(self, on_yes: Callable[[], str], question: str = "",
+                  choices: tuple = ()) -> None:  # fmt: skip
         """Abdoh's reply asks a yes-or-no question; your yes (said, not written by Claude)
         runs `on_yes`, whose words are the reply. `question`: what was asked (an action's
-        question is filled in from its words when it's said)."""
-        self._yes_asked = _Asked(time.monotonic(), on_yes, question)
+        question is filled in from its words when it's said). `choices`: (does(answer),
+        run) for a question with more answers than yes ("Only your contacts, or everyone?")."""
+        self._yes_asked = _Asked(time.monotonic(), on_yes, question, tuple(choices))
 
     def _answer_to_asked(self, request: str) -> str | None:
         """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped;
@@ -695,6 +700,9 @@ class Router:
         asked, self._yes_asked = self._yes_asked, None
         if asked is None or time.monotonic() - asked.at > CONFIRM_SECONDS:
             return None
+        for does, run in asked.choices:  # "everyone", "just my contacts"
+            if does(request):
+                return run()
         meant = answer_to(asked.question or "", request)  # loosely (story 322A)
         if meant == "yes":
             return asked.on_yes()
@@ -1382,6 +1390,18 @@ class Router:
                     problems.append(said)  # the question first, or why it couldn't
                 turn.actions.append((CONNECTOR, arg))
                 return
+            if kind == CHAT:
+                from abdoh.chat_apps import actions as chat_actions
+
+                if arg.split("|")[0].strip().lower() in ("list", "read"):
+                    lookups.append((CHAT, arg))  # the AI is asked again with the messages
+                    return
+                said = chat_actions.change(self.chat_apps, self.away, arg, self.ask_first,
+                                           mail_read[0])  # fmt: skip
+                if said:
+                    problems.append(said)  # the question first, what was sent, or why not
+                turn.actions.append((CHAT, arg))
+                return
             if kind == CONNECTORS:
                 from abdoh import connector_actions
 
@@ -1528,6 +1548,8 @@ class Router:
             allowed.append(CONTACTS)  # any AI finds an address there, not in old mail
         if self._connectors_on():
             allowed.append(CONNECTOR)  # any AI uses the connected services
+        if self.chat_apps is not None and self.chat_apps.linked():
+            allowed.append(CHAT)  # WhatsApp and Telegram
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
         if BOARD_PDF not in allowed:
@@ -1549,7 +1571,7 @@ class Router:
             if self.acting.current is not None and self.cfg.lesson_listen_seconds > 0:
                 allowed.append(LISTEN)
         if safe_only:
-            safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, BOARD_PDF, IGNORE,
+            safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNORE,
                                  ANSWER, ASK_AGAIN)  # fmt: skip
             allowed = [a for a in allowed if a in safe_after_lookup]
         chunks = None
@@ -1594,12 +1616,12 @@ class Router:
                     yield sentence
                 yield from _drain(problems)
             elif lookups and not turn.ignored:
-                # Untrusted mail/calendar content is about to enter the prompt: only keep
-                # mail/calendar actions (writes still confirm), board PDF export, and turn-flow
+                # Untrusted mail/calendar/chat content is about to enter the prompt: only keep
+                # those actions (writes still confirm), board PDF export, and turn-flow
                 # markers so injected content cannot trigger Codoh, self-edits, settings, or
                 # desktop/file actions in the same turn.
-                safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, BOARD_PDF, IGNORE,
-                                     ANSWER, ASK_AGAIN)  # fmt: skip
+                safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF,
+                                     IGNORE, ANSWER, ASK_AGAIN)  # fmt: skip
                 allowed = [a for a in allowed if a in safe_after_lookup]
                 for n in range(1, LOOKUPS + 1):
                     chunks.close()
@@ -2150,6 +2172,11 @@ class Router:
 
                 mail_read[0] = True  # what it says can't make Abdoh change things unasked
                 what, text = lookup(self._connectors(), arg, self.on_activity)
+            elif kind == CHAT:
+                from abdoh.chat_apps.actions import lookup as chat_lookup
+
+                mail_read[0] = True  # what a message says can't make Abdoh send unasked
+                what, text = chat_lookup(self.chat_apps, arg, self.on_activity)
             elif kind == CONTACTS:
                 from abdoh.google.contacts import contacts_lookup
 
@@ -2833,6 +2860,7 @@ class _Asked:
     at: float
     on_yes: Callable[[], str]
     question: str = ""
+    choices: tuple = ()  # (does(answer), run): answers other than yes
 
 
 ASKS_SAID = 3  # more asks than this in one question: the rest are counted, and listed on the board

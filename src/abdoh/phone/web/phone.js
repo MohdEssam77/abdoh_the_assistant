@@ -275,6 +275,7 @@ async function load() {
   media.slice(next).forEach((m) => addMedia(m));
   setAi(state.ai || {});
   setMode(state.mode || "");
+  setAway(state.away || null);
   if (state.theme) applyPhoneTheme(state.theme);
   S.status = state.status || "";
   online(true);
@@ -331,6 +332,7 @@ function take(event) {
     case "mode": setMode(event.name || ""); break;
     case "say": addSaid(event); break;
     case "question": askQuestion(event.text || ""); break;
+    case "away": setAway(event.away || null); break;
     case "done": if (event.for === S.me) { S.answered += 1; stepsDone(); turnOver(); } break;
     case "step": if (event.for === S.me) addStep(event.text || ""); break;
     case "note": if (event.for === S.me) { note(event.text || ""); scrollDown(); if (board.pdf && /PDF/.test(event.text || "")) board.pdf = false; } break;
@@ -2307,6 +2309,19 @@ function setMode(name) {
   $("#mode").textContent = name ? `${name} mode` : "";
 }
 
+/* An away period: what people get, who gets it (a switch), and I'm back. */
+function setAway(away) {
+  $("#away").hidden = !away;
+  if (!away) return;
+  $("#away-title").textContent = `Away ${away.when}`;
+  $("#away-line").textContent = `“${away.text}” · ${away.count} got it${away.count ? `: ${away.answered.join(", ")}` : ""}`;
+  for (const button of document.querySelectorAll("[data-away]")) {
+    const on = button.dataset.away === away.audience;
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+}
+
 function scrollDown(now = false) {
   const chat = $("#chat");
   const near = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 160;
@@ -3221,6 +3236,8 @@ function setupComposer() {
   $("#call-mode-smart").addEventListener("click", () => setCallMode("smart"));
   $("#call-mode-ptt").addEventListener("click", () => setCallMode("ptt"));
   $("#call-noisy-switch").addEventListener("click", () => setCallMode("ptt"));
+  for (const button of document.querySelectorAll("[data-away]")) button.addEventListener("click", () => control("away", button.dataset.away));
+  $("#away-back").addEventListener("click", () => control("away", "back"));
   for (const button of document.querySelectorAll("[data-answer]")) {
     button.addEventListener("click", () => send(button.dataset.answer === "yes" ? "Yes" : "No", { withFile: false }));
   }

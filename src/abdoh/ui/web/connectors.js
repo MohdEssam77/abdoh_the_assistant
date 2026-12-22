@@ -11,7 +11,13 @@
     ask: "Abdoh tells you what it's about to change and waits for your yes.",
     allow: "Abdoh makes changes there without asking first.",
   };
-  const state = { view: null, waiting: {} };  // waiting: id → the sign-in being polled
+  const state = { view: null, waiting: {}, chats: null, chatTimer: 0 };  // waiting: id → the sign-in being polled
+  const CHAT_COLORS = { whatsapp: "#25D366", telegram: "#229ED9" };
+  const CHAT_HELP = {
+    read: "Abdoh reads your messages when you ask; it never sends.",
+    ask: "Abdoh says who and what, and sends on your yes.",
+    send: "Abdoh sends when you tell it to, without asking again.",
+  };
 
   const active = () => $("#page-connectors").classList.contains("active");
 
@@ -38,10 +44,133 @@
   }
 
   async function load() {
-    const view = await call("connectors_state");
+    const [view, chats] = await Promise.all([call("connectors_state"), call("chat_apps_state")]);
     if (!view) return;
     state.view = view;
+    state.chats = chats;
     render();
+    pollChats();
+  }
+
+  /* ---------- chat apps (ABDOH_EPIC_25.md, stories 319-324) ---------- */
+
+  /* While an app shows its QR code (or opens), its card is redrawn every 2 s. */
+  function pollChats() {
+    clearTimeout(state.chatTimer);
+    const busy = ((state.chats || {}).apps || []).some((a) => ["linking", "starting"].includes(a.status));
+    if (!busy || !active()) return;
+    state.chatTimer = setTimeout(async () => {
+      const chats = await call("chat_apps_state");
+      if (chats && active()) { state.chats = chats; redrawChats(); }
+      pollChats();
+    }, 2000);
+  }
+
+  function redrawChats() {
+    const box = $("#cn-chat-apps");
+    if (box) box.replaceWith(chatAppsSection());
+  }
+
+  async function linkChat(app) {
+    if (!app.understood) {
+      if (!(await confirmBox(app.risk, "I understand, link it"))) return;
+      await call("chat_app_understood", app.id);
+    }
+    const result = await call("chat_app_link", app.id);
+    if (!result || !result.ok) return toast((result && result.error) || "Couldn't open it.", true);
+    state.chats = await call("chat_apps_state");
+    redrawChats();
+    pollChats();
+  }
+
+  function chatCard(app) {
+    const status = el("span", { class: `cn-status chat-${app.status}` }, el("i"), app.words);
+    const linking = app.status === "linking" || app.status === "starting";
+    const select = el("select", { class: "input cn-perm", "aria-label": `What Abdoh may do in ${app.name}` },
+      ...Object.entries(app.permissions).map(([value, label]) => el("option", { value, selected: value === app.permission }, label)));
+    const help = el("small", { class: "cn-perm-help" }, CHAT_HELP[app.permission] || "");
+    select.addEventListener("change", async () => {
+      const result = await call("chat_app_permission", app.id, select.value);
+      if (!result || !result.ok) { select.value = app.permission; return toast("Couldn't change it.", true); }
+      app.permission = select.value;
+      help.textContent = CHAT_HELP[app.permission] || "";
+      toast(`${app.name}: ${app.permissions[app.permission]}`);
+    });
+    const unlink = el("button", { class: "btn small danger", onclick: async () => {
+      if (!(await confirmBox(`Unlink ${app.name}? Abdoh forgets the link; also remove it on your phone under Linked devices.`, "Unlink", true))) return;
+      await call("chat_app_unlink", app.id);
+      toast(`${app.name} unlinked`);
+      load();
+    } }, linking && !app.linked ? "Cancel" : "Unlink");
+    const link = el("button", { class: "btn small primary", onclick: () => linkChat(app) }, "Link");
+    const steps = app.id === "whatsapp"
+      ? "On your phone: WhatsApp → Settings → Linked devices → Link a device, then scan this."
+      : "On your phone: Telegram → Settings → Devices → Link Desktop Device, then scan this.";
+    const qr = app.status === "linking"
+      ? el("div", { class: "cn-qr" },
+        app.qr ? el("img", { src: app.qr, alt: `${app.name}'s QR code` }) : el("div", { class: "cn-qr-wait" }, "Loading the QR code…"),
+        el("p", {}, steps))
+      : null;
+    const facts = app.linked ? "Ask Abdoh: “any new messages?”, “what did Sara say?”, “tell Sara I'll be late”."
+      : `Read and send ${app.name} messages by talking to Abdoh.`;
+    return el("div", { class: "cn-card", "data-id": `chat-${app.id}` },
+      el("div", { class: "cn-card-head" }, tile({ id: app.id, name: app.name, color: CHAT_COLORS[app.id] }, true),
+        el("div", { class: "cn-card-title" }, el("b", {}, app.name), status, el("small", {}, facts))),
+      qr,
+      el("div", { class: "cn-card-foot" },
+        app.linked ? el("label", { class: "cn-perm-label" }, "What Abdoh may do") : null,
+        app.linked ? el("div", { class: "cn-perm-wrap" }, select, help) : null,
+        el("div", { class: "cn-actions" }, app.linked || linking ? unlink : link)));
+  }
+
+  function awayCard(chats) {
+    const away = chats.away;
+    const linked = (chats.apps || []).filter((a) => a.linked);
+    if (!linked.length) return null;
+    if (away) {
+      const who = el("div", { class: "seg", role: "group", "aria-label": "Who gets the away reply" },
+        ...[["contacts", "Only my contacts"], ["everyone", "Everyone"]].map(([value, label]) =>
+          el("button", { class: `seg-btn${away.audience === value ? " on" : ""}`, "aria-pressed": String(away.audience === value),
+            onclick: async () => { await call("away_audience", value); load(); } }, label)));
+      return el("div", { class: "cn-card cn-away on" },
+        el("div", { class: "cn-card-head" },
+          el("div", { class: "cn-card-title" }, el("b", {}, `Away ${away.when}`),
+            el("small", {}, `“${away.text}” · ${away.count} ${away.count === 1 ? "person" : "people"} got it${away.count ? `: ${away.answered.join(", ")}` : ""}`))),
+        el("div", { class: "cn-card-foot" }, who,
+          el("div", { class: "cn-actions" }, el("button", { class: "btn small primary", onclick: async () => {
+            const r = await call("away_back");
+            if (r && r.said) toast(r.said);
+            load();
+          } }, "I'm back"))));
+    }
+    const text = el("input", { class: "input", type: "text", placeholder: "I'm away, I'll answer later.", "aria-label": "The away reply" });
+    const until = el("input", { class: "input", type: "datetime-local", "aria-label": "Until (empty: until you're back)" });
+    let audience = "contacts";
+    const who = el("div", { class: "seg", role: "group", "aria-label": "Who gets the away reply" },
+      ...[["contacts", "Only my contacts"], ["everyone", "Everyone"]].map(([value, label]) => {
+        const b = el("button", { class: `seg-btn${value === audience ? " on" : ""}`, type: "button", "aria-pressed": String(value === audience) }, label);
+        b.onclick = () => { audience = value; who.querySelectorAll(".seg-btn").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); }); };
+        return b;
+      }));
+    const start = el("button", { class: "btn small primary", onclick: async () => {
+      const result = await call("away_start", { text: text.value.trim() || text.placeholder, until: until.value.replace("T", " "), audience, apps: linked.map((a) => a.id) });
+      if (!result || !result.ok) return toast((result && result.error) || "Couldn't start it.", true);
+      toast(result.said);
+      load();
+    } }, "Start");
+    return el("div", { class: "cn-card cn-away" },
+      el("div", { class: "cn-card-head" }, el("div", { class: "cn-card-title" }, el("b", {}, "Away reply"),
+        el("small", {}, "People who write to you privately get it once, never groups. Works while Abdoh runs and the computer is awake."))),
+      el("div", { class: "cn-away-form" }, text, until),
+      el("div", { class: "cn-card-foot" }, who, el("div", { class: "cn-actions" }, start)));
+  }
+
+  function chatAppsSection() {
+    const chats = state.chats || {};
+    if (!chats.apps || !chats.apps.length) return el("div", { id: "cn-chat-apps" });
+    return el("div", { id: "cn-chat-apps" },
+      section("Chat apps", "WhatsApp and Telegram through their own web pages, in Abdoh's browser. Talk to Abdoh to read or send; nothing is posted without your say.",
+        el("div", { class: "cn-list" }, ...chats.apps.map(chatCard), awayCard(chats))));
   }
 
   /* ---------- connected ---------- */
@@ -329,6 +458,7 @@
     content.replaceChildren(
       el("div", { class: "page-head" }, el("h1", {}, "Connectors"),
         el("p", {}, `Online services Abdoh can use for you, with ${ai()} or any other AI: ask “what did Sara push to my repo today?” or “add milk to my shopping list”. What a connector may change is up to you.`)),
+      chatAppsSection(),
       cards.length || waiting.length
         ? section("Connected", null, el("div", { class: "cn-list" }, ...waiting, ...cards))
         : el("div", { class: "cn-empty" }, el("span", { html: svg("plug") }),
@@ -346,7 +476,7 @@
   registerPage("connectors", {
     show: load,
     event(kind, value) {
-      if (kind === "connectors" && active()) load();
+      if ((kind === "connectors" || kind === "chat_apps" || kind === "away") && active()) load();
       if (kind === "connector_form") this.open(value);  // Abdoh was asked to connect one
     },
     settingsChanged() { if (active()) render(); },

@@ -118,6 +118,14 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   background: var(--accent-soft); color: var(--accent-text); max-width: 28vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .tools { display: flex; flex: none; margin-right: -4px; }
+.away { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 12px 0; padding: 8px 10px;
+  border: 1px solid var(--border); border-left: 3px solid var(--warn, #d97706); border-radius: 12px; background: var(--panel); font-size: 13px; }
+.away[hidden] { display: none; }
+.away-text { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; }
+.away-text span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.away-who { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; background: var(--panel-2); }
+.away-who button { font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; color: var(--muted); }
+.away-who button.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 .icon { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); flex: none; }
 .icon:active { background: var(--panel-2); }
 .icon svg { width: 22px; height: 22px; }

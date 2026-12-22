@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import threading
+import time
 import webbrowser
 from collections import deque
 from collections.abc import Callable
@@ -113,6 +114,7 @@ class UiState:
         self._jobs: list[dict] = []  # work going on in the background (story 187)
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
         self._watching: list[dict] = []  # things Abdoh keeps an eye on (story 191)
+        self._away: dict | None = None  # an away period (story 323)
 
     def _new_day(self) -> None:
         """Called with the lock held: a new day starts with an empty conversation."""
@@ -184,6 +186,8 @@ class UiState:
                 self._history.append(f"{MAIL_MARK}{key}\x00{json.dumps(value)}")
             elif kind == "watching":
                 self._watching = [dict(w) for w in value or []]
+            elif kind == "away":
+                self._away = dict(value) if value else None
             elif kind == "jobs":
                 self._jobs = [dict(j) for j in value or []]
             elif kind == "remote_control":  # the phone uses the mouse and keyboard, or stopped
@@ -232,6 +236,7 @@ class UiState:
                 "history": list(self._history),
                 "jobs": [dict(j) for j in self._jobs],
                 "watching": [dict(w) for w in self._watching],
+                "away": dict(self._away) if self._away else None,
                 "remote": dict(self._remote) if self._remote else None,
                 "ai_control": self._ai_control,
                 "control_mode": self._control_mode,
@@ -417,6 +422,79 @@ class AppApi:
             subprocess.Popen(["explorer", f"/select,{path}"])  # noqa: S603, S607
         else:
             self._open_path(str(path.parent))
+
+    # ----- chat apps and away replies (ABDOH_EPIC_25.md, stories 319 to 324) -----
+
+    def _chat_apps(self):
+        return getattr(self._daemon, "chat_apps", None)
+
+    def chat_apps_state(self) -> dict:
+        """The Connectors page's "Chat apps" group: each app, its state, its QR while linking."""
+        hub = self._chat_apps()
+        if hub is None:
+            return {"apps": [], "loading": True}
+        away = getattr(self._daemon, "away", None)
+        return {"apps": hub.view(), "away": away.view() if away is not None else None}
+
+    def chat_app_understood(self, app_id) -> dict:
+        hub = self._chat_apps()
+        if hub is None:
+            return {"ok": False, "error": "Abdoh is still starting."}
+        hub.understood(str(app_id or ""))
+        return {"ok": True}
+
+    def chat_app_link(self, app_id) -> dict:
+        hub = self._chat_apps()
+        if hub is None:
+            return {"ok": False, "error": "Abdoh is still starting."}
+        return hub.link(str(app_id or ""))
+
+    def chat_app_unlink(self, app_id) -> dict:
+        hub = self._chat_apps()
+        if hub is None:
+            return {"ok": False, "error": "Abdoh is still starting."}
+        return hub.unlink(str(app_id or ""))
+
+    def chat_app_permission(self, app_id, permission) -> dict:
+        """From the page (the user's own choice): any permission."""
+        hub = self._chat_apps()
+        if hub is None:
+            return {"ok": False, "error": "Abdoh is still starting."}
+        return hub.set_permission(str(app_id or ""), str(permission or ""))
+
+    def away_start(self, form=None) -> dict:
+        """The away form: {text, until ("YYYY-MM-DD HH:MM" or ""), audience, apps}."""
+        from abdoh.chat_apps.away import CONTACTS, EVERYONE, until_of
+
+        away = getattr(self._daemon, "away", None)
+        hub = self._chat_apps()
+        if away is None or hub is None:
+            return {"ok": False, "error": "Abdoh is still starting."}
+        form = form if isinstance(form, dict) else {}
+        apps = [a for a in form.get("apps") or [] if a in hub.linked()] or hub.linked()
+        if not hub.linked():
+            return {"ok": False, "error": "Link WhatsApp or Telegram first."}
+        audience = EVERYONE if form.get("audience") == EVERYONE else CONTACTS
+        until = until_of(str(form.get("until") or ""), time.time())
+        said = away.start(str(form.get("text") or ""), until, audience, apps)
+        return {
+            "ok": said.startswith("Done"),
+            "said": said,
+            "error": "" if said.startswith("Done") else said,
+        }
+
+    def away_audience(self, audience) -> dict:
+        away = getattr(self._daemon, "away", None)
+        if away is None:
+            return {"ok": False}
+        said = away.set_audience(str(audience or ""))
+        return {"ok": said.startswith("Okay"), "said": said}
+
+    def away_back(self) -> dict:
+        away = getattr(self._daemon, "away", None)
+        if away is None:
+            return {"ok": False}
+        return {"ok": True, "said": away.back()}
 
     def stop_watch_for(self, watch_id: str) -> None:
         """Stop keeping an eye on something (story 191)."""

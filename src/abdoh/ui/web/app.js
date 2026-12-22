@@ -1083,11 +1083,17 @@ function renderWatching(items) {
   watchShown = items || [];
   renderJobs();
 }
+/* An away period (ABDOH_EPIC_25.md, story 323): with the jobs, until it ends. */
+let awayShown = null;
+function renderAway(view) {
+  awayShown = view || null;
+  renderJobs();
+}
 function renderJobs(items) {
   if (items) jobsShown = items.map((j) => ({ ...j, seen: Date.now() }));
   const box = $("#jobs");
   if (!box) return;
-  box.hidden = !jobsShown.length && !watchShown.length;
+  box.hidden = !jobsShown.length && !watchShown.length && !awayShown;
   const long = (seconds) => (seconds < 60 ? "less than a minute" : `${Math.round(seconds / 60)} min`);
   box.replaceChildren(...jobsShown.map((job) => {
     const seconds = job.status === "running" ? job.seconds + (Date.now() - job.seen) / 1000 : job.seconds;
@@ -1103,7 +1109,18 @@ function renderJobs(items) {
     el("span", { class: "job-dot", "aria-hidden": "true" }),
     el("div", { class: "job-text" }, el("span", { class: "job-title", title: watch.what }, watch.what),
       el("span", { class: "job-step", title: watch.last || "" }, `Keeping an eye on it · every ${watch.every}${watch.last ? ` · ${watch.last}` : ""}`)),
-    el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_watch_for", watch.id); } }, "Stop"))));
+    el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_watch_for", watch.id); } }, "Stop"))),
+  ...(awayShown ? [el("div", { class: "job", "data-status": "away" },
+    el("span", { class: "job-dot", "aria-hidden": "true" }),
+    el("div", { class: "job-text" }, el("span", { class: "job-title" }, `Away ${awayShown.when} · ${awayShown.audience === "everyone" ? "everyone" : "contacts only"}`),
+      el("span", { class: "job-step", title: awayShown.answered.join(", ") },
+        `“${awayShown.text}” · ${awayShown.count} got your reply${awayShown.count ? `: ${awayShown.answered.join(", ")}` : ""}`)),
+    el("button", { class: "btn small", type: "button", title: "Who gets it: change it on the Connectors page", onclick: () => showPage("connectors") }, "Change"),
+    el("button", { class: "btn small", type: "button", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      const r = await call("away_back");
+      if (r && r.said) toast(r.said);
+    } }, "I'm back"))] : []));
   clearInterval(jobsTimer);
   if (jobsShown.some((j) => j.status === "running")) jobsTimer = setInterval(() => renderJobs(), 30000);
 }
@@ -1240,6 +1257,7 @@ const HANDLERS = {
   history_replace: replaceHistory,
   jobs: renderJobs,
   watching: renderWatching,
+  away: renderAway,
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
@@ -1413,6 +1431,7 @@ async function start() {
   const state = boot.state || {};
   (state.history || []).forEach(addHistory);
   watchShown = state.watching || [];
+  awayShown = state.away || null;
   renderJobs(state.jobs || []);
   if (state.claude) setClaude(state.claude);
   if (state.wake) setWake(state.wake);

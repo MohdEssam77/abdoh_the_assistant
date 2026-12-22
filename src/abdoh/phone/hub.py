@@ -80,7 +80,8 @@ KINDS = frozenset(
     {"history", "history_replace", "status", "activity", "claude", "mode", "phone_say",
      "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step", "phone_image",
      "phone_note", "phone_file", "board", "board_picture", "phone_live",
-     "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify"}
+     "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify",
+     "away"}
 )  # fmt: skip
 
 
@@ -220,6 +221,7 @@ class PhoneHub:
         self._status = ""
         self._ai: dict = {}
         self._mode = ""
+        self._away: dict | None = None  # an away period (ABDOH_EPIC_25.md, story 323)
         self._theme = str(theme or "system")
         self._speak = False  # the phone whose request is being answered speaks replies
         self._asker = ""  # ... and its id: the events of that answer are for it
@@ -331,6 +333,9 @@ class PhoneHub:
                 self._said.append((self._clock(), text))
                 audio = self._render(text)
                 self._add({"type": "say", "text": text, "audio": audio, "for": self._asker})
+        elif kind == "away":
+            self._away = dict(value) if value else None
+            self._add({"type": "away", "away": self._away})
         elif kind == "phone_aside":
             self._add({"type": "aside", "text": str(value or "")})
         elif kind == "phone_question":  # the text, or {"text", "for"} (not an answer's)
@@ -575,6 +580,7 @@ class PhoneHub:
                 "ai": dict(self._ai),
                 "mode": self._mode,
                 "theme": self._theme,
+                "away": dict(self._away) if self._away else None,
             }
 
     def events(
@@ -1090,7 +1096,9 @@ class PhoneHub:
             raise PhoneError("That button doesn't do anything.")
         if kind == "mode" and value and value not in self.controls()["modes"]:
             raise PhoneError("That mode is gone. Open the controls again.")
-        if kind not in ("mode", "media", "lock"):
+        if kind == "away" and value not in ("back", "contacts", "everyone"):
+            raise PhoneError("That button doesn't do anything.")
+        if kind not in ("mode", "media", "lock", "away"):
             raise PhoneError("That button doesn't do anything.")
         self._speak, self._asker = bool(speak), phone
         self.bus.request("phone_control", {"kind": kind, "value": value, "phone": phone})

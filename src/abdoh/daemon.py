@@ -231,6 +231,7 @@ class Daemon:
             self.cfg.app_dir, self._check_watch, self._watch_turned_yes,
             on_change=lambda items: self.bus.emit("watching", items),
         )  # fmt: skip
+        self.chat_apps, self.away = self._make_chat_apps()  # WhatsApp, Telegram (story 319)
         self._board_text = ""  # and what's on it
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
@@ -1109,8 +1110,72 @@ class Daemon:
 
     # ----- Abdoh's own browser (ABDOH_EPIC_16.md) -----
 
+    # ----- chat apps (ABDOH_EPIC_25.md, stories 319 to 324) -----
+
+    def _make_chat_apps(self):
+        """WhatsApp and Telegram through their web pages in Abdoh's browser, and the away
+        replies. Nothing opens until one is linked (and Abdoh runs)."""
+        from abdoh.chat_apps import ChatApps, set_current
+        from abdoh.chat_apps.away import Away
+
+        profiles = self.cfg.app_dir / "browser" / "chat-apps"
+
+        def opener(profile, url, on_change):
+            return self.browser_manager().backend.open_app(profile, url, on_change)
+
+        def web(module: str):
+            def make():
+                import importlib
+
+                from abdoh.chat_apps.web import WebChatApp
+
+                site = importlib.import_module(f"abdoh.chat_apps.{module}").SITE
+                return WebChatApp(site, opener, profiles)
+
+            return make
+
+        hub = ChatApps(self.cfg.app_dir, {"whatsapp": web("whatsapp_web"),
+                                          "telegram": web("telegram_web")})  # fmt: skip
+        hub.on_change = lambda: self.bus.emit("chat_apps", None)
+        away = Away(self.cfg.app_dir, hub, self._is_contact, self._away_ended,
+                    on_change=lambda view: self.bus.emit("away", view))  # fmt: skip
+        hub.listen(self._chat_news)
+        set_current(hub, away)
+        self.router.chat_apps, self.router.away = hub, away
+        return hub, away
+
+    def _is_contact(self, name: str) -> bool:
+        """Is this name in the user's Google Contacts (an away reply for contacts only)?"""
+        from rapidfuzz import fuzz
+
+        contacts = self.router._contacts()
+        if contacts is None or not name:
+            return False
+        want = name.casefold()
+        return any(fuzz.WRatio(want, str(p.get("name") or "").casefold()) >= 92
+                   for p in contacts.people())  # fmt: skip
+
+    def _away_ended(self, words: str) -> None:
+        log.info("Abdoh (away): %s", words)
+        self.bus.emit("history", f"Abdoh: {words}")
+        self.to_phones(words, "Abdoh", "away")
+        self.say_later(words, sound="notice")
+
+    def _chat_news(self, app_id: str, chat, messages) -> None:
+        """New messages: the watches about messages are checked now, with them."""
+        from abdoh.chat_apps import APPS
+
+        if chat.kind == "self":
+            return
+        lines = [f"{APPS.get(app_id, app_id)}, {chat.name}"
+                 f"{' (group)' if chat.group else ''}: {m.sender}: {m.text[:400]}"
+                 for m in messages]  # fmt: skip
+        self.watching.nudge("\n".join(lines), [chat.name, APPS.get(app_id, app_id)])
+
     def _close_browser(self) -> None:
         """Abdoh stops: no browser is left running, holding a profile."""
+        if getattr(self, "chat_apps", None) is not None:
+            self.chat_apps.close()
         paused, self._browser_paused = self._browser_paused, None
         if paused is not None:
             paused.cancel()
@@ -2331,9 +2396,12 @@ class Daemon:
         text = " ".join(spoken)
         if text:
             log.info("Abdoh: %s", text)
-            asked = getattr(self.router, "_yes_asked", None) is not None
+            pending = getattr(self.router, "_yes_asked", None)
+            asked = pending is not None
             if not self._quiet_turn or asked:
                 self.bus.emit("history", f"Abdoh: {text}")
+            if asked and self._phone_turn:  # "Send it?": Yes and No on the phone too
+                self.bus.emit("phone_question", getattr(pending, "question", "") or text)
         if first is not None:
             total = time.perf_counter() - started
             log.info("Timing: Claude began after %.1fs, reply spoken after %.1fs", first, total)
@@ -2903,6 +2971,7 @@ class Daemon:
                 log.exception("Couldn't check the reminders")
         self._brief_by_itself()
         self.watching.tick()
+        self.away.tick()  # an away period ends at its time
         self._tick_routines(slept=slept)
         self._keep_sites_signed_in(wall)
         self._recheck_connectors(wall)
@@ -3290,6 +3359,10 @@ class Daemon:
         alone = (lambda: apart(self.ROUTINE_CHECK_SECONDS)) if apart is not None else nullcontext
         if routine.watch:
             return self._check_connector(routine, state, alone)
+        chats = [s for s in routine.sources
+                 if s.split(":", 1)[0].strip().lower() in ("whatsapp", "telegram")]  # fmt: skip
+        if chats:
+            return self._check_chat(routine, state, chats[0], alone)
         sites = [s.split(":", 1)[1] for s in routine.sources if s.startswith("browser:")]
         if sites:
             return self._check_site(routine, state, sites[0], alone)
@@ -3352,6 +3425,47 @@ class Daemon:
             answer = self._ask_apart(prompt).strip()
         if not answer or answer.strip(" .\"'").upper() == "NOTHING":
             quiet = f"{item['name']} changed, nothing that matters."
+            return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=quiet)
+        news = " ".join(answer.split())[:600]
+        return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=news,
+                                  news=news, matched_once=routine.mode == "once")  # fmt: skip
+
+    def _check_chat(self, routine, state, source: str, alone):
+        """A routine on a chat app (story 322): `whatsapp:unread` (the unread chats, without
+        opening them) or `whatsapp:<chat>` (its last messages). Read only; the same as last
+        time ends it there (no AI); something new goes to the AI with the routine's wish."""
+        import hashlib
+
+        from abdoh.chat_apps import APPS
+        from abdoh.chat_apps.actions import lookup as chat_lookup
+        from abdoh.routines import RoutineCheckResult, connector_change_prompt
+
+        app, _, which = source.partition(":")
+        which = which.strip()
+        name = APPS.get(app.strip().lower(), app)
+        if which.lower() in ("", "unread", "all"):
+            what, text = chat_lookup(self.chat_apps, f"list | {app}")
+        else:
+            what, text = chat_lookup(self.chat_apps, f"read | {app} | {which} | 30")
+        if text.startswith("(") and len(text) < 300:  # it couldn't be read: why
+            return RoutineCheckResult(ok=False, tell_failure=True, summary=text.strip("()"))
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest == state.last_hash:
+            return RoutineCheckResult(
+                ok=True, content_hash=digest, summary=f"Nothing new in {what}."
+            )
+        if not state.last_hash:
+            first = f"Watching {what}: I'll say what's new."
+            return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=first)
+        if self.router.brain is None:
+            return RoutineCheckResult(ok=False, summary="No AI is connected to read it.")
+        cut = self.ROUTINE_RESULT_CHARS
+        prompt = connector_change_prompt(routine.what, name, state.last_text[:cut], text[:cut],
+                                         notes=routine.notes)  # fmt: skip
+        with alone():
+            answer = self._ask_apart(prompt).strip()
+        if not answer or answer.strip(" .\"'").upper() == "NOTHING":
+            quiet = f"New in {what}, nothing that matters."
             return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=quiet)
         news = " ".join(answer.split())[:600]
         return RoutineCheckResult(ok=True, content_hash=digest, text=text, summary=news,
@@ -3526,13 +3640,18 @@ class Daemon:
             with apart(CHECK_SECONDS) if apart is not None else nullcontext():
                 return "".join(brain.stream(prompt))
 
-        return run_check(ask, self._watch_lookup, watch.what, watch.every)
+        return run_check(ask, self._watch_lookup, watch.what, watch.every, news=watch.news)
 
     def _watch_lookup(self, kind: str, arg: str) -> str:
         """A check's look-up in the mail or the calendar (never a change)."""
         from abdoh.google.act import calendar_lookup, mail_lookup
 
         try:
+            if kind == "chat":
+                from abdoh.chat_apps.actions import lookup as chat_lookup
+
+                what, text = chat_lookup(self.chat_apps, arg)
+                return f"[{what}]\n{text}"
             if kind == "mail":
                 gmail = self.router._gmail()
                 what, text = mail_lookup(gmail, arg) if gmail else ("your email", "(not connected)")
@@ -4045,6 +4164,10 @@ class Daemon:
         computer = getattr(self.router, "computer", None)
         log.info("The phone's controls: %s %s", kind, arg)
         try:
+            if kind == "away":  # the phone's away banner: back, or who gets it
+                said = self.away.back() if arg == "back" else self.away.set_audience(arg)
+                self.to_phones(said, "Abdoh", "away")
+                return
             if kind == "mode":
                 with self._handle_lock:  # its question (screens missing) goes to the phone
                     self._phone_turn = True
@@ -4120,6 +4243,7 @@ class Daemon:
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()
+        self.chat_apps.start()  # the linked chat apps' pages, watched while Abdoh runs
         threading.Thread(
             target=self.calendar_heads_up.run,
             args=(self.stop_event,),

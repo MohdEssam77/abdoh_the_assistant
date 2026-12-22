@@ -133,6 +133,7 @@ def no_answer_judge(monkeypatch):
     """No test's yes is judged by an AI unless it sets its own judge (a daemon built in an
     earlier test never leaves its judge behind)."""
     monkeypatch.setattr("abdoh.system_skills._judge", None)
+    monkeypatch.setattr("abdoh.chat_apps._CURRENT", [None, None])  # and no chat apps linked
 
 
 @pytest.fixture(autouse=True)

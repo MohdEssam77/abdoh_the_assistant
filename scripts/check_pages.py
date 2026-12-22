@@ -13,14 +13,15 @@ Usage: python scripts/check_pages.py   (exits 1 when it found one)
 import asyncio
 import re
 import sys
+from pathlib import Path
 
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
 
 PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
          "permissions", "connectors", "connectors&connectors=none", "settings",
-         "catalog"]  # fmt: skip
-PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls"]
+         "catalog", "connectors&chats=linking", "home&away", "connectors&away"]  # fmt: skip
+PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls", "away"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
                "settings=voice", "settings=phone", "settings=themes",
@@ -834,6 +835,85 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+CHAT_FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "chat_apps"
+# What each site's scripts must read from its saved pages (ABDOH_EPIC_25.md, stories 320, 324).
+CHAT_EXPECTED = {
+    ("whatsapp", "whatsapp_qr.html", "state"): "qr",
+    ("whatsapp", "whatsapp_phone.html", "state"): "phone",
+    ("whatsapp", "whatsapp_list.html", "state"): "linked",
+    ("whatsapp", "whatsapp_changed.html", "chats"): None,
+    ("whatsapp", "whatsapp_list.html", "chats"): [
+        {"id": "Sam Example", "name": "Sam Example", "unread": 2,
+         "preview": "Are you coming tonight?", "kind": "unknown"},
+        {"id": "Football Group", "name": "Football Group", "unread": 12,
+         "preview": "Lee: Saturday at 5?", "kind": "group"},
+        {"id": "+49 151 0000000", "name": "+49 151 0000000", "unread": 0,
+         "preview": "Hi, is this the bike for sale?", "kind": "unknown"},
+    ],
+    ("whatsapp", "whatsapp_list.html", "current"): {
+        "name": "Sam Example", "kind": "private", "composer": True},
+    ("whatsapp", "whatsapp_group.html", "current"): {
+        "name": "Football Group", "kind": "group", "composer": True},
+    ("telegram", "telegram_qr.html", "state"): "qr",
+    ("telegram", "telegram_list.html", "state"): "linked",
+    ("telegram", "telegram_list.html", "current"): {
+        "name": "Sam Example", "kind": "private", "composer": True},
+}  # fmt: skip
+
+
+async def check_chat_sites(browser, gate: asyncio.Semaphore) -> list[str]:
+    """Each chat app's page scripts on its saved pages: they read what's there, mark a chat to
+    open, know a sent message from one still waiting, and say when the page changed."""
+    import json
+
+    from abdoh.chat_apps import telegram_web, whatsapp_web
+
+    sites = {"whatsapp": whatsapp_web.SITE, "telegram": telegram_web.SITE}
+    found: list[str] = []
+
+    def same(got, want, where):
+        if got != want:
+            found.append(f"Chat apps: {where} gave {json.dumps(got)}, not {json.dumps(want)}")
+
+    async with gate:
+        context = await browser.new_context()
+        page = await context.new_page()
+        for (app, fixture, script), want in CHAT_EXPECTED.items():
+            await page.set_content((CHAT_FIXTURES / fixture).read_text("utf-8"))
+            got = await page.evaluate(sites[app].js[script])
+            same(got, want, f"{app} {script}() on {fixture}")
+        wa, tg = sites["whatsapp"], sites["telegram"]
+        await page.set_content((CHAT_FIXTURES / "whatsapp_list.html").read_text("utf-8"))
+        messages = await page.evaluate(wa.js["messages"], 3)
+        same([[m["sender"], m["text"], m["kind"], m["from_me"]] for m in messages],
+             [["me", "Hi Sam", "text", True], ["Sam Example", "Are you coming tonight?", "text",
+                                                  False], ["", "", "voice", False]],
+             "whatsapp messages(3)")  # fmt: skip
+        same(await page.evaluate(wa.js["sent"], "Hi Sam"), "sent", "whatsapp sent()")
+        same(await page.evaluate(wa.js["mark"], "Football Group"), True, "whatsapp mark()")
+        same(await page.locator('[data-abdoh-target="1"]').count(), 1, "whatsapp marked rows")
+        same(await page.evaluate(wa.js["mark"], "Nobody"), False, "whatsapp mark(Nobody)")
+        same(await page.evaluate(wa.js["watch"]), True, "whatsapp watch()")
+        await page.set_content((CHAT_FIXTURES / "whatsapp_group.html").read_text("utf-8"))
+        same(await page.evaluate(wa.js["sent"], "I'll be late"), "pending", "whatsapp pending")
+        await page.set_content((CHAT_FIXTURES / "telegram_list.html").read_text("utf-8"))
+        chats = await page.evaluate(tg.js["chats"])
+        same([[c["name"], c["unread"], c["kind"], c["preview"]] for c in chats],
+             [["Sam Example", 2, "private", "Are you coming tonight?"],
+              ["Football Group", 12, "group", "Lee: Saturday at 5?"],
+              ["Saved Messages", 0, "self", "a note"]], "telegram chats()")  # fmt: skip
+        messages = await page.evaluate(tg.js["messages"], 10)
+        same([[m["sender"], m["text"], m["kind"], m["from_me"]] for m in messages],
+             [["Sam Example", "Hey!", "text", False], ["me", "Hi Sam", "text", True],
+              ["Sam Example", "Are you coming tonight?", "text", False],
+              ["Sam Example", "", "voice", False]], "telegram messages()")  # fmt: skip
+        same(await page.evaluate(tg.js["sent"], "Hi Sam"), "sent", "telegram sent()")
+        same(await page.evaluate(tg.js["mark"], "Football Group"), True, "telegram mark()")
+        same(await page.evaluate(tg.js["watch"]), True, "telegram watch()")
+        await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -865,6 +945,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_cloud_stop(browser, gate, at)
         found += await check_git_chip(browser, gate, at)
         found += await check_update_bar(browser, gate, at)
+        found += await check_chat_sites(browser, gate)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

@@ -367,6 +367,35 @@ class _Context:
     idle_since: float = (
         0.0  # when a headless context became idle (closed after HEADLESS_IDLE_SECONDS)
     )
+    app: bool = False  # an app's own tab (a chat app's web page): kept open, its own rules
+
+
+class AppTab:
+    """A page Abdoh keeps open for an app (WhatsApp Web, Telegram Web: chat_apps/web.py), in
+    its own headless browser on its own profile. The site is the app itself, so its requests
+    aren't filtered like a browsing session's. Every call runs on the browser's worker."""
+
+    def __init__(self, backend: PlaywrightBackend, key: str):
+        self._backend = backend
+        self.key = key
+
+    def run(self, fn: Callable[[Any], Any], timeout: float = 60.0) -> Any:
+        """`fn(page)` on the worker: what it returns."""
+
+        def work():
+            c = self._backend._contexts.get(self.key)
+            if c is None or not c.app:
+                raise RuntimeError("The app's page is closed.")
+            pages = c.ctx.pages
+            return fn(pages[0] if pages else c.ctx.new_page())
+
+        return self._backend._call(work, timeout=timeout)
+
+    def close(self) -> None:
+        try:
+            self._backend._call(lambda: self._backend._close_context(self.key), timeout=30.0)
+        except Exception:
+            log.debug("Couldn't close an app's page", exc_info=True)
 
 
 @dataclass
@@ -467,6 +496,7 @@ class PlaywrightBackend(BrowserBackend):
         for key, c in list(self._contexts.items()):
             if (
                 c.headless
+                and not c.app
                 and not c.sessions
                 and c.idle_since
                 and now - c.idle_since > HEADLESS_IDLE_SECONDS
@@ -681,6 +711,27 @@ class PlaywrightBackend(BrowserBackend):
 
     # ----- sessions: reading -----
 
+    def open_app(self, profile_dir: Path, url: str, on_change: Callable[[], None]) -> AppTab:
+        """An app's page (chat_apps/web.py), opened at `url` and kept open; the page calls
+        `window.abdohChanged()` when something in it changed, and `on_change()` runs (on the
+        worker: it should only note it)."""
+        key = str(Path(profile_dir).resolve())
+
+        def work() -> AppTab:
+            c = self._contexts.get(key)
+            if c is None:
+                Path(key).mkdir(parents=True, exist_ok=True)
+                ctx = self._launch(Path(key), headless=True)
+                c = self._contexts[key] = _Context(ctx, headless=True, profile_dir=Path(key),
+                                                   app=True)  # fmt: skip
+                ctx.expose_binding("abdohChanged", lambda source, *args: on_change())
+            page = c.ctx.pages[0] if c.ctx.pages else c.ctx.new_page()
+            if not page.url.startswith(url):
+                page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            return AppTab(self, key)
+
+        return self._call(work, timeout=90.0)
+
     def open_session(self, profile_dir: Path, *, allowed_origins: list[str] = (),
                      read_only: bool = True, use_interactive: bool = False,
                      download_dir: Path | None = None) -> str:  # fmt: skip
@@ -688,6 +739,8 @@ class PlaywrightBackend(BrowserBackend):
 
         def work() -> str:
             c = self._contexts.get(key)
+            if c is not None and c.app:
+                raise ProfileBusy("That profile is an app's own page.")
             if c is not None and not c.headless and not use_interactive:
                 raise ProfileBusy("Abdoh's browser window is open on this profile.")
             if c is None:
