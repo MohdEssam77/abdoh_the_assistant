@@ -57,6 +57,8 @@ STUCK_NOTE = (
 )
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
 TIDY_SECONDS = 30.0  # how often keep_tidy looks for those, and for usage to ask again
+TIDY_FIRST_SECONDS = 5.0  # its first look: the accounts are known by then
+EXE_SECONDS = 30.0  # where Claude Code was found is kept this long (looking takes milliseconds)
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
 CLOUD_SUMMARY_CHARS = 8_000  # a cloud task's first words fit on a command line
@@ -519,6 +521,7 @@ class Codoh:
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
         self.terminals = TerminalManager()
         self._find_code = find_code or find_claude_code
+        self._claude_found: tuple = (None, "", 0.0)  # Claude Code: (path, configured, when)
         self._make_claude = make_claude or ClaudeChat
         self._make_codex = make_codex or CodexChat
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
@@ -549,7 +552,7 @@ class Codoh:
         self._now = clock_fn
         self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
         self._usage_asked_at = -1e9
-        self._usage_kept_at = -1e9  # the free usages, kept fresh (_keep_usage)
+        self._usage_kept_at: dict[str, float] = {}  # the free usages, kept fresh (_keep_usage)
         self._agy_asking = False  # `agy usage --json` runs now (story 305)
         self._agy_asked_at = -1e9
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
@@ -596,6 +599,7 @@ class Codoh:
         self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
         self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
         self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
+        self._theme_folders: dict[str, bool] = {}  # folder -> it's the own themes' (state())
         global _ACTIVE
         _ACTIVE = self
 
@@ -615,7 +619,15 @@ class Codoh:
         return (account, model) if account else None
 
     def claude_exe(self):
-        return self._find_code(_cfg_code_path(self.cfg))
+        """Claude Code's program, or None. Where it was found is kept a little while (as long
+        as it's there): every look at the chat list needs it, several times."""
+        configured, now = _cfg_code_path(self.cfg), time.monotonic()
+        path, asked, at = self._claude_found
+        if path and asked == configured and now - at < EXE_SECONDS and Path(path).is_file():
+            return path
+        path = self._find_code(configured)
+        self._claude_found = (path, configured, now)
+        return path
 
     def accounts(self) -> dict:
         """Whose plans Codoh can use now: {account: {ready, why, plan, setup?}}. `setup`: the
@@ -825,13 +837,13 @@ class Codoh:
     def _keep_usage(self, ready: dict) -> None:
         """Usage ready before the panel opens: the free ones (Antigravity, OpenRouter) asked at
         start and every few minutes, in the background (Claude and Codex say it as they work)."""
-        if self._now() - self._usage_kept_at < USAGE_KEEP_SECONDS:
-            return
-        self._usage_kept_at = self._now()
-        if (ready.get("gemini") or {}).get("ready"):
-            self._ask_agy_usage()
-        if (ready.get("openrouter") or {}).get("ready"):
-            self._ask_credits()
+        for account, ask in (("gemini", self._ask_agy_usage), ("openrouter", self._ask_credits)):
+            if not (ready.get(account) or {}).get("ready"):
+                continue  # not connected, or not known yet (the first seconds): looked at again
+            if self._now() - self._usage_kept_at.get(account, -1e9) < USAGE_KEEP_SECONDS:
+                continue
+            self._usage_kept_at[account] = self._now()
+            ask()
 
     def _usage_top(self) -> dict | None:
         """The window closest to its limit, from what the AIs said (never asks anyone)."""
@@ -1069,19 +1081,23 @@ class Codoh:
         fresh, with the window open or not (the app starts this; tests don't)."""
 
         def loop() -> None:
-            while True:
-                for job in (self.prune_checkpoints, self._close_idle,
-                            lambda: self._keep_usage(self.accounts())):  # fmt: skip
-                    try:
-                        job()
-                    except Exception:
-                        log.debug("Codoh: couldn't tidy up", exc_info=True)
-                if stop.wait(every):
-                    return
+            pause = min(every, TIDY_FIRST_SECONDS)
+            while not stop.wait(pause):
+                self.tidy()
+                pause = every
 
         thread = threading.Thread(target=loop, name="codoh-tidy", daemon=True)
         thread.start()
         return thread
+
+    def tidy(self) -> None:
+        """One round of keep_tidy."""
+        for job in (self.prune_checkpoints, self._close_idle,
+                    lambda: self._keep_usage(self.accounts())):  # fmt: skip
+            try:
+                job()
+            except Exception:
+                log.debug("Codoh: couldn't tidy up", exc_info=True)
 
     def asking(self) -> dict[str, dict]:
         """The chats that wait for the user's OK or answer, and what for: the one that asked last
@@ -1195,6 +1211,9 @@ class Codoh:
         chats, and it isn't one of the user's projects."""
         from codoh import custom_themes
 
+        known = self._theme_folders.get(str(path))
+        if known is not None:
+            return known
         root = getattr(self, "_themes_root", None)
         if root is None:
             try:
@@ -1204,7 +1223,8 @@ class Codoh:
             except (AttributeError, OSError, TypeError):
                 return False
         try:
-            return str(path.resolve()).casefold() == root
+            found = self._theme_folders[str(path)] = str(path.resolve()).casefold() == root
+            return found
         except OSError:
             return False
 

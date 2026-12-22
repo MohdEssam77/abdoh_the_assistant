@@ -48,6 +48,24 @@ def test_agents_nobody_uses_are_closed_with_the_window_closed(world, monkeypatch
     assert agent.closed and not thread.is_alive()
 
 
+def test_claude_code_is_looked_for_once_while_its_there(world, monkeypatch):
+    codoh, looked = world.codoh, []
+    exe = world.tmp_path / "claude.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(codoh, "_find_code", lambda path="": looked.append(path) or exe)
+    for _ in range(5):
+        assert codoh.state()["accounts"]["claude"]["ready"]
+    assert looked == [""]
+    world.cfg.code_path = str(exe)  # another one in the settings: looked for at once
+    assert codoh.claude_exe() == exe and looked == ["", str(exe)]
+    exe.unlink()  # gone (uninstalled): looked for again, not trusted
+    monkeypatch.setattr(codoh, "_find_code", lambda path="": None)
+    assert codoh.claude_exe() is None and not codoh.accounts()["claude"]["ready"]
+    exe.write_bytes(b"")  # installed: seen at the next look
+    monkeypatch.setattr(codoh, "_find_code", lambda path="": exe)
+    assert codoh.accounts()["claude"]["ready"]
+
+
 def test_a_claude_code_without_models_isnt_started_again_and_again(world, monkeypatch):
     codoh, tries = world.codoh, []
     monkeypatch.setattr(codoh, "_probe", lambda exe, folder: tries.append(exe))
