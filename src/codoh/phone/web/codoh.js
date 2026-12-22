@@ -248,16 +248,19 @@ window.PhoneCodoh = (() => {
     });
   }
 
-  function ask(title, value = "", placeholder = "") {
+  /* `long`: a text of several lines (a message), which Enter doesn't end. */
+  function ask(title, value = "", placeholder = "", long = false) {
     return new Promise((done) => {
-      const input = el("input", { class: "pc-input", value, placeholder, "aria-label": title });
+      const input = long ? el("textarea", { class: "pc-input", rows: Math.min(10, Math.max(3, value.split("\n").length + 1)), placeholder, "aria-label": title })
+        : el("input", { class: "pc-input", value, placeholder, "aria-label": title });
+      if (long) input.value = value;
       const s = sheet(title, input, {
         actions: [
           el("button", { class: "pc-b", type: "button", onclick: () => { s.shut(); done(null); } }, "Cancel"),
           el("button", { class: "pc-b primary", type: "button", onclick: () => { s.shut(); done(input.value.trim()); } }, "OK"),
         ],
       });
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { s.shut(); done(input.value.trim()); } });
+      if (!long) input.addEventListener("keydown", (e) => { if (e.key === "Enter") { s.shut(); done(input.value.trim()); } });
       setTimeout(() => input.focus(), 250);
     });
   }
@@ -1530,7 +1533,7 @@ window.PhoneCodoh = (() => {
           P.running ? { label: "Send now", line: "Add it to the running task", icon: "up", run: () => op({ op: "send_now", entry: e.id }) } : null,
           { label: "Edit", icon: "file", run: async () => {
             await op({ op: "hold", entry: e.id });
-            const t = await ask("Edit the message", e.text);
+            const t = await ask("Edit the message", e.text, "", true);
             if (t && t.trim() && t.trim() !== e.text) op({ op: "edit", entry: e.id, text: t });
             else op({ op: "release", entry: e.id });
           } },

@@ -5974,10 +5974,13 @@
   }
 
   /* While it's edited the message waits: the reply ending doesn't send the queue until the
-     edit is kept (Enter, or clicking away) or dropped (Esc). */
+     edit is kept (Enter, or clicking away) or dropped (Esc). Its lines stay lines. */
   function editQueued(span, q) {
     if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
-    const input = el("input", { class: "input cx-queue-edit", value: q.text, "aria-label": "Edit the queued message" });
+    const input = el("textarea", { class: "input cx-queue-edit", rows: 1, "aria-label": "Edit the queued message" });
+    const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight + 2, 180)}px`; };
+    input.value = q.text;
+    input.addEventListener("input", fit);
     const chatId = C.chatId;
     let finished = false;
     call("codoh_queue_hold", chatId, q.id, true);
@@ -5996,11 +5999,12 @@
       poll(true);
     };
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); done(true); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(true); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
     });
     input.addEventListener("blur", () => { if (input.isConnected) done(true); });
     span.replaceWith(input);
+    fit();
     input.focus();
     input.select();
   }

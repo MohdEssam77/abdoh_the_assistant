@@ -858,6 +858,27 @@ async def check_box_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return [f"Codoh: {line}" for line in found]
 
 
+async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A queued message of several lines keeps them when it's edited."""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        await page.goto(f"{at['codoh']}?demo&chat=demo-busy", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        words, editor = page.locator(".cx-queue-text").first, page.locator(".cx-queue-edit")
+        await words.dblclick()
+        await editor.fill("The first line")
+        await editor.press("End")
+        await editor.press("Shift+Enter")
+        await page.keyboard.type("and the second")
+        await page.keyboard.press("Enter")
+        await words.dblclick()
+        text = await editor.input_value()
+        await context.close()
+    want = "The first line\nand the second"
+    return [] if text == want else [f"Codoh: an edited queued message became {text!r}"]
+
+
 async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
     found: list[str] = []
@@ -1096,8 +1117,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         steps = [check_box, check_tall_box, check_whole_file, check_refresh, check_preview_tabs,
                  check_watch_dialog, check_slash_menu, check_context, check_skills,
                  check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
-                 check_palette, check_recall, check_reply, check_box_stays, check_cloud_stop,
-                 check_git_chip, check_update_bar]  # fmt: skip
+                 check_palette, check_recall, check_reply, check_box_stays, check_queue_edit,
+                 check_cloud_stop, check_git_chip, check_update_bar]  # fmt: skip
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
