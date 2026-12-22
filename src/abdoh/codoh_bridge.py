@@ -45,6 +45,8 @@ DONE_WORDS: dict[str, str] = {
     "stop": "stopped Codoh",
     "skip": "skipped the step in Codoh",
     "to": "told that agent in Codoh",
+    "cloud": "did it in Codoh's cloud task",
+    "customize": "asked Codoh to change itself",
 }
 
 

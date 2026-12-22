@@ -840,3 +840,50 @@ def test_stop_never_pretends_for_a_cloud_task_it_cant_stop(cloudy):
     from codoh.engine import voice
 
     assert "claude.ai" in voice.act(cloudy.codoh, "stop").said
+
+
+# ----- Abdoh can do it all by voice (story 327A) -----
+
+
+def test_by_voice_set_the_place_and_bring_back(cloudy, monkeypatch):
+    from codoh.engine import report, voice
+
+    cid = cloudy.new_chat()
+    cloudy.codoh.viewing = cid
+    assert voice.act(cloudy.codoh, "set | in the cloud").said == ""
+    assert cloudy.codoh._chat(cid).data["where"] == "cloud"
+    cloudy.codoh.send(cid, "Fix it")
+    said = report.report(cloudy.codoh, "what is it doing")
+    assert "It runs in the cloud." in said and "is working in the cloud" in said
+    assert "still working" in voice.act(cloudy.codoh, "cloud | back").said.lower()
+    assert voice.act(cloudy.codoh, "cloud | done").said == "" and FakeCloud.made[0].marked
+    FakeCloud.made[0].finish()
+    monkeypatch.setattr(cloud, "bring_back", lambda t: {"brought": "d", "stat": "1 file changed"})
+    assert voice.act(cloudy.codoh, "cloud | back").said == ""
+    assert "brought back into the folder" in report.report(cloudy.codoh, "and now?")
+    assert voice.act(cloudy.codoh, "set | run it here").said == ""
+    assert cloudy.codoh._chat(cid).data["where"] == "local"
+    assert voice.act(cloudy.codoh, "cloud | sideways").said == voice.UNKNOWN
+
+
+def test_by_voice_a_new_chat_in_the_cloud(cloudy):
+    from codoh.engine import voice
+
+    folder = cloudy.tmp_path / "portfolio"
+    folder.mkdir(exist_ok=True)
+    done = voice.act(cloudy.codoh, f"cloud | new | {folder} | Add a dark mode", roots=[])
+    assert done.said == "" and done.chat
+    assert cloudy.codoh._chat(done.chat).data["where"] == "cloud"
+    assert FakeCloud.made[-1].sent == ["Add a dark mode"]
+
+
+def test_by_voice_codoh_changes_how_it_looks(world):
+    from codoh.engine import voice
+
+    done = voice.act(world.codoh, "customize | hide the Run chip")
+    assert done.said == "" and done.chat and world.codoh.viewing == done.chat
+    chat = world.codoh._chat(done.chat)
+    assert Path(chat.data["folder"]).name == "mods"
+    assert chat.data["title"] == "Customize: hide the Run chip"
+    assert world.engines[-1].sent[-1].endswith("What the user wants: hide the Run chip")
+    assert voice.act(world.codoh, "customize |  ").said == "Say what you'd like to change."

@@ -403,6 +403,16 @@ ACTION codoh: answer | <their answer to Codoh's question>
 ACTION codoh: stop
 ACTION codoh: skip (the step running now, when Codoh runs a task in steps)
 ACTION codoh: to | <one agent or model of the chat, as they named it> | <the message for it>
+ACTION codoh: set | in the cloud (or here, or auto): where the open chat's next task runs \
+(Claude Code and Codex can work in the cloud, on a branch, even with the computer off)
+ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that works in the cloud)
+ACTION codoh: cloud | back (a finished cloud task's changes into the folder) or cloud | done \
+(they read its answer there). Stop also works for a cloud task when Codoh can stop it there; \
+when it can't, Abdoh says where to stop it.
+ACTION codoh: customize | <what to change in how Codoh looks: hide, rename or move something, \
+add a button or menu item for something Codoh already does> (their AI makes it in a chat, in \
+Codoh's Settings, Customize, where each change can be switched off; it can't change how Codoh \
+works inside)
 A message for several models ("plan it with Opus, then have Sonnet build it", "let Opus and \
 Astra discuss it") goes in new or send as they said it: Codoh makes the steps itself.
 <folder> is its full path if you know it (you may look it up), else its name as they said it. \

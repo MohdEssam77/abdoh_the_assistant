@@ -1516,7 +1516,18 @@ class Daemon:
             pictures=self._ai_pictures_now(),
             background=self.jobs.note(),
             watching="; ".join(n for n in (self.watching.note(), self._routines_note()) if n),
+            chats=self._chats_now(),
         )
+
+    def _chats_now(self) -> str:
+        """An away reply that runs, a chat app that needs the user (story 327A)."""
+        try:
+            from abdoh.chat_apps.actions import state_words
+
+            return state_words(getattr(self, "chat_apps", None), getattr(self, "away", None))
+        except Exception:
+            log.debug("Couldn't describe the chat apps", exc_info=True)
+            return ""
 
     def _lamps_now(self) -> str:
         """Your lamps as they are now (found a minute ago in Settings, say), for Claude."""
