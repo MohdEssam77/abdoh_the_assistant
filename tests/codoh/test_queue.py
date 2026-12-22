@@ -87,3 +87,27 @@ def test_an_edited_message_keeps_the_model_it_was_queued_for(world):
     entry = codoh.chat(cid)["queue_items"][0]
     assert codoh.queue_edit(cid, entry["id"], "write the README")["ok"]
     assert codoh._chat(cid).queue[0]["match"]["model"] == "sonnet"
+
+
+@pytest.mark.parametrize("how", ["send now", "stop and send"])
+def test_it_goes_when_the_reply_ends_just_as_you_say_so(world, monkeypatch, how):
+    codoh = world.codoh
+    cid = busy(world)
+    agent, stop = world.engines[-1], codoh.stop
+
+    def ended_first(chat_id):  # the reply ends by itself before Stop reaches it
+        monkeypatch.setattr(codoh, "stop", stop)
+        codoh._chat(chat_id).queue, waiting = [], codoh._chat(chat_id).queue
+        agent.on_event({"type": "done"})
+        codoh._chat(chat_id).queue = waiting
+        return stop(chat_id)
+
+    monkeypatch.setattr(codoh, "stop", ended_first)
+    monkeypatch.setattr(codoh, "_background", lambda work: work())
+    if how == "send now":
+        codoh.send(cid, "write the docs", target="claude:sonnet")
+        assert codoh.queue_send_now(cid, codoh.chat(cid)["queue_items"][0]["id"])["ok"]
+    else:
+        assert codoh.send(cid, "write the docs", route="stop")["ok"]
+    assert agent.sent[-1].startswith("write the docs") and not agent.interrupted
+    assert codoh.chat(cid)["queue_items"] == []

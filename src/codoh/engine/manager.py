@@ -2589,7 +2589,7 @@ class Codoh:
                 entry["now"] = True
                 chat.queue.insert(0, entry)
                 chat_id = chat.data["id"]
-                return lambda: self.stop(chat_id)
+                return lambda: self._stop_for_next(chat_id)
             return None
         card = self._waiting_card(chat)
         if card is not None:  # it joins the approval: Allow / Deny + send note
@@ -2926,8 +2926,15 @@ class Codoh:
             with chat.lock:
                 chat.queue.insert(0, entry)
                 entry["now"] = True
-            return self.stop(chat_id)
+            return self._stop_for_next(chat_id)
         return self._send_entry(chat, entry)
+
+    def _stop_for_next(self, chat_id: str) -> dict:
+        """Stop, for the queue's next message to go at once. A reply that ended by itself just
+        before has nothing left to stop: the message goes from here then."""
+        result = self.stop(chat_id)
+        self._drain_if_idle(chat_id)
+        return result
 
     def queue_resume(self, chat_id: str) -> dict:
         """The paused queue (after Stop) goes on: its next message is sent."""
