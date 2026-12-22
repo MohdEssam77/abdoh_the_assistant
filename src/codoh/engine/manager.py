@@ -5358,12 +5358,17 @@ class Codoh:
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:
-            agent = chat.proc
-            if agent is None or chat.running:
-                continue
-            if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
-                log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
-                agent.close()
+            if not chat.lock.acquire(blocking=False):
+                continue  # something happens in it: not idle
+            try:  # with its lock: a message sent now waits, and starts the agent again
+                agent = chat.proc
+                if agent is None or chat.running:
+                    continue
+                if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
+                    log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
+                    agent.close()
+            finally:
+                chat.lock.release()
 
     # ----- commands that never end (a shell waiting for input nobody gives it) -----
 
