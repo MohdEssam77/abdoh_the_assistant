@@ -134,6 +134,16 @@ class ChatApp:
         """`callback(app, chats)` when chats got new messages (their unread count rose)."""
         self._on_news = callback
 
+    def _tell_status(self) -> None:
+        """Its status changed (linked now, its phone offline...): the hub keeps it and the
+        Connectors page redraws, whether or not the page is open."""
+        callback = getattr(self, "on_status", None)
+        if callback is not None:
+            try:
+                callback(self)
+            except Exception:
+                log.exception("Handling %s's new status failed", self.name)
+
     def _tell_news(self, chats: list[Chat]) -> None:
         callback = getattr(self, "_on_news", None)
         if callback is not None and chats:
@@ -160,12 +170,15 @@ class FakeChatApp(ChatApp):
         return self._status
 
     def link(self) -> None:
+        """The QR code was scanned."""
         self._status = LINKED
+        self._tell_status()
 
     def start(self) -> None:
         self.started = True
         if self._status == OFF:
             self._status = LINKING
+            self._tell_status()
 
     def stop(self) -> None:
         self.started = False
@@ -309,7 +322,18 @@ class ChatApps:
             if found is None:
                 found = self._apps[app_id] = self._make[app_id]()
                 found.on_news(self._news)
+                found.on_status = lambda app, a=app_id: self._status_of(a, app)
             return found
+
+    def _status_of(self, app_id: str, app: ChatApp) -> None:
+        """An app's status changed: linked once its QR code was scanned (saved at once)."""
+        with self._lock:
+            s = self._settings.get(app_id)
+            if s is not None and app.status() == LINKED and not s.linked:
+                s.linked = True
+                self._save()
+                log.info("%s is linked", APPS[app_id])
+        self.on_change()
 
     @staticmethod
     def app_id(name: str) -> str:
@@ -354,9 +378,6 @@ class ChatApps:
             s = self._settings[app_id]
             app = self._apps.get(app_id)
             status = app.status() if app is not None else (STARTING if s.linked else OFF)
-            if status == LINKED and not s.linked:
-                s.linked = True  # the QR was scanned
-                self._save()
             rows.append({
                 "id": app_id, "name": name, "status": status,
                 "words": STATUS_WORDS.get(status, status).format(name=name),

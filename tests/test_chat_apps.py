@@ -13,6 +13,7 @@ from abdoh.chat_apps import (
     CHANGED,
     LINKED,
     LINKING,
+    OFF,
     READ,
     SEND,
     Chat,
@@ -296,6 +297,31 @@ def test_the_page_turns_into_linking_linked_and_changed(tmp_path):
     assert app.status() == CHANGED
 
 
+def test_a_scanned_qr_is_kept_at_once_and_an_unscanned_one_closes(tmp_path):
+    from abdoh.chat_apps.web import LINK_SECONDS
+
+    state = {"now": "qr"}
+    t = [0.0]
+    app, _ = web_app(tmp_path, {"state": lambda a: state["now"], "chats": [], "watch": True},
+                     clock=lambda: t[0])  # fmt: skip
+    hub = ChatApps(tmp_path, {"whatsapp": lambda: app})
+    changes = []
+    hub.on_change = lambda: changes.append(app.status())
+    hub.understood("whatsapp")
+    hub.app("whatsapp")._look()
+    assert app.status() == LINKING and hub.linked() == []
+    state["now"] = "linked"
+    app._look()  # no page asked: still kept, and the page is told
+    assert hub.linked() == ["whatsapp"] and changes[-1] == LINKED
+    assert ChatApps(tmp_path, {"whatsapp": lambda: app}).linked() == ["whatsapp"]
+
+    other, page = web_app(tmp_path / "t", {"state": "qr"}, clock=lambda: t[0])
+    other._look()
+    t[0] = LINK_SECONDS + 1
+    other._look()
+    assert other.status() == OFF and other._tab is None
+
+
 def test_a_changed_chat_list_sends_nothing(tmp_path):
     app, page = web_app(tmp_path, {"chats": None})
     app._status = LINKED
@@ -320,6 +346,43 @@ def test_sending_opens_the_right_chat_types_and_waits_for_the_tick(tmp_path):
     with pytest.raises(ChatAppError, match="couldn't open"):
         app.send(Chat("Nobody", "Nobody"), "hi")
     assert "hi" not in page.typed  # the message is never typed where it couldn't open the chat
+
+
+def test_a_chat_found_by_searching_stays_open(tmp_path):
+    opened = {"name": ""}
+    searched = {"on": False}
+
+    def mark(name):  # not in the list until it's searched for
+        if searched["on"] and name == "Old Friend":
+            opened["name"] = name
+            return True
+        return False
+
+    app, page = web_app(tmp_path, {
+        "current": lambda a: {"name": opened["name"], "kind": "private", "composer": True},
+        "mark": mark, "sent": lambda text: "sent"})  # fmt: skip
+    page.keyboard.insert_text = lambda text: (page.typed.append(text),
+                                              searched.update(on=True))  # fmt: skip
+    app._status = LINKED
+    app.send(Chat("Old Friend", "Old Friend"), "hello")
+    assert "Escape" not in page.pressed  # Esc would close the chat it just opened
+    assert page.typed == ["Old Friend", "hello"] and page.pressed[-1] == "Enter"
+    with pytest.raises(ChatAppError, match="couldn't open"):
+        app.send(Chat("Nobody", "Nobody"), "hi")
+    assert page.pressed[-1] == "Escape"  # a search that found nothing is cleared
+
+
+def test_stopped_while_opening_closes_the_page(tmp_path):
+    made = []
+
+    def opener(*args):
+        app.stop()  # Abdoh closes while the page is still opening
+        made.append(FakeTab(FakePage({})))
+        return made[-1]
+
+    app = WebChatApp(WHATSAPP, opener, tmp_path, sleep=lambda s: None)
+    app._loop()
+    assert made[0].closed and app._tab is None
 
 
 def test_reading_tells_a_group_from_a_person(tmp_path):

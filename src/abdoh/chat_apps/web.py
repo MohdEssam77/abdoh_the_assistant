@@ -45,6 +45,7 @@ log = logging.getLogger(__name__)
 LOOK_SECONDS = 30.0  # linked: a look at the list this often, besides the page's own signal
 QR_SECONDS = 3.0  # linking: a fresh picture of the QR code
 UNKNOWN_SECONDS = 90.0  # a page that isn't any page Abdoh knows for this long: it changed
+LINK_SECONDS = 600.0  # a QR code nobody scanned: the page closes after this long
 OPEN_SECONDS = 6.0  # the most opening a chat may take
 SENT_SECONDS = 15.0  # the most a message may take to show it was sent
 VIEW = {"width": 1280, "height": 2200}  # tall: the chat list shows more chats at once
@@ -87,13 +88,20 @@ class WebChatApp(ChatApp):
         self._thread: threading.Thread | None = None
         self._page = threading.RLock()  # one thing at a time on the page
         self._seen: dict[str, tuple[int, str]] = {}  # chat -> (unread, preview), last look
+        self._looked = False  # the list was read once: what's unread then isn't news
         self._unknown_since = 0.0
+        self._linking_since: float | None = None  # when its QR code first showed
         self.phone_since = 0.0  # when the phone went offline (time.time)
 
     # ----- the page -----
 
     def status(self) -> str:
         return self._status
+
+    def _set(self, status: str) -> None:
+        if status != self._status:
+            self._status = status
+            self._tell_status()
 
     def qr(self) -> str:
         return self._qr
@@ -102,7 +110,8 @@ class WebChatApp(ChatApp):
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
-        self._status = STARTING
+        self._linking_since = None
+        self._set(STARTING)
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name=f"abdoh-chat-{self.id}")  # fmt: skip
         self._thread.start()
@@ -113,25 +122,30 @@ class WebChatApp(ChatApp):
         tab, self._tab = self._tab, None
         if tab is not None:
             tab.close()
-        if self._status != OFF:
-            self._status = OFF if self._status in (LINKING, STARTING) else self._status
+        if self._status in (LINKING, STARTING):
+            self._set(OFF)
 
     def unlink(self) -> None:
         self.stop()
         if self._thread is not None:
             self._thread.join(timeout=10)
-        self._status = OFF
+        self._set(OFF)
         self._seen.clear()
+        self._looked = False
         shutil.rmtree(self._profile, ignore_errors=True)  # its link lives in the profile
 
     def _loop(self) -> None:
         try:
-            self._tab = self._open_page(self._profile, self.site.url, self._changed.set)
+            tab = self._open_page(self._profile, self.site.url, self._changed.set)
+            if self._stop.is_set():  # stopped while it opened: it mustn't stay open
+                tab.close()
+                return
+            self._tab = tab
             with self._page:
-                self._tab.run(lambda page: page.set_viewport_size(VIEW))
+                tab.run(lambda page: page.set_viewport_size(VIEW))
         except Exception:
             log.exception("Couldn't open %s Web", self.name)
-            self._status = FAILED
+            self._set(FAILED)
             return
         self._unknown_since = self._clock()
         failures = 0
@@ -144,7 +158,7 @@ class WebChatApp(ChatApp):
                 log.debug("Couldn't look at %s Web", self.name, exc_info=True)
                 if failures >= 5:
                     log.warning("%s Web stopped answering", self.name)
-                    self._status = FAILED
+                    self._set(FAILED)
             wait = QR_SECONDS if self._status in (LINKING, STARTING) else LOOK_SECONDS
             self._changed.wait(wait)
             self._changed.clear()
@@ -157,25 +171,32 @@ class WebChatApp(ChatApp):
     def _look(self) -> None:
         state = self._js("state")
         if state == "qr":
-            self._status = LINKING
+            if self._linking_since is None:
+                self._linking_since = self._clock()
+            if self._clock() - self._linking_since > LINK_SECONDS:  # nobody scanned it
+                log.info("%s's QR code wasn't scanned: its page closes", self.name)
+                self.stop()
+                return
             self._qr = self._qr_picture()
+            self._set(LINKING)
             return
         self._qr = ""
+        self._linking_since = None
         if state == "linked":
             self.phone_since = 0.0
             self._js("watch")
-            self._status = LINKED
+            self._set(LINKED)
             self._news()
         elif state == "phone":
-            self._status = PHONE
             self.phone_since = self.phone_since or time.time()
+            self._set(PHONE)
         elif state == "loading":
             self._unknown_since = self._clock()
         else:  # a page Abdoh doesn't know
             if self._clock() - self._unknown_since > UNKNOWN_SECONDS:
                 if self._status != CHANGED:
                     log.warning("%s Web doesn't look like it used to", self.name)
-                self._status = CHANGED
+                self._set(CHANGED)
 
     def _qr_picture(self) -> str:
         def shot(page) -> bytes:
@@ -196,7 +217,7 @@ class WebChatApp(ChatApp):
         if rows is None:
             if self._status != CHANGED:
                 log.warning("%s Web's chat list doesn't look like it used to", self.name)
-            self._status = CHANGED
+            self._set(CHANGED)
             raise ChatAppError(f"{self.name} Web changed: Abdoh needs an update.")
         chats = []
         for row in rows:
@@ -212,8 +233,9 @@ class WebChatApp(ChatApp):
         return chats
 
     def _news(self) -> None:
-        first = not self._seen
+        first = not self._looked
         chats = self._rows()
+        self._looked = True
         news = []
         for chat in chats:
             before = self._seen.get(chat.id)
@@ -255,10 +277,10 @@ class WebChatApp(ChatApp):
                     page.keyboard.press("Control+A")
                     page.keyboard.insert_text(name)
                     page.wait_for_timeout(1500)
-                    try:
-                        return click(page)
-                    finally:
-                        page.keyboard.press("Escape")
+                    if click(page):
+                        return True
+                    page.keyboard.press("Escape")  # only then: with a chat open, Esc closes it
+                    return False
 
                 found = self._tab.run(search)
             if not found:

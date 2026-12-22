@@ -375,9 +375,10 @@ class AppTab:
     its own headless browser on its own profile. The site is the app itself, so its requests
     aren't filtered like a browsing session's. Every call runs on the browser's worker."""
 
-    def __init__(self, backend: PlaywrightBackend, key: str):
+    def __init__(self, backend: PlaywrightBackend, key: str, url: str = ""):
         self._backend = backend
         self.key = key
+        self.url = url
 
     def run(self, fn: Callable[[Any], Any], timeout: float = 60.0) -> Any:
         """`fn(page)` on the worker: what it returns."""
@@ -387,7 +388,12 @@ class AppTab:
             if c is None or not c.app:
                 raise RuntimeError("The app's page is closed.")
             pages = c.ctx.pages
-            return fn(pages[0] if pages else c.ctx.new_page())
+            if pages:
+                return fn(pages[0])
+            page = c.ctx.new_page()  # its page was closed (it crashed): the app again
+            if self.url:
+                page.goto(self.url, wait_until="domcontentloaded", timeout=60_000)
+            return fn(page)
 
         return self._backend._call(work, timeout=timeout)
 
@@ -728,7 +734,7 @@ class PlaywrightBackend(BrowserBackend):
             page = c.ctx.pages[0] if c.ctx.pages else c.ctx.new_page()
             if not page.url.startswith(url):
                 page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-            return AppTab(self, key)
+            return AppTab(self, key, url)
 
         return self._call(work, timeout=90.0)
 
