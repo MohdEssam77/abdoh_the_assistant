@@ -83,6 +83,11 @@ oldest first, each part with who did it. Look at the files on disk for how they 
 
 """
 WHICH_MODEL = "Which one: {names}?"
+# Claude Code's and OpenRouter's model lists are asked again after this, so a new model shows
+# in the menu without an update (the owner, 2026-12-22: Opus 5.6 was out and the menu kept the
+# list from when Codoh started).
+MODELS_SECONDS = 3600.0
+MODELS_CHECK_SECONDS = 600.0  # how often keep_models_new looks whether they are due
 NO_CLAUDE = "Claude Code isn't installed. Install it in Settings → AI, or use your ChatGPT plan."
 # Codex for the ChatGPT plan (agents/codex_setup.py), by its state
 CODEX_WHY = {
@@ -509,6 +514,7 @@ class Codoh:
         self._list_openrouter = openrouter_models or openrouter.models
         self.openrouter_models: list[dict] = []
         self._listing = False
+        self._openrouter_asked = time.monotonic()  # of the last listing (none yet: empty)
         self._probe = probe or probe_claude
         self._git = git_module
         self._now = clock_fn
@@ -523,6 +529,7 @@ class Codoh:
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
+        self._claude_asked = time.monotonic()  # of the last probe (none yet: empty)
         # The agents' slash commands and skills (story 306): (agent, folder) -> the latest list;
         # (agent, "") is what it said anywhere, until it speaks in that folder.
         self._commands: dict[tuple[str, str], list[dict]] = {}
@@ -945,9 +952,11 @@ class Codoh:
         from abdoh_core.ai.agents.opencode import runner_for
 
         with self._lock:
-            if self.openrouter_models or self._listing:
+            fresh = time.monotonic() - self._openrouter_asked < MODELS_SECONDS
+            if (self.openrouter_models and fresh) or self._listing:
                 return
             self._listing = True
+            self._openrouter_asked = time.monotonic()
 
         def run() -> None:
             try:
@@ -984,7 +993,7 @@ class Codoh:
             return False
         if not (updater or updates.self_update)(Path(exe), "Claude Code"):
             return False
-        self.claude_models = []
+        self._claude_asked = -1e9  # asked again now; its old list stays until the new is in
         self._commands = {k: v for k, v in self._commands.items() if k[0] != "claude"}
         self._probe_claude()
         return True
@@ -1002,13 +1011,52 @@ class Codoh:
         enabled = lambda: bool(getattr(self.cfg, "update_agents", True))  # noqa: E731
         return Updates(agents, enabled=enabled).start(stop)
 
+    def keep_models_new(self, stop: threading.Event, every: float = MODELS_CHECK_SECONDS):
+        """Claude Code's and OpenRouter's model lists asked again each MODELS_SECONDS, with
+        the window open or not (the app starts this; tests don't). Codex and Antigravity
+        ask again by themselves (their CHECK_SECONDS)."""
+
+        def loop() -> None:
+            while not stop.wait(every):
+                try:
+                    self._probe_claude()
+                    if self.openrouter_models:  # listed before: the key is there
+                        self._list_openrouter_models()
+                except Exception:
+                    log.debug("Codoh: couldn't ask for the models again", exc_info=True)
+
+        thread = threading.Thread(target=loop, name="codoh-model-lists", daemon=True)
+        thread.start()
+        return thread
+
+    def models_key(self) -> str:
+        """Changes when a model list or a model's name does (a new Opus): the page polls it
+        and asks for the lists again then."""
+        import json
+        import zlib
+
+        def names(models) -> list:
+            return [[m.get("id"), m.get("name")] for m in models or [] if isinstance(m, dict)]
+
+        lists = [self.claude_plan, names(self.claude_models), names(self.openrouter_models)]
+        for setup in (self.codex, self.agy):
+            try:
+                lists.append(names(setup.models()))
+            except Exception:
+                lists.append([])
+        return format(zlib.crc32(json.dumps(lists).encode("utf-8")), "08x")
+
     def _probe_claude(self) -> None:
-        if self.claude_models or self._probing:
+        """Claude Code asked for the plan's models: at first, again each MODELS_SECONDS (a new
+        model shows without an update) and right after it updated."""
+        stale = time.monotonic() - self._claude_asked >= MODELS_SECONDS
+        if (self.claude_models and not stale) or self._probing:
             return
         exe = self.claude_exe()
         if not exe:
             return
         self._probing = True
+        self._claude_asked = time.monotonic()
         folder = self.store.root
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -1052,6 +1100,7 @@ class Codoh:
         accounts = self.accounts()
         self._keep_usage(accounts)
         return {
+            "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
             "accounts": accounts,
@@ -1552,10 +1601,12 @@ class Codoh:
             return {"ok": False, "error": "That chat is gone."}
         if look:
             self.viewing = chat_id  # the page asks for the chat it shows
+        models_key = self.models_key()
         with chat.lock:
             items = [i for i in chat.items if since <= 0 or i.get("rev", 0) > since]
             return {
                 "ok": True,
+                "models_key": models_key,
                 "chat": chat.summary(),
                 "rev": chat.rev,
                 "items": [_copied(i) for i in items],
@@ -4713,6 +4764,7 @@ class Codoh:
             if kind == "ready":  # Claude Code's models and plan (only it says this)
                 if event.get("models"):
                     self.claude_models = event["models"]
+                    self._claude_asked = time.monotonic()  # a chat's Claude Code just said
                 self.claude_plan = event.get("plan") or self.claude_plan
                 return
             if kind == "commands":  # its slash commands and skills, for the / menu (story 306)

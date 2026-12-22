@@ -755,7 +755,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   in use (the two newest are kept). Then it asks each one for its models again, so a new model
   shows in the pickers without you doing anything. An agent with a chat at work waits 15
   minutes. Claude Code's copy inside VS Code's extension and a Codex you installed yourself are
-  left alone: VS Code and you keep those new.
+  left alone: VS Code and you keep those new. Claude Code's update is a big download (about
+  330 MB), so Codoh gives an update up to 30 minutes.
+- **The model menu stays current**: Codoh asks Claude Code and OpenRouter for their models again
+  every hour, window open or not, and Codex and Antigravity every 10 minutes. When a list changes
+  (a new model, or an agent that updated), the open window takes the new list by itself. The menu
+  also asks for the latest list each time you open it, and the phone does after a minute.
 - **OpenRouter's models**, with your OpenRouter key (Settings → AI), paid from your OpenRouter
   credit: the model menu lists the ones that can use tools, with a search box (there are
   hundreds) and each one's price. Each runs in the agent of its maker: Anthropic's in **Claude
