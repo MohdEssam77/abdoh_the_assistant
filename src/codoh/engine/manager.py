@@ -3410,9 +3410,8 @@ class Codoh:
                 chat.data["checkpoints"] = [r for r in undo["checkpoints"] if r["n"] < record["n"]]
             self._cut_sessions(chat, record, cut)
             proc, chat.proc = chat.proc, None
-            chat.queue.clear()
             chat.bump()
-            self._save(chat)
+            self._save(chat)  # what waits in the queue still does (paused): your words
         if proc is not None:
             proc.close()
         return {"ok": True, "text": user.get("text", ""), "undo": undo_id, "files": put_back,

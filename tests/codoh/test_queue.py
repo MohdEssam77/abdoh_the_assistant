@@ -131,3 +131,15 @@ def test_the_queue_is_still_there_after_a_restart(world):
     agent.on_event({"type": "done"})
     assert agent.sent[-1].startswith("then the tests")
     assert world.make_manager().chat(cid)["queue_items"] == []  # sent once, not again
+
+
+def test_edit_from_here_keeps_what_waits_in_the_queue(world):
+    codoh = world.codoh
+    cid = busy(world)
+    codoh.send(cid, "then the tests", route="after")
+    codoh.stop(cid)
+    world.engines[-1].on_event({"type": "done", "stopped": True})
+    first = items_of(codoh, cid, "user")[0]["id"]
+    assert codoh.rewind(cid, first)["ok"]
+    page = codoh.chat(cid)
+    assert [q["text"] for q in page["queue_items"]] == ["then the tests"] and page["paused"]
