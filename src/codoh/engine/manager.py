@@ -3169,11 +3169,20 @@ class Codoh:
             chat.data["sessions"] = {}
             chat.data.pop("handoff", None)
             chat.data["fresh_at"] = len(chat.items)
-            chat.add("note", text=CLEARED.format(who=who(chat.by)))
+            chat.add("note", text=CLEARED.format(who=who(chat.by)), cleared=True)
             self._save(chat)
         if proc is not None:
             proc.close()
         return {"ok": True}
+
+    @staticmethod
+    def _fresh_from(chat: Chat, end: int) -> int:
+        """Where the past an agent may be told of begins, in the chat's first `end` items: at
+        the last /clear among them (0: there's none)."""
+        fresh = int(chat.data.get("fresh_at", 0) or 0)
+        if fresh < end:
+            return fresh
+        return max((n for n, i in enumerate(chat.items[:end]) if i.get("cleared")), default=0)
 
     # ----- Fork (story 310) -----
 
@@ -3215,7 +3224,10 @@ class Codoh:
             sessions, handoff = self._fork_sessions(chat, kept, items[end:])
             source = chat.data
             title = source.get("title") or NEW_CHAT
-            fresh = int(source.get("fresh_at", 0) or 0)
+            last = next(n for n, i in enumerate(items) if i["id"] == kept[-1]["id"])
+            fresh = self._fresh_from(chat, last + 1)
+            fresh -= sum(1 for i in items[:fresh]
+                         if i.get("kind") == "user" and i.get("state") == "queued")  # fmt: skip
         now = self._now()
         same = ("folder", "target", "agent", "account", "model", "mode", "effort", "where")
         data = {key: copy.deepcopy(source.get(key)) for key in same}
@@ -3372,6 +3384,7 @@ class Codoh:
             undo_id = new_id()
             undo = {"id": undo_id, "kept": at, "sessions": copy.deepcopy(chat.data["sessions"]),
                     "handoff": chat.data.get("handoff"), "files_at": "",
+                    "fresh_at": chat.data.get("fresh_at", 0),
                     "checkpoints": list(chat.data.get("checkpoints") or [])}  # fmt: skip
             put_back: list[str] = []
             if files:
@@ -3387,6 +3400,7 @@ class Codoh:
                 put_back = [f["path"] for f in changed]
             user = chat.items[at]
             cut = chat.items[at:]
+            chat.data["fresh_at"] = self._fresh_from(chat, at)
             del chat.items[at:]
             for item in cut:
                 chat.by_id.pop(item["id"], None)
@@ -3449,6 +3463,7 @@ class Codoh:
                 chat.by_id[item["id"]] = item
             chat.data["sessions"] = undo["sessions"]
             chat.data["checkpoints"] = undo["checkpoints"]
+            chat.data["fresh_at"] = undo.get("fresh_at", 0)
             if undo.get("handoff"):
                 chat.data["handoff"] = undo["handoff"]
             else:
