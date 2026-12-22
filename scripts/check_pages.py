@@ -11,6 +11,7 @@ Usage: python scripts/check_pages.py   (exits 1 when it found one)
 """
 
 import asyncio
+import json
 import re
 import sys
 from pathlib import Path
@@ -858,6 +859,58 @@ async def check_box_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return [f"Codoh: {line}" for line in found]
 
 
+async def check_drafts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What's typed and attached waits in its chat, on the computer and the phone: also when the
+    app was closed meanwhile."""
+    found: list[str] = []
+    look = """([box, files]) => [(document.querySelector(box) || {}).value,
+      [...document.querySelectorAll(files)].filter((n) => /mockup/.test(n.textContent)).length]"""
+    pages = [("Codoh", f"{at['codoh']}?demo&chat=demo-1", (1300, 900), "#cx-input", ".cx-att",
+              "#cx-attach"),
+             ("Codoh's phone app", f"{at['codoh_phone']}?demo&chat=c1", (390, 844), "#pc-input",
+              ".pc-att", "[aria-label='Attach a photo or file']")]  # fmt: skip
+    for app, url, (wide, high), box, files, clip in pages:
+        async with gate:
+            context = await browser.new_context(viewport={"width": wide, "height": high})
+            page = await context.new_page()
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(url, wait_until="networkidle")
+            await page.evaluate(SETTLED)
+            if app == "Codoh":  # the demo picks mockup.png
+                await page.locator(clip).click()
+            else:
+                async with page.expect_file_chooser() as chooser:
+                    await page.locator(clip).click()
+                picked = {"name": "mockup.png", "mimeType": "text/plain", "buffer": b"picture"}
+                await (await chooser.value).set_files(picked)
+            await page.locator(files).first.wait_for(timeout=5000)
+            await page.locator(box).fill("half a thought")
+
+            async def waits(when: str, want: list, page=page, app=app, sel=(box, files)) -> None:
+                try:
+                    same = f"({look})({json.dumps(sel)}).join() === {json.dumps(want)}.join()"
+                    await page.wait_for_function(same, timeout=4000)
+                except PageTimeout:
+                    found.append(f"{app}, {when}: {await page.evaluate(look, list(sel))}")
+
+            if app == "Codoh":
+                await page.locator(".cx-chat-title", has_text="Add a dark mode toggle").click()
+                await waits("in another chat", ["", 0])
+                await page.locator(".cx-chat-title", has_text="Fix the empty days").click()
+            else:
+                await page.locator(".pc-chatview [aria-label=Back]").click()
+                await page.wait_for_function("!document.querySelector('.pc-chatview')")
+                await page.evaluate("window.PhoneCodoh.open('c1')")
+            await waits("back in the chat", ["half a thought", 1])
+            await page.locator(box).press("End")
+            await page.keyboard.type(", and more")
+            await page.wait_for_timeout(600)  # kept a moment after the last key
+            await page.reload(wait_until="networkidle")
+            await waits("opened again", ["half a thought, and more", 1])
+            await context.close()
+    return [f"Drafts: {line}" for line in found]
+
+
 async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A queued message of several lines keeps them when it's edited."""
     async with gate:
@@ -1117,8 +1170,9 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         steps = [check_box, check_tall_box, check_whole_file, check_refresh, check_preview_tabs,
                  check_watch_dialog, check_slash_menu, check_context, check_skills,
                  check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
-                 check_palette, check_recall, check_reply, check_box_stays, check_queue_edit,
-                 check_cloud_stop, check_git_chip, check_update_bar]  # fmt: skip
+                 check_palette, check_recall, check_reply, check_box_stays, check_drafts,
+                 check_queue_edit, check_cloud_stop, check_git_chip,
+                 check_update_bar]  # fmt: skip
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]

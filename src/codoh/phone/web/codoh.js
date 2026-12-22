@@ -506,6 +506,7 @@ window.PhoneCodoh = (() => {
       const r = await tryCall("POST", "/api/codoh/delete", { id: c.id });
       if (r && r.ok) {
         if (P.chatId === c.id) pop();
+        drafts.keep(c.id);
         P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);
         drawHome();
       }
@@ -792,17 +793,36 @@ window.PhoneCodoh = (() => {
 
   /* ---------- chat view ---------- */
 
+  /* What the box has, kept for its chat: a moment after each change, so it's there again when
+     you come back to it, or when the phone closed the app. */
+  const drafts = RP.drafts(`${CACHE}drafts`);
+
+  function keepDraft() {
+    clearTimeout(P.draftTimer);
+    P.draftTimer = 0;
+    if (P.chatId && P.reply && document.getElementById("pc-input")) drafts.keep(P.chatId, P.reply.message(), P.attachments);
+  }
+
+  function draftSoon() {
+    if (!P.draftTimer) P.draftTimer = setTimeout(keepDraft, 400);
+  }
+
+  document.addEventListener("visibilitychange", () => { if (document.hidden) keepDraft(); });
+
   function openChat(id, item = "") {
     while (P.views.length > 1) { const v = P.views.pop(); if (v.gone) v.gone(); v.node.remove(); }
     P.chatId = id;
     P.chat = (P.home && (P.home.chats || []).find((c) => c.id === id)) || { id, title: "Codoh", agent: "claude" };
     P.chat = { ...P.chat };
-    P.rev = 0; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto"; P.attachments = [];
+    P.rev = 0; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto";
     P.tab = "chat"; P.fresh = 0; P.atEnd = true; P.focus = item; P.running = false; P.status = ""; P.control = null;
     P.branch = ""; P.branchFor = ""; P.filesRel = ""; P.hist = null;
     blockNodes.clear();
     const cached = store.get(`chat.${id}`);
+    const draft = drafts.get(id);
+    P.attachments = draft.files;
     push(chatView());
+    if (draft.text) P.reply.set(draft.text);
     if (cached && cached.items) apply(cached, true);
     else document.getElementById("pc-thread").replaceChildren(skeleton(7));
     chatLoop();
@@ -841,7 +861,7 @@ window.PhoneCodoh = (() => {
       jumpButtons();
     }, { passive: true });
     setTimeout(() => drawChatHead(), 0);
-    return { node, gone: () => { P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
+    return { node, gone: () => { keepDraft(); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
   }
 
   function drawChatHead() {
@@ -1334,7 +1354,7 @@ window.PhoneCodoh = (() => {
   function composer() {
     const box = el("textarea", { id: "pc-input", rows: 1, placeholder: "Tell Codoh… (@ files, / commands)", "aria-label": "Message Codoh", enterkeyhint: "send" });
     const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
-    box.addEventListener("input", () => { grow(); mentionList(box); composerState(); });
+    box.addEventListener("input", () => { grow(); mentionList(box); composerState(); draftSoon(); });
     box.addEventListener("focus", () => loadPaths());
     box.addEventListener("keydown", (e) => {
       if (P.reply.key(e)) return;
@@ -1344,6 +1364,7 @@ window.PhoneCodoh = (() => {
     P.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "pc", quiet: true, changed: () => {
       grow();
       composerState();
+      draftSoon();
       const list = document.getElementById("pc-mentions");
       if (list) list.hidden = true;
     } });
@@ -1429,15 +1450,21 @@ window.PhoneCodoh = (() => {
     const atts = document.getElementById("pc-atts");
     atts.hidden = !P.attachments.length;
     atts.replaceChildren(...P.attachments.map((a, n) => el("span", { class: "pc-att" }, icon("file"), a.name,
-      el("button", { type: "button", "aria-label": `Remove ${a.name}`, onclick: () => { P.attachments.splice(n, 1); composerState(); } }, icon("x")))));
+      el("button", { type: "button", "aria-label": `Remove ${a.name}`, onclick: () => { P.attachments.splice(n, 1); composerState(); draftSoon(); } }, icon("x")))));
   }
 
   async function attachAll(files) {
+    const chatId = P.chatId;
     for (const f of files) {
-      const r = await tryCall("POST", "/api/codoh/attach", { id: P.chatId, ...f });
-      if (r && r.ok) P.attachments.push(r.attachment || { name: f.name });
+      if (P.chatId === chatId && P.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} files on one message.`); break; }
+      const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, ...f });
+      if (!r || !r.ok) continue;
+      const sent = r.attachment || { name: f.name };
+      if (P.chatId !== chatId) { drafts.add(chatId, "", [sent]); continue; }  // left meanwhile: its draft
+      P.attachments.push(sent);
+      composerState();
+      draftSoon();
     }
-    composerState();
   }
 
   function pendingNode(text, attachments) {
@@ -1473,6 +1500,7 @@ window.PhoneCodoh = (() => {
       reply.clear();
       P.attachments = [];
       composerState();
+      keepDraft();
     }
     const entry = { chatId, node: pendingNode(text, atts) };
     P.sending.push(entry);
@@ -1481,12 +1509,16 @@ window.PhoneCodoh = (() => {
     const r = await tryCall("POST", "/api/codoh/send", body);
     P.sending = P.sending.filter((s) => s !== entry);
     if (!r || !r.ok) {
-      if (P.chatId === chatId) {
-        if (typed && !reply.message()) reply.set(text);
-        if (typed && !P.attachments.length) P.attachments = atts;
-        composerState();
-        drawThread();
+      if (P.chatId !== chatId) {  // left meanwhile: it waits in the chat's draft
+        if (typed) drafts.back(chatId, text, atts);
+        return;
       }
+      if (typed) {
+        P.attachments = [...atts, ...P.attachments].slice(0, RP.FILES);
+        P.reply.set(RP.before(text, P.reply.message()), document.activeElement === document.getElementById("pc-input"));
+      }
+      composerState();
+      drawThread();
       return;
     }
     if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");

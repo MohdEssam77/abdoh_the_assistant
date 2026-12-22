@@ -1883,6 +1883,7 @@
   function renderAttachments() {
     const strip = $("#cx-attachments");
     if (!strip) return;
+    draftSoon();
     const pointed = C.pointed || [];
     strip.hidden = !C.attachments.length && !pointed.length;
     const stop = (run) => (e) => { e.stopPropagation(); run(); };
@@ -1932,22 +1933,29 @@
         el("div", { class: "spacer" }), openApp, el("button", { class: "btn primary", type: "button", onclick: () => dialog.close() }, "Close")] });
   }
 
-  async function pickAttachments() {
-    if (!C.chatId) return;
-    const res = await call("codoh_pick_files", C.chatId);
-    if (!res || res.cancelled) return;
-    if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return; }
-    for (const att of res.attachments || []) {
-      if (C.attachments.length < 8) C.attachments.push(att);
-    }
+  /* Files for the chat they were picked in: its box, or its draft when another chat was opened
+     while they were read. */
+  function addFiles(chatId, files) {
+    if (C.chatId !== chatId) { drafts.add(chatId, "", files); return; }
+    C.attachments = [...C.attachments, ...files].slice(0, RP.FILES);
     renderAttachments();
     updateSend();
   }
 
+  async function pickAttachments() {
+    const chatId = C.chatId;
+    if (!chatId) return;
+    const res = await call("codoh_pick_files", chatId);
+    if (!res || res.cancelled) return;
+    if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return; }
+    addFiles(chatId, res.attachments || []);
+  }
+
   async function uploadBrowserFiles(fileList) {
-    if (!C.chatId || !fileList || !fileList.length) return;
+    const chatId = C.chatId;
+    if (!chatId || !fileList || !fileList.length) return;
     for (const file of [...fileList]) {
-      if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); break; }
+      if (C.chatId === chatId && C.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} attachments per message.`, true); break; }
       const dataUrl = await new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ""));
@@ -1955,12 +1963,10 @@
         reader.readAsDataURL(file);
       });
       if (!dataUrl) continue;
-      const res = await call("codoh_attach_data", C.chatId, file.name || "pasted", dataUrl, file.type || "");
-      if (res && res.ok && res.attachment) C.attachments.push(res.attachment);
+      const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
+      if (res && res.ok && res.attachment) addFiles(chatId, [res.attachment]);
       else if (res && res.error) toast(res.error, true);
     }
-    renderAttachments();
-    updateSend();
   }
 
   async function toggleDictation() {
@@ -2131,7 +2137,7 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, "data-chat": chat.id, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
@@ -2451,6 +2457,7 @@
   /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
   function typedChanged(box) {
     updateSend();
+    draftSoon();
     cloudHint(typedWords());
     drawMirror(box);
     const found = C.reply ? C.reply.words().flatMap((text) => MN.spans(text, knownPath)) : [];
@@ -3877,13 +3884,12 @@
   }
 
   async function attachProjectFile(relPath) {
-    if (!C.chatId) return;
-    if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); return; }
-    const res = await call("codoh_attach_project_file", C.chatId, relPath);
+    const chatId = C.chatId;
+    if (!chatId) return;
+    if (C.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} attachments per message.`, true); return; }
+    const res = await call("codoh_attach_project_file", chatId, relPath);
     if (!res || !res.ok || !res.attachment) { toast((res && res.error) || "Couldn't attach file.", true); return; }
-    if (!C.attachments.some((a) => a.path === res.attachment.path)) C.attachments.push(res.attachment);
-    renderAttachments();
-    updateSend();
+    if (C.chatId !== chatId || !C.attachments.some((a) => a.path === res.attachment.path)) addFiles(chatId, [res.attachment]);
     toast(`Attached ${res.attachment.name}`);
   }
 
@@ -5578,8 +5584,7 @@
       poll(true);
       return;
     }
-    const leaving = $("#cx-input");
-    if (C.chatId && leaving) keepDraft(C.chatId, typedMessage());  // its draft waits for it (story 313)
+    keepDraft();  // it waits for this chat (story 313)
     C.recall = null;
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
@@ -5588,7 +5593,6 @@
     C.rev = 0;
     C.items = new Map();
     C.nodes = new Map();
-    C.attachments = [];
     C.queueTarget = null;
     C.sideOpen = false;
     const result = await call("codoh_chat", id, 0);
@@ -5596,13 +5600,14 @@
     C.chat = result.chat;
     if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
+    const draft = drafts.get(id);
+    C.attachments = draft.files;
     render();
     apply(result, true);
     restoreScroll();
     folderGit(C.chat.folder);
     const input = $("#cx-input");
-    const draft = takeDraft(id);
-    if (input && draft && !typedMessage()) C.reply.set(draft);
+    if (input && draft.text) C.reply.set(draft.text);
     if (input) input.focus();
     schedule();
     window.dispatchEvent(new CustomEvent("codoh:chat-opened", { detail: { id, folder: C.chat.folder } }));  // mods (story 325)
@@ -5610,25 +5615,19 @@
 
   /* ---------- Earlier prompts with ↑, and a draft per chat (story 313) ---------- */
 
-  const DRAFTS_KEY = "abdoh.codoh.drafts";
-  const DRAFTS_MOST = 40;
+  const drafts = RP.drafts("abdoh.codoh.drafts");
 
-  function drafts() {
-    try { return JSON.parse(localStorage.getItem(DRAFTS_KEY) || "{}") || {}; } catch { return {}; }
+  /* What the box has, kept for its chat: a moment after each change, so it's there too when
+     Codoh was closed. Not while dictating: those words aren't final. */
+  function keepDraft() {
+    clearTimeout(C.draftTimer);
+    C.draftTimer = 0;
+    const box = $("#cx-input");
+    if (box && C.reply && !C.dictating && box.dataset.chat === C.chatId) drafts.keep(C.chatId, typedMessage(), C.attachments);
   }
 
-  function keepDraft(chatId, text) {
-    const all = drafts();
-    delete all[chatId];
-    if (String(text || "").trim()) all[chatId] = String(text);
-    const kept = Object.entries(all).slice(-DRAFTS_MOST);  // the latest kept
-    try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: not kept */ }
-  }
-
-  function takeDraft(chatId) {
-    const text = drafts()[chatId] || "";
-    if (text) keepDraft(chatId, "");
-    return text;
+  function draftSoon() {
+    if (!C.draftTimer) C.draftTimer = setTimeout(keepDraft, 400);
   }
 
   /* This chat's earlier messages, newest first (the same one twice in a row once). */
@@ -6071,6 +6070,7 @@
       C.attachments = [];
       renderAttachments();
       updateSend();
+      keepDraft();
     }
 
     const bareMention = !attachments.length && /^@\S+$/.test(raw);
@@ -6081,9 +6081,12 @@
       entry.node.remove();
     };
     const restoreComposer = () => {
-      if (C.chatId !== chatId) return;
-      if (typed && C.reply && !typedMessage()) C.reply.set(raw);
-      if (typed && !C.attachments.length && attachments.length) { C.attachments = attachments; renderAttachments(); }
+      if (C.chatId !== chatId) {  // another chat is open by now: it waits in its own
+        if (typed) drafts.back(chatId, raw, attachments);
+        return;
+      }
+      if (typed && C.reply) C.reply.set(RP.before(raw, typedMessage()), document.activeElement === $("#cx-input"));
+      if (typed && attachments.length) { C.attachments = [...attachments, ...C.attachments].slice(0, RP.FILES); renderAttachments(); }
       const thread = $("#cx-thread");
       if (thread && !C.items.size && !C.sending.some((s) => s.chatId === chatId) && !$("#cx-start")) {
         thread.append(emptyThread());
@@ -6180,6 +6183,7 @@
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async () => {
           await call("codoh_delete", chat.id);
+          drafts.keep(chat.id);
           dialog.close();
           if (C.chatId !== chat.id) { refreshState(); return; }  // another one: the open chat stays
           C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", "");
