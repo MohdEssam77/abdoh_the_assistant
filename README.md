@@ -29,6 +29,9 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **Connectors**: GitHub, Notion, Todoist, Linear, Home Assistant, Zapier or any MCP server,
   for any AI: "what did Sara push to my repo today?", "add milk to my shopping list". You choose
   what each may change; a routine can watch one and tell you only what's new.
+- **WhatsApp and Telegram**: "any new messages?", "tell Sara I'll be late", and an away reply
+  for private messages while you're busy (linked with a QR code; WhatsApp may ban accounts that
+  use unofficial tools, see the guide).
 - **Speaks up by itself**: a heads-up before your events, a brief of the day, and "tell me when
   Anna replies". Long work goes on in the background while it keeps listening; tables, charts
   and emails (as they look) show in the chat.

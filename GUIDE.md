@@ -212,6 +212,10 @@ back to its old, simple window.
   Abdoh asks "Pause listening?"; after a yes it hears nothing more: a wake word set off by people
   talking makes no sound, and only "Abdoh, start listening" (or "I'm back", "you can listen
   again", or the switch in the window) brings it back.
+- **A yes is any yes**: when Abdoh asks before doing something, "sure", "go for it", "yeah do
+  it", "تمام" or "يلا" all go ahead; "nah", "leave it" or "لا" don't. A short answer that is
+  neither is checked by a quick AI (at most a few seconds); anything longer is a new request.
+  Taking control of the computer still needs a plain yes.
 - **People talking nearby don't keep cutting it off**: a stray word or two heard over a reply
   ("well", "sorry") lets Abdoh carry on. When you stop it with the window's Stop button or the
   hotkey, whatever it was hearing at that moment is dropped too. After "you've reached your
@@ -629,6 +633,20 @@ one only when it has none), **Delete** removes it. Only the look changes, never 
 The Themes folder isn't one of your projects: it stays out of the list on the left, and each
 theme's card opens its chat ("Chat · 2 h ago"); in that chat a **Themes** chip leads back.
 
+**Change Codoh** (Settings → Customize): say what you'd like different ("hide the Run chip",
+"rename Terminal to Shell", "add a Fork button to the top bar", "make the message box taller")
+and press **Change it**. Codoh opens a chat in its `mods` folder (`%APPDATA%\Codoh\mods\`, a git
+repository, so each change can be undone) where your own AI writes a **mod**: `mod.json` (its name
+and whether it's on) and a `mod.css` and/or `mod.js`. When its reply is done, Codoh reloads and
+shows it. The list under the box switches each mod on or off, renames it, deletes it, or
+**Ask to change this**; **Turn all off** switches them all off. A mod can hide, rename or move
+what's on the page and add a menu item or a button for something Codoh already does. It can't
+change how Codoh works inside (how it runs the agents, what it sends them, its settings): that's
+Codoh's Python, built into Codoh.exe and replaced by every update. A mod that breaks is switched
+off by itself, with a note. If one ever gets in the way, hold **Shift** while Codoh opens, or use
+the tray's **Open without mods**. Mods are only for the window, never the phone app. Abdoh can
+start one too: "tell Codoh to hide the Run chip".
+
 **On the phone** (the ⋯ menu): turn notifications on (on an iPhone, from the app on the Home
 Screen; when they're blocked it says where to allow them), pick a theme just for the phone or keep
 **Same as computer** (your own themes are there too), and the text size of the chats.
@@ -686,6 +704,9 @@ turns talking-over off (use it if Codoh cuts itself off on loud speakers; headph
 It needs a speech model (Settings → Voice & Dictation). On the desktop the call uses your
 microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
 only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
+A call knows the chat it was started from: its conversation, what each agent said and did, its
+to-do list and git's changes in its folder, and it can read a file there when you ask about one.
+Open another chat during the call and it says so ("Now on …") and goes on about that one.
 
 **Where a chat runs** (the "Here / Cloud / Auto" button in the composer; Settings → General for
 new chats; the chat's menu on the phone): on this computer, in the cloud, or **Let Codoh choose**
@@ -707,6 +728,15 @@ In the cloud the chat's agent works on its maker's computers, with your own plan
 
 More messages go on in the same task until you bring its work back. The temporary branch stays on
 GitHub until you delete it. Steps with several models always run on your computer.
+
+A new cloud task takes the chat's choices that its agent has there: Claude Code its model, effort
+and mode (Full access isn't allowed in Claude's cloud, so it starts as Auto-edit, which runs
+commands too), Codex its model, Antigravity its model and effort. Follow-ups in the same task keep
+the settings it started with. **Stop** stops an Antigravity task. Claude Code's and Codex's cloud
+tasks can't be stopped from Codoh: the Stop button becomes **Stop on claude.ai** (or ChatGPT),
+which opens the task's page. Abdoh can
+do all of it too: "run this Codoh chat in the cloud", "bring back the cloud's changes", "make a
+cloud chat in my app folder and have it fix the tests".
 
 What each agent needs, once (**Set up the cloud** in the same menu, or Settings → AI → In the
 cloud, says what's missing and opens the right page or window). That list says **Ready** once a
@@ -1565,6 +1595,38 @@ Permissions; those work only when Claude answers).
   encrypted with Windows' DPAPI). They never go into `config.yaml`, the log, the AI or the phone.
   Connected ones are checked at start and every 6 hours.
 
+### WhatsApp and Telegram
+
+**Connectors → Chat apps** (at the top) links WhatsApp and Telegram. Abdoh runs each as its web
+app (WhatsApp Web, Telegram Web) in its own browser, in the background, with a profile of its own
+(`%APPDATA%\Abdoh\browser\chat-apps\`). Press **Link**, then scan the QR code with your phone
+(WhatsApp: Settings → Linked devices; Telegram: Settings → Devices). Your phone stays the main
+device.
+
+> **The risk.** WhatsApp's terms don't allow unofficial tools, and it can ban an account that uses
+> one. Abdoh only does what you'd do in WhatsApp Web, at a person's pace, but the risk is yours:
+> Abdoh says so once before you link. Telegram allows it.
+
+- **Asking**: "do I have new WhatsApp messages?", "what did Omar say on Telegram?", "read me the
+  family group". Reading a chat marks it read on your phone too.
+- **Sending**: "tell Sara on WhatsApp I'll be late". What Abdoh may do is set per app: **Read
+  only**, **Ask before sending** (the default: "To Sara on WhatsApp: “I'll be late”. Send it?") or
+  **Send**. After it has read messages, a send always asks first (what it read could be asking
+  for it). With two people of the same name, it asks which one.
+- **Watches and routines**: "tell me when Omar answers", "every evening, sum up the family
+  group". A routine on a chat uses no AI while nothing new came in.
+- **Away reply**: "I'm in a meeting until 5, tell people I'll get back to them" (or the Away
+  card under Chat apps). It answers private messages only, never groups, once per person, and
+  never an automatic reply. You choose who gets it: **Only my contacts** or **Everyone**; when you
+  don't say, Abdoh asks. Abdoh's Home shows it while it runs, the phone app too, with **I'm
+  back**. When it ends (at the time you gave, or "I'm back"), Abdoh tells you who got it. It works
+  only while Abdoh runs.
+- A linked app that needs you (its phone offline, signed out, a page Abdoh no longer knows after
+  an update by WhatsApp) says so on its card, and Abdoh tells you.
+- Signal, Messenger and Discord aren't offered: none has a web app Abdoh could use safely.
+- **Unlink** signs Abdoh's browser out and deletes its profile; also remove it from your phone's
+  linked devices.
+
 ### Email and calendar
 
 Settings → **Email and calendar** has two parts.
@@ -2316,6 +2378,11 @@ Developer scripts:
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 ## Known issues
+
+- WhatsApp Web and Telegram Web change their pages now and then. Abdoh reads them with a few
+  page scripts (`abdoh/chat_apps/whatsapp_web.py`, `telegram_web.py`), checked against saved
+  pages in `tests/fixtures/chat_apps/`. When a site changes, the card says Abdoh no longer
+  understands it, until an update fixes the scripts.
 
 - **Voice calls are tried only with test audio so far.** The turn-taking is tested with a scripted
   microphone, not yet in a long real call. Codoh's talking-over check learns how loud its own voice
