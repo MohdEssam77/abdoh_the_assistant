@@ -323,13 +323,13 @@ function actionRows(actions, canBeEmpty = false) {
 /* The board as the page shows it (drawings drawn, pictures in) -> a PDF in
    Documents\Abdoh\Boards (Abdoh prints it with Edge, in the background). `spoken`: asked by
    voice, so Abdoh says where it went. Without Edge, the print dialog. */
-async function saveBoardPdf(spoken = false, button = null, phone = false, only = null) {
+async function saveBoardPdf(spoken = false, button = null, phone = false, only = null, newest = false) {
   // In a role: its board. Otherwise what the chat shows (story 206): the card asked for, or
-  // the newest one (the analysis just shown) when Abdoh was asked to save it.
-  const chat = App.chatCards || [];
-  let items = only ? [only] : App.board || [];
+  // the newest one (the analysis just shown) when Abdoh was asked to save it. For the phone:
+  // its board, what it shows (Board.pdfCards).
+  const items = Board.pdfCards({ board: App.board || [], chat: App.chatCards || [],
+    role: App.role, only, phone, newest });
   let title = App.role ? `${App.role} board` : "Board";
-  if (!only && !App.role && chat.length) items = [chat[chat.length - 1]];
   if (!App.role && items.length) title = "Abdoh";
   // Abdoh always hears back (an empty board, or what went wrong): it says so, and logs it.
   if (!items.length) { if (spoken || phone) await call("board_pdf", [], title, spoken, phone); return; }
@@ -1270,7 +1270,8 @@ const HANDLERS = {
   listening: setListening,
   board: addToBoard,
   setting_changed: settingChanged,  // Abdoh changed one of its settings (asked, or the phone)
-  save_board: (asked) => (asked && asked.phone ? saveBoardPdf(false, null, true) : saveBoardPdf(true)),
+  save_board: (asked) => (asked && asked.phone
+    ? saveBoardPdf(false, null, true, null, !!asked.newest) : saveBoardPdf(true)),
   board_picture: (picture) => {
     App.boardPictures = { ...(App.boardPictures || {}), [picture.what]: picture };
     for (const figure of document.querySelectorAll(".board-picture")) {

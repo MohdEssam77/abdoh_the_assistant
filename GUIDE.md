@@ -1854,8 +1854,9 @@ or paste something there and **Send to the computer**.
 (steps, code, math, tables, drawings, pictures) appears on the phone, written out while it
 explains. It opens by itself (on a call too: the call goes on as a bar on top); the "On the
 board" card in the conversation opens it again. To
-keep it, tap **Save as PDF** on the board, or just ask ("send me the board as a PDF", "can I
-keep this?"): the computer makes the PDF the way its window does, and it comes as a file card to
+keep it, tap **Save as PDF** on the board (all of it), or just ask ("send me the board as a PDF",
+"can I keep this?"; the newest card on it): the computer makes the PDF the way its window does,
+from the phone's board (never from what the laptop's chat shows), and it comes as a file card to
 open or download.
 
 **Codoh.** Codoh now has its own phone app (`https://<your computer>:8443`; turn it on in Codoh's Settings → Phone App);

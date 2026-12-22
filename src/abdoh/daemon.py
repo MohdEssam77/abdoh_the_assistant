@@ -1807,9 +1807,11 @@ class Daemon:
             return []
         return [(d.number, d.label, d.rect, d.id) for d in displays.all() if d.active and d.rect]
 
-    def _save_board(self, phone: str | bool = False) -> None:
+    def _save_board(self, phone: str | bool = False, whole: bool = False) -> None:
         """Claude: ACTION board_pdf. The page draws the board and Abdoh prints it; the window
-        answers (board_pdf_done). No answer: Abdoh says so, and it's in the log."""
+        answers (board_pdf_done). No answer: Abdoh says so, and it's in the log. For the
+        phone it prints the phone's board, never the laptop's chat: asked in words, its
+        newest card; `whole` (the phone's Save as PDF), all of it."""
         for_phone = phone or getattr(self, "_phone_turn", False)  # True, or the phone's id
         self._board_pdf_phone = for_phone
         log.info(
@@ -1822,7 +1824,8 @@ class Daemon:
         timer.daemon = True
         self._board_wait = timer
         timer.start()
-        self.bus.emit("save_board", {"phone": True} if for_phone else None)
+        asked = {"phone": True} if whole else {"phone": True, "newest": True}
+        self.bus.emit("save_board", asked if for_phone else None)
 
     def _board_pdf_silent(self) -> None:
         log.warning("The window didn't answer the request to save the board as a PDF")
@@ -4338,7 +4341,7 @@ class Daemon:
         elif kind == "board_pdf_done":  # the window answered "save the board"
             self._board_pdf_done(value)
         elif kind == "phone_board_pdf":  # the phone's Save as PDF on its board: {"phone"}
-            self._save_board(phone=str((value or {}).get("phone") or "") or True)
+            self._save_board(phone=str((value or {}).get("phone") or "") or True, whole=True)
         elif kind == "board_cleared":  # the Act as page's Clear button
             self._board_shown = False
         elif kind == "keep_listening":  # the Act as page: listen without the wake word or not

@@ -118,3 +118,34 @@ def test_claude_is_told_it_can_send_the_board():
 @pytest.fixture(autouse=True)
 def _no_real_windows(monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: Path("C:/Users/test"))
+
+
+def test_asked_from_the_phone_it_prints_the_phones_newest_card(monkeypatch):
+    """A reply asked from the phone goes on its board, never into the laptop's chat: "send me
+    the PDF of the tax summary" printed the laptop chat's older card instead (a real bug)."""
+    from test_board import node_board
+
+    daemon, _ = watched_daemon(monkeypatch)
+    daemon._phone_turn = "p1"
+    daemon._save_board()  # ACTION board_pdf, asked in words on the phone
+    assert ("save_board", {"phone": True, "newest": True}) in daemon.bus.pending_events()
+    old, tax = {"id": 3, "text": "Calendar events to delete"}, {"id": 7, "text": "Tax summary"}
+    board = [{"id": 5, "text": "Merge sort"}, tax]
+    picked = node_board(
+        "done(["
+        f"B.pdfCards({{board: {board}, chat: [{old}], phone: true, newest: true}}),"
+        f"B.pdfCards({{board: {board}, chat: [{old}], phone: true}}),"
+        f"B.pdfCards({{board: [], chat: [{old}], phone: true, newest: true}}),"
+        f"B.pdfCards({{board: {board}, chat: [{old}]}}),"
+        f"B.pdfCards({{board: {board}, chat: [{old}], role: 'Chef', phone: true, newest: true}}),"
+        f"B.pdfCards({{board: {board}, chat: [{old}], only: {old}, phone: true}}),"
+        "]);"
+    )
+    assert picked == [
+        [tax],  # asked in words: the phone's newest card
+        board,  # the phone's Save as PDF: its whole board
+        [old],  # nothing on its board: what the laptop shows
+        [old],  # on the laptop: the chat's newest card, as before (story 206)
+        board,  # in a role: its board
+        [old],  # one card's own button
+    ]
