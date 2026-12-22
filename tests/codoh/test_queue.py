@@ -55,3 +55,35 @@ def test_a_queued_message_that_cant_go_waits_again(world):
     moved.rename(world.project)
     assert codoh.queue_resume(cid)["ok"]
     assert said(world, cid)[-1] == "then the tests" and codoh.chat(cid)["queue_items"] == []
+
+
+def test_an_edited_message_goes_to_the_model_its_words_name_now(world):
+    codoh = world.codoh
+    cid = busy(world)
+    agent = world.engines[-1]
+    codoh.send(cid, "@sonnet write the docs")
+
+    def edited(text: str) -> dict:
+        entry = codoh.chat(cid)["queue_items"][0]
+        return codoh.queue_edit(cid, entry["id"], text)
+
+    assert edited("@sonnet write the README")["ok"]
+    entry = codoh._chat(cid).queue[0]
+    assert (entry["raw"], entry["match"]["model"]) == ("write the README", "sonnet")
+    assert edited("@opus write the README")["ok"]
+    assert codoh._chat(cid).queue[0]["match"]["model"] == "opus"
+    refused = edited("@claude-9 write the README")  # not one of the models: said, and kept
+    assert not refused["ok"] and codoh._chat(cid).queue[0]["text"] == "@opus write the README"
+    assert edited("write the README")["ok"]  # no name anymore: the chat's own model
+    assert codoh._chat(cid).queue[0]["match"] is None
+    agent.on_event({"type": "done"})
+    assert agent.sent[-1].startswith("write the README")
+
+
+def test_an_edited_message_keeps_the_model_it_was_queued_for(world):
+    codoh = world.codoh
+    cid = busy(world)
+    codoh.send(cid, "write the docs", target="claude:sonnet")
+    entry = codoh.chat(cid)["queue_items"][0]
+    assert codoh.queue_edit(cid, entry["id"], "write the README")["ok"]
+    assert codoh._chat(cid).queue[0]["match"]["model"] == "sonnet"

@@ -2826,7 +2826,13 @@ class Codoh:
             if entry is None:
                 chat.held.pop(entry_id, None)
                 return {"ok": False, "error": "That one was sent already."}
-            entry["text"] = entry["raw"] = text
+            named = entry.get("match") is not None and entry["raw"] != entry["text"]
+            match, rest, refused = self._mention(chat, text)
+            if refused is not None:  # "@gpt" may be several: it stays as it was, still held
+                return refused
+            entry["text"], entry["raw"] = text, rest
+            if match is not None or named:  # "@opus" changed, or gone from it
+                entry["match"] = match
             hidden = chat.by_id.get(entry.get("item", ""))
             if hidden is not None:
                 hidden["text"] = text
