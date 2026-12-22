@@ -2034,6 +2034,18 @@ class Daemon:
         if not self._handle_lock.locked():
             self._status_idle()
 
+    def _wait_out_lease(self, mic) -> None:
+        """A sibling app (Codoh's dictation) has the microphone. Abdoh's own stream stays open
+        and still hears everything said to that app: drop it all, until the app gives the
+        microphone back. Kept, it was heard afterwards as a request to Abdoh."""
+        while self._mic_leased and not self.stop_event.is_set() and not self._reopen_mic.is_set():
+            mic.clear()
+            self.stop_event.wait(0.1)
+        mic.clear()
+        engine = getattr(self, "engine", None)
+        if engine is not None:
+            engine.reset()  # nothing half-heard from the dictation counts toward a wake word
+
     def _start_ipc(self, directory=None) -> None:
         if self._ipc_server is not None and self._ipc_server.running:
             return
@@ -4137,7 +4149,7 @@ class Daemon:
             try:
                 while not self.stop_event.is_set() and not self._reopen_mic.is_set():
                     if self._mic_leased:
-                        self.stop_event.wait(0.1)
+                        self._wait_out_lease(mic)
                         continue
                     if self._capture is not None:
                         self._record_capture(mic)
