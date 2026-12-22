@@ -323,13 +323,13 @@ function actionRows(actions, canBeEmpty = false) {
 /* The board as the page shows it (drawings drawn, pictures in) -> a PDF in
    Documents\Abdoh\Boards (Abdoh prints it with Edge, in the background). `spoken`: asked by
    voice, so Abdoh says where it went. Without Edge, the print dialog. */
-async function saveBoardPdf(spoken = false, button = null, phone = false, only = null) {
+async function saveBoardPdf(spoken = false, button = null, phone = false, only = null, newest = false) {
   // In a role: its board. Otherwise what the chat shows (story 206): the card asked for, or
-  // the newest one (the analysis just shown) when Abdoh was asked to save it.
-  const chat = App.chatCards || [];
-  let items = only ? [only] : App.board || [];
+  // the newest one (the analysis just shown) when Abdoh was asked to save it. For the phone:
+  // its board, what it shows (Board.pdfCards).
+  const items = Board.pdfCards({ board: App.board || [], chat: App.chatCards || [],
+    role: App.role, only, phone, newest });
   let title = App.role ? `${App.role} board` : "Board";
-  if (!only && !App.role && chat.length) items = [chat[chat.length - 1]];
   if (!App.role && items.length) title = "Abdoh";
   // Abdoh always hears back (an empty board, or what went wrong): it says so, and logs it.
   if (!items.length) { if (spoken || phone) await call("board_pdf", [], title, spoken, phone); return; }
@@ -1083,11 +1083,17 @@ function renderWatching(items) {
   watchShown = items || [];
   renderJobs();
 }
+/* An away period (ABDOH_EPIC_25.md, story 323): with the jobs, until it ends. */
+let awayShown = null;
+function renderAway(view) {
+  awayShown = view || null;
+  renderJobs();
+}
 function renderJobs(items) {
   if (items) jobsShown = items.map((j) => ({ ...j, seen: Date.now() }));
   const box = $("#jobs");
   if (!box) return;
-  box.hidden = !jobsShown.length && !watchShown.length;
+  box.hidden = !jobsShown.length && !watchShown.length && !awayShown;
   const long = (seconds) => (seconds < 60 ? "less than a minute" : `${Math.round(seconds / 60)} min`);
   box.replaceChildren(...jobsShown.map((job) => {
     const seconds = job.status === "running" ? job.seconds + (Date.now() - job.seen) / 1000 : job.seconds;
@@ -1103,7 +1109,18 @@ function renderJobs(items) {
     el("span", { class: "job-dot", "aria-hidden": "true" }),
     el("div", { class: "job-text" }, el("span", { class: "job-title", title: watch.what }, watch.what),
       el("span", { class: "job-step", title: watch.last || "" }, `Keeping an eye on it · every ${watch.every}${watch.last ? ` · ${watch.last}` : ""}`)),
-    el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_watch_for", watch.id); } }, "Stop"))));
+    el("button", { class: "btn small", type: "button", onclick: (e) => { e.currentTarget.disabled = true; call("stop_watch_for", watch.id); } }, "Stop"))),
+  ...(awayShown ? [el("div", { class: "job", "data-status": "away" },
+    el("span", { class: "job-dot", "aria-hidden": "true" }),
+    el("div", { class: "job-text" }, el("span", { class: "job-title" }, `Away ${awayShown.when} · ${awayShown.audience === "everyone" ? "everyone" : "contacts only"}`),
+      el("span", { class: "job-step", title: awayShown.answered.join(", ") },
+        `“${awayShown.text}” · ${awayShown.count} got your reply${awayShown.count ? `: ${awayShown.answered.join(", ")}` : ""}`)),
+    el("button", { class: "btn small", type: "button", title: "Who gets it: change it on the Connectors page", onclick: () => showPage("connectors") }, "Change"),
+    el("button", { class: "btn small", type: "button", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      const r = await call("away_back");
+      if (r && r.said) toast(r.said);
+    } }, "I'm back"))] : []));
   clearInterval(jobsTimer);
   if (jobsShown.some((j) => j.status === "running")) jobsTimer = setInterval(() => renderJobs(), 30000);
 }
@@ -1240,6 +1257,7 @@ const HANDLERS = {
   history_replace: replaceHistory,
   jobs: renderJobs,
   watching: renderWatching,
+  away: renderAway,
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
@@ -1252,7 +1270,8 @@ const HANDLERS = {
   listening: setListening,
   board: addToBoard,
   setting_changed: settingChanged,  // Abdoh changed one of its settings (asked, or the phone)
-  save_board: (asked) => (asked && asked.phone ? saveBoardPdf(false, null, true) : saveBoardPdf(true)),
+  save_board: (asked) => (asked && asked.phone
+    ? saveBoardPdf(false, null, true, null, !!asked.newest) : saveBoardPdf(true)),
   board_picture: (picture) => {
     App.boardPictures = { ...(App.boardPictures || {}), [picture.what]: picture };
     for (const figure of document.querySelectorAll(".board-picture")) {
@@ -1413,6 +1432,7 @@ async function start() {
   const state = boot.state || {};
   (state.history || []).forEach(addHistory);
   watchShown = state.watching || [];
+  awayShown = state.away || null;
   renderJobs(state.jobs || []);
   if (state.claude) setClaude(state.claude);
   if (state.wake) setWake(state.wake);

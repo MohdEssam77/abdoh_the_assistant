@@ -129,6 +129,20 @@ function confirmBox(text, okLabel = "OK", danger = false) {
   });
 }
 
+/* One line of text (a new name): the text, or null when cancelled. */
+function promptBox(title, value = "", okLabel = "Save") {
+  return new Promise((resolve) => {
+    const input = el("input", { class: "input", type: "text", maxlength: "60", value });
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); dialog.close(); } };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(input.value.trim()); });
+    const dialog = openModal({ title, body: input,
+      actions: [el("div", { class: "spacer" }), el("button", { class: "btn", type: "button", onclick: () => finish(null) }, "Cancel"),
+        el("button", { class: "btn primary", type: "button", onclick: () => finish(input.value.trim()) }, okLabel)],
+      onClose: () => { if (!done) { done = true; resolve(null); } } });
+  });
+}
+
 async function call(name, ...args) {
   if (!App.api || typeof App.api[name] !== "function") {
     console.warn("API method unavailable:", name);

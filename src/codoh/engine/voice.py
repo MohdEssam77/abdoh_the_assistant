@@ -42,6 +42,12 @@ MODE_WORDS = {
     "plan": ("plan only", "plan", "planning"),
     "ask": ("ask first", "ask", "default"),
 }
+# Where a chat's work runs ("set it to run in the cloud", "run it here"), for ACTION codoh set.
+WHERE_WORDS = {
+    "cloud": r"\b(?:in|on|to|into) the cloud\b|\bcloud\b",
+    "auto": r"\b(?:auto(?:matic)?(?: where| place)|wherever|you (?:decide|choose) where)\b",
+    "local": r"\b(?:here|locally|local|on (?:my|this) (?:computer|laptop|pc|machine))\b",
+}
 NO_CHAT = "There's no Codoh chat yet: say which folder it should work in."
 QUEUED = "Codoh is still working on something: it gets that as soon as it's done."
 # Where a message said while Codoh works went (story 240).
@@ -145,6 +151,10 @@ def act(codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False
         if verb == "to":
             name = parts[1] if len(parts) > 1 else ""
             return _to(codoh, name, "|".join(parts[2:]).strip(), by_phone)
+        if verb == "cloud":
+            return _cloud(codoh, parts[1:], roots, by_phone)
+        if verb == "customize":
+            return _customize(codoh, "|".join(parts[1:]).strip())
     except Exception:
         log.exception("Couldn't do %r in Codoh", arg)
         return Result("Something went wrong in Codoh.")
@@ -219,7 +229,10 @@ def _stop(codoh) -> Result:
         elif run["state"] == "failed":
             codoh.steps_action(chat, "stop")
     else:
-        codoh.stop(chat)
+        stopped = codoh.stop(chat) or {}
+        if not stopped.get("ok", True):  # a cloud task that can't be stopped from here
+            return Result(str(stopped.get("error") or "Codoh couldn't stop it."), chat=chat,
+                          show=True)  # fmt: skip
     return Result(chat=chat, show=True)
 
 
@@ -254,6 +267,10 @@ def _set(codoh, words: str, agent_hint: str = "") -> Result:
     for mode, names in MODE_WORDS.items():
         if any(re.search(rf"\b{re.escape(n.replace('-', ' '))}\b", said) for n in names):
             changes["mode"] = mode
+            break
+    for place, pattern in WHERE_WORDS.items():  # "in the cloud", "here" (story 327A)
+        if re.search(pattern, said):
+            changes["where"] = place
             break
     if re.search(r"\b(?:default|normal|reset)\s+effort\b", said):
         changes["effort"] = ""
@@ -305,11 +322,52 @@ def _set(codoh, words: str, agent_hint: str = "") -> Result:
         if model:
             changes["model"] = model
     if not changes:
-        return Result(f"Codoh has no model, mode or effort called {words}.")
+        return Result(f"Codoh has no model, mode, effort or place called {words}.")
     done = codoh.configure(chat, changes)
     if not done.get("ok"):
         return Result(done.get("error") or "Codoh couldn't change that.", chat=chat, show=True)
     return Result(chat=chat, show=True)
+
+
+def _cloud(codoh, parts: list[str], roots, by_phone: bool) -> Result:
+    """cloud | new | <folder> | <message>: a new chat whose work runs in the cloud;
+    cloud | back: its changes into the folder; cloud | done: the user read its answer there."""
+    what = (parts[0] if parts else "").lower().replace(" ", "_")
+    if what == "new":
+        name = parts[1] if len(parts) > 1 else ""
+        message = "|".join(parts[2:]).strip()
+        made = _folder_verb(codoh, "new", ["new", name], roots, by_phone)
+        if made.said or not made.chat:
+            return made
+        done = codoh.configure(made.chat, {"where": "cloud"})
+        if not done.get("ok"):
+            return Result(done.get("error") or "Codoh couldn't run it in the cloud.", made.chat,
+                          True)  # fmt: skip
+        return _send(codoh, message, made.chat, by_phone) if message else made
+    chat = current(codoh)
+    if not chat:
+        return Result(NO_CHAT)
+    action = {"back": "bring_back", "bring_back": "bring_back", "done": "done"}.get(what)
+    if action is None:
+        return Result(UNKNOWN)
+    done = codoh.cloud_do(chat, action)
+    if not done.get("ok"):
+        return Result(done.get("error") or "Codoh couldn't do that.", chat=chat, show=True)
+    return Result(chat=chat, show=True)
+
+
+def _customize(codoh, words: str) -> Result:
+    """customize | <what to change in Codoh's page>: a Customize chat (codoh/mods.py)."""
+    from codoh.mods import Mods
+
+    cfg = getattr(codoh, "cfg", None)
+    if cfg is None:
+        return Result("Codoh can't change itself from here.")
+    made = Mods(cfg.app_dir).customize(codoh, words)
+    if not made.get("ok"):
+        return Result(made.get("error") or "Codoh couldn't start that.")
+    codoh.viewing = made["chat"]
+    return Result(chat=made["chat"], show=True)
 
 
 def _model(codoh, said: str) -> str:
@@ -531,6 +589,8 @@ DONE = {
     "stop": "stopped Codoh",
     "skip": "skipped the step in Codoh",
     "to": "told that agent in Codoh",
+    "cloud": "did it in Codoh's cloud task",
+    "customize": "asked Codoh to change itself",
 }
 
 

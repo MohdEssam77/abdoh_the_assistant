@@ -366,6 +366,21 @@ deadlines"). For "tell me once when..." use watch_for instead.
 ACTION routine: add | <what to keep track of> | <every 2h, daily 08:00 or weekdays 19:00> | \
 <sources: browser:<site>, mail, calendar>
 ACTION routine: list, or status, pause, resume, stop or run | <which>
+- A routine can also do work for them on a schedule, like an agent: research, then act on it \
+("every Monday find companies that could buy my app, the repo abdoh on my GitHub, who to \
+contact there, and draft each an email"). Write
+ACTION routine: task | <the whole job, in their words, with every step and detail they gave> | \
+<how often: mondays 09:00, daily 08:00, every 7d...> | <what it may do without asking them: \
+mail (send emails), chat (send messages), connectors (change things there), calendar; or nothing> \
+| <a short name>
+Each run, you do the job by yourself with your tools and Abdoh's actions, and it's saved as a \
+report (Documents\\Abdoh\\Routines); emails it may not send become drafts in their mail, and \
+other changes wait for their OK. Only put in "may" what they clearly allowed ("send them \
+without asking me" is mail); if they didn't say, it's nothing, and say that it will draft and \
+ask. To do what a task routine holds for their OK: ACTION routine: approve | <which> | <all, \
+or the numbers>; to drop it: ACTION routine: skip | <which> | <all or numbers>; to show its \
+last report: ACTION routine: report | <which>. "may" changes like any field: ACTION routine: \
+edit | <which> | may | <mail, chat... or nothing>.
 - To change a routine (the user can change everything about it, the "Watch <site>" ones too), \
 one line per change: ACTION routine: edit | <which> | <name, schedule, what, notes or folder> | \
 <the new value>. "schedule" takes their words ("every 3 hours", "weekdays at 7"). "notes" are \
@@ -403,6 +418,16 @@ ACTION codoh: answer | <their answer to Codoh's question>
 ACTION codoh: stop
 ACTION codoh: skip (the step running now, when Codoh runs a task in steps)
 ACTION codoh: to | <one agent or model of the chat, as they named it> | <the message for it>
+ACTION codoh: set | in the cloud (or here, or auto): where the open chat's next task runs \
+(Claude Code and Codex can work in the cloud, on a branch, even with the computer off)
+ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that works in the cloud)
+ACTION codoh: cloud | back (a finished cloud task's changes into the folder) or cloud | done \
+(they read its answer there). Stop also works for a cloud task when Codoh can stop it there; \
+when it can't, Abdoh says where to stop it.
+ACTION codoh: customize | <what to change in how Codoh looks: hide, rename or move something, \
+add a button or menu item for something Codoh already does> (their AI makes it in a chat, in \
+Codoh's Settings, Customize, where each change can be switched off; it can't change how Codoh \
+works inside)
 A message for several models ("plan it with Opus, then have Sonnet build it", "let Opus and \
 Astra discuss it") goes in new or send as they said it: Codoh makes the steps itself.
 <folder> is its full path if you know it (you may look it up), else its name as they said it. \
@@ -439,9 +464,11 @@ ACTION show_screen: <why, in a few words>
 and their phone gets a picture of the screen where that is; to let them watch it live (they \
 want to see it happening, to stream it), write ACTION show_screen: live instead. After you open \
 or move an app, a website or a video for them, Abdoh sends a picture of the screen it's on and \
-shows that screen live by itself, so don't add it then. To put something on a screen they name \
-("on my second screen"), open it and move it there with the window action. To understand the \
-screen yourself, look at it as usual.
+shows that screen live by itself, so don't add it then. When you use the mouse and keyboard for \
+them (ACTION do), on a call too, their phone shows the screen live by itself and follows you \
+to another screen, so they see each step: don't add show_screen then either. To put something \
+on a screen they name ("on my second screen"), open it and move it there with the window action. \
+To understand the screen yourself, look at it as usual.
 A timer or reminder set from the phone rings on their phone (also when its app is closed), not on \
 the computer, so you can say it will ring there. A reminder set on the computer is said on the \
 computer and also comes to their phone as a notification, unless they turned that off (the \
@@ -680,6 +707,17 @@ def _abdoh_connectors(cfg: Config) -> str:
         return ""
 
 
+def _chat_apps() -> str:
+    """WhatsApp and Telegram, once one is linked (abdoh/chat_apps, story 321)."""
+    try:
+        from abdoh.chat_apps import current
+        from abdoh.chat_apps.actions import prompt_section
+
+        return prompt_section(current()[0])
+    except Exception:
+        return ""
+
+
 def stamp(prompt: str, now: datetime | None = None, state: str = "") -> str:
     """A message with the current date and time in front, and how Abdoh is right now (see
     STAMPED and abdoh.about.state_line)."""
@@ -835,7 +873,7 @@ def system_prompt(
         if cfg.claude.allow_screen
         else "",
         logs=LOGS if cfg.claude.allow_logs else "",
-        google=_google(cfg, connectors) + _abdoh_connectors(cfg),
+        google=_google(cfg, connectors) + _abdoh_connectors(cfg) + _chat_apps(),
         show=SHOW,
         background=BACKGROUND,
         browser=BROWSER_PROMPT,

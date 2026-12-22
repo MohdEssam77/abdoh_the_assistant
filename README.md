@@ -1,5 +1,10 @@
 # Abdoh and Codoh
 
+[![Latest release](https://img.shields.io/github/v/release/MohdEssam77/abdoh_the_assistant)](https://github.com/MohdEssam77/abdoh_the_assistant/releases/latest)
+[![Tests](https://github.com/MohdEssam77/abdoh_the_assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/MohdEssam77/abdoh_the_assistant/actions/workflows/tests.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+
 Two free Windows apps from one repository. Install either one, or both: they work alone and link up
 when both run.
 
@@ -29,6 +34,12 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **Connectors**: GitHub, Notion, Todoist, Linear, Home Assistant, Zapier or any MCP server,
   for any AI: "what did Sara push to my repo today?", "add milk to my shopping list". You choose
   what each may change; a routine can watch one and tell you only what's new.
+- **WhatsApp and Telegram**: "any new messages?", "tell Sara I'll be late", and an away reply
+  for private messages while you're busy (linked with a QR code; WhatsApp may ban accounts that
+  use unofficial tools, see the guide).
+- **Routines that do the work**: "every Monday, find companies that could buy my app and draft
+  each an email": Abdoh's AI does the whole job on its schedule (the web, your mail, connectors,
+  chat apps), saves a report, and sends only what you let it; the rest waits for your OK.
 - **Speaks up by itself**: a heads-up before your events, a brief of the day, and "tell me when
   Anna replies". Long work goes on in the background while it keeps listening; tables, charts
   and emails (as they look) show in the chat.
@@ -104,6 +115,12 @@ each other). Tests never need a microphone, speakers, network, API key or Claude
 `scripts/build_codoh_installer.py` builds `Codoh-Setup.exe`; pushing a `v*` tag builds and
 publishes both (see
 [GUIDE.md](GUIDE.md#6-install-it-like-an-app)).
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Please report security problems privately, as
+[SECURITY.md](SECURITY.md) explains.
 
 ## License
 

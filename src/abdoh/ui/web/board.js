@@ -654,7 +654,19 @@ const Board = (() => {
     return el("div", { class: "board-item" }, parse(text).map(block));
   }
 
-  return { parse, render, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel, draw };
+  /* Which cards a PDF of the board holds. In a role: its board. On the laptop, outside a
+     role: the chat's newest card (story 206). For the phone: what the phone shows, its board
+     (a reply asked from the phone goes there, never into the laptop's chat): the newest card
+     when asked in words, the whole board from its Save as PDF; with nothing on it, the
+     chat's newest card (shown on the laptop). */
+  function pdfCards({ board = [], chat = [], role = "", only = null, phone = false, newest = false } = {}) {
+    if (only) return [only];
+    if (role) return board;
+    if (phone && board.length) return newest ? [board[board.length - 1]] : board;
+    return chat.length ? [chat[chat.length - 1]] : board;
+  }
+
+  return { parse, render, pdfCards, stops, Typist, CHARS_PER_SECOND, svgAllowed, attrAllowed, DRAWINGS, chartModel, draw };
 })();
 
 if (typeof module !== "undefined") module.exports = Board; // tests run parse() in Node

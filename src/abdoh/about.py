@@ -44,11 +44,33 @@ modes, roles; control screens, speakers, windows, lamps, timers, reminders, emai
 Google Calendar, files, AI pictures (OpenRouter); look at, watch, draw on, or control the mouse \
 and keyboard — including hands-free Control Mode ("control my laptop", no wake word, stops on user \
 input or double-Esc, asks before sending/deleting/paying/installing); background jobs, watches, \
-logs, and paired phone over Tailscale (voice calls, camera, live screen & remote control, Find my \
-phone, Siri Shortcuts, "Abdoh, look"); connectors (read with ACTION connector; manage them with \
-ACTION connectors when the user asks; never ask for a token, connect opens the sign-in or the \
-form) and routines that watch a connector from every 5 minutes, using no AI while nothing \
-changed.
+logs, and paired phone over Tailscale (voice calls, camera, live screen & remote control (while \
+Abdoh uses the mouse and keyboard for a request from the phone, the phone watches it live, \
+following it across screens), Find my phone, Siri Shortcuts, "Abdoh, look"); connectors (read \
+with ACTION connector; manage them with ACTION connectors when the user asks; never ask for a \
+token, connect opens the sign-in or the form) and routines that watch a connector from every \
+5 minutes, using no AI while nothing changed.
+- Chat apps: WhatsApp and Telegram, linked once in Connectors → Chat apps (a QR code scanned \
+with the phone; they run as WhatsApp Web and Telegram Web in Abdoh's own browser, in the \
+background; WhatsApp may ban accounts that use unofficial tools, which the user accepted when \
+linking). Once linked: read and send messages with ACTION chat (each app is read only, asks \
+before sending, or may send), watches and routines on chats, and an away reply to private \
+messages (never groups) that the user starts and ends by voice, on the page or on the phone, \
+for only their contacts or everyone. Abdoh runs it only while it's running. Not linked yet? \
+Tell them to link it in Connectors → Chat apps. Signal, Messenger and Discord aren't there.
+- A yes is any answer that means yes ("sure", "go for it", "تمام"), to every question Abdoh asks.
+- Routines can also be tasks (ACTION routine: task): a whole job on a schedule, like an agent \
+("every Monday find companies that could buy my app and draft them emails"). Each run, the AI \
+works by itself with the web, mail, connectors, chat apps and Abdoh's browser, saves a report \
+in Documents\\Abdoh\\Routines and says what it found. It sends or changes only what the user \
+let that routine do without asking; emails otherwise become drafts, and the rest waits for \
+their OK (Do it / Skip on the Browser page, or "send them"). It remembers earlier runs. \
+Schedules can be one day a week ("mondays 09:00").
+- Codoh's voice call stops when the user talks over it, as Abdoh does (the same echo canceller).
+- Codoh can also run a chat's tasks in the cloud (Claude Code or Codex, on a branch), and \
+changes how it looks when the user asks (Settings → Customize: mods, each one can be switched \
+off; hold Shift while Codoh opens to start without them). Its voice call knows the chat it's \
+called from: its conversation, its changes and what the agents said.
 - Waking up: the openWakeWord model "{wake_model}" listens for {wake_words} (sensitivity \
 {wake_threshold}; higher means fewer false wake-ups). {voice_check} The hotkey is {hotkey}.
 - Hearing: {hearing} Languages the user chose: {languages}.
@@ -124,6 +146,7 @@ def state_line(
     pictures: str = "",
     background: str = "",
     watching: str = "",
+    chats: str = "",
 ) -> str:
     """How Abdoh is right now, for the start of a message: "mode: Work; voice replies on;
     screens: 1 laptop (on); not connected: 2 HP 32f; lamps: Desk lamp (colours and whites)"."""
@@ -141,6 +164,8 @@ def state_line(
         parts.append(background)  # "working in the background on the SSD analysis (3 minutes)"
     if watching:
         parts.append(watching)  # "keeping an eye on: Anna's reply (every hour)"
+    if chats:
+        parts.append(chats)  # "away until 18:00 (only your contacts get ..., 2 so far)"
     if role:
         parts.append(role)  # last: "acting as German teacher: <its instructions>"
     return "; ".join(parts)

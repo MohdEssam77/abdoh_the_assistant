@@ -39,6 +39,16 @@
     </div>
   </header>
 
+  <!-- An away period (ABDOH_EPIC_25.md, story 323): who gets the reply, and I'm back. -->
+  <div class="away" id="away" hidden>
+    <div class="away-text"><b id="away-title"></b><span id="away-line"></span></div>
+    <div class="away-who" role="group" aria-label="Who gets the away reply">
+      <button type="button" data-away="contacts">Contacts</button>
+      <button type="button" data-away="everyone">Everyone</button>
+    </div>
+    <button type="button" class="pill" id="away-back">I'm back</button>
+  </div>
+
   <!-- The phone's camera (story 164): each request takes its picture along. -->
   <div class="camera" id="camera" hidden>
     <video id="camera-video" autoplay playsinline muted></video>

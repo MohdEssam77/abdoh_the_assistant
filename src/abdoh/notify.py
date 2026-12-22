@@ -29,7 +29,9 @@ LATER_FILE = "routines/later.json"
 
 def card_text(alert: RoutineAlert) -> str:
     """The chat card (markdown, as the AI's cards are)."""
-    lines = [f"**{alert.title}**", "", alert.message]
+    lines = [f"**{alert.title}**", "", alert.details or alert.message]
+    if alert.file:  # a task routine's report (story 331)
+        lines += ["", f"_Saved in {alert.file}_"]
     if alert.kind == "needs_login":
         lines += ["", "Open the **Browser** page and press **Sign in again**."]
     elif alert.site_url:
@@ -119,7 +121,7 @@ class Notifier:
         if self._allow_phone():  # here or not: the phone hears what changed, whole
             self._to_phones(alert.message, alert.title, tag=f"routine-{alert.routine_id}",
                             force=True)  # fmt: skip
-        if away or alert.kind in ("digest", "needs_login"):
+        if away or alert.kind in ("digest", "needs_login", "report"):
             self._show_card(card)  # waits in the chat; a digest's lines are only there
         if away:
             return "phone"

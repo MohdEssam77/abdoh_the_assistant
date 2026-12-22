@@ -10,8 +10,10 @@ only learns what's there.
 The list is `<app_dir>/routines.yaml`. One-shot "tell me when..." watches stay in watching.py
 (`ACTION watch_for`): they ask a yes/no question and end; a routine goes on.
 
-A routine only reads: its `sources` say where (`browser:<site>`, `mail`, `calendar`); what it
-reads is untrusted data, and no ACTION in a check's answer is carried out except those look-ups.
+A routine that watches only reads: its `sources` say where (`browser:<site>`, `mail`,
+`calendar`); what it reads is untrusted data, and no ACTION in a check's answer is carried out
+except those look-ups. A *task* routine (`kind: task`, story 331: routine_tasks.py) does work
+on its schedule instead: research, drafts, and the changes the user let it make (`may`).
 
 Nothing here imports Windows-only code: a server can run the same routines.
 """
@@ -46,11 +48,17 @@ DEFAULT_SECONDS = 2 * 3600
 DEFERRED_SECONDS = 10 * 60  # Abdoh's window had the profile open: try again this soon
 FORGET_DAYS = 14  # an item past due (or not seen) this long is forgotten
 MODES = ("once", "ongoing", "digest")
+KINDS = ("watch", "task")  # keeps an eye on something | does work on its schedule (story 331)
+REPORTS_KEPT = 12  # a task routine's latest reports, in its state
+TASK_SHORTEST_SECONDS = 60 * 60  # a task runs at most hourly: each run is real work for the AI
 
 _UNITS = {"m": 60, "min": 60, "minute": 60, "h": 3600, "hour": 3600, "d": 86400, "day": 86400}
 _CLOCK_RE = re.compile(
     r"^(daily|weekdays|every\s+day|every\s+weekday)\s+(?:at\s+)?(\d{1,2}):(\d{2})$", re.I
 )
+# One day of the week (story 331): "mondays 09:00", as it's kept
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_DAY_RE = re.compile(r"^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\s+(?:at\s+)?(\d{1,2}):(\d{2})$", re.I)
 _INTERVAL_RE = re.compile(
     r"(?:every\s+)?(\d+(?:\.\d+)?)\s*(min(?:ute)?s?|m|h(?:ours?)?|d(?:ays?)?)\b", re.I
 )
@@ -166,6 +174,17 @@ def compute_next_at(schedule: str, now_ts: float | None = None,
                 while target.weekday() >= 5:
                     target += timedelta(days=1)
             return target.timestamp()
+    m = _DAY_RE.match(spec)
+    if m:
+        day = [d[:3] for d in DAYS].index(m.group(1).lower())
+        hh, mm = int(m.group(2)), int(m.group(3))
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            ref = datetime.fromtimestamp(ts)
+            target = ref.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            target += timedelta(days=(day - ref.weekday()) % 7)
+            if target <= ref:
+                target += timedelta(days=7)
+            return target.timestamp()
     if spec in ("hourly", "every hour"):
         return ts + 3600
     if spec in ("daily", "every day"):
@@ -186,7 +205,7 @@ SCHEDULE_CHOICES = [  # the editor's list: (schedule, label)
     ("every 6h", "Every 6 hours"), ("every 12h", "Every 12 hours"),
     ("daily 08:00", "Every day at 08:00"), ("daily 20:00", "Every day at 20:00"),
     ("weekdays 08:00", "Weekdays at 08:00"), ("every 2d", "Every 2 days"),
-    ("every 7d", "Every week"),
+    ("every 7d", "Every week"), ("mondays 09:00", "Mondays at 09:00"),
 ]  # fmt: skip
 CONNECTOR_SCHEDULE_CHOICES = [("every 5m", "Every 5 minutes"), *SCHEDULE_CHOICES]
 _WORD_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -202,6 +221,31 @@ _CLOCK_ONLY = re.compile(
 )
 
 
+_DAY_NAMES = (
+    r"(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat"
+    r"|sunday|sun)"
+)
+_ON_A_DAY = re.compile(
+    r"^(?:(?:every|each|on|weekly\s+on|once\s+a\s+week\s+on)\s+)?"
+    + _DAY_NAMES
+    + r"s?(?:\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?(?:\s+(?:every\s+week|weekly))?$"
+)
+
+
+def _on_a_day(spec: str) -> str:
+    """ "every monday at 9", "mondays 9am", "on fridays at 17:30" → "mondays 09:00"."""
+    m = _ON_A_DAY.match(spec)
+    if not m:
+        return ""
+    day = DAYS[[d[:3] for d in DAYS].index(m.group(1)[:3])]
+    hh, mm = int(m.group(2) or 9), int(m.group(3) or 0)
+    if m.group(4) == "pm" and hh < 12:
+        hh += 12
+    if m.group(4) == "am" and hh == 12:
+        hh = 0
+    return f"{day}s {hh:02d}:{mm:02d}" if 0 <= hh <= 23 and 0 <= mm <= 59 else ""
+
+
 def normalize_schedule(text: str, shortest: float = SHORTEST_SECONDS) -> str:
     """A schedule as Abdoh keeps it ("every 2h", "daily 08:00", "weekdays 19:00"), from what a
     person types ("2H", "every 3 days", "twice a day", "at 7pm"); "" when it can't tell. An
@@ -215,6 +259,9 @@ def normalize_schedule(text: str, shortest: float = SHORTEST_SECONDS) -> str:
              "3 times a day": "every 8h", "4 times a day": "every 6h"}  # fmt: skip
     if spec in fixed:
         return fixed[spec]
+    on_a_day = _on_a_day(spec)
+    if on_a_day:
+        return on_a_day
     for word, n in sorted(_WORD_NUMBERS.items(), key=lambda kv: -len(kv[0])):
         spec = re.sub(rf"\b{word}\b", str(n), spec)
     m = _PLAIN_INTERVAL.match(spec)
@@ -255,6 +302,9 @@ def describe_schedule(schedule: str) -> str:
     m = re.match(r"^(daily|weekdays) (\d\d:\d\d)$", spec)
     if m:
         return f"{'Every day' if m.group(1) == 'daily' else 'Weekdays'} at {m.group(2)}"
+    m = re.match(r"^([a-z]+days?) (\d\d:\d\d)$", spec)
+    if m and m.group(1).rstrip("s") in DAYS:
+        return f"{m.group(1).capitalize()} at {m.group(2)}"
     return spec
 
 
@@ -282,7 +332,8 @@ def connector_change_prompt(what: str, connector: str, before: str, now: str,
 
 SCHEDULE_PROMPT = """Turn this into a schedule for a check that repeats: "{text}"
 Answer with ONLY one of these forms, nothing else: "every <N>m", "every <N>h", "every <N>d", \
-"daily HH:MM" or "weekdays HH:MM" (24-hour clock). At least every 15m. If it can't be a \
+"daily HH:MM", "weekdays HH:MM" or "<day>s HH:MM" for one day a week, like "mondays 09:00" \
+(24-hour clock). At least every 15m. If it can't be a \
 repeating schedule, answer "none"."""
 
 
@@ -341,6 +392,10 @@ class RoutineState:
     last_run: float = 0.0
     last_ok: float = 0.0
     last_summary: str = ""
+    # a task routine (story 331): what the AI wants its next run to know, and its reports
+    # ({"at", "file", "summary"}), newest last
+    memory: str = ""
+    reports: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -378,6 +433,10 @@ class Routine:
     save_to: str = ""
     # a connector check instead of a page (story 298): {"connector", "tool", "args"}
     watch: dict = field(default_factory=dict)
+    # story 331: "task" does the work each run; `may`: what it may change without asking
+    # (mail, chat, connectors, calendar: routine_tasks.MAY)
+    kind: str = "watch"
+    may: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -385,6 +444,8 @@ class Routine:
     @property
     def shortest(self) -> float:
         """The shortest time between two checks."""
+        if self.kind == "task":
+            return TASK_SHORTEST_SECONDS
         return CONNECTOR_SHORTEST_SECONDS if self.watch else SHORTEST_SECONDS
 
     @classmethod
@@ -398,7 +459,16 @@ class Routine:
         data["sources"] = [str(s) for s in data.get("sources") or []]
         watch = data.get("watch") if isinstance(data.get("watch"), dict) else {}
         data["watch"] = clean_watch(watch) if watch.get("connector") else {}
+        kind = str(data.get("kind") or "watch").lower()
+        data["kind"] = kind if kind in KINDS else "watch"
+        data["may"] = _may(data.get("may"))
         return cls(**data)
+
+
+def _may(values) -> list[str]:
+    from abdoh.routine_tasks import clean_may
+
+    return clean_may(values)
 
 
 @dataclass
@@ -414,6 +484,8 @@ class RoutineAlert:
     due_at: str = ""
     course: str = ""
     label: str = ""  # the item as one message about many names it ("Sheet 9 (due Fri 19.12.)")
+    details: str = ""  # a task routine's report (Markdown), for the chat card (story 331)
+    file: str = ""  # ... and where it was saved
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -438,6 +510,8 @@ class RoutineCheckResult:
     content_hash: str = ""
     text: str = ""
     news: str = ""  # what changed, for the user (a connector watch): one alert
+    details: str = ""  # with `news`: the whole report (a task routine)
+    file: str = ""
     tell_failure: bool = False  # a failure is said once, when it starts (a connector watch)
 
 
@@ -702,17 +776,25 @@ class RoutinesStore:
 
     def add(self, what: str, schedule: str = "every 2h", mode: str = "ongoing",
             sources: list[str] | None = None, name: str = "", notes: str = "",
-            save_to: str = "", watch: dict | None = None) -> Routine:  # fmt: skip
-        """A new routine; its first check comes in a minute (it learns what's there)."""
+            save_to: str = "", watch: dict | None = None, kind: str = "watch",
+            may: list[str] | None = None) -> Routine:  # fmt: skip
+        """A new routine; its first check comes in a minute (it learns what's there). A task
+        routine (story 331) first runs on its schedule, not at once: "every Monday" means
+        Monday (the user can run it now)."""
         with self._lock:
             ts = self._now()
+            kind = kind if kind in KINDS else "watch"
+            schedule = schedule.strip() or "every 2h"
             routine = Routine(id=uuid.uuid4().hex[:8], name=(name or what).strip()[:64],
                               what=what.strip(), mode=mode if mode in MODES else "ongoing",
-                              schedule=schedule.strip() or "every 2h",
+                              schedule=schedule,
                               sources=[s.strip() for s in sources or [] if s.strip()],
                               notes=notes.strip()[:2000], save_to=save_to.strip(),
                               watch=clean_watch(watch) if watch else {},
-                              next_at=ts + 60, added=ts)  # fmt: skip
+                              next_at=ts + 60, added=ts, kind=kind,
+                              may=_may(may or []))  # fmt: skip
+            if kind == "task":
+                routine.next_at = compute_next_at(schedule, ts, routine.shortest)
             self._routines.append(routine)
             self._routines = self._routines[-MAX_ROUTINES:]
             self._save()
@@ -759,6 +841,11 @@ class RoutinesStore:
                 r.sources = [str(x).strip() for x in changes["sources"] if str(x).strip()]
             if changes.get("watch"):
                 r.watch = clean_watch(changes["watch"])
+            if changes.get("may") is not None:
+                r.may = _may(changes["may"])
+            if changes.get("kind") in KINDS and changes["kind"] != r.kind:
+                r.kind = changes["kind"]
+                r.next_at = compute_next_at(r.schedule, self._now(), r.shortest)
             schedule = changes.get("schedule")
             if schedule is not None and str(schedule).strip() and schedule != r.schedule:
                 r.schedule = str(schedule).strip()
@@ -793,12 +880,14 @@ class RoutinesStore:
         (self.state_dir / f"{routine_id}.json").unlink(missing_ok=True)
         return True
 
-    def due_routines(self, now_ts: float | None = None) -> list[Routine]:
-        """Active ones whose time came (one that failed is tried again on its schedule)."""
+    def due_routines(self, now_ts: float | None = None, kind: str = "") -> list[Routine]:
+        """Active ones whose time came (one that failed is tried again on its schedule);
+        `kind`: only those ("watch" or "task")."""
         ts = now_ts if now_ts is not None else self._now()
         with self._lock:
             return [r for r in self._routines if r.status in ("active", "error")
-                    and r.next_at <= ts and r.id not in self._running]  # fmt: skip
+                    and r.next_at <= ts and r.id not in self._running
+                    and (not kind or r.kind == kind)]  # fmt: skip
 
     # ----- the checks -----
 
@@ -896,8 +985,10 @@ class RoutinesStore:
                 )
                 routine.status = "paused"
             elif res.news:
-                alerts.append(RoutineAlert(routine.id, routine.name, "updates", routine.name,
-                                           res.news))  # fmt: skip
+                alerts.append(RoutineAlert(routine.id, routine.name,
+                                           "report" if res.details else "updates",
+                                           routine.name, res.news, details=res.details,
+                                           file=res.file))  # fmt: skip
             self.save_state(routine.id, state)
             self._save()
         done = ""
@@ -914,12 +1005,12 @@ class RoutinesStore:
 
     def run_due(self, check_fn: Callable[[Routine, RoutineState], RoutineCheckResult],
                 notify_fn: Callable[[RoutineAlert], None], now: datetime | None = None,
-                slept: bool = False) -> list[RoutineAlert]:  # fmt: skip
-        """Run the routines that are due, one after another. After the computer slept, what
-        they found comes as one catch-up digest instead of many alerts."""
+                slept: bool = False, kind: str = "") -> list[RoutineAlert]:  # fmt: skip
+        """Run the routines that are due (`kind`: only those), one after another. After the
+        computer slept, what they found comes as one catch-up digest instead of many alerts."""
         ref = now or datetime.now().astimezone()
         alerts: list[RoutineAlert] = []
-        for r in self.due_routines(ref.timestamp()):
+        for r in self.due_routines(ref.timestamp(), kind):
             alerts.extend(self.run_routine(r.id, check_fn, now=ref))
         if slept and len(alerts) > 1:
             notify_fn(digest(alerts, f"{len(alerts)} updates while your laptop was asleep"))
@@ -959,8 +1050,13 @@ class RoutinesStore:
         if not routines:
             return ""
         ref = now or datetime.now().astimezone()
-        names = "; ".join(f"{r.name} ({r.schedule}" + (", needs sign-in)" if r.status ==
-                          "needs_login" else ")") for r in routines)  # fmt: skip
+
+        def named(r: Routine) -> str:
+            task = "a task, " if r.kind == "task" else ""
+            login = ", needs sign-in" if r.status == "needs_login" else ""
+            return f"{r.name} ({task}{r.schedule}{login})"
+
+        names = "; ".join(named(r) for r in routines)
         due = self.all_upcoming_deadlines(now=ref)[:most]
         lines = [
             f"{d['course'] + ': ' if d['course'] else ''}{d['title']} due "

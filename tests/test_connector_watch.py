@@ -135,9 +135,13 @@ def test_every_choice_in_the_list_runs_on_time(schedule, label):
         assert nxt - ts == expected[schedule]
     else:  # at a time of day: the next one
         when = datetime.fromtimestamp(nxt)
-        assert when.strftime("%H:%M") == schedule.split()[1] and 0 < nxt - ts <= 3 * 86400
+        weekly = schedule.split()[0].rstrip("s") in rt.DAYS  # "mondays 09:00"
+        assert when.strftime("%H:%M") == schedule.split()[1]
+        assert 0 < nxt - ts <= (7 if weekly else 3) * 86400
         if schedule.startswith("weekdays"):
             assert when.weekday() < 5
+        if weekly:
+            assert rt.DAYS[when.weekday()] == schedule.split()[0].rstrip("s")
     assert rt.describe_schedule(schedule) == label
     assert rt.compute_next_at("every 5m", ts) - ts == rt.SHORTEST_SECONDS  # a browser routine
 

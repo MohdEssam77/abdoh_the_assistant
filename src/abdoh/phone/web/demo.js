@@ -8,6 +8,8 @@
   const kind = new URLSearchParams(location.search).get("demo") || "";
   const events = [];
   let seq = 0;
+  // ?away: an away period (ABDOH_EPIC_25.md, story 323)
+  let demoAway = { text: "I'm out, I'll answer later.", when: "until 18:00", audience: "contacts", answered: ["Sara", "Omar", "Lina"], count: 3 };
   let waiting = null;
   const history = kind === "empty" ? [] : [
     "You: turn on the desk lamp",
@@ -158,7 +160,8 @@
       if (path === "/api/pair") return { key: "demo-key" };
       if (path === "/api/state") {
         return { boot: "demo", seq, history, status: "Listening", phone: "iPhone", phone_id: "demo-phone",
-          ai: { name: "Claude", label: "Claude", status: "Pro subscription" }, mode: kind === "empty" ? "" : "Work" };
+          ai: { name: "Claude", label: "Claude", status: "Pro subscription" }, mode: kind === "empty" ? "" : "Work",
+          away: new URLSearchParams(location.search).has("away") ? demoAway : null };
       }
       if (path.startsWith("/api/events")) {
         if (kind === "offline") throw new TypeError("Failed to fetch");
@@ -202,6 +205,12 @@
       if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
       if (path === "/api/control" && body.kind === "cancel") {
         alarms = alarms.filter((a) => a.id !== body.value);
+        return { ok: true };
+      }
+      if (path === "/api/control" && body.kind === "away") {  // the away banner (story 323)
+        demoAway = body.value === "back" ? null : { ...demoAway, audience: body.value };
+        push({ type: "away", away: demoAway });
+        if (body.value === "back") push({ type: "history", line: "Abdoh: You're back. 3 people got your away reply: Sara, Omar and Lina." });
         return { ok: true };
       }
       if (path === "/api/control" && body.kind === "mode") {

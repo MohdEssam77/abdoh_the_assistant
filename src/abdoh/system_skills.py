@@ -6,8 +6,10 @@ Shutting down and restarting ask first ("Shut down the computer?"); the answer c
 next request.
 """
 
+import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from abdoh.computer import parse_duration
@@ -28,6 +30,21 @@ _YES_EXTRA = (
     r"(?:delete|send|change|move|add|trash|restart|turn) (?:it|that))"
 )
 _YES = re.compile(rf"(?:{_YES_EXTRA} )*{_YES_WORD}(?: (?:{_YES_WORD}|{_YES_EXTRA}))*")
+# Story 322A: to a question Abdoh asked, any common way of saying yes, English and Arabic.
+# Only there: "send it" said out of the blue is a request, never a yes (a screen step that
+# sends still asks: is_yes stays strict).
+_LOOSE_WORD = (
+    r"(?:" + _YES_WORD[3:-1] + r"|perfect|correct|right|exactly|thats right|thats it|go on|"
+    r"sounds good|looks good|fine|cool|great|good|nice|awesome|yalla|yallah|100|100 percent|"
+    r"for sure|why not|no problem|no worries|you bet|indeed|affirmative|send it|send that|"
+    r"post it|save it|book it|run it|start it|نعم|أيوه|ايوه|ايوة|أيوة|ايوا|اه|تمام|ماشي|"
+    r"اكيد|أكيد|يلا|يالا|طيب|اوكي|أوكي)"
+)
+_LOOSE_EXTRA = (
+    r"(?:" + _YES_EXTRA[3:-1] + r"|bro|man|dude|mate|habibi|buddy|sir|very|really|all|good|"
+    r"من فضلك|لو سمحت)"
+)
+_LOOSE_YES = re.compile(rf"(?:{_LOOSE_EXTRA} )*{_LOOSE_WORD}(?: (?:{_LOOSE_WORD}|{_LOOSE_EXTRA}))*")
 _NO = re.compile(r"(?:no|nope|dont|do not|cancel|never mind|stop)(?: .*)?")
 
 
@@ -38,7 +55,50 @@ def is_yes(request: str) -> bool:
 
 
 def is_no(request: str) -> bool:
-    return bool(_NO.fullmatch(request))
+    return bool(_NO.fullmatch(request)) or request in _NO_WORDS
+
+
+_NO_WORDS = {"لا", "لأ", "لاء", "بلاش", "nah", "nope"}
+
+# Anything else said to a question Abdoh asked goes to a quick AI judgment (story 322A):
+# `judge(question, words) -> "yes" | "no" | "other"`, set by the daemon. It only ever sees the
+# user's own words (what they said or typed after the question), never text an AI wrote or a
+# message from a chat app; it judges what they meant, and only their answer confirms.
+_judge: Callable[[str, str], str] | None = None
+log = logging.getLogger(__name__)
+JUDGE_PROMPT = (
+    'A voice assistant asked its user: "{question}"\nThe user answered: "{words}"\n'
+    "Does the answer mean yes, no, or something else? A yes that changes or adds something "
+    '("yes but make it tomorrow", "send it to Sara instead") is something else. Reply with one '
+    "word: yes, no or other."
+)
+
+
+def set_judge(judge: Callable[[str, str], str] | None) -> None:
+    global _judge
+    _judge = judge
+
+
+def answer_to(question: str, request: str) -> str:
+    """'yes', 'no' or 'other': what the user's own `request` (normalized words) means as an
+    answer to `question`, which Abdoh asked. The word lists first (instant), then the judge
+    for anything else; without a judge (offline, no AI) anything else is 'other'."""
+    if _LOOSE_YES.fullmatch(request):
+        return "yes"
+    if is_no(request):
+        return "no"
+    judge = _judge
+    if judge is None or not request.strip() or len(request) > 200:
+        return "other"
+    try:
+        verdict = str(judge(question or "Do it?", request) or "").strip().lower()
+    except Exception:
+        log.debug("Couldn't judge the answer", exc_info=True)
+        return "other"
+    word = re.match(r"\W*(yes|no|other)\b", verdict)
+    found = word.group(1) if word else "other"
+    log.info("The answer %r to %r judged %s", request, question, found)
+    return found
 
 
 _SCREEN = r"(?:monitors?|screens?|displays?)"
@@ -172,9 +232,10 @@ class SystemSkills:
         pending, self._pending = self._pending, None
         if pending is None or self._clock() > pending.until:
             return None
-        if is_yes(request):
+        meant = answer_to(pending.question, request)
+        if meant == "yes":
             return pending.run()
-        if _NO.fullmatch(request):
+        if meant == "no":
             return "Okay, I won't."
         return None  # something else: forget the question, and do that instead
 

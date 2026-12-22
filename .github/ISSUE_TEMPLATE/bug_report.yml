@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Abdoh or Codoh doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Please don't paste keys, tokens, emails or other private things.
+        For a security problem, use the Security tab instead (see SECURITY.md).
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app
+      options: [Abdoh, Codoh, Both]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Bottom left of Abdoh's window, or Codoh's Settings → General.
+      placeholder: "0.24.1"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Say "Hey Abdoh, ..."
+        2. ...
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The lines around the problem from %USERPROFILE%\.abdoh\abdoh.log or %USERPROFILE%\.codoh\codoh.log.
+        Read them first and take out anything private.
+      render: text

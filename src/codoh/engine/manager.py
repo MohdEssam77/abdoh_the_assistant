@@ -417,6 +417,16 @@ class Chat:
                                               "account", "model", "mode", "effort", "where",
                                               "where_note", "created", "updated")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
+        if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
+            out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
+        task = self.data.get("cloud") or {}
+        if task.get("agent"):  # the page's Stop: from here, or where (story 316)
+            agent = task["agent"]
+            out["cloud_task"] = {
+                "agent": agent, "state": task.get("state", ""), "url": task.get("url", ""),
+                "stoppable": cloud.can_stop(agent), "site": cloud.SITES.get(agent, ""),
+                "takes": list(cloud.TAKES.get(agent, ())),
+            }  # fmt: skip
         return out
 
 
@@ -541,6 +551,7 @@ class Codoh:
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
+        self._repos_cache: dict[str, tuple[float, list]] = {}  # git_stamp's nested repositories
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
         # always; a chat typed on the page when the user isn't looking at it).
         self.on_notice = None
@@ -1364,6 +1375,25 @@ class Codoh:
 
         return workspace.stamps(Path(str(folder or "")), rels, file, outside=outside)
 
+    def git_stamp(self, folder: str) -> dict:
+        """The folder's git state as a fingerprint (story 318A): the page asks every two
+        seconds and reads the chip, Changes and History again only when it moves. A folder of
+        several repositories: they're found again at most once a minute."""
+        root = Path(str(folder or ""))
+        if not root.is_dir():
+            return {"ok": False}
+        repos: list = []
+        if git.git_dir(root) is None:
+            key, now = str(root), time.monotonic()
+            kept = self._repos_cache.get(key)
+            if kept is None or now - kept[0] > 60.0:
+                finder = getattr(self._git, "find_repos", None)
+                found = finder(root) if callable(finder) else []
+                kept = (now, [root / r["rel"] for r in found or [] if r.get("rel")])
+                self._repos_cache[key] = kept
+            repos = kept[1]
+        return {"ok": True, "stamp": git.stamp(root, repos)}
+
     def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
         from codoh.engine import workspace
 
@@ -2085,6 +2115,8 @@ class Codoh:
             chat_id=data["id"],
             task=data.get("cloud"),
             model=data.get("model", ""),
+            effort=data.get("effort", ""),
+            mode=data.get("mode", ""),
             env=env,
         )
 
@@ -3362,6 +3394,12 @@ class Codoh:
         chat = self._chat(chat_id)
         if chat is None or not chat.running:
             return {"ok": True}
+        task = chat.data.get("cloud") or {}
+        in_cloud = getattr(chat.proc, "place", "") == "cloud" and not chat.workers
+        if in_cloud and task.get("agent") and not cloud.can_stop(task["agent"]):
+            # never pretend: the task goes on there (Mark done ends Codoh's wait)
+            return {"ok": False, "error": cloud.cant_stop_words(task["agent"]),
+                    "url": task.get("url", "")}  # fmt: skip
         with chat.lock:
             workers = list(chat.workers.values())
             proc = chat.proc
@@ -4369,6 +4407,24 @@ class Codoh:
 
     # ----- what Abdoh is told about Codoh -----
 
+    def call_key(self, chat_id: str) -> tuple:
+        """What changes a call's knowledge of the chat (story 318B): its items, what it's doing
+        and its repository."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return ()
+        folder = Path(str(chat.data.get("folder") or ""))
+        return (chat_id, chat.rev, chat.running, chat.status, git.stamp(folder))
+
+    def call_context(self, chat_id: str) -> str:
+        """Everything a voice call should know about the chat (call_context.build)."""
+        from codoh.engine import call_context
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return ""
+        return call_context.build(chat, who(chat.by), self._now() - (chat.started or self._now()))
+
     def brief_for_abdoh(self) -> str:
         """Short summary of Codoh's active chat for Abdoh's context prompt ("" if idle/none)."""
         if self.viewing:
@@ -4654,6 +4710,7 @@ class Codoh:
                             if cur_header is not None:
                                 cur_header["effort"] = new_effort
                                 chat.bump(cur_header)
+                self._cloud_keeps(chat, changes)
                 chat.bump()
                 self._save(chat)
                 summary = chat.summary()
@@ -4663,6 +4720,22 @@ class Codoh:
             except Exception:
                 log.debug("Codoh: couldn't auto-approve after mode change", exc_info=True)
         return {"ok": True, "chat": summary}
+
+    def _cloud_keeps(self, chat: Chat, changes: dict) -> None:
+        """A cloud task keeps the model, effort and mode it started with (a follow-up's change
+        reaches nothing): say so once, when one of those changes while it goes on."""
+        task = chat.data.get("cloud") or {}
+        if not cloud.going(task, chat.data.get("agent", "")):
+            return
+        if not any(k in changes for k in ("model", "effort", "mode")):
+            return
+        if task.get("kept_told"):
+            return
+        task["kept_told"] = True
+        chat.add("note", text=(
+            f"{cloud.NAMES.get(task['agent'], 'The agent')}'s cloud task keeps the model, effort "
+            "and mode it started with. Your new choice applies to the next cloud task (after "
+            "Bring back) or when it runs here."))  # fmt: skip
 
     def _runner(self, chat: Chat, agent: str) -> str:
         """Another agent runs the chat's OpenRouter model ("run Qwen in Codex"). Returns why

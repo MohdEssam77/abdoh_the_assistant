@@ -73,6 +73,17 @@ const Bridge = (() => {
     let demoJobs = [{ id: "j1", title: "the SSD analysis", status: "running", step: "Running a command", seconds: 140, phone: "" }];
     // Things Abdoh keeps an eye on (story 191)
     let demoWatching = [{ id: "w1", what: "the RTX 5070 under 500 euros", every: "6 hours", checks: 3, last: "549 euros at Alternate, still too much." }];
+    // Chat apps (ABDOH_EPIC_25.md, stories 319-324): ?chats=linking shows WhatsApp's QR, ?away an away period
+    const DEMO_QR = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><rect width="29" height="29" fill="#fff"/><path d="M1 1h7v7H1zM21 1h7v7h-7zM1 21h7v7H1z" fill="none" stroke="#111" stroke-width="1"/><path d="M3 3h3v3H3zM23 3h3v3h-3zM3 23h3v3H3zM10 2h2v2h-2zM13 5h3v2h-3zM10 10h4v3h-4zM16 10h2v6h-2zM20 12h4v2h-4zM11 16h3v4h-3zM19 18h3v3h-3zM23 22h3v4h-3zM14 23h4v3h-4z" fill="#111"/></svg>');
+    const demoChat = (id, name, linked, status, permission = "ask") => ({ id, name, status, linked, permission, understood: linked,
+      words: { off: "Not linked", linking: "Linking…", linked: "Linked", phone: "Needs your phone" }[status],
+      permissions: { read: "Read only", ask: "Ask before sending", send: "Send without asking" },
+      risk: `Abdoh reads and types in ${name} Web for you, in its own browser. ${name} doesn't allow programs to use its web page, so there's a small risk ${name} limits or bans the account. Abdoh acts like a person would (one message at a time, nothing in bulk), which keeps the risk low, but it isn't zero.`,
+      qr: status === "linking" ? DEMO_QR : "", available: true });
+    let demoChats = [demoChat("whatsapp", "WhatsApp", params.get("chats") !== "linking", params.get("chats") === "linking" ? "linking" : "linked"),
+      demoChat("telegram", "Telegram", false, "off")];
+    let demoAway = params.has("away") ? { text: "I'm out, I'll answer later.", until: Date.now() / 1000 + 7200, when: "until 18:00", audience: "contacts",
+      audience_words: "only your contacts", apps: ["WhatsApp"], answered: ["Sara", "Omar", "Lina"], count: 3 } : null;
     const history = params.get("demo") === "empty" ? [] : [
       "You: What time is it?",
       "Abdoh: It is 9:41 AM.",
@@ -348,7 +359,7 @@ const Bridge = (() => {
       demo: true,
       boot: async () => ({
         version: "0.24.1", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async () => queue.splice(0),
       send: async (text) => {
@@ -629,6 +640,23 @@ const Bridge = (() => {
       google_send_without_asking: async (on) => { settings.mail_send_without_asking = on; return { ok: true }; },
       // Connectors (story 296): ?connectors=none for an empty page
       connectors_state: async () => demoConnectorsView(),
+      chat_apps_state: async () => ({ apps: demoChats, away: demoAway }),
+      chat_app_understood: async (id) => { demoChats = demoChats.map((a) => (a.id === id ? { ...a, understood: true } : a)); return { ok: true }; },
+      chat_app_link: async (id) => {
+        demoChats = demoChats.map((a) => (a.id === id ? { ...a, status: "linking", words: "Linking…", qr: DEMO_QR } : a));
+        setTimeout(() => { demoChats = demoChats.map((a) => (a.id === id ? { ...a, status: "linked", words: "Linked", linked: true, qr: "" } : a)); push("chat_apps", null); }, 6000);
+        return { ok: true };
+      },
+      chat_app_unlink: async (id) => { demoChats = demoChats.map((a) => (a.id === id ? { ...a, status: "off", words: "Not linked", linked: false, qr: "" } : a)); return { ok: true }; },
+      chat_app_permission: async (id, permission) => { demoChats = demoChats.map((a) => (a.id === id ? { ...a, permission } : a)); return { ok: true }; },
+      away_start: async (form) => {
+        demoAway = { text: form.text, until: 0, when: form.until ? `until ${form.until.slice(11)}` : "until you're back", audience: form.audience,
+          audience_words: form.audience === "everyone" ? "everyone who writes privately" : "only your contacts", apps: ["WhatsApp"], answered: [], count: 0 };
+        push("away", demoAway);
+        return { ok: true, said: `Done: ${demoAway.when}, ${demoAway.audience_words} who write to you privately on WhatsApp get: “${form.text}”.` };
+      },
+      away_audience: async (audience) => { demoAway = { ...demoAway, audience, audience_words: audience === "everyone" ? "everyone who writes privately" : "only your contacts" }; push("away", demoAway); return { ok: true }; },
+      away_back: async () => { const n = demoAway ? demoAway.count : 0; demoAway = null; push("away", null); return { ok: true, said: n ? `You're back. ${n} people got your away reply: Sara, Omar and Lina.` : "You're back. Nobody got your away reply." }; },
       connector_add: async (kind, fields = {}) => {
         const entry = DEMO_CATALOG.find((k) => k.id === kind);
         if (entry && entry.sign_in === "token" && !(fields.token || "").trim()) return { ok: false, error: "Paste the token first." };
@@ -704,10 +732,19 @@ const Bridge = (() => {
         return { ok: true, routine: r };
       },
       routine_run: async () => ({ ok: true }),
+      routine_decide: async (id, approve, which) => {
+        const r = demoBrowser.routines.find((x) => x.id === id);
+        if (!r || !r.held) return { ok: false, said: "Nothing of it waits for your OK." };
+        const picked = (which || []).length ? r.held.filter((_, i) => which.includes(i + 1)) : r.held;
+        r.held = r.held.filter((h) => !picked.includes(h));
+        return { ok: true, said: approve ? picked.map((h) => (h.kind === "chat" ? "Sent." : "Done.")).join(" ") : "Dropped." };
+      },
+      routine_open_report: async () => ({ ok: true }),
       routine_schedules: async (connector) => [
         ...(connector ? [["every 5m", "Every 5 minutes"]] : []), ["every 15m", "Every 15 minutes"], ["every 30m", "Every 30 minutes"], ["every 1h", "Every hour"], ["every 2h", "Every 2 hours"],
         ["every 4h", "Every 4 hours"], ["every 6h", "Every 6 hours"], ["every 12h", "Every 12 hours"], ["daily 08:00", "Every day at 08:00"],
         ["daily 20:00", "Every day at 20:00"], ["weekdays 08:00", "Weekdays at 08:00"], ["every 2d", "Every 2 days"], ["every 7d", "Every week"],
+        ["mondays 09:00", "Mondays at 09:00"],
       ].map(([value, label]) => ({ value, label })),
       routine_edit: async (id, changes) => {
         const words = { "every 3 hours": ["every 3h", "Every 3 hours"], "twice a day": ["every 12h", "Every 12 hours"] };
@@ -717,7 +754,7 @@ const Bridge = (() => {
           const known = words[String(changes.schedule).toLowerCase()] || [changes.schedule, changes.schedule];
           r.schedule = known[0]; r.schedule_label = known[1];
         }
-        for (const k of ["name", "what", "notes", "save_to"]) if (changes[k] !== undefined) r[k] = changes[k];
+        for (const k of ["name", "what", "notes", "save_to", "may"]) if (changes[k] !== undefined) r[k] = changes[k];
         return { ok: true, routine: { ...r } };
       },
       routine_pick_folder: async () => "D:\\Uni\\Sheets",
@@ -750,6 +787,9 @@ const Bridge = (() => {
     routines: [
       { id: "r-cms", name: "Saarland CMS Deadlines & Sheets", what: "Check all enrolled CMS courses for new exercise sheets, deadlines, and announcements", mode: "ongoing", schedule: "every 2h", schedule_label: "Every 2 hours", sources: ["browser:cms-sic"], status: "active", last_summary: "Checked 14 min ago · 3 upcoming deadlines", notes: "If there's a new exercise sheet, download it.", save_to: "D:\\Uni\\Sheets" },
       { id: "r-push", name: "Pushes to my app repo", what: "Tell me when someone pushes to MohdEssam77/app", mode: "ongoing", schedule: "every 30m", schedule_label: "Every 30 minutes", sources: ["connector:github"], watch: { connector: "github", tool: "list_commits", args: { owner: "MohdEssam77", repo: "app" } }, status: "active", last_run: Date.now() / 1000 - 600, last_summary: "Sara pushed 2 commits to main: “fix login timeout” and “tidy the settings page”." },
+      { id: "r-buyers", kind: "task", name: "Find buyers for Abdoh", what: "Find companies that could buy my app (the repo abdoh on my GitHub), who to contact there, and draft each of them a short email about it.", mode: "ongoing", schedule: "mondays 09:00", schedule_label: "Mondays at 09:00", sources: [], may: [], status: "active", last_run: Date.now() / 1000 - 2 * 86400, last_summary: "6 companies found, 4 with a contact. 4 email drafts wait in your mail. 1 thing waits for your OK.",
+        last_report: { at: Date.now() / 1000 - 2 * 86400, file: "C:\\Users\\you\\Documents\\Abdoh\\Routines\\Find buyers for Abdoh\\2026-12-21 09.00.md", summary: "6 companies found, 4 with a contact." },
+        held: [{ question: "Send to Omar on WhatsApp: “Here's the list of companies for Abdoh, the drafts are in my mail.”", kind: "chat", at: Date.now() / 1000 - 2 * 86400 }] },
       { id: "r-moodle", name: "Moodle Announcements", what: "Watch Moodle forums for exam announcements", mode: "ongoing", schedule: "daily 08:00", schedule_label: "Every day at 08:00", sources: ["browser:moodle"], status: "needs_login", last_summary: "Paused: sign in again" },
     ],
     deadlines: [

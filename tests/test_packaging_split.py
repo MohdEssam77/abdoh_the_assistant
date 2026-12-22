@@ -131,7 +131,8 @@ def test_codoh_build_bundles_codoh_and_core_web_and_excludes_abdoh():
         "ctranslate2",
         "_sounddevice_data",
     } <= collected
-    assert collected.isdisjoint({"playwright", "livekit", "openwakeword"})
+    assert collected.isdisjoint({"playwright", "openwakeword"})
+    assert "livekit" in collected  # a call hears you over Codoh's voice, as Abdoh does
 
     hidden = {a.split("=", 1)[1] for a in args if a.startswith("--hidden-import=")}
     assert {"pyttsx3.drivers", "pyttsx3.drivers.sapi5", "comtypes.stream", "lameenc"} <= hidden

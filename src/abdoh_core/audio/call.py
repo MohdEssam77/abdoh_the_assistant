@@ -11,9 +11,12 @@
 - keeps listening while it speaks. If you talk over it, it stops at once and your words are the
   next turn (`barge_in`).
 
-Barge-in has to tell you from its own voice coming back into the microphone. Where an echo
-canceller isn't available it learns how loud its own voice is at the microphone (a quiet
-microphone, or headphones, learn nearly nothing) and only counts speech clearly louder than that.
+Barge-in has to tell you from its own voice coming back into the microphone. With a `watch`
+(audio/bargein.py's VoiceWatch: what the speakers play, taken back out of the microphone by
+WebRTC's echo canceller, then Silero VAD) it works as Abdoh's does: you can talk over it at an
+ordinary voice, even on a laptop's own speakers. Where that isn't available it learns how loud its
+own voice is at the microphone (a quiet microphone, or headphones, learn nearly nothing) and only
+counts speech clearly louder than that.
 Hardware, models and the AI are handed in, so the whole thing is tested without any of them.
 """
 
@@ -78,9 +81,10 @@ class Timing:
 class Turn:
     """One answer on its way. Cancelled when you talk over it or the call ends."""
 
-    def __init__(self, audio: bytes = b"", ended: float = 0.0):
+    def __init__(self, audio: bytes = b"", ended: float = 0.0, barged: bool = False):
         self.audio = audio
         self.ended = ended
+        self.barged = barged  # you started it by talking over its voice
         self.cancelled = threading.Event()
         self.thread: threading.Thread | None = None
 
@@ -120,6 +124,7 @@ class CallEngine:
         barge_in: bool = True,
         pause_seconds: float = PAUSE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        watch=None,
     ):
         self.mic = mic
         self.transcribe = transcribe
@@ -143,6 +148,9 @@ class CallEngine:
         self._hang_up = threading.Event()
         self._heard: list[bytes] = []  # while it speaks: the blocks that may be you
         self._recent_hot: deque[bool] = deque(maxlen=BARGE_BLOCKS[1])
+        self.watch = watch  # VoiceWatch-like: feed(), clean(), pre_roll(), idle() ...
+        self._watching = False  # the watch is following one reply
+        self._said: deque[str] = deque(maxlen=6)  # its latest sentences (its own words come back)
 
     # ----- events -----
 
@@ -172,6 +180,27 @@ class CallEngine:
                 log.debug("VAD failed; judging by loudness", exc_info=True)
         return True
 
+    def _watch(self):
+        """The echo-cancelling watch, when it can work here (else: loudness alone)."""
+        watch = self.watch
+        return watch if watch is not None and getattr(watch, "available", False) else None
+
+    def _arrival(self) -> float:
+        """When the latest block left the microphone, on the clock the speakers' tap uses."""
+        return float(getattr(self.mic, "last_time", 0.0) or 0.0) or time.perf_counter()
+
+    def _follow(self, speaking: bool) -> None:
+        """The watch starts afresh for each reply, and learns when one ended without a false
+        alarm (the microphone's thread only: the watch isn't shared between threads)."""
+        watch = self._watch()
+        if watch is None or speaking == self._watching:
+            return
+        self._watching = speaking
+        try:
+            watch.idle() if speaking else watch.reply_done()
+        except Exception:
+            log.debug("The echo watch failed", exc_info=True)
+
     def _hot(self, block: bytes) -> bool:
         """While it speaks: is this you, over its voice?"""
         loud = rms(block)
@@ -192,6 +221,7 @@ class CallEngine:
         heard: list[bytes] = []
         spoke = quiet = run_blocks = 0
         started = 0.0
+        barged = False
         try:
             while not stop.is_set() and not self._hang_up.is_set():
                 try:
@@ -201,15 +231,19 @@ class CallEngine:
                 if not block:
                     continue
                 if self.muted:
-                    heard, spoke, quiet, run_blocks = [], 0, 0, 0
+                    heard, spoke, quiet, run_blocks, barged = [], 0, 0, 0, False
                     self._pre.clear()
                     self._heard.clear()
                     self._recent_hot.clear()
                     continue
-                if self._speaking.is_set():
+                speaking = self._speaking.is_set()
+                self._follow(speaking)
+                if speaking:
                     if self._barge(block, heard):
                         quiet, started, run_blocks, spoke = 0, self.clock(), 0, BARGE_BLOCKS[0]
+                        barged = True
                     continue
+                block = self._cleaned(block)
                 if self._now is not None:
                     continue  # thinking: read on, so old audio isn't taken for new afterwards
                 speech = self._is_speech(block)
@@ -235,9 +269,12 @@ class CallEngine:
                     if self.vad is not None:
                         self.vad.reset()
                     if enough:
-                        self._begin(Turn(audio, ended), max(0.0, ended - started))
+                        self._begin(Turn(audio, ended, barged), max(0.0, ended - started))
                     else:
+                        if barged:
+                            self._false_alarm()
                         self._say(LISTENING)
+                    barged = False
         except MicrophoneError as e:
             log.warning("The microphone stopped during the call: %s", e)
             self._say(error="The microphone stopped.")
@@ -280,6 +317,9 @@ class CallEngine:
         except Exception:
             log.exception("The call couldn't transcribe")
             return {"error": "I couldn't make that out."}
+        if turn.barged and (not text or self._own_words(text)):
+            self._false_alarm()  # its own voice, or nothing: harder to fool from now on
+            return None
         if not text or turn.cancelled.is_set():
             return None
         self.timing.transcribe = self.clock() - t
@@ -309,15 +349,45 @@ class CallEngine:
                 self._say(SPEAKING, codoh=sentence, timing=self.timing.ms())
             else:
                 self._say(SPEAKING, codoh_more=sentence)
+            self._said.append(sentence)
             self.speak(sentence)
         return {"hang_up": reply.hang_up}
 
     # ----- talking over it -----
 
+    def _cleaned(self, block: bytes) -> bytes:
+        """The block without what the speakers played (its voice may still be in the room
+        after it stopped: slow speakers, the room's echo)."""
+        watch = self._watch()
+        if watch is None:
+            return block
+        try:
+            return watch.clean(block, self._arrival())
+        except Exception:
+            log.debug("The echo canceller failed", exc_info=True)
+            return block
+
+    def _own_words(self, text: str) -> bool:
+        from abdoh_core.audio.echo_text import own_words
+
+        return own_words(text, list(self._said))
+
+    def _false_alarm(self) -> None:
+        watch = self._watch()
+        if watch is not None:
+            log.info("Call: what cut in was its own voice, or nothing")
+            try:
+                watch.false_alarm()
+            except Exception:
+                log.debug("The echo watch failed", exc_info=True)
+
     def _barge(self, block: bytes, heard: list[bytes]) -> bool:
         """It's speaking. True when you cut in: it stops, and `heard` holds what you've said."""
         if not self.barge_in:
             return False
+        watch = self._watch()
+        if watch is not None:
+            return self._barge_watched(watch, block, heard)
         hot = self._hot(block)
         self._recent_hot.append(hot)
         self._heard.append(block)
@@ -329,6 +399,28 @@ class CallEngine:
         self.echo.forget_recent()
         heard.clear()
         heard.extend(self._heard)
+        self._heard = []
+        self._recent_hot.clear()
+        if self.vad is not None:
+            self.vad.reset()
+        self._say(LISTENING, hearing=True, interrupted=True)
+        return True
+
+    def _barge_watched(self, watch, block: bytes, heard: list[bytes]) -> bool:
+        """Talking over it, heard as Abdoh hears it: the microphone without its voice."""
+        try:
+            fired = watch.feed(block, self._arrival())
+        except Exception:
+            log.debug("The echo watch failed", exc_info=True)
+            return False
+        if not fired:
+            return False
+        log.info("Call: you talked over it, so it stopped (heard on the %s mic)", watch.heard_on)
+        before = watch.pre_roll()  # your first words, from a little before you were heard
+        self._cancel()
+        heard.clear()
+        if before:
+            heard.append(before)
         self._heard = []
         self._recent_hot.clear()
         if self.vad is not None:

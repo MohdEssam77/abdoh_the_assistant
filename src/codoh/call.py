@@ -3,12 +3,17 @@
 The turn-taking is `abdoh_core.audio.call.CallEngine`; what Codoh answers is
 `codoh.engine.calls.CallBrain`. This glue opens the microphone (telling Abdoh, if it is running,
 that it's in use), speaks sentence by sentence and passes the engine's events to the page.
+
+Talking over Codoh works as it does with Abdoh (abdoh_core/audio/bargein.py): what the speakers
+play is captured during the call and taken back out of the microphone, so an ordinary "okay, got
+it" over its voice stops it, even on a laptop's own speakers.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 
 from abdoh_core.audio.call import CallEngine
@@ -33,14 +38,24 @@ class CodohCall:
         self._thread: threading.Thread | None = None
         self._vad = None
         self._vad_tried = False
+        self._watch = None  # hears you over Codoh's voice; kept between calls (it learns the room)
+        self._watch_tried = False
         self.on = False
+        self._chat = ""  # the chat the call was started from
+
+    def _about(self) -> str:
+        """The chat the call is about now: the one the page shows, else the one it began on."""
+        return str(getattr(self.manager, "viewing", "") or "") or self._chat
 
     # ----- the page's controls -----
 
-    def start(self) -> dict:
+    def start(self, chat_id: str = "") -> dict:
+        """`chat_id`: the chat the call is about (the page's open one); it follows the page
+        to another chat during the call (story 318B)."""
         with self._lock:
             if self.on:
                 return {"ok": True, "already": True}
+            self._chat = str(chat_id or "")
             try:
                 transcriber = self.voice._ensure_transcriber()
             except Exception as e:
@@ -62,7 +77,9 @@ class CodohCall:
                 log.warning("Couldn't open the microphone for a call: %s", e)
                 return {"ok": False, "error": f"Couldn't open the microphone: {e}"}
             speaker = self.voice._get_speaker()
-            brain = CallBrain(self.manager, self.ask)
+            brain = CallBrain(self.manager, self.ask, chat=self._about)
+            barge_in = bool(getattr(self.cfg, "call_barge_in", True))
+            watch = self._hear_over(speaker) if barge_in else None
             self._stop = threading.Event()
             self._engine = CallEngine(
                 mic,
@@ -72,7 +89,8 @@ class CodohCall:
                 speaker.stop,
                 self._event,
                 vad=self._load_vad(),
-                barge_in=bool(getattr(self.cfg, "call_barge_in", True)),
+                barge_in=barge_in,
+                watch=watch,
             )
             self.on = True
             self._thread = threading.Thread(
@@ -116,6 +134,50 @@ class CodohCall:
             self._vad = load_vad()
         return self._vad
 
+    def _make_watch(self):
+        from abdoh_core.audio.bargein import make_watch
+
+        return make_watch()
+
+    def _hear_over(self, speaker):
+        """The watch for this call, its speakers' tap started, and told when Codoh's voice
+        plays; None when it can't work (then loudness alone tells you from Codoh)."""
+        if not self._watch_tried:
+            self._watch_tried = True
+            try:
+                self._watch = self._make_watch()
+            except Exception:
+                log.exception("Couldn't set up hearing you over Codoh's voice")
+        watch = self._watch
+        if watch is None or watch.canceller is None or watch.vad is None:
+            return None
+        try:
+            watch.tap.start()
+        except Exception:
+            log.exception("Couldn't hear what the speakers play")
+            return None
+        if hasattr(speaker, "on_playing"):
+            speaker.on_playing = lambda on: watch.speaking(on, time.perf_counter())
+        return watch
+
+    def _quiet_watch(self) -> None:
+        """The call ended: stop capturing the speakers, and forget the voice hook."""
+        watch = self._watch
+        if watch is None:
+            return
+        try:
+            watch.tap.stop()
+            watch.speaking(False, time.perf_counter())
+            watch.idle()
+        except Exception:
+            log.debug("Couldn't stop the speakers' tap", exc_info=True)
+        try:
+            speaker = self.voice._get_speaker()
+            if getattr(speaker, "on_playing", None) is not None:
+                speaker.on_playing = None
+        except Exception:
+            log.debug("Couldn't unhook the voice", exc_info=True)
+
     def _event(self, event: dict) -> None:
         try:
             self.emit({"kind": "call", **event})
@@ -144,6 +206,7 @@ class CodohCall:
                 self.voice._get_speaker().stop()
             except Exception:
                 log.debug("Couldn't stop the call's voice", exc_info=True)
+            self._quiet_watch()
             if leased:
                 self.voice._notify_abdoh_mic(False)
 

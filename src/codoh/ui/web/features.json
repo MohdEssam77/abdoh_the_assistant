@@ -1,0 +1,154 @@
+{
+ "top.chats-toggle": {
+  "selector": "#cx-side-toggle",
+  "about": "The button that shows or hides the chat list"
+ },
+ "top.folder": {
+  "selector": ".cx-head > .cx-chip:not(.quiet)",
+  "about": "The chat's folder chip in the top bar"
+ },
+ "top.files": {
+  "selector": "#cx-chip-files",
+  "about": "The Files chip in the top bar"
+ },
+ "top.terminal": {
+  "selector": "#cx-chip-term",
+  "about": "The Terminal chip in the top bar"
+ },
+ "top.run": {
+  "selector": "#cx-chip-run",
+  "about": "The Run chip in the top bar"
+ },
+ "top.git": {
+  "selector": "#cx-git-chips",
+  "about": "The branch and changes chips in the top bar"
+ },
+ "top.branch": {
+  "selector": "#cx-chip-branch",
+  "about": "The branch chip"
+ },
+ "top.changes": {
+  "selector": "#cx-chip-changes",
+  "about": "The uncommitted-changes chip"
+ },
+ "top.chat-menu": {
+  "selector": "#cx-chat-more",
+  "about": "The chat's ⋯ menu button in the top bar"
+ },
+ "box": {
+  "selector": "#cx-bar",
+  "about": "The whole bar under the message box"
+ },
+ "box.input": {
+  "selector": "#cx-input",
+  "about": "The message box"
+ },
+ "box.model": {
+  "selector": "#cx-model-pill",
+  "about": "The model pill"
+ },
+ "box.mode": {
+  "selector": "#cx-mode-pill",
+  "about": "The mode pill (ask, plan, edit, full access)"
+ },
+ "box.where": {
+  "selector": "#cx-where-pill",
+  "about": "The here-or-cloud pill"
+ },
+ "box.effort": {
+  "selector": "#cx-effort-pill",
+  "about": "The effort pill"
+ },
+ "box.tune": {
+  "selector": "#cx-tune-pill",
+  "about": "The tune pill"
+ },
+ "box.attach": {
+  "selector": "#cx-attach",
+  "about": "The attach (paperclip) button"
+ },
+ "box.more": {
+  "selector": "#cx-box-more",
+  "about": "The ⋯ button by the message box"
+ },
+ "box.route": {
+  "selector": "#cx-route-pill",
+  "about": "The pill for where a message goes while Codoh works"
+ },
+ "box.agents": {
+  "selector": "#cx-agents",
+  "about": "The agents pill"
+ },
+ "box.context": {
+  "selector": "#cx-ctx",
+  "about": "The context meter"
+ },
+ "box.call": {
+  "selector": "#cx-call",
+  "about": "The voice call button"
+ },
+ "box.mic": {
+  "selector": "#cx-mic",
+  "about": "The dictation (mic) button"
+ },
+ "box.send": {
+  "selector": "#cx-send",
+  "about": "The send / stop button"
+ },
+ "chat.thread": {
+  "selector": "#cx-thread",
+  "about": "The conversation"
+ },
+ "chat.queue": {
+  "selector": "#cx-queue",
+  "about": "Queued messages over the box"
+ },
+ "chat.working": {
+  "selector": "#cx-working",
+  "about": "The working line (what Codoh is doing, the timer)"
+ },
+ "side.changes": {
+  "selector": "#cx-pane-changes",
+  "about": "The Changes pane"
+ },
+ "side.files": {
+  "selector": "#cx-pane-files",
+  "about": "The Files pane"
+ },
+ "side.history": {
+  "selector": "#cx-pane-history",
+  "about": "The History (git graph) pane"
+ },
+ "side.preview": {
+  "selector": "#cx-pane-preview",
+  "about": "The Preview pane"
+ },
+ "terminal": {
+  "selector": "#cx-term",
+  "about": "The integrated terminal"
+ },
+ "menu.box": {
+  "selector": ".cx-menu[data-menu=\"box\"]",
+  "about": "The ⋯ menu by the message box (addMenuItem(\"box\", …))"
+ },
+ "menu.app": {
+  "selector": ".cx-menu[data-menu=\"app\"]",
+  "about": "Codoh's main menu"
+ },
+ "menu.chat": {
+  "selector": ".cx-menu[data-menu=\"chat\"]",
+  "about": "A chat's ⋯ menu"
+ },
+ "menu.model": {
+  "selector": ".cx-menu[data-menu=\"model\"]",
+  "about": "The model list"
+ },
+ "menu.mode": {
+  "selector": ".cx-menu[data-menu=\"mode\"]",
+  "about": "The mode list"
+ },
+ "menu.effort": {
+  "selector": ".cx-menu[data-menu=\"effort\"]",
+  "about": "The effort list"
+ }
+}

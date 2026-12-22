@@ -88,6 +88,61 @@ READY_LINES = {
     "antigravity": "Signed in, and its first questions are answered.",
 }
 STILL_THERE = "Codoh stopped waiting. It may still be working there: open the task to stop it."
+# What each agent's cloud takes from the chat (checked on 2026-12-22, Claude Code 2.1.355: the new
+# session's own record showed the model, effort and permission mode asked for; a follow-up's
+# flags are taken but change nothing: a task keeps what it started with). Codex isn't installed
+# here: only its model, as before.
+TAKES = {"claude": ("model", "effort", "mode"), "codex": ("model",),
+         "antigravity": ("model", "effort")}  # fmt: skip
+# Codoh's modes in Claude's cloud. A cloud session refuses bypassPermissions, so Full access is
+# Accept edits there, which runs commands too. Ask: its own default (it asks on claude.ai).
+CLAUDE_MODES = {"plan": "plan", "auto_edit": "acceptEdits", "full": "acceptEdits"}
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+AGY_EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+# Stopped from here: Antigravity (its terminal stays attached to the remote agent, and Esc ends
+# its turn). Claude's cloud can't be: attaching to a session isn't open to every account and
+# nothing else in Claude Code stops one. Codex: not checked.
+STOPPABLE = ("antigravity",)
+SITES = {"claude": "claude.ai", "codex": "ChatGPT", "antigravity": "Antigravity"}
+STOP_ESC_SECONDS = 12.0  # Antigravity: how long its turn may take to end after Esc
+TRUST = re.compile(r"trust this folder\?", re.I)
+TRUST_SECONDS = 15.0  # ... and if the question is still there this long after: it says why
+
+
+def flags(agent: str, model: str = "", effort: str = "", mode: str = "") -> list[str]:
+    """What a new cloud task is started with, for what this agent's cloud takes."""
+    takes, out = TAKES.get(agent, ()), []
+    if agent == "claude":
+        if model and "model" in takes:
+            out += ["--model", model]
+        effort = "low" if effort == "minimal" else effort
+        if effort in CLAUDE_EFFORTS and "effort" in takes:
+            out += ["--effort", effort]
+        if mode in CLAUDE_MODES and "mode" in takes:
+            out += ["--permission-mode", CLAUDE_MODES[mode]]
+    elif agent == "codex":
+        if model:
+            out += ["--model", model]
+    elif agent == "antigravity":
+        if model:
+            out.append(f"--model={model}")
+        effort = "low" if effort == "minimal" else effort
+        if effort in AGY_EFFORTS:
+            out.append(f"--effort={effort}")
+    return out
+
+
+def can_stop(agent: str) -> bool:
+    return agent in STOPPABLE
+
+
+def cant_stop_words(agent: str) -> str:
+    site = SITES.get(agent, "its page")
+    return (f"Codoh can't stop {NAMES.get(agent, agent)}'s cloud task. Stop it on {site}: "
+            "open the task from its card.")  # fmt: skip
+
+
+STOPPED_THERE = "Stopped in the cloud. Its work so far is on its branch: Bring back takes it."
 NO_CHANGES = "The cloud task is done. It pushed no changes; open the task to read its answer."
 
 _SESSION = re.compile(r"\b(session_[A-Za-z0-9_-]{6,})")
@@ -406,6 +461,8 @@ class CloudAgent:
         chat_id: str,
         task: dict | None = None,
         model: str = "",
+        effort: str = "",
+        mode: str = "",
         env: dict[str, str] | None = None,
         poll_seconds: float = POLL_SECONDS,
         settle_seconds: float = SETTLE_SECONDS,
@@ -419,6 +476,8 @@ class CloudAgent:
         self.chat_id = chat_id
         self.task = dict(task or {})
         self.model = model
+        self.effort = effort
+        self.mode = mode
         self.env = env if env is not None else child_env()
         self.poll_seconds = poll_seconds
         self.settle_seconds = settle_seconds
@@ -432,6 +491,8 @@ class CloudAgent:
         self._failure = ""
         self._said = False  # it gave an answer we could read
         self._process: subprocess.Popen | None = None
+        self._hang_up = threading.Event()  # Antigravity's terminal closes (after Esc on Stop)
+        self._stopped_there = False  # Stop ended its turn in the cloud (Antigravity)
 
     # ----- what the manager asks -----
 
@@ -450,12 +511,15 @@ class CloudAgent:
         self._stop.set()
 
     def interrupt(self) -> None:
+        """Stop: Antigravity's turn ends by Esc in its terminal (then it closes); the others
+        can't be stopped from here, and Codoh only stops waiting (the manager says so)."""
         self._stop.set()
         self._kill()
 
     def close(self) -> None:
         self._closed = True
         self._stop.set()
+        self._hang_up.set()
         self._kill()
 
     def alive(self) -> bool:
@@ -471,10 +535,12 @@ class CloudAgent:
         self.model = model
 
     def set_mode(self, mode: str) -> None:
-        """It works on a copy: there is nothing to allow."""
+        """For the next new task: one that runs keeps the mode it started with."""
+        self.mode = mode
 
     def set_effort(self, effort: str) -> None:
-        """Its own default."""
+        """For the next new task (as the mode)."""
+        self.effort = effort
 
     # ----- a turn -----
 
@@ -482,6 +548,8 @@ class CloudAgent:
         self._stop.clear()
         self._ended.clear()
         self._marked, self._failure, self._said = False, "", False
+        self._stopped_there = False
+        self._hang_up.clear()
         self.last_used = time.monotonic()
         threading.Thread(target=self._turn, args=(first,), name="codoh-cloud", daemon=True).start()
 
@@ -503,8 +571,13 @@ class CloudAgent:
                 return  # Codoh closes: the task goes on there, and is picked up next time
             if self._stop.is_set() and not self._marked:
                 done["stopped"] = True
+                if can_stop(self.agent) and self.task.get("id"):
+                    self._status(f"Stopping {NAMES[self.agent]} in the cloud")
+                    self._ended.wait(STOP_ESC_SECONDS + 5)  # its terminal closes after Esc
                 self._tell(state=STOPPED)
-                if self.task.get("id"):
+                if self._stopped_there:
+                    self.on_event({"type": "note", "text": STOPPED_THERE})
+                elif self.task.get("id"):
                     self.on_event({"type": "note", "text": STILL_THERE})
                 else:
                     self._forget_branch()
@@ -575,12 +648,23 @@ class CloudAgent:
         _git(root, "worktree", "add", "-q", "--detach", "--no-checkout", str(place),
              self.task["base"])  # fmt: skip
         found_at: list[float] = []
+        trusted: list[float] = []
+
+        def keys(text: str) -> str | None:
+            # The empty checkout Codoh made in your folder is new to Claude Code: it asks once
+            # whether to trust it. You chose the folder in Codoh: yes (down to it, Enter).
+            if TRUST.search(text) and not trusted:
+                trusted.append(time.monotonic())
+                return "\x1b[B\r"
+            return None
 
         def enough(text: str) -> bool:
             if claude_task(text) and not found_at:
                 found_at.append(time.monotonic())
             # it ends by itself right after; this is for one that stays open
             waited = bool(found_at) and time.monotonic() - found_at[0] > 8
+            if TRUST.search(text) and not found_at:  # Codoh answers it (keys)...
+                return bool(trusted) and time.monotonic() - trusted[0] > TRUST_SECONDS
             return waited or (not found_at and bool(needs_you(text)))
 
         try:
@@ -588,9 +672,11 @@ class CloudAgent:
             # the checkout has no files: git mustn't take them for deleted ones
             names = _git(place, "ls-files", "-z")
             gitops._run(place, "update-index", "--skip-worktree", "-z", "--stdin", stdin=names)
+            command = [str(self.exe), "--cloud", prompt, *flags("claude", self.model, self.effort,
+                                                                self.mode)]  # fmt: skip
             said = self.terminal(
-                [str(self.exe), "--cloud", prompt], place, env=self.env, seconds=START_SECONDS,
-                enough=enough, stop=self._stop,
+                command, place, env=self.env, seconds=START_SECONDS, enough=enough,
+                stop=self._stop, keys=keys,
             )  # fmt: skip
         finally:
             try:
@@ -645,9 +731,7 @@ class CloudAgent:
         command = [str(self.exe), "exec"]
         if self.task.get("id"):
             command += ["resume", self.task["id"]]
-        command += ["--cloud", "--json"]
-        if self.model:
-            command += ["--model", self.model]
+        command += ["--cloud", "--json", *flags("codex", self.model)]
         process = self._open([*command, "-"])
         errors: deque[str] = deque(maxlen=20)
 
@@ -713,10 +797,8 @@ class CloudAgent:
         command = [str(self.exe), "--remote-agent", f"--log-file={log_file}"]
         if self.task.get("id"):
             command.append(f"--conversation={self.task['id']}")
-        if self.model:
-            command.append(f"--model={self.model}")
-        command += ["-i", shortened(prompt)]
-        screen = {"text": "", "quiet": time.monotonic(), "worked": False}
+        command += [*flags("antigravity", self.model, self.effort), "-i", shortened(prompt)]
+        screen = {"text": "", "quiet": time.monotonic(), "worked": False, "esc": 0.0}
 
         def read_id() -> None:
             if self.task.get("id"):
@@ -728,10 +810,30 @@ class CloudAgent:
             if found:
                 self._tell(id=found[1])
 
+        def working_now(text: str) -> bool:
+            return text.rfind("esc to cancel") > text.rfind("? for shortcuts")
+
+        def keys(text: str) -> str | None:
+            # Stop: Esc ends the remote agent's turn (its screen says "esc to cancel")
+            if self._stop.is_set() and not self._marked and not screen["esc"] and working_now(text):
+                screen["esc"] = time.monotonic()
+                return "\x1b"
+            return None
+
         def enough(text: str) -> bool:
             read_id()
             if text != screen["text"]:
                 screen.update(text=text, quiet=time.monotonic())
+            if self._stop.is_set() and self._marked:
+                return True  # Mark done: the wait ends, nothing is pressed
+            if self._stop.is_set():  # Stop: once its turn has ended (or it never began)
+                if not screen["esc"]:
+                    return not working_now(text)
+                since = time.monotonic() - screen["esc"]
+                if not working_now(text) and since > 1.0:
+                    self._stopped_there = True
+                    return True
+                return since > STOP_ESC_SECONDS
             working, idle = text.rfind("esc to cancel"), text.rfind("? for shortcuts")
             screen["worked"] = screen["worked"] or working >= 0
             if not screen["worked"]:
@@ -742,7 +844,7 @@ class CloudAgent:
             try:
                 said = self.terminal(
                     command, self.folder, env=self.env, seconds=WATCH_SECONDS, enough=enough,
-                    stop=self._stop,
+                    stop=self._hang_up, keys=keys,
                 )  # fmt: skip
                 read_id()
                 if not screen["worked"]:

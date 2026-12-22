@@ -251,3 +251,113 @@ def test_muting_shows_in_every_event_and_drops_what_was_half_said():
     until(lambda: not engine.mic.items)
     finish(stop, thread)
     assert heard == [] and events[-1]["muted"] is False
+
+
+class Watch:
+    """Stands in for audio/bargein.py's VoiceWatch: says you talked once it was fed `fire_at`
+    blocks of YOU while the voice spoke."""
+
+    available = True
+    heard_on = "cleaned"
+
+    def __init__(self, fire_at=3):
+        self.fire_at, self.fed, self.cleaned = fire_at, 0, 0
+        self.idles = self.dones = self.alarms = 0
+
+    def feed(self, block, arrival):
+        assert arrival > 0
+        self.fed += block == YOU
+        return block == YOU and self.fed == self.fire_at
+
+    def clean(self, block, arrival):
+        self.cleaned += 1
+        return block
+
+    def pre_roll(self):
+        return PRE
+
+    def idle(self):
+        self.idles += 1
+
+    def reply_done(self):
+        self.dones += 1
+
+    def false_alarm(self):
+        self.alarms += 1
+
+
+YOU = block(900)  # an ordinary voice, quieter at the mic than its own: loudness can't tell
+PRE = b"\x07\x00" * 4000  # the watch's audio from just before you were heard
+
+
+def test_with_the_echo_watch_an_ordinary_voice_stops_it():
+    asked = []
+
+    def respond(text):
+        asked.append(text)
+        return Reply(["A long answer."] if len(asked) == 1 else ["Okay."])
+
+    first = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
+    over = ["wait"] + [ECHO] * 14 + [YOU] * 8 + [QUIET] * 6 + ["wait"] + [QUIET] * 20
+    watch = Watch()
+    engine, stop, thread, events, heard, voice = call(
+        first + over, respond, Voice(seconds=10), watch=watch
+    )
+    deadline = time.time() + 8
+    while time.time() < deadline and "Okay." not in voice.said:
+        time.sleep(0.02)
+    finish(stop, thread)
+    assert voice.said[0] == "A long answer." and "Okay." in voice.said
+    assert asked == ["words1", "words2"]
+    assert any(e.get("interrupted") for e in events)
+    assert heard[1].startswith(PRE)  # your first words, from before it noticed you
+    assert watch.cleaned > 0 and watch.idles >= 1 and watch.dones >= 1 and not watch.alarms
+
+
+def test_with_the_echo_watch_its_own_words_coming_back_are_a_false_alarm():
+    asked, heard = [], []
+
+    def respond(text):
+        asked.append(text)
+        return Reply(["Each one flips the state of the switch."])
+
+    def transcribe(audio):
+        heard.append(audio)
+        return "please" if len(heard) == 1 else "flips the state of the"
+
+    voice = Voice(seconds=10)
+    watch = Watch()
+    engine = CallEngine(
+        None,
+        transcribe,
+        respond,
+        voice.speak,
+        voice.stop,
+        lambda e: None,
+        pause_seconds=0.3,
+        watch=watch,
+    )
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
+    items += ["wait"] + [ECHO] * 4 + [YOU] * 4 + [QUIET] * 30
+    engine.mic = Script(items, engine)
+    stop = threading.Event()
+    thread = threading.Thread(target=engine.run, args=(stop,))
+    thread.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not watch.alarms:
+        time.sleep(0.02)
+    finish(stop, thread)
+    assert watch.alarms == 1 and asked == ["please"]  # its own words aren't a turn
+
+
+def test_an_unavailable_watch_falls_back_to_loudness():
+    watch = Watch()
+    watch.available = False
+    voice = Voice(seconds=0.6)
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6 + ["wait"] + [ECHO] * 40 + [QUIET] * 5
+    engine, stop, thread, events, heard, voice = call(
+        items, lambda t: Reply(["Hello."]), voice, watch=watch
+    )
+    time.sleep(1.5)
+    finish(stop, thread)
+    assert voice.said == ["Hello."] and watch.fed == 0 and watch.cleaned == 0

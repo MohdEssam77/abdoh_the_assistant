@@ -1068,3 +1068,36 @@ def test_a_dropped_action_is_never_silence(tmp_path):
 
     router, _, _, _ = make_router(tmp_path, "ACTION hyperdrive: now")
     assert " ".join(router.handle("go")) == REFUSED_SAID
+
+
+def test_asked_from_the_phone_the_phone_watches_it_live(tmp_path):
+    """On a phone call, "control my laptop and open my notes": the phone shows the screen live
+    by itself while Abdoh's hands work ("follow": it moves to another screen with them)."""
+    from test_phone import Recorder
+
+    daemon, _, _, _ = make_daemon(tmp_path)
+    seen = Recorder(daemon.bus)
+    daemon._hands = Controller(FakeHands(), sleep=lambda s: None)
+    daemon._phone_turn = True
+    daemon._control_session(True)
+    daemon._control_session(True)  # already on: once
+    daemon._control_session(False)
+    assert seen.of("phone_live") == [{"screen": "follow"}]
+    daemon._phone_turn = False  # asked on the laptop: nothing for the phone
+    daemon._control_session(True)
+    daemon._control_session(False)
+    assert seen.of("phone_live") == [{"screen": "follow"}]
+
+
+def test_the_phones_follow_goes_with_abdohs_hands(monkeypatch):
+    """Abdoh moved the mouse to the middle screen ("go to the mid monitor"): the screen in use
+    is there now, for the phone's Follow as for Abdoh's own look, though the window in front
+    stays on the laptop's screen."""
+    from abdoh.phone.live import Grabber
+
+    middle, laptop = (2400, 500), (300, 400)
+    monkeypatch.setattr(screen, "mouse_point", lambda: middle)
+    monkeypatch.setattr(screen, "foreground_center", lambda: laptop)
+    monkeypatch.setattr(screen, "front_window", lambda: screen.FrontWindow())
+    screen.set_active_point(middle)
+    assert Grabber().front_point() == middle

@@ -108,7 +108,7 @@ def test_changing_the_model_mode_and_effort(world):
     assert run(world, "set | high effort").said == ""
     summary = world.codoh.chat(chat)["chat"]
     assert (summary["mode"], summary["model"], summary["effort"]) == ("full", "opus", "high")
-    assert run(world, "set | purple").said.startswith("Codoh has no model, mode or effort")
+    assert run(world, "set | purple").said.startswith("Codoh has no model, mode, effort or place")
 
 
 def ask(engine, tool="Bash", data=None):

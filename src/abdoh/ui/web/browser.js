@@ -130,8 +130,10 @@
         <div class="browser-section-head"><h2>Routines and deadlines</h2>
           <span class="browser-head-right"><span class="muted">${state.routines.length} routine${state.routines.length === 1 ? "" : "s"} · ${state.deadlines.length} coming up</span>
             ${state.connectors.length ? `<button class="btn small" id="br-watch">Watch a connector</button>` : ""}
+            <button class="btn small" id="br-task">Add a task</button>
             <button class="btn small primary" id="br-add">Add a routine</button></span></div>
         ${state.routines.length ? `<div class="browser-routine-list">${state.routines.map((r) => {
+          if (r.kind === "task") return taskCard(r);
           const site = siteOf(r);
           const conn = connectorOf(r);
           return `
@@ -150,7 +152,7 @@
               <button class="btn small br-delete" data-id="${esc(r.id)}">Delete</button>
             </div>
           </div>`; }).join("")}</div>`
-        : `<div class="card muted">No routines yet. Press <b>Add a routine</b>, or tell Abdoh: “keep checking my CMS courses for new sheets and deadlines”.</div>`}
+        : `<div class="card muted">No routines yet. Press <b>Add a routine</b>, or tell Abdoh: “keep checking my CMS courses for new sheets and deadlines”. A <b>task</b> does a job on its schedule: “every Monday, find companies that could buy my app and draft each an email”.</div>`}
         ${state.deadlines.length ? `
           <div class="card browser-deadlines-wrap">
             <h3>Coming up</h3>
@@ -163,6 +165,107 @@
           </div>` : ""}
       </section>`;
     bind();
+  }
+
+  /* ---------- routines that do the work (story 331) ---------- */
+
+  const MAY = [["mail", "Send emails"], ["chat", "Send chat messages"], ["connectors", "Change things in connected services"], ["calendar", "Change your calendar"]];
+
+  function mayWords(may) {
+    const names = MAY.filter(([k]) => (may || []).includes(k)).map(([, label]) => label.toLowerCase());
+    return names.length ? `May ${names.join(", ")} without asking` : "Drafts emails and asks before anything else";
+  }
+
+  /* A task routine: what it does, its last report, and what waits for your OK. */
+  function taskCard(r) {
+    const held = r.held || [];
+    const last = r.last_report;
+    return `
+          <div class="card browser-routine-row browser-task">
+            <div class="browser-routine-info">
+              <div class="browser-routine-title"><b>${esc(r.name)}</b>${badge("task", "Task")}${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}</span></div>
+              <div class="browser-routine-notes">${esc(r.what)}</div>
+              <div class="browser-routine-meta muted">${esc(mayWords(r.may))} · ${r.last_run ? `Last run ${esc(when(r.last_run))}` : "Not run yet"}${r.last_summary ? ` · ${esc(r.last_summary)}` : ""}</div>
+              ${held.length ? `<div class="browser-held">
+                <div class="browser-held-head"><b>Waiting for your OK (${held.length})</b>
+                  <button class="btn small primary br-held-all" data-id="${esc(r.id)}">Do all</button>
+                  <button class="btn small br-held-skip" data-id="${esc(r.id)}">Skip all</button></div>
+                ${held.map((h, i) => `<div class="browser-held-row"><span>${esc(h.question)}</span>
+                  <span class="browser-held-btns"><button class="btn small br-held-do" data-id="${esc(r.id)}" data-n="${i + 1}">Do it</button>
+                  <button class="btn small br-held-skip" data-id="${esc(r.id)}" data-n="${i + 1}">Skip</button></span></div>`).join("")}
+              </div>` : ""}
+            </div>
+            <div class="browser-routine-btns">
+              ${last && last.file ? `<button class="btn small br-report" data-id="${esc(r.id)}">Open the report</button>` : ""}
+              <button class="btn small br-edit" data-id="${esc(r.id)}">Edit</button>
+              <button class="btn small br-run" data-id="${esc(r.id)}">Run now</button>
+              ${r.status === "paused" ? `<button class="btn small br-resume" data-id="${esc(r.id)}">Resume</button>`
+                : `<button class="btn small br-pause" data-id="${esc(r.id)}">Pause</button>`}
+              <button class="btn small br-delete" data-id="${esc(r.id)}">Delete</button>
+            </div>
+          </div>`;
+  }
+
+  function taskDialog(r) {
+    const adding = !r;
+    if (adding) r = { schedule: "mondays 09:00", schedule_label: "Mondays at 09:00", may: [] };
+    const make = (tag, value, extra = {}) => Object.assign(document.createElement(tag), { value: value || "", ...extra });
+    const what = make("textarea", r.what, { rows: 5, placeholder: "e.g. Find companies that could buy my app (the repo abdoh on my GitHub), who to contact there, and draft each of them a short email about it." });
+    const name = make("input", r.name, { maxLength: 64, placeholder: adding ? "e.g. Find buyers (you can leave this empty)" : "" });
+    const notes = make("textarea", r.notes, { rows: 2, placeholder: "e.g. Only companies in Germany. Sign the emails with my name." });
+    const folder = make("input", r.save_to, { placeholder: "Documents\\Abdoh\\Routines" });
+    const pick = make("button", "", { type: "button", className: "btn small", textContent: "Choose…" });
+    pick.onclick = async () => { const f = await call("routine_pick_folder"); if (f) folder.value = f; };
+    const folderRow = document.createElement("span");
+    folderRow.className = "browser-folder-row";
+    folderRow.append(folder, pick);
+    const boxes = document.createElement("div");
+    boxes.className = "browser-may";
+    const checks = MAY.map(([key, label]) => {
+      const row = document.createElement("label");
+      row.className = "browser-may-row";
+      const box = make("input", key, { type: "checkbox", checked: (r.may || []).includes(key) });
+      row.append(box, document.createTextNode(label));
+      boxes.append(row);
+      return box;
+    });
+    const when = howOften(r.schedule, r.schedule_label);
+    const body = document.createElement("div");
+    body.className = "browser-edit";
+    body.append(
+      field("What it does", what, "The whole job, step by step, as you'd tell a person. It can search the web, read your mail, connectors (a GitHub repo, say) and the sites in Abdoh's browser."),
+      field("How often", when.node, "Pick one, or Custom… and write it your way (“every Monday at 9”)."),
+      field("Without asking you, it may", boxes, "Otherwise it saves emails as drafts in your mail and keeps everything else for your OK."),
+      field("Name", name),
+      field("Notes for Abdoh", notes),
+      field("Save its reports to", folderRow),
+    );
+    const save = make("button", "", { className: "btn primary", type: "button", textContent: adding ? "Add" : "Save" });
+    const cancel = make("button", "", { className: "btn", type: "button", textContent: "Cancel" });
+    const spacer = document.createElement("div");
+    spacer.className = "spacer";
+    const dialog = openModal({ title: adding ? "Add a task" : `Edit “${r.name}”`, body, actions: [spacer, cancel, save] });
+    cancel.onclick = () => dialog.close();
+    save.onclick = async () => {
+      if (!what.value.trim()) { toast("Say what it should do.", true); what.focus(); return; }
+      save.disabled = true;
+      const changes = { kind: "task", name: name.value.trim(), what: what.value.trim(), notes: notes.value.trim(), save_to: folder.value.trim(),
+        may: checks.filter((c) => c.checked).map((c) => c.value) };
+      const schedule = when.value();
+      if (schedule && (adding || schedule !== r.schedule)) changes.schedule = schedule;
+      const res = adding ? await call("routine_add", changes.what, [], changes) : await call("routine_edit", r.id, changes);
+      save.disabled = false;
+      if (!res || !res.ok) { toast((res && res.error) || (adding ? "Couldn't add it." : "Couldn't change it."), true); return; }
+      dialog.close();
+      toast(adding ? "Added: it runs on its schedule, or press Run now." : "Saved.");
+      refresh();
+    };
+  }
+
+  async function decideHeld(id, approve, n) {
+    const res = await call("routine_decide", id, approve, n ? [Number(n)] : []);
+    if (res && res.said) toast(res.said, !res.ok);
+    refresh();
   }
 
   /* ---------- how often, and adding or changing a routine (story 251) ---------- */
@@ -207,6 +310,7 @@
   /* One dialog for both: `r` is the routine to change, or null for a new one (which also asks
      where it looks). */
   function routineDialog(r) {
+    if (r && r.kind === "task") return taskDialog(r);
     if (r && r.watch && r.watch.connector) return watchDialog(r);
     const adding = !r;
     if (adding) r = { schedule: "every 2h", schedule_label: "Every 2 hours" };
@@ -534,9 +638,18 @@
       box.onblur = keep;
     });
     on("#br-add", () => routineDialog(null));
+    on("#br-task", () => taskDialog(null));
+    on(".br-held-all", (b) => decideHeld(b.dataset.id, true));
+    on(".br-held-do", (b) => decideHeld(b.dataset.id, true, b.dataset.n));
+    on(".br-held-skip", (b) => decideHeld(b.dataset.id, false, b.dataset.n));
+    on(".br-report", (b) => call("routine_open_report", b.dataset.id));
     on("#br-watch", () => watchDialog(null));
     on(".br-edit", (b) => { const r = state.routines.find((x) => x.id === b.dataset.id); if (r) routineDialog(r); });
-    on(".br-run", async (b) => { await call("routine_run", b.dataset.id); toast("Checking…"); });
+    on(".br-run", async (b) => {
+      const r = state.routines.find((x) => x.id === b.dataset.id);
+      await call("routine_run", b.dataset.id);
+      toast(r && r.kind === "task" ? "Working on it: I'll tell you when the report is ready." : "Checking…");
+    });
     on(".br-pause", async (b) => { await call("routine_pause", b.dataset.id); refresh(); });
     on(".br-resume", async (b) => { await call("routine_resume", b.dataset.id); refresh(); });
     on(".br-delete", async (b) => { await call("routine_delete", b.dataset.id); refresh(); });

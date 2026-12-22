@@ -144,6 +144,7 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
         else:
             lines.append(f"Now: finished {ago(last.get('at', now), now)}, waiting for the user's "
                          "next message.")  # fmt: skip
+    lines += _cloud_lines(data)
     todos = todo_list(items)
     if todos:
         left = sum(1 for _, state in todos if state != "done")
@@ -186,6 +187,32 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
         )
         lines.append(f"Files changed in git in that folder: {files or 'none'}.")
     return "\n".join(lines)
+
+
+CLOUD_STATE = {
+    "running": "working in the cloud",
+    "ready": "done in the cloud: its changes wait to be brought back (ACTION codoh: cloud | back)",
+    "done": "done in the cloud",
+    "stopped": "stopped in the cloud",
+    "failed": "failed in the cloud",
+    "brought": "done in the cloud, its changes brought back into the folder",
+}
+
+
+def _cloud_lines(data: dict) -> list[str]:
+    """Where the chat runs, and its cloud task (story 327A): Abdoh can say and act on it."""
+    lines = []
+    place = data.get("where") or "local"
+    if place != "local":
+        lines.append("It runs " + ("in the cloud." if place == "cloud" else
+                                   "in the cloud or here, as Codoh judges each task."))  # fmt: skip
+    task = data.get("cloud") or {}
+    if task.get("branch"):
+        state = CLOUD_STATE.get(task.get("state", ""), task.get("state", ""))
+        page = f" Its page: {task['url']}" if task.get("url") else ""
+        agent = task.get("agent", "")
+        lines.append(f"Its cloud task ({agent}, branch {task['branch']}) is {state}.{page}")
+    return lines
 
 
 def report(codoh, request: str, now: float | None = None) -> str:

@@ -60,6 +60,9 @@
     return { chip: chip(label + until, soft ? "warn" : "bad"), problem };
   }
 
+  /* Each account's maker, for its logo (story 330). */
+  const ACCOUNT_LOGO = { code: "claude", api: "claude", chatgpt: "openai", gemini: "gemini", gemini_key: "gemini", openrouter: "openrouter" };
+
   function account(state, { id, name, line, status, buttons = [], options = [], extra = null }) {
     const { chip: shown, problem } = statusOf(state, id, status);
     const answering = (App.aiInfo && App.aiInfo.account) || state.using;
@@ -67,6 +70,7 @@
     const opts = options.filter(Boolean);
     return el("div", { class: inUse ? "ai-account in-use" : "ai-account", "data-account": id },
       el("div", { class: "ai-account-head" },
+        window.Logos && ACCOUNT_LOGO[id] ? Logos.mark(ACCOUNT_LOGO[id]) : null,
         el("div", { class: "label" },
           el("b", {}, name, inUse ? el("span", { class: "ai-in-use" }, "Answering") : null),
           line ? el("small", {}, line) : null),
@@ -496,6 +500,7 @@
       const { chip: shownChip } = statusOf(state, id, there ? null : el("span", { class: "faint" }, "Not connected: skipped"));
       return el("li", { class: there ? "" : "skipped" },
         el("span", { class: "ai-order-n" }, there ? String(++place) : "·"),
+        window.Logos && ACCOUNT_LOGO[id] ? Logos.mark(ACCOUNT_LOGO[id]) : null,
         el("span", { class: "ai-order-name" }, ACCOUNT_NAMES[id]),
         shownChip,
         el("span", { class: "moves" },

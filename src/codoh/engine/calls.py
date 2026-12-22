@@ -1,9 +1,14 @@
 """What Codoh says on a voice call.
 
 Quick things are answered without asking an AI at all (hang up, stop, allow, "what's going on?"),
-so they come back at once. Everything else goes to the orchestrator AI with the state of Codoh and
-the last few turns, and it answers in a sentence or two and may add `ACTION:` lines to do something
-in Codoh (the same actions Abdoh's voice uses: send, allow, deny, stop, skip, set, answer).
+so they come back at once. Everything else goes to the orchestrator AI with the chat the call is
+about (story 318B: the whole conversation, the code changes and what runs, `call_context`) and the
+last few turns, and it answers in a sentence or two and may add `ACTION:` lines to do something
+in Codoh (the same actions Abdoh's voice uses: send, allow, deny, stop, skip, set, answer), or
+`read` a file of the chat's folder to answer about it.
+
+A call belongs to the chat it was started from; when the user opens another chat on the page
+during the call, it follows that one and says so once.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ log = logging.getLogger(__name__)
 ASK_SECONDS = 14.0
 HISTORY = 8  # turns kept for the AI
 VERBS = ("send", "allow", "always", "deny", "stop", "skip", "set", "answer", "to")
+READ = "read"  # a file of the chat's folder, read and answered from (story 318B)
 SPOKEN_MAX = 320  # characters: a call answer is short
 
 HANG_UP = re.compile(
@@ -76,21 +82,57 @@ def sentences(text: str) -> Iterator[str]:
 
 
 class CallBrain:
-    """`respond(text)` for a CallEngine."""
+    """`respond(text)` for a CallEngine. `chat()`: the chat the call is about now (the page's or
+    the phone's open chat, else the one it started from)."""
 
-    def __init__(self, manager, ask: Callable[..., str]):
+    def __init__(self, manager, ask: Callable[..., str], chat: Callable[[], str] | None = None):
         self.manager = manager
         self.ask = ask
+        self.chat = chat or (lambda: str(getattr(manager, "viewing", "") or ""))
         self.turns: deque[tuple[str, str]] = deque(maxlen=HISTORY)
+        self._on = ""  # the chat of the last turn
+        self._kept: tuple = ((), "")  # (its key, its context): built again when it changed
 
     # ----- a turn -----
 
     def respond(self, text: str) -> Reply:
         said = _clean(text)
+        moved = self._moved()
         reply = self._quick(said) or self._ask_ai(text)
+        if moved:  # the user opened another chat during the call
+            words = f"Now on {moved}. {reply.text}"
+            reply = Reply(list(sentences(words)), hang_up=reply.hang_up, text=words)
         self.turns.append(("You", str(text)))
         self.turns.append(("Codoh", reply.text))
         return reply
+
+    def _moved(self) -> str:
+        """The new chat's title when the call moved to another chat since the last turn."""
+        now = self.chat()
+        before, self._on = self._on, now
+        if not before or not now or before == now:
+            return ""
+        found = self.manager._chat(now) if hasattr(self.manager, "_chat") else None
+        title = (found.data.get("title") if found is not None else "") or "that chat"
+        return f'"{title}"'
+
+    def _context(self) -> str:
+        """The chat the call is about, whole (call_context), or Codoh's brief without one."""
+        chat_id = self.chat()
+        key_of = getattr(self.manager, "call_key", None)
+        build = getattr(self.manager, "call_context", None)
+        if not chat_id or not callable(key_of) or not callable(build):
+            return ""
+        try:
+            key = key_of(chat_id)
+            if key and key == self._kept[0]:
+                return self._kept[1]
+            context = build(chat_id)
+        except Exception:
+            log.exception("Couldn't gather the chat for the call")
+            return ""
+        self._kept = (key, context)
+        return context
 
     def _quick(self, said: str) -> Reply | None:
         if HANG_UP.match(said):
@@ -127,19 +169,33 @@ class CallBrain:
 
     # ----- everything else -----
 
-    def _prompt(self, text: str) -> str:
-        brief = ""
-        try:
-            brief = self.manager.brief_for_abdoh()
-        except Exception:
-            log.debug("Couldn't brief the call", exc_info=True)
+    def _prompt(self, text: str, file: str = "") -> str:
+        context = self._context()
+        if not context:
+            try:
+                context = self.manager.brief_for_abdoh()
+            except Exception:
+                log.debug("Couldn't brief the call", exc_info=True)
         talk = "\n".join(f"{who}: {words}" for who, words in self.turns)
+        about = (
+            "The chat the user is calling from, with everything in it (the conversation, the "
+            "agent's replies and steps, and the code changes). Answer from it; if something "
+            "isn't in it, say so plainly instead of guessing:\n"
+            if self.chat()
+            else "What Codoh's open chat is doing:\n"
+        )
+        read_note = (
+            f"The file you asked to read:\n{file}\n\n"
+            if file
+            else "If the user asks about a file of this folder that isn't above, write only the "
+            "line `ACTION: read | <its path>` and you'll get it.\n"
+        )
         return (
             "You are Codoh, a coding assistant, talking with the user on a voice call. Speak the "
             "way people talk: at most two short sentences, no markdown, no lists, no code, no "
             "file paths read out in full.\n"
-            f"What Codoh is doing: {status_words(self._state())}\n"
-            f"{brief}\n"
+            f"What Codoh is doing: {status_words(self._state())}\n\n"
+            f"{about}{context}\n\n{read_note}"
             "To make something happen in Codoh, add a last line `ACTION: <verb> | <details>` with "
             "the verb send (details: what to tell the coding agent in the chat the user is looking "
             "at), allow, deny, stop, skip, set (details: a model or mode) or answer (details: the "
@@ -149,11 +205,11 @@ class CallBrain:
         )
 
     def _ask_ai(self, text: str) -> Reply:
-        try:
-            raw = str(self.ask(self._prompt(text), seconds=ASK_SECONDS) or "")
-        except Exception:
-            log.exception("The call's AI failed")
-            raw = ""
+        raw = self._raw(self._prompt(text))
+        wanted = re.search(r"^\s*ACTION:\s*read\s*\|\s*(.+?)\s*$", raw, re.I | re.M)
+        if wanted:  # it needs a file of the chat's folder: once, then it answers
+            raw = self._raw(self._prompt(text, file=self._read(wanted.group(1))))
+            raw = re.sub(r"^\s*ACTION:\s*read\b.*$", "", raw, flags=re.I | re.M)
         words, actions = [], []
         for line in raw.splitlines():
             match = re.match(r"\s*ACTION:\s*(.+)", line, re.I)
@@ -162,6 +218,7 @@ class CallBrain:
             elif line.strip():
                 words.append(line.strip())
         spoken = voice.spoken(" ".join(words), SPOKEN_MAX).strip()
+        actions = [a for a in actions if not a.lower().startswith(READ)]
         problems = []
         for action in actions:
             verb = action.split("|", 1)[0].strip().lower().replace(" ", "_")
@@ -179,3 +236,18 @@ class CallBrain:
         if not spoken:
             spoken = "Sorry, I didn't get an answer. Try again?" if not raw.strip() else "Done."
         return self._reply(spoken)
+
+    def _raw(self, prompt: str) -> str:
+        try:
+            return str(self.ask(prompt, seconds=ASK_SECONDS) or "")
+        except Exception:
+            log.exception("The call's AI failed")
+            return ""
+
+    def _read(self, path: str) -> str:
+        from codoh.engine import call_context
+
+        found = self.manager._chat(self.chat()) if hasattr(self.manager, "_chat") else None
+        if found is None:
+            return "There's no chat open, so no folder to read from."
+        return call_context.read(found.data.get("folder", ""), path)

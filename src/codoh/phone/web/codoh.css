@@ -361,6 +361,7 @@
 .pc-send { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; flex: none; transition: transform 0.15s; }
 .pc-send:active { transform: scale(0.92); }
 .pc-send.stop { background: #ef4444; color: #fff; }
+.pc-send.stop-there { background: transparent; color: inherit; box-shadow: inset 0 0 0 1.5px currentColor; }
 .pc-routes { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .pc-routes::-webkit-scrollbar { display: none; }
 .pc-routes[hidden], .pc-queue[hidden], .pc-mentions[hidden] { display: none; }

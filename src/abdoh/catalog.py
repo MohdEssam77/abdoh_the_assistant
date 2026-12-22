@@ -388,6 +388,87 @@ FEATURES: list[dict] = [
             "Letting a connector change things without asking always needs your own yes.",
         ],
     },
+    {
+        "id": "routine-tasks",
+        "section": "do",
+        "title": "Routines that do the work",
+        "icon": "clock",
+        "line": "Jobs on a schedule: research, a report, drafts, and what you allowed it to do.",
+        "what": "A task routine does a whole job on its schedule, like an agent: “every Monday, "
+        "find companies that could buy my app (the repo abdoh on my GitHub), who to contact "
+        "there, and draft each of them an email”. Abdoh's AI works through it by itself with "
+        "the web, your mail, your connectors, your chat apps and the sites in Abdoh's browser, "
+        "saves a report (Documents\\Abdoh\\Routines) and tells you what it found. Emails are "
+        "saved as drafts unless you let it send them; anything else that would change something "
+        "waits for your OK. It remembers what earlier runs did, so it doesn't write to the same "
+        "people twice.",
+        "say": [
+            "Every Monday find companies that could buy my app and draft them an email",
+            "Every morning check the news about my competitors and send me a summary",
+            "Send the emails the buyers routine is holding",
+            "What did the buyers routine find?",
+            "Let the buyers routine send emails without asking me",
+        ],
+        "steps": [
+            "Tell Abdoh the job and how often, or open Browser → Routines → Add a task.",
+            "Say what it may do without asking (send emails, chat messages, changes in "
+            "connected services or the calendar); otherwise it drafts and waits for you.",
+            "After each run: the report in the chat and in Documents\\Abdoh\\Routines, drafts "
+            "in your mail, and Do it / Skip for what waits.",
+        ],
+        "where": {"page": "browser", "label": "Browser → Routines → Add a task"},
+        "tips": [
+            "Press Run now to try a new task before its first time comes.",
+            "What it reads on the web or in emails never lets it do more than you allowed.",
+            "Schedules can be one day a week: “every Monday at 9”.",
+        ],
+    },
+    {
+        "id": "chat-apps",
+        "section": "do",
+        "title": "WhatsApp and Telegram",
+        "icon": "chat",
+        "line": "Read and send messages, watch chats, and an away reply while you're busy.",
+        "what": "Link WhatsApp or Telegram once with a QR code and Abdoh can read your chats and "
+        "send messages for you (\u201ctell Sara I'll be late\u201d: it says who and what and "
+        "sends on your yes, or straight away if you allow it). Watches and routines can follow "
+        "a chat, and an away reply answers private messages (never groups) while you're busy: "
+        "you choose only your contacts or everyone. They run as WhatsApp Web and Telegram Web "
+        "in Abdoh's own browser, in the background. WhatsApp doesn't allow unofficial tools and "
+        "may ban an account that uses one: Abdoh says so before you link.",
+        "say": [
+            "Do I have new WhatsApp messages?",
+            "Tell Sara on WhatsApp I'll be late",
+            "What did Omar say on Telegram?",
+            "I'm in a meeting until 5, reply to my contacts that I'll get back to them",
+            "I'm back",
+        ],
+        "steps": [
+            "Open Connectors: Chat apps is at the top.",
+            "Press Link, then scan the QR code with your phone (WhatsApp: Linked devices).",
+            "Pick what Abdoh may do there: read only, ask before sending, or send.",
+        ],
+        "where": {"page": "connectors", "label": "Connectors"},
+        "tips": [
+            "Reading a chat marks it read on your phone too.",
+            "The away reply works only while Abdoh runs, and tells you who got it when you're back.",
+            "Signal, Messenger and Discord can't be linked.",
+        ],
+    },
+    {
+        "id": "loose-yes",
+        "section": "talk",
+        "title": "Answer yes your way",
+        "icon": "chat",
+        "line": "\u201cSure\u201d, \u201cgo for it\u201d, \u201cتمام\u201d: any answer that means yes is a yes.",
+        "what": "When Abdoh asks before doing something (sending, deleting, a risky step), "
+        "answer however you like: anything that means yes goes ahead, anything that means no "
+        "stops it, and anything else is taken as a new request.",
+        "say": ["Sure, go ahead", "Yeah do it", "Nah, leave it"],
+        "steps": ["Abdoh asks: just answer it."],
+        "where": {"page": "home", "label": "Home"},
+        "tips": ["A short answer Abdoh isn't sure about is checked quickly by your AI."],
+    },
     # ----- Claude -----
     {
         "id": "claude",
@@ -878,6 +959,53 @@ FEATURES: list[dict] = [
             "Abdoh speaks Codoh's alerts by default (Settings → Codoh (Coding App)).",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
             "Removing a project deletes its chats after asking; the folder and its files stay.",
+        ],
+    },
+    {
+        "id": "codoh-cloud",
+        "section": "codoh",
+        "title": "Codoh in the cloud",
+        "icon": "globe",
+        "line": "A chat's task runs in the cloud, on a branch, even with your computer off.",
+        "what": "Set a chat to run in the cloud (the place pill under the message box, or ask "
+        "Abdoh) and Claude Code or Codex works on a branch there, with the chat's model, effort "
+        "and mode. Bring back puts its changes into your folder. Stop stops it there when the "
+        "agent allows that; when it doesn't, Codoh shows where to stop it.",
+        "say": [
+            "Run this Codoh chat in the cloud",
+            "Bring back the cloud's changes",
+            "Make a cloud chat in my app folder and have it fix the tests",
+        ],
+        "steps": [
+            "In a Codoh chat, pick Cloud on the place pill.",
+            "Send the task: the card shows its progress and a link to its page.",
+            "When it's done, press Bring back.",
+        ],
+        "where": {"page": "settings", "label": "Settings"},
+        "needs": "tools",
+        "tips": ["Follow-ups in the same cloud task keep the settings it started with."],
+    },
+    {
+        "id": "codoh-customize",
+        "section": "codoh",
+        "title": "Change how Codoh looks",
+        "icon": "pencil",
+        "line": "Ask your AI to hide, rename or move things, or add a button: each change can be switched off.",
+        "what": "In Codoh's Settings, Customize, say what you'd like different and your own AI "
+        "makes it in a chat: a mod. It shows as soon as the reply is done. Each mod can be "
+        "switched off, renamed or deleted, and a mod that breaks is switched off by itself. "
+        "Only what you see and touch changes: how Codoh works inside is part of the app.",
+        "say": ["Tell Codoh to hide the Run chip", "Ask Codoh to add a Fork button to its top bar"],
+        "steps": [
+            "Open Codoh's Settings, then Customize.",
+            "Say what you want and press Change it.",
+            "Switch a change off there any time, or ask to change it again.",
+        ],
+        "where": {"page": "settings", "label": "Settings"},
+        "needs": "tools",
+        "tips": [
+            "Hold Shift while Codoh opens (or use the tray's Open without mods) to start "
+            "without your changes."
         ],
     },
     {

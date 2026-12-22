@@ -21,7 +21,7 @@ from pathlib import Path
 
 from abdoh.commands.actions import ActionError
 from abdoh.modes.model import SETTINGS, Mode, ModesFileError, parse_schedule
-from abdoh.system_skills import _NO, CONFIRM_SECONDS, Done, Question, is_yes
+from abdoh.system_skills import CONFIRM_SECONDS, Done, Question, answer_to
 
 log = logging.getLogger(__name__)
 
@@ -144,9 +144,10 @@ class ModeEngine:
             self._question = None  # it had its chance
             return None
         question.tries += 1
-        if is_yes(request):
+        meant = answer_to(question.text, request)
+        if meant == "yes":
             return self._run_asked(question)
-        if _NO.fullmatch(request):
+        if meant == "no":
             self._question = None
             return WONT
         return None

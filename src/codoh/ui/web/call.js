@@ -67,7 +67,7 @@
     Object.assign(S, { on: true, state: "connecting", muted: false, error: "", since: 0 });
     open();
     const mine = S.run = {};
-    const res = await call("call_start");
+    const res = await call("call_start", (window.Codoh && window.Codoh.chatId && window.Codoh.chatId()) || "");
     if (S.run !== mine || !S.on) {  // ended while it was starting
       if (S.run === mine) await call("call_stop");
       return;

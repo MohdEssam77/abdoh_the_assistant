@@ -125,6 +125,9 @@ CONTACTS = "contacts"
 # Abdoh's connectors (abdoh/connectors.py, story 297): a tool of a connected service, for any
 # AI (a read is a look-up; a change follows the connector's permission), and managing them.
 CONNECTOR, CONNECTORS = "connector", "connectors"
+# WhatsApp and Telegram (abdoh/chat_apps, ABDOH_EPIC_25.md stories 319-324): list and read are
+# look-ups; send follows the app's permission; away replies ask first.
+CHAT = "chat"
 # Find my phone (abdoh/phone/find.py): ring it, or where it was last.
 FIND_PHONE = "phone"
 # While a role is on: keep listening without the wake word (on), or only after it (off).

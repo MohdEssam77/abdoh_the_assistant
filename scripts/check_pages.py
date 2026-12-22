@@ -13,18 +13,19 @@ Usage: python scripts/check_pages.py   (exits 1 when it found one)
 import asyncio
 import re
 import sys
+from pathlib import Path
 
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
 
 PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
          "permissions", "connectors", "connectors&connectors=none", "settings",
-         "catalog"]  # fmt: skip
-PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls"]
+         "catalog", "connectors&chats=linking", "home&away", "connectors&away"]  # fmt: skip
+PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls", "away"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
                "settings=voice", "settings=phone", "settings=themes",
-               "settings=general", "settings=abdoh"]  # fmt: skip
+               "settings=customize", "settings=general", "settings=abdoh"]  # fmt: skip
 CODOH_PHONE_VIEWS = ["", "chat=c1"]
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")
 LEAST = 40  # characters of text: fewer means the page's scripts didn't run
@@ -760,6 +761,230 @@ async def check_recall(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return [f"Codoh's earlier messages: {line}" for line in found]
 
 
+async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"Codoh cloud: script error: {error}"))
+        view = "demo&chat=demo-cloud&cloud=running"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.wait_for_selector("#cx-working", timeout=15000)
+        send = await page.evaluate(
+            "(() => { const b = document.querySelector('#cx-send');"
+            " return [b.className, b.title]; })()"
+        )
+        if "stop-there" not in send[0] or " stop" in f" {send[0]} ".replace("stop-there", ""):
+            found.append(f"Codoh cloud: the send button isn't 'Stop on claude.ai' ({send})")
+        if "claude.ai" not in send[1]:
+            found.append(f"Codoh cloud: the button doesn't say where to stop it ({send[1]})")
+        line = await page.evaluate("document.querySelector('#cx-working small').textContent")
+        if not re.fullmatch(r"\d+m \d\ds · stop it on claude\.ai", line):
+            found.append(f"Codoh cloud: the working line reads {line!r}")
+        await context.close()
+    return found
+
+
+async def check_git_chip(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A commit made outside Codoh: the chip says No changes by itself (318A)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        chip = "document.querySelector('#cx-chip-changes').textContent.trim()"
+        await page.wait_for_function(f"{chip}.includes('2 changed')", timeout=15000)
+        await page.evaluate("window.codohDemoCommit()")
+        try:
+            await page.wait_for_function(f"{chip} === 'No changes'", timeout=6000)
+        except Exception:
+            said = await page.evaluate(chip)
+            found.append(f"Codoh: after a commit elsewhere the chip still says {said!r}")
+        await context.close()
+    return found
+
+
+async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's Install shows a moving bar, then the installing line (318)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"Codoh update: script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&update", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.evaluate("window.openCodohSettings('general')")
+        await page.wait_for_selector("#st-update-row", timeout=15000)
+        await page.click("#st-update-row button:has-text('Check updates')")
+        install = "#st-update-row button:has-text('Install v9.9.9')"
+        await page.wait_for_selector(install, timeout=8000)
+        await page.click(install)
+        try:
+            await page.wait_for_selector("#st-update-row .update-bar", timeout=5000)
+            await page.wait_for_function(
+                "document.querySelector('#st-update-row').innerText.includes('Installing Codoh')",
+                timeout=12000,
+            )
+        except Exception:
+            text = await page.evaluate("document.querySelector('#st-update-row').innerText")
+            found.append(f"Codoh: the update row didn't show the download ({text!r})")
+        await context.close()
+    return found
+
+
+GOOD_MOD = """
+CodohMods.hide("top.run");
+CodohMods.rename("top.terminal", "Shell");
+CodohMods.addButton("top", { label: "Hello", run: () => CodohMods.toast("hi") });
+CodohMods.addMenuItem("chat", { label: "From a mod", line: "added", run: () => {} });
+"""
+
+
+async def check_mods(browser, gate: asyncio.Semaphore) -> list[str]:
+    """The user's mods load on Codoh's page; one that throws is turned off (325)."""
+    import tempfile
+
+    from abdoh_core.web import SHARED_WEB_DIR
+    from abdoh_core.webview_util import LocalAssetServer
+    from codoh.ui.app import WEB_DIR
+
+    found: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        mods = Path(tmp)
+        (mods / "good").mkdir()
+        (mods / "good" / "mod.js").write_text(GOOD_MOD, "utf-8")
+        (mods / "good" / "mod.css").write_text(".cx-head { outline: 1px solid red; }", "utf-8")
+        (mods / "bad").mkdir()
+        (mods / "bad" / "mod.js").write_text("throw new Error('broken on purpose');", "utf-8")
+        (mods / "badsel").mkdir()  # loads, then its selector breaks: only it goes off
+        (mods / "badsel" / "mod.js").write_text('CodohMods.rename("div[", "x");', "utf-8")
+        with LocalAssetServer(WEB_DIR, SHARED_WEB_DIR, mounts={"mods": mods}) as server:
+            async with gate:
+                context = await browser.new_context(viewport={"width": 1450, "height": 900})
+                page = await context.new_page()
+                page.on(
+                    "pageerror", lambda error: found.append(f"Codoh mods: script error: {error}")
+                )
+                await page.goto(f"{server.url('index.html')}?demo&chat=demo-1&mods=live",
+                                wait_until="networkidle")  # fmt: skip
+                await page.evaluate(SETTLED)
+                try:
+                    await page.wait_for_function(
+                        "document.body.innerText.includes('“Badsel” broke')", timeout=8000
+                    )
+                    got = await page.evaluate(MODS)
+                except Exception as e:
+                    got = {"error": str(e)}
+                want = {"run": "none", "term": "Shell", "button": True, "item": True,
+                        "outline": True, "broke": True, "loaded": 2}  # fmt: skip
+                if got != want:
+                    found.append(f"Codoh mods: {got} (wanted {want})")
+                await context.close()
+    return found
+
+
+MODS = """async () => {
+  const has = (selector, words) =>
+    [...document.querySelectorAll(selector)].some((b) => b.textContent.includes(words));
+  const run = document.getElementById("cx-chip-run");
+  const term = document.getElementById("cx-chip-term");
+  const button = has(".cx-head .cx-mod-btn", "Hello");
+  document.getElementById("cx-chat-more").click();
+  await new Promise((r) => setTimeout(r, 300));
+  const item = has('.cx-menu[data-menu="chat"] .cx-mod-item', "From a mod");
+  const outline = getComputedStyle(document.querySelector(".cx-head")).outlineStyle === "solid";
+  const broke = document.body.innerText.includes("“Bad” broke and was turned off");
+  const loaded = window.CodohModsLoader.loaded().length;
+  return {
+    loaded, button, item, outline, broke,
+    run: run ? getComputedStyle(run).display : "missing",
+    term: term ? term.textContent.trim() : "missing",
+  };
+}"""
+
+
+CHAT_FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "chat_apps"
+# What each site's scripts must read from its saved pages (ABDOH_EPIC_25.md, stories 320, 324).
+CHAT_EXPECTED = {
+    ("whatsapp", "whatsapp_qr.html", "state"): "qr",
+    ("whatsapp", "whatsapp_phone.html", "state"): "phone",
+    ("whatsapp", "whatsapp_list.html", "state"): "linked",
+    ("whatsapp", "whatsapp_changed.html", "chats"): None,
+    ("whatsapp", "whatsapp_list.html", "chats"): [
+        {"id": "Sam Example", "name": "Sam Example", "unread": 2,
+         "preview": "Are you coming tonight?", "kind": "unknown"},
+        {"id": "Football Group", "name": "Football Group", "unread": 12,
+         "preview": "Lee: Saturday at 5?", "kind": "group"},
+        {"id": "+49 151 0000000", "name": "+49 151 0000000", "unread": 0,
+         "preview": "Hi, is this the bike for sale?", "kind": "unknown"},
+    ],
+    ("whatsapp", "whatsapp_list.html", "current"): {
+        "name": "Sam Example", "kind": "private", "composer": True},
+    ("whatsapp", "whatsapp_group.html", "current"): {
+        "name": "Football Group", "kind": "group", "composer": True},
+    ("telegram", "telegram_qr.html", "state"): "qr",
+    ("telegram", "telegram_list.html", "state"): "linked",
+    ("telegram", "telegram_list.html", "current"): {
+        "name": "Sam Example", "kind": "private", "composer": True},
+}  # fmt: skip
+
+
+async def check_chat_sites(browser, gate: asyncio.Semaphore) -> list[str]:
+    """Each chat app's page scripts on its saved pages: they read what's there, mark a chat to
+    open, know a sent message from one still waiting, and say when the page changed."""
+    import json
+
+    from abdoh.chat_apps import telegram_web, whatsapp_web
+
+    sites = {"whatsapp": whatsapp_web.SITE, "telegram": telegram_web.SITE}
+    found: list[str] = []
+
+    def same(got, want, where):
+        if got != want:
+            found.append(f"Chat apps: {where} gave {json.dumps(got)}, not {json.dumps(want)}")
+
+    async with gate:
+        context = await browser.new_context()
+        page = await context.new_page()
+        for (app, fixture, script), want in CHAT_EXPECTED.items():
+            await page.set_content((CHAT_FIXTURES / fixture).read_text("utf-8"))
+            got = await page.evaluate(sites[app].js[script])
+            same(got, want, f"{app} {script}() on {fixture}")
+        wa, tg = sites["whatsapp"], sites["telegram"]
+        await page.set_content((CHAT_FIXTURES / "whatsapp_list.html").read_text("utf-8"))
+        messages = await page.evaluate(wa.js["messages"], 3)
+        same([[m["sender"], m["text"], m["kind"], m["from_me"]] for m in messages],
+             [["me", "Hi Sam", "text", True], ["Sam Example", "Are you coming tonight?", "text",
+                                                  False], ["", "", "voice", False]],
+             "whatsapp messages(3)")  # fmt: skip
+        same(await page.evaluate(wa.js["sent"], "Hi Sam"), "sent", "whatsapp sent()")
+        same(await page.evaluate(wa.js["mark"], "Football Group"), True, "whatsapp mark()")
+        same(await page.locator('[data-abdoh-target="1"]').count(), 1, "whatsapp marked rows")
+        same(await page.evaluate(wa.js["mark"], "Nobody"), False, "whatsapp mark(Nobody)")
+        same(await page.evaluate(wa.js["watch"]), True, "whatsapp watch()")
+        await page.set_content((CHAT_FIXTURES / "whatsapp_group.html").read_text("utf-8"))
+        same(await page.evaluate(wa.js["sent"], "I'll be late"), "pending", "whatsapp pending")
+        await page.set_content((CHAT_FIXTURES / "telegram_list.html").read_text("utf-8"))
+        chats = await page.evaluate(tg.js["chats"])
+        same([[c["name"], c["unread"], c["kind"], c["preview"]] for c in chats],
+             [["Sam Example", 2, "private", "Are you coming tonight?"],
+              ["Football Group", 12, "group", "Lee: Saturday at 5?"],
+              ["Saved Messages", 0, "self", "a note"]], "telegram chats()")  # fmt: skip
+        messages = await page.evaluate(tg.js["messages"], 10)
+        same([[m["sender"], m["text"], m["kind"], m["from_me"]] for m in messages],
+             [["Sam Example", "Hey!", "text", False], ["me", "Hi Sam", "text", True],
+              ["Sam Example", "Are you coming tonight?", "text", False],
+              ["Sam Example", "", "voice", False]], "telegram messages()")  # fmt: skip
+        same(await page.evaluate(tg.js["sent"], "Hi Sam"), "sent", "telegram sent()")
+        same(await page.evaluate(tg.js["mark"], "Football Group"), True, "telegram mark()")
+        same(await page.evaluate(tg.js["watch"]), True, "telegram watch()")
+        await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -788,6 +1013,11 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_run_buttons(browser, gate, at)
         found += await check_palette(browser, gate, at)
         found += await check_recall(browser, gate, at)
+        found += await check_cloud_stop(browser, gate, at)
+        found += await check_git_chip(browser, gate, at)
+        found += await check_update_bar(browser, gate, at)
+        found += await check_mods(browser, gate)
+        found += await check_chat_sites(browser, gate)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
