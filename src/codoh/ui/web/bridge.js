@@ -66,6 +66,8 @@
   // ----- a weather app project with a finished chat, a busy one and live replies -----
   const now = Date.now() / 1000;
   const WEATHER = "C:\\Users\\you\\code\\weather-app";
+  const demoGit = { changed: 2, stamp: 1 };  // the demo folder's git state (story 318A)
+  window.codohDemoCommit = () => { demoGit.changed = 0; demoGit.stamp += 1; };
   const codoh = {
     folders: [
       { path: WEATHER, name: "weather-app", opened: now - 60, exists: true },
@@ -281,7 +283,16 @@
     return { ok: true, commits: skip ? [] : found, width, more: false, head: commits[0].hash, upstream: "origin/fix/forecast-nan" };
   };
   const lastOf = (c) => ([...(c.items || [])].reverse().find((i) => i.kind === "assistant" && i.text) || {}).text || "";
-  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running });
+  // A cloud chat's task, as manager.summary() gives it (story 316): ?agent=codex|antigravity picks whose
+  const CLOUD_TAKES = { claude: ["model", "effort", "mode"], codex: ["model"], antigravity: ["model", "effort"] };
+  const cloudOf = (c) => {
+    const card = (c.items || []).find((i) => i.kind === "cloud");
+    if (c.where !== "cloud") return {};
+    const out = { cloud_takes: CLOUD_TAKES[c.agent] || [] };
+    if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
+    return out;
+  };
+  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -429,11 +440,13 @@ function demoRoute(chat, text, route) {
     tailscale: { installed: true, signed_in: true, shared: false, address: "https://laptop.tailnet.ts.net:8443" },
   };
 
+  const demoEvents = [];  // what the real app sends (the update's download as it goes)
+  const push = (kind, value) => demoEvents.push([kind, value]);
   const api = {
     async snapshot() {
       return { status: "idle", voice_notify: settings.voice_notify, theme: settings.theme, update: { state: "idle" }, download: { state: "idle" } };
     },
-    async poll() { return []; },
+    async poll() { return demoEvents.splice(0); },
     async page_shown() {},
     async window_focused() {},
     async app_info() {
@@ -492,7 +505,9 @@ function demoRoute(chat, text, route) {
           { id: "deepseek/deepseek-v4", name: "DeepSeek: DeepSeek V4", line: "$0.27 / $1.10 per million tokens", agent: "opencode" }] : [] },
     ] }),
     codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
-    codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: 2 } : null }),
+    codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: demoGit.changed } : null }),
+    // story 318A: the folder's git state; window.codohDemoCommit() commits "in a terminal"
+    codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}` }),
     codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
     codoh_remove_project: async (path) => {
       const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
@@ -982,8 +997,20 @@ function demoRoute(chat, text, route) {
     async phone_tailscale_unshare() { phoneState.tailscale.shared = false; return { ok: true, phone: await api.phone_state() }; },
     async abdoh_link_state() { return { enabled: settings.abdoh_bridge, connected: false, running: false, version: "", listening: false, installed: true }; },
     async launch_abdoh() { return { ok: true, launched: true }; },
-    async check_update() { return { available: false, current: settings.version }; },
-    async install_update() { return { state: "failed", error: "Demo mode" }; },
+    async check_update() {  // ?update: a newer Codoh is out (story 318's bar)
+      return params.has("update") ? { available: true, current: settings.version, version: "9.9.9", url: "https://github.com" } : { available: false, current: settings.version };
+    },
+    async install_update() {  // a download that goes up, then "installing"
+      if (!params.has("update")) return { state: "failed", error: "Demo mode" };
+      let percent = 0;
+      const step = () => {
+        percent = Math.min(100, percent + 17);
+        push("update", percent < 100 ? { state: "downloading", version: "9.9.9", percent } : { state: "installing", version: "9.9.9", percent: 100 });
+        if (percent < 100) setTimeout(step, 600);
+      };
+      setTimeout(step, 300);
+      return { state: "downloading", version: "9.9.9", percent: 0 };
+    },
     async update_status() { return { state: "idle" }; },
     async autostart_set(on) { settings.autostart = Boolean(on); return { ok: true, enabled: settings.autostart }; },
     async restart_app() { return { ok: true }; },

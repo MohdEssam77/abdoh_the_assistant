@@ -416,3 +416,10 @@ select.input { padding-right: 28px; }
 }
 .st-theme-ideas .chip:hover { border-color: var(--accent); color: var(--accent-text); }
 .st-theme-make .st-themes { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+/* Settings → General: the update's download, as in Abdoh (story 318) */
+.update-bar { width: 220px; max-width: 100%; height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; align-self: center; }
+.update-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.3s; }
+.update-bar.busy i { animation: update-pulse 1.2s ease-in-out infinite; }
+@keyframes update-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .update-bar i { transition: none; } .update-bar.busy i { animation: none; } }

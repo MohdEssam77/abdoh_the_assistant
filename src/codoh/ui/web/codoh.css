@@ -472,6 +472,8 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-send:hover:not(:disabled) { transform: scale(1.05); }
 .cx-send:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
 .cx-send.stop { background: var(--danger); box-shadow: none; }
+.cx-pill.cloud-decides { opacity: 0.55; }
+.cx-send.stop-there { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .cx-send .cx-ico svg { width: 17px; height: 17px; stroke-width: 2.4; }
 
 /* ----- @ a model ----- */

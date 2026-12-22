@@ -73,6 +73,55 @@ def info(folder: Path, git=_git) -> dict | None:
     return {"branch": branch.strip() or "HEAD", "changed": changed}
 
 
+def git_dir(folder: Path) -> Path | None:
+    """The repository's own folder: `.git`, or where a worktree's `.git` file points."""
+    dot = Path(folder) / ".git"
+    if dot.is_dir():
+        return dot
+    if dot.is_file():
+        try:
+            text = dot.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+        if text.startswith("gitdir:"):
+            found = Path(text[7:].strip())
+            return found if found.is_absolute() else (Path(folder) / found).resolve()
+    return None
+
+
+def stamp(folder: Path, repos=()) -> str:
+    """A cheap fingerprint of a repository's state, read without running git (story 318A): its
+    index, HEAD, the current branch and the packed refs. A commit, checkout, stash, staging or
+    pull made anywhere (a terminal, an editor) changes it. `repos`: the folder's nested
+    repositories, for a folder that holds several. "" when none is a repository."""
+    parts = []
+    for root in [Path(folder), *[Path(r) for r in repos]]:
+        found = git_dir(root)
+        if found is None:
+            continue
+        common = found
+        try:  # a worktree keeps its refs in the main repository
+            shared = (found / "commondir").read_text(encoding="utf-8").strip()
+            common = (found / shared).resolve()
+        except OSError:
+            pass
+        names = [found / "index", found / "HEAD", found / "MERGE_HEAD", common / "packed-refs",
+                 common / "refs" / "stash"]  # fmt: skip
+        try:
+            head = (found / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+            if head.startswith("ref:"):
+                names.append(common / head[4:].strip())
+        except OSError:
+            pass
+        for name in names:
+            try:
+                st = os.stat(name)
+                parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+            except OSError:
+                parts.append("-")
+    return "|".join(parts)
+
+
 _STATUS = {
     "M": "changed",
     "A": "added",
@@ -218,4 +267,4 @@ def find_repos(
     return found + sub_found
 
 
-__all__ = ["changes", "counts", "diff", "find_repos", "info", "inside"]
+__all__ = ["changes", "counts", "diff", "find_repos", "git_dir", "info", "inside", "stamp"]

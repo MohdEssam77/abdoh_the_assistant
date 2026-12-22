@@ -29,6 +29,7 @@
     pollTimer: null,
     pairInfo: null,
     updateInfo: null,
+    updating: null,  // the download as it goes: {state, percent, version, error} (story 318)
     data: {},
   };
 
@@ -58,7 +59,7 @@
   }
 
   async function refreshData() {
-    const [settings, accounts, models, voiceModels, mics, phone, link, info] = await Promise.all([
+    const [settings, accounts, models, voiceModels, mics, phone, link, info, updating] = await Promise.all([
       call("get_settings"),
       call("ai_accounts_state"),
       call("codoh_models"),
@@ -67,7 +68,10 @@
       call("phone_state"),
       call("abdoh_link_state"),
       call("app_info"),
+      call("update_status"),
     ]);
+    // opened part-way through a download: the bar shows where it is
+    if (updating && updating.state && updating.state !== "idle") state.updating = updating;
     state.data = {
       settings: settings || App.settings || {},
       accounts: accounts || {},
@@ -853,33 +857,59 @@
           await refreshData();
         })
       ),
-      el("div", { class: "row" },
-        el("div", { class: "label" },
-          el("b", {}, `Codoh v${info.version || App.version || ""}`),
-          el("small", {}, upd && upd.available
-            ? `Update available: v${upd.version}`
-            : upd && upd.checked ? "You're on the latest version." : `Data folder: ${info.app_dir || settings.app_dir || ""}`)
-        ),
-        el("div", { class: "btn-row" },
-          upd && upd.available
-            ? el("button", { class: "btn small primary", type: "button", onclick: async () => {
-                const r = await call("install_update");
-                if (r && r.error) toast(r.error, true);
-                else toast("Downloading Codoh update…");
-              } }, `Install v${upd.version}`)
-            : null,
-          el("button", { class: "btn small", type: "button", onclick: async () => {
-            const r = await call("check_update", true);
-            state.updateInfo = r ? { ...r, checked: true } : { available: false, checked: true };
-            toast(r && r.available ? `Codoh v${r.version} is available.` : "Codoh is up to date.");
-            renderTab();
-          } }, "Check updates"),
-          el("button", { class: "btn small", type: "button", onclick: () => call("restart_app") }, "Restart")
-        )
-      )
+      updateRow(info, settings, upd)
     );
 
     return el("div", {}, generalCard);
+  }
+
+  /* Codoh's version and its update: found, downloaded with a bar and installed here, as in
+     Abdoh (story 318). It redraws itself as the download goes (onUpdate). */
+  function updateRow(info, settings, upd) {
+    const going = state.updating && state.updating.state;
+    const version = (state.updating && state.updating.version) || (upd && upd.version) || "";
+    const text = el("small", {});
+    const controls = el("div", { class: "btn-row" });
+    const check = el("button", { class: "btn small", type: "button", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      const r = await call("check_update", true);
+      state.updateInfo = r ? { ...r, checked: true } : { available: false, checked: true };
+      if (!(r && r.available)) toast("Codoh is up to date.");
+      redrawUpdate();
+    } }, "Check updates");
+    const restart = el("button", { class: "btn small", type: "button", onclick: () => call("restart_app") }, "Restart");
+    if (going === "downloading") {
+      const percent = Math.max(0, Math.min(100, Math.round(state.updating.percent || 0)));
+      text.textContent = `Downloading Codoh ${version}: ${percent}%. Codoh works as usual meanwhile.`;
+      controls.append(el("div", { class: "update-bar", role: "progressbar", "aria-label": "Update download", "aria-valuenow": percent, "aria-valuemin": 0, "aria-valuemax": 100 },
+        el("i", { style: `width:${percent}%` })));
+    } else if (going === "installing") {
+      text.textContent = `Installing Codoh ${version}: Codoh closes now and opens again in a moment.`;
+      controls.append(el("div", { class: "update-bar busy", role: "progressbar", "aria-label": "Installing", "aria-valuenow": 100, "aria-valuemin": 0, "aria-valuemax": 100 }, el("i", { style: "width:100%" })));
+    } else if (upd && upd.available) {
+      text.textContent = going === "failed"
+        ? `${state.updating.error || "The update didn't work."} You have ${info.version || App.version || ""}.`
+        : `Codoh ${upd.version} is out. You have ${info.version || App.version || ""}. Installing downloads it here; Codoh then closes and opens again, updated.`;
+      controls.append(el("button", { class: "btn small primary", type: "button", onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await call("install_update");
+        if (r && r.state) state.updating = r;
+        if (r && r.state === "failed") toast(r.error || "The update didn't work.", true);
+        redrawUpdate();
+      } }, going === "failed" ? "Try again" : `Install v${upd.version}`), check, restart);
+    } else {
+      text.textContent = upd && upd.checked ? "You're on the latest version." : `Data folder: ${info.app_dir || settings.app_dir || ""}`;
+      controls.append(check, restart);
+    }
+    return el("div", { class: "row", id: "st-update-row" },
+      el("div", { class: "label" }, el("b", {}, `Codoh v${info.version || App.version || ""}`), text),
+      controls);
+  }
+
+  function redrawUpdate() {
+    const old = document.getElementById("st-update-row");
+    if (!old || !state.data) return;
+    old.replaceWith(updateRow(state.data.info || {}, state.data.settings || {}, state.updateInfo));
   }
 
   function renderTabsBar() {
@@ -974,7 +1004,10 @@
       }
     },
     onUpdate(up) {
-      if (up && up.state === "failed" && up.error) toast(up.error, true);
+      if (!up) return;
+      state.updating = up;
+      if (up.state === "failed" && up.error) toast(up.error, true);
+      redrawUpdate();
     },
   };
 })();

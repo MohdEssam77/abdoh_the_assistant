@@ -760,6 +760,80 @@ async def check_recall(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return [f"Codoh's earlier messages: {line}" for line in found]
 
 
+async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"Codoh cloud: script error: {error}"))
+        view = "demo&chat=demo-cloud&cloud=running"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.wait_for_selector("#cx-working", timeout=15000)
+        send = await page.evaluate(
+            "(() => { const b = document.querySelector('#cx-send');"
+            " return [b.className, b.title]; })()"
+        )
+        if "stop-there" not in send[0] or " stop" in f" {send[0]} ".replace("stop-there", ""):
+            found.append(f"Codoh cloud: the send button isn't 'Stop on claude.ai' ({send})")
+        if "claude.ai" not in send[1]:
+            found.append(f"Codoh cloud: the button doesn't say where to stop it ({send[1]})")
+        line = await page.evaluate("document.querySelector('#cx-working small').textContent")
+        if not re.fullmatch(r"\d+m \d\ds · stop it on claude\.ai", line):
+            found.append(f"Codoh cloud: the working line reads {line!r}")
+        await context.close()
+    return found
+
+
+async def check_git_chip(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A commit made outside Codoh: the chip says No changes by itself (318A)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        await page.goto(f"{at['codoh']}?demo&chat=demo-4&steps=done", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        chip = "document.querySelector('#cx-chip-changes').textContent.trim()"
+        await page.wait_for_function(f"{chip}.includes('2 changed')", timeout=15000)
+        await page.evaluate("window.codohDemoCommit()")
+        try:
+            await page.wait_for_function(f"{chip} === 'No changes'", timeout=6000)
+        except Exception:
+            said = await page.evaluate(chip)
+            found.append(f"Codoh: after a commit elsewhere the chip still says {said!r}")
+        await context.close()
+    return found
+
+
+async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's Install shows a moving bar, then the installing line (318)."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"Codoh update: script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&update", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.evaluate("window.openCodohSettings('general')")
+        await page.wait_for_selector("#st-update-row", timeout=15000)
+        await page.click("#st-update-row button:has-text('Check updates')")
+        install = "#st-update-row button:has-text('Install v9.9.9')"
+        await page.wait_for_selector(install, timeout=8000)
+        await page.click(install)
+        try:
+            await page.wait_for_selector("#st-update-row .update-bar", timeout=5000)
+            await page.wait_for_function(
+                "document.querySelector('#st-update-row').innerText.includes('Installing Codoh')",
+                timeout=12000,
+            )
+        except Exception:
+            text = await page.evaluate("document.querySelector('#st-update-row').innerText")
+            found.append(f"Codoh: the update row didn't show the download ({text!r})")
+        await context.close()
+    return found
+
+
 async def check_all(edge: str, at: dict[str, str]) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
@@ -788,6 +862,9 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         found += await check_run_buttons(browser, gate, at)
         found += await check_palette(browser, gate, at)
         found += await check_recall(browser, gate, at)
+        found += await check_cloud_stop(browser, gate, at)
+        found += await check_git_chip(browser, gate, at)
+        found += await check_update_bar(browser, gate, at)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

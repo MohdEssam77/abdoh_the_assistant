@@ -112,7 +112,7 @@
   const C = {
     state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
-    timer: null, visible: false, git: {}, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
+    timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), quote: null,
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
@@ -628,6 +628,14 @@
     stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
   };
   const CLOUD_PAGE = { claude: "Open on claude.ai" };
+  // What Codoh's modes are in Claude's cloud (engine/cloud.py CLAUDE_MODES): it refuses bypassing permissions.
+  const CLAUDE_CLOUD_MODE = {
+    ask: "in Claude's cloud, its own default: it asks on claude.ai",
+    auto_edit: "in Claude's cloud, Accept edits",
+    plan: "in Claude's cloud, Plan: it plans and waits for you on claude.ai",
+    full: "in Claude's cloud, Accept edits (the cloud doesn't allow skipping every permission)",
+  };
+  const CLOUD_SITE = { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" };
 
   function cloudNode(item) {
     const state = item.state || "running";
@@ -650,7 +658,8 @@
     return el("div", { class: `cx-cloud ${state}` },
       el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || "")),
       commits.length ? el("ul", {}, commits.slice(0, 5).map((c) => el("li", {}, c.title)), commits.length > 5 ? el("li", {}, `and ${commits.length - 5} more`) : null) : null,
-      state === "running" ? el("p", {}, "You can close Codoh: it goes on there, and Codoh picks it up again.") : null,
+      state === "running" ? el("p", {}, "You can close Codoh: it goes on there, and Codoh picks it up again.",
+        item.agent && item.agent !== "antigravity" ? ` To stop it, open it on ${CLOUD_SITE[item.agent] || "its page"}: Codoh can't stop it from here.` : "") : null,
       el("small", { class: "cx-cloud-branch" }, `Branch ${item.branch}`),
       buttons.length ? el("div", { class: "cx-cloud-buttons" }, buttons) : null);
   }
@@ -757,7 +766,7 @@
       case "cloud":
         return cloudNode(item);
       case "done":
-        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${duration(item.seconds)}`,
+        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${elapsed(item.seconds)}`,
           el("button", { class: "cx-done-fork", type: "button", title: "A new chat with the conversation up to here; this one stays as it is",
             onclick: () => forkChat(item.id) }, icon("branch", "small"), "Fork from here"));
       case "steps":
@@ -1016,9 +1025,14 @@
   const STEP_STATE = { done: "Done", running: "Working", failed: "Failed", stopped: "Stopped", skipped: "Skipped", moved: "Moved on", waiting: "" };
   const RUN_STATE = { planned: "Ready to run", running: "Running", done: "All done", failed: "A step failed", stopped: "Stopped", cancelled: "Not run" };
 
-  function duration(seconds) {
-    const s = Math.round(seconds || 0);
-    return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+  /* How long, everywhere the same (story 317): 42s, 38m 46s, 1h 03m, 2d 4h. */
+  function elapsed(seconds) {
+    const s = Math.max(0, Math.round(seconds || 0));
+    const two = (n) => String(n).padStart(2, "0");
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`;
+    if (s < 86400) return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
+    return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
   }
 
   /* The chat's latest steps (the newest plan card). */
@@ -1168,7 +1182,7 @@
     const open = isOpen();
     const [kindLabel] = KINDS[item.kind_of] || KINDS.change;
     const turn = item.state === "running" && item.speaker ? (item.speaker === "final" ? "Writing the agreed plan" : `${item.speaker}'s turn`) : "";
-    const status = item.state === "done" ? `Done in ${duration(item.seconds)}` : item.worker_status || turn || STEP_STATE[item.state] || "";
+    const status = item.state === "done" ? `Done in ${elapsed(item.seconds)}` : item.worker_status || turn || STEP_STATE[item.state] || "";
     const round = item.rounds && item.state !== "done" ? ` · round ${item.round} of ${item.rounds}` : "";
     const folded = !item.parallel && (item.state === "done" || item.state === "skipped" || item.state === "moved");
     const section = el("section", { class: `cx-step ${item.state}${folded && !open ? " folded" : ""}`, "data-step": item.id });
@@ -2120,7 +2134,7 @@
         else send(box.value, C.running ? C.route : "");
       }
       if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
-      if (e.key === "Escape" && C.running) { e.preventDefault(); stop(); }
+      if (e.key === "Escape" && C.running) { e.preventDefault(); stop(true); }
     });
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
@@ -2268,10 +2282,15 @@
     const where = whereOf(chat);
     const whereWord = WHERE_SHORT[where[0]] || "Here";
     const effort = effortInfo(chat);
+    const cloudTakes = chat.where === "cloud" && Array.isArray(chat.cloud_takes) ? chat.cloud_takes : null;
+    const cloudName = `${agentName(chat.agent)}'s cloud`;
+    const decides = (what) => Boolean(cloudTakes && !cloudTakes.includes(what));
     const modePill = q("cx-mode-pill");
     if (modePill) {
-      modePill.className = `cx-pill cx-tunable mode-${chat.mode}`;
-      modePill.title = `${mode[1]}: ${mode[2]}`;
+      modePill.className = `cx-pill cx-tunable mode-${chat.mode}${decides("mode") ? " cloud-decides" : ""}`;
+      modePill.title = decides("mode") ? `Set by ${cloudName}: it works on a copy with its own permissions`
+        : cloudTakes && chat.agent === "claude" ? `${mode[1]}: ${CLAUDE_CLOUD_MODE[chat.mode] || mode[2]}`
+        : `${mode[1]}: ${mode[2]}`;
       modePill.setAttribute("aria-label", `Mode: ${mode[1]}`);
       modePill.replaceChildren(icon(mode[3]), label(mode[1], MODE_SHORT[mode[0]]), icon("down", "small"));
     }
@@ -2284,7 +2303,8 @@
     const effortPill = q("cx-effort-pill");
     if (effortPill) {
       effortPill.classList.toggle("none", effort.none);
-      effortPill.title = effort.title;
+      effortPill.classList.toggle("cloud-decides", decides("effort"));
+      effortPill.title = decides("effort") ? `Set by ${cloudName}: it doesn't take an effort from Codoh` : effort.title;
       effortPill.setAttribute("aria-label", effort.title);
       effortPill.replaceChildren(icon("gauge"), label(effort.label, effort.short), icon("down", "small"));
     }
@@ -2317,6 +2337,12 @@
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBar());
 
+  /* A cloud task that Codoh can't stop (Claude's, Codex's): stop it on its own site (story 316). */
+  function stuckInCloud() {
+    const t = C.running && C.chat && C.chat.cloud_task;
+    return t && t.state === "running" && t.stoppable === false ? t : null;
+  }
+
   function updateSend() {
     const button = $("#cx-send");
     const box = $("#cx-input");
@@ -2324,11 +2350,16 @@
     const typed = Boolean(box.value.trim() || C.attachments.length);
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
-    button.classList.toggle("stop", stopping);
-    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in" : stopping ? "Stop (Esc)"
-      : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter) · Esc to stop`
+    const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop
+    button.classList.toggle("stop", stopping && !there);
+    button.classList.toggle("stop-there", Boolean(there));
+    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in"
+      : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
+      : stopping ? "Stop (Esc)"
+      : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
       : "Send (Enter) · Shift+Enter for a new line";
-    button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
+    button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : "Send");
+    button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(there ? "external" : stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
     const pill = $("#cx-route-pill");
     if (pill) {
@@ -3168,10 +3199,7 @@
   function lasted(a) {
     const end = a.ended || (busyAgent(a) ? Date.now() / 1000 : 0);
     if (!end || !a.at) return "";
-    const s = Math.max(0, Math.round(end - a.at));
-    if (s < 60) return `${s}s`;
-    if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-    return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+    return elapsed(end - a.at);
   }
 
   /* The box's Agents button: there only once the agent has called a subagent. */
@@ -3679,9 +3707,36 @@
 
   async function checkFiles() {
     try {
-      if (C.visible && !document.hidden && C.chat && C.changesOpen) await filesChanged();
+      if (C.visible && !document.hidden && C.chat) {
+        await gitMoved();
+        if (C.changesOpen) await filesChanged();
+      }
     } catch (e) { /* the next check tries again */ }
     watchFiles();
+  }
+
+  /* The folder's git state moved, whoever moved it (a commit in a terminal, an editor, an
+     agent): the chip, Changes and History follow (story 318A). A full look every 30 s too, and
+     on focus: an edit made elsewhere doesn't touch git's own files. */
+  async function gitMoved() {
+    const folder = C.chat.folder;
+    const now = Date.now();
+    const res = await call("codoh_git_stamp", folder);
+    if (!res || !res.ok || !C.chat || C.chat.folder !== folder) return;
+    const before = C.gitStamps[folder];
+    const due = C.gitForce || now - (C.gitLooked[folder] || 0) > 30000;
+    C.gitForce = false;
+    if (before === undefined && !due) { C.gitStamps[folder] = res.stamp; return; }  // opening the chat read it
+    if (before === res.stamp && !due) return;
+    C.gitLooked[folder] = now;
+    const count = (C.git[folder] || {}).changed;
+    await folderGit(folder);
+    if (!C.chat || C.chat.folder !== folder) return;
+    const moved = before !== res.stamp || count !== (C.git[folder] || {}).changed;
+    if (moved && C.changesOpen && C.inspectorTab === "changes") await loadScm();
+    if (moved && C.changesOpen && C.inspectorTab === "history") await loadHistory(true);
+    const after = await call("codoh_git_stamp", folder);  // our own `git status` may touch the index
+    if (after && after.ok) C.gitStamps[folder] = after.stamp;
   }
 
   async function filesChanged() {
@@ -5619,7 +5674,7 @@
       const it = C.items.get(pane.dataset.step) || {};
       const by = it.by || {};
       const state = it.state || "running";
-      const live = state === "done" ? `Done · ${duration(it.seconds)}` : it.worker_status || STEP_STATE[state] || "Working";
+      const live = state === "done" ? `Done · ${elapsed(it.seconds)}` : it.worker_status || STEP_STATE[state] || "Working";
       return el("button", {
         type: "button",
         class: `cx-agent-pill ${state}${pane.dataset.step === activeId ? " active" : ""}`,
@@ -5904,7 +5959,9 @@
     const text = waiting ? "Waiting for your answer above" : `${C.status || "Working"}…`;
     if (!node) node = el("div", { class: "cx-working", id: "cx-working" });
     node.classList.toggle("waiting", waiting);
-    node.replaceChildren(el("span", { class: "cx-orb" }), el("span", { class: "cx-shimmer" }, text), el("small", {}, `${seconds}s · Esc to stop`));
+    const there = stuckInCloud();
+    const how = there ? `stop it on ${there.site || "its page"}` : "Esc to stop";
+    node.replaceChildren(el("span", { class: "cx-orb" }), el("span", { class: "cx-shimmer" }, text), el("small", {}, `${elapsed(seconds)} · ${how}`));
     thread.append(node);
   }
 
@@ -6023,8 +6080,16 @@
     })) }]);
   }
 
-  async function stop() {
-    await call("codoh_stop", C.chatId);
+  /* `byKey`: Esc. A cloud task Codoh can't stop: the button opens its page; Esc only says so. */
+  async function stop(byKey = false) {
+    const there = stuckInCloud();
+    if (there) {
+      if (!byKey && there.url) call("open_link", there.url);
+      toast(`Codoh can't stop ${agentName(there.agent)}'s cloud task. Stop it on ${there.site || "its page"}${byKey ? ": the button opens it" : ""}.`);
+      return;
+    }
+    const r = await call("codoh_stop", C.chatId);
+    if (r && r.ok === false && r.error) toast(r.error, true);
     poll(true);
   }
 
@@ -6100,7 +6165,7 @@
   }
 
   // back from Explorer or an editor: the files panel checks the disk at once
-  window.addEventListener("focus", () => { if (C.visible) watchFiles(true); });
+  window.addEventListener("focus", () => { if (C.visible) { C.gitForce = true; watchFiles(true); } });
   document.addEventListener("visibilitychange", () => { if (C.visible && !document.hidden) watchFiles(true); });
 
   /* VS Code's keys while Codoh shows: Ctrl+B the chats list, Ctrl+Alt+B the panel, Ctrl+` the
@@ -6152,6 +6217,8 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    /* The open chat (a call is about it: call.js, story 318B). */
+    chatId: () => C.chatId || "",
     /* A file in Preview (the demo's ?file=path:line, scripts/check_pages.py). */
     preview: (path, line = 1, tries = 0) => {
       if (!C.chat) { if (tries < 40) setTimeout(() => window.Codoh.preview(path, line, tries + 1), 80); return; }
