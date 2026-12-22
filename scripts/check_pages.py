@@ -834,6 +834,30 @@ async def check_reply(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return [f"Reply to parts: {line}" for line in found]
 
 
+async def check_box_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A message sent by a button (a suggestion, Try again) leaves what you're writing alone."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-3", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.locator("#cx-input").fill("Half a thought")
+        suggestion = page.locator(".cx-suggestion").first
+        text = await suggestion.inner_text()
+        await suggestion.click()
+        await page.locator("#cx-thread .cx-bubble").first.wait_for(timeout=5000)
+        said = await page.locator("#cx-thread .cx-bubble").first.inner_text()
+        if text not in said:
+            found.append(f"the suggestion wasn't sent, but {said!r}")
+        left = await page.locator("#cx-input").input_value()
+        if left != "Half a thought":
+            found.append(f"a suggestion left {left!r} in the message box")
+        await context.close()
+    return [f"Codoh: {line}" for line in found]
+
+
 async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
     found: list[str] = []
@@ -1072,8 +1096,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         steps = [check_box, check_tall_box, check_whole_file, check_refresh, check_preview_tabs,
                  check_watch_dialog, check_slash_menu, check_context, check_skills,
                  check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
-                 check_palette, check_recall, check_reply, check_cloud_stop, check_git_chip,
-                 check_update_bar]  # fmt: skip
+                 check_palette, check_recall, check_reply, check_box_stays, check_cloud_stop,
+                 check_git_chip, check_update_bar]  # fmt: skip
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]

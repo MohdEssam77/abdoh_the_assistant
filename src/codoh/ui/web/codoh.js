@@ -6046,8 +6046,8 @@
   }
 
   /* A message to the agent. `typed`: it's what the box has, which goes empty (and gets it back
-     when it can't be sent). */
-  async function send(text, route = "", typed = true) {
+     when it can't be sent); another one (Try again, a suggestion) leaves the box as it is. */
+  async function send(text, route = "", typed = false) {
     const raw = String(text || "").trim();
     if (!C.chatId || (!raw && !typed)) return;
     const chatId = C.chatId;
