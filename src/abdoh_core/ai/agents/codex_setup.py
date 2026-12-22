@@ -41,6 +41,7 @@ RELEASE_API = "https://api.github.com/repos/openai/codex/releases/latest"
 RELEASES = "https://github.com/openai/codex/releases/download/{tag}"
 FOLDER = "agents/codex"
 CHECK_SECONDS = 600.0  # the account and its models are asked again after this
+RETRY_SECONDS = 60.0  # ... and after a check that got no answer
 SIGN_IN_SECONDS = 600.0
 NOT_WINDOWS = "Codex is downloaded for you on Windows only: install the Codex CLI yourself."
 NO_RELEASE = "Couldn't find Codex's download (no internet?)."
@@ -330,8 +331,11 @@ class CodexSetup:
                 log.debug("Codoh: couldn't check Codex", exc_info=True)
                 found = {"signed_in": False, "models": [], "error": str(e)}
             with self._lock:
-                self._account = found
                 self._checked_at = self._clock()
+                if found.get("error"):  # no answer: ask again soon, and what it said last stays
+                    self._checked_at -= CHECK_SECONDS - RETRY_SECONDS
+                if not (found.get("error") and (self._account or {}).get("signed_in")):
+                    self._account = found
                 self._checking = False
 
         self._later(run)

@@ -1100,3 +1100,27 @@ def test_the_account_is_asked_now_and_then(tmp_path):
     assert len(asked) == 2
     setup.refresh()
     assert len(asked) == 3
+
+
+def test_a_check_that_gets_no_answer_doesnt_sign_you_out(tmp_path):
+    """Codex busy or updating for a moment: the chat said "sign in" and lost its models for ten
+    minutes."""
+    exe = tmp_path / "agents" / "codex" / "0.174.0" / "bin" / "codex.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    setup, _ = _setup(tmp_path, FakeCodex())
+    known = {"signed_in": True, "plan": "pro", "models": [{"id": "gpt-6.2"}], "error": ""}
+    silent = {"signed_in": False, "plan": "", "models": [], "error": "it didn't answer"}
+    answers = [known, silent, {**known, "plan": "plus"}, {**silent, "error": ""}]
+    asked = []
+    setup._ask = lambda found: asked.append(found) or answers[len(asked) - 1]
+    assert setup.status()["state"] == "ready"
+    setup.refresh()
+    status = setup.status()
+    assert status["state"] == "ready" and status["plan"] == "pro" and len(asked) == 2
+    assert setup.models() == [{"id": "gpt-6.2"}]
+    setup._clock.now += codex_setup.RETRY_SECONDS + 1  # asked again in a minute, not in ten
+    setup.status()
+    assert setup.status()["plan"] == "plus" and len(asked) == 3
+    setup.refresh()  # it answered that nobody is signed in
+    assert setup.status()["state"] == "signed_out" and setup.models() == []

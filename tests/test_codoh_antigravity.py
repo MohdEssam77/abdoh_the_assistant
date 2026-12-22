@@ -600,6 +600,28 @@ def test_ready_when_installed_and_signed_in(tmp_path):
     assert setup.ready() and setup.models()[0]["id"] == "gemini-4-neon-high"
 
 
+def test_a_check_that_gets_no_answer_doesnt_sign_you_out(tmp_path):
+    clock = [1000.0]
+    exe = tmp_path / "agy.exe"
+    exe.write_text("agy")
+    known = {"signed_in": True, "models": [{"id": "neon"}], "plan": "Google AI Pro", "error": ""}
+    silent = {"signed_in": False, "models": [], "model": "", "error": "it didn't answer"}
+    answers = [known, silent, {**known, "plan": "Ultra"}, {**silent, "error": ""}]
+    asked = []
+    setup = agy_setup.AgySetup(tmp_path / "app", find=lambda: exe, run_later=now,
+                               ask=lambda e, folder: asked.append(e) or answers[len(asked) - 1],
+                               clock=lambda: clock[0], get_version=lambda e: "1.5.2")  # fmt: skip
+    assert setup.status()["state"] == "ready"
+    setup.refresh()
+    assert setup.status()["state"] == "ready" and setup.plan() == "Google AI Pro"
+    assert setup.models() == [{"id": "neon"}] and len(asked) == 2
+    clock[0] += agy_setup.RETRY_SECONDS + 1  # asked again in a minute, not in ten
+    setup.status()
+    assert setup.plan() == "Ultra" and len(asked) == 3
+    setup.refresh()  # it answered that nobody is signed in
+    assert setup.status()["state"] == "signed_out" and setup.models() == []
+
+
 def test_missing_then_installed_then_signed_in(tmp_path):
     fake = FakeAgy(signed_in=False)
     world = Setup(tmp_path, fake, there=False)
