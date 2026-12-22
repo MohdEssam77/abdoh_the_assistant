@@ -71,8 +71,58 @@ def test_checkpoints_leave_branch_index_and_stash_alone_and_put_files_back(tmp_p
 
 def test_a_project_without_git_has_no_checkpoints(tmp_path):
     (tmp_path / "plain").mkdir()
-    with pytest.raises(cp.CheckpointError):
-        cp.snapshot(tmp_path / "plain", f"{cp.PREFIX}/x/1")
+    for folder in ("plain", "gone"):
+        with pytest.raises(cp.NotGit):
+            cp.snapshot(tmp_path / folder, f"{cp.PREFIX}/x/1")
+
+
+def in_tree(repo: Path, checkpoint: str) -> dict[str, str]:
+    names = git(repo, "ls-tree", "-r", "--name-only", checkpoint).split()
+    return {name: git(repo, "show", f"{checkpoint}:{name}") for name in names}
+
+
+def test_a_checkpoint_has_every_file_as_it_is_now(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    for n in range(5):  # changed right after git looked, to the same size: still seen
+        (repo / "a.txt").write_text(f"on{n}\n")
+        git(repo, "add", "a.txt")
+        (repo / "a.txt").write_text(f"tw{n}\n")
+        assert in_tree(repo, cp.snapshot(repo, ""))["a.txt"] == f"tw{n}\n"
+    (repo / "kept.log").write_text("ignored, but the user's own choice to keep\n")
+    git(repo, "add", "-f", "kept.log")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "d.txt").write_text("new\n")
+    found = in_tree(repo, cp.snapshot(repo / "sub", ""))  # a project that's a part of one
+    assert sorted(found) == [".gitignore", "a.txt", "kept.log", "sub/d.txt"]
+
+
+def test_a_project_without_a_commit_yet_has_checkpoints(tmp_path):
+    repo = tmp_path / "new"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    (repo / "a.txt").write_text("one\n")
+    before = cp.snapshot(repo, f"{cp.PREFIX}/c1/1-before")
+    (repo / "a.txt").write_text("two\n")
+    after = cp.snapshot(repo, f"{cp.PREFIX}/c1/1-after", parent=before)
+    assert [f["path"] for f in cp.changed(repo, before, after)] == ["a.txt"]
+
+
+def test_a_reply_that_changed_nothing_keeps_nothing_new(world):
+    repo = make_repo(world.project)
+    cid = world.new_chat()
+    reply(world, cid, "what does it do?")
+    reply(world, cid, "and how?")
+    first, second = world.codoh._chat(cid).data["checkpoints"]
+    assert first["before"] == first["after"] == second["before"] == second["after"]
+    assert len(git(repo, "for-each-ref", cp.PREFIX).splitlines()) == 1
+    (repo / "a.txt").write_text("by hand\n")
+    reply(world, cid, "make it blue", lambda: (repo / "a.txt").write_text("blue\n"))
+    third = world.codoh._chat(cid).data["checkpoints"][-1]
+    assert in_tree(repo, third["before"])["a.txt"] == "by hand\n"
+    assert in_tree(repo, third["after"])["a.txt"] == "blue\n"
+    users = items_of(world.codoh, cid, "user")
+    assert world.codoh.rewind(cid, users[2]["id"], files=True)["files"] == ["a.txt"]
+    assert (repo / "a.txt").read_text() == "by hand\n"
 
 
 def reply(world, cid, text, change=None, uuid=""):

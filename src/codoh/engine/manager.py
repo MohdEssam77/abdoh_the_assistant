@@ -3424,21 +3424,25 @@ class Codoh:
         from codoh.engine import checkpoints
 
         folder = str(chat.data.get("folder") or "")
-        if checkpoints.root(folder) is None:
-            return
         records = chat.data.setdefault("checkpoints", [])
         user = next((i["id"] for i in reversed(chat.items) if i.get("kind") == "user"), "")
-        n = (records[-1]["n"] + 1) if records else 1
+        last = records[-1] if records else {"n": 0}
+        n = last["n"] + 1
         sess = chat.data["sessions"].get(chat.key, {})
-        try:
-            before = checkpoints.snapshot(
-                folder, f"{checkpoints.PREFIX}/{chat.data['id']}/{n}-before"
+        try:  # nothing changed since the last reply: its checkpoint serves for this one too
+            before, tree = checkpoints.take(
+                folder,
+                f"{checkpoints.PREFIX}/{chat.data['id']}/{n}-before",
+                last=(last.get("after") or "", last.get("tree") or ""),
             )
+        except checkpoints.NotGit:
+            return
         except checkpoints.CheckpointError as e:
             log.info("Codoh: no checkpoint before this reply: %s", e)
             return
         records.append({"n": n, "user": user, "before": before, "after": "", "key": chat.key,
-                        "at": sess.get("at", ""), "session": sess.get("session", "")})  # fmt: skip
+                        "at": sess.get("at", ""), "session": sess.get("session", ""),
+                        "tree": tree})  # fmt: skip
 
     def _after_reply(self, chat: Chat) -> None:
         """The files after the reply: "3 files changed" under it when it changed any."""
@@ -3451,8 +3455,11 @@ class Codoh:
         folder = str(chat.data.get("folder") or "")
         ref = f"{checkpoints.PREFIX}/{chat.data['id']}/{record['n']}-after"
         try:
-            record["after"] = checkpoints.snapshot(folder, ref, parent=record["before"])
-            files = checkpoints.changed(folder, record["before"], record["after"])
+            before = record["before"]
+            record["after"], record["tree"] = checkpoints.take(
+                folder, ref, parent=before, last=(before, record.get("tree") or "")
+            )
+            files = checkpoints.changed(folder, before, record["after"])
         except checkpoints.CheckpointError as e:
             log.info("Codoh: no checkpoint after this reply: %s", e)
             return
