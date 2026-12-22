@@ -699,8 +699,10 @@ its microphone): a hands-free talk with Codoh. Just talk; it answers out loud an
 over it. Quick things are answered at once without asking an AI: "what is Codoh doing?", "stop",
 "yes" or "no" when it is waiting for an approval, "hang up". Anything else goes to Codoh's
 orchestrator AI, which answers in a sentence or two and can act ("tell it to add a test"). Mute
-and End are on the call window; **Esc** ends it. Settings → Voice → "Talk over Codoh on a call"
-turns talking-over off (use it if Codoh cuts itself off on loud speakers; headphones are best).
+and End are on the call window; **Esc** ends it. Talking over Codoh works as it does with Abdoh:
+what the speakers play is taken back out of the microphone (the same echo canceller), so an
+ordinary "okay, got it" stops it, even on a laptop's own speakers; without the echo canceller it
+goes by loudness. Settings → Voice → "Talk over Codoh on a call" turns talking-over off.
 It needs a speech model (Settings → Voice & Dictation). On the desktop the call uses your
 microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
 only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
@@ -1537,7 +1539,31 @@ is a new sheet, download it and put it in C:\Uni\ML"). With such a note, a check
 something new opens the site and does it by itself (on a read-only site downloading still
 works), and the folder is **Save its downloads to** (**Choose…**), or the one named in the note.
 By voice: "make the CMS routine every 6 hours", "rename Watch Moodle to Moodle courses", "add a
-note to the CMS routine: download new sheets to my Uni folder".
+note to the CMS routine: download new sheets to my Uni folder". A schedule can be one day a
+week: "every Monday at 9", "fridays 17:30".
+
+**Routines that do the work (tasks).** A routine can also do a whole job on its schedule, like
+an agent: "every Monday, find companies that could buy my app (the repo abdoh on my GitHub), who
+to contact there, and draft each of them a short email". Say it to Abdoh, or press **Add a task**
+on the Browser page: what it does (step by step, as you'd tell a person), how often, and what it
+may do **without asking you**: send emails, send chat messages, change things in connected
+services, change your calendar. Each run, Abdoh's AI does the job by itself, in a conversation
+of its own: it searches the web with its own tools, and uses your mail, calendar, connectors (a
+GitHub repo, say), chat apps and the sites in Abdoh's browser, round after round, then writes a
+report. The report is said in a sentence, shown whole in the chat, and saved in
+`Documents\Abdoh\Routines\<the routine>\<date>.md` (or the folder you chose); **Open the
+report** opens the latest.
+
+- An email it may not send becomes a **draft** in your mail, to read and send yourself.
+- Anything else it may not do **waits for your OK**: the routine's card lists it (**Do it**,
+  **Skip**, **Do all**), or say "send the messages the buyers routine is holding" / "skip them".
+  What waits is kept until Abdoh closes; the report keeps the list.
+- What it reads (web pages, emails, messages) never lets it do more than you allowed.
+- It remembers what earlier runs found and did ("wrote to Acme's CEO"), so it doesn't repeat
+  itself. "What did the buyers routine find?" shows its last report.
+- A task runs at most hourly, each on its own (the routines that only watch don't wait for it);
+  **Run now** tries one before its first time comes. With an AI that has no tools of its own
+  (ChatGPT plan, API keys), its account's agent does the web part.
 
 **Sites that sign you out by themselves** (webmail, say). Sign-ins that last "until the browser
 closes" are kept (encrypted) between windows. When you sign in in Abdoh's window, Edge offers to
@@ -2376,6 +2402,10 @@ Developer scripts:
 - `scripts/take_screenshots.py`: retakes the download pages' screenshots from the demo pages.
 - `scripts/check_pages.py`: opens every demo page of both apps and looks for broken ones.
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
+
+Every pull request and push to `main` runs ruff and the tests on Windows on GitHub (the Tests
+workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contributors;
+[SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
 
 ## Known issues
 

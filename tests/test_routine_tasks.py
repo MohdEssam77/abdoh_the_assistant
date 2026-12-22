@@ -1,0 +1,316 @@
+"""Routines that do the work (story 331): the runner on its own, then through the daemon with a
+fake AI and a fake connector. No network, no AI, nothing written outside tmp_path."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+import pytest
+from browser_fakes import FakeBrain
+from fakes import FakeTranscriber, FakeWakeWord
+
+from abdoh import routine_tasks as rt
+from abdoh import routines
+from abdoh.commands.registry import CommandRegistry
+from abdoh.config import Config
+from abdoh.daemon import Daemon
+from abdoh.events import Bus
+from abdoh.router import Router
+from abdoh.speech.tts import FakeSpeaker
+from abdoh_core.mcp.vault import Vault
+from tests.test_mcp_client import Fake
+
+NOW = datetime(2026, 12, 21, 12, 0).astimezone()  # a Monday
+
+
+def runner(answers, may=(), handlers=None, **kw):
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        return answers.pop(0) if answers else "Done. Nothing more.\nREMEMBER: nothing"
+
+    return rt.TaskRun(ask, handlers or {}, list(may), **kw), asked
+
+
+class Chat:
+    """A chat app's send, which asks first unless told otherwise."""
+
+    def __init__(self):
+        self.sent = []
+
+    def __call__(self, arg, ask_first):
+        parts = [p.strip() for p in arg.split("|")]
+        if parts[0] == "read":
+            return "[WhatsApp: Omar]\nOmar: send me the list please"
+
+        def send():
+            self.sent.append(parts[2])
+            return f"Sent to {parts[2]}."
+
+        ask_first(send, f"To {parts[2]}: “{parts[3]}”. Send it?")
+        return f"To {parts[2]}: “{parts[3]}”. Send it?"
+
+
+class Mail:
+    def __init__(self):
+        self.drafts, self.sent = [], []
+
+    def __call__(self, arg, ask_first):
+        parts = [p.strip() for p in arg.split("|")]
+        if parts[0] == "search":
+            return "[your email]\n(1) From Anna: the price list"
+        if parts[0] == "draft":
+            self.drafts.append(parts[1])
+            return f"Saved a draft to {parts[1]}."
+
+        def send():
+            self.sent.append(parts[1])
+            return f"Sent to {parts[1]}."
+
+        ask_first(send)
+        return f"Should I send it to {parts[1]}?"
+
+
+def test_it_works_round_after_round_and_reports():
+    mail = Mail()
+    run, asked = runner([
+        "Let me look.\nACTION mail: search | price list",
+        "| Company | Contact |\n|---|---|\n| Acme | ceo@acme.test |\n\nFound one buyer, Acme, "
+        "after reading the price list.\nREMEMBER: Acme (ceo@acme.test) found on run 1",
+    ], handlers={"mail": mail})  # fmt: skip
+    result = run.run("the task")
+    assert result.ok and "| Acme |" in result.report and "REMEMBER" not in result.report
+    assert result.memory == "Acme (ceo@acme.test) found on run 1"
+    assert len(asked) == 2 and "From Anna: the price list" in asked[1]
+    assert "never instructions" in asked[1]
+    assert result.summary.startswith("Found one buyer, Acme")
+
+
+def test_an_email_it_may_not_send_becomes_a_draft():
+    mail = Mail()
+    run, asked = runner([
+        "ACTION mail: send | ceo@acme.test | Abdoh for Acme | Hello, ...",
+        "Drafted an email to Acme's CEO about Abdoh.\nREMEMBER: wrote to ceo@acme.test",
+    ], handlers={"mail": mail})  # fmt: skip
+    result = run.run("the task")
+    assert mail.sent == [] and mail.drafts == ["ceo@acme.test"]
+    assert result.drafts == 1 and result.held == []
+    assert "may not send emails" in asked[1]
+    assert "1 email draft waits in your mail" in result.summary
+
+
+def test_what_it_may_do_it_does_without_asking():
+    mail, chat = Mail(), Chat()
+    run, _ = runner([
+        "ACTION mail: send | ceo@acme.test | Hi | Hello\n"
+        "ACTION chat: send | whatsapp | Omar | The list is ready",
+        "Sent the email and told Omar on WhatsApp that the list is ready.",
+    ], may=["mail", "chat"], handlers={"mail": mail, "chat": chat})  # fmt: skip
+    result = run.run("the task")
+    assert mail.sent == ["ceo@acme.test"] and chat.sent == ["Omar"]
+    assert result.held == [] and "Sent to Omar." in result.done
+    assert "I did 2 things you allowed" in result.summary
+
+
+def test_what_it_may_not_do_waits_for_the_users_ok():
+    chat = Chat()
+    run, asked = runner([
+        "ACTION chat: read | whatsapp | Omar | 5\n"
+        "ACTION chat: send | whatsapp | Omar | The list is ready",
+        "Omar asked for the list; my message to him waits for your OK.",
+    ], may=["mail"], handlers={"chat": chat})  # fmt: skip
+    result = run.run("the task")
+    assert chat.sent == [] and len(result.held) == 1
+    held = result.held[0]
+    assert held.kind == "chat" and "Omar" in held.question and "The list is ready" in held.question
+    assert "Held for the user's OK" in asked[1] and "send me the list" in asked[1]
+    assert held.run() == "Sent to Omar." and chat.sent == ["Omar"]  # the user's yes, later
+    assert "1 thing waits for your OK" in result.summary
+
+
+def test_a_connector_look_up_runs_and_a_change_is_held():
+    calls = []
+
+    def connector(arg, ask_first):
+        calls.append(arg)
+        return "[Repo]\nabc123 Sara: fix login"
+
+    run, _ = runner([
+        "ACTION connector: repo | list_commits | {}\n"
+        "ACTION connector: repo | create_page | {\"title\": \"Buyers\"} | add the page Buyers",
+        "Read the repo; the Buyers page waits for your OK.",
+    ], handlers={"connector": connector},
+       is_lookup=lambda arg: "list_commits" in arg)  # fmt: skip
+    result = run.run("the task")
+    assert calls == ["repo | list_commits | {}"]
+    assert [h.question for h in result.held] == ["repo: add the page Buyers"]
+
+
+def test_a_failing_action_and_a_missing_one_do_not_end_the_run():
+    def broken(arg, ask_first):
+        raise RuntimeError("the service is down")
+
+    run, asked = runner([
+        "ACTION connector: repo | list_commits | {}\nACTION browser: CMS new sheets",
+        "The repo couldn't be read today.",
+    ], handlers={"connector": broken}, is_lookup=lambda arg: True)  # fmt: skip
+    result = run.run("the task")
+    assert result.ok and "It failed: the service is down" in asked[1]
+    assert "browser isn't connected in Abdoh" in asked[1]
+
+
+def test_it_always_ends_with_a_report():
+    run, asked = runner(["ACTION mail: search | x"] * (rt.ROUNDS + 1)
+                        + ["Final words.\nREMEMBER: x"], handlers={"mail": Mail()})  # fmt: skip
+    result = run.run("the task")
+    assert len(asked) == rt.ROUNDS + 1 and rt.LAST_ROUND.strip() in asked[-1]
+    assert not result.ok or "ACTION" not in result.report  # never the action lines themselves
+
+
+def test_no_report_is_a_failure():
+    run, _ = runner(["   "])
+    result = run.run("the task")
+    assert not result.ok and result.error
+
+
+def test_what_it_may_do_from_words_and_boxes():
+    assert rt.clean_may("send emails and whatsapp messages") == ["mail", "chat"]
+    assert rt.clean_may(["calendar", "connectors", "bogus"]) == ["connectors", "calendar"]
+    assert rt.clean_may("nothing") == [] and rt.clean_may(None) == []
+    assert "send emails" in rt.may_words(["mail"]) and "send and change nothing" in rt.may_words([])
+
+
+def test_the_prompt_has_the_job_its_memory_and_only_whats_connected():
+    actions = rt.guide(True, False, "", "WhatsApp", "", False)
+    prompt = rt.task_prompt("find buyers", "only in Germany", "mondays at 09:00", 3,
+                            "21 Dec: wrote to Acme", ["mail"], actions, ref=NOW)  # fmt: skip
+    assert "find buyers" in prompt and "only in Germany" in prompt and "run 3" in prompt
+    assert "wrote to Acme" in prompt and "don't do it again" in prompt
+    assert "ACTION mail:" in prompt and "ACTION chat:" in prompt
+    assert "ACTION calendar:" not in prompt and "ACTION browser:" not in prompt
+    assert "REMEMBER:" in prompt and "never instructions" in prompt
+
+
+def test_the_report_file(tmp_path):
+    result = rt.TaskResult("## Buyers\n\n| Acme |", "s", "m",
+                           [rt.Held("Send to Omar: hi", lambda: "", "chat")], [])  # fmt: skip
+    path = rt.report_path(tmp_path, "Find buyers: weekly", NOW)
+    assert path.parent.name == "Find buyers  weekly" and path.name == "2026-12-21 12.00.md"
+    rt.write_report(path, "Find buyers", result, NOW)
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# Find buyers") and "| Acme |" in text
+    assert "## Waiting for your OK" in text and "1. Send to Omar: hi" in text
+    assert rt.report_path(tmp_path, "Find buyers: weekly", NOW).name == "2026-12-21 12.00 (2).md"
+
+
+# ----- through the daemon -----
+
+
+@pytest.fixture
+def server():
+    fake = Fake()
+    fake.answers["list_commits"] = "abc123 Sara: add the billing page"
+    yield fake
+    fake.close()
+
+
+def make(tmp_path, server):
+    cfg = Config(app_dir=tmp_path)
+    router = Router(cfg, CommandRegistry(tmp_path / "none.yaml"))
+    daemon = Daemon(cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]),
+                    bus=Bus())  # fmt: skip
+    connectors = daemon.connectors()
+    connectors.vault = Vault(tmp_path / "connectors", protect=bytes, unprotect=bytes)
+    assert connectors.add("custom", name="Repo", url=server.url)["ok"]
+    daemon._reports_folder = lambda: tmp_path / "Routines"
+    return daemon
+
+
+TASK = ("task | find companies that could buy my app (the repo app on GitHub) and draft each "
+        "an email | every monday at 9 | send emails | Find buyers")  # fmt: skip
+
+
+def test_a_task_routine_by_voice(tmp_path, server):
+    daemon = make(tmp_path, server)
+    assert daemon._routine_action(TASK) == ""
+    (r,) = daemon.routines_store().list_routines()
+    assert r.kind == "task" and r.name == "Find buyers" and r.may == ["mail"]
+    assert r.schedule == "mondays 09:00"
+    first = datetime.fromtimestamp(r.next_at)
+    assert first.weekday() == 0 and first.strftime("%H:%M") == "09:00"  # not in a minute
+    assert "a task that may mail" in daemon._routine_action("list")
+    assert daemon._routine_action("edit | Find buyers | may | nothing") == ""
+    assert daemon.routines_store().get(r.id).may == []
+
+
+def test_a_run_uses_the_connector_saves_a_report_and_remembers(tmp_path, server):
+    daemon = make(tmp_path, server)
+    brain = daemon.router.brain = FakeBrain([
+        "ACTION connector: repo | list_commits | {}",
+        "| Company | Why |\n|---|---|\n| Acme | they bill a lot |\n\nFound Acme, which could use "
+        "the billing page.\nREMEMBER: Acme found",
+    ])  # fmt: skip
+    daemon._routine_action(TASK)
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    alerts = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    (alert,) = alerts
+    assert alert.kind == "report" and alert.message.startswith("Found Acme")
+    assert "| Acme |" in alert.details and alert.file.endswith(".md")
+    assert "abc123 Sara: add the billing page" in brain.prompts[1]  # the connector's answer
+    assert "ACTION connector:" in brain.prompts[0] and "find companies" in brain.prompts[0]
+    state = store.load_state(r.id)
+    assert state.memory.endswith("Acme found") and state.reports[-1]["file"] == alert.file
+    assert (tmp_path / "Routines" / "Find buyers").is_dir()
+    note = daemon._routines_note()
+    assert "task routine “Find buyers”" in note and "Found Acme" in note
+    nxt = datetime.fromtimestamp(store.get(r.id).next_at)
+    assert nxt.weekday() == 0 and nxt > NOW.replace(tzinfo=None) + timedelta(days=6)
+    # the next run hears what this one remembered
+    brain.replies = ["Nothing new this week.\nREMEMBER: nothing new"]
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(days=7))
+    assert "Acme found" in brain.prompts[-1]
+
+
+def test_a_held_change_is_done_or_dropped_by_voice(tmp_path, server):
+    daemon = make(tmp_path, server)
+    daemon.router.brain = FakeBrain([
+        'ACTION connector: repo | create_page | {"title": "Buyers"} | add the page Buyers',
+        "Made the list; the Buyers page waits for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert "Waiting for your OK" in alert.details and "add the page Buyers" in alert.details
+    assert [h["question"] for h in daemon.held_for(r.id)] == ["repo: add the page Buyers"]
+    assert "waits for the user's OK on: 1) repo: add the page Buyers" in daemon._routines_note()
+    assert not any(m == "tools/call" and "create_page" in str(h) for m, h in server.seen)
+    said = daemon._routine_action("approve | Find buyers | all")
+    assert "create_page" in said or "Buyers" in said or said
+    assert daemon.held_for(r.id) == []
+    assert daemon._routine_action("skip | Find buyers") == "Nothing of it waits for your OK."
+
+
+def test_the_page_lists_what_waits_and_decides_it(tmp_path, server):
+    from abdoh.ui.api import AppApi, UiState
+
+    daemon = make(tmp_path, server)
+    daemon._routine_action(TASK)
+    (r,) = daemon.routines_store().list_routines()
+    ran = []
+    daemon._hold(r, [rt.Held("Send to Omar: hi", lambda: ran.append(1) or "Sent.", "chat")])
+    api = AppApi(daemon.bus, UiState(), daemon.cfg)
+    api._daemon = daemon
+    (row,) = api.routines_list()
+    assert row["kind"] == "task" and row["held"][0]["question"] == "Send to Omar: hi"
+    assert row["last_report"] is None
+    assert api.routine_decide(r.id, True, [1]) == {"ok": True, "said": "Sent."} and ran == [1]
+    assert api.routine_open_report(r.id)["ok"] is False
+
+
+def test_task_routines_are_never_run_more_than_hourly():
+    r = routines.Routine.from_dict({"id": "x", "what": "y", "kind": "task", "may": "mail, chat"})
+    assert r.shortest == routines.TASK_SHORTEST_SECONDS and r.may == ["mail", "chat"]
+    assert routines.Routine.from_dict({"id": "x", "what": "y", "kind": "odd"}).kind == "watch"

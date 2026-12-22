@@ -6,6 +6,7 @@ Also serves requests from the UI (typed text, pause, set key, ...) on a second t
 import logging
 import math
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -149,6 +150,14 @@ def _app_of(kind: str, arg: str) -> str:
 def _phone_id(phone) -> str:
     """Which phone a board PDF is for: its id, or "" (the one whose request it is)."""
     return phone if isinstance(phone, str) else ""
+
+
+def _keep_last(text: str, most: int) -> str:
+    """The newest `most` characters of `text`, from a line's start."""
+    if len(text) <= most:
+        return text
+    cut = text[-most:]
+    return cut[cut.find("\n") + 1 :] if "\n" in cut else cut
 
 
 def _folder_in(notes: str) -> str:
@@ -353,6 +362,8 @@ class Daemon:
         self._routines = None  # routines (standing orders), read when first needed
         self._notifier = None
         self._routines_thread = None
+        self._held: dict = {}  # routine id -> what its last run holds for the user's OK
+        self._held_lock = threading.Lock()
         self._keep_alive_thread = None  # reading the sites that sign people out when unused
         router.on_routine = self._routine_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
@@ -3077,15 +3088,28 @@ class Daemon:
         """What the routine dialog (or a voice command) gave, ready to keep. Raises ValueError
         saying what's wrong with it. `connector`: a connector check (as often as every 5
         minutes)."""
-        from abdoh.routines import CONNECTOR_SHORTEST_SECONDS, SHORTEST_SECONDS
+        from abdoh.routine_tasks import clean_may
+        from abdoh.routines import (
+            CONNECTOR_SHORTEST_SECONDS,
+            KINDS,
+            SHORTEST_SECONDS,
+            TASK_SHORTEST_SECONDS,
+        )
 
-        watch = dict(fields or {}).get("watch")
+        given = dict(fields or {})
+        watch = given.get("watch")
         known = ("name", "what", "schedule", "notes", "save_to")
-        fields = {k: str(v) for k, v in dict(fields or {}).items() if k in known and v is not None}
+        fields = {k: str(v) for k, v in given.items() if k in known and v is not None}
         if watch:
             fields["watch"] = self._checked_watch(watch)
+        if str(given.get("kind") or "") in KINDS:
+            fields["kind"] = str(given["kind"])
+        if given.get("may") is not None:
+            fields["may"] = clean_may(given["may"])
         if "schedule" in fields:
             shortest = CONNECTOR_SHORTEST_SECONDS if connector else SHORTEST_SECONDS
+            if fields.get("kind") == "task" or given.get("task"):
+                shortest = TASK_SHORTEST_SECONDS
             schedule = self.routine_schedule(fields["schedule"], shortest)
             if not schedule:
                 raise ValueError(f"I couldn't read “{fields['schedule']}” as how often. Try "
@@ -3224,7 +3248,32 @@ class Daemon:
         paused = self._browser_paused
         if paused is not None:
             parts.append(f"Abdoh's browser waits for the user's OK to {paused.summary}")
+        parts.append(self._tasks_note())
         return "; ".join(p for p in parts if p)
+
+    def _tasks_note(self) -> str:
+        """Task routines (story 331): their last report, and what waits for the user's OK (so
+        "send them" or "what did it find?" is understood)."""
+        if self._routines is None:
+            return ""
+        lines = []
+        for r in self.routines_store().list_routines():
+            if r.kind != "task":
+                continue
+            state = self.routines_store().load_state(r.id)
+            last = state.reports[-1] if state.reports else None
+            held = self.held_for(r.id)
+            if not last and not held:
+                continue
+            line = f"task routine “{r.name}”"
+            if last:
+                when = datetime.fromtimestamp(last["at"]).strftime("%a %d.%m. %H:%M")
+                line += f", last run {when}: {last['summary']}"
+            if held:
+                items = " / ".join(f"{i}) {h['question'][:120]}" for i, h in enumerate(held, 1))
+                line += f"; waits for the user's OK on: {items}"
+            lines.append(line)
+        return "; ".join(lines)
 
     def _deadline_lines(self, days: int = 7) -> list[str]:
         """The tracked deadlines of the next days, for the morning brief."""
@@ -3253,9 +3302,13 @@ class Daemon:
 
             def line(r) -> str:
                 notes = f", notes: {r.notes[:80]}" if r.notes else ""
-                return f"{r.name} ({r.schedule}, {r.status}{notes})"
+                task = ", a task" + (f" that may {', '.join(r.may)}" if r.may else "") if (
+                    r.kind == "task") else ""  # fmt: skip
+                return f"{r.name} ({r.schedule}, {r.status}{task}{notes})"
 
             return "Your routines: " + "; ".join(line(r) for r in items) + "."
+        if cmd == "task":
+            return self._task_routine_action(parts)
         if cmd == "add":
             what = parts[1] if len(parts) > 1 else ""
             if not what:
@@ -3307,9 +3360,13 @@ class Daemon:
                    "how often": "schedule", "interval": "schedule", "what": "what",
                    "task": "what", "notes": "notes", "description": "notes",
                    "instructions": "notes", "folder": "save_to", "save to": "save_to",
-                   "save_to": "save_to"}.get(field)  # fmt: skip
+                   "save_to": "save_to", "may": "may", "allowed": "may", "allow": "may",
+                   "permissions": "may", "kind": "kind"}.get(field)  # fmt: skip
             if key is None:
-                return "I can change a routine's name, schedule, what it watches, notes or folder."
+                return ("I can change a routine's name, schedule, what it does, notes, folder, "
+                        "or what it may do without asking.")  # fmt: skip
+            if key == "may" and value.lower() in ("nothing", "none", "no", "-"):
+                value = []
             done = self.edit_routine(found.id, {key: value})
             return "" if done.get("ok") else done.get("error", "")
         if cmd == "status":
@@ -3324,10 +3381,44 @@ class Daemon:
             self.delete_routine(found.id)
         elif cmd == "run":
             self.run_routine_now(found.id)
+        elif cmd in ("approve", "do", "skip", "drop"):
+            which = [int(n) for n in re.findall(r"\d+", parts[2])] if len(parts) > 2 else []
+            return self.decide_held(found.id, cmd in ("approve", "do"), which)
+        elif cmd == "report":
+            return self._show_report(found)
         else:
             return "I can add, list, pause, resume, stop or run a routine."
         self._routines_changed()
         return ""
+
+    def _task_routine_action(self, parts: list[str]) -> str:
+        """ACTION routine: task | <what to do> | <schedule> | <what it may do without asking:
+        mail, chat, connectors, calendar or nothing> | <a short name>."""
+        what = parts[1] if len(parts) > 1 else ""
+        if not what:
+            return "Tell me what the routine should do."
+        fields = {"kind": "task", "schedule": parts[2] if len(parts) > 2 and parts[2] else
+                  "mondays 09:00", "may": parts[3] if len(parts) > 3 else ""}  # fmt: skip
+        if len(parts) > 4 and parts[4]:
+            fields["name"] = parts[4]
+        done = self.add_routine(what, [], fields)
+        if not done.get("ok"):
+            return done.get("error", "")
+        log.info("New task routine: %s (%s)", done["routine"]["name"], done["routine"]["schedule"])
+        return ""
+
+    def _show_report(self, routine) -> str:
+        """A task routine's last report, in the chat."""
+        state = self.routines_store().load_state(routine.id)
+        last = state.reports[-1] if state.reports else None
+        if not last:
+            return f"“{routine.name}” hasn't run yet."
+        try:
+            text = Path(last["file"]).read_text(encoding="utf-8")[:12000]
+        except OSError:
+            text = last["summary"]
+        self._routine_card({"text": text, "routine_id": routine.id})
+        return f"{last['summary']} The whole report is in the chat."
 
     def delete_routine(self, routine_id: str) -> bool:
         """Delete a routine. Was it the last one on a site, Abdoh stops keeping an eye on that
@@ -3344,10 +3435,18 @@ class Daemon:
         return True
 
     def run_routine_now(self, routine_id: str) -> None:
+        self._start_task(routine_id)
+
+    def _start_task(self, routine_id: str) -> None:
+        """One routine run on a thread of its own (a task's, or "run it now")."""
+
         def run() -> None:
             store = self.routines_store()
-            for alert in store.run_routine(routine_id, self._check_routine):
-                self.notifier().deliver(alert)
+            try:
+                for alert in store.run_routine(routine_id, self._check_routine):
+                    self.notifier().deliver(alert)
+            except Exception:
+                log.exception("A routine's run failed")
             self._routines_changed()
 
         threading.Thread(target=run, daemon=True, name="abdoh-routine").start()
@@ -3368,6 +3467,8 @@ class Daemon:
         brain = self.router.brain
         apart = getattr(brain, "apart", None)
         alone = (lambda: apart(self.ROUTINE_CHECK_SECONDS)) if apart is not None else nullcontext
+        if routine.kind == "task":
+            return self._run_task(routine, state)
         if routine.watch:
             return self._check_connector(routine, state, alone)
         chats = [s for s in routine.sources
@@ -3391,6 +3492,196 @@ class Daemon:
         return RoutineCheckResult(ok=True, items=items, summary=summary, matched_once=found)
 
     ROUTINE_RESULT_CHARS = 8_000  # the most of a connector's answer one check sends the AI
+    TASK_ANSWER_SECONDS = 15 * 60  # one AI answer in a task routine (research takes a while)
+
+    # ----- routines that do the work (story 331, routine_tasks.py) -----
+
+    def _run_task(self, routine, state):
+        """One run of a task routine: the AI does the job with its tools and Abdoh's actions;
+        the report is saved and becomes the alert; what it may not do waits for the user."""
+        from abdoh.claude.brain import enter_apart
+        from abdoh.routine_tasks import TaskRun, report_path, task_prompt, write_report
+        from abdoh.routines import REPORTS_KEPT, RoutineCheckResult, describe_schedule
+
+        brain = self.router.brain
+        if brain is None:
+            return RoutineCheckResult(ok=False, tell_failure=True,
+                                      summary="No AI is connected to do it.")  # fmt: skip
+        handlers, actions, is_lookup = self._task_tools(brain, routine)
+        how_often = describe_schedule(routine.schedule).lower()
+        prompt = task_prompt(routine.what, routine.notes, how_often, routine.checks + 1,
+                             state.memory, routine.may, actions)  # fmt: skip
+
+        def ask(text: str) -> str:
+            with enter_apart(brain, self.TASK_ANSWER_SECONDS):
+                return self._ask_apart(text)
+
+        log.info("Routine %s: doing its task", routine.name)
+        result = TaskRun(ask, handlers, routine.may, stop=self.stop_event.is_set,
+                         is_lookup=is_lookup).run(prompt)  # fmt: skip
+        if not result.ok:
+            return RoutineCheckResult(ok=False, tell_failure=True, summary=result.error)
+        folder = Path(routine.save_to) if routine.save_to else self._reports_folder()
+        try:
+            path = write_report(report_path(folder, routine.name), routine.name, result)
+        except OSError:
+            log.exception("Couldn't save a routine's report")
+            path = None
+        stamp = datetime.now().strftime("%d %b %Y")
+        if result.memory:
+            state.memory = _keep_last(f"{state.memory}\n{stamp}: {result.memory}".strip(), 4000)
+        state.reports = [*state.reports, {"at": time.time(), "file": str(path or ""),
+                                          "summary": result.summary}][-REPORTS_KEPT:]  # fmt: skip
+        self._hold(routine, result.held)
+        details = result.report
+        if result.held:
+            details += "\n\n**Waiting for your OK:**\n" + "\n".join(
+                f"{i}. {h.question}" for i, h in enumerate(result.held, 1))  # fmt: skip
+        log.info("Routine %s: done (%d done, %d drafts, %d held)", routine.name,
+                 len(result.done), result.drafts, len(result.held))  # fmt: skip
+        return RoutineCheckResult(ok=True, summary=result.summary, news=result.summary,
+                                  details=details, file=str(path or ""))  # fmt: skip
+
+    def _reports_folder(self) -> Path:
+        """Documents\\Abdoh\\Routines (beside the saved boards)."""
+        return Path.home() / "Documents" / "Abdoh" / "Routines"
+
+    def _task_tools(self, brain, routine):
+        """What a task routine's AI may use: kind → (arg, ask_first) → what came back, the
+        prompt's list of them, and which connector lines only read. Only what's connected."""
+        from abdoh import connector_actions
+        from abdoh.routine_tasks import guide
+
+        router = self.router
+        handlers: dict = {}
+        gmail = router._gmail()
+        if gmail is not None:
+            from abdoh.google.act import MailChange
+
+            def mail(arg: str, ask_first) -> str:
+                if arg.split("|", 1)[0].strip().lower() in ("search", "read", "file", "list"):
+                    return self._watch_lookup("mail", arg)
+                return MailChange(self.cfg, gmail, ask_first, None,
+                                  contacts=router._contacts()).run(arg, True)  # fmt: skip
+
+            handlers["mail"] = mail
+        calendar = router._calendar()
+        if calendar is not None:
+            from abdoh.google.act import CalendarChange
+
+            def cal(arg: str, ask_first) -> str:
+                if arg.split("|", 1)[0].strip().lower() in ("list", "find", "free"):
+                    return self._watch_lookup("calendar", arg)
+                return CalendarChange(calendar, ask_first, None, now=router.clock,
+                                      contacts=router._contacts()).run(arg)  # fmt: skip
+
+            handlers["calendar"] = cal
+        connectors = self.connectors()
+        section = connector_actions.prompt_section(connectors, manage=False, routines=False)
+        if section:
+
+            def connector(arg: str, ask_first) -> str:
+                if connector_actions.is_lookup(connectors, arg):
+                    what, text = connector_actions.lookup(connectors, arg)
+                    return f"[{what}]\n{text}"
+                return connector_actions.change(connectors, arg, ask_first, True)
+
+            handlers["connector"] = connector
+        from abdoh.chat_apps import APPS
+
+        hub = self.chat_apps
+        chats = ", ".join(APPS[a] for a in hub.linked() if a in APPS) if hub is not None else ""
+        if chats:
+            from abdoh.chat_apps.actions import change as chat_change
+
+            def chat(arg: str, ask_first) -> str:
+                verb = arg.split("|", 1)[0].strip().lower()
+                if verb in ("list", "read"):
+                    return self._watch_lookup("chat", arg)
+                if verb != "send":
+                    return "In a routine, chat apps only list, read and send."
+                return chat_change(hub, None, arg, ask_first, True)
+
+            handlers["chat"] = chat
+        sites = ""
+        if self.cfg.claude.allow_browser:
+            names = [s.name for s in self.browser_manager().vault.list_sites()]
+            sites = ", ".join(names[:12])
+            if sites:
+                handlers["browser"] = lambda arg, ask_first: self._task_browser(brain, arg)
+        work = router._can_work(brain)
+        if work:
+            handlers["work"] = lambda arg, ask_first: self._task_work(brain, arg, routine.what)
+        actions = guide("mail" in handlers, "calendar" in handlers, section, chats, sites, work)
+        return handlers, actions, lambda arg: connector_actions.is_lookup(connectors, arg)
+
+    def _task_browser(self, brain, task: str) -> str:
+        """A routine's task on one of the user's sites, in Abdoh's browser (its own rules:
+        the site's trust setting)."""
+        from abdoh.browser.agent import BrowserAgent
+
+        mgr = self.browser_manager()
+        site = mgr.vault.find(task)
+        if site is None:
+            return "Name one of their sites in Abdoh's browser."
+        result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
+        if result.get("needs_login"):
+            return f"{site.name} needs the user to sign in again."
+        if result.get("paused") is not None:
+            return f"{site.name} waits for the user's OK on Abdoh's Browser page."
+        if not result.get("ok"):
+            return result.get("error") or f"It didn't work on {site.name}."
+        return f"[{site.name}]\n{result.get('summary') or 'Done.'}"
+
+    def _task_work(self, brain, task: str, what: str) -> str:
+        """A routine's task for the account's own agent (an AI without tools of its own)."""
+        from abdoh.claude import work
+
+        worker = work.worker_for(self.cfg, getattr(brain, "account_id", ""))
+        if worker is None:
+            return work.NO_WORKER
+        try:
+            return work.run(self.cfg, worker, task, what, stop=threading.Event())
+        except work.WorkError as e:
+            return str(e)
+
+    def _hold(self, routine, held: list) -> None:
+        """What a run may not do by itself waits for the user (newest run's only)."""
+        with self._held_lock:
+            if held:
+                self._held[routine.id] = list(held)
+            else:
+                self._held.pop(routine.id, None)
+
+    def held_for(self, routine_id: str) -> list[dict]:
+        with self._held_lock:
+            return [h.view() for h in self._held.get(routine_id, [])]
+
+    def decide_held(self, routine_id: str, approve: bool, which: list[int] | None = None) -> str:
+        """Do (or drop) what a task routine holds for the user's OK: all of it, or `which`
+        (numbers from 1). What to say."""
+        with self._held_lock:
+            items = self._held.get(routine_id, [])
+            picked = [h for i, h in enumerate(items, 1) if not which or i in which]
+            rest = [h for h in items if h not in picked]
+            if rest:
+                self._held[routine_id] = rest
+            else:
+                self._held.pop(routine_id, None)
+        if not picked:
+            return "Nothing of it waits for your OK."
+        if not approve:
+            self._routines_changed()
+            return f"Okay, I dropped {len(picked)} of them." if len(picked) > 1 else "Dropped."
+        said = []
+        for h in picked:
+            try:
+                said.append(str(h.run() or "Done."))
+            except Exception as e:
+                log.exception("A held change failed")
+                said.append(f"It failed: {e}")
+        self._routines_changed()
+        return " ".join(said)
 
     def _check_connector(self, routine, state, alone):
         """A connector check (story 298): its read-only tool is called; the same answer as last
@@ -3561,13 +3852,16 @@ class Daemon:
             self.notifier().flush()
         except Exception:
             log.exception("Couldn't tell what waited for the end of quiet hours")
+        for task in store.due_routines(kind="task"):  # each on its own: they take long
+            self._start_task(task.id)
         thread = self._routines_thread
-        if (thread is not None and thread.is_alive()) or not store.due_routines():
+        if (thread is not None and thread.is_alive()) or not store.due_routines(kind="watch"):
             return
 
         def run() -> None:
             try:
-                store.run_due(self._check_routine, self.notifier().deliver, slept=slept)
+                store.run_due(self._check_routine, self.notifier().deliver, slept=slept,
+                              kind="watch")  # fmt: skip
             except Exception:
                 log.exception("Couldn't run the routines")
             self._routines_changed()

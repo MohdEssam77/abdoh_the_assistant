@@ -389,6 +389,41 @@ FEATURES: list[dict] = [
         ],
     },
     {
+        "id": "routine-tasks",
+        "section": "do",
+        "title": "Routines that do the work",
+        "icon": "clock",
+        "line": "Jobs on a schedule: research, a report, drafts, and what you allowed it to do.",
+        "what": "A task routine does a whole job on its schedule, like an agent: “every Monday, "
+        "find companies that could buy my app (the repo abdoh on my GitHub), who to contact "
+        "there, and draft each of them an email”. Abdoh's AI works through it by itself with "
+        "the web, your mail, your connectors, your chat apps and the sites in Abdoh's browser, "
+        "saves a report (Documents\\Abdoh\\Routines) and tells you what it found. Emails are "
+        "saved as drafts unless you let it send them; anything else that would change something "
+        "waits for your OK. It remembers what earlier runs did, so it doesn't write to the same "
+        "people twice.",
+        "say": [
+            "Every Monday find companies that could buy my app and draft them an email",
+            "Every morning check the news about my competitors and send me a summary",
+            "Send the emails the buyers routine is holding",
+            "What did the buyers routine find?",
+            "Let the buyers routine send emails without asking me",
+        ],
+        "steps": [
+            "Tell Abdoh the job and how often, or open Browser → Routines → Add a task.",
+            "Say what it may do without asking (send emails, chat messages, changes in "
+            "connected services or the calendar); otherwise it drafts and waits for you.",
+            "After each run: the report in the chat and in Documents\\Abdoh\\Routines, drafts "
+            "in your mail, and Do it / Skip for what waits.",
+        ],
+        "where": {"page": "browser", "label": "Browser → Routines → Add a task"},
+        "tips": [
+            "Press Run now to try a new task before its first time comes.",
+            "What it reads on the web or in emails never lets it do more than you allowed.",
+            "Schedules can be one day a week: “every Monday at 9”.",
+        ],
+    },
+    {
         "id": "chat-apps",
         "section": "do",
         "title": "WhatsApp and Telegram",

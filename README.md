@@ -37,6 +37,9 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **WhatsApp and Telegram**: "any new messages?", "tell Sara I'll be late", and an away reply
   for private messages while you're busy (linked with a QR code; WhatsApp may ban accounts that
   use unofficial tools, see the guide).
+- **Routines that do the work**: "every Monday, find companies that could buy my app and draft
+  each an email": Abdoh's AI does the whole job on its schedule (the web, your mail, connectors,
+  chat apps), saves a report, and sends only what you let it; the rest waits for your OK.
 - **Speaks up by itself**: a heads-up before your events, a brief of the day, and "tell me when
   Anna replies". Long work goes on in the background while it keeps listening; tables, charts
   and emails (as they look) show in the chat.

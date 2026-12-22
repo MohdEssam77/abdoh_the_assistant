@@ -1297,8 +1297,36 @@ class AppApi:
     def routines_list(self) -> list[dict]:
         from abdoh.routines import describe_schedule
 
-        return [{**r.to_dict(), "schedule_label": describe_schedule(r.schedule)}
-                for r in self._routines().list_routines()]  # fmt: skip
+        out = []
+        for r in self._routines().list_routines():
+            row = {**r.to_dict(), "schedule_label": describe_schedule(r.schedule)}
+            if r.kind == "task":  # its last report, and what waits for the user (story 331)
+                reports = self._routines().load_state(r.id).reports
+                row["last_report"] = reports[-1] if reports else None
+                row["held"] = self._daemon.held_for(r.id)
+            out.append(row)
+        return out
+
+    def routine_decide(self, routine_id, approve=True, which=None) -> dict:
+        """Do (`approve`) or drop what a task routine holds for the user's OK: all, or
+        `which` (numbers from 1)."""
+        rid = str(routine_id or "")
+        if self._routines().get(rid) is None:
+            return {"ok": False, "said": "No such routine."}
+        numbers = [int(n) for n in which or [] if str(n).isdigit()]
+        return {"ok": True, "said": self._daemon.decide_held(rid, bool(approve), numbers)}
+
+    def routine_open_report(self, routine_id) -> dict:
+        """Open a task routine's last report (a Markdown file)."""
+        rid = str(routine_id or "")
+        if self._routines().get(rid) is None:
+            return {"ok": False, "error": "No such routine."}
+        reports = self._routines().load_state(rid).reports
+        path = Path(reports[-1]["file"]) if reports and reports[-1].get("file") else None
+        if path is None or not path.is_file():
+            return {"ok": False, "error": "Its report isn't there any more."}
+        _open_path(path)
+        return {"ok": True}
 
     def routine_schedules(self, connector=False) -> list[dict]:
         """The edit dialog's "How often" list (story 251); a connector check's starts at every

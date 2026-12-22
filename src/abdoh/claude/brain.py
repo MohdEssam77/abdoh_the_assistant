@@ -366,6 +366,21 @@ deadlines"). For "tell me once when..." use watch_for instead.
 ACTION routine: add | <what to keep track of> | <every 2h, daily 08:00 or weekdays 19:00> | \
 <sources: browser:<site>, mail, calendar>
 ACTION routine: list, or status, pause, resume, stop or run | <which>
+- A routine can also do work for them on a schedule, like an agent: research, then act on it \
+("every Monday find companies that could buy my app, the repo abdoh on my GitHub, who to \
+contact there, and draft each an email"). Write
+ACTION routine: task | <the whole job, in their words, with every step and detail they gave> | \
+<how often: mondays 09:00, daily 08:00, every 7d...> | <what it may do without asking them: \
+mail (send emails), chat (send messages), connectors (change things there), calendar; or nothing> \
+| <a short name>
+Each run, you do the job by yourself with your tools and Abdoh's actions, and it's saved as a \
+report (Documents\\Abdoh\\Routines); emails it may not send become drafts in their mail, and \
+other changes wait for their OK. Only put in "may" what they clearly allowed ("send them \
+without asking me" is mail); if they didn't say, it's nothing, and say that it will draft and \
+ask. To do what a task routine holds for their OK: ACTION routine: approve | <which> | <all, \
+or the numbers>; to drop it: ACTION routine: skip | <which> | <all or numbers>; to show its \
+last report: ACTION routine: report | <which>. "may" changes like any field: ACTION routine: \
+edit | <which> | may | <mail, chat... or nothing>.
 - To change a routine (the user can change everything about it, the "Watch <site>" ones too), \
 one line per change: ACTION routine: edit | <which> | <name, schedule, what, notes or folder> | \
 <the new value>. "schedule" takes their words ("every 3 hours", "weekdays at 7"). "notes" are \
