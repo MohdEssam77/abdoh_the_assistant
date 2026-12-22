@@ -1341,6 +1341,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-queue-item.drop-over { box-shadow: 0 -2px 0 var(--accent); }
 .cx-queue-text { cursor: text; }
 .cx-queue-edit { flex: 1; min-width: 0; height: 26px; font-size: 13.5px; }
+.cx-queue-quotes { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; color: var(--accent-text); font-size: 11.5px; font-weight: 650; vertical-align: -2px; }
 
 /* ----- Story 249: the steps, folded ----- */
 .cx-steps { margin-left: 40px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
@@ -1380,20 +1381,43 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
   font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, .45);
 }
 .cx-reply-sel:hover { border-color: var(--accent); color: var(--accent-text); }
-.cx-quote-bar {
-  display: flex; align-items: flex-start; gap: 8px; margin: 0 0 8px; padding: 7px 8px 7px 10px; border-radius: 10px;
-  border-left: 3px solid var(--accent); background: var(--accent-soft); color: var(--text); font-size: 12.5px;
+/* The parts being answered, each with the words on it below, all in the message box */
+.cx-parts { max-height: min(46vh, 440px); overflow-y: auto; }
+.cx-parts-side { display: contents; }
+.cx-part-quote {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0 0 4px; padding: 6px 6px 6px 10px; border-radius: 4px 10px 10px 4px;
+  border-left: 3px solid var(--accent); background: var(--accent-soft); color: var(--text); font-size: 12.5px; line-height: 1.45;
 }
-.cx-quote-bar[hidden] { display: none; }
-.cx-quote-bar > svg { flex: none; margin-top: 2px; color: var(--accent-text); }
-.cx-quote-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
-.cx-quote-bar .cx-icon-btn { flex: none; width: 22px; height: 22px; }
+.cx-part-words + .cx-part-quote, .cx-parts-side:not(:empty) + .cx-input-wrap + .cx-parts-side > .cx-part-quote:first-child { margin-top: 10px; }
+.cx-part-quote.fresh { animation: cx-part-in .2s ease-out; }
+@keyframes cx-part-in { from { opacity: 0; transform: translateY(6px); } }
+.cx-part-quote > .cx-ico { flex: none; margin-top: 1px; color: var(--accent-text); }
+.cx-part-quote-text {
+  flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer;
+}
+.cx-part-quote.open .cx-part-quote-text { display: block; }
+.cx-part-x {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: -2px 0; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+.cx-part-x:hover { background: var(--hover); color: var(--text); }
+.cx-part-words {
+  min-height: 26px; padding: 2px 0; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word;
+  word-break: break-word; cursor: text; border-radius: 6px; outline-offset: 2px;
+}
+.cx-part-words.none { color: var(--faint); }
+.cx-part-words.busy { color: var(--faint); }
+.cx-part-words mark { color: inherit; background: var(--accent-soft); border-radius: 5px; box-shadow: 0 0 0 1.5px var(--accent-soft); }
+@media (prefers-reduced-motion: reduce) { .cx-part-quote.fresh { animation: none; } }
 .cx-quote {
-  display: flex; gap: 7px; margin: 0 0 7px; padding: 5px 9px; border-left: 3px solid rgba(255, 255, 255, .55);
-  border-radius: 4px 8px 8px 4px; background: rgba(0, 0, 0, .14); font-size: 12.5px; opacity: .92;
+  display: flex; gap: 7px; margin: 0 0 6px; padding: 5px 9px; border-left: 3px solid rgba(255, 255, 255, .55);
+  border-radius: 4px 8px 8px 4px; background: rgba(0, 0, 0, .14); font-size: 12.5px; opacity: .92; cursor: pointer;
 }
-.cx-quote > svg { flex: none; margin-top: 2px; }
-.cx-quote span { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cx-said + .cx-quote { margin-top: 12px; }
+.cx-quote > .cx-ico { flex: none; margin-top: 2px; }
+.cx-quote > span:last-child { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cx-quote.open > span:last-child { display: block; }
 
 /* ----- Story 250: the option the agent recommends ----- */
 .cx-q-opt.best { border-color: var(--accent); }

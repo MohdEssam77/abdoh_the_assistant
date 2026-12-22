@@ -533,6 +533,7 @@ def test_static_assets_and_icons_served(tmp_path):
         "/icon-512.png",
         "/markdown.js",
         "/mentions.js",
+        "/replies.js",
         "/graph.js",
         "/logos.js",
         "/themes.js",

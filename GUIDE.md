@@ -928,9 +928,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.
-- **Reply to part of an answer**: select text in a reply and press **Reply**; the part shows
-  above the box (× drops it), the cursor is in the box so you can type at once, and it goes
-  with your message as a quote.
+- **Reply to parts of an answer**: select text in a reply and press **Reply**; the part goes
+  into the message box as a quote, with the cursor below it so you can type at once. Select
+  another part and press **Reply** again: it goes below what you wrote on the first, and so on,
+  all in one message. Click a part's words (or ↑ / ↓) to go back to them; × (or Backspace at the
+  start of its words) drops the quote and keeps your words. Dictation, @ and / work in every
+  part, and it's the same on the phone.
 - **Find (Ctrl+F)**: in the chat, or in the file in **Preview** when you were last there (also
   the 🔍 buttons). Every match is lit; Enter or F3 goes to the next, Shift+Enter back, Esc
   closes. Folded steps aren't searched.

@@ -58,7 +58,7 @@ def test_a_pdf_comes_as_data_and_other_files_only_by_name(tmp_path):
     assert shown["name"] == "code.zip" and "data" not in shown and "text" not in shown
 
 
-# ----- stories 247 and 249: the page's helpers, run in Node -----
+# ----- story 249: the page's helpers, run in Node (247's are in test_replies_js.py) -----
 
 
 def _functions(*names: str) -> str:
@@ -68,35 +68,13 @@ def _functions(*names: str) -> str:
         match = re.search(rf"\n  function {name}\(.*?\n  }}\n", source, re.S)
         assert match, name
         found.append(match.group(0))
-    return "const QUOTE_CHARS = 1500;\n" + "\n".join(found)
+    return "\n".join(found)
 
 
 def node(script: str):
     done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
-def test_a_reply_goes_with_its_quote_first_and_comes_back_apart():
-    got = node(
-        _functions("quoted", "withQuote", "splitQuote")
-        + """
-const sent = withQuote("Yes, add that test", "a day where\\nevery hour is missing");
-const atFirst = withQuote("@opus add it", "the empty day");
-console.log(JSON.stringify({
-  sent, again: withQuote(sent, "a day where\\nevery hour is missing"),
-  split: splitQuote(sent), atFirst, plain: splitQuote("no quote here"),
-}));
-"""
-    )
-    assert got["sent"] == "> a day where\n> every hour is missing\n\nYes, add that test"
-    assert got["again"] == got["sent"]  # a resend doesn't quote twice
-    assert got["split"]["quote"] == "a day where\nevery hour is missing"
-    assert got["split"]["rest"] == "Yes, add that test"
-    assert got["split"]["offset"] == len(got["sent"]) - len("Yes, add that test")
-    assert got["atFirst"] == "@opus add it\n\n> the empty day"  # the model's name stays first
-    assert got["plain"] == {"quote": "", "rest": "no quote here", "offset": 0}
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")

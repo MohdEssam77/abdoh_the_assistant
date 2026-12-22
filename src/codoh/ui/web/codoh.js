@@ -119,7 +119,7 @@
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
-    openGroups: new Set(), closedGroups: new Set(), quote: null,
+    openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
     treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
@@ -725,12 +725,9 @@
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
-        const parts = splitQuote(item.text);
-        const shifted = (item.mentions || []).filter((m) => m.at >= parts.offset).map((m) => ({ ...m, at: m.at - parts.offset }));
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}` },
           el("div", { class: "cx-bubble" },
-            parts.quote ? quoteNode(parts.quote) : null,
-            userText(parts.rest, parts.quote ? shifted : item.mentions),
+            ...saidNodes(item.text, item.mentions),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("button", { class: "cx-msg-att", type: "button",
                 title: `${a.rel || a.name}: click to open it`, onclick: () => viewAttachment(a) },
@@ -874,48 +871,41 @@
     return agentShown || agentName(by.agent) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by.agent)} · ${plan}`;
   }
 
-  /* ---------- replying to part of an answer (story 247) ----------
-     Select words in an answer and press Reply: the message goes with them as a quote ("> …"
-     lines first, then what you wrote), which every agent reads as "about this part". */
+  /* ---------- replying to parts of an answer (story 247) ----------
+     Select words in an answer and press Reply: they go in the message box, with the cursor under
+     them. Select more, and they go below what you wrote on the first ones, and so on
+     (abdoh_core/web/replies.js). The message has them as quotes ("> …" lines), which every agent
+     reads as "about this part". */
 
-  const QUOTE_CHARS = 1500;
-
-  function quoted(text) {
-    const lines = String(text || "").trim().slice(0, QUOTE_CHARS).split(/\r?\n/).map((l) => `> ${l}`.trimEnd());
-    return lines.join("\n");
-  }
-
-  /* The message with its quote: first, unless it starts with "@" (a model's name stays first). */
-  function withQuote(text, quote) {
-    if (!quote || text.includes(quoted(quote))) return text;  // already with it (a resend)
-    if (/^\s*@/.test(text)) return `${text}\n\n${quoted(quote)}`;
-    return `${quoted(quote)}\n\n${text}`;
-  }
-
-  /* A sent message's leading quote, and the rest (with how far it moved). */
-  function splitQuote(text) {
-    const m = String(text || "").match(/^((?:>[^\n]*(?:\n|$))+)\n*/);
-    if (!m) return { quote: "", rest: String(text || ""), offset: 0 };
-    const quote = m[1].split("\n").map((l) => l.replace(/^> ?/, "")).join("\n").trim();
-    return { quote, rest: String(text).slice(m[0].length), offset: m[0].length };
-  }
+  const RP = window.CodohReplies;
 
   function quoteNode(quote) {
-    return el("div", { class: "cx-quote" }, icon("quote", "small"), el("span", {}, quote));
+    const node = el("div", { class: "cx-quote", title: "Click to see all of it", onclick: () => node.classList.toggle("open") },
+      icon("quote", "small"), el("span", {}, quote));
+    return node;
   }
 
-  function setQuote(text) {
-    C.quote = text ? String(text).trim().slice(0, QUOTE_CHARS) : null;
-    const strip = $("#cx-quote");
-    if (strip) {
-      strip.hidden = !C.quote;
-      strip.replaceChildren(...(C.quote ? [icon("quote", "small"),
-        el("span", { class: "cx-quote-text" }, C.quote),
-        el("button", { type: "button", class: "cx-icon-btn", title: "Don't reply to this", onclick: () => setQuote(null) }, icon("x", "small"))] : []));
-    }
-    if (C.quote) focusComposer();
-    updateSend();
+  /* What was said: the parts it answers, each with the words on it below. */
+  function saidNodes(text, mentions) {
+    return RP.split(text).flatMap((part) => {
+      const mine = (mentions || []).filter((m) => m.at >= part.at && m.at < part.at + part.text.length).map((m) => ({ ...m, at: m.at - part.at }));
+      return [part.quote ? quoteNode(part.quote) : null, part.text ? el("div", { class: "cx-said" }, ...[userText(part.text, mine)].flat()) : null];
+    });
   }
+
+  /* While it dictates, what was said so far stays with the part above, and the dictation goes on
+     under the new one. */
+  async function replyTo(text) {
+    const talking = C.dictating;
+    if (talking) await finishDictation(false);
+    if (!C.reply) return;
+    C.reply.add(text);
+    if (talking) toggleDictation();
+  }
+
+  /* What's in the message box: the whole message, and only the words written in it. */
+  const typedMessage = () => (C.reply ? C.reply.message() : "");
+  const typedWords = () => (C.reply ? C.reply.words().join("\n").trim() : "");
 
   /* The cursor in the message box, at the end: you can type at once (story 258). */
   function focusComposer() {
@@ -945,9 +935,10 @@
     if (!answer || !text) { hideReplyButton(); return; }
     const rect = range.getBoundingClientRect();
     hideReplyButton();
-    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button", title: "Reply to the selected words",
+    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button",
+      title: C.reply && C.reply.any() ? "Reply to these words too: they go below what you wrote" : "Reply to the selected words",
       onmousedown: (e) => e.preventDefault(),  // the selection stays
-      onclick: () => { window.getSelection().removeAllRanges(); hideReplyButton(); setQuote(text); } },
+      onclick: () => { window.getSelection().removeAllRanges(); hideReplyButton(); replyTo(text); } },
     icon("quote", "small"), "Reply");
     button.style.left = `${Math.max(8, Math.min(window.innerWidth - 100, rect.left + rect.width / 2 - 40))}px`;
     button.style.top = `${Math.max(8, rect.top - 40)}px`;
@@ -1983,7 +1974,7 @@
       if (res && res.needs_download && window.openCodohSettings) window.openCodohSettings("voice");
       return;
     }
-    if (C.tidying) dropTidy();
+    if (tidyHere()) dropTidy();
     C.dictating = true;
     C.dictateStart = Date.now();
     const box = $("#cx-input");
@@ -2030,41 +2021,69 @@
   }
 
   /* The orchestrator makes what was said a clean message; meanwhile it shimmers, grey. Typing,
-     Escape or a new dictation drop it: the words as heard stay. */
+     Escape or a new dictation drop it: the words as heard stay. Each part of a reply has its own,
+     so it goes on while the next part is written. */
   async function tidyDictation(raw) {
     const box = $("#cx-input");
-    if (!box || !C.pending) return;
-    const token = (C.tidyToken = (C.tidyToken || 0) + 1);
-    C.tidying = true;
+    if (!box || !C.pending || !C.reply) return;
+    const job = { part: C.reply.current(), start: C.pending.start, end: C.pending.end };
+    C.tidies.add(job);
     drawMirror(box);
     updateSend();
     const late = new Promise((resolve) => setTimeout(() => resolve(null), 9000));
     const res = await Promise.race([call("codoh_tidy_dictation", raw), late]);
-    if (token !== C.tidyToken || !C.pending || !box.isConnected) return;
-    const p = C.pending;
-    if (res && res.ok && res.text && box.value.slice(p.start, p.end) === raw) {
-      box.value = `${box.value.slice(0, p.start)}${res.text}${box.value.slice(p.end)}`;
-      const caret = p.start + res.text.length;
-      box.setSelectionRange(caret, caret);
-      box.style.height = "auto";
-      box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    if (!C.tidies.has(job) || !box.isConnected) { C.tidies.delete(job); return; }
+    C.tidies.delete(job);
+    const here = C.reply.current() === job.part;
+    const had = here ? box.value : job.part.text;
+    job.part.busy = false;
+    if (res && res.ok && res.text && had.slice(job.start, job.end) === raw) {
+      const now = `${had.slice(0, job.start)}${res.text}${had.slice(job.end)}`;
+      if (here) {
+        box.value = now;
+        const caret = job.start + res.text.length;
+        box.setSelectionRange(caret, caret);
+        box.style.height = "auto";
+        box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+      } else job.part.text = now;
     }
+    if (!here) C.reply.redraw();
     finishTidy(box);
   }
 
+  /* The tidy-up of the part being written, if one runs. */
+  const tidyHere = () => [...C.tidies].find((job) => C.reply && job.part === C.reply.current()) || null;
+
   function dropTidy() {
-    C.tidyToken = (C.tidyToken || 0) + 1;
+    C.tidies.delete(tidyHere());
+    C.sendWhenTidy = false;
     const box = $("#cx-input");
-    if (box) finishTidy(box, false);
+    if (box) finishTidy(box);
   }
 
-  function finishTidy(box, sendNow = true) {
-    C.tidying = false;
-    C.pending = null;
-    const go = sendNow && C.sendWhenTidy;
-    C.sendWhenTidy = false;
+  function finishTidy(box) {
+    if (!tidyHere()) C.pending = null;
     typedChanged(box);
-    if (go && (box.value.trim() || C.attachments.length)) send(box.value, C.running ? C.route : "");
+    if (C.tidies.size || !C.sendWhenTidy) return;
+    C.sendWhenTidy = false;
+    sendTyped(C.running ? C.route : "");
+  }
+
+  /* Another part of the reply is written from here on: a tidy-up that runs goes on in its place. */
+  function leavePart() {
+    const job = tidyHere();
+    if (job) job.part.busy = true;
+    C.pending = null;
+  }
+
+  function partChanged(box) {
+    const job = tidyHere();
+    if (job) job.part.busy = false;
+    C.pending = job ? { start: job.start, end: job.end } : null;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    typedChanged(box);
+    closeMentions();
   }
 
   async function finishDictation(cancel = false) {
@@ -2127,30 +2146,30 @@
     box.addEventListener("keydown", (e) => {
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
-      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e, box)) return;
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidying) {  // sent when the tidy-up is in
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e)) return;
+      if (!C.dictating && C.reply.key(e)) return;
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidies.size) {  // sent when the tidy-up is in
         e.preventDefault();
         C.sendWhenTidy = true;
         updateSend();
         return;
       }
-      if (e.key === "Escape" && C.tidying) { e.preventDefault(); dropTidy(); return; }
+      if (e.key === "Escape" && tidyHere()) { e.preventDefault(); dropTidy(); return; }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {  // while it works: the route pill's way (story 240)
         e.preventDefault();
-        if (C.running && (e.ctrlKey || e.metaKey)) send(box.value, "steer");
-        else if (C.running && e.altKey) send(box.value, "after");
-        else send(box.value, C.running ? C.route : "");
+        sendTyped(!C.running ? "" : e.ctrlKey || e.metaKey ? "steer" : e.altKey ? "after" : C.route);
       }
       if (e.key === "Escape" && C.dictating) { e.preventDefault(); finishDictation(true); return; }
       if (e.key === "Escape" && C.running) { e.preventDefault(); stop(true); }
     });
+    const above = el("div", { class: "cx-parts-side" }), below = el("div", { class: "cx-parts-side" });
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
-      el("div", { class: "cx-quote-bar", id: "cx-quote", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-ctx-hint", id: "cx-ctx-hint", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
-      el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box),
+      el("div", { class: "cx-parts", id: "cx-parts" }, above,
+        el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box), below),
       el("div", { class: "cx-bar", id: "cx-bar" },
         el("div", { class: "cx-bar-left" },
           el("button", { class: "cx-pill", id: "cx-model-pill", type: "button", onclick: modelMenu }),
@@ -2171,8 +2190,8 @@
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
-          if (C.tidying) { C.sendWhenTidy = true; updateSend(); return; }
-          if (C.running && !box.value.trim() && !C.attachments.length) stop(); else send(box.value, C.running ? C.route : "");
+          if (C.tidies.size) { C.sendWhenTidy = true; updateSend(); return; }
+          if (C.running && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
         } }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
@@ -2184,13 +2203,17 @@
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) uploadBrowserFiles(e.dataTransfer.files);
     });
     const footer = el("footer", { class: "cx-composer" }, wrap);
+    C.tidies.clear();
+    C.sendWhenTidy = false;
+    C.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "cx", paint: marked,
+      locked: () => C.dictating || box.readOnly, leave: leavePart, changed: () => partChanged(box) });
     fillPills(footer);
     if (C.barWatch) C.barWatch.disconnect();
     if (window.ResizeObserver) {
       C.barWatch = new ResizeObserver(() => requestAnimationFrame(fitBar));
       C.barWatch.observe(wrap);
     }
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); setQuote(C.quote); markBoxMore(); fitBar(); });
+    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); markBoxMore(); fitBar(); });
     return footer;
   }
 
@@ -2355,7 +2378,7 @@
     const button = $("#cx-send");
     const box = $("#cx-input");
     if (!button || !box) return;
-    const typed = Boolean(box.value.trim() || C.attachments.length);
+    const typed = Boolean(typedWords() || C.attachments.length);
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop
@@ -2376,7 +2399,8 @@
       pill.replaceChildren(icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small"));
       pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
     }
-    box.placeholder = C.running ? "Codoh is working… add to the task, ask, or queue what's next"
+    box.placeholder = C.reply && C.reply.current().quote ? "Write about this part… or select another one to add it below"
+      : C.running ? "Codoh is working… add to the task, ask, or queue what's next"
       : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files, / for commands)`;
     refit();
   }
@@ -2427,8 +2451,9 @@
   /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
   function typedChanged(box) {
     updateSend();
-    cloudHint(box.value);
-    const found = drawMirror(box);
+    cloudHint(typedWords());
+    drawMirror(box);
+    const found = C.reply ? C.reply.words().flatMap((text) => MN.spans(text, knownPath)) : [];
     const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
     const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));
     if (key(pointed) !== key(C.pointed || [])) { C.pointed = pointed; renderAttachments(); }
@@ -2445,33 +2470,38 @@
     if (pend) {
       mirror.replaceChildren(v.slice(0, pend.start), el("span", { class: "cx-pending" }, v.slice(pend.start, pend.end)), `${v.slice(pend.end)}\n`);
     } else {
-      const parts = [];
-      let at = 0;
-      for (const m of found) {
-        parts.push(v.slice(at, m.start), el("mark", {}, v.slice(m.start, m.end)));
-        at = m.end;
-      }
-      parts.push(`${v.slice(at)}\n`);
-      mirror.replaceChildren(...parts);
+      mirror.replaceChildren(...marked(v, found), "\n");
     }
     const wrap = mirror.parentElement;
     if (wrap) {
       wrap.classList.toggle("pending", Boolean(pend));
-      wrap.classList.toggle("tidying", Boolean(pend && C.tidying));
+      wrap.classList.toggle("tidying", Boolean(pend && tidyHere()));
     }
     mirror.scrollTop = box.scrollTop;
     box.classList.toggle("has-mentions", !pend && found.length > 0);
     return found;
   }
 
+  /* Words with their mentions marked. */
+  function marked(text, found = MN.spans(text, knownPath)) {
+    const nodes = [];
+    let at = 0;
+    for (const m of found) {
+      nodes.push(text.slice(at, m.start), el("mark", {}, text.slice(m.start, m.end)));
+      at = m.end;
+    }
+    nodes.push(text.slice(at));
+    return nodes;
+  }
+
   /* A chip's ×: its mention leaves the message. */
   function dropMention(m) {
     const box = $("#cx-input");
-    if (!box) return;
-    const now = MN.spans(box.value, knownPath).find((x) => x.path === m.path && x.from === m.from && x.to === m.to);
-    if (!now) return;
-    box.value = (box.value.slice(0, now.start) + box.value.slice(now.end).replace(/^ /, "")).replace(/^\s+/, "");
-    typedChanged(box);
+    if (!box || !C.reply) return;
+    C.reply.edit((text) => {
+      const now = MN.spans(text, knownPath).find((x) => x.path === m.path && x.from === m.from && x.to === m.to);
+      return now ? (text.slice(0, now.start) + text.slice(now.end).replace(/^ /, "")).replace(/^\s+/, "") : null;
+    });
     box.focus();
   }
 
@@ -3008,8 +3038,7 @@
       const res = await call("codoh_rewind", chatId, item.id, withFiles);
       if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
       await openChat(chatId, { force: true });
-      const box = $("#cx-input");
-      if (box) { box.value = res.text || ""; box.dispatchEvent(new Event("input")); box.focus(); }
+      if (C.reply) C.reply.set(res.text || "", true);
       undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
         async () => {
           const back = await call("codoh_rewind_undo", chatId, res.undo);
@@ -5547,7 +5576,7 @@
       return;
     }
     const leaving = $("#cx-input");
-    if (C.chatId && leaving) keepDraft(C.chatId, leaving.value);  // its draft waits for it (story 313)
+    if (C.chatId && leaving) keepDraft(C.chatId, typedMessage());  // its draft waits for it (story 313)
     C.recall = null;
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
@@ -5570,7 +5599,7 @@
     folderGit(C.chat.folder);
     const input = $("#cx-input");
     const draft = takeDraft(id);
-    if (input && draft && !input.value) { input.value = draft; input.dispatchEvent(new Event("input")); closeMentions(); }
+    if (input && draft && !typedMessage()) C.reply.set(draft);
     if (input) input.focus();
     schedule();
     window.dispatchEvent(new CustomEvent("codoh:chat-opened", { detail: { id, folder: C.chat.folder } }));  // mods (story 325)
@@ -5608,30 +5637,27 @@
 
   /* ↑ in an empty box: the message before; ↓: the one after, then the empty box again. While
      a recalled message is in the box as it was, ↑↓ go on through them; typing ends it. */
-  function recallKey(e, box) {
+  function recallKey(e) {
     const r = C.recall;
-    const recalling = r && r.chatId === C.chatId && box.value === r.text;
+    const recalling = r && r.chatId === C.chatId && typedMessage() === r.text;
     if (e.key === "ArrowUp") {
-      if (!recalling && box.value !== "") return false;  // the caret moves, as in any box
+      if (!recalling && typedMessage() !== "") return false;  // the caret moves, as in any box
       const list = recalling ? r.list : earlierPrompts();
       const at = recalling ? r.at + 1 : 0;
       e.preventDefault();
-      if (at < list.length) showRecalled(box, list, at);
+      if (at < list.length) showRecalled(list, at);
       return true;
     }
     if (!recalling) return false;
     e.preventDefault();
-    if (r.at === 0) { C.recall = null; box.value = ""; box.dispatchEvent(new Event("input")); closeMentions(); }
-    else showRecalled(box, r.list, r.at - 1);
+    if (r.at === 0) { C.recall = null; C.reply.clear(); }
+    else showRecalled(r.list, r.at - 1);
     return true;
   }
 
-  function showRecalled(box, list, at) {
-    C.recall = { chatId: C.chatId, list, at, text: list[at] };
-    box.value = list[at];
-    box.dispatchEvent(new Event("input"));
-    closeMentions();  // a recalled "@file" or "/command" doesn't open its list
-    box.setSelectionRange(box.value.length, box.value.length);
+  function showRecalled(list, at) {
+    C.reply.set(list[at], true);  // a recalled "@file" or "/command" doesn't open its list
+    C.recall = { chatId: C.chatId, list, at, text: typedMessage() };
   }
 
   async function folderGit(folder) {
@@ -5713,11 +5739,9 @@
   }
 
   function pendingNode(text, attachments = []) {
-    const parts = splitQuote(text);
     return el("div", { class: "cx-msg user routed deciding sending" },
       el("div", { class: "cx-bubble" },
-        parts.quote ? quoteNode(parts.quote) : null,
-        userText(parts.rest),
+        ...saidNodes(text),
         attachments.length
           ? el("div", { class: "cx-msg-atts" }, attachments.map((a) => el("span", { class: "cx-msg-att" },
             icon(a.kind === "image" ? "image" : "file", "small"), a.name)))
@@ -5918,7 +5942,7 @@
         el("small", { class: "cx-queue-n" }, q.now ? "Next" : `#${n + 1}`),
         q.target ? el("span", { class: "cx-queue-target", title: `Queued for ${q.target.name}` },
           el("span", { class: `cx-dot ${q.target.agent || q.target.account}` }), q.target.name) : null,
-        el("span", { class: "cx-queue-text", title: q.id ? "Double-click to edit" : "", ondblclick: (e) => q.id && editQueued(e.currentTarget, q) }, q.text),
+        el("span", { class: "cx-queue-text", title: `${q.text}${q.id ? "\n\nDouble-click to edit" : ""}`, ondblclick: (e) => q.id && editQueued(e.currentTarget, q) }, ...queueWords(q.text)),
         (q.attachments || []).length ? el("small", {}, `+${q.attachments.length} file${q.attachments.length === 1 ? "" : "s"}`) : null,
         q.id && !q.now && C.running ? el("button", { class: "cx-icon-btn", type: "button", title: "Send now: add it to the running task",
           onclick: async () => { const r = await call("codoh_queue_send_now", C.chatId, q.id); if (r && !r.ok && r.error) toast(r.error, true); poll(true); } }, icon("bolt", "small")) : null,
@@ -5942,6 +5966,13 @@
     strip.replaceChildren(...nodes);
   }
 
+  /* A queued message in one line: what was said, and how many parts of an answer it's about. */
+  function queueWords(text) {
+    const { quotes, words } = RP.brief(text);
+    if (!quotes) return [text];
+    return [el("span", { class: "cx-queue-quotes" }, icon("quote", "small"), quotes > 1 ? String(quotes) : null), words];
+  }
+
   /* While it's edited the message waits: the reply ending doesn't send the queue until the
      edit is kept (Enter, or clicking away) or dropped (Esc). */
   function editQueued(span, q) {
@@ -5956,7 +5987,7 @@
       const text = input.value.trim();
       if (input.isConnected) input.replaceWith(span);
       if (keep && text && text !== q.text) {
-        span.textContent = text;
+        span.replaceChildren(...queueWords(text));
         const r = await call("codoh_queue_edit", chatId, q.id, text);
         if (r && !r.ok && r.error) toast(r.error, true);
       } else {
@@ -6006,29 +6037,36 @@
     schedule();
   }
 
-  async function send(text, route = "") {
+  /* What's in the message box, sent. */
+  function sendTyped(route = "") {
+    if (!C.chatId || !C.reply || (!typedWords() && !C.attachments.length)) return Promise.resolve();
+    const text = typedMessage().trim();
+    if (!C.attachments.length && !C.reply.any() && slashTyped(text)) return Promise.resolve();
+    return send(text, route, true);
+  }
+
+  /* A message to the agent. `typed`: it's what the box has, which goes empty (and gets it back
+     when it can't be sent). */
+  async function send(text, route = "", typed = true) {
     const raw = String(text || "").trim();
-    if ((!raw && !C.attachments.length) || !C.chatId) return;
-    if (!C.attachments.length && !C.quote && slashTyped(raw)) return;
+    if (!C.chatId || (!raw && !typed)) return;
     const chatId = C.chatId;
-    const quote = C.quote;
-    const fullText = withQuote(raw, quote);
     const input = $("#cx-input");
-    const prevInput = input ? input.value : "";
-    const attachments = [...C.attachments];
+    const attachments = typed ? [...C.attachments] : [];
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
     const how = C.running && !target && route && route !== "auto" ? route : "";
 
     // Move the prompt out of the input box right away into a dotted "Deciding…" bubble until
     // the backend returns the real sent item, plan box, or route.
-    if (input) { input.value = ""; input.style.height = "auto"; typedChanged(input); }
-    C.attachments = [];
-    renderAttachments();
-    if (quote) setQuote(null);
-    updateSend();
+    if (typed) {
+      if (input) C.reply.clear();
+      C.attachments = [];
+      renderAttachments();
+      updateSend();
+    }
 
-    const bareMention = !attachments.length && !quote && /^@\S+$/.test(raw);
-    const entry = bareMention ? null : { chatId, node: pendingNode(fullText, attachments), done: false };
+    const bareMention = !attachments.length && /^@\S+$/.test(raw);
+    const entry = bareMention ? null : { chatId, node: pendingNode(raw, attachments), done: false };
     const removeEntry = () => {
       if (!entry) return;
       C.sending = C.sending.filter((s) => s !== entry);
@@ -6036,15 +6074,8 @@
     };
     const restoreComposer = () => {
       if (C.chatId !== chatId) return;
-      const box = $("#cx-input");
-      if (box && !box.value) {
-        box.value = prevInput || raw;
-        box.style.height = "auto";
-        box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
-        typedChanged(box);
-      }
-      if (!C.attachments.length && attachments.length) { C.attachments = attachments; renderAttachments(); }
-      if (!C.quote && quote) setQuote(quote);
+      if (typed && C.reply && !typedMessage()) C.reply.set(raw);
+      if (typed && !C.attachments.length && attachments.length) { C.attachments = attachments; renderAttachments(); }
       const thread = $("#cx-thread");
       if (thread && !C.items.size && !C.sending.some((s) => s.chatId === chatId) && !$("#cx-start")) {
         thread.append(emptyThread());
@@ -6060,12 +6091,12 @@
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
     }
 
-    const result = await call("codoh_send", chatId, fullText, attachments, target, how);
+    const result = await call("codoh_send", chatId, raw, attachments, target, how);
     if (!result) { removeEntry(); restoreComposer(); return; }
     if (!result.ok && (result.choices || []).length) {
       removeEntry();
       restoreComposer();
-      whichModel(result, fullText);
+      whichModel(result, raw, typed);
       return;
     }
     if (!result.ok) {
@@ -6095,11 +6126,11 @@
 
   /* "@gpt fix it" and it's not clear which: the models it may be, and the message goes to the
      one picked. */
-  function whichModel(result, text) {
+  function whichModel(result, text, typed) {
     const anchor = $("#cx-send") || $("#cx-input");
     popover(anchor, [{ title: "Which one?", options: result.choices.map((m) => ({
       label: m.name, line: paidBy(m), dot: m.agent,
-      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`)),
+      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`), "", typed),
     })) }]);
   }
 
@@ -6252,14 +6283,14 @@
     closeList: closeMenu,
     /* Text waiting in the message box (a theme's chat starts with it): the user goes on typing. */
     draft: (text, chatId = "", tries = 0) => {
-      const input = $("#cx-input");
-      const ready = input && C.chat && (!chatId || (C.chat.id === chatId && C.chatId === chatId));
+      const ready = $("#cx-input") && C.reply && C.chat && (!chatId || (C.chat.id === chatId && C.chatId === chatId));
       if (!ready) { if (tries < 40) setTimeout(() => window.Codoh.draft(text, chatId, tries + 1), 80); return; }
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.focus();
-      input.setSelectionRange(text.length, text.length);
+      C.reply.set(text, true);
     },
+    /* What's in the message box now. */
+    typed: typedMessage,
+    /* A part of an answer in the message box, as Reply puts it (the demo, scripts). */
+    replyTo,
     open: (id) => {
       if (id) {
         C.chatId = id;
