@@ -356,6 +356,7 @@ class Chat:
             elif item.get("kind") == "side" and item.get("state") == "thinking":
                 item["state"] = "failed"
                 item["text"] = item.get("text") or "That answer was cut short."
+        self.sent: tuple | None = None  # what the agent was told last: (text, its files)
         self.section = ""  # the step running now (its header item): its items go under it
         self.workers: dict[str, dict] = {}  # section_id -> parallel worker state (Story 223)
         run = self.run
@@ -3052,6 +3053,7 @@ class Codoh:
         step: its handoff has what it needs)."""
         from codoh.engine import attachments as codoh_attachments
 
+        chat.sent = (text, attachments)
         place, told = where.LOCAL, ""
         if join:  # steps work in your folder, one after the other
             place, told = self._place(chat, text)
@@ -5125,17 +5127,16 @@ class Codoh:
                     resend_text, resend_att = resend, None
                 self._run(chat, resend_text, join=not chat.section, attachments=resend_att)
 
-    def _done(self, chat: Chat, event: dict) -> str | None:
-        """The reply ended. Returns the message to send again when the chat moved to another
-        plan because its limit ran out."""
+    def _done(self, chat: Chat, event: dict) -> tuple | None:
+        """The reply ended. Returns the message to send again, with its files, when the chat
+        moved to another plan because its limit ran out."""
         self._settle(chat, event)
         if event.get("stopped"):
             chat.add("note", text="Stopped.")
         elif event.get("limit") and (target := self._limit_reached(chat, event)) is not None:
-            last = next((i for i in reversed(chat.items) if i.get("kind") == "user"), None)
             self._move(chat, target, "", note=self._moved_text(chat.data["account"], target))
             self._save(chat)
-            return last.get("text") if last else None
+            return chat.sent
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
