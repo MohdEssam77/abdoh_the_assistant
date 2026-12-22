@@ -28,6 +28,7 @@ def test_browser_check_reads_a_page_and_says_so(tmp_path, monkeypatch, capsys):
             self.closed = True
 
     monkeypatch.setenv("ABDOH_HOME", str(tmp_path))
+    monkeypatch.setattr("abdoh.cli.setup_logging", lambda *a, **k: None)  # not the real log
     monkeypatch.setattr(engine, "PlaywrightBackend", Backend)
     assert main(["browser-check"]) == 0
     assert "msedge): it works" in capsys.readouterr().out

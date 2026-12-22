@@ -17,6 +17,26 @@ def app_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_log_left_behind():
+    """A test that sets up logging (Abdoh's or Codoh's start) leaves nothing on the root logger:
+    one test once left a handler on the user's real ~/.abdoh/abdoh.log, and every later test
+    wrote into it."""
+    import logging
+
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield
+    for handler in list(root.handlers):
+        if handler not in handlers:
+            root.removeHandler(handler)
+            handler.close()
+    for handler in handlers:
+        if handler not in root.handlers:
+            root.addHandler(handler)
+    root.setLevel(level)
+
+
+@pytest.fixture(autouse=True)
 def no_real_key_presses(monkeypatch):
     """Tests never press real keys: a media key changes this computer's volume."""
     if sys.platform == "win32":
