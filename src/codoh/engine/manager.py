@@ -4385,11 +4385,7 @@ class Codoh:
             chat.section = ""
             chat.add("note", text=f"Skipped step {n + 1}.")
             self._bump_card(chat, header)
-            after = self._next_step(run, n)
-            if after is None:
-                self._finish_run(chat, run)
-                return None
-            return self._step_begin(chat, run, after)
+            return self._go_on(chat, run, n)
         if event.get("stopped"):
             self._next_queued(chat, stopped=True)
             step["state"] = header["state"] = "stopped"
@@ -4431,12 +4427,16 @@ class Codoh:
         return self._after_step(chat, run, n, header)
 
     def _after_step(self, chat: Chat, run: dict, n: int, header: dict):
-        """A step is done: the next one begins (its handoff, or launches a parallel stage),
-        or the run ends (None)."""
+        """A step is done: the run goes on."""
         from abdoh_core.ai import health
 
         health.worked(HEALTH.get(chat.data["account"], ""))
         self._bump_card(chat, header)
+        return self._go_on(chat, run, n)
+
+    def _go_on(self, chat: Chat, run: dict, n: int):
+        """After step `n`: the next one begins (its handoff, or launches a parallel stage), or
+        the run ends (None)."""
         after = self._next_step(run, n)
         if after is None:
             self._finish_run(chat, run)
