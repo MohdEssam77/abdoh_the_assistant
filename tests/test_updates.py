@@ -90,6 +90,38 @@ def test_check_asks_at_most_once_a_day(tmp_path):
     assert len(asked) == 3
 
 
+def test_a_check_while_offline_forgets_nothing_and_is_made_again(tmp_path):
+    """Started before the Wi-Fi was up, it counted as today's check: a newer Abdoh, also one it
+    had found already, wasn't mentioned until the next day."""
+    clock = [1000.0]
+    online = [True]
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        if not online[0]:
+            raise OSError("getaddrinfo failed")
+        return release("v9.0.0")
+
+    state = tmp_path / "update.json"
+    check = lambda: check_for_update("0.3.0", fetch, state, now=lambda: clock[0])  # noqa: E731
+    assert check()["version"] == "9.0.0"
+    clock[0] += 25 * 3600
+    online[0] = False
+    assert check()["version"] == "9.0.0"  # still known
+    clock[0] += 600
+    assert check()["version"] == "9.0.0" and len(asked) == 2  # not at every look
+    clock[0] += 3600
+    online[0] = True
+    assert check()["version"] == "9.0.0" and len(asked) == 3  # but an hour later
+
+
+def test_a_check_dated_in_the_future_isnt_todays(tmp_path):
+    state = tmp_path / "update.json"  # the clock was wrong then
+    state.write_text(json.dumps({"checked_at": 9e12, "latest": None}))
+    assert check_for_update("0.3.0", lambda url: release("v9.0.0"), state)["version"] == "9.0.0"
+
+
 def test_no_update_when_current_or_broken_state(tmp_path):
     state = tmp_path / "update.json"
     state.write_text("{not json")
