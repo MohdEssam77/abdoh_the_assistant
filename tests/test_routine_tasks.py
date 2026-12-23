@@ -442,6 +442,50 @@ def test_a_step_on_a_site_that_asks_first_waits_with_the_rest(tmp_path, server):
     assert daemon.held_for(r.id) == [] and daemon.browser_waiting() is None
 
 
+def test_a_task_goes_on_when_the_ais_limit_resets(tmp_path, server):
+    from abdoh.claude.brain import BrainError
+    from abdoh_core.ai.chain_util import clock
+
+    class Limited(FakeBrain):
+        used_up = True
+
+        def stream(self, prompt, image=None):
+            if self.used_up and not self.replies:
+                raise BrainError("Claude's limit is used up.", limit=True, resets_at=reset)
+            yield from super().stream(prompt, image)
+
+    reset = NOW.timestamp() + 3 * 3600
+    daemon = make(tmp_path, server)
+    brain = daemon.router.brain = Limited([])
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert alert.message == (
+        "I couldn't do “Find buyers”: Claude's limit is used up. "
+        f"I'll try again at {clock(reset + 60)}."
+    )
+    assert store.get(r.id).next_at == reset + 60  # not next Monday
+
+    # it had begun: what it holds waits, and it goes on from there
+    page = 'ACTION connector: repo | create_page | {"title": "%s"} | add the page %s'
+    brain.replies = [page % ("Buyers", "Buyers")]
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert alert.message.startswith("I had to stop halfway: Claude's limit is used up.")
+    assert alert.message.endswith(f"1 thing waits for your OK. I'll go on at {clock(reset + 60)}.")
+    assert store.get(r.id).next_at == reset + 60 and store.get(r.id).status == "active"
+    brain.used_up = False
+    brain.replies = [page % ("Sellers", "Sellers"), "Both pages are ready and wait for your OK."]
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=4))
+    assert "Waits for the user's OK already: repo: add the page Buyers" in brain.prompts[-2]
+    both = ["repo: add the page Buyers", "repo: add the page Sellers"]
+    assert [h["question"] for h in daemon.held_for(r.id)] == both
+    assert datetime.fromtimestamp(store.get(r.id).next_at).weekday() == 0  # next Monday
+    brain.replies = ["Nothing new this week, so there is nothing for you to do."]
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(days=7))
+    assert daemon.held_for(r.id) == []  # a new run's only
+
+
 def test_what_waits_for_your_ok_and_codohs_notices_dont_mix(tmp_path, server):
     """They shared one variable: a notice of Codoh's threw away what waited, and what waited kept
     the music paused and Abdoh's own notices unsaid."""

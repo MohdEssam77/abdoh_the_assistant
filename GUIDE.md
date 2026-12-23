@@ -1527,7 +1527,9 @@ the routines found comes as one summary. When a site wants you to sign in again,
 pauses and tells you once: press **Sign in again**, sign in, close the window, and it goes on.
 While the window is open on a site's profile, its checks wait. Routines are listed on the Browser
 page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
-routine". "What are my deadlines?" is answered from what they last saw. Kept in
+routine". A daily or weekly routine that couldn't run (no internet, your AI's limit used up) is
+tried again when the limit resets, or half an hour, two and six hours later, instead of a day or a
+week later; if that doesn't help either, Abdoh tells you why. "What are my deadlines?" is answered from what they last saw. Kept in
 `routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
 
 **Add a routine.** On the Browser page, **Add a routine** opens the same dialog as **Edit**: what
@@ -1566,7 +1568,8 @@ report** opens the latest.
   replaces it.
 - What it reads (web pages, emails, messages) never lets it do more than you allowed.
 - It remembers what earlier runs found and did ("wrote to Acme's CEO"), so it doesn't repeat
-  itself. "What did the buyers routine find?" shows its last report.
+  itself. When the AI's limit runs out halfway, you hear what was done and what waits, and it goes
+  on from there when the limit resets. "What did the buyers routine find?" shows its last report.
 - A task runs at most hourly, each on its own (the routines that only watch don't wait for it);
   **Run now** tries one before its first time comes. With an AI that has no tools of its own
   (ChatGPT plan, API keys), its account's agent does the web part.

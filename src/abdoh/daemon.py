@@ -3579,7 +3579,8 @@ class Daemon:
             state.memory = _keep_last(f"{state.memory}\n{stamp}: {result.memory}".strip(), 4000)
         state.reports = [*state.reports, {"at": time.time(), "file": str(path or ""),
                                           "summary": result.summary}][-REPORTS_KEPT:]  # fmt: skip
-        self.held_back.set(routine.id, result.held)
+        self.held_back.set(routine.id, result.held, keep=state.halfway)
+        state.halfway = result.halfway
         details = result.report
         if result.held:
             details += "\n\n**Waiting for your OK:**\n" + "\n".join(
@@ -3587,7 +3588,8 @@ class Daemon:
         log.info("Routine %s: done (%d done, %d drafts, %d held)", routine.name,
                  len(result.done), result.drafts, len(result.held))  # fmt: skip
         return RoutineCheckResult(ok=True, summary=result.summary, news=result.summary,
-                                  details=details, file=str(path or ""))  # fmt: skip
+                                  details=details, file=str(path or ""), halfway=result.halfway,
+                                  resets_at=result.resets_at)  # fmt: skip
 
     def _reports_folder(self) -> Path:
         """Documents\\Abdoh\\Routines (beside the saved boards)."""

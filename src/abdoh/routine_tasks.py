@@ -174,10 +174,14 @@ class HeldBack:
         with self._lock:
             return [h.view() for h in self._all().get(routine_id, [])]
 
-    def set(self, routine_id: str, held: list[Held]) -> None:
-        """A new run's (none: nothing waits any more)."""
+    def set(self, routine_id: str, held: list[Held], keep: bool = False) -> None:
+        """A new run's (none: nothing waits any more). `keep`: that run went on where the last
+        one stopped, so what that one holds still waits too."""
         with self._lock:
-            before = self._all().pop(routine_id, None)
+            before = self._all().pop(routine_id, None) or []
+            if keep:
+                new = {(h.kind, h.arg) for h in held}
+                held = [*(h for h in before if (h.kind, h.arg) not in new), *held]
             if held:
                 self._all()[routine_id] = list(held)
             if held or before:
@@ -223,6 +227,8 @@ class TaskResult:
     drafts: int = 0
     ok: bool = True
     error: str = ""
+    halfway: bool = False  # the AI couldn't go on (its limit): `resets_at`, when it can again
+    resets_at: float = 0.0
 
 
 def may_words(may: list[str]) -> str:
@@ -379,7 +385,7 @@ class TaskRun:
                 if not self.done and not self.held:
                     raise  # nothing happened yet: nothing to tell or to remember
                 log.warning("A routine's AI stopped halfway: %s", e)
-                return self._halfway(str(e))
+                return self._halfway(str(e), getattr(e, "resets_at", None) or 0.0)
             wanted = actions_in(answer)
             if not wanted or round_ == ROUNDS:
                 break
@@ -398,16 +404,21 @@ class TaskRun:
         return TaskResult(report, summary_of(report, self.done, self.held, self.drafts), memory,
                           self.held, self.done, self.drafts)  # fmt: skip
 
-    def _halfway(self, why: str) -> TaskResult:
+    def _halfway(self, why: str, resets_at: float = 0.0) -> TaskResult:
         """It couldn't go on, but it did (or holds) something already: that's told, and the next
         run knows it, so it isn't done a second time."""
         report = f"I had to stop halfway: {why}"
         if self.done:
             report += "\n\nDone before that:\n\n" + "\n".join(f"- {d}" for d in self.done)
-        memory = ("It had to stop halfway. Done already: " + "; ".join(self.done)
-                  if self.done else "")[:MEMORY_CHARS]  # fmt: skip
-        return TaskResult(report, summary_of(report, self.done, self.held, self.drafts), memory,
-                          self.held, self.done, self.drafts)  # fmt: skip
+        memory = "It had to stop halfway."
+        if self.done:
+            memory += " Done already: " + "; ".join(self.done) + "."
+        if self.held:
+            waits = "; ".join(h.question for h in self.held)
+            memory += f" Waits for the user's OK already: {waits}."
+        return TaskResult(report, summary_of(report, self.done, self.held, self.drafts),
+                          memory[:MEMORY_CHARS], self.held, self.done, self.drafts,
+                          halfway=True, resets_at=resets_at)  # fmt: skip
 
     @staticmethod
     def _recent(transcript: list[str]) -> str:

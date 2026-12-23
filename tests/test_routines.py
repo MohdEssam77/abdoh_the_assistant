@@ -150,6 +150,36 @@ def test_a_failed_check_is_tried_again_and_a_waiting_one_soon(tmp_path):
     assert store.get(r.id).status == "active"
 
 
+def test_a_daily_check_that_couldnt_run_is_tried_again_soon(tmp_path):
+    """No internet at 8:00: the next try is in half an hour, not tomorrow."""
+    clock = [NOW.timestamp()]
+    store = RoutinesStore(tmp_path, now=lambda: clock[0])
+    r = store.add("the exam office's mail", schedule="daily 08:00")
+
+    def boom(_r, _s):
+        raise OSError("no network")
+
+    waits = []
+    for _ in range(3):
+        assert store.run_routine(r.id, boom, now=datetime.fromtimestamp(clock[0])) == []
+        waits.append(store.get(r.id).next_at - clock[0])
+        clock[0] = store.get(r.id).next_at
+    assert waits == [1800, 2 * 3600, 6 * 3600]  # quietly
+    (alert,) = store.run_routine(r.id, boom, now=datetime.fromtimestamp(clock[0]))
+    assert alert.message == "I couldn't check “the exam office's mail”: no network"
+    assert store.get(r.id).next_at == compute_next_at("daily 08:00", clock[0])
+    assert store.get(r.id).tries == 0
+
+    store.run_routine(r.id, boom, now=NOW)
+    assert RoutinesStore(tmp_path).get(r.id).tries == 1  # also after a restart
+    store.run_routine(r.id, check(), now=NOW)
+    assert store.get(r.id).tries == 0 and store.get(r.id).status == "active"
+
+    often = store.add("CMS", schedule="every 2h")  # its next time comes soon anyway
+    store.run_routine(often.id, boom, now=NOW)
+    assert store.get(often.id).next_at - NOW.timestamp() == 2 * 3600
+
+
 def test_a_sign_in_pauses_once_and_signing_in_wakes_it(tmp_path):
     store = RoutinesStore(tmp_path, now=lambda: NOW.timestamp())
     r = store.add("CMS", sources=["browser:cms"])
