@@ -637,6 +637,7 @@ window.PhoneCodoh = (() => {
   function dictateButton(box, reply) {
     const state = { on: false, left: false, stream: null, node: null, src: null, chunks: [], rate: 16000 };
     const button = el("button", { class: "pc-btn", type: "button", "aria-label": "Dictate", onclick: () => (state.on ? finish() : start()) }, icon("mic"));
+    let writing = null;
 
     async function start() {
       let stream;
@@ -655,6 +656,7 @@ window.PhoneCodoh = (() => {
       }
       state.on = true;
       button.classList.add("rec");
+      composerState();
     }
 
     const off = (stream) => { if (stream) stream.getTracks().forEach((t) => t.stop()); };
@@ -672,8 +674,18 @@ window.PhoneCodoh = (() => {
       return String((r && r.text) || "").trim();
     }
 
-    async function finish() {
+    function finish() {
+      writing = write().finally(() => { writing = null; });
+      return writing;
+    }
+
+    /* What's being said, or was just said: done once its words are in the box and tidied. Null
+       when there's nothing to wait for. */
+    button.said = () => (state.on ? finish() : writing);
+
+    async function write() {
       const chatId = P.chatId, part = reply.current();  // it's for this part, also when another is written meanwhile
+      let tidied = null;
       button.classList.add("busy");
       try {
         const words = await heard();
@@ -684,10 +696,11 @@ window.PhoneCodoh = (() => {
             before = text.trim() ? `${text.trimEnd()} ` : "";
             return `${before}${words}`;
           });
-          tidyDictation(box, reply, part, before, words);
+          tidied = tidyDictation(box, reply, part, before, words);
         } else toast("Nothing heard.");
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
       button.classList.remove("busy");
+      await tidied;
     }
 
     /* Its page is left: the microphone goes off, and what was said goes to the chat it was said
@@ -1422,7 +1435,7 @@ window.PhoneCodoh = (() => {
           el("button", { class: "pc-chip small", id: "pc-model-chip", type: "button", onclick: chatMenu }, icon("sparkle"), el("span", { id: "pc-model-name" }, "")),
           el("span", { class: "pc-spacer" }),
           el("button", { class: "pc-send", id: "pc-send", type: "button", "aria-label": "Send", onclick: () => {
-            if (P.running && !typedWords() && !P.attachments.length) stop(); else sendTyped();
+            if (document.getElementById("pc-send").matches(".stop, .stop-there")) stop(); else sendTyped();
           } }, icon("send")))));
   }
 
@@ -1464,7 +1477,7 @@ window.PhoneCodoh = (() => {
     const box = document.getElementById("pc-input");
     const button = document.getElementById("pc-send");
     if (!box || !button) return;
-    const typed = Boolean(typedWords() || P.attachments.length);
+    const typed = Boolean(typedWords() || P.attachments.length || document.querySelector(".pc-box .pc-btn.rec"));
     const stopping = P.running && !typed;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop (story 316)
     button.classList.toggle("stop", stopping && !there);
@@ -1511,8 +1524,16 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-react deciding" }, el("span", { class: "pc-react-e" }, "…"), "Deciding…"));
   }
 
-  /* What's in the message box, sent. */
-  function sendTyped() {
+  /* What's in the message box, sent; while you dictate, once those words are in too. */
+  async function sendTyped() {
+    const chatId = P.chatId, coming = P.mic && P.mic.said();
+    if (coming) {
+      const button = document.getElementById("pc-send");
+      button.replaceChildren(el("span", { class: "pc-spin" }));
+      await coming;
+      composerState();
+      if (P.chatId !== chatId) return;  // left meanwhile: it waits there
+    }
     if (!P.reply || (!typedWords() && !P.attachments.length)) return;
     const text = P.reply.message().trim();
     const own = /^\/(\w+)$/.exec(text) && PHONE_COMMANDS.find((c) => c.name === text.slice(1).toLowerCase());

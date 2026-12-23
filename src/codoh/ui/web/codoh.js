@@ -2075,6 +2075,16 @@
     sendTyped(C.running ? C.route : "");
   }
 
+  /* Words are still coming in: said now, being written, or tidied. */
+  const wordsComing = () => Boolean(C.dictateAround || C.tidies.size);
+
+  /* Enter or Send meanwhile: the recording ends, and the message goes once they're all in. */
+  function sendWhenIn() {
+    C.sendWhenTidy = true;
+    updateSend();
+    if (C.dictating) finishDictation(false);
+  }
+
   /* Another part of the reply is written from here on: a tidy-up that runs goes on in its place. */
   function leavePart() {
     const job = tidyHere();
@@ -2118,11 +2128,11 @@
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
-    const restore = () => { C.pending = null; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
+    const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
-    if (!res || !res.ok) { restore(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
+    if (!res || !res.ok) { restore(); updateSend(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
     const text = String(res.text || "").trim();
-    if (!text) { restore(); toast("Didn't catch any speech."); return; }
+    if (!text) { restore(); updateSend(); toast("Didn't catch any speech."); return; }
     if (!box) return;
     C.dictateAround = around || { before: box.value, after: "", typed: box.value };
     putDictation(text);
@@ -2180,10 +2190,9 @@
       if (C.mention && mentionKey(e, box)) return;
       if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidies.size) {  // sent when the tidy-up is in
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
         e.preventDefault();
-        C.sendWhenTidy = true;
-        updateSend();
+        sendWhenIn();
         return;
       }
       if (e.key === "Escape" && tidyHere()) { e.preventDefault(); dropTidy(); return; }
@@ -2222,7 +2231,7 @@
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
-          if (C.tidies.size) { C.sendWhenTidy = true; updateSend(); return; }
+          if (wordsComing()) { sendWhenIn(); return; }
           if (C.running && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
         } }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
@@ -2410,13 +2419,13 @@
     const button = $("#cx-send");
     const box = $("#cx-input");
     if (!button || !box) return;
-    const typed = Boolean(typedWords() || C.attachments.length);
+    const typed = Boolean(typedWords() || C.attachments.length || wordsComing());
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop
     button.classList.toggle("stop", stopping && !there);
     button.classList.toggle("stop-there", Boolean(there));
-    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in"
+    button.title = C.sendWhenTidy ? "Sends when your words are in"
       : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
       : stopping ? "Stop (Esc)"
       : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
@@ -5611,6 +5620,10 @@
       return;
     }
     if (C.dictateAround) leaveDictation();
+    else if (C.sendWhenTidy) {  // sent already, only the tidy-up was still to come: it goes as heard
+      C.sendWhenTidy = false;
+      sendTyped(C.running ? C.route : "");
+    }
     keepDraft();  // it waits for this chat (story 313)
     C.recall = null;
     saveScroll();

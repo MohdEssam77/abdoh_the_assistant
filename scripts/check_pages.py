@@ -963,6 +963,48 @@ async def check_dictation_left(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"Dictating while leaving: {line}" for line in found]
 
 
+async def check_dictation_sent(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Enter or Send while you dictate: the message goes once, with all the words in it."""
+    found: list[str] = []
+    tidy = "App.api.codoh_dictate_stop(false).then((r) => App.api.codoh_tidy_dictation(r.text))"
+    pages = [("Codoh", f"{at['codoh']}?demo&chat=demo-1", "#cx-input", "#cx-mic", "Enter",
+              "#cx-thread .cx-bubble", f"{tidy}.then((r) => r.text)"),
+             ("Codoh's phone app", f"{at['codoh_phone']}?demo&chat=c1", "#pc-input",
+              ".pc-box [aria-label=Dictate]", "#pc-send", "#pc-thread .pc-bubble",
+              "'Run the tests and check dark mode contrast.'")]  # fmt: skip
+    for app, url, box, mic, send, said, words in pages:
+        async with gate:
+            context = await browser.new_context(viewport={"width": 1300, "height": 900})
+            page = await context.new_page()
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(url, wait_until="networkidle")
+            await page.evaluate(SETTLED)
+            await page.locator(box).fill("Also")
+            await page.locator(mic).click()
+            await page.wait_for_timeout(700)  # some of the words are said
+            if send == "Enter":
+                await page.locator(box).press("Enter")
+            else:
+                await page.locator(send).click()
+            want = f"Also {await page.evaluate(words)}"
+            try:
+                await page.wait_for_function(
+                    "([said, want]) => [...document.querySelectorAll(said)]"
+                    ".some((n) => n.innerText.trim() === want)",
+                    arg=[said, want],
+                    timeout=6000,
+                )
+            except PageTimeout:
+                last = await page.locator(said).last.inner_text()
+                found.append(f"{app}: the last message is {last!r}")
+            await page.wait_for_timeout(600)
+            left = await page.locator(box).input_value()
+            if left or await page.locator(f"{mic}:is(.recording, .rec)").count():
+                found.append(f"{app}: the box still has {left!r}")
+            await context.close()
+    return [f"Sending while dictating: {line}" for line in found]
+
+
 async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A queued message of several lines keeps them when it's edited."""
     async with gate:
@@ -1223,8 +1265,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
                  check_watch_dialog, check_slash_menu, check_context, check_skills,
                  check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
                  check_palette, check_recall, check_reply, check_box_stays, check_drafts,
-                 check_dictation_left, check_queue_edit, check_cloud_stop, check_git_chip,
-                 check_update_bar]  # fmt: skip
+                 check_dictation_left, check_dictation_sent, check_queue_edit, check_cloud_stop,
+                 check_git_chip, check_update_bar]  # fmt: skip
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
