@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
@@ -245,23 +246,38 @@ _KIND = {
 
 def _in_progress(folder: Path) -> str:
     """A merge, cherry-pick, revert or rebase that stopped (conflicts): which, or ""."""
-    for name, what in (("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"),
-                       ("REVERT_HEAD", "revert"), ("rebase-merge", "rebase"),
-                       ("rebase-apply", "rebase")):  # fmt: skip
-        rel = _out(folder, "rev-parse", "--git-path", name, check=False).strip()
-        if rel and (Path(folder) / rel).exists():
+    signs = {"MERGE_HEAD": "merge", "CHERRY_PICK_HEAD": "cherry-pick", "REVERT_HEAD": "revert",
+             "rebase-merge": "rebase", "rebase-apply": "rebase"}  # fmt: skip
+    asked = [part for name in signs for part in ("--git-path", name)]
+    places = _out(folder, "rev-parse", *asked, check=False).splitlines()
+    for place, what in zip(places, signs.values(), strict=False):
+        if place and (Path(folder) / place).exists():
             return what
     return ""
+
+
+def _together(*asks) -> list:
+    """What each of these gives, asked at the same time: a git that starts takes longer than its
+    answer. All of them only read."""
+    with ThreadPoolExecutor(len(asks)) as pool:
+        running = [pool.submit(ask, *args) for ask, *args in asks]
+        return [r.result() for r in running]
 
 
 def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
     """The repository now: branch, upstream, ahead/behind, and its files in four groups (at most
     `limit` of each, with how many there are; None: all of them)."""
-    text = _out(folder, "status", "--porcelain=v2", "--branch", "-z", "-uall")
+    text, staged_n, unstaged_n, state, stashes, remotes = _together(
+        (_out, folder, "status", "--porcelain=v2", "--branch", "-z", "-uall"),
+        (_numstat, folder, True),
+        (_numstat, folder, False),
+        (_in_progress, folder),
+        (stash_list, folder),
+        (_remotes, folder),
+    )
     out = {"ok": True, "branch": "", "detached": False, "upstream": "", "ahead": 0, "behind": 0,
            "staged": [], "unstaged": [], "untracked": [], "conflicts": [],
            "has_commits": True}  # fmt: skip
-    staged_n, unstaged_n = _numstat(folder, True), _numstat(folder, False)
     fields = text.split("\0")
     i = 0
     while i < len(fields):
@@ -315,10 +331,12 @@ def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
     if limit is not None:  # only for the ones that are shown: it reads the file
         for f in out["untracked"]:
             f["added"] = lines_in(Path(folder) / f["path"])
-    out["state"] = _in_progress(folder)
-    out["stashes"] = stash_list(folder)["stashes"]
-    out["remotes"] = [r for r in _out(folder, "remote", check=False).split() if r]
+    out["state"], out["stashes"], out["remotes"] = state, stashes["stashes"], remotes
     return out
+
+
+def _remotes(folder: Path) -> list[str]:
+    return _out(folder, "remote", check=False).split()
 
 
 # ----- stage, unstage -----
