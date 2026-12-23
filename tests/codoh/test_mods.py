@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -50,6 +51,26 @@ def test_the_list_on_off_rename_delete(tmp_path: Path):
     assert not mods.rename("fork", "   ")
     assert mods.all_off() == 2 and not any(m["on"] for m in mods.all())
     assert mods.delete("fork") and [m["id"] for m in mods.all()] == ["hide-run"]
+
+
+def test_a_file_that_goes_while_the_mods_are_listed(tmp_path: Path, monkeypatch):
+    """An agent writes a mod: its temporary file is there one moment and gone the next. Before:
+    the list ended with an error, and every mod was off until the next look."""
+    path = make_mod(tmp_path, "fork", js="CodohMods.toast('x')")
+    (path / "mod.js.tmp").write_text("x", "utf-8")
+    there = Path.is_file
+
+    def is_file(self, **kw) -> bool:
+        found = there(self, **kw)
+        if self.suffix == ".tmp":
+            self.unlink(missing_ok=True)
+        return found
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    assert [m["id"] for m in Mods(tmp_path).all()] == ["fork"]
+    before = Mods(tmp_path).all()[0]["stamp"]
+    os.utime(path / "mod.js", (2_000_000_000, 2_000_000_000))
+    assert int(Mods(tmp_path).all()[0]["stamp"]) > int(before) > 0
 
 
 @pytest.mark.parametrize("bad", ["", "..", "../x", ".reference", "a/b", "a\\b", "nope"])
