@@ -75,7 +75,9 @@ from abdoh.commands.matcher import (
 )
 from abdoh.commands.registry import Command, CommandRegistry
 from abdoh.commands.steps import StepRecorder
+from abdoh.computer import length_left
 from abdoh.config import Config
+from abdoh.desk import clock_text
 from abdoh.local_skills import LocalSkills
 from abdoh.steps import split_steps
 from abdoh.system_skills import CONFIRM_SECONDS, Done, Failed, Question
@@ -243,6 +245,13 @@ CLIPBOARD_NOTE = '\n\nThe user\'s clipboard contains:\n"""\n{text}\n"""'
 _LAMPS_MENTIONED = re.compile(r"\b(?:lamps?|lights?)\b")
 LAMPS_NOTE = "\n\nThe user's lamps right now (Abdoh just asked them): {lamps}."
 NOT_ANSWERING = "not answering (switched off at the wall, or not on the network)"
+# The timers and reminders that are set, for Claude, when the request talks about them or about
+# your plans ("is the pasta timer nearly done?", "what's on my list today?").
+_SET_MENTIONED = re.compile(
+    r"\b(?:timers?|remind\w*|alarms?|snooze|countdown|plan(?:s|ned)?|schedule|agenda|calendar"
+    r"|my day|to do|forget|forgotten|forgot)\b"
+)
+SET_NOTE = "\n\nTimers and reminders set in Abdoh right now (it's {now}): {what}."
 COMMANDS_FILE_ERROR = "Your commands file has an error."
 NOTHING_TO_SAVE = "I didn't just do anything I could save as a command."
 # Heard while Abdoh was talking (you talked over the reply): maybe someone else in the room, or
@@ -916,7 +925,7 @@ class Router:
         # 5. Ask Claude (with the previous exchange, if this may be a follow-up)
         if self.brain is not None:
             prompt = self._with_context(original) + self._clipboard(request)
-            prompt += self._lamps_note(request)
+            prompt += self._lamps_note(request) + self._set_note(request)
             prompt = self._codoh() + prompt
             if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
                 # Live Control Mode: screenshot + elements go immediately on Turn 1
@@ -2451,6 +2460,22 @@ class Router:
             return ""
         said = [f"{s['name']}: {s['how'] if s['answers'] else NOT_ANSWERING}" for s in states]
         return LAMPS_NOTE.format(lamps="; ".join(said))
+
+    def _set_note(self, request: str) -> str:
+        """The timers and reminders that are set, for Claude, when you talk about them."""
+        if self.computer is None or not _SET_MENTIONED.search(request):
+            return ""
+        try:
+            now = self.computer.now()
+            timers, reminders = self.computer.timers.items(), self.computer.reminders.items()
+            said = [f"{t['text']} ({length_left(t['at'] - now.timestamp())} left)" for t in timers]
+            for item in reminders[:20]:
+                when = clock_text(datetime.fromtimestamp(item["at"]), now)
+                said.append(f'reminder "{item["text"]}" ({when})')
+        except Exception:
+            log.debug("Couldn't read the timers and reminders", exc_info=True)
+            return ""
+        return SET_NOTE.format(now=clock_text(now, now), what="; ".join(said) or "none")
 
     def _phone_files_note(self) -> str:
         """Where the files the phone sent with this request are, for Claude."""

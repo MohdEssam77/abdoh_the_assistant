@@ -238,6 +238,7 @@ FEATURES: list[dict] = [
         "sound instead of talking. Several at once work too: “stop the music and open WhatsApp”.",
         "say": [
             "Set a timer for 10 minutes",
+            "How long is left on my timer?",
             "Remind me at 5 to call mom",
             "Volume 30",
             "Open Spotify",

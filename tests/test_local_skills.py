@@ -188,8 +188,91 @@ def test_cancelling_one_reminder_leaves_the_others(skills, tmp_path):
     assert skills.handle("cancel the reminder about the car") is None  # the AI says there's none
 
 
-def test_timer_without_a_duration_is_not_mine(skills):
-    assert skills.handle("how long is left on my timer") is None
+def running_timers(skills, *lengths):
+    """Real timers, set at 14:00, looked at 3 minutes and 20 seconds later."""
+    clock = [NOW.timestamp()]
+    timers = Timers(announce=print, start_timer=FakeTimer, clock=lambda: clock[0])
+    skills.computer.timers, skills.computer.timer = timers, timers.start
+    for length in lengths:
+        timers.start(length)
+    clock[0] += 200
+    return timers
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "how long is left on my timer",
+        "how much time is left on the timer",
+        "how much time do i have left on the timer",
+        "how much longer is there on the timer",
+        "how much longer does the timer have",
+        "how long does my timer still have",
+        "when does the timer end",
+        "when will my timer go off",
+        "whats left on the timer",
+        "what timers are running",
+        "do i have any timers running",
+        "is the timer still running",
+        "how long until the timer goes off",
+        "how is the timer doing",
+        "how much time is left",
+        "how long is left on the 10 minute timer",
+    ],
+)
+def test_how_long_a_timer_still_has(skills, asked):
+    timers = running_timers(skills, "10 minutes")
+    assert skills.handle(asked) == "Your 10 minute timer has 6 minutes 40 seconds left."
+    assert len(timers.items()) == 1  # asking about it doesn't set another one
+
+
+def test_how_long_several_timers_still_have(skills):
+    running_timers(skills, "an hour", "5 minutes")
+    assert skills.handle("what timers do i have") == (
+        "2 timers are running: the 5 minute timer has 1 minute 40 seconds, "
+        "the 1 hour timer has 57 minutes left."
+    )
+    asked = skills.handle("how long is left on the 1 hour timer")
+    assert asked == "Your 1 hour timer has 57 minutes left."
+    assert skills.handle("how long is left on the 20 minute timer") == (
+        "There's no 20 minute timer running."
+    )
+
+
+def test_no_timer_running(skills):
+    running_timers(skills)
+    assert skills.handle("how long is left on my timer") == "There's no timer running."
+    assert skills.handle("how much time is left") is None  # about something else, then
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "how long is left on the pasta timer",  # the AI knows which one that is
+        "why did the 10 minute timer not ring",
+        "did my 10 minute timer ring",
+        "add 5 minutes to the timer",
+        "make the timer 5 minutes longer",
+        "change the timer to 15 minutes",
+        "is a 10 minute timer enough for pasta",
+    ],
+)
+def test_talking_about_a_timer_never_sets_another_one(skills, asked):
+    timers = running_timers(skills, "10 minutes")
+    assert skills.handle(asked) is None
+    assert len(timers.items()) == 1
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["timer for 5 minutes", "5 minute timer", "how about a 5 minute timer",
+     "give me a 5 minute timer", "make a timer for 5 minutes", "i need a 5 minute timer",
+     "let us do a 5 minute timer", "another timer for 5 minutes"],
+)  # fmt: skip
+def test_the_ways_to_set_a_timer(skills, asked):
+    timers = running_timers(skills)
+    assert skills.handle(asked) == "Okay, 5 minute timer starting now."
+    assert len(timers.items()) == 1
 
 
 def test_lock(skills):

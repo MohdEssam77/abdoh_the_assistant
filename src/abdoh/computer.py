@@ -197,6 +197,16 @@ def spoken_length(label: str) -> str:
     )
 
 
+def length_left(seconds: float) -> str:
+    """How long something still takes, as Abdoh says it: '40 seconds', '3 minutes 20 seconds',
+    '12 minutes', '1 hour 5 minutes'."""
+    seconds = max(1, round(seconds))
+    if seconds >= 600:
+        seconds = round(seconds / 60) * 60
+    parts = ((seconds // 3600, "hour"), (seconds // 60 % 60, "minute"), (seconds % 60, "second"))
+    return " ".join(f"{count} {name}{'s' * (count != 1)}" for count, name in parts if count)
+
+
 NO_TIMER = "There's no timer running."
 LONGEST_TIMER = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
 
@@ -268,6 +278,18 @@ class Timers:
             running = sorted(self._running, key=lambda t: t["at"])
         return [{"id": t["id"], "kind": "timer", "text": f"{t['label']} timer", "at": t["at"],
                  "phone": t["phone"]} for t in running]  # fmt: skip
+
+    def left(self, label: str = "") -> str:
+        """How long the timers still have, to say; `label` ("10 minute"): only of this length."""
+        found = [t for t in self.items() if not label or t["text"] == f"{label} timer"]
+        if not found:
+            return f"There's no {label} timer running." if label else NO_TIMER
+        now = self._clock()
+        said = [f"{t['text']} has {length_left(t['at'] - now)}" for t in found]
+        if len(said) == 1:
+            return f"Your {said[0]} left."
+        more = f", and {len(said) - 5} more" if len(said) > 5 else ""
+        return f"{len(said)} timers are running: the {', the '.join(said[:5])} left{more}."
 
     def cancel(self, key: str) -> bool:
         with self._lock:
