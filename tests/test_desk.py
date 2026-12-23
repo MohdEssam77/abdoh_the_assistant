@@ -9,7 +9,7 @@ import yaml
 from abdoh.claude.reply import ACTION_HELP
 from abdoh.commands.actions import ActionError, claude_action, percent, run_action
 from abdoh.commands.registry import CommandsFileError, parse_commands
-from abdoh.computer import Computer
+from abdoh.computer import Computer, Timers
 from abdoh.config import CLAUDE_ACTIONS, load_config
 from abdoh.desk import (
     KEYEVENTF_KEYUP,
@@ -444,6 +444,27 @@ def test_claude_sets_reminders_for_any_day(tmp_path):
     assert said == "on Thursday, December 17 at 10 AM"
     assert computer.remind("December 17 at 10:00 | call your sister") == said
     assert reminders.pending()[0] == (datetime(2026, 12, 17, 10), "call your sister")
+
+
+def test_claude_cancels_one_reminder_or_timer(tmp_path):
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    timers = Timers(announce=print, start_timer=FakeTimer)
+    computer = Computer(reminders=reminders, timers=timers, now=lambda: NOW)
+    for what in ("call your mother", "call the bank", "water the plants"):
+        reminders.add(NOW + timedelta(hours=1), what)
+    computer.remind("cancel | call the bank")
+    assert [text for _, text in reminders.pending()] == ["call your mother", "water the plants"]
+    with pytest.raises(ActionError, match="no reminder about the car"):
+        computer.remind("cancel | the car")
+    reminders.add(NOW + timedelta(hours=2), "call the bank")
+    with pytest.raises(ActionError, match="call the bank; call your mother"):
+        computer.remind("cancel | call")
+    computer.remind("cancel | all")
+    assert reminders.pending() == []
+    for length in ("5 minutes", "10 minutes"):
+        computer.timer(length)
+    assert computer.timer("cancel 5 minutes") == "The 5 minute timer is cancelled."
+    assert computer.timer("cancel all") == "Timer cancelled." and timers.items() == []
 
 
 def test_only_the_time_of_claudes_reminder_is_read(tmp_path):

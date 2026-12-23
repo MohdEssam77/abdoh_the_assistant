@@ -29,7 +29,8 @@ ACTION_HELP: dict[str, str] = {
     "already open, Abdoh asks the user what to do with it. When they clearly want another "
     "window of it: ACTION open_app: <app name> | new)",
     "media": "ACTION media: <play_pause, next, previous, volume_up, volume_down or mute>",
-    "timer": "ACTION timer: <duration>   (e.g. 10 minutes; Abdoh announces when it's done)",
+    "timer": "ACTION timer: <duration>   (e.g. 10 minutes; Abdoh announces when it's done), or "
+    "ACTION timer: cancel <its duration, or all>",
     "volume": "ACTION volume: <0 to 100>   (sets the speakers to exactly that volume)",
     "brightness": "ACTION brightness: <0 to 100>   (the laptop screen's brightness)",
     "app_volume": "ACTION app_volume: <app> | <0 to 100>   (one app's volume in the Windows "
@@ -38,7 +39,8 @@ ACTION_HELP: dict[str, str] = {
     "remind": "ACTION remind: <when> | <what>   (when: a length from now (20 minutes, 2 hours) "
     "or a day and time as YYYY-MM-DD HH:MM in 24 hours, e.g. 2026-12-17 10:00, any day ahead; "
     "what: the reminder in a few words, e.g. call your mother. Abdoh says it aloud then, and "
-    "the user's phone gets it as a notification too when it's paired)",
+    "the user's phone gets it as a notification too when it's paired), or "
+    "ACTION remind: cancel | <its words, or all>",
     "note": "ACTION note: <text>   (adds a line to the user's notes)",
     "mode": "ACTION mode: <one of the user's modes, or normal>   (switches that mode on; normal "
     "puts back everything a mode changed)",

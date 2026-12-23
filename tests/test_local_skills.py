@@ -2,8 +2,11 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from test_computer import FakeTimer
 
 from abdoh.commands.actions import ActionError
+from abdoh.computer import Timers
+from abdoh.desk import Reminders
 from abdoh.local_skills import HELP, LocalSkills, parse_reminder, spoken_number
 
 NOW = datetime(2026, 11, 16, 14, 0)  # a Monday afternoon
@@ -150,6 +153,39 @@ def test_timer(skills):
 def test_cancel_timer(skills):
     assert skills.handle("cancel the timer") == "Timer cancelled."
     assert skills.computer.timers.cancelled == 1
+
+
+def test_cancelling_one_timer_leaves_the_others(skills):
+    said = []
+    timers = skills.computer.timers = Timers(announce=said.append, start_timer=FakeTimer)
+    skills.computer.timer = timers.start
+    for length in ("5 minutes", "10 minutes", "an hour"):
+        timers.start(length)
+    assert skills.handle("cancel the 10 minute timer") == "The 10 minute timer is cancelled."
+    assert [t["text"] for t in timers.items()] == ["5 minute timer", "1 hour timer"]
+    assert skills.handle("cancel the 10 minute timer") == "There's no 10 minute timer running."
+    assert skills.handle("stop my timers") == "2 timers cancelled."
+    timers.start("5 minutes")
+    reply = skills.handle("cancel the timer and set a new one for 20 minutes")
+    assert reply == "Okay, 20 minute timer starting now."
+    assert [t["text"] for t in timers.items()] == ["20 minute timer"]
+
+
+def test_cancelling_one_reminder_leaves_the_others(skills, tmp_path):
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    skills.computer.reminders = reminders
+    reminders.add(NOW.replace(hour=17), "call your mother")
+    reminders.add(NOW.replace(hour=18), "book the dentist")
+    reminders.add(NOW.replace(day=17, hour=9), "water the plants")
+    asked = skills.handle("cancel the reminder")
+    assert asked.startswith("You have 3: call your mother, at 5 PM;") and "Which one?" in asked
+    reply = skills.handle("cancel the reminder to call my mother")
+    assert reply == "The reminder at 5 PM is cancelled: call your mother."
+    reply = skills.handle("cancel the dentist reminder")
+    assert reply == "The reminder at 6 PM is cancelled: book the dentist."
+    reply = skills.handle("delete the reminder for tomorrow at 9")
+    assert reply == "The reminder tomorrow at 9 AM is cancelled: water the plants."
+    assert skills.handle("cancel the reminder about the car") is None  # the AI says there's none
 
 
 def test_timer_without_a_duration_is_not_mine(skills):

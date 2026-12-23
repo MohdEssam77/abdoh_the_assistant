@@ -209,6 +209,19 @@ def test_what_a_mail_asks_for_waits_for_your_yes(tmp_path):
     assert "DHL comes on Friday" in (tmp_path / "memory.yaml").read_text(encoding="utf-8")
 
 
+def test_a_mail_sets_a_reminder_but_never_cancels_one_by_itself(tmp_path):
+    router, _, _, _ = mail_router(
+        tmp_path, ["ACTION mail: search | from:anna\n"],
+        ["ACTION remind: 2 hours | call Anna\nACTION remind: cancel | all\n",
+         "She called."])  # fmt: skip
+    ran = []
+    router._act = lambda kind, arg, *a, **k: ran.append((kind, arg))
+    assert said(router, "what does Anna write") == "She called. Should I cancel all your reminders?"
+    assert ran == [("remind", "2 hours | call Anna")]
+    said(router, "yes")
+    assert ran[1:] == [("remind", "cancel | all")]
+
+
 def test_an_ai_that_keeps_nothing_hears_what_it_did_and_found_before(tmp_path):
     """With an API key each message stands alone: the second look-up forgot the first one, and
     what was already done was done again."""

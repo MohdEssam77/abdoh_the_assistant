@@ -139,6 +139,9 @@ def action_step(kind: str, arg: str) -> str:
             return _cut(f"Told Codoh: {parts[1]}", 90)
         said = _CODOH_DONE.get(verb, "Codoh")
         return _cut(said[:1].upper() + said[1:], 90)
+    if kind in ("timer", "remind") and arg.lower().startswith("cancel"):
+        what = arg[len("cancel") :].strip(" |") or "all"
+        return _cut(f"{'Timer' if kind == 'timer' else 'Reminder'} cancelled: {what}", 90)
     form = ACTIONS.get(kind)
     if form is None:
         return _cut(f"{kind.replace('_', ' ').capitalize()}: {arg}" if arg else kind)

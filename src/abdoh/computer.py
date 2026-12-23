@@ -197,6 +197,7 @@ def spoken_length(label: str) -> str:
     )
 
 
+NO_TIMER = "There's no timer running."
 LONGEST_TIMER = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
 
 
@@ -276,12 +277,21 @@ class Timers:
             item["timer"].cancel()
         return bool(found)
 
+    def cancel_one(self, label: str) -> str:
+        """Cancel the timer of this length ("10 minute"); of several, the one that ends first."""
+        found = [t for t in self.items() if t["text"] == f"{label} timer"]
+        if not found or not self.cancel(found[0]["id"]):
+            raise ActionError(f"There's no {label} timer running.")
+        return f"The {label} timer is cancelled."
+
     def cancel_all(self) -> str:
         with self._lock:
             running, self._running = self._running, []
         for item in running:
             item["timer"].cancel()
-        return "Timer cancelled." if running else "There's no timer running."
+        if len(running) > 1:
+            return f"{len(running)} timers cancelled."
+        return "Timer cancelled." if running else NO_TIMER
 
 
 # ----- installed apps -----
@@ -504,7 +514,12 @@ class Computer:
         self._lock()
 
     def timer(self, duration_text: str) -> str:
-        return self.timers.start(duration_text)
+        """Start a timer; "cancel 10 minutes" cancels that one, "cancel all" every one."""
+        cancel = re.match(r"\s*(?:cancel|stop)\b(.*)", duration_text, re.I | re.S)
+        if cancel is None:
+            return self.timers.start(duration_text)
+        length = parse_duration(cancel[1])
+        return self.timers.cancel_one(length[1]) if length else self.timers.cancel_all()
 
     # ----- volume -----
 
@@ -984,13 +999,16 @@ class Computer:
         open_in_editor(path)
 
     def remind(self, when_and_what: str) -> str:
-        """For Claude: "20 minutes | call mom" or "17:30 | leave". Returns how to say when."""
+        """For Claude: "20 minutes | call mom" or "17:30 | leave". Returns how to say when.
+        "cancel | call mom" cancels that reminder, "cancel | all" every one."""
         from abdoh.local_skills import REPEATED, parse_reminder
 
         when_text, _, what = when_and_what.partition("|")
         when_text, what = when_text.strip(" .,").lower(), what.strip(" .,")
         if not what:
             raise ActionError("What should I remind you of?")
+        if when_text in ("cancel", "delete", "stop"):
+            return self._cancel_reminder(what)
         if REPEATED.search(when_text):
             raise ActionError("A reminder rings once. Ask me for a routine if it should repeat.")
         if not re.match(r"(?:in|at|on|after|today|tomorrow|tonight|this|next)\b", when_text):
@@ -1001,6 +1019,18 @@ class Computer:
         when, _, said = parsed
         self.reminders.add(when, what)
         return said
+
+    def _cancel_reminder(self, what: str) -> str:
+        if what.lower() in ("all", "all of them", "every one"):
+            return f"{self.reminders.cancel_all()} reminders cancelled"
+        found = self.reminders.matching(set(normalize(what).split()))
+        if not found:
+            raise ActionError(f"There's no reminder about {what}.")
+        texts = sorted({item["text"] for item in found})
+        if len(texts) > 1:
+            raise ActionError(f"More than one reminder fits: {'; '.join(texts)}.")
+        self.reminders.cancel(found[0]["id"])
+        return f"{texts[0]}: cancelled"
 
 
 # ----- naming the apps in the volume mixer -----

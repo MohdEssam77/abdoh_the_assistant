@@ -40,6 +40,9 @@ def test_abdohs_actions_in_a_few_words():
     assert action_step("open_app", "Spotify") == "Opened Spotify"
     assert action_step("open_url", "https://www.python.org/downloads") == "Opened python.org"
     assert action_step("media", "next") == "Music: next"
+    assert action_step("timer", "cancel 10 minutes") == "Timer cancelled: 10 minutes"
+    assert action_step("remind", "cancel | call your mother") == (
+        "Reminder cancelled: call your mother")  # fmt: skip
     assert action_step("lamp", "desk | warm white") == "Lamp: desk | warm white"
     assert action_step("codoh", "new | C:/code/portfolio | add a dark mode") == (
         "New Codoh chat in portfolio: add a dark mode"

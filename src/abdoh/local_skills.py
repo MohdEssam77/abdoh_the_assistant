@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from abdoh.commands.actions import ActionError
 from abdoh.commands.matcher import normalize, strip_leading_fillers, strip_leading_fillers_raw
-from abdoh.computer import _NUMBERS, parse_duration, spoken_length
+from abdoh.computer import _NUMBERS, NO_TIMER, parse_duration, spoken_length
 from abdoh.desk import (
     CLOCK,
     TIMES,
@@ -67,6 +67,10 @@ _DATE = re.compile(
     r"|what is today|(?:whats|what is) the day(?: today)?"
 )
 _CANCEL_TIMER = re.compile(r"\b(?:cancel|stop|delete|clear|remove)\b.*\btimers?\b")
+_CANCEL_ONE_TIMER = re.compile(
+    r"(?:cancel|stop|delete|clear|remove) (?:the |my )?(?P<which>.+) timer(?: please)?"
+)
+_AND_A_NEW_ONE = re.compile(r"\b(?:and|then) (?:set|start|make|put)\b(?P<new>.+)")
 _TIMER = re.compile(r"\btimers?\b")
 # "remind me ..." as a request: at the start, after a few filler or polite words. A question
 # about a reminder ("why will you remind me at 10?") is for the AI, never a new reminder.
@@ -79,7 +83,14 @@ _REMIND = re.compile(
 _LIST_REMINDERS = re.compile(
     r"(?:what are|whats|show|list|read)(?: me)? my reminders|do i have (?:any )?reminders"
 )
-_CANCEL_REMINDERS = re.compile(r"(?:cancel|delete|clear|remove) (?:all )?(?:my |the )?reminders?")
+_CANCEL_REMINDERS = re.compile(
+    r"(?:cancel|delete|clear|remove) (?P<all>all )?(?:of )?(?:my |the )?reminder(?P<many>s)?"
+)
+_CANCEL_ONE_REMINDER = re.compile(
+    r"(?:cancel|delete|clear|remove|forget) (?:the |my )?(?P<before>.*?) ?\breminder\b(?P<after>.*)"
+)
+_SMALL_WORDS = {"a", "an", "the", "my", "your", "to", "about", "for", "that", "at", "on", "in",
+                "of", "me", "and", "please", "one"}  # fmt: skip
 _NOTE = re.compile(
     r"^(?:(?:take|make|add|write|save)(?: down)? a (?:quick )?note|note to self|note down"
     r"|note that|make a note of)[\s,:.-]*(?:that |saying |to say |to )?(?P<text>.+)$",
@@ -764,20 +775,23 @@ class LocalSkills:
         if _DATE.fullmatch(request):
             return f"It's {now:%A}, {now:%B} {now.day}."
         if _CANCEL_TIMER.search(request):
-            reply = computer.timers.cancel_all()
-            return Done(reply) if reply.startswith("Timer cancelled") else reply
+            return self._cancel_timers(request)
         if _TIMER.search(request) and parse_duration(request):
             reply = computer.timer(request)
             return Done(reply) if reply.startswith("Okay,") else reply
-        if _CANCEL_REMINDERS.fullmatch(request):
+        found = _CANCEL_REMINDERS.fullmatch(request)
+        if found:
+            pending = computer.reminders.pending()
+            if len(pending) > 1 and not (found["all"] or found["many"]):
+                return f"{self._listed(pending, now)} Which one? Or cancel all my reminders."
             count = computer.reminders.cancel_all()
             return Done("Your reminders are cancelled.") if count else "You have no reminders."
         if _LIST_REMINDERS.fullmatch(request):
             pending = computer.reminders.pending()
-            if not pending:
-                return "You have no reminders."
-            said = [f"{text}, {_at(when, now)}" for when, text in pending[:5]]
-            return f"You have {len(pending)}: " + "; ".join(said) + "."
+            return self._listed(pending, now) if pending else "You have no reminders."
+        found = _CANCEL_ONE_REMINDER.fullmatch(request)
+        if found:
+            return self._cancel_reminder(f"{found['before']} {found['after']}", now)
         found = _REMIND.search(original)
         if found:
             parsed = _reminder(found["rest"], now)
@@ -787,6 +801,41 @@ class LocalSkills:
             computer.reminders.add(when, _yours(what))
             return Done(f"Okay, I'll remind you {joint} {_yours(what)} {said}.")
         return None
+
+    @staticmethod
+    def _listed(pending: list[tuple[datetime, str]], now: datetime) -> str:
+        said = [f"{text}, {_at(when, now)}" for when, text in pending[:5]]
+        return f"You have {len(pending)}: " + "; ".join(said) + "."
+
+    def _cancel_timers(self, request: str) -> str | None:
+        """Every timer, or the one that was named ("the 10 minute timer")."""
+        timers = self.computer.timers
+        one = _CANCEL_ONE_TIMER.fullmatch(request)
+        length = parse_duration(one["which"], only=True) if one else None
+        if length:
+            return Done(timers.cancel_one(length[1]))
+        new = _AND_A_NEW_ONE.search(request)
+        if new and not parse_duration(new["new"]):
+            return None  # "cancel the timer and start the music"
+        reply = timers.cancel_all()
+        if new:
+            return Done(self.computer.timer(new["new"].strip()))
+        return Done(reply) if reply != NO_TIMER else reply
+
+    def _cancel_reminder(self, words: str, now: datetime) -> str | None:
+        """The one reminder these words fit: "the dentist reminder", "the reminder to call mom",
+        "the reminder at 5". None: none, or more than one (the AI asks)."""
+        said = " ".join(words.split())
+        time = _AT_END.search(said)
+        at = parse_clock(time[1], now) if time else None
+        wanted = set((said[: time.start()] if at else said).split()) - _SMALL_WORDS
+        reminders = self.computer.reminders
+        found = reminders.matching(wanted, at) if wanted or at else []
+        if len(found) != 1:
+            return None
+        reminders.cancel(found[0]["id"])
+        when = datetime.fromtimestamp(found[0]["at"])
+        return Done(f"The reminder {_at(when, now)} is cancelled: {found[0]['text']}.")
 
     def _writing(self, request: str, original: str) -> str | None:
         computer = self.computer

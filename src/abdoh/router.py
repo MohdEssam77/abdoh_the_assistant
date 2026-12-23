@@ -1277,7 +1277,7 @@ class Router:
                 # isn't done (it once sent a second email, story 205).
                 log.info("A reply that was cut off asked for %s: not done", kind)
                 return
-            if reading[0] and kind in ASK_AFTER_READING:
+            if reading[0] and (kind in ASK_AFTER_READING or _cancels(kind, arg)):
                 question = _should_i(kind, arg)
                 if not question:
                     refuse(kind, arg)
@@ -2775,6 +2775,11 @@ def _so_far(turn: ClaudeTurn, spoken: list[str]) -> str:
     return SO_FAR.format(did="; ".join(did)) if did else ""
 
 
+def _cancels(kind: str, arg: str) -> bool:
+    """Whether a timer or reminder is cancelled, not set."""
+    return kind in ("timer", "remind") and arg.strip().lower().startswith("cancel")
+
+
 def _should_i(kind: str, arg: str) -> str:
     """The question before an action of ASK_AFTER_READING; "" for one that isn't done then at
     all (allowing Codoh something, a site's trust: never because of something it read)."""
@@ -2787,6 +2792,12 @@ def _should_i(kind: str, arg: str) -> str:
         return f"Should I remember this: {_shortened(arg)}?"
     if kind == SEND_FILE:
         return f"Should I send {Path(arg.strip()).name} to your phone?"
+    if _cancels(kind, arg):
+        name = "timer" if kind == "timer" else "reminder"
+        what = _shortened(re.sub(r"^\W*cancel\W*", "", arg, flags=re.I))
+        if what.lower() in ("", "all"):
+            return f"Should I cancel all your {name}s?"
+        return f"Should I cancel the {name}: {what}?"
     if kind == WATCH_FOR and verb == "stop":
         return f"Should I stop watching {last}?"
     if kind == WATCH_FOR:

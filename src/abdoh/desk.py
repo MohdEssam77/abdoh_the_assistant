@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh.commands.matcher import normalize
 from abdoh_core.files import read_saved, read_text, write_atomic
 from abdoh_core.text import whole
 
@@ -369,6 +370,15 @@ class Reminders:
             self._write()
         found[0]["timer"].cancel()
         return True
+
+    def matching(self, words: set[str], at: datetime | None = None) -> list[dict]:
+        """The reminders (items()) with all these words in them, and at this time if given."""
+        return [
+            item
+            for item in self.items()
+            if words <= set(normalize(item["text"]).split())
+            and at in (None, datetime.fromtimestamp(item["at"]))
+        ]
 
     def cancel_all(self) -> int:
         with self._lock:
