@@ -152,6 +152,24 @@ def test_free_times_skip_what_doesnt_fill_the_day(tmp_path):
     assert "free 10:15 to 20:00" in calendar_lookup(calendar, "free", now=NOW)[1]  # from now
 
 
+def test_an_evening_event_leaves_the_time_before_it_free(tmp_path):
+    calendar, google = calendar_at(tmp_path)
+    cinema = event("a", "Cinema", "2026-12-10T21:00:00+01:00", "2026-12-10T23:00:00+01:00")
+    google.answer(EVENTS, Response(200, {"items": [cinema]}))
+    text = calendar_lookup(calendar, "free | 2026-12-10", now=NOW)[1]
+    assert "between 08:00 and 20:00: free 08:00 to 20:00." in text  # was "no free time"
+    assert "Busy: 21:00 to 23:00 Cinema." in text
+
+
+def test_free_time_asked_for_in_the_evening_goes_to_midnight(tmp_path):
+    calendar, google = calendar_at(tmp_path)
+    call = event("a", "Call", "2026-12-07T21:00:00+01:00", "2026-12-07T21:30:00+01:00")
+    google.answer(EVENTS, Response(200, {"items": [call]}))
+    tonight = NOW.replace(hour=20, minute=5)
+    text = calendar_lookup(calendar, "free", now=tonight)[1]
+    assert "and midnight: free 20:15 to 21:00, 21:30 to midnight." in text
+
+
 def test_lines_say_whose_event_it_is():
     simple = Calendar(None, zone=ZONE).simple
     theirs = simple(event(organizer={"email": "boss@work.com", "displayName": "The Boss"},

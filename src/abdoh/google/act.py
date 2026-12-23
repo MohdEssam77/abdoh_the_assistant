@@ -256,8 +256,8 @@ def calendar_lookup(calendar: Calendar, arg: str, now: datetime | None = None) -
         if verb == "free":
             day = when(parts[1], zone) or now.date()
             day = day.date() if isinstance(day, datetime) else day
-            gaps, busy = calendar.free(day, now)
-            return f"free times on {day:%A %Y-%m-%d}", free_lines(day, gaps, busy)
+            gaps, busy, end = calendar.free(day, now)
+            return f"free times on {day:%A %Y-%m-%d}", free_lines(day, gaps, busy, end)
         start, end = _range(parts[1], parts[2], zone, now)
         what = f"your calendar from {start:%a %Y-%m-%d %H:%M} to {end:%a %Y-%m-%d %H:%M}"
         return what, calendar_lines(calendar.events(start, end))

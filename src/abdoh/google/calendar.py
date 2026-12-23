@@ -28,7 +28,7 @@ THIS, FOLLOWING, ALL = "this", "following", "all"
 NOTES_CHARS = 300  # an event's notes, for the AI
 FIND_BACK, FIND_AHEAD = timedelta(days=90), timedelta(days=366)  # `find` looks this far
 WEEK = timedelta(days=7)  # `list` without an end
-DAY_STARTS, DAY_ENDS = time(8), time(20)  # `free`: the waking day
+DAY_STARTS, DAY_ENDS = time(8), time(20)  # `free`: the waking day (asked later: to midnight)
 SHORTEST_FREE = timedelta(minutes=15)
 NOT_FOUND = "I couldn't find that event."
 FAILED = "Google Calendar didn't do that: {why}"
@@ -272,26 +272,27 @@ class Calendar:
         finally:
             self.invalidate_cache()
 
-    def free(self, day: date, now: datetime) -> tuple[list[tuple], list[dict]]:
-        """([(start, end)] the free times of `day`'s waking hours (from now, for today), and
-        the events that fill the rest). Whole-day events, free ones ("Show as available") and
-        declined ones don't count."""
+    def free(self, day: date, now: datetime) -> tuple[list[tuple], list[dict], datetime]:
+        """([(start, end)] the free times of `day`'s waking hours (from now, for today; to
+        midnight once they're over), the events that fill the rest, and when those hours end).
+        Whole-day events, free ones ("Show as available") and declined ones don't count."""
         start = local(datetime.combine(day, DAY_STARTS), self.zone)
         end = local(datetime.combine(day, DAY_ENDS), self.zone)
+        midnight = local(datetime.combine(day, time(0)), self.zone)
+        next_day = local(datetime.combine(day + timedelta(days=1), time(0)), self.zone)
         if day == now.date():
             start = max(start, _rounded_up(local(now, self.zone)))
-        midnight = local(datetime.combine(day, time(0)), self.zone)
-        found = self.events(midnight, local(datetime.combine(day + timedelta(days=1), time(0)),
-                                            self.zone))  # fmt: skip
+            end = end if end - start >= SHORTEST_FREE else next_day
+        found = self.events(midnight, next_day)
         busy = [e for e in found if e["timed"] and not e["free"] and not e["declined"]]
         gaps, at = [], start
         for e in sorted(busy, key=lambda e: e["start"]):
-            if e["start"] - at >= SHORTEST_FREE and e["start"] <= end:
+            if min(e["start"], end) - at >= SHORTEST_FREE:
                 gaps.append((at, min(e["start"], end)))
             at = max(at, e["end"])
         if end - at >= SHORTEST_FREE:
             gaps.append((at, end))
-        return gaps, busy
+        return gaps, busy, end
 
     def simple(self, event: dict) -> dict:
         """{id, title, series (the repeating event it is one of, or ""), start, end, timed,
@@ -414,12 +415,14 @@ def lines(events: list[dict]) -> str:
     return "\n".join(out)
 
 
-def free_lines(day: date, gaps: list[tuple], busy: list[dict]) -> str:
-    head = f"{day:%A %Y-%m-%d}, between {DAY_STARTS:%H:%M} and {DAY_ENDS:%H:%M}"
+def free_lines(day: date, gaps: list[tuple], busy: list[dict], end: datetime) -> str:
+    until = "midnight" if end.date() > day else f"{end:%H:%M}"
+    head = f"{day:%A %Y-%m-%d}, between {DAY_STARTS:%H:%M} and {until}"
     if not gaps:
         free = "no free time"
     else:
-        free = ", ".join(f"{a:%H:%M} to {b:%H:%M}" for a, b in gaps)
+        last = [f"{b:%H:%M}" if b.date() == day else "midnight" for _, b in gaps]
+        free = ", ".join(f"{a:%H:%M} to {b}" for (a, _), b in zip(gaps, last, strict=True))
     taken = "; ".join(f"{e['start']:%H:%M} to {e['end']:%H:%M} {e['title']}" for e in busy)
     return f"{head}: free {free}." + (f"\nBusy: {taken}." if taken else "")
 
