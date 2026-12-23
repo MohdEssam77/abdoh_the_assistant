@@ -86,6 +86,15 @@ def test_the_times_the_ai_writes():
     assert span("2026-12-24", "", ZONE) == (date(2026, 12, 24), date(2026, 12, 25))
 
 
+def test_midnight_and_times_that_cant_be():
+    ten = "2026-12-10 22:00"
+    assert span(ten, "24:00", ZONE)[1] == datetime(2026, 12, 11, tzinfo=ZONE)
+    assert span("2026-12-10 24:00", "", ZONE)[0] == datetime(2026, 12, 11, tzinfo=ZONE)
+    for start, end in (("2026-12-10 25:00", ""), (ten, "23:75"), (ten, "14 PM pm")):
+        with pytest.raises(ValueError, match="I didn't understand the time"):
+            span(start, end, ZONE)
+
+
 def test_when_said_out_loud():
     def at(day, hour, minute=0):
         return datetime(2026, 12, day, hour, minute, tzinfo=ZONE)
@@ -309,6 +318,13 @@ def test_changing_asks_first_and_keeps_the_length(tmp_path):
     assert method == "PATCH" and params == {"sendUpdates": "none"}
     assert body == {"start": {"dateTime": "2026-12-09T15:30:00+01:00"},
                     "end": {"dateTime": "2026-12-09T16:30:00+01:00"}}  # fmt: skip
+
+
+def test_moving_to_a_time_alone_keeps_the_day(tmp_path):
+    router, google, _, _ = calendar_router(tmp_path, ["ACTION calendar: change | e1 | | 17:00\n"])
+    google.answer(f"{EVENTS}/e1", Response(200, event()))
+    reply = said(router, "move the dentist to 5 PM")
+    assert reply == "Dentist is Thursday 3 to 4 PM. Should I move it to Thursday 5 to 6 PM?"
 
 
 def test_deleting_asks_first_and_tells_the_guests(tmp_path):

@@ -365,7 +365,8 @@ class CalendarChange:
         changes, said = {}, []
         if start_text or end_text:
             start_text = start_text or old["start"].isoformat()
-            start, end = span(start_text, end_text, zone)
+            day = old["start"].date() if old["timed"] else old["start"]
+            start, end = span(start_text, end_text, zone, base=day)  # "16:00": the same day
             if not end_text and isinstance(start, datetime) == old["timed"]:
                 end = start + (old["end"] - old["start"])  # it keeps its length
             changes["start"], changes["end"] = google_time(start), google_time(end)

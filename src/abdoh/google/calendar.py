@@ -62,15 +62,17 @@ def when(text: str, zone: tzinfo | None, base: date | None = None) -> datetime |
     if dated and _TIME.match(dated[2].strip()):  # "2026-12-08 3 PM", "2026-12-08 3:30pm"
         return when(dated[2], zone, base=date.fromisoformat(dated[1]))
     match = _TIME.match(text)
-    if match and base is not None:
-        hour, minute = int(match[1]), int(match[2] or 0)
-        meridiem = (match[3] or "").lower().replace(".", "")
-        if meridiem == "pm" and hour < 12:
-            hour += 12
-        elif meridiem == "am" and hour == 12:
-            hour = 0
-        return local(datetime.combine(base, time(hour, minute)), zone)
     try:
+        if match and base is not None:
+            hour, minute = int(match[1]), int(match[2] or 0)
+            meridiem = (match[3] or "").lower().replace(".", "")
+            if meridiem == "pm" and hour < 12:
+                hour += 12
+            elif meridiem == "am" and hour == 12:
+                hour = 0
+            if (hour, minute) == (24, 0):  # midnight, as the end of the day
+                base, hour = base + timedelta(days=1), 0
+            return local(datetime.combine(base, time(hour, minute)), zone)
         found = datetime.fromisoformat(text.replace("/", "-"))
     except ValueError:
         raise ValueError(BAD_TIME.format(what=text)) from None
@@ -91,10 +93,11 @@ def length(text: str) -> timedelta | None:
     return total
 
 
-def span(start_text: str, end_text: str, zone: tzinfo) -> tuple[datetime | date, datetime | date]:
+def span(start_text: str, end_text: str, zone: tzinfo,
+         base: date | None = None) -> tuple[datetime | date, datetime | date]:  # fmt: skip
     """(start, end) from the AI's start and its end or length: an hour when there's no end,
-    one day for a whole day. Raises ValueError."""
-    start = when(start_text, zone)
+    one day for a whole day. A start that's only a time is on `base`. Raises ValueError."""
+    start = when(start_text, zone, base=base)
     if start is None:
         raise ValueError("I need when it starts.")
     all_day = not isinstance(start, datetime)
