@@ -227,12 +227,19 @@ def diff(folder: Path, path: str, git=_git) -> str:
     text = (git(folder, "diff", "HEAD", "--", name) or "").strip()
     if not text:
         text = (git(folder, "diff", "--", name) or "").strip()
-    if not text and target.is_file():  # untracked: all of it is new
-        text = unified("", beginning(target).decode("utf-8", errors="replace"), name)
-        if not text and target.stat().st_size:  # as git says it
-            text = f"Binary files /dev/null and b/{name} differ"
-    lines = text.splitlines()
+    lines = (text or new_file(folder, name, git)).splitlines()
     return "\n".join(lines[:DIFF_LINES]) + ("\n…" if len(lines) > DIFF_LINES else "")
+
+
+def new_file(folder: Path, name: str, git=_git) -> str:
+    """A file git doesn't have yet, as a diff (all of it is new); "" for one it has."""
+    path = Path(folder) / name
+    if not path.is_file() or (git(folder, "ls-files", "--", name) or "").strip():
+        return ""
+    text = unified("", beginning(path).decode("utf-8", errors="replace"), name)
+    if not text and path.stat().st_size:  # not text: as git says it
+        return f"Binary files /dev/null and b/{name} differ"
+    return text
 
 
 def find_repos(

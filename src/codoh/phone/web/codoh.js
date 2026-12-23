@@ -1896,8 +1896,9 @@ window.PhoneCodoh = (() => {
       title.replaceChildren(el("b", {}, short(cur.path)), el("small", {}, `${at + 1} of ${list.length} · ${staged ? "staged" : cur.group === "untracked" ? "new file" : "changed"}`));
       body.replaceChildren(skeleton(8));
       let d;
-      try { d = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: cur.path, staged: staged ? 1 : "" })}`); } catch (e) { d = null; }
+      try { d = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: cur.path, staged: staged ? 1 : "" })}`); } catch (e) { d = { error: e.shown ? e.message : "Your computer didn't answer." }; }
       const text = d && (d.text || d.diff) || "";
+      const why = /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : (d && d.error) || "No difference to show.";
       const parts = text.split(/^(?=@@)/m).filter((p) => p.startsWith("@@"));  // the computer changes the part you see, wherever it is by then
       const hunk = (n) => el("span", { class: "pc-hunk-act" },
         el("button", { type: "button", onclick: async () => { await git(staged ? "hunk_unstage" : "hunk_stage", { path: cur.path, index: n, shown: parts[n] }); draw(); } }, staged ? "Unstage" : "Stage"),
@@ -1906,7 +1907,7 @@ window.PhoneCodoh = (() => {
         el("div", { class: "pc-row pc-diff-actions" },
           el("button", { class: "pc-b small", type: "button", onclick: async () => { await stageFile(cur); pop(); } }, staged ? "Unstage file" : "Stage file"),
           staged ? null : el("button", { class: "pc-b small danger", type: "button", onclick: () => { pop(); discard(cur); } }, "Discard file")),
-        text ? diffBlock(text, { hunk: cur.group === "untracked" ? null : hunk }) : empty(d && d.error ? d.error : "Nothing to show (a binary file?)."));
+        /^@@/m.test(text) ? diffBlock(text, { hunk: cur.group === "untracked" ? null : hunk }) : empty(why));
     };
     let x0 = null;
     body.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX > 30 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });

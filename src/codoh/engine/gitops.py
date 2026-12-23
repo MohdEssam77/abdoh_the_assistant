@@ -21,7 +21,7 @@ from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.text import utf8
-from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, quiet_env
+from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, new_file, quiet_env
 
 log = logging.getLogger(__name__)
 
@@ -440,9 +440,12 @@ def undo_discard(folder: Path, app_dir: Path, key: str) -> dict:
 
 
 def file_diff(folder: Path, path: str, staged: bool = False) -> dict:
-    """One file's staged or unstaged diff, with its hunks numbered (for the hunk buttons)."""
+    """One file's staged or unstaged diff (a new file: all of it), with its hunks numbered (for
+    the hunk buttons)."""
     name = _rel(folder, path)
     text = _out(folder, "diff", *EXACT, *(["--cached"] if staged else []), "--", name)
+    if not text and not staged:
+        text = new_file(folder, name)
     head, hunks = split_hunks(text)
     return {"ok": True, "path": name, "staged": staged, "text": text, "hunks": len(hunks)}
 

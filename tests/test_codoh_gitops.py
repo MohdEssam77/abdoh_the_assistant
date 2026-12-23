@@ -68,13 +68,26 @@ def test_a_new_file_that_isnt_text_says_so_and_a_huge_one_isnt_read_whole(repo, 
     with open(repo / "data.csv", "wb") as fh:  # 3 MB
         fh.write(b"1,2\n" * 750_000)
     (repo / "empty.txt").write_bytes(b"")
-    assert codoh_git.diff(repo, "photo.png") == "Binary files /dev/null and b/photo.png differ"
+    said = "Binary files /dev/null and b/photo.png differ"
+    assert codoh_git.diff(repo, "photo.png") == said
     assert codoh_git.diff(repo, "empty.txt") == ""
     assert len(codoh_git.diff(repo, "data.csv").splitlines()) == 800
     added = {f["path"]: f["added"] for f in codoh_git.changes(repo)}
     assert added == {"photo.png": 0, "data.csv": 500_000, "empty.txt": 0}  # the first 2 MB
     listed = do(repo, tmp_path / "app", "status")["untracked"]
     assert added == {f["path"]: f["added"] for f in listed}
+
+
+def test_a_new_file_shows_all_of_it_and_an_unchanged_one_nothing(repo, tmp_path):
+    """The phone asks for every file this way; a new one showed nothing there."""
+    app = tmp_path / "app"
+    (repo / "new.py").write_text("one\ntwo\n", encoding="utf-8")
+    got = do(repo, app, "diff", path="new.py")
+    assert got["hunks"] == 1 and got["text"].endswith("@@ -0,0 +1,2 @@\n+one\n+two")
+    assert do(repo, app, "diff", path="new.py", staged=True)["text"] == ""
+    assert do(repo, app, "diff", path="app.py")["text"] == "" == codoh_git.diff(repo, "app.py")
+    (repo / "app.py").unlink()
+    assert "-one" in do(repo, app, "diff", path="app.py")["text"]
 
 
 def test_file_names_in_any_language(repo, tmp_path):
