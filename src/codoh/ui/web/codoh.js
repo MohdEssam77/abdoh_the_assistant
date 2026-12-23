@@ -919,10 +919,12 @@
      reads as "about this part". */
 
   const RP = window.CodohReplies;
+  const openPart = (part) => openFilePreview(part.path, part.from || 1, 300, part.to || 0);
 
   function quoteNode(quote) {
     const node = el("div", { class: "cx-quote", title: "Click to see all of it", onclick: () => node.classList.toggle("open") },
-      icon("quote", "small"), el("span", {}, quote));
+      icon(RP.source(quote) ? "file" : "quote", "small"),
+      RP.shownPart(quote, { el, cls: "cx", open: openPart }, (text) => el("span", { class: "cx-quote-text" }, text)));
     return node;
   }
 
@@ -966,24 +968,57 @@
     if (b) b.remove();
   }
 
-  /* The Reply button over the words selected in an answer. */
-  function selectionChanged() {
+  /* What's selected, as a part for the message: {quote(), file}, or null. In an answer it's the
+     words; in a file's Preview also its name and lines (a word, a sentence, a block). */
+  function selectedPart() {
     const sel = window.getSelection();
     const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
     const range = text && sel.rangeCount ? sel.getRangeAt(0) : null;
     const host = range && (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
-    const answer = host && host.closest && host.closest("#cx-thread .cx-ai-body, #cx-thread .cx-side-answer, #cx-thread .cx-agreed");
-    if (!answer || !text) { hideReplyButton(); return; }
-    const rect = range.getBoundingClientRect();
+    if (!host || !host.closest) return null;
+    if (host.closest("#cx-thread .cx-ai-body, #cx-thread .cx-side-answer, #cx-thread .cx-agreed")) return { range, quote: () => text };
+    const file = host.closest("#cx-pane-preview .cx-prev-body");
+    if (!file || !file._path) return null;
+    return { range, file, quote: () => {
+      const path = file._path;
+      if (file._rows) {
+        const rows = file._rows.map((row, i) => row && { no: file._first + i, code: row.lastChild }).filter(Boolean);
+        const picked = RP.pickedLines(range, rows);
+        return picked && RP.filePart({ path, ...picked });
+      }
+      const data = C.pvData && C.pvData.get(path);
+      return RP.filePart({ path, ...RP.linesIn(data && data.doc, text), text });
+    } };
+  }
+
+  /* It goes in the message, below what's there, with the cursor under it. */
+  function addSelected() {
+    const part = selectedPart();
+    const quote = part && part.quote();
+    if (!quote) return false;
+    window.getSelection().removeAllRanges();
     hideReplyButton();
-    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button",
-      title: C.reply && C.reply.any() ? "Reply to these words too: they go below what you wrote" : "Reply to the selected words",
+    replyTo(quote);
+    return true;
+  }
+
+  /* The button over what's selected: Reply in an answer, Add to message in a file. */
+  function selectionChanged() {
+    const part = selectedPart();
+    hideReplyButton();
+    if (!part) return;
+    const rect = part.range.getBoundingClientRect();
+    const more = C.reply && C.reply.any();
+    const title = part.file ? "Add this part of the file to your message, with its name and lines" : more ? "Reply to these words too: they go below what you wrote" : "Reply to the selected words";
+    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button", title: `${title} (Ctrl+L)`,
       onmousedown: (e) => e.preventDefault(),  // the selection stays
-      onclick: () => { window.getSelection().removeAllRanges(); hideReplyButton(); replyTo(text); } },
-    icon("quote", "small"), "Reply");
-    button.style.left = `${Math.max(8, Math.min(window.innerWidth - 100, rect.left + rect.width / 2 - 40))}px`;
-    button.style.top = `${Math.max(8, rect.top - 40)}px`;
+      onclick: addSelected },
+    icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply");
     document.body.append(button);
+    const within = part.file ? part.file.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
+    const wide = button.offsetWidth;
+    button.style.left = `${Math.max(within.left + 8, Math.min(within.right - wide - 8, rect.left + rect.width / 2 - wide / 2))}px`;
+    button.style.top = `${Math.max(within.top + 8, Math.min(within.bottom - 40, rect.top - 40))}px`;
   }
 
   /* A message's @ files (story 236) show as chips that open them; an older message that starts
@@ -2367,7 +2402,7 @@
     const footer = el("footer", { class: "cx-composer" }, wrap);
     C.tidies.clear();
     C.sendWhenTidy = false;
-    C.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "cx", paint: marked,
+    C.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "cx", paint: marked, open: openPart,
       locked: () => C.dictating || box.readOnly, leave: leavePart, changed: () => partChanged(box) });
     fillPills(footer);
     if (C.barWatch) C.barWatch.disconnect();
@@ -4430,6 +4465,15 @@
     }
   }
 
+  function addLines() {
+    const sel = C.lineSel;
+    const lines = sel && C.preview && C.preview.path === sel.path ? C.preview.lines : null;
+    if (!lines) return;
+    const first = C.preview.start || 1;
+    replyTo(RP.filePart({ path: sel.path, from: sel.from, to: sel.to, text: lines.slice(sel.from - first, sel.to - first + 1).join("\n") }));
+    setLinePick(null);
+  }
+
   function mentionLines() {
     const sel = C.lineSel;
     if (!sel) return;
@@ -4620,7 +4664,8 @@
       if (!sel) { bar.replaceChildren(); return; }
       bar.replaceChildren(
         el("span", {}, sel.from === sel.to ? `Line ${sel.from}` : `Lines ${sel.from}–${sel.to}`),
-        el("button", { class: "btn small primary", type: "button", onclick: mentionLines }, "Mention in chat"),
+        el("button", { class: "btn small primary", type: "button", title: "These lines go in your message, with room to write below them", onclick: addLines }, "Add to message"),
+        el("button", { class: "btn small", type: "button", title: "Only their place: @file:lines", onclick: mentionLines }, "Mention in chat"),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear", onclick: () => setLinePick(null) }, icon("x", "small")));
     });
   }
@@ -6670,6 +6715,10 @@
     }
     if (!C.visible || !C.chat) return;
     const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "l" && addSelected()) {
+      e.preventDefault();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "f" && !document.querySelector(".modal")) {
       e.preventDefault();
       openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : "chat");

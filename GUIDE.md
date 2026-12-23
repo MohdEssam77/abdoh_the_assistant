@@ -997,6 +997,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   all in one message. Click a part's words (or ↑ / ↓) to go back to them; × (or Backspace at the
   start of its words) drops the quote and keeps your words. Dictation, @ and / work in every
   part, and it's the same on the phone.
+- **Put part of a file in the message**: select anything in **Preview** (a word, a sentence, a
+  block, also in a document shown as one) and press **Add to message**, or Ctrl+L. It goes in the
+  message with the file's name and lines, so the agent knows exactly where it is, and you write
+  below it. Add as many parts as you like, from several files and answers. Clicking line numbers
+  offers the same for whole lines. A part's name opens the file there again. On the phone the
+  file stays open, so you can pick the next part before you go back and write.
 - **Find (Ctrl+F)**: in the chat, or in the file in **Preview** when you were last there (also
   the 🔍 buttons). Every match is lit; Enter or F3 goes to the next, Shift+Enter back, Esc
   closes. Folded steps aren't searched.

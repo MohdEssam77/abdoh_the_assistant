@@ -11,6 +11,9 @@
 
        and on that one
 
+   A part can be of a file too (selected in its Preview, "Add to message"): its first line says
+   where it's from, so the agent finds it: "> From the file src/forecast.ts, lines 18-26:".
+
    `join` writes that and `split` reads it back. `attach` makes a message box of it: each part
    with your words under it, all in the one box. There is one real textarea and it never moves on
    the page: the other parts are drawn around it, and clicking one (or going there with the arrow
@@ -19,11 +22,87 @@
 
 const CodohReplies = (() => {
   const CHARS = 1500;  // of a part; a longer one ends with …
+  const FILE_CHARS = 6000;  // of a file's; the agent can read the rest there
   const FILES = 8;  // on one message, at most
+  const FROM = /^From the file (.+?)(?:, lines? (\d+)(?:-(\d+))?)?:$/;
 
   function clip(text) {
     const t = String(text || "").replace(/\r\n?/g, "\n").trim();
-    return t.length > CHARS ? `${t.slice(0, CHARS).trimEnd()}…` : t;
+    const most = source(t) ? FILE_CHARS : CHARS;
+    return t.length > most ? `${t.slice(0, most).trimEnd()}…` : t;
+  }
+
+  /* ----- a part of a file ----- */
+
+  /* The part as it's in the message. `from`, `to`: its lines, 0 when they aren't known. */
+  function filePart({ path, from = 0, to = 0, text }) {
+    const lines = !from ? "" : to > from ? `, lines ${from}-${to}` : `, line ${from}`;
+    return `From the file ${path}${lines}:\n${text}`;
+  }
+
+  /* {path, from, to, text} of a part that's of a file, else null. */
+  function source(quote) {
+    const cut = String(quote || "").indexOf("\n");
+    const m = cut > 0 ? FROM.exec(quote.slice(0, cut)) : null;
+    return m ? { path: m[1], from: Number(m[2] || 0), to: Number(m[3] || m[2] || 0), text: quote.slice(cut + 1) } : null;
+  }
+
+  /* "forecast.ts:18–26", to show. */
+  function placeOf({ path, from, to }) {
+    return path.split("/").pop() + (from ? `:${from}${to > from ? `–${to}` : ""}` : "");
+  }
+
+  /* What a selection covers in a file shown line by line: {from, to, text}, or null. `rows`: its
+     lines in order, [{no, code (the node with the line's text)}]. A line it only touches (the
+     start of the next one, after three clicks) isn't one of them. */
+  function pickedLines(range, rows) {
+    const picked = [];
+    for (const { no, code } of rows) {
+      if (!range.intersectsNode(code)) {
+        if (picked.length) break;
+        continue;
+      }
+      const part = code.ownerDocument.createRange();
+      part.selectNodeContents(code);
+      if (range.compareBoundaryPoints(0, part) > 0) part.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(2, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+      picked.push({ no, text: part.toString().trimEnd() });
+    }
+    while (picked.length && !picked[0].text) picked.shift();
+    while (picked.length && !picked[picked.length - 1].text) picked.pop();
+    if (!picked.length) return null;
+    return { from: picked[0].no, to: picked[picked.length - 1].no, text: picked.map((p) => p.text).join("\n") };
+  }
+
+  /* The lines of `doc` (a Markdown file) that words selected in it as a document come from:
+     {from, to}, or zeros when they can't be told (they're there twice, or drawn differently). */
+  function linesIn(doc, words) {
+    const bare = (text) => text.replace(/^[\s>]*\d+[.)]\s/, "").replace(/\]\([^)\s]*\)/g, "").replace(/[\s*_`#>|~[\]!\\-]+/g, "");
+    const wanted = String(words || "").split("\n").map(bare).join("");
+    if (!wanted) return { from: 0, to: 0 };
+    let all = "";
+    const starts = String(doc || "").split("\n").map((line) => { const at = all.length; all += bare(line); return at; });
+    const at = all.indexOf(wanted);
+    if (at < 0 || all.indexOf(wanted, at + 1) >= 0) return { from: 0, to: 0 };
+    const lineAt = (spot) => { let n = starts.length; while (n > 1 && starts[n - 1] > spot) n -= 1; return n; };
+    return { from: lineAt(at), to: lineAt(at + wanted.length - 1) };
+  }
+
+  /* A block from deep inside a file, without the indentation all its lines have. */
+  function outdented(text) {
+    const lines = text.split("\n");
+    const deep = Math.min(...lines.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
+    return deep > 0 && deep < Infinity ? lines.map((l) => l.slice(deep)).join("\n") : text;
+  }
+
+  /* A part, shown: what it is (`words`, a node) and for a file's its name and lines, which open it. */
+  function shownPart(quote, { el, cls, open }, words) {
+    const from = source(quote);
+    if (!from) return words(quote);
+    const text = words(outdented(from.text));
+    if (!/\.(md|mdx|markdown|txt)$/i.test(from.path)) text.classList.add(`${cls}-part-code`);
+    return el("div", { class: `${cls}-part-file` },
+      el("button", { type: "button", class: `${cls}-part-where`, title: `Open ${from.path}`, onclick: (e) => { e.stopPropagation(); if (open) open(from); } }, placeOf(from)), text);
   }
 
   /* The part's lines, each with "> " before it. */
@@ -106,7 +185,7 @@ const CodohReplies = (() => {
      around it the other parts go in; `el` and `icon`, the page's; `cls`, what its classes start
      with; `changed()`, after another part became the one being written, or its words changed;
      `leave()`, before that; `locked()`, true while it can't (dictating); `paint(text)`, the
-     words of a part as nodes. */
+     words of a part as nodes; `open({path, from, to})`, shows the file a part is of. */
   function attach(box, opts) {
     const { el, icon, before, after, cls } = opts;
     const paint = opts.paint || ((text) => [text]);
@@ -118,11 +197,11 @@ const CodohReplies = (() => {
     const locked = () => Boolean(opts.locked && opts.locked());
 
     function quoteNode(part, i) {
-      const words = el("span", { class: `${cls}-part-quote-text`, title: "Click to see all of it",
-        onclick: () => { part.open = !part.open; node.classList.toggle("open", part.open); } }, part.quote);
+      const shown = shownPart(part.quote, opts, (text) => el("span", { class: `${cls}-part-quote-text`, title: "Click to see all of it",
+        onclick: () => { part.open = !part.open; node.classList.toggle("open", part.open); } }, text));
       const node = el("div", { class: `${cls}-part-quote${part.open ? " open" : ""}${part.fresh ? " fresh" : ""}` },
-        icon("quote", "small"), words,
-        el("button", { type: "button", class: `${cls}-part-x`, title: "Don't reply to this part (your words stay)", "aria-label": "Don't reply to this part",
+        icon(source(part.quote) ? "file" : "quote", "small"), shown,
+        el("button", { type: "button", class: `${cls}-part-x`, title: "Take this part out (your words stay)", "aria-label": "Take this part out",
           onmousedown: (e) => e.preventDefault(), onclick: () => drop(i) }, icon("x", "small")));
       part.fresh = false;
       return node;
@@ -322,7 +401,8 @@ const CodohReplies = (() => {
   /* A message that comes back, and what was typed since, as one. */
   const before = (message, since) => (String(since || "").trim() ? `${message}\n\n${since}` : message);
 
-  return { CHARS, FILES, clip, quoted, join, split, brief, attach, drafts, before };
+  return { CHARS, FILE_CHARS, FILES, clip, quoted, join, split, brief, attach, drafts, before,
+    filePart, source, placeOf, pickedLines, linesIn, shownPart };
 })();
 
 if (typeof window !== "undefined") window.CodohReplies = CodohReplies;

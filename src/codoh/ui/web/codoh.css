@@ -1465,6 +1465,13 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
   white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer;
 }
 .cx-part-quote.open .cx-part-quote-text { display: block; }
+/* a part of a file: its name and lines (a click opens them), its text as it's in the file */
+.cx-part-file { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.cx-part-file > :last-child { width: 100%; }
+.cx-part-where { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.cx-part-where:hover { text-decoration: underline; }
+.cx-part-file > .cx-part-code { font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; }
+.open > .cx-part-file > .cx-part-code { white-space: pre-wrap; }
 .cx-part-x {
   flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: -2px 0; padding: 0; border: 0; border-radius: 6px;
   background: transparent; color: var(--muted); cursor: pointer;
@@ -1479,13 +1486,13 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-part-words mark { color: inherit; background: var(--accent-soft); border-radius: 5px; box-shadow: 0 0 0 1.5px var(--accent-soft); }
 @media (prefers-reduced-motion: reduce) { .cx-part-quote.fresh { animation: none; } }
 .cx-quote {
-  display: flex; gap: 7px; margin: 0 0 6px; padding: 5px 9px; border-left: 3px solid rgba(255, 255, 255, .55);
+  display: flex; align-items: flex-start; gap: 7px; margin: 0 0 6px; padding: 5px 9px; border-left: 3px solid rgba(255, 255, 255, .55);
   border-radius: 4px 8px 8px 4px; background: rgba(0, 0, 0, .14); font-size: 12.5px; opacity: .92; cursor: pointer;
 }
 .cx-said + .cx-quote { margin-top: 12px; }
 .cx-quote > .cx-ico { flex: none; margin-top: 2px; }
-.cx-quote > span:last-child { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.cx-quote.open > span:last-child { display: block; }
+.cx-quote-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cx-quote.open .cx-quote-text { display: block; }
 
 /* ----- Story 250: the option the agent recommends ----- */
 .cx-q-opt.best { border-color: var(--accent); }

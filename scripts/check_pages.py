@@ -1022,6 +1022,95 @@ async def check_reply(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return [f"Reply to parts: {line}" for line in found]
 
 
+# Selects from the start of the ath `selector` to the end of the bth, as a drag does.
+SELECT_LINES = """([selector, a, b]) => {
+  const rows = [...document.querySelectorAll(selector)], range = document.createRange();
+  range.setStart(rows[a], 0);
+  range.setEnd(rows[b], rows[b].childNodes.length);
+  const chosen = getSelection();
+  chosen.removeAllRanges();
+  chosen.addRange(range);
+  document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+}"""
+
+
+async def check_file_part(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Part of a previewed file goes in the message with its name and lines: some lines, a word, a
+    document's words, on the computer and the phone, where the file stays open for more."""
+    found: list[str] = []
+
+    async def window() -> None:
+        async with gate:
+            context = await browser.new_context(viewport={"width": 1500, "height": 860})
+            page = await context.new_page()
+            page.set_default_timeout(5000)
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            view = "demo&chat=demo-1&file=src/forecast.ts:4"
+            await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+            code = "#cx-pane-preview .cx-prev-row > :last-child"
+            await page.locator(code).nth(8).wait_for()
+            await page.evaluate(SELECT_LINES, [code, 5, 7])
+            await page.locator("#cx-reply-sel", has_text="Add to message").click()
+            await page.keyboard.type("Why?")
+            await page.evaluate(SELECT, [code, 8, 7])
+            await page.keyboard.press("Control+l")  # the same, by key
+            await page.keyboard.type("Rename it.")
+            await page.evaluate("window.Codoh.preview('README.md', 1)")
+            words = "#cx-pane-preview .cx-prev-body p"
+            await page.locator(words).first.wait_for()
+            await page.evaluate(SELECT, [words, 0, 30])
+            await page.locator("#cx-reply-sel", has_text="Add to message").click()
+            await page.keyboard.type("Longer.")
+            typed = await page.evaluate("window.Codoh.typed()")
+            want = (
+                "> From the file src/forecast.ts, lines 6-8:\n>   if (!temps.length) {\n"
+                ">     return { high: null, low: null, rain: 0 };\n>   }\n\nWhy?\n\n"
+                "> From the file src/forecast.ts, line 9:\n>   const\n\nRename it.\n\n"
+                "> From the file README.md, line 3:\n> A small forecast for the next\n\nLonger."
+            )
+            if typed != want:
+                found.append(f"the window's message is {typed!r}")
+            await page.locator(".cx-part-where").first.click()  # its name opens it, at its lines
+            await page.wait_for_timeout(400)
+            lines = "[...document.querySelectorAll('#cx-pane-preview .cx-prev-row.focus .n')]"
+            lit = await page.evaluate(f"{lines}.map((n) => n.textContent)")
+            if lit != ["6", "7", "8"]:
+                found.append(f"a click on a part's name shows lines {lit}")
+            await context.close()
+
+    async def phone() -> None:
+        async with gate:
+            context = await browser.new_context(viewport={"width": 390, "height": 844})
+            page = await context.new_page()
+            page.set_default_timeout(5000)
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+            await page.locator("#pc-thread .pc-file-link", has_text="useTheme.ts").first.click()
+            code = ".pc-viewer .pc-ln > code"
+            await page.locator(code).nth(9).wait_for()
+            add = page.locator(".pc-file-sel")
+            for first, last in ((7, 9), (2, 2)):
+                await page.evaluate(SELECT_LINES, [code, first, last])
+                await add.click()
+                await add.wait_for(state="hidden")
+            if await page.evaluate("document.activeElement.id") == "pc-input":
+                found.append("on the phone the keyboard opens over the file")
+            await page.get_by_label("Back").last.click()
+            await page.locator("#pc-input").click()
+            await page.keyboard.type("Shorter.")
+            places = await page.locator(".pc-parts .pc-part-where").all_inner_texts()
+            texts = await page.locator(".pc-parts .pc-part-quote-text").all_inner_texts()
+            if places != ["useTheme.ts:8–10", "useTheme.ts:3"] or "useEffect(" not in texts[0]:
+                found.append(f"the phone's message has {places} with {texts}")
+            await context.close()
+
+    try:
+        await asyncio.gather(window(), phone())
+    except PageTimeout as error:
+        found.append(f"stopped: {str(error).splitlines()[0]}")
+    return [f"Codoh, part of a file: {line}" for line in found]
+
+
 # A phone's share menu, that opens only right after a tap: `__late` says this one isn't.
 SHARE_MENU = """() => {
   window.__shared = [];
@@ -1050,13 +1139,13 @@ async def check_phone_save(browser, gate: asyncio.Semaphore, at: dict[str, str])
         await page.evaluate(SHARE_MENU)
         try:
             await page.locator("#pc-thread .pc-file-link", has_text="useTheme.ts").first.click()
-            await page.locator(".pc-viewer .pc-ln").first.wait_for()
+            await page.locator(".pc-viewer .pc-ln").nth(9).wait_for()
             await page.get_by_label("File actions").click()
             await page.get_by_role("button", name="Save to phone").click()
             await page.get_by_role("button", name="Save or share").click()
             await page.wait_for_timeout(200)
             shared = await page.evaluate("window.__shared")
-            if shared != [["useTheme.ts", "// demo file"]]:
+            if len(shared) != 1 or shared[0][0] != "useTheme.ts" or "toggle" not in shared[0][1]:
                 found.append(f"the share menu got {shared}")
         except PageTimeout as error:
             found.append(f"stopped: {str(error).splitlines()[0]}")
@@ -2070,6 +2159,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_palette,
             check_recall,
             check_reply,
+            check_file_part,
             check_box_stays,
             check_drafts,
             check_dictation_left,

@@ -379,6 +379,12 @@
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .pc-part-quote.open .pc-part-quote-text { display: block; }
+/* a part of a file: its name and lines (a tap opens them), its text as it's in the file */
+.pc-part-file { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.pc-part-file > :last-child { width: 100%; }
+.pc-part-where { min-height: 26px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 650; text-align: left; }
+.pc-part-file > .pc-part-code { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; }
+.open > .pc-part-file > .pc-part-code { white-space: pre-wrap; }
 .pc-part-x { flex: none; display: grid; place-items: center; width: 34px; height: 34px; margin: -7px -2px -7px 0; padding: 0; border: 0; background: none; color: var(--muted); }
 .pc-part-x .pc-i { width: 16px; height: 16px; }
 .pc-part-words { padding: 6px 4px 5px 0; font-size: 16px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -391,6 +397,7 @@
 @keyframes pc-show { from { opacity: 0; } }
 .pc-reply-sel .pc-i { width: 17px; height: 17px; }
 .pc-reply-sel[hidden] { display: none; }
+.pc-file-sel { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 .pc-queue-quotes { display: inline-flex; align-items: center; gap: 2px; margin-right: 5px; color: var(--accent-text); font-size: 12px; font-style: normal; font-weight: 650; vertical-align: -2px; }
 .pc-queue-quotes .pc-i { width: 13px; height: 13px; }
 .pc-box .pc-btn { min-width: 40px; height: 40px; color: var(--muted); }
@@ -521,10 +528,10 @@
 
 .pc-quote {
   margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid rgba(255, 255, 255, .55); border-radius: 3px 8px 8px 3px;
-  background: rgba(0, 0, 0, .14); font-size: 13px; opacity: .92; white-space: pre-wrap;
-  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  background: rgba(0, 0, 0, .14); font-size: 13px; opacity: .92;
 }
-.pc-quote.open { display: block; }
+.pc-quote-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pc-quote.open .pc-quote-text { display: block; }
 .pc-said + .pc-quote { margin-top: 12px; }
 .pc-best { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft, rgba(79, 70, 229, .18)); font-size: 10.5px; font-weight: 650; }
 

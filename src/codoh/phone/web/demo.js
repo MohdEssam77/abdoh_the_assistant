@@ -125,6 +125,21 @@
     untracked: [],
   };
   const DIFFS = { "src/theme.css": THEME_DIFF, "src/useTheme.ts": HOOK_DIFF };
+  const HOOK = `import { useEffect, useState } from "react";
+
+export type Theme = "light" | "dark";
+
+export function useTheme() {
+  const [t, setT] = useState<Theme>(() => (localStorage.theme as Theme) ?? "light");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = t;
+    localStorage.theme = t;
+  }, [t]);
+
+  const toggle = () => setT(t === "dark" ? "light" : "dark");
+  return { theme: t, toggle };
+}`;
   let termLines = [{ n: 1, kind: "cmd", text: "› npm test" }, { n: 2, text: "✓ 48 passed" }];
 
   function slim(c) {
@@ -192,11 +207,11 @@
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
-    if (p === "/api/codoh/raw") return new Blob([DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
+    if (p === "/api/codoh/raw") return new Blob([/useTheme/.test(arg("path")) ? HOOK : DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {
       const file = arg("path");
       if (arg("as") === "doc") return { ok: true, text: "# Portfolio\n\nStandalone Codoh Phone PWA demo." };
-      const lines = (DIFFS[file] || "// demo file").split("\n");
+      const lines = (/useTheme/.test(file) ? HOOK : DIFFS[file] || "// demo file").split("\n");
       return { ok: true, lines, lang: file.split(".").pop(), start: 1, end: lines.length, total: lines.length, truncated: false };
     }
     if (p === "/api/codoh/changes") return { ok: true, ...CHANGES };

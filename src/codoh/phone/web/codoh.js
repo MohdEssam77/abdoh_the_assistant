@@ -1233,7 +1233,8 @@ window.PhoneCodoh = (() => {
   /* What was said: the parts of an answer it's about, each with the words on it below. */
   function saidNodes(text) {
     return RP.split(text).flatMap((part) => {
-      const quote = part.quote ? el("div", { class: "pc-quote", onclick: () => quote.classList.toggle("open") }, part.quote) : null;
+      const quote = part.quote ? el("div", { class: "pc-quote", onclick: () => quote.classList.toggle("open") },
+        RP.shownPart(part.quote, { el, cls: "pc", open: openPart }, (words) => el("span", { class: "pc-quote-text" }, words))) : null;
       return [quote, part.text ? el("div", { class: "pc-said" }, part.text) : null];
     });
   }
@@ -1505,7 +1506,7 @@ window.PhoneCodoh = (() => {
       if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); sendTyped(); }
     });
     const above = el("div", { class: "pc-parts-side" }), below = el("div", { class: "pc-parts-side" });
-    P.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "pc", quiet: true, changed: () => {
+    P.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "pc", quiet: true, open: openPart, changed: () => {
       grow();
       composerState();
       draftSoon();
@@ -1543,28 +1544,43 @@ window.PhoneCodoh = (() => {
   document.addEventListener("selectionchange", () => {
     clearTimeout(selectedTimer);
     selectedTimer = setTimeout(() => {
-      const button = document.getElementById("pc-reply-sel");
-      if (!button) return;
       const chosen = window.getSelection();
       const text = chosen && !chosen.isCollapsed && chosen.rangeCount ? chosen.toString().trim() : "";
-      const node = text ? chosen.getRangeAt(0).commonAncestorContainer : null;
+      const range = text ? chosen.getRangeAt(0) : null;
+      const node = range && range.commonAncestorContainer;
       const host = node && (node.nodeType === 1 ? node : node.parentElement);
       const mine = host && host.closest("#pc-thread .pc-ai, #pc-thread .pc-side, #pc-thread .pc-card.plan");
-      selectedText = mine ? text : "";
-      button.hidden = !selectedText;
+      const file = host && host.closest(".pc-viewer");
+      selectedText = mine ? text : file && file._file ? filePart(file, range, text) : "";
+      const [answer, inFile] = [document.getElementById("pc-reply-sel"), document.querySelector(".pc-view:last-child .pc-file-sel")];
+      if (answer) answer.hidden = !mine;
+      if (inFile) inFile.hidden = !selectedText || !file;
     }, 350);
   });
 
+  /* What's selected in an open file, with its name and lines. */
+  function filePart(viewer, range, text) {
+    const { path, doc } = viewer._file, rows = [...viewer.querySelectorAll(".pc-ln")];
+    if (!rows.length) return RP.filePart({ path, ...RP.linesIn(doc, text), text });
+    const picked = RP.pickedLines(range, rows.map((row) => ({ no: Number(row.firstChild.textContent), code: row.lastChild })));
+    return picked ? RP.filePart({ path, ...picked }) : "";
+  }
+
+  const openPart = (part) => openFile(part.path, part.from || 1);
+
   function replyToSelected() {
     const text = selectedText;
-    const button = document.getElementById("pc-reply-sel");
-    if (button) button.hidden = true;
+    document.querySelectorAll(".pc-reply-sel").forEach((button) => { button.hidden = true; });
     selectedText = "";
     window.getSelection().removeAllRanges();
     if (!text || !P.reply) return;
     const mic = document.querySelector(".pc-box .pc-btn.rec");
     if (mic) mic.click();  // what was said so far is for the part above
     P.reply.add(text);
+    if (RP.source(text)) {  // the file stays open: select more, or go back and write
+      document.activeElement.blur();
+      toast(`Added to your message: ${RP.placeOf(RP.source(text))}`);
+    }
   }
 
   function composerState() {
@@ -2058,7 +2074,9 @@ window.PhoneCodoh = (() => {
           { label: "Mention in chat", icon: "at", run: () => { pop(); mention(path); } },
           { label: "Save to phone", icon: "save", run: () => saveFile(path) },
           { label: "Copy path", icon: "copy", run: () => copyText(path) },
-        ]) }, icon("dots"))] }), body) };
+        ]) }, icon("dots"))] }), body,
+      el("button", { class: "pc-reply-sel pc-file-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("plus"), "Add to message")) };
+    body._file = { path, doc: "" };
     push(view);
     const folder = P.chat.folder;
     try {
@@ -2069,6 +2087,7 @@ window.PhoneCodoh = (() => {
       if (MARKDOWN.test(path)) {
         const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
         if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
+        body._file.doc = r.text;
         let mode = store.get("mdView", "preview");
         const draw = () => {
           seg.replaceChildren(...[["preview", "Preview"], ["source", "Source"]].map(([k, label]) => el("button", { class: k === mode ? "on" : "", type: "button", onclick: () => { mode = k; store.set("mdView", k); draw(); } }, label)));
