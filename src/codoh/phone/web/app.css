@@ -91,9 +91,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   background: linear-gradient(135deg, #4f46e5, #2563eb);
   box-shadow: 0 2px 8px rgba(79, 70, 229, 0.32);
 }
-.logo svg { width: 25px; height: 25px; }
+.logo svg { width: 27px; height: 27px; }
 .logo.big { width: 64px; height: 64px; border-radius: 19px; }
-.logo.big svg { width: 46px; height: 46px; }
+.logo.big svg { width: 51px; height: 51px; }
 
 .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex: none; background: var(--faint); margin-right: 6px; vertical-align: 1px; }
 .dot.on { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16); }

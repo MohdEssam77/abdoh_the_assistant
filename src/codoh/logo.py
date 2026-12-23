@@ -1,4 +1,4 @@
-"""Codoh's logo: code brackets with a sound wave between them ("code that listens"), white on
+"""Codoh's logo: curly braces with a sound wave between them ("code that listens"), white on
 an indigo-to-blue tile.
 
 One drawing behind every bitmap icon: tray icon, executable & Start Menu shortcut icon, and
@@ -7,6 +7,7 @@ phone PWA home-screen icons. Coordinates live in a 24-unit box matching `SVG`.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -20,22 +21,51 @@ STATUS_COLORS: dict[str, tuple[int, int, int]] = {
     "error": (220, 38, 38),  # #dc2626 red
 }
 
-LEFT_BRACKET = [(6.4, 7.2), (2.4, 12.0), (6.4, 16.8)]
-RIGHT_BRACKET = [(17.6, 7.2), (21.6, 12.0), (17.6, 16.8)]
-WAVE_X, WAVE_Y, HUMP, RISE = 7.7, 12.0, 4.3, 3.7  # "~" wave centered at x=12, y=12
-STROKE_WIDTH = 2.5
-WAVE_WIDTH = 2.4
+BRACE_TIP_X, BRACE_STEM_X, BRACE_TOP_Y, BRACE_HOOK_R = 1.8, 4.1, 3.6, 2.2
+WAVE_X, WAVE_Y, HUMP, RISE = 7.4, 12.0, 4.6, 4.2  # "~" wave centered at x=12, y=12
+STROKE_WIDTH = 2.6
+WAVE_WIDTH = 2.7
 
 SVG = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" '
-    'stroke-linejoin="round" stroke-width="2.5">'
-    '<path d="M6.4 7.2 2.4 12l4 4.8"/>'
-    '<path d="M17.6 7.2 21.6 12l-4 4.8"/>'
-    '<path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/>'
+    'stroke-linejoin="round" stroke-width="2.6">'
+    '<path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12'
+    'a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/>'
+    '<path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 '
+    '2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/>'
+    '<path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/>'
     "</svg>"
 )
 
 SCALE = 4  # render 4x and downsample with LANCZOS for smooth anti-aliased edges
+
+
+def _arc(
+    cx: float, cy: float, r: float, a0: float, a1: float, steps: int = 20
+) -> list[tuple[float, float]]:
+    return [
+        (
+            cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / steps)),
+            cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / steps)),
+        )
+        for i in range(steps + 1)
+    ]
+
+
+def brace_points(steps: int = 20) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """Sample the left and right curly braces in the 24-unit coordinate box."""
+    beak_r = BRACE_STEM_X - BRACE_TIP_X
+    top_hook = _arc(
+        BRACE_STEM_X + BRACE_HOOK_R, BRACE_TOP_Y + BRACE_HOOK_R, BRACE_HOOK_R, -90, -180, steps
+    )
+    mid_in = _arc(BRACE_TIP_X, 12.0 - beak_r, beak_r, 0, 90, steps)
+    mid_out = _arc(BRACE_TIP_X, 12.0 + beak_r, beak_r, -90, 0, steps)
+    bot_hook = _arc(
+        BRACE_STEM_X + BRACE_HOOK_R, 24.0 - BRACE_TOP_Y - BRACE_HOOK_R, BRACE_HOOK_R, 180, 90, steps
+    )
+    left = top_hook + mid_in + mid_out[1:] + bot_hook
+    right = [(24.0 - x, y) for x, y in left]
+    return left, right
 
 
 def wave_points(steps: int = 16) -> list[tuple[float, float]]:
@@ -68,7 +98,7 @@ def tile(
     size: int,
     color: tuple[int, int, int] | None = None,
     rounded: bool = True,
-    glyph: float = 0.72,
+    glyph: float = 0.80,
 ) -> Image.Image:
     """Render Codoh's logo as a ``size x size`` RGBA image.
 
@@ -87,9 +117,10 @@ def tile(
     offset = (big - 24 * unit) / 2
     draw = ImageDraw.Draw(image)
     white = (255, 255, 255, 255)
+    left_brace, right_brace = brace_points()
     for points, width in (
-        (LEFT_BRACKET, STROKE_WIDTH),
-        (RIGHT_BRACKET, STROKE_WIDTH),
+        (left_brace, STROKE_WIDTH),
+        (right_brace, STROKE_WIDTH),
         (wave_points(), WAVE_WIDTH),
     ):
         scaled = [(offset + x * unit, offset + y * unit) for x, y in points]

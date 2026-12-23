@@ -297,9 +297,11 @@ def test_logo_tile_and_svg():
 def test_codoh_web_pages_draw_the_same_logo():
     root = Path(__file__).resolve().parents[1]
     paths = (
-        '<path d="M6.4 7.2 2.4 12l4 4.8"/>'
-        '<path d="M17.6 7.2 21.6 12l-4 4.8"/>'
-        '<path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/>'
+        '<path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12'
+        'a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/>'
+        '<path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 '
+        '2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/>'
+        '<path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/>'
     )
     assert paths in SVG
     for page in [
@@ -313,6 +315,7 @@ def test_codoh_web_pages_draw_the_same_logo():
         text = (root / page).read_text(encoding="utf-8")
         assert paths in text, page
         assert "M9 10.6v2.8" not in text, page
+        assert "M6.4 7.2 2.4 12" not in text, page
 
 
 def test_cli_version_and_help():
