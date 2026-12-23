@@ -1036,6 +1036,29 @@ async def check_phone_new_chat(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"New chat on the phone: {line}" for line in found]
 
 
+async def check_phone_commit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Changes on the phone: the AI writes the commit message into its box."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+        await page.locator(".pc-tab[data-tab=changes]").click()
+        ai = page.get_by_label("Write the message with AI")
+        await ai.click()
+        try:
+            await page.wait_for_function(
+                "document.querySelector('.pc-commit-msg').value.startsWith('feat:')", timeout=3000
+            )
+        except PageTimeout:
+            found.append("the AI's message doesn't come")
+        if "busy" in (await ai.get_attribute("class") or ""):
+            found.append("its button stays busy")
+        await context.close()
+    return [f"Commit on the phone: {line}" for line in found]
+
+
 async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A queued message of several lines keeps them when it's edited."""
     async with gate:
@@ -1292,12 +1315,34 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
     gate = asyncio.Semaphore(AT_ONCE)
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=edge)
-        steps = [check_box, check_tall_box, check_whole_file, check_refresh, check_preview_tabs,
-                 check_watch_dialog, check_slash_menu, check_context, check_skills,
-                 check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
-                 check_palette, check_recall, check_reply, check_box_stays, check_drafts,
-                 check_dictation_left, check_dictation_sent, check_phone_new_chat,
-                 check_queue_edit, check_cloud_stop, check_git_chip, check_update_bar]  # fmt: skip
+        steps = [
+            check_box,
+            check_tall_box,
+            check_whole_file,
+            check_refresh,
+            check_preview_tabs,
+            check_watch_dialog,
+            check_slash_menu,
+            check_context,
+            check_skills,
+            check_box_menu,
+            check_edit_from_here,
+            check_fork,
+            check_run_buttons,
+            check_palette,
+            check_recall,
+            check_reply,
+            check_box_stays,
+            check_drafts,
+            check_dictation_left,
+            check_dictation_sent,
+            check_phone_new_chat,
+            check_phone_commit,
+            check_queue_edit,
+            check_cloud_stop,
+            check_git_chip,
+            check_update_bar,
+        ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]

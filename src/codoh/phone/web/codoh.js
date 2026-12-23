@@ -1770,10 +1770,11 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-commit" }, msg,
         el("div", { class: "pc-row" },
           el("button", { class: "pc-btn", type: "button", "aria-label": "Write the message with AI", onclick: async (e) => {
-            e.currentTarget.classList.add("busy");
+            const button = e.currentTarget;  // gone from the event once we've waited
+            button.classList.add("busy");
             msg.placeholder = "Codoh is writing the message…";
             const r = await git("ai_message");
-            e.currentTarget.classList.remove("busy");
+            button.classList.remove("busy");
             msg.placeholder = "Message";
             if (r && r.ok && r.message) { msg.value = P.commitMsg = r.message; }
           } }, icon("sparkle")),
