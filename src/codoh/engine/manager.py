@@ -4196,9 +4196,7 @@ class Codoh:
                         state="failed", error=err, seconds=step["seconds"], worker_status="Failed"
                     )
                 else:
-                    from abdoh_core.ai import health
-
-                    health.worked(HEALTH.get(worker["model"]["account"], ""))
+                    self._worked(worker["model"]["account"], step.get("started") or 0.0)
                     step.update(state="done", answer=answer)
                     header.update(
                         state="done",
@@ -4547,9 +4545,7 @@ class Codoh:
 
     def _after_step(self, chat: Chat, run: dict, n: int, header: dict):
         """A step is done: the run goes on."""
-        from abdoh_core.ai import health
-
-        health.worked(HEALTH.get(chat.data["account"], ""))
+        self._worked(chat.data["account"], run["steps"][n].get("started") or 0.0)
         self._bump_card(chat, header)
         return self._go_on(chat, run, n)
 
@@ -5014,6 +5010,16 @@ class Codoh:
         next_one = WHO.get(HEALTH.get(target, target), target)
         return MOVED.format(why=text[:1].upper() + text[1:], who=next_one)
 
+    def _worked(self, account: str, since: float) -> None:
+        """A reply went well, so its plan works again. One that began before the plan ran out
+        (another chat's, a step next to it) says nothing about that: the plan rests on."""
+        from abdoh_core.ai import health
+
+        name = HEALTH.get(account, "")
+        problem = health.of(name, self._now)
+        if problem is None or problem["at"] <= since:
+            health.worked(name)
+
     def _rest(self, account: str, event: dict) -> None:
         """The account's plan reached its limit: it rests, for Abdoh's Automatic too."""
         from abdoh_core.ai import health
@@ -5265,9 +5271,7 @@ class Codoh:
         else:
             self._text_questions(chat)
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
-            from abdoh_core.ai import health
-
-            health.worked(HEALTH.get(chat.data["account"], ""))  # its plan works again
+            self._worked(chat.data["account"], chat.started)  # its plan works again
         chat.bump()
         self._save(chat)
         return None
