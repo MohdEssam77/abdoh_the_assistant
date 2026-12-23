@@ -2514,6 +2514,8 @@ class Codoh:
                  "route_by": route_by}  # fmt: skip
         if item_id:
             entry["item"] = item_id  # its message in the chat (hidden while it waits)
+        if not chat.queue:
+            chat.paused = False  # a Stop before paused the ones that waited then
         chat.queue.append(entry)
         self._queue_changed(chat)
         return entry

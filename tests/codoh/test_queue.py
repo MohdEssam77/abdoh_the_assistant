@@ -180,3 +180,18 @@ def test_a_step_that_fails_leaves_what_you_wrote_for_it(world):
     agent = world.engines[-1]
     agent.on_event({"type": "done", "ok": True})  # it goes to the same step
     assert agent.sent[-1].startswith("keep it short") and codoh.chat(cid)["queue_items"] == []
+
+
+def test_a_queue_emptied_by_hand_isnt_paused_the_next_time(world):
+    codoh = world.codoh
+    cid = busy(world)
+    agent = world.engines[-1]
+    codoh.send(cid, "write the docs", route="after")
+    codoh.stop(cid)
+    agent.on_event({"type": "done", "stopped": True})  # "Stopped. 1 waiting."
+    codoh.queue_remove(cid, codoh.chat(cid)["queue_items"][0]["id"])
+    codoh.send(cid, "fix the parser")
+    codoh.send(cid, "then the tests", route="after")
+    assert not codoh.chat(cid)["paused"]
+    agent.on_event({"type": "done"})
+    assert agent.sent[-1].startswith("then the tests") and codoh.chat(cid)["running"]
