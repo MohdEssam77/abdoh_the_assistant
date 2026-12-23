@@ -57,7 +57,7 @@ _HINTS = [
         "dirty",
     ),
     (
-        r"authentication failed|could not read username|permission denied \(publickey\)|403",
+        r"authentication failed|could not read username|permission denied \(publickey\)|\b403\b",
         "Sign in to the remote (Git Credential Manager asks), then try again.",
         "auth",
     ),

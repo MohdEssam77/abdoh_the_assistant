@@ -405,6 +405,16 @@ def test_changes_that_wait_in_the_stash_are_said_when_a_pull_ends_in_a_conflict(
     assert (repo / "notes.md").read_text(encoding="utf-8") == "# Mine\n"
 
 
+@pytest.mark.parametrize(
+    "words, code",
+    [("fatal: unable to access 'https://x/': The requested URL returned error: 403", "auth"),
+     ("Updating 4f9c403..a1b2c3d\nCONFLICT (content): Merge conflict in app.py", "conflict"),
+     ("error: failed to push some refs\n ! [rejected] main -> main (fetch first)", "behind")],
+)  # fmt: skip
+def test_what_gits_words_mean(words, code):
+    assert gitops._explain(words)[1] == code
+
+
 def test_branches_switch_create_delete_and_bad_names(repo, remote, tmp_path):
     assert do(repo, tmp_path, "create_branch", name="feature/x")["ok"]
     (repo / "x.txt").write_text("x\n", encoding="utf-8")
