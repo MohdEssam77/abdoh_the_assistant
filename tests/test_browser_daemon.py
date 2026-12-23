@@ -356,6 +356,26 @@ def test_a_routines_notes_download_whats_new_into_its_folder(tmp_path):
     assert daemon._routine_follow_up(store.get(r.id), [new]) == ""
 
 
+def test_what_a_routines_notes_ask_for_waits_for_the_ok(tmp_path):
+    from abdoh.routines import RoutineAlert
+
+    button = {"id": 1, "tag": "button", "label": "Submit"}
+    page = PageSnapshot(url=CMS, text="Sheet 9", elements=[button])
+    daemon, backend, site, _events, _said, done = make(tmp_path, {CMS: page})
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    daemon.router.brain = FakeBrain(['{"action": "click", "id": 1}'])
+    store = daemon.routines_store()
+    r = store.add("anything new", sources=[f"browser:{site.id}"], name="Watch CMS")
+    store.update(r.id, notes="If there's a new sheet, download it and submit an empty solution.")
+    new = RoutineAlert(r.id, r.name, "new", "New: Sheet 9", "New in Watch CMS: Sheet 9.")
+    said = daemon._routine_follow_up(store.get(r.id), [new])
+    assert said.startswith("Before I click “Submit” on CMS, I need your OK.")  # with the news
+    assert daemon.browser_waiting()["summary"] == "click “Submit” on CMS"
+    assert daemon.approve_browser_action(True)["ok"]
+    assert until(lambda: done)
+    assert done == [("ok", False)] and [a["approved"] for a in backend.acts] == [True]
+
+
 def test_a_routine_is_added_from_the_page_with_everything_the_dialog_asks(tmp_path):
     from abdoh.ui.api import AppApi, UiState
 

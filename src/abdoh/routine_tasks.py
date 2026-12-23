@@ -247,7 +247,8 @@ class TaskRun:
     `handlers`: kind → (arg, ask_first) → what came back. A change (not a look-up: `LOOKS`,
     `is_lookup` for the connectors) is made only when the routine may make that kind of change,
     and then without asking (its handler's `ask_first` runs at once); otherwise it's held, and
-    `Held.run` makes it when the user says yes. An email the routine may not send becomes a
+    `Held.run` makes it when the user says yes. A handler may answer with a `Held` of its own (a
+    step on a site Abdoh asks first about). An email the routine may not send becomes a
     draft (`mail` handler, `draft | ...`): drafts are always allowed."""
 
     def __init__(self, ask: Callable[[str], str],
@@ -300,7 +301,8 @@ class TaskRun:
         if handler is None:
             return f"{kind} isn't connected in Abdoh."
         if not self._is_change(kind, arg):
-            return self._call(handler, kind, arg)
+            said = self._call(handler, kind, arg)
+            return self._hold(said) if isinstance(said, Held) else said
         verb = str(arg or "").split("|", 1)[0].strip().lower()
         if kind == "mail" and verb == "draft":
             return self._done(self._call(handler, kind, arg))
@@ -310,7 +312,9 @@ class TaskRun:
             said = self._call(handler, kind, "draft |" + arg.split("|", 1)[1])
             self._done(said)
             return f"{said} (this routine may not send emails: it's a draft in the user's mail)"
-        held = Held(describe(kind, arg), lambda: self._call(handler, kind, arg), kind)
+        return self._hold(Held(describe(kind, arg), lambda: self._call(handler, kind, arg), kind))
+
+    def _hold(self, held: Held) -> str:
         self.held.append(held)
         return f"Held for the user's OK, not done: {held.question}"
 
@@ -323,7 +327,7 @@ class TaskRun:
         return verb not in LOOKS.get(kind, set())
 
     @staticmethod
-    def _call(handler, kind: str, arg: str) -> str:
+    def _call(handler, kind: str, arg: str) -> str | Held:
         """The action, done now: what it would ask the user first is done at once (whether it
         may was decided before)."""
         said: list[str] = []
@@ -332,11 +336,13 @@ class TaskRun:
             said.append(str(on_yes() or ""))
 
         try:
-            first = str(handler(arg, at_once) or "")
+            first = handler(arg, at_once)
         except Exception as e:  # one action failing never ends the run
             log.exception("A routine's %s action failed", kind)
             return f"It failed: {e}"
-        return " ".join(said) if said else (first or "Done.")
+        if isinstance(first, Held):
+            return first
+        return " ".join(said) if said else (str(first or "") or "Done.")
 
     def _done(self, said: str) -> str:
         if said.startswith("Saved a draft"):

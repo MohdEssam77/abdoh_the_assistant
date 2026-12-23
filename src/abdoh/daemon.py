@@ -1394,15 +1394,23 @@ class Daemon:
             site = sites[0]
         if site.trust == "blocked":
             return f"{site.name} is blocked in Abdoh's browser."
+        self._browse(site, raw)
+        return ""
+
+    def _browse(self, site, task: str, granted: dict | None = None) -> None:
+        """Do `task` on one of the user's sites, in the background; Abdoh says how it went.
+        `granted`: the step of it the user said yes to already (BrowserAgent.run)."""
         from abdoh.browser.agent import BrowserAgent
 
-        agent = BrowserAgent(mgr, brain)
-        job = self.jobs.add(raw, self.phone_now(), [agent.stop])  # it names the site
+        agent = BrowserAgent(self.browser_manager(), self.router.brain)
+        job = self.jobs.add(task, self.phone_now(), [agent.stop])  # it names the site
         job.named = True
         job.answer_only = True  # its title is the AI's own instruction: the answer says it all
-        threading.Thread(target=lambda: self._browser_task_ended(job, site, agent.run(site, raw)),
-                         daemon=True, name="abdoh-browser-task").start()  # fmt: skip
-        return ""
+
+        def work() -> None:
+            self._browser_task_ended(job, site, agent.run(site, task, granted=granted))
+
+        threading.Thread(target=work, daemon=True, name="abdoh-browser-task").start()
 
     TRUST_WORDS = {"read only": "read_only", "readonly": "read_only", "read": "read_only",
                    "ask first": "ask_first", "ask": "ask_first", "blocked": "blocked",
@@ -3204,6 +3212,10 @@ class Daemon:
         task = follow_up_task(routine.notes, site.name, alerts)
         log.info("Routine %s: doing what its notes ask with what's new", routine.name)
         result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
+        if result.get("paused") is not None:  # an "Ask first" site: the question goes along
+            job = self.jobs.add(routine.name)
+            job.named = job.answer_only = True
+            return self._browser_asks(job, result["paused"])
         saved = [Path(p) for p in result.get("downloads") or [] if Path(p).is_file()]
         where = routine.save_to or _folder_in(routine.notes)
         moved = []
@@ -3647,9 +3659,9 @@ class Daemon:
         actions = guide("mail" in handlers, "calendar" in handlers, section, chats, sites, work)
         return handlers, actions, lambda arg: connector_actions.is_lookup(connectors, arg)
 
-    def _task_browser(self, brain, task: str) -> str:
+    def _task_browser(self, brain, task: str):
         """A routine's task on one of the user's sites, in Abdoh's browser (its own rules:
-        the site's trust setting)."""
+        the site's trust setting). What came back, or what it holds for the user's OK."""
         from abdoh.browser.agent import BrowserAgent
 
         mgr = self.browser_manager()
@@ -3659,11 +3671,30 @@ class Daemon:
         result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
         if result.get("needs_login"):
             return f"{site.name} needs the user to sign in again."
-        if result.get("paused") is not None:
-            return f"{site.name} waits for the user's OK on Abdoh's Browser page."
+        paused = result.get("paused")
+        if paused is not None:
+            paused.cancel()  # no page stays open for hours: a yes does the task again up to there
+            return self._held_browsing(site, task, paused)
         if not result.get("ok"):
             return result.get("error") or f"It didn't work on {site.name}."
         return f"[{site.name}]\n{result.get('summary') or 'Done.'}"
+
+    def _held_browsing(self, site, task: str, paused):
+        """The step of a routine's browser task that waits for the user's OK."""
+        from abdoh.routine_tasks import Held
+
+        granted = {**paused.action, "url": paused.url}
+
+        def go_on() -> str:
+            now = self.browser_manager().vault.get(site.id)
+            if now is None:
+                return f"{site.name} isn't in Abdoh's browser any more."
+            if self.router.brain is None or not self.cfg.claude.allow_browser:
+                return "Abdoh's browser is off, or no AI is connected to use it."
+            self._browse(now, task, granted)
+            return f"I'm doing it on {now.name} now, and I'll say how it went."
+
+        return Held(paused.summary[:1].upper() + paused.summary[1:], go_on, "browser")
 
     def _task_work(self, brain, task: str, what: str) -> str:
         """A routine's task for the account's own agent (an AI without tools of its own)."""

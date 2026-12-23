@@ -1559,7 +1559,8 @@ report. The report is said in a sentence, shown whole in the chat, and saved in
 report** opens the latest.
 
 - An email it may not send becomes a **draft** in your mail, to read and send yourself.
-- Anything else it may not do **waits for your OK**: the routine's card lists it (**Do it**,
+- Anything else it may not do **waits for your OK** (also a step that submits or sends
+  something on a site set to **Ask first**): the routine's card lists it (**Do it**,
   **Skip**, **Do all**), or say "send the messages the buyers routine is holding" / "skip them".
   What waits is kept until Abdoh closes; the report keeps the list.
 - What it reads (web pages, emails, messages) never lets it do more than you allowed.

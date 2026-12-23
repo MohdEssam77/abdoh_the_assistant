@@ -293,6 +293,44 @@ def test_a_held_change_is_done_or_dropped_by_voice(tmp_path, server):
     assert daemon._routine_action("skip | Find buyers") == "Nothing of it waits for your OK."
 
 
+def test_a_step_on_a_site_that_asks_first_waits_with_the_rest(tmp_path, server):
+    from browser_fakes import FakeBackend
+    from test_browser_daemon import until
+
+    from abdoh.browser.engine import BrowserManager, PageSnapshot
+
+    cms = "https://cms.example.org/"
+    button = {"id": 1, "tag": "button", "label": "Submit solution"}
+    daemon = make(tmp_path, server)
+    daemon.cfg.claude.allow_browser = True
+    backend = FakeBackend({cms: PageSnapshot(url=cms, title="CMS", elements=[button])})
+    daemon._browser = mgr = BrowserManager(tmp_path, backend=backend)
+    mgr.vault.set_trust(mgr.vault.register(cms, name="CMS").id, "ask_first")
+    click = '{"action": "click", "id": 1}'
+    brain = daemon.router.brain = FakeBrain([
+        "ACTION browser: submit my solution on the CMS",
+        click,
+        "The solution is ready; submitting it waits for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK)
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert "Held for the user's OK, not done: Click “Submit solution” on CMS" in brain.prompts[2]
+    assert "1. Click “Submit solution” on CMS" in alert.details
+    assert "1 thing waits for your OK" in alert.message
+    assert [h["question"] for h in daemon.held_for(r.id)] == ["Click “Submit solution” on CMS"]
+    assert backend.acts == [] and backend.sessions == {}  # nothing done, no page kept open
+
+    said = []
+    daemon.say_later = lambda text, still=None, sound="": said.append(text)
+    brain.replies = [click, '{"action": "done", "summary": "Submitted."}']
+    assert "I'm doing it on CMS now" in daemon._routine_action("approve | Find buyers")
+    assert until(lambda: said)
+    assert said == ["Submitted."] and [a["approved"] for a in backend.acts] == [True]
+    assert daemon.held_for(r.id) == [] and daemon.browser_waiting() is None
+
+
 def test_what_waits_for_your_ok_and_codohs_notices_dont_mix(tmp_path, server):
     """They shared one variable: a notice of Codoh's threw away what waited, and what waited kept
     the music paused and Abdoh's own notices unsaid."""
