@@ -38,6 +38,8 @@ class SpeakerTap:
         self._origin = clock()  # sample 0 is at this time
         self._end = 0  # one past the last sample written (an absolute sample number)
         self._stop = threading.Event()
+        self._needed = threading.Event()  # someone listens now; otherwise the tap rests
+        self._needed.set()
         self._thread = None
         self.available = sys.platform == "win32" or capture_factory is not None
         self.generation = 0  # goes up when other speakers are heard (the echo is new)
@@ -103,8 +105,17 @@ class SpeakerTap:
         self._thread = threading.Thread(target=self._run, name="abdoh-speakers", daemon=True)
         self._thread.start()
 
+    def rest(self, on: bool) -> None:
+        """Nobody needs the sound for now (`on`): Windows isn't asked for it, 100 times a second,
+        until `rest(False)`. That's quick: under 10 ms, and nothing played since is missed."""
+        if on:
+            self._needed.clear()
+        else:
+            self._needed.set()
+
     def stop(self) -> None:
         self._stop.set()
+        self._needed.set()  # also when it's resting
         thread, self._thread = self._thread, None
         if thread is not None:
             thread.join(timeout=2)
@@ -153,6 +164,13 @@ class SpeakerTap:
         """Read packets until stopped, or until the default speakers change."""
         checked = self._clock()
         while not self._stop.wait(POLL_SECONDS):
+            if not self._needed.is_set():
+                capture.pause()
+                self._needed.wait()
+                if self._stop.is_set():
+                    return
+                capture.resume()
+                checked = float("-inf")  # there may be other speakers since: look now
             for samples, start_time in capture.packets():
                 self.write(samples, start_time)
             if self._clock() - checked >= CHECK_DEVICE_SECONDS:
@@ -216,6 +234,12 @@ class LoopbackCapture:
             return winaudio.device_id(winaudio.default_device()) != self.device
         except Exception:
             return True
+
+    def pause(self) -> None:
+        self._client.Stop()
+
+    def resume(self) -> None:
+        self._client.Start()
 
     def close(self) -> None:
         try:

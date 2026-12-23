@@ -96,6 +96,56 @@ class FakeCapture:
         self.closed = True
 
 
+def wait_for(what, seconds=5.0):
+    import time
+
+    end = time.perf_counter() + seconds
+    while not what() and time.perf_counter() < end:
+        time.sleep(0.002)
+    return what()
+
+
+def test_the_tap_rests_while_nobody_listens():
+    """Asking Windows for the sound 100 times a second, all day, only helps while Abdoh talks."""
+    import time
+
+    did = []
+
+    class Capture(FakeCapture):
+        device = "speakers"
+
+        def packets(self):
+            did.append("look")
+            return iter(())
+
+        def device_changed(self):
+            did.append("same speakers?")
+            return False
+
+        def pause(self):
+            did.append("pause")
+
+        def resume(self):
+            did.append("resume")
+
+    watch = VoiceWatch(SpeakerTap(capture_factory=lambda: Capture([])), PassThrough(), FakeVad())
+    tap = watch.tap
+    tap.start()
+    assert wait_for(lambda: "pause" in did)  # no reply is running
+    looks = did.count("look")
+    time.sleep(0.06)
+    assert did.count("look") == looks and did[-1] == "pause"
+    watch.feed(tone(0.1, 300).tobytes(), time.perf_counter())  # a reply runs: it listens again
+    assert wait_for(lambda: did.count("look") > looks + 2)
+    after = did[did.index("pause") + 1 :]
+    assert after[:3] == ["resume", "look", "same speakers?"]  # they may have changed meanwhile
+    watch.idle()
+    assert wait_for(lambda: did[-1] == "pause")
+    began = time.perf_counter()
+    tap.stop()  # a resting tap stops at once too
+    assert time.perf_counter() - began < 1.0 and tap._thread is None
+
+
 def test_the_capture_thread_fills_the_tap_and_reopens_on_new_speakers(monkeypatch):
     import time
 
