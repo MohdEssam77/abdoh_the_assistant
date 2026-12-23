@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from codoh.engine import EFFORTS
+from abdoh_core.ai.agents import models as model_list
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +41,17 @@ MODE_WORDS = {
     "auto_edit": ("auto edit", "auto-edit", "autoedit", "edits", "accept edits"),
     "plan": ("plan only", "plan", "planning"),
     "ask": ("ask first", "ask", "default"),
+}
+# "extra high" before "high": the first that's said counts, and is taken out of the words
+EFFORT_WORDS = {
+    "": r"(?:default|normal|usual|automatic)\s+effort|effort\s+(?:back\s+)?to\s+(?:the\s+)?"
+    r"(?:default|normal|automatic)|reset\s+(?:the\s+)?effort",
+    "xhigh": r"x ?high|(?:extra|very) high",
+    "max": r"max|maximum|maximal|highest",
+    "minimal": r"minimal|minimum|lowest",
+    "low": r"low",
+    "medium": r"medium|middle",
+    "high": r"high",
 }
 # Where a chat's work runs ("set it to run in the cloud", "run it here"), for ACTION codoh set.
 WHERE_WORDS = {
@@ -272,6 +283,12 @@ def _set(codoh, chat: str, words: str, agent_hint: str = "") -> Result:
         return Result(NO_CHAT)
     said = " ".join(words.lower().replace("-", " ").split())
     changes: dict = {}
+    for effort, pattern in EFFORT_WORDS.items():
+        found = re.search(rf"\b(?:{pattern})\b(?: effort)?", said)
+        if found:  # out of the words: the "default" of "default effort" isn't a mode
+            changes["effort"] = effort
+            said = f"{said[: found.start()]} {said[found.end() :]}".strip()
+            break
     for mode, names in MODE_WORDS.items():
         if any(re.search(rf"\b{re.escape(n.replace('-', ' '))}\b", said) for n in names):
             changes["mode"] = mode
@@ -280,13 +297,6 @@ def _set(codoh, chat: str, words: str, agent_hint: str = "") -> Result:
         if re.search(pattern, said):
             changes["where"] = place
             break
-    if re.search(r"\b(?:default|normal|reset)\s+effort\b", said):
-        changes["effort"] = ""
-    else:
-        for effort in EFFORTS:
-            if re.search(rf"\b{effort}\b( effort)?", said):
-                changes["effort"] = effort
-                break
     target_agent = str(agent_hint or "").strip()
     if not target_agent and ("mode" in changes or "effort" in changes):
         # "set opus to high effort" / "switch gemini to full access" mid-run targets that worker
@@ -326,9 +336,12 @@ def _set(codoh, chat: str, words: str, agent_hint: str = "") -> Result:
     if target_agent and ("mode" in changes or "effort" in changes):
         changes["agent_name"] = target_agent
     else:
-        model = _model(codoh, f"{agent_hint} {said}".strip())
-        if model:
-            changes["model"] = model
+        found = _models(codoh, chat, f"{agent_hint} {said}".strip())
+        if len(found) > 1:
+            names = [m["name"] for m in found[:4]]
+            return Result(f"Which one: {', '.join(names[:-1])} or {names[-1]}?", chat=chat)
+        if found:
+            changes["model"] = f"{found[0]['account']}:{found[0]['model']}"
     if not changes:
         return Result(f"Codoh has no model, mode, effort or place called {words}.")
     done = codoh.configure(chat, changes)
@@ -377,24 +390,23 @@ def _customize(codoh, words: str) -> Result:
     return Result(chat=made["chat"], show=True)
 
 
-def _model(codoh, said: str) -> str:
-    """ "opus" -> "claude:opus"; "chatgpt" -> "chatgpt:" (its default); "" if none named."""
-    from abdoh_core.ai.agents.claude import MODELS
-
-    for m in codoh.claude_models or MODELS:
-        names = {str(m.get("id", "")).lower(), str(m.get("name", "")).lower()}
-        if any(n and n != "default" and re.search(rf"\b{re.escape(n)}\b", said) for n in names):
-            return f"claude:{m['id']}"
-    for m in getattr(codoh, "_chatgpt_list", []) or []:
-        if str(m.get("id", "")).lower() in said:
-            return f"chatgpt:{m['id']}"
-    if re.search(r"\b(gemini|antigravity)\b", said):
-        return "gemini:"
-    if re.search(r"\b(chat ?gpt|openai|codex)\b", said):
-        return "chatgpt:"
-    if re.search(r"\bclaude\b", said):
-        return "claude:"
-    return ""
+def _models(codoh, chat: str, said: str) -> list[dict]:
+    """The models the words name, of the accounts that are ready ("opus", "gpt 5.6 luna"; the
+    chat's own account first), else an account's default ("chatgpt"); [] if none is named."""
+    found = codoh._chat(chat)
+    own = found.data.get("account", "") if found is not None else ""
+    groups = sorted(codoh._ready_groups(), key=lambda g: g["account"] != own)
+    models = model_list.named(said, groups)
+    if models:
+        return models
+    for account, name, pattern in (
+        ("gemini", "Gemini", r"\b(gemini|antigravity)\b"),
+        ("chatgpt", "ChatGPT", r"\b(chat ?gpt|gpt|openai|codex)\b"),
+        ("claude", "Claude", r"\bclaude\b"),
+    ):
+        if re.search(pattern, said):
+            return [{"account": account, "model": "", "name": name}]
+    return []
 
 
 def waiting(codoh, chat: str) -> tuple[str, dict | None]:
