@@ -147,11 +147,11 @@ class FakeImap:
                 out.append(f" FLAGS ({flags}))".encode())
             return "OK", out
         if command == "STORE":
-            m = here[int(args[0])]
             sign, what, names = args[1][0], args[1][1:], args[2].strip("()").split()
-            target = m["flags"] if what == "FLAGS" else m["labels"]
-            for name in names:
-                (target.add if sign == "+" else target.discard)(name)
+            for m in (here[int(uid)] for uid in args[0].split(",")):
+                target = m["flags"] if what == "FLAGS" else m["labels"]
+                for name in names:
+                    (target.add if sign == "+" else target.discard)(name)
             return "OK", [b""]
         if command in ("MOVE", "COPY"):
             m = here[int(args[0])]
@@ -253,6 +253,19 @@ def test_a_search_in_arabic_goes_as_a_literal():
     server.add(raw())
     mb.search("عشاء")
     assert ("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW", "عشاء") in server.commands
+
+
+def test_a_conversation_is_archived_and_read_whole_in_gmail():
+    mb, server, _, _ = box()
+    for thread in (7, 7, 8):
+        server.add(raw(), thread=thread)
+    everything = server.folders["[Gmail]/All Mail"]
+    mb.modify("1002", [], ["UNREAD"])
+    assert [("\\Seen" in m["flags"]) for m in everything.values()] == [True, True, False]
+    mb.modify("1002", [], ["INBOX"])
+    assert [("\\Inbox" in m["labels"]) for m in everything.values()] == [False, False, True]
+    mb.modify("1001", ["STARRED"], [])  # a star is for one message
+    assert [("\\Flagged" in m["flags"]) for m in everything.values()] == [True, False, False]
 
 
 def test_a_forwarded_email_is_read_whole():

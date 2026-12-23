@@ -584,14 +584,16 @@ class Session:
     # ----- changing -----
 
     def change(self, message_id: str, add: list[str], remove: list[str]) -> None:
-        if "INBOX" in remove:
-            if self.gmail:
-                uid = self._writable(message_id)
-                _ok(self.imap.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)"))
-            else:
-                self.move(message_id, "\\Archive")
+        if "INBOX" in remove and not self.gmail:
+            self.move(message_id, "\\Archive")
             return
-        uid = self._writable(message_id)
+        # archived or read: the whole conversation, as Gmail does it (one message still in the
+        # inbox keeps all of it there)
+        whole = self.gmail and ("INBOX" in remove or "UNREAD" in remove)
+        uid = self._writable(message_id, whole)
+        if "INBOX" in remove:
+            _ok(self.imap.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)"))
+            return
         for name, sign in [(n, "+") for n in add] + [(n, "-") for n in remove]:
             if name == "UNREAD":  # unread: not \Seen
                 seen = "-" if sign == "+" else "+"
@@ -616,10 +618,11 @@ class Session:
         else:
             _ok(self.imap.expunge())
 
-    def _writable(self, message_id: str) -> str:
-        uid = self.find(message_id)
+    def _writable(self, message_id: str, conversation: bool = False) -> str:
+        """Its UID, or its whole conversation's ("4,7,9"), with the folder open to change it."""
+        uids = self.conversation(message_id) if conversation else [self.find(message_id)]
         self.select(self.home(), readonly=False)
-        return uid.decode()
+        return b",".join(uids).decode()
 
     def keep(self, mail: EmailMessage, flag: str, flags: str) -> None:
         """A copy in Drafts or Sent."""
