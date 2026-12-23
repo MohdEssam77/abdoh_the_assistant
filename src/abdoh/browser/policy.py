@@ -37,6 +37,8 @@ _CAPTCHA_RE = re.compile(
     r"prove you are human)\b",
     re.I,
 )
+# The small print of many ordinary pages, not a check to pass.
+_CAPTCHA_NOTICE = re.compile(r"\bprotected by (?:google )?(?:re|h)captcha\b", re.I)
 # Interstitial pages say these in their title; in a page's text they're ordinary words.
 _CAPTCHA_TITLE_RE = re.compile(
     r"\b(?:just a moment|checking your browser|attention required|turnstile)\b", re.I
@@ -94,7 +96,7 @@ def detect_login_wall(
 
     Returns ``"captcha"``, ``"needs_login"``, or ``None``. Never attempts bypass.
     """
-    combined = f"{title}\n{text[:4000]}"
+    combined = _CAPTCHA_NOTICE.sub("", f"{title}\n{text[:4000]}")
     if _CAPTCHA_RE.search(combined) or _CAPTCHA_TITLE_RE.search(title or ""):
         return "captcha"
     if is_login_url(url):

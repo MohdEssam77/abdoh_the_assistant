@@ -85,6 +85,8 @@ def test_detect_login_wall_and_captcha():
         "captcha"
     )
     assert detect_login_wall("https://cms.sic.saarland/ml26", title="Machine Learning") is None
+    small_print = "Open 9 to 5. This site is protected by reCAPTCHA and the Google terms apply."
+    assert detect_login_wall("https://shop.example/hours", "Hours", small_print) is None
 
 
 def test_mutating_action_guard_password_redaction_and_fencing():
