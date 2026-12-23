@@ -137,14 +137,36 @@ def test_a_damaged_reminders_file_is_ignored(tmp_path):
         ("tomorrow at 9", NOW.replace(day=17, hour=9)),
         ("noon", NOW.replace(day=17, hour=12)),
         ("at 5 30 PM", NOW.replace(hour=17, minute=30)),
+        ("at 8 in the morning", NOW.replace(day=17, hour=8)),  # not 8 PM today
+        ("tomorrow at 8 in the evening", NOW.replace(day=17, hour=20)),
+        ("tomorrow at 5", NOW.replace(day=17, hour=17)),  # nobody means 5 AM
+        ("tonight at 12", NOW.replace(day=17, hour=0)),
+        ("tonight at 1", NOW.replace(day=17, hour=1)),
+        ("at 9 at night", NOW.replace(hour=21)),
+        ("this evening", NOW.replace(hour=18)),
+        ("tomorrow morning", NOW.replace(day=17, hour=9)),
+        ("half past five", NOW.replace(hour=17, minute=30)),
+        ("at a quarter to six", NOW.replace(hour=17, minute=45)),
+        ("at 10 to 5", NOW.replace(hour=16, minute=50)),
+        ("at five thirty", NOW.replace(hour=17, minute=30)),
+        ("at midnight", NOW.replace(day=17, hour=0)),
     ],
 )
 def test_clock_times(said, expected):
     assert parse_clock(said, NOW) == expected
 
 
-@pytest.mark.parametrize("said", ["soon", "at 25", "at 13 pm", "at 5:75", "later today"])
-def test_things_that_are_not_times(said):
+def test_a_time_in_the_early_morning():
+    early = NOW.replace(hour=0, minute=30)
+    assert parse_clock("tonight at 1", early) == NOW.replace(hour=1)  # in half an hour
+    assert parse_clock("at 7 in the evening", early) == NOW.replace(hour=19)
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["soon", "at 25", "at 13 pm", "at 5:75", "later today", "today", "this morning at 9"],
+)
+def test_things_that_are_not_times_or_have_passed(said):
     assert parse_clock(said, NOW) is None
 
 
@@ -406,3 +428,16 @@ def test_claude_sets_reminders_for_any_day(tmp_path):
     assert said == "on Thursday, December 17 at 10 AM"
     assert computer.remind("December 17 at 10:00 | call your sister") == said
     assert reminders.pending()[0] == (datetime(2026, 12, 17, 10), "call your sister")
+
+
+def test_only_the_time_of_claudes_reminder_is_read(tmp_path):
+    FakeTimer.made.clear()
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    computer = Computer(reminders=reminders, now=lambda: NOW)
+    assert computer.remind("20 minutes | leave for the train at 5") == "in 20 minutes"
+    soon = NOW + timedelta(minutes=20)
+    assert reminders.pending() == [(soon, "leave for the train at 5")]
+    with pytest.raises(ActionError, match="routine"):
+        computer.remind("every day at 8 | stretch")
+    with pytest.raises(ActionError, match="when"):
+        computer.remind("after the film | call mom at 5")

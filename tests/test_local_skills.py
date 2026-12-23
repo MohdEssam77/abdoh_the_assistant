@@ -324,6 +324,63 @@ def test_reminders_are_understood(said, when, what, spoken):
     assert parse_reminder(said, NOW) == (when, what, spoken)
 
 
+@pytest.mark.parametrize(
+    "said, when, what",
+    [
+        # the part of the day belongs to the time
+        ("at 8 in the morning to call mom", NOW.replace(day=17, hour=8), "call mom"),
+        ("tomorrow at 8 in the evening to call mom", NOW.replace(day=17, hour=20), "call mom"),
+        ("this evening at 7 to call mom", NOW.replace(hour=19), "call mom"),
+        ("on Friday evening to call mom", NOW.replace(day=20, hour=18), "call mom"),
+        ("to water the plants this evening", NOW.replace(hour=18), "water the plants"),
+        ("tomorrow to call the bank", NOW.replace(day=17, hour=9), "call the bank"),
+        # times as they are spoken
+        ("at half past five to leave", NOW.replace(hour=17, minute=30), "leave"),
+        ("at 10 to 5 to go home", NOW.replace(hour=16, minute=50), "go home"),
+        ("an hour from now to call mom", NOW.replace(hour=15), "call mom"),
+        # the first time is when, the second one is part of the task
+        ("at 5 to call Bob about the meeting at 6", NOW.replace(hour=17),
+         "call Bob about the meeting at 6"),
+        ("in 5 minutes that the train leaves in 20 minutes", NOW.replace(minute=5),
+         "the train leaves in 20 minutes"),
+        ("tomorrow to call Bob about the meeting on Friday", NOW.replace(day=17, hour=9),
+         "call Bob about the meeting on Friday"),
+        ("at 6 to buy food for tomorrow", NOW.replace(hour=18), "buy food for tomorrow"),
+        ("to call Bob about Friday's meeting at 5", NOW.replace(hour=17),
+         "call Bob about Friday's meeting"),
+    ],
+)  # fmt: skip
+def test_reminders_as_people_say_them(said, when, what):
+    assert parse_reminder(said, NOW)[:2] == (when, what)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "every day at 8 to stretch",  # a routine
+        "to take my pills daily at 8",
+        "each morning at 7 to run",
+        "at 5 or 6 to call mom",
+        "tomorrow after lunch to call mom",
+        "to buy food for tomorrow",
+        "that the meeting is at 5",  # when it is, not when to say it
+        "about that in 10 minutes",
+        "this morning at 9 to call mom",  # over
+    ],
+)
+def test_what_a_reminder_leaves_to_the_ai(said):
+    assert parse_reminder(said, NOW) is None
+
+
+def test_a_reminder_is_said_back_as_it_was_asked(skills):
+    for said, back in (
+        ("that I am on call at 9 PM", "that you are on call at 9 PM"),
+        ("about the 9 AM meeting at 5", "about the 9 AM meeting at 5 PM"),
+    ):
+        reply = skills.handle(f"remind me {said}".lower(), f"Remind me {said}.")
+        assert reply == f"Okay, I'll remind you {back}."
+
+
 def test_a_reminder_without_a_time_is_for_claude(skills):
     assert parse_reminder("to be nice", NOW) is None
     assert skills.handle("remind me to be nice", "Remind me to be nice.") is None

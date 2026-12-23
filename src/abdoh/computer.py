@@ -965,18 +965,20 @@ class Computer:
 
     def remind(self, when_and_what: str) -> str:
         """For Claude: "20 minutes | call mom" or "17:30 | leave". Returns how to say when."""
-        from abdoh.local_skills import parse_reminder
+        from abdoh.local_skills import REPEATED, parse_reminder
 
         when_text, _, what = when_and_what.partition("|")
-        when_text, what = when_text.strip().lower(), what.strip()
+        when_text, what = when_text.strip(" .,").lower(), what.strip(" .,")
         if not what:
             raise ActionError("What should I remind you of?")
-        if not when_text.startswith(("in ", "at ", "tomorrow", "tonight")):
-            when_text = ("in " if parse_duration(when_text) else "at ") + when_text
-        parsed = parse_reminder(f"{when_text}, to {what}", self.now())
+        if REPEATED.search(when_text):
+            raise ActionError("A reminder rings once. Ask me for a routine if it should repeat.")
+        if not re.match(r"(?:in|at|on|after|today|tomorrow|tonight|this|next)\b", when_text):
+            when_text = ("in " if parse_duration(when_text, only=True) else "at ") + when_text
+        parsed = parse_reminder(f"{when_text}, to ring", self.now())  # only the time is read
         if parsed is None:
             raise ActionError("I didn't catch when to remind you.")
-        when, what, said = parsed
+        when, _, said = parsed
         self.reminders.add(when, what)
         return said
 
