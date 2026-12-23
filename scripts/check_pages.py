@@ -1172,6 +1172,41 @@ async def check_file_part(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return [f"Codoh, part of a file: {line}" for line in found]
 
 
+async def check_phone_picture(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A photo on the phone fits the screen; a tap shows that place at its full size, and back."""
+    found: list[str] = []
+    width = "(img) => Math.round(img.getBoundingClientRect().width)"
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+        try:
+            await page.get_by_role("tab", name="Files").or_(page.get_by_text("Files")).first.click()
+            for name in ("shots", "home-dark.png"):
+                await page.locator("button.pc-entry", has_text=name).click()
+            photo = page.locator("img.pc-img")
+            await page.wait_for_function("document.querySelector('.pc-img')?.naturalWidth === 1280")
+            await page.wait_for_function(  # the page has slid in
+                "document.querySelector('.pc-img').getBoundingClientRect().left === 0"
+            )
+            if not 300 < await photo.evaluate(width) <= 390:
+                found.append(f"it's {await photo.evaluate(width)} wide on a 390 wide screen")
+            at_ = await photo.bounding_box()
+            await page.mouse.click(at_["x"] + at_["width"] * 0.8, at_["y"] + 60)
+            left = await photo.evaluate("(img) => img.parentElement.scrollLeft")
+            if await photo.evaluate(width) != 1280 or left < 500:
+                found.append(f"a tap: {await photo.evaluate(width)} wide, moved {left}")
+            await photo.click(position={"x": left + 100, "y": 60})
+            if await photo.evaluate(width) > 390:
+                found.append("a second tap doesn't show all of it again")
+        except PageTimeout as error:
+            found.append(f"stopped: {str(error).splitlines()[0]}")
+        await context.close()
+    return [f"Codoh's phone app, a photo: {line}" for line in found]
+
+
 # A phone's share menu, that opens only right after a tap: `__late` says this one isn't.
 SHARE_MENU = """() => {
   window.__shared = [];
@@ -2230,6 +2265,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_phone_commit,
             check_header_words,
             check_changes_steady,
+            check_phone_picture,
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,

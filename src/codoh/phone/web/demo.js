@@ -111,8 +111,9 @@
     { account: "chatgpt", name: "ChatGPT (Plus)", ready: true, models: [{ id: "gpt-5.5-codex", name: "GPT-5.5 Codex" }] },
   ];
   const TREE = {
-    "": [["src", "dir"], ["README.md", 1240, "modified"], ["package.json", 820]],
+    "": [["shots", "dir"], ["src", "dir"], ["README.md", 1240, "modified"], ["package.json", 820]],
     src: [["theme.css", 940, "modified"], ["useTheme.ts", 320, "added"]],
+    shots: [["home-dark.png", 412000]],
   };
   const ALL_FILES = ["README.md", "package.json", "src/theme.css", "src/useTheme.ts"];
   const CHANGES = {
@@ -125,6 +126,8 @@
     untracked: [],
   };
   const DIFFS = { "src/theme.css": THEME_DIFF, "src/useTheme.ts": HOOK_DIFF };
+  // shots/home-dark.png: the portfolio's home page in the dark, 1280 × 800
+  const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" font-family="Segoe UI, sans-serif" fill="#e8ecf5"><rect width="1280" height="800" fill="#12151d"/><rect width="1280" height="72" fill="#1a1f2b"/><text x="48" y="46" font-size="26" font-weight="700">Sam Lee</text><rect x="1120" y="22" width="112" height="30" rx="15" fill="#6d7cff"/><text x="80" y="250" font-size="72" font-weight="700">Hi, I'm Sam.</text><text x="82" y="310" font-size="28" opacity=".75">I build small, fast websites.</text>${[0, 1, 2].map((i) => `<rect x="${80 + i * 380}" y="400" width="350" height="300" rx="20" fill="#1f2635"/><circle cx="${150 + i * 380}" cy="480" r="34" fill="${["#6d7cff", "#2fbf8f", "#f2a600"][i]}"/><rect x="${116 + i * 380}" y="560" width="220" height="16" rx="8" opacity=".6"/><rect x="${116 + i * 380}" y="596" width="260" height="12" rx="6" opacity=".3"/>`).join("")}</svg>`;
   const HOOK = `import { useEffect, useState } from "react";
 
 export type Theme = "light" | "dark";
@@ -207,6 +210,7 @@ export function useTheme() {
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
+    if (p === "/api/codoh/raw" && /\.(png|svg)$/.test(arg("path"))) return new Blob([PICTURE], { type: "image/svg+xml" });
     if (p === "/api/codoh/raw") return new Blob([/useTheme/.test(arg("path")) ? HOOK : DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {
       const file = arg("path");

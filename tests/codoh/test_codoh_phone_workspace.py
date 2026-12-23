@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
+from PIL import Image
+
 from abdoh_core.phone.tailscale import Tailscale
 from codoh.config import CodohConfig
 from codoh.engine import workspace
@@ -65,8 +67,8 @@ class WorkspaceFakeManager:
     def read_image(self, folder: str, path: str) -> dict:
         return {"ok": True, "url": "data:image/png;base64,iVBORw0KGgo="}
 
-    def whole_file(self, folder: str, path: str) -> dict:
-        return workspace.whole_file(Path(folder), path)
+    def whole_file(self, folder: str, path: str, side: int = 0) -> dict:
+        return workspace.whole_file(Path(folder), path, side)
 
     def git_op(self, folder: str, repo: str, op: str, args: dict) -> dict:
         self.git_calls.append((folder, repo, op, args))
@@ -254,13 +256,18 @@ def test_a_saved_file_is_the_whole_file_whatever_it_is(tmp_path):
     (tmp_path / "secret.txt").write_text("no", encoding="utf-8")
 
     def ask(path, folder=project):
-        where = f"/api/codoh/raw?folder={quote(str(folder))}&path={quote(path)}"
+        where = f"/api/codoh/raw?folder={quote(str(folder))}&path={quote(path, safe='&=')}"
         return srv.app.handle("GET", where, auth)
 
     got = ask("app ü.zip")
     assert got.status == 200 and got.path.read_bytes() == app_data and got.size == len(app_data)
     assert got.headers["Content-Disposition"] == "attachment; filename*=UTF-8''app%20%C3%BC.zip"
     assert "sandbox" in got.headers["Content-Security-Policy"]
+    Image.effect_noise((900, 900), 80).save(project / "photo.png")
+    photo = ask("photo.png")
+    assert photo.size == (project / "photo.png").stat().st_size and photo.type == "image/png"
+    seen = ask("photo.png&side=500")  # to look at, not to save
+    assert seen.type == "image/jpeg" and 0 < len(seen.body) < photo.size
     text = ask("log.txt")
     assert text.type == "text/plain" and text.size == len(long)
     assert ask("../secret.txt").status == 404 and ask("gone.txt").status == 404

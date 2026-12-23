@@ -1510,10 +1510,10 @@ class Codoh:
 
         return workspace.read_image(Path(str(folder or "")), path, **how)
 
-    def whole_file(self, folder: str, path: str) -> dict:
+    def whole_file(self, folder: str, path: str, side: int = 0) -> dict:
         from codoh.engine import workspace
 
-        return workspace.whole_file(Path(str(folder or "")), path)
+        return workspace.whole_file(Path(str(folder or "")), path, side)
 
     def read_file(self, folder: str, path: str, line: int = 1, outside: bool = False) -> dict:
         """The whole file, `line` the one to show first. `outside`: the computer's Preview may

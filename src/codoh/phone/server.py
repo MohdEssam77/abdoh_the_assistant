@@ -149,13 +149,18 @@ class CodohPhoneApp(PhoneHTTPBase):
         return answer({**said, "chat": opened[-1]} if opened else said)
 
     def _raw(self, query: dict) -> Response:
-        """A project file as it is, every byte of it: the phone saves it."""
+        """A project file as it is, every byte of it: the phone saves it. `side`: a picture to
+        look at, as big as the phone's screen shows it."""
         folder = desk.known_folder(self.manager, str(query.get("folder") or ""))
-        got = self.manager.whole_file(folder, str(query.get("path") or ""))
+        side = str(query.get("side") or "")
+        side = int(side) if side.isdecimal() else 0
+        got = self.manager.whole_file(folder, str(query.get("path") or ""), side)
         if not got["ok"]:
             return error(404, got["error"])
         how = f"attachment; filename*=UTF-8''{quote(got['name'])}"
         extra = {**MEDIA_SECURITY, "Content-Disposition": how, "Cache-Control": "no-store"}
+        if "data" in got:
+            return Response(200, got["data"], got["type"], extra)
         return Response(200, b"", got["type"], extra, path=got["file"], size=got["size"])
 
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:

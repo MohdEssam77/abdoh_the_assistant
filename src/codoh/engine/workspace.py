@@ -494,7 +494,12 @@ IMAGE_TYPES = {
 # pictures a page can't draw: they're turned into a PNG or JPEG, at most this wide and high
 OTHER_IMAGES = {".tif", ".tiff", ".tga", ".psd", ".ppm", ".pgm", ".pbm", ".jp2", ".dds", ".icns"}
 REDRAWN_SIDE = 4096
+HEAVY_IMAGE = 300 * 1024  # a photo over this is made smaller for the phone
 MAX_WHOLE_BYTES = 200 * 1024 * 1024  # a file saved to the phone
+NO_HEIC = (
+    "This kind of photo (HEIC, from an iPhone) can't be shown here. Save it as a JPEG or PNG to "
+    "see it."
+)
 
 
 def read_document(folder: Path, path: str, outside: bool = False) -> dict:
@@ -547,8 +552,7 @@ def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> di
     ending = target.suffix.lower()
     kind = IMAGE_TYPES.get(ending)
     if ending in (".heic", ".heif"):
-        why = "This kind of photo (HEIC, from an iPhone) can't be shown here."
-        return {"ok": False, "error": f"{why} Save it as a JPEG or PNG to see it."}
+        return {"ok": False, "error": NO_HEIC}
     if kind is None and ending not in OTHER_IMAGES:
         return {"ok": False, "error": "That isn't a picture."}
     try:
@@ -568,8 +572,10 @@ def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> di
     return {"ok": True, "url": url, "path": where, "size": size, "external": external}
 
 
-def whole_file(folder: Path, path: str) -> dict:
-    """A project file as it is, for the phone to save: {ok, file, name, type, size}."""
+def whole_file(folder: Path, path: str, side: int = 0) -> dict:
+    """A project file as it is, for the phone to save: {ok, file, name, type, size}. With `side`,
+    a picture to look at: a heavy one is made at most that many pixels wide and high ({data}
+    instead of {file}), as no more fits the phone's screen."""
     root = Path(folder).resolve()
     target = resolve_inside(root, path)
     if target is None or not target.is_file():
@@ -578,22 +584,37 @@ def whole_file(folder: Path, path: str) -> dict:
         size = target.stat().st_size
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
+    ending = target.suffix.lower()
+    kind = IMAGE_TYPES.get(ending)
+    if side:
+        if ending in (".heic", ".heif"):
+            return {"ok": False, "error": NO_HEIC}
+        if ending in OTHER_IMAGES or (kind and size > HEAVY_IMAGE and ending != ".svg"):
+            try:
+                data, small = _redrawn(target, max(400, min(int(side), REDRAWN_SIDE)))
+            except OSError as e:
+                if kind is None:
+                    return {"ok": False, "error": f"Couldn't read that picture: {e.strerror}"}
+                data = b""  # one that moves, or Pillow can't read: as it is
+            if data and (kind is None or len(data) < size):
+                return {"ok": True, "data": data, "name": target.name, "type": small, "size": size}
     if size > MAX_WHOLE_BYTES:
         return {"ok": False, "error": f"That file is too big for the phone ({size >> 20} MB)."}
-    kind = IMAGE_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0]
-    kind = kind or "application/octet-stream"
+    kind = kind or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}
 
 
 def _redrawn(target: Path, side: int = REDRAWN_SIDE) -> tuple[bytes, str]:
     """(the picture as a JPEG, or as a PNG when parts of it are see-through, its type), at most
-    `side` pixels wide and high. OSError when it can't be read."""
+    `side` pixels wide and high. OSError when it can't be read, or when it moves."""
     import io
 
     from PIL import Image, ImageOps
 
     try:
         with Image.open(target) as opened:
+            if getattr(opened, "is_animated", False) and opened.format in ("GIF", "PNG", "WEBP"):
+                raise OSError(0, "it moves")
             opened.draft("RGB", (side, side))  # a big JPEG: read at half or a quarter of its size
             image = ImageOps.exif_transpose(opened)
             if image.mode.startswith(("I", "F")):  # 16 or 32 bits a pixel: scaled to 8, not cut

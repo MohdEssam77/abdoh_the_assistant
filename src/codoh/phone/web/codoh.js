@@ -2042,7 +2042,28 @@ window.PhoneCodoh = (() => {
   }
 
   const sizeOf = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-  const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
+  /* A picture of the project, in the size this screen shows: a link to it, here on the phone.
+     The last few are kept in its memory. */
+  const pictures = [];
+  async function pictureOf(path) {
+    const side = Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1));
+    const blob = await call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, path, side })}`, undefined, { raw: true, timeout: 60000 });
+    pictures.push(URL.createObjectURL(blob));
+    while (pictures.length > 12) URL.revokeObjectURL(pictures.shift());
+    return pictures[pictures.length - 1];
+  }
+
+  /* It fits the screen; a tap shows it at its full size, there, and again all of it. */
+  function pictureView(path, url) {
+    const img = el("img", { class: "pc-img", src: url, alt: short(path), onclick: (e) => {
+      const was = img.getBoundingClientRect(), [fx, fy] = [(e.clientX - was.left) / was.width, (e.clientY - was.top) / was.height];
+      img.classList.toggle("full");
+      const is = img.getBoundingClientRect(), box = img.parentElement;
+      box.scrollBy(is.left + fx * is.width - e.clientX, is.top + fy * is.height - e.clientY);
+    } });
+    return img;
+  }
+
   const MARKDOWN = /\.(md|markdown|mdx)$/i;
 
   /* The files opened in this chat, newest first (story 304): the phone's "tabs", a list to
@@ -2080,10 +2101,7 @@ window.PhoneCodoh = (() => {
     push(view);
     const folder = P.chat.folder;
     try {
-      if (IMAGE.test(path)) {
-        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "image" })}`);
-        return body.replaceChildren(r && r.ok ? el("img", { class: "pc-img", src: r.url, alt: path }) : empty((r && r.error) || "Couldn't open it."));
-      }
+      if (MN.isPicture(path)) return body.replaceChildren(pictureView(path, await pictureOf(path)));
       if (MARKDOWN.test(path)) {
         const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
         if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
@@ -2101,7 +2119,7 @@ window.PhoneCodoh = (() => {
       if (r.binary) return body.replaceChildren(empty(`A binary file (${sizeOf(r.size || 0)}): nothing to read here.`));
       body.replaceChildren(r.truncated ? el("p", { class: "pc-banner" }, `Too big to show whole: the first 5 MB of ${sizeOf(r.size || 0)}`) : null, codeLines(r.lines, r.lang, r.start, line > 1 ? line : 0));
       if (line > 1) setTimeout(() => { const n = body.querySelector(".pc-ln.focus"); if (n) n.scrollIntoView({ block: "center" }); }, 50);
-    } catch (e) { body.replaceChildren(empty("Can't reach Codoh right now.")); }
+    } catch (e) { body.replaceChildren(empty(e.shown ? e.message : "Can't reach Codoh right now.")); }
   }
 
   /* A whole file's lines (story 302): in blocks; the one with `focus` first, the rest a block a

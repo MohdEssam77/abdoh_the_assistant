@@ -2014,7 +2014,8 @@ when something needs you) opens Codoh full screen, built for the phone:
 - **Changes, Files, History, Terminal** tabs under the header: review and stage what Codoh
   changed (a file's diff full screen; swipe sideways for the next file; stage or discard a
   hunk, with Undo), commit with ✨, push and pull, switch branches; browse the project like the
-  Files app, with a viewer and Markdown as documents (Mention in chat, Save to phone); the
+  Files app, with a viewer, Markdown as documents and photos (tap one for its full size)
+  (Mention in chat; Save to phone: the file as it is on the computer, up to 200 MB); the
   commit graph (5 lanes on a phone); and the chat's terminals, with recent commands as chips.
   `exit` closes one, like on the computer. The terminal works only with **Allow terminal from
   phone** on (Settings → Phone App on the computer).

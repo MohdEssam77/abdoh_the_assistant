@@ -66,6 +66,37 @@ def test_pictures_a_page_cant_draw_are_redrawn(shop):
     assert xray.getpixel((0, 0)) < 40 and xray.getpixel((1, 0)) > 215  # not both white
 
 
+def test_the_phone_gets_a_photo_as_big_as_its_screen_shows(shop):
+    noise = Image.effect_noise((3000, 2000), 60).convert("RGB")
+    turned = Image.Exif()
+    turned[0x0112] = 6  # held upright: the file is on its side
+    noise.save(shop / "photo.jpg", quality=95, exif=turned)
+    heavy = (shop / "photo.jpg").stat().st_size
+    got = workspace.whole_file(shop, "photo.jpg", side=1200)
+    small = Image.open(io.BytesIO(got["data"]))
+    assert small.size == (800, 1200) and got["type"] == "image/jpeg"
+    assert len(got["data"]) < heavy / 3 and got["size"] == heavy
+    assert "data" not in workspace.whole_file(shop, "photo.jpg")  # saved: as it is
+    Image.new("RGB", (3000, 2000), "red").save(shop / "plain.png")
+    assert workspace.whole_file(shop, "plain.png", side=1200)["file"].name == "plain.png"  # light
+
+
+def test_the_phone_gets_moving_and_drawn_pictures_as_they_are(shop, monkeypatch):
+    monkeypatch.setattr(workspace, "HEAVY_IMAGE", 10)
+    frames = [Image.new("P", (90, 60), n * 30) for n in range(4)]
+    frames[0].save(shop / "move.gif", save_all=True, append_images=frames[1:])
+    (shop / "logo.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    (shop / "odd.png").write_bytes(b"not a picture at all")
+    for name in ("move.gif", "logo.svg", "odd.png"):
+        assert workspace.whole_file(shop, name, side=1200)["file"].name == name
+    Image.new("RGB", (50, 40), "navy").save(shop / "scan.tif")
+    assert workspace.whole_file(shop, "scan.tif", side=1200)["type"] == "image/jpeg"
+    (shop / "bad.tif").write_bytes(b"not a picture at all")
+    (shop / "iphone.heic").write_bytes(b"..")
+    for name, why in (("bad.tif", "Couldn't read"), ("iphone.heic", "HEIC")):
+        assert why in workspace.whole_file(shop, name, side=1200)["error"]
+
+
 def test_preview_asks_with_the_windows_links(shop, tmp_path):
     class Manager:
         def read_image(self, folder, path, **how):
