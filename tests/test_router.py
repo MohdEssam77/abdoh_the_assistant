@@ -487,9 +487,12 @@ def test_the_whole_day_is_context_and_a_new_day_starts_afresh(learning):
     prompt = router.brain.asked[2][0]
     assert "[09:00] User: what's the weather in Cairo?" in prompt
     assert "Abdoh: It's sunny in Cairo." in prompt and "[09:30] User: tell me a joke" in prompt
-    now[0] += timedelta(days=1)
+    now[0] = datetime(2026, 12, 9, 1, 0)  # after midnight, still the same evening
+    text_of(router.handle("and one more joke"))
+    assert "[09:30] User: tell me a joke" in router.brain.asked[-1][0]
+    now[0] = datetime(2026, 12, 9, 4, 0)
     text_of(router.handle("tell me about Paris"))
-    assert router.brain.asked[3][0] == "tell me about Paris"  # a new day
+    assert router.brain.asked[-1][0] == "tell me about Paris"  # a new day
 
 
 def test_the_next_ai_is_told_the_day_in_the_middle_of_a_request(learning):

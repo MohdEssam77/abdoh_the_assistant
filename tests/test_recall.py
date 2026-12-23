@@ -72,6 +72,8 @@ DAY = [
 
 
 def test_the_best_matches_come_with_the_one_before_and_after():
+    night = Exchange(datetime(2026, 11, 25, 1, 30), "and the stars?", "Bright.")
+    assert line(night, TODAY).startswith("[Yesterday, 01:30 at night] ")
     found = find(DAY, "the automata we did", TODAY)  # automaton ~ automata
     assert [e.you for e in found] == [
         "what's the weather",

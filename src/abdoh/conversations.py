@@ -6,6 +6,9 @@ switch off, nothing new is kept.
 One line per exchange: the time, what you said (or typed), what Abdoh answered, the mode and
 the role at the time, and what that answer put on the board. Not what Abdoh says by itself
 (timers, reminders). Claude sees a part only when you ask about an earlier conversation.
+
+A new day starts at 4 in the morning (`day_of`): what's said after midnight belongs to the
+evening before, so a late talk isn't cut in two.
 """
 
 import json
@@ -25,11 +28,21 @@ FOLDER = "conversations"
 DAYS = 7
 # Longest text kept per exchange: a request, an answer, a board (it may hold a drawing).
 MAX_YOU, MAX_ABDOH, MAX_BOARD = 2_000, 8_000, 20_000
+DAY_STARTS = 4  # o'clock
 _NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 _LOCK = threading.Lock()  # the daemon writes, the window reads and deletes
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
           "September", "October", "November", "December")  # fmt: skip
+
+
+def day_of(at: datetime) -> date:
+    """The day `at` belongs to: 1:30 on Tuesday night is still Monday's conversation."""
+    return (at - timedelta(hours=DAY_STARTS)).date()
+
+
+def today() -> date:
+    return day_of(datetime.now())
 
 
 @dataclass
@@ -113,7 +126,7 @@ class Conversations:
         return found
 
     def today(self) -> date:
-        return self._now().date()
+        return day_of(self._now())
 
     def oldest_kept(self) -> date:
         """The first day still kept: exchanges from before it are deleted."""
@@ -129,7 +142,7 @@ class Conversations:
         exchange = Exchange(now.replace(microsecond=0), you, abdoh, bool(typed), mode or "",
                             role or "", _cut(board, MAX_BOARD))  # fmt: skip
         with _LOCK:
-            path = self._path(now.date())
+            path = self._path(day_of(now))
             first_today = not path.exists()
             self.folder.mkdir(parents=True, exist_ok=True)
             with path.open("ab") as f:
@@ -158,12 +171,13 @@ class Conversations:
         return [(d, n) for d in days if (n := len(self.day(d)))]
 
     def exchanges(self, first: date | None = None, last: date | None = None) -> list[Exchange]:
-        """Every exchange kept from `first` to `last` (both included), oldest first."""
+        """Every exchange kept from `first` to `last` (both included), oldest first; also the
+        one from the night before `first` that has its date (said after midnight)."""
         first = max(first or self.oldest_kept(), self.oldest_kept())
-        last = last or self._now().date()
+        last = last or self.today()
         found: list[Exchange] = []
-        for day in sorted(d for d in self._files() if first <= d <= last):
-            found += self.day(day)
+        for day in sorted(d for d in self._files() if first - timedelta(days=1) <= d <= last):
+            found += [e for e in self.day(day) if day >= first or e.at.date() >= first]
         return found
 
     def delete_day(self, day: date) -> bool:

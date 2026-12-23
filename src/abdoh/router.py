@@ -2516,18 +2516,18 @@ class Router:
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""
-        today = self._today().date()
+        from abdoh.conversations import FOLDER, Conversations, day_of
+
+        today = day_of(self._today())
         if self._day is None:
             self._day = []
             try:
-                from abdoh.conversations import FOLDER, Conversations
-
                 if self.cfg.memory and self.cfg.keep_conversations:
                     kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
                     self._day = [(e.at, e.you, e.abdoh) for e in kept.day(today)]
             except Exception:
                 log.debug("Couldn't read today's conversation", exc_info=True)
-        self._day = [e for e in self._day if e[0].date() == today]  # a new day starts afresh
+        self._day = [e for e in self._day if day_of(e[0]) == today]  # a new day starts afresh
         return self._day
 
     def _day_rows(self) -> str:

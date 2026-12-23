@@ -18,7 +18,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from abdoh import __version__
+from abdoh import __version__, conversations
 from abdoh.commands.registry import CommandsFileError
 from abdoh.commands.store import TEMPLATES, CommandsStore
 from abdoh.config import Config, load_config
@@ -80,15 +80,15 @@ def _mark_from_internet(path: Path) -> None:
 class UiState:
     """What the page shows, kept in Python: a page that (re)loads late still shows it all.
 
-    The conversation is today's only: at the first sign of a new day it is emptied, and the
-    page is told to clear the chat (("clear", None)).
+    The conversation is today's only: at the first sign of a new day (at 4 in the morning) it is
+    emptied, and the page is told to clear the chat (("clear", None)).
     """
 
     HISTORY = 200
     BOARD = 30  # board items kept for the Act as page
     MAILS = 20  # emails kept to show again (story 189)
 
-    def __init__(self, today=date.today):
+    def __init__(self, today=conversations.today):
         self._today = today
         self._day = today()
         self._lock = threading.Lock()

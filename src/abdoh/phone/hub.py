@@ -50,9 +50,9 @@ import time
 import wave
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 
+from abdoh import conversations
 from abdoh.phone.media import KEEP_SECONDS, MediaStore, file_kind, file_type
 
 log = logging.getLogger(__name__)
@@ -182,7 +182,7 @@ class PhoneHub:
         commands: Callable[[], list] | None = None,
         camera_to: Callable[[], Path] | None = None,
         theme: str = "system",
-        today=date.today,
+        today=conversations.today,
         clock=time.monotonic,
     ):
         self.bus = bus

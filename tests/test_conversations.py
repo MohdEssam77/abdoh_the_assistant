@@ -6,7 +6,7 @@ import pytest
 from test_daemon import StubRouter, make_daemon
 
 from abdoh.config import Config
-from abdoh.conversations import FOLDER, MAX_ABDOH, Conversations, Exchange, day_label
+from abdoh.conversations import FOLDER, MAX_ABDOH, Conversations, Exchange, day_label, day_of
 from abdoh.events import Bus
 from abdoh.system_skills import Done
 
@@ -42,6 +42,22 @@ def test_an_exchange_is_kept_with_its_time_mode_role_and_board(tmp_path):
 def test_nothing_is_kept_without_both_sides(tmp_path, you, abdoh):
     assert kept(tmp_path).add(you, abdoh) is None
     assert not list(tmp_path.iterdir())
+
+
+def test_a_talk_past_midnight_stays_one_conversation(tmp_path):
+    """At midnight the chat emptied itself in the middle of a late talk, and "yesterday" was
+    the half of it."""
+    evening, night = datetime(2026, 11, 24, 23, 50), datetime(2026, 11, 25, 1, 30)
+    assert day_of(evening) == day_of(night) == date(2026, 11, 24)
+    assert day_of(datetime(2026, 11, 25, 4, 0)) == date(2026, 11, 25)
+    kept(tmp_path, evening).add("let's plan the trip", "Where to?")
+    talks = kept(tmp_path, night)
+    talks.add("to Lisbon", "In May?")
+    assert talks.today() == date(2026, 11, 24)
+    assert [e.you for e in talks.day(date(2026, 11, 24))] == ["let's plan the trip", "to Lisbon"]
+    later = kept(tmp_path)  # on the 25th: "yesterday" is all of it, "the 25th" its last part
+    assert len(later.exchanges(date(2026, 11, 24), date(2026, 11, 24))) == 2
+    assert [e.you for e in later.exchanges(date(2026, 11, 25), date(2026, 11, 25))] == ["to Lisbon"]
 
 
 def test_a_very_long_answer_is_cut(tmp_path):
