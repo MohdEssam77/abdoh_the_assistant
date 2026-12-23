@@ -1,7 +1,9 @@
-"""A week of conversations: what you said to Abdoh and what it answered, one file a day
+"""Your conversations: what you said to Abdoh and what it answered, one file a day
 (`conversations/2026-11-25.jsonl` in Abdoh's folder), kept on this computer for
 `conversation_days` (7) and then deleted. With memory or the Memory page's "Keep conversations"
-switch off, nothing new is kept.
+switch off, nothing new is kept. Each finished day also gets a summary, written by the AI
+(day_summary.py) and kept for `summary_days` (a year): all in one readable file, `diary.md`. (One
+file a day took 3 s to read after a year of them: Windows' virus scan looks at each.)
 
 One line per exchange: the time, what you said (or typed), what Abdoh answered, the mode and
 the role at the time, and what that answer put on the board. Not what Abdoh says by itself
@@ -19,18 +21,24 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from abdoh_core.files import read_text
+from abdoh_core.files import read_text, write_atomic
 from abdoh_core.text import utf8
 
 log = logging.getLogger(__name__)
 
 FOLDER = "conversations"
 CHAT = "chat.json"  # today's chat as the window shows it (day_chat.py)
-DAYS = 7
+DAYS, SUMMARY_DAYS = 7, 365
+WAITING_DAYS = 30  # a day without its summary yet keeps its words this long at most
+DIARY = "diary.md"  # the days' summaries
+DIARY_HEAD = "# What you talked about with Abdoh, day by day\n\n"
 # Longest text kept per exchange: a request, an answer, a board (it may hold a drawing).
 MAX_YOU, MAX_ABDOH, MAX_BOARD = 2_000, 8_000, 20_000
 DAY_STARTS = 4  # o'clock
 _NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
+_DAY_LINE = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b[ :]*(.*)$", re.MULTILINE)
+_TOPICS = "Topics:"
+_READ: dict[Path, tuple] = {}  # each diary as it was read last: ((time, size), its days)
 _LOCK = threading.Lock()  # the daemon writes, the window reads and deletes
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
@@ -92,6 +100,36 @@ class Exchange:
             return None  # a broken line (cut off when the computer went off): skipped
 
 
+@dataclass
+class Summary:
+    """A finished day in short."""
+
+    day: date
+    headline: str  # "Fixed the login, planned the Lisbon trip"
+    text: str  # its points
+    topics: str = ""  # words to find it by
+
+    def as_text(self) -> str:
+        text = re.sub(r"(?m)^#+ ", "**", self.text)  # only days have a heading
+        return f"## {self.day} {self.headline}\n\n{text}\n\n{_TOPICS} {self.topics}\n\n"
+
+
+def read_diary(text: str) -> dict[date, Summary]:
+    """The days of a diary, also when you changed something in it."""
+    days: dict[date, Summary] = {}
+    found = list(_DAY_LINE.finditer(text))
+    for i, head in enumerate(found):
+        try:
+            day = date.fromisoformat(head[1])
+        except ValueError:
+            continue
+        end = found[i + 1].start() if i + 1 < len(found) else len(text)
+        lines = text[head.end() : end].strip().splitlines()
+        topics = lines.pop()[len(_TOPICS) :] if lines and lines[-1].startswith(_TOPICS) else ""
+        days[day] = Summary(day, head[2].strip(), "\n".join(lines).strip(), topics.strip())
+    return days
+
+
 def day_label(day: date, today: date) -> str:
     """Today, Yesterday, or "Monday 23 November" (in English, whatever Windows' language)."""
     if day == today:
@@ -108,12 +146,21 @@ def _cut(text: str, limit: int) -> str:
 
 
 class Conversations:
-    """The conversations folder. `now` is for tests."""
+    """The conversations folder. `summarize`: finished days get a summary. `now` is for tests."""
 
-    def __init__(self, folder: Path, days: int = DAYS, now=None):
+    def __init__(self, folder: Path, days: int = DAYS, now=None,
+                 summary_days: int = SUMMARY_DAYS, summarize: bool = False):  # fmt: skip
         self.folder = Path(folder)
         self.days = max(1, int(days))
+        self.summary_days = max(self.days, int(summary_days))
+        self.summarize = summarize
         self._now = now or (lambda: datetime.now())
+
+    @classmethod
+    def of(cls, cfg) -> "Conversations":
+        """Kept as the settings say."""
+        return cls(cfg.app_dir / FOLDER, cfg.conversation_days, summary_days=cfg.summary_days,
+                   summarize=cfg.day_summaries)  # fmt: skip
 
     def _path(self, day: date) -> Path:
         return self.folder / f"{day:%Y-%m-%d}.jsonl"
@@ -137,6 +184,9 @@ class Conversations:
     def oldest_kept(self) -> date:
         """The first day still kept: exchanges from before it are deleted."""
         return self.today() - timedelta(days=self.days)
+
+    def oldest_summary(self) -> date:
+        return self.today() - timedelta(days=self.summary_days)
 
     def add(self, you: str, abdoh: str, typed: bool = False, mode: str = "", role: str = "",
             board: str = "") -> Exchange | None:  # fmt: skip
@@ -186,41 +236,105 @@ class Conversations:
             found += [e for e in self.day(day) if day >= first or e.at.date() >= first]
         return found
 
-    def delete_day(self, day: date) -> bool:
+    # ----- the summaries of finished days -----
+
+    def _diary(self) -> dict[date, Summary]:
+        """Every summary there is (read again only when the file changed)."""
+        path = self.folder / DIARY
+        try:
+            stat = path.stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            if _READ.get(path, (None,))[0] != stamp:
+                _READ[path] = (stamp, read_diary(read_text(path)))
+            return dict(_READ[path][1])
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            log.warning("Couldn't read the days' summaries", exc_info=True)
+            return dict(_READ[path][1]) if path in _READ else {}
+
+    def _write_diary(self, days: dict[date, Summary]) -> None:
+        """With the lock held. The latest day first, for whoever opens the file."""
+        path = self.folder / DIARY
+        if days:
+            latest_first = sorted(days.values(), key=lambda s: s.day, reverse=True)
+            write_atomic(path, DIARY_HEAD + "".join(s.as_text() for s in latest_first))
+        else:
+            path.unlink(missing_ok=True)
+
+    def unsummarized(self) -> list[date]:
+        """The finished days that still need their summary, the latest first."""
+        if not self.summarize:
+            return []
+        done, today = self._diary(), self.today()
+        waiting = sorted((d for d in self._files() if d < today and d not in done), reverse=True)
+        return [d for d in waiting if self.day(d)]
+
+    def save_summary(self, summary: Summary) -> bool:
+        """False when the day was deleted meanwhile."""
         with _LOCK:
-            path = self._path(day)
-            if not path.exists():
+            if not self._path(summary.day).exists():
                 return False
-            path.unlink()
+            self._write_diary({**self._diary(), summary.day: summary})
+        return True
+
+    def summary(self, day: date) -> Summary | None:
+        return self._diary().get(day)
+
+    def summaries(self, first: date | None = None, last: date | None = None) -> list[Summary]:
+        """The summaries kept from `first` to `last` (both included), oldest first."""
+        first = max(first or self.oldest_summary(), self.oldest_summary())
+        last = last or self.today()
+        return [s for day, s in sorted(self._diary().items()) if first <= day <= last]
+
+    # ----- deleting -----
+
+    def delete_day(self, day: date) -> bool:
+        """What was said that day, and its summary."""
+        with _LOCK:
+            path, diary = self._path(day), self._diary()
+            if not path.exists() and day not in diary:
+                return False
+            path.unlink(missing_ok=True)
+            if diary.pop(day, None) is not None:
+                self._write_diary(diary)
         log.info("Deleted the conversations of %s", day)
         return True
 
     def forget_all(self) -> int:
-        """Delete every conversation kept. Returns how many days there were."""
-        deleted = 0
+        """Delete every conversation kept, and every summary. Returns how many days there were."""
         with _LOCK:
-            (self.folder / CHAT).unlink(missing_ok=True)
-            for path in self._files().values():
-                try:
-                    path.unlink()
-                    deleted += 1
-                except OSError:
-                    log.warning("Couldn't delete %s", path, exc_info=True)
-        log.info("Forgot all conversations (%d days)", deleted)
-        return deleted
+            deleted = {*self._diary(), *self._unlink(self._files())}
+            for name in (CHAT, DIARY):
+                (self.folder / name).unlink(missing_ok=True)
+        log.info("Forgot all conversations (%d days)", len(deleted))
+        return len(deleted)
 
     def clean(self) -> int:
-        """Delete the days older than `days`. Returns how many went."""
-        oldest = self.oldest_kept()
-        deleted = 0
+        """Delete what's older than it's kept; a day that still waits for its summary stays a
+        while longer. Returns how many days' words went."""
+        oldest, oldest_summary = self.oldest_kept(), self.oldest_summary()
+        waiting = self.today() - timedelta(days=WAITING_DAYS)
         with _LOCK:
-            for day, path in self._files().items():
-                if day < oldest:
-                    try:
-                        path.unlink()
-                        deleted += 1
-                    except OSError:
-                        log.warning("Couldn't delete %s", path, exc_info=True)
+            done = self._diary()
+            deleted = self._unlink({
+                day: path for day, path in self._files().items()
+                if day < oldest and (day in done or day < waiting or not self.summarize)
+            })  # fmt: skip
+            if any(day < oldest_summary for day in done):
+                self._write_diary({d: s for d, s in done.items() if d >= oldest_summary})
         if deleted:
-            log.info("Deleted conversations older than %d days (%d days)", self.days, deleted)
+            log.info("Deleted conversations older than %d days (%d days)", self.days, len(deleted))
+        return len(deleted)
+
+    @staticmethod
+    def _unlink(files: dict[date, Path]) -> list[date]:
+        """Delete these (with the lock held): the days that went."""
+        deleted = []
+        for day, path in files.items():
+            try:
+                path.unlink()
+                deleted.append(day)
+            except OSError:
+                log.warning("Couldn't delete %s", path, exc_info=True)
         return deleted

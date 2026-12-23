@@ -1717,13 +1717,13 @@ class Router:
     def _recall(self, brain, arg: str, request: str, before: str = ""):
         """Claude asked what was said before (ACTION recall: what | when): it's asked again,
         with the exchanges kept that match."""
-        from abdoh.conversations import FOLDER, Conversations
+        from abdoh.conversations import Conversations
         from abdoh.recall import follow_up, split
 
         what, when = split(arg)
         log.info("Claude asked to recall %r (%s)", what, when or "the whole week")
         self.on_activity(REMEMBERING)
-        kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
+        kept = Conversations.of(self.cfg)
         return brain.stream(before + follow_up(kept, what, when, request), None)
 
     # ----- watching the screen (abdoh/watch.py) -----
@@ -2526,15 +2526,15 @@ class Router:
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""
-        from abdoh.conversations import FOLDER, Conversations, day_of
+        from abdoh.conversations import Conversations, day_of, keeping
 
         today = day_of(self._today())
         if self._day is None:
             self._day = []
             try:
-                if self.cfg.memory and self.cfg.keep_conversations:
-                    kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
-                    self._day = [(e.at, e.you, e.abdoh) for e in kept.day(today)]
+                if keeping(self.cfg):
+                    kept = Conversations.of(self.cfg).day(today)
+                    self._day = [(e.at, e.you, e.abdoh) for e in kept]
             except Exception:
                 log.debug("Couldn't read today's conversation", exc_info=True)
         self._day = [e for e in self._day if day_of(e[0]) == today]  # a new day starts afresh

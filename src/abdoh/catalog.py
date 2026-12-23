@@ -883,12 +883,13 @@ FEATURES: list[dict] = [
     {
         "id": "recall",
         "section": "memory",
-        "title": "A week of conversations",
+        "title": "Your earlier conversations",
         "icon": "calendar",
         "line": "“What did we talk about yesterday?”: Abdoh finds it.",
-        "what": "What you said and what Abdoh answered is kept for a week, as text on this "
-        "computer. Ask about an earlier conversation and Claude reads it back; older days are "
-        "deleted.",
+        "what": "Today's chat stays until the next morning, also when you quit Abdoh. What you "
+        "said and what Abdoh answered is kept word for word for a week, as text on this computer, "
+        "and when a day is over the AI writes a summary of it, kept for a year. Ask about an "
+        "earlier conversation and Abdoh answers from them.",
         "say": [
             "What was that recipe you told me on Monday?",
             "Yesterday we talked about my lamps, what did we decide?",
@@ -897,7 +898,10 @@ FEATURES: list[dict] = [
         "where": {"page": "memory", "label": "Memory → Conversations"},
         "needs": "claude",
         "setting": "keep_conversations",
-        "tips": ["Delete a day, or everything, on the Memory page."],
+        "tips": [
+            "Delete a day, or everything, on the Memory page.",
+            "There you also choose how long the words and the summaries are kept.",
+        ],
     },
     {
         "id": "self-edit",

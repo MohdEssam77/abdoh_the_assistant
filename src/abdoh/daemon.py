@@ -12,7 +12,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import fields
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh import system_skills
@@ -255,6 +255,9 @@ class Daemon:
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
         self._pictures = None  # abdoh.pictures.Pictures, made when first needed
         self.chat = None  # today's chat, kept for after a restart (day_chat.py)
+        self._summing = False  # the AI writes the summary of a finished day (_sum_up_days)
+        self._sum_next: float | None = None  # not before
+        self._sum_unclear: dict[date, int] = {}  # answers that were no summary
         self._last_ai_picture = None  # the latest picture made by AI (its copy), for save_picture
         self._watching = False  # the voice watch is following a reply
         self._watch_looks = None  # the watch (its generation) a look loop runs for
@@ -2944,14 +2947,16 @@ class Daemon:
     # ----- the week's conversations (conversations.py) -----
 
     def _conversations(self):
-        from abdoh.conversations import FOLDER, Conversations
+        from abdoh.conversations import Conversations
 
-        return Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
+        return Conversations.of(self.cfg)
 
     def _keep_exchange(self, request: str, answer: str, typed: bool) -> None:
         """Your request and Abdoh's answer go into today's conversation (with memory and
         "Keep conversations" on). Never raises."""
-        if not (self.cfg.memory and self.cfg.keep_conversations) or not answer:
+        from abdoh.conversations import keeping
+
+        if not keeping(self.cfg) or not answer:
             return
         try:
             mode = getattr(getattr(self.router, "modes", None), "current", None) or ""
@@ -2962,6 +2967,60 @@ class Daemon:
                 self.bus.emit("conversations", None)  # the Memory page refreshes
         except Exception:
             log.exception("Couldn't keep the conversation")
+
+    # The summary of a finished day (day_summary.py) can wait: not right after Abdoh starts, nor
+    # while you talk with it; when no AI can answer now, half an hour later.
+    SUM_UP_AFTER = 120.0
+    SUM_UP_AGAIN = 1800.0
+    SUM_UP_SECONDS = 240.0  # the most the AI may take
+    SUM_UP_TRIES = 3  # answers that aren't a summary; then what you asked is kept instead
+
+    def _sum_up_days(self, now: float) -> None:
+        """One finished day at a time, the latest first (called every half minute)."""
+        from abdoh.conversations import keeping
+
+        if self._sum_next is None:
+            self._sum_next = now + self.SUM_UP_AFTER
+        if self._summing or now < max(self._sum_next, self._last_exchange + self.SUM_UP_AFTER):
+            return
+        if not keeping(self.cfg) or self.router.brain is None:
+            return
+        days = self._conversations().unsummarized()
+        if days:
+            self._summing = True
+            threading.Thread(
+                target=self._sum_up, args=(days[0],), name="abdoh-day-summary", daemon=True
+            ).start()
+
+    def _sum_up(self, day: date) -> None:
+        from abdoh.claude.brain import BrainError, enter_apart
+        from abdoh.day_summary import plain, summarize
+
+        def ask(prompt: str) -> str:
+            brain = self.router.brain
+            with enter_apart(brain, self.SUM_UP_SECONDS, raw=True):  # no tools, no conversation
+                return "".join(brain.stream(prompt))
+
+        kept = self._conversations()
+        try:
+            exchanges = kept.day(day)
+            summary = summarize(day, exchanges, ask)
+            if summary is None:
+                tries = self._sum_unclear[day] = self._sum_unclear.get(day, 0) + 1
+                log.warning("The AI's answer was no summary of %s (%d)", day, tries)
+                if tries >= self.SUM_UP_TRIES:
+                    summary = plain(day, exchanges)
+            if summary is not None and kept.save_summary(summary):
+                log.info("Summed up %s", day)
+                self.bus.emit("conversations", None)  # the Memory page refreshes
+        except BrainError as e:
+            log.info("Couldn't sum up %s now: %s", day, e)
+            self._sum_next = time.monotonic() + self.SUM_UP_AGAIN
+        except Exception:
+            log.exception("Couldn't sum up %s", day)
+            self._sum_next = time.monotonic() + self.SUM_UP_AGAIN
+        finally:
+            self._summing = False
 
     def _heard_unclear(self, audio: bytes) -> None:
         """You spoke after the wake word but no words came out. A soft sound, no words and no
@@ -3052,6 +3111,7 @@ class Daemon:
             ("the timers", lambda: timers is not None and timers.ring_overdue()),
             ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
             ("the first AI", lambda: self._first_ai_again(now)),
+            ("the days' summaries", lambda: self._sum_up_days(now)),
             ("the morning brief", self._brief_by_itself),
             ("the watches", lambda: self.watching.tick()),
             ("the away reply", lambda: self.away.tick()),  # a period ends at its time

@@ -231,7 +231,7 @@ def test_the_board_and_the_role_are_kept_with_the_answer(tmp_path):
 def test_housekeeping_deletes_old_conversations(tmp_path):
     old = datetime.now() - timedelta(days=9)
     kept(tmp_path / FOLDER, now=old).add("old", "ok")  # 9 days ago
-    daemon, talks = daemon_with(tmp_path, [])
+    daemon, talks = daemon_with(tmp_path, [], day_summaries=False)
     daemon._housekeeping_tick()
     assert not list((tmp_path / FOLDER).iterdir())
 

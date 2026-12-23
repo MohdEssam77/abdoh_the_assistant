@@ -113,7 +113,7 @@
       b("voice_interrupts", "Stop when I start talking", true, "Abdoh goes quiet as soon as it hears you."),
       c("voice_interrupt_sensitivity", "How easily your voice stops Abdoh", "medium", [["low", "Low"], ["medium", "Medium"], ["high", "High"]], "Higher reacts sooner; lower is for loud rooms."),
       b("duck_others", "Lower other sounds while I talk to Abdoh", true, "Music and videos go quieter while Abdoh listens and answers.")] },
-    { title: "Memory", settings: [b("memory", "Remember things about me", true, "Abdoh remembers what you tell it."), n("conversation_days", "How long conversations are kept", 7, 1, 30, 1, "days")] },
+    { title: "Memory", settings: [b("memory", "Remember things about me", true, "Abdoh remembers what you tell it."), n("conversation_days", "How long conversations are kept", 7, 1, 30, 1, "days"), b("day_summaries", "A summary of each day", true, "When a day is over, the AI sums it up, so Abdoh remembers it much longer.")] },
   ];
 
   // The timers and reminders running (the controls), and one ringing with ?demo=alarm.

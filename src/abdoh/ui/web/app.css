@@ -853,6 +853,8 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .memory-group { margin: 14px 2px 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 #memory-switch > .row:first-child { padding-bottom: 12px; }
 #memory-switch > .row:last-child { padding-bottom: 0; }
+.keep-switch { display: flex; align-items: center; gap: 12px; }
+.keep-switch .input { width: 122px; }
 .conv-section { margin-top: 34px; }
 .conv-head { margin-bottom: 4px; }
 .conv-head h2 { font-size: 17px; font-weight: 650; }

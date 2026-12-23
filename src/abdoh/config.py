@@ -223,6 +223,9 @@ class Config:
     # yesterday?". Off, or memory off: nothing new is kept.
     keep_conversations: bool = True
     conversation_days: int = 7
+    # Once a day is over, the AI sums it up; the summaries stay much longer than the words.
+    day_summaries: bool = True
+    summary_days: int = 365
     max_record_seconds: float = 10
     tts_engine: str = "piper"  # piper: natural voices; windows: the Windows voice
     piper_voice_en: str = "en_US-lessac-medium"  # Piper's voice for English ...

@@ -1484,14 +1484,24 @@ keys, card numbers or health details unless you explicitly ask.
   command; after you told it something, it's remembered; when it could be either, it asks.
 - While memory is on, requests that took several actions are noted in `repeats.json`, so Abdoh
   can offer to make them a command when you ask again (see "Make it instant next time").
-- **Keep conversations for 7 days** (`keep_conversations`, under the memory switch): what you
+- **Keep conversations** (`keep_conversations`, under the memory switch): what you
   say or type to Abdoh and what it answers (with the role, the mode and what went on the board)
-  are kept in `conversations/` in Abdoh's data folder, one file a day, and deleted after
-  `conversation_days` (7). Not what Abdoh says by itself (timers, reminders), nor what wasn't
+  are kept word for word in `conversations/` in Abdoh's data folder, one file a day, and deleted
+  after `conversation_days` (7; choose on the page). Not what Abdoh says by itself (timers,
+  reminders), nor what wasn't
   meant for it. **Conversations since <the oldest day>** on the Memory page lists the days:
   open one to read it (the board is drawn again), delete a day, or **Delete all**. Off, or
   memory off: nothing new is kept. Claude sees a part only when you ask about an earlier
   conversation.
+- **A summary of each day** (`day_summaries`): when a day is over (at 4 in the morning, or when
+  you start Abdoh the next time), whichever AI answers sums it up in the background: a headline,
+  what you wanted and what came out (names, numbers, dates, links), what's still open, and words to
+  find it by. They're all in one readable text file (`conversations/diary.md`), each kept for
+  `summary_days` (365; choose on the page), so Abdoh still knows about a day long after
+  its words are deleted. It takes one short request a day of your AI, with no tools; a day of a few
+  small requests needs none. When no AI can answer (a used-up limit), it's written later, and the
+  day's words wait for it (a month at most). The days you still have get theirs too. Deleting a day
+  deletes its summary.
 - **Ask about earlier conversations**: "yesterday you explained an automaton, how many states
   did it have?", "what name did we pick for my cat on Monday?". Claude asks Abdoh
   (`ACTION recall: <what> | <when>`); Abdoh finds the exchanges that match (each with the one
@@ -2316,7 +2326,9 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `allow_power` | `true` | Abdoh may put the computer to sleep, shut it down or restart it when you ask |
 | `memory` | `true` | Abdoh remembers things about you (the Memory page, `memory.yaml`); `false` keeps and sends nothing |
 | `keep_conversations` | `true` | Keep your conversations (`conversations/`) to ask about them later; `false` keeps nothing new |
-| `conversation_days` | `7` | How many days conversations are kept (1 to 30) |
+| `conversation_days` | `7` | How many days conversations are kept word for word (1 to 30) |
+| `day_summaries` | `true` | When a day is over, the AI sums it up; `false`: no summaries |
+| `summary_days` | `365` | How many days the summaries are kept (30 to 3650) |
 | `reminders_to_phone` | `true` | Reminders set on the laptop, heads-ups and what Abdoh kept an eye on also come to your phones |
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
 | `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |

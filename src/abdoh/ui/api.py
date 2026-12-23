@@ -566,10 +566,7 @@ class AppApi:
     # ----- the week's conversations (the Memory page) -----
 
     def _conversations(self):
-        from abdoh.conversations import FOLDER, Conversations
-
-        cfg = self._config()
-        return Conversations(cfg.app_dir / FOLDER, cfg.conversation_days)
+        return conversations.Conversations.of(self._config())
 
     def conversations(self) -> dict:
         """The days kept, newest first, with how many exchanges each has."""
