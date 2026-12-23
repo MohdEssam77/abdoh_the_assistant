@@ -21,6 +21,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from abdoh_core.files import read_text, write_atomic
 from abdoh_core.proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ class Mods:
 
     def _info(self, path: Path) -> dict | None:
         try:
-            data = json.loads((path / "mod.json").read_text("utf-8"))
+            data = json.loads(read_text(path / "mod.json"))
         except (OSError, ValueError):
             return None
         if not isinstance(data, dict):
@@ -122,9 +123,9 @@ class Mods:
         if path is None:
             return False
         try:
-            data = json.loads((path / "mod.json").read_text("utf-8"))
+            data = json.loads(read_text(path / "mod.json"))
             data.update(change)
-            (path / "mod.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), "utf-8")
+            write_atomic(path / "mod.json", json.dumps(data, indent=2, ensure_ascii=False))
             return True
         except (OSError, ValueError):
             log.warning("Couldn't change the mod %s", mod_id, exc_info=True)

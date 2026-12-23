@@ -20,7 +20,7 @@ from abdoh_core.env import (
     read_api_key,
     save_api_key,  # noqa: F401
 )
-from abdoh_core.files import write_atomic  # noqa: F401
+from abdoh_core.files import read_text, write_atomic  # noqa: F401
 from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
 
 log = logging.getLogger(__name__)
@@ -379,7 +379,7 @@ def load_config(app_dir: Path | None = None) -> Config:
     raw: dict = {}
     config_path = app_dir / "config.yaml"
     if config_path.exists():
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(read_text(config_path)) or {}
 
     raw = upgrade(raw)
     known = {f.name for f in fields(Config)} - {

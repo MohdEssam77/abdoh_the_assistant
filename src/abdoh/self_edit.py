@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abdoh.commands.registry import CommandsFileError
-from abdoh.config import Config, write_atomic
+from abdoh.config import Config, read_text, write_atomic
 from abdoh.modes.model import ModesFileError
 from abdoh.roles.model import RolesFileError
 
@@ -206,7 +206,7 @@ class SelfEditor:
         """Run `do` (which changes the file at `path`), keeping the text before so it can be
         undone. Also used for "remember that" (the router's save_steps)."""
         path = Path(path)
-        before = path.read_text(encoding="utf-8") if path.exists() else None
+        before = read_text(path) if path.exists() else None
         try:
             do()
         except (CommandsFileError, ModesFileError, RolesFileError) as e:

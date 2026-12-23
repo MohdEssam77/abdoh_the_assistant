@@ -20,7 +20,7 @@ from abdoh_core.env import (
     read_api_key,
     save_api_key,  # noqa: F401
 )
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_text, write_atomic
 from abdoh_core.paths import (
     installed_abdoh_models_dir,
     is_models_path,
@@ -275,7 +275,7 @@ def _read_key_with_fallback(app_dir: Path, name: str, legacy_dir: Path | None) -
     env_file = app_dir / ".env"
     if env_file.exists():
         try:
-            for line in env_file.read_text(encoding="utf-8").splitlines():
+            for line in read_text(env_file).splitlines():
                 if line.split("=", 1)[0].strip() == name:
                     return None
         except OSError:
@@ -307,7 +307,7 @@ def load_config(
     raw: dict = {}
     config_path = resolved_dir / "config.yaml"
     if config_path.exists():
-        loaded = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        loaded = yaml.safe_load(read_text(config_path))
         if isinstance(loaded, dict):
             raw = loaded
 

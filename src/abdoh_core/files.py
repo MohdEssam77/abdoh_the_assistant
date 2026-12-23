@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import codecs
 import json
+import locale
 import logging
 import os
 import shutil
@@ -25,16 +27,35 @@ READ_WAITS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8)
 _unread: set[str] = set()  # files nobody could read: kept aside before they're written over
 
 
-def read_text(path: Path) -> str:
-    """A saved file's text; one another program holds just now is waited for."""
+def read_bytes(path: Path) -> bytes:
+    """What's in a file; one another program holds just now is waited for."""
     for wait in READ_WAITS:
         try:
-            return Path(path).read_text(encoding="utf-8")
+            return Path(path).read_bytes()
         except FileNotFoundError:
             raise
         except OSError:
             time.sleep(wait)
-    return Path(path).read_text(encoding="utf-8")
+    return Path(path).read_bytes()
+
+
+def read_text(path: Path) -> str:
+    """The text of a saved file, or one people and agents write too (see decode)."""
+    return decode(read_bytes(path)).replace("\r\n", "\n")
+
+
+def decode(data: bytes) -> str:
+    """The text of a file, whatever wrote it: UTF-8 (nearly everything), UTF-16 (PowerShell's
+    Out-File and `>`), or Windows' own letters (its Set-Content, an old Notepad)."""
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", "replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        loose = data.decode("utf-8-sig", "replace")
+        if loose.replace("\ufffd", "").isascii():  # none of its letters is UTF-8
+            return data.decode(locale.getencoding(), "replace")
+        return loose  # UTF-8, with a letter cut in half
 
 
 def read_saved(path: Path, default: Any = None, parse: Callable[[str], Any] = json.loads) -> Any:

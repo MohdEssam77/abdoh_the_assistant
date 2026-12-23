@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
-from abdoh_core.files import read_saved, write_atomic
+from abdoh_core.files import read_saved, read_text, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -238,7 +238,7 @@ class Notes:
     def recent(self, count: int = 5) -> list[str]:
         """The latest notes, oldest first, without their dates."""
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines = read_text(self.path).splitlines()
         except OSError:
             return []
         notes = [re.sub(r"^- (?:\[[^\]]*\] )?", "", ln).strip() for ln in lines if ln.strip()]

@@ -14,6 +14,8 @@ import re
 import shutil
 from pathlib import Path
 
+from abdoh_core.files import read_text
+
 log = logging.getLogger(__name__)
 
 PREFIX = "custom:"  # a custom theme's id in the settings: custom:<folder name>
@@ -130,11 +132,11 @@ def load(app_dir: Path, theme_id: str) -> dict | None:
     if folder is None or not folder.is_dir():
         return None
     try:
-        raw = json.loads((folder / "theme.json").read_text(encoding="utf-8"))
+        raw = json.loads(read_text(folder / "theme.json"))
     except (OSError, ValueError):
         return None
     try:
-        css = (folder / "theme.css").read_text(encoding="utf-8")
+        css = read_text(folder / "theme.css")
     except OSError:
         css = ""
     return _clean(raw, folder.name, css)

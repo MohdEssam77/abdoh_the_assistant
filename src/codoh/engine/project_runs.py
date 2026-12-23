@@ -14,6 +14,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from abdoh_core.files import read_text
+
 log = logging.getLogger(__name__)
 
 MOST = 40  # scripts listed from one file
@@ -48,7 +50,7 @@ def _from_package(folder: Path) -> list[dict]:
     if not path.is_file():
         return []
     try:
-        scripts = json.loads(path.read_text(encoding="utf-8")).get("scripts") or {}
+        scripts = json.loads(read_text(path)).get("scripts") or {}
     except (OSError, ValueError, AttributeError):
         return []
     tool = _package_manager(folder)
@@ -63,7 +65,7 @@ def _from_pyproject(folder: Path) -> list[dict]:
     if not path.is_file():
         return []
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(read_text(path))
     except (OSError, ValueError):
         return []
     found = []
@@ -83,7 +85,7 @@ def _from_makefile(folder: Path) -> list[dict]:
     if path is None:
         return []
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = read_text(path)
     except OSError:
         return []
     names: list[str] = []

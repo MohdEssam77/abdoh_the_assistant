@@ -10,12 +10,20 @@ from abdoh.brief import Brief
 from abdoh.browser.vault import SiteVault
 from abdoh.chat_apps import ChatApps
 from abdoh.chat_apps.away import Away, Period
-from abdoh.desk import Reminders
+from abdoh.commands.registry import CommandRegistry
+from abdoh.config import load_config
+from abdoh.desk import Notes, Reminders
 from abdoh.displays import Displays
 from abdoh.lights import Lamp, Lamps
+from abdoh.memory import Memory
+from abdoh.modes.store import ModesStore
 from abdoh.watching import Watching
 from abdoh_core import files
+from abdoh_core.env import read_api_key
 from abdoh_core.mcp.vault import Vault
+from codoh.config import load_config as codoh_config
+from codoh.custom_themes import FOLDER as THEMES
+from codoh.custom_themes import all_themes
 from codoh.engine.store import CodohStore
 
 NOW = datetime(2026, 12, 23, 8, 0)
@@ -166,14 +174,14 @@ def test_a_file_another_program_holds_is_waited_for(tmp_path, monkeypatch):
     files.write_atomic(path, '{"phones": [1]}')
     naps, held = [], [PermissionError("in use")] * 3
     monkeypatch.setattr(files.time, "sleep", naps.append)
-    real = type(path).read_text
+    real = type(path).read_bytes
 
-    def read_text(self, *args, **kw):
+    def read_bytes(self):
         if held:
             raise held.pop()
-        return real(self, *args, **kw)
+        return real(self)
 
-    monkeypatch.setattr(type(path), "read_text", read_text)
+    monkeypatch.setattr(type(path), "read_bytes", read_bytes)
     assert files.read_saved(path) == {"phones": [1]} and len(naps) == 3
     held[:] = [PermissionError("in use")] * 9  # it doesn't let go
     assert files.read_saved(path, {}) == {}
@@ -181,6 +189,61 @@ def test_a_file_another_program_holds_is_waited_for(tmp_path, monkeypatch):
     files.write_atomic(path, '{"phones": []}')  # what it had is still there
     (kept,) = tmp_path.glob("phones.json.damaged-*")
     assert kept.read_text("utf-8") == '{"phones": [1]}'
+
+
+# a file you may change yourself, or an AI for you: what's in it, and what's read from it
+YOURS = {
+    "config.yaml": ("mic_device: Kopfhörer\n", lambda f: load_config(f).mic_device, "Kopfhörer"),
+    "codoh/config.yaml": ("mic_device: Kopfhörer\n",
+                          lambda f: codoh_config(f / "codoh").mic_device, "Kopfhörer"),
+    ".env": ("# für Claude\nANTHROPIC_API_KEY=sk-1\n", read_api_key, "sk-1"),
+    "commands.yaml": ('- name: Grüße\n  triggers: ["hallo"]\n  actions:\n    - say: "Hallo"\n',
+                      lambda f: CommandRegistry(f / "commands.yaml").commands[0].name, "Grüße"),
+    "modes.yaml": ("- name: Büro\n  settings: {volume: 30}\n",
+                   lambda f: ModesStore(f / "modes.yaml").load()[0].name, "Büro"),
+    "memory.yaml": ('- text: "Mag Käse"\n', lambda f: Memory(f / "memory.yaml").load()[0].text,
+                    "Mag Käse"),
+    "notes.txt": ("- [2026-12-23 08:00] Käse\n", lambda f: Notes(f / "notes.txt").recent()[0],
+                  "Käse"),
+    f"{THEMES}/meer/theme.json": ('{"name": "Süd", "bg": "#000000", "accent": "#112233"}',
+                               lambda f: all_themes(f)[0]["name"], "Süd"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("written_as", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+@pytest.mark.parametrize("name", YOURS)
+def test_a_file_of_yours_is_read_whatever_wrote_it(tmp_path, monkeypatch, name, written_as):
+    """PowerShell writes UTF-16 or Windows' own letters, an old Notepad too: one "ü" in
+    config.yaml, and the app didn't start."""
+    monkeypatch.setattr(files.locale, "getencoding", lambda: "cp1252")
+    text, read, expected = YOURS[name]
+    path = tmp_path / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.replace("\n", "\r\n").encode(written_as))
+    assert read(tmp_path) == expected
+
+
+def test_a_letter_cut_in_half_costs_only_that_letter():
+    whole = "سؤال، جواب".encode()
+    assert files.decode(whole[:-1]) == "سؤال، جوا\ufffd"
+
+
+def test_commands_stay_while_another_program_holds_their_file(tmp_path, monkeypatch):
+    path = tmp_path / "commands.yaml"
+    path.write_text('- name: A\n  triggers: ["a"]\n  actions: [{say: "a"}]\n', "utf-8")
+    registry = CommandRegistry(path)
+    path.write_text('- name: B\n  triggers: ["b"]\n  actions: [{say: "b"}]\n', "utf-8")
+    os.utime(path, (1, 1))
+    monkeypatch.setattr(files, "READ_WAITS", ())
+
+    def held(self):
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as during:
+        during.setattr(type(path), "read_bytes", held)
+        assert registry.refresh() is None and [c.name for c in registry.commands] == ["A"]
+    registry.refresh()
+    assert [c.name for c in registry.commands] == ["B"]
 
 
 def test_nothing_saved_yet_is_no_damage(tmp_path):

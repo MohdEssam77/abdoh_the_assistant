@@ -18,7 +18,7 @@ from abdoh_core.env import (
     OPENROUTER_KEY,
     save_api_key,
 )
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_text, write_atomic
 from codoh.config import CodohConfig, legacy_abdoh_dir, save_config
 
 log = logging.getLogger(__name__)
@@ -165,7 +165,7 @@ def migrate_from_abdoh(
     dst_cfg = codoh_dir / "config.yaml"
     if has_cfg and not dst_cfg.exists():
         try:
-            raw = yaml.safe_load((source / "config.yaml").read_text(encoding="utf-8"))
+            raw = yaml.safe_load(read_text(source / "config.yaml"))
         except (OSError, yaml.YAMLError) as e:
             log.warning("Could not read legacy Abdoh config.yaml during migration: %s", e)
             raw = None

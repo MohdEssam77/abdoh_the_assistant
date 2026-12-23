@@ -5,8 +5,8 @@ from pathlib import Path
 
 import yaml
 
-from abdoh.config import write_atomic
 from abdoh.roles.model import Role, RolesFileError, as_form, parse_role, parse_roles
+from abdoh_core.files import read_text, write_atomic
 
 HEADER = """\
 # Your roles: make them in the Abdoh app (Act as), or here by hand.
@@ -103,8 +103,8 @@ class RoleStore:
         if not self.path.exists():
             return None
         try:
-            return yaml.safe_load(self.path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+            return yaml.safe_load(read_text(self.path))
+        except (OSError, yaml.YAMLError) as e:
             raise RolesFileError(f"Your roles file isn't valid: {e}") from e
 
     def load(self) -> list[Role]:

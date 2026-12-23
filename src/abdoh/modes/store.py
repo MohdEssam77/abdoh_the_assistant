@@ -5,8 +5,8 @@ from pathlib import Path
 
 import yaml
 
-from abdoh.config import write_atomic
 from abdoh.modes.model import Mode, ModesFileError, as_form, parse_mode, parse_modes
+from abdoh_core.files import read_text, write_atomic
 
 HEADER = """\
 # Your modes: make them in the Abdoh app (Modes), or here by hand.
@@ -118,24 +118,21 @@ class ModesStore:
     def __init__(self, path: Path):
         self.path = Path(path)
 
-    def _items(self) -> list[dict]:
+    def _read(self):
         if not self.path.exists():
-            return []
+            return None
         try:
-            data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+            return yaml.safe_load(read_text(self.path))
+        except (OSError, yaml.YAMLError) as e:
             raise ModesFileError(f"Your modes file isn't valid: {e}") from e
+
+    def _items(self) -> list[dict]:
+        data = self._read()
         parse_modes(data)
         return data or []
 
     def load(self) -> list[Mode]:
-        if not self.path.exists():
-            return []
-        try:
-            data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
-            raise ModesFileError(f"Your modes file isn't valid: {e}") from e
-        return parse_modes(data)
+        return parse_modes(self._read())
 
     def forms(self) -> list[dict]:
         return [as_form(mode) for mode in self.load()]
