@@ -1094,6 +1094,46 @@ async def check_phone_storage(browser, gate: asyncio.Semaphore, at: dict[str, st
     return [f"The phone's storage: {line}" for line in found]
 
 
+async def check_quick_switch(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A click on another chat while a long one still loads: the last one clicked shows, and
+    it's the one a message goes to."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1280, "height": 820})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-3", wait_until="networkidle")
+        said = "() => document.querySelector('#cx-thread').innerText.slice(0, 400)"
+        third = await page.evaluate(said)
+        await page.evaluate("() => window.Codoh.open('demo-1')")
+        await page.wait_for_timeout(300)
+        await page.evaluate("""() => {
+          const real = App.api.codoh_chat, send = App.api.codoh_send;
+          App.api.codoh_chat = async (id, ...rest) => {
+            const answer = await real(id, ...rest);
+            if (id === "demo-2" && !rest[0]) await new Promise((r) => setTimeout(r, 500));  // long
+            return answer;
+          };
+          App.api.codoh_send = (id, ...rest) => { window.__to = id; return send(id, ...rest); };
+          window.Codoh.open("demo-2");
+          window.Codoh.open("demo-3");
+        }""")
+        await page.wait_for_timeout(1100)
+        if await page.evaluate(said) != third:
+            found.append("the messages of the one before show")
+        await page.locator("#cx-input").fill("run the tests")
+        await page.keyboard.press("Enter")
+        await page.wait_for_timeout(200)
+        shown = await page.evaluate("""() => {
+          const words = (sel) => document.querySelector(sel).textContent.trim();
+          return [words(".cx-title"), words(".cx-chat.active .cx-chat-title"), window.__to];
+        }""")
+        if shown[0] != shown[1] or shown[2] != "demo-3":
+            found.append(f"the page shows {shown[0]!r}, the list {shown[1]!r}, sent to {shown[2]}")
+        await context.close()
+    return [f"Another chat while one loads: {line}" for line in found]
+
+
 async def check_commit_place(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A commit message being written stays with its project."""
     found: list[str] = []
@@ -1428,6 +1468,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_phone_commit,
             check_phone_storage,
             check_phone_quick_back,
+            check_quick_switch,
             check_commit_place,
             check_queue_edit,
             check_cloud_stop,

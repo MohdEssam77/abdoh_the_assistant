@@ -5642,11 +5642,15 @@
     C.chatId = id;
     store("abdoh.codoh.chat", id);
     C.rev = 0;
+    const opening = C.opening = { id };
     C.items = new Map();
     C.nodes = new Map();
     C.queueTarget = null;
     C.sideOpen = false;
     const result = await call("codoh_chat", id, 0);
+    if (C.opening !== opening) return;  // another chat was clicked while this one loaded
+    C.opening = null;
+    if (C.chatId !== id) return;  // or it was deleted
     if (!result || !result.ok) { C.chat = null; C.chatId = ""; render(); return; }
     C.chat = result.chat;
     if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
@@ -6085,7 +6089,7 @@
 
   async function poll(now = false) {
     if (now) clearTimeout(C.timer);
-    if (!C.chatId || !C.visible) return;
+    if (!C.chatId || !C.visible || C.opening) return;
     const id = C.chatId;
     try {
       const result = await App.api.codoh_chat(id, C.rev);
