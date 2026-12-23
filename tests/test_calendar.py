@@ -498,3 +498,29 @@ def test_today_schedule_prefetches_calendar_for_single_llm_round(tmp_path):
     assert reply == "You have Dentist at 3 PM."
     assert len(brain.asked) == 1  # answered in 1 LLM round instead of 2
     assert "<found>" in brain.asked[0] and "Dentist" in brain.asked[0]
+
+
+@pytest.mark.parametrize("words", [
+    "what's the weather today", "what day is it today", "what should I cook today",
+    "what happened in the news today", "what's on TV tomorrow night", "what did we do today",
+])  # fmt: skip
+def test_today_alone_doesnt_open_the_calendar(tmp_path, words):
+    """Any question with "what" and "today" fetched your events first, and gave them to the AI."""
+    router, google, brain, _ = calendar_router(tmp_path, ["Sunny."])
+    activity = []
+    router.on_activity = activity.append
+    assert said(router, words) == "Sunny."
+    assert google.sent == [] and activity == [] and "<found>" not in brain.asked[0]
+
+
+@pytest.mark.parametrize("words", [
+    "what's on today?", "what am I doing tomorrow", "what does my schedule look like tomorrow",
+    "what time is my dentist appointment tomorrow", "do I have anything today",
+    "any plans for tomorrow?", "is there anything planned for today", "What’s planned for today?",
+    "whats on my calendar tomorrow",
+])  # fmt: skip
+def test_the_days_plans_come_along_at_once(tmp_path, words):
+    router, google, brain, _ = calendar_router(tmp_path, ["The dentist."])
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    assert said(router, words) == "The dentist."
+    assert len(brain.asked) == 1 and "Dentist" in brain.asked[0]

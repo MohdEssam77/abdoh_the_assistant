@@ -177,11 +177,17 @@ _CONTROL_BARE_DONE = re.compile(
     r"[.,! ]*$",
     re.IGNORECASE,
 )
+# "What's on my calendar today": the events go along at once, one round less. Only when it's
+# clearly about the day's plans ("what's the weather today" isn't); the AI looks for the rest.
 _TODAY_CALENDAR = re.compile(
-    r"\b(?:what(?:'s| is| do i have)?(?: to do| going on| on my (?:calendar|schedule)| planned)?"
-    r".*\b(?:today|tomorrow)|(?:my )?(?:schedule|calendar|plans|events|meetings|appointments)"
-    r"(?: for)? (?:today|tomorrow)|(?:anything|any (?:meetings|events|appointments|plans))"
-    r"(?: on my calendar)? (?:today|tomorrow))\b",
+    r"\b(?:whats?\b.*\b(?:calendar|schedule|agenda|plans|events?|meetings?|appointments?)\b.*"
+    r"|what(?:'?s| s| is)(?: going on| on| planned| coming up| next)(?: for me)?"
+    r"|what (?:do i have|have i got|am i doing)(?: to do| going on| on| planned| coming up)?"
+    r"|(?:schedule|calendar|agenda|plans|events|meetings|appointments)"
+    r"|(?:do i have|have i got|is there) (?:anything|something)"
+    r"(?: to do| going on| on my calendar| on| planned| coming up)?"
+    r"|any (?:meetings|events|appointments|plans)(?: on my calendar)?)"
+    r"(?: for)? (?:today|tomorrow)\b",
     re.IGNORECASE,
 )
 _VISUAL_ACTIONS = {
