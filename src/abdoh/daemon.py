@@ -2411,7 +2411,7 @@ class Daemon:
                 if self._interrupted.is_set():
                     break
                 if self._detach_asked:
-                    detached = self._detach(pump, spoken)
+                    detached = self._detach(pump, spoken, ahead=pending_item)
                     if detached:
                         break
         except Exception:
@@ -2445,9 +2445,12 @@ class Daemon:
         """The AI asked for the reply to go on in the background (ACTION background)."""
         self._detach_asked = " ".join(str(title or "").split()) or self._request or "that"
 
-    def _detach(self, pump, spoken: list[str]) -> bool:
+    def _detach(self, pump, spoken: list[str], ahead=None) -> bool:
         """The reply goes on in the background: its AI's conversation leaves with it, Abdoh
-        listens again. False when it can't (too many jobs already)."""
+        listens again. False when it can't (too many jobs already). `ahead`: what was read of
+        it already but not said (a sentence, its end): that goes along."""
+        from abdoh.jobs import NOTHING
+
         asked, self._detach_asked = self._detach_asked, ""
         if self._hands.active:
             log.info("Abdoh is using the mouse and keyboard: keeping this reply in the foreground")
@@ -2473,6 +2476,8 @@ class Daemon:
         job = self.jobs.add(asked or self._request, self.phone_now(), stops)
         job.named = bool(asked)
         pump.job = job
+        if ahead is not None and ahead is not NOTHING:
+            pump.give_back(ahead)
         threading.Thread(target=self._finish_in_background, args=(job, pump),
                          name="abdoh-job", daemon=True).start()  # fmt: skip
         if (not asked or not spoken) and job.status == "running":  # not when it's done already
