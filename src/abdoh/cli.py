@@ -8,6 +8,7 @@ import threading
 
 from abdoh import __version__
 from abdoh.config import Config, load_config, setup_logging
+from abdoh_core import proc
 
 
 def cmd_say(cfg: Config, args: argparse.Namespace) -> int:
@@ -320,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    proc.keep_libraries_private()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None and getattr(sys, "frozen", False):

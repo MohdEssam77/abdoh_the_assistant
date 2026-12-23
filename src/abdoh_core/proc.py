@@ -78,6 +78,37 @@ def find_claude_code(configured: str = "", home: Path | None = None, which=shuti
     return bundled[0] if bundled else None
 
 
+def keep_libraries_private(home: str = "", env=os.environ, windows=None) -> None:
+    """The installed app's own libraries stay its own (called first, by both apps).
+
+    PyInstaller makes the app's folder the first place Windows looks for a library, puts a part
+    of it on the PATH and sets `_PYI_...` variables, and every program the app starts takes all
+    that over: agents, git, your project's own programs. They'd run with the app's copies of
+    common libraries (a Visual C++ runtime older than theirs, OpenSSL, SQLite), and keep its
+    files in use while it wants to update."""
+    home = home or (getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", "")) or ""
+    if not home or sys.platform != "win32":
+        return
+    for name in [n for n in env if n.upper().startswith(("_PYI_", "_MEIPASS"))]:
+        del env[name]
+    inside = os.path.normcase(os.path.normpath(home))
+    folders = [
+        folder
+        for folder in env.get("PATH", "").split(os.pathsep)
+        if not (os.path.normcase(os.path.normpath(folder)) + os.sep).startswith(inside + os.sep)
+    ]
+    env["PATH"] = os.pathsep.join(folders)
+    try:
+        if windows is None:
+            import ctypes
+
+            windows = ctypes.windll.kernel32
+        os.add_dll_directory(home)  # the app itself still finds them; this isn't handed on
+        windows.SetDllDirectoryW(None)
+    except (OSError, AttributeError):
+        log.warning("Couldn't keep the app's libraries to itself", exc_info=True)
+
+
 def child_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
     for key, value in COMMAND_LIMITS.items():

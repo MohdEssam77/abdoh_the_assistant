@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core import proc
 from abdoh_core.audio.devices import DeviceWatch
 from abdoh_core.away import Presence
 from abdoh_core.events import Bus
@@ -289,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    proc.keep_libraries_private()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
