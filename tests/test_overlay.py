@@ -167,6 +167,25 @@ def test_the_watched_screen_glows_at_its_edge(screen):
     assert not window.visible
 
 
+def test_the_slow_light_round_the_edge_is_drawn_less_often(screen):
+    """It can stay for hours while Abdoh watches: at 50 pictures a second it took more than
+    half a processor core."""
+    overlay, _, clock = screen
+    overlay.watching(BIG)
+    overlay.tick()
+    clock.now += 1
+    assert overlay.tick() and overlay._calm  # it moves, slowly
+    overlay.draw([Mark("circle", [(400, 400)], "Here", size=50)])
+    clock.now += 0.02
+    assert overlay.tick() and not overlay._calm  # a pen drawing a circle: as smooth as ever
+    clock.now += 2  # drawn: only the edge moves again
+    overlay.tick()
+    assert overlay.tick() and overlay._calm
+    overlay.looked(BIG)
+    clock.now += 0.02
+    assert overlay.tick() and not overlay._calm
+
+
 def test_a_look_sends_light_down_the_screen(screen):
     overlay, backend, clock = screen
     overlay.looked(BIG)
@@ -213,6 +232,19 @@ def test_put_lays_a_picture_over_premultiplied_pixels():
     assert put(buffer, 8, 8, half) == (8, 8, 10, 10)  # cut at the window's edge
     assert tuple(buffer[9, 9]) == (0, 0, 128, 128)  # BGRA, premultiplied
     assert put(buffer, 20, 20, half) is None
+
+
+def test_put_mixes_with_what_is_there_and_cuts_at_the_edge():
+    buffer = np.zeros((20, 20, 4), np.uint8)
+    put(buffer, 0, 0, Image.new("RGBA", (20, 5), (200, 100, 50, 255)))
+    # half see-through, over rows with something and rows without, hanging out at two sides
+    half = Image.new("RGBA", (10, 10), (0, 0, 255, 128))
+    assert put(buffer, -4, 2, half) == (0, 2, 6, 12)
+    assert abs(buffer[3, 3].astype(int) - [153, 50, 100, 255]).max() <= 1  # B, G, R, alpha
+    assert abs(buffer[8, 3].astype(int) - [128, 0, 0, 128]).max() <= 1
+    assert buffer[3, 10].tolist() == [50, 100, 200, 255]  # beside it: as it was
+    assert not buffer[13:].any()
+    assert put(buffer, 30, 0, half) is None
 
 
 def test_a_pointers_label_goes_above_it_near_the_bottom():

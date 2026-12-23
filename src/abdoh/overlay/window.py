@@ -254,13 +254,16 @@ def put(buffer: np.ndarray, left: int, top: int, image) -> tuple[int, int, int, 
     x1, y1 = min(width, left + image.width), min(height, top + image.height)
     if x1 <= x0 or y1 <= y0:
         return None
-    src = np.asarray(image, dtype=np.float32)[y0 - top : y1 - top, x0 - left : x1 - left]
-    a = src[..., 3:4] / 255.0
-    dst = buffer[y0:y1, x0:x1].astype(np.float32)
-    out = dst * (1 - a)
-    out[..., 0] += src[..., 2] * a[..., 0]
-    out[..., 1] += src[..., 1] * a[..., 0]
-    out[..., 2] += src[..., 0] * a[..., 0]
-    out[..., 3] += src[..., 3]
-    buffer[y0:y1, x0:x1] = out.clip(0, 255).astype(np.uint8)
+    if (x1 - x0, y1 - y0) != image.size:
+        image = image.crop((x0 - left, y0 - top, x1 - left, y1 - top))
+    # Pillow makes the window's kind of pixels itself, many times faster than numpy's floats
+    src = np.frombuffer(image.convert("RGBA").tobytes("raw", "BGRa"), np.uint8)
+    src = src.reshape(y1 - y0, x1 - x0, 4)
+    dst = buffer[y0:y1, x0:x1]
+    under = dst.any(axis=(1, 2))  # the rows where something's drawn already
+    dst[~under] = src[~under]
+    if under.any():
+        top_px = src[under].astype(np.uint16)
+        rest = dst[under] * (255 - top_px[..., 3:4])
+        dst[under] = (top_px + (rest + 127) // 255).clip(0, 255)
     return x0, y0, x1, y1

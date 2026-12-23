@@ -7,7 +7,8 @@ Abdoh watches, a soft light runs round the edge of the watched screen; a single 
 band of light down it.
 
 `Overlay` is called from any thread; everything Windows does happens on its own thread, which
-draws about 50 times a second while something moves and sleeps when nothing does. It also
+draws about 50 times a second while something moves (25 for the slow light round the edge, which
+can stay for hours) and sleeps when nothing does. It also
 notices clicks: a click inside a mark finishes it (a green burst, `on_done`), which is how a
 lesson moves on to its next step; Esc pressed twice quickly clears the screen (`on_cleared`).
 
@@ -30,7 +31,8 @@ from abdoh.overlay import ink
 log = logging.getLogger(__name__)
 
 FPS = 50
-POLL = 0.04  # with marks up and nothing moving: clicks and keys are checked this often
+POLL = 0.04  # with marks up and nothing moving: clicks and keys are checked this often;
+# the light round the edge moves so slowly that this is enough for it too
 EDGE_FADE = 0.4
 ESC_TWICE = 0.6  # Esc, Esc within this long clears the screen
 HIT = 14  # a click this close to a mark (at scale 1) counts as inside it
@@ -88,6 +90,7 @@ class Overlay:
         self._monitors_at = -1e9
         self._button = self._escape = False
         self._last_escape = -1e9
+        self._calm = False  # only the light round the edge moves
         self.on_done: Callable[[ink.Mark], None] | None = None
         self.on_cleared: Callable[[], None] | None = None
         self.failed = ""  # why the overlay can't be shown, once it couldn't
@@ -158,9 +161,9 @@ class Overlay:
                 moving = self.tick()
                 if self._stop:
                     break
-                if moving:
+                if moving and not self._calm:
                     time.sleep(1 / FPS)
-                elif self._placed or self._watch is not None:
+                elif moving or self._placed or self._watch is not None:
                     self._wake.wait(POLL)
                 else:
                     self._wake.wait(0.5)
@@ -292,8 +295,9 @@ class Overlay:
                     except Exception:
                         log.exception("The overlay's on_done failed")
 
-    def _parts(self, rect, now: float) -> tuple[list[ink.Tile], bool]:
-        """What's on one monitor now, and whether it's moving."""
+    def _parts(self, rect, now: float) -> tuple[list[ink.Tile], bool, bool]:
+        """What's on one monitor now, whether it's moving, and whether that's only the slow
+        light round its edge."""
         width, height = rect[2], rect[3]
         parts: list[ink.Tile] = []
         moving = False
@@ -315,15 +319,14 @@ class Overlay:
             else:
                 moving = True
             parts.extend(drawn)
-        edge = self._edge_alpha(rect, now)
-        if edge > 0:
-            parts.extend(ink.edge_strips(width, height, now, edge, ink.scale_for(width, height)))
-            moving = True
         for sweep_rect, born in self._sweeps:
             if sweep_rect == rect:
                 parts.extend(ink.sweep(width, height, now - born, ink.scale_for(width, height)))
                 moving = True
-        return parts, moving
+        edge = self._edge_alpha(rect, now)
+        if edge > 0:
+            parts.extend(ink.edge_strips(width, height, now, edge, ink.scale_for(width, height)))
+        return parts, moving or edge > 0, not moving
 
     def _edge_alpha(self, rect, now: float) -> float:
         if self._edge_rect != rect:
@@ -345,9 +348,10 @@ class Overlay:
         if self._edge_rect is not None and self._edge_alpha(self._edge_rect, now) > 0:
             rects.add(self._edge_rect)
         rects |= {r for r, s in self._screens.items() if s.boxes}
-        moving = False
+        moving, self._calm = False, True
         for rect in rects:
-            parts, busy = self._parts(rect, now)
+            parts, busy, calm = self._parts(rect, now)
+            self._calm &= calm
             screen = self._screens.get(rect)
             if not parts and (screen is None or not screen.boxes):
                 continue

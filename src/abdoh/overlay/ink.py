@@ -495,6 +495,7 @@ def edge_strips(width: int, height: int, now: float, alpha: float = 1.0,
     depth = max(8, round(EDGE * scale))
     breathe = 0.72 + 0.28 * math.sin(now * 2 * math.pi / 3.2)
     falloff = np.exp(-np.arange(depth, dtype=np.float32) / (depth / 4.2)) * breathe * alpha
+    falloff = (falloff * 255).clip(0, 255).astype(np.uint8)
     perimeter = 2 * (width + height)
     out = []
 
@@ -502,16 +503,16 @@ def edge_strips(width: int, height: int, now: float, alpha: float = 1.0,
         u = (positions / perimeter - now / 9.0) % 1.0
         mix = (0.5 + 0.5 * np.cos(u * 2 * np.pi * 2))[:, None]
         rgb = np.array(INK, np.float32) * mix + np.array(VIOLET, np.float32) * (1 - mix)
+        line = np.empty((len(positions), 4), np.uint8)  # one line along the edge, then copied
+        line[:, :3] = rgb.clip(0, 255)
         a = falloff[::-1] if flip else falloff
         if horizontal:  # rows: depth, columns: along the edge
-            px = np.empty((depth, len(positions), 4), np.float32)
-            px[..., :3] = rgb[None, :, :]
-            px[..., 3] = a[:, None] * 255
+            px = np.repeat(line[None], depth, axis=0)
+            px[..., 3] = a[:, None]
         else:
-            px = np.empty((len(positions), depth, 4), np.float32)
-            px[..., :3] = rgb[:, None, :]
-            px[..., 3] = a[None, :] * 255
-        return Image.fromarray(px.clip(0, 255).astype(np.uint8), "RGBA")
+            px = np.repeat(line[:, None], depth, axis=1)
+            px[..., 3] = a[None, :]
+        return Image.fromarray(px, "RGBA")
 
     xs = np.arange(width, dtype=np.float32)
     ys = np.arange(height, dtype=np.float32)
