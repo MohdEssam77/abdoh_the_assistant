@@ -186,6 +186,51 @@ def test_ask_first_waits_for_the_ok_then_goes_on_in_the_same_tab(tmp_path):
     assert brain.apart_calls == 2
 
 
+def test_a_yes_that_comes_late_still_counts(tmp_path):
+    """A tab nobody uses is closed after 15 minutes: the task starts over, and does what the
+    user said yes to when it gets there, without asking again."""
+    backend, mgr, site = agent_site(tmp_path)
+    mgr.vault.set_trust(site.id, "ask_first")
+    brain = FakeBrain([GOTO_ML, '{"action": "click", "id": 1}'])
+    agent = BrowserAgent(mgr, brain)
+    paused = agent.run(mgr.vault.get(site.id), "Submit my solution")["paused"]
+    backend.sessions.clear()  # closed meanwhile
+    brain.replies = [GOTO_ML, '{"action": "click", "id": 1}', '{"action": "click", "id": 1}']
+    again = agent.resume(paused, approved=True)
+    assert [a["approved"] for a in backend.acts] == [True]  # the one they said yes to, once
+    assert "the user approved" in brain.prompts[-1]
+    assert again["paused"].summary == paused.summary  # a second time is asked again
+    agent.resume(again["paused"], approved=False)
+    assert backend.sessions == {} and len(backend.acts) == 1
+
+
+def test_a_late_yes_is_for_that_button_only(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    mgr.vault.set_trust(site.id, "ask_first")
+    rows = [{"id": n, "tag": "button", "label": "Delete"} for n in (1, 2)]
+    backend.pages[ML] = PageSnapshot(url=ML, text="My posts", elements=rows)
+    brain = FakeBrain([GOTO_ML, '{"action": "click", "id": 1}'])
+    agent = BrowserAgent(mgr, brain)
+    paused = agent.run(mgr.vault.get(site.id), "Delete my last post")["paused"]
+    backend.sessions.clear()
+    brain.replies = [GOTO_ML, '{"action": "click", "id": 2}']
+    assert "paused" in agent.resume(paused, approved=True)  # which one? it asks again
+    assert backend.acts == []
+
+
+def test_a_late_yes_doesnt_cover_what_was_typed_anew(tmp_path):
+    backend, mgr, site = agent_site(tmp_path)
+    mgr.vault.set_trust(site.id, "ask_first")
+    typed = '{"action": "type", "id": 3, "text": "Hello"}'
+    brain = FakeBrain([GOTO_ML, typed, '{"action": "click", "id": 1}'])
+    agent = BrowserAgent(mgr, brain)
+    paused = agent.run(mgr.vault.get(site.id), "Post a greeting")["paused"]
+    backend.sessions.clear()
+    brain.replies = [GOTO_ML, typed.replace("Hello", "Hi there"), '{"action": "click", "id": 1}']
+    assert agent.resume(paused, approved=True)["paused"].summary == paused.summary
+    assert not any(a.get("approved") for a in backend.acts)  # they see the new words first
+
+
 def test_no_closes_the_tab_and_does_nothing(tmp_path):
     backend, mgr, site = agent_site(tmp_path)
     mgr.vault.set_trust(site.id, "ask_first")

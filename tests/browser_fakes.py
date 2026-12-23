@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from abdoh.browser.engine import BrowserBackend, PageSnapshot, ProfileBusy
+from abdoh.browser.engine import BrowserBackend, PageSnapshot, ProfileBusy, SessionEnded
 from abdoh.browser.policy import action_verdict
 
 
@@ -83,6 +83,8 @@ class FakeBackend(BrowserBackend):
         return snap
 
     def act(self, sid: str, action: dict, wait_ms: int = 800) -> PageSnapshot:
+        if sid not in self.sessions:
+            raise SessionEnded("That browser session has ended (the window may have opened).")
         s = self.sessions[sid]
         self.acts.append(dict(action))
         element = next((e for e in s["elements"] if e.get("id") == action.get("id")), None)
