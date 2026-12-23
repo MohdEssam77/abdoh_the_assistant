@@ -204,6 +204,15 @@ COUNT_CALLS = """() => {
     api[name].__counted = true;
   }
 }"""
+# Seen from before the click: on a busy computer the spin can be over before the next look at it.
+WATCH_SPIN = """() => {
+  const b = document.querySelector('#cx-insp-refresh');
+  window.__calls = []; window.__spun = false; window.__spins?.disconnect();
+  window.__spins = new MutationObserver(() => {
+    if (b.classList.contains('spinning')) window.__spun = true;
+  });
+  window.__spins.observe(b, { attributes: true, attributeFilter: ['class'] });
+}"""
 REFRESH_ASKS = {  # the tab: what its refresh must ask for again
     "files": ("codoh_tree_many", ""),
     "preview": ("codoh_read_file", ""),
@@ -230,13 +239,10 @@ async def check_refresh(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
                 await page.evaluate(
                     "document.querySelector('#cx-pane-preview .cx-prev-body').scrollTop = 4000"
                 )
-            await page.evaluate("window.__calls = []")
+            await page.evaluate(WATCH_SPIN)
             await page.click("#cx-insp-refresh")
-            spun = await page.evaluate(
-                "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
-            )
             await page.wait_for_timeout(900)
-            calls = await page.evaluate("window.__calls")
+            calls, spun = await page.evaluate("[window.__calls, window.__spun]")
             still = await page.evaluate(
                 "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
             )
