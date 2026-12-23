@@ -194,6 +194,10 @@
     return p;
   }
 
+  /* A file as git names it, for the chat's folder: the repository may begin above it (`top`, in
+     git's answer) or in a folder in it. */
+  const repoPath = (path, { top = "" } = {}, repo = C.activeRepo) => (repo ? `${repo}/${path}` : MN.fromTop(path, top, C.chat.folder));
+
   function parseFileRef(raw) {
     let s = String(raw || "").trim().replace(/^['"`(]|['"`.,;)]$/g, "");
     if (!s || /^https?:\/\//i.test(s)) return null;
@@ -3052,7 +3056,7 @@
     const open = async (f, row) => {
       $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
       const d = await call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path });
-      slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r, "")) : el("p", { class: "cx-side-empty" }, "No difference to show."));
     };
     list.replaceChildren(...r.files.map((f) => {
       const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
@@ -4823,7 +4827,7 @@
     const name = f.path.slice(cut + 1);
     const dir = cut > 0 ? f.path.slice(0, cut) : "";
     const on = C.scmSel && C.scmSel.path === f.path && C.scmSel.staged === staged;
-    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const full = repoPath(f.path, C.scm);
     const acts = [el("button", { class: "cx-icon-btn", type: "button", title: "Open the file", onclick: (e) => { e.stopPropagation(); openFilePreview(full, 1); } }, icon("file", "small"))];
     if (group === "conflicts") {
       acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code", onclick: (e) => { e.stopPropagation(); openEditor(C.chat.folder, full, 1); } }, icon("code", "small")),
@@ -5155,7 +5159,7 @@
         $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === e.currentTarget));
         const d = await gitDo("commit_diff", { ref: r.hash, path: f.path }, true);
         const slot = $("#cx-hist-diff");
-        if (slot && d && d.ok) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+        if (slot && d && d.ok) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r)) : el("p", { class: "cx-side-empty" }, "No difference to show."));
       } },
     el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
     el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
@@ -5205,7 +5209,7 @@
     if (idx >= 0) rows[idx].classList.add("on");
     const box = $("#cx-changes-diff");
     if (!box) return;
-    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const full = repoPath(f.path, C.scm);
     const fileActs = el("span", { class: "cx-diff-acts" },
       staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
         : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));

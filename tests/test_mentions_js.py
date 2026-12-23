@@ -82,6 +82,16 @@ def test_the_token_at_the_caret_and_the_mentions_in_a_message():
     assert ranged == "@src/a.py:3-9" and folder == "@docs/"
 
 
+def test_a_changed_file_above_or_in_the_chats_folder():
+    """Git names files from the repository's top; the chat may be in one folder of it."""
+    got = run(
+        "const at = (p, top) => M.fromTop(p, top, 'C:\\\\code\\\\shop\\\\web\\\\');\n"
+        "console.log(JSON.stringify([at('web/src/a.ts', 'c:/code/shop'),"
+        " at('api/b.py', 'c:/code/shop'), at('src/a.ts', undefined)]))"
+    )
+    assert got == ["src/a.ts", "c:/code/shop/api/b.py", "src/a.ts"]
+
+
 def test_links_in_a_markdown_file_resolve_inside_the_project():
     got = run(
         "const r = (h) => M.resolveLink('docs/guide/intro.md', h);\n"

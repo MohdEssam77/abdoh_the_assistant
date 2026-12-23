@@ -1388,10 +1388,15 @@ class Codoh:
         return {"ok": True, "diff": self._git.diff(target, file)}
 
     def _git_statuses(self, folder: Path) -> dict[str, str]:
-        found = self._git.changes(folder)
-        if not found:
-            return {}
-        return {entry["path"]: entry["state"] for entry in found}
+        """For the files tree: {path in this folder: what happened to it}."""
+        found = self._git.changes(folder) or []
+        here = folder.relative_to(git.top(folder)).as_posix()
+        begins = "" if here == "." else f"{here}/"  # git names files from the repository's top
+        return {
+            entry["path"][len(begins) :]: entry["state"]
+            for entry in found
+            if entry["path"].startswith(begins)
+        }
 
     def tree(self, folder: str, rel: str = "") -> dict:
         from codoh.engine import workspace
@@ -1426,7 +1431,7 @@ class Codoh:
         if not root.is_dir():
             return {"ok": False}
         repos: list = []
-        if git.git_dir(root) is None:
+        if git.git_dir(git.top(root)) is None:
             key, now = str(root), time.monotonic()
             kept = self._repos_cache.get(key)
             if kept is None or now - kept[0] > 60.0:

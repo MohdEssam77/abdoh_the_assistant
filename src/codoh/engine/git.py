@@ -85,6 +85,13 @@ def info(folder: Path, git=_git) -> dict | None:
     return {"branch": branch.strip() or "HEAD", "changed": changed}
 
 
+def top(folder: Path) -> Path:
+    """The repository's top folder when `folder` is somewhere inside one (git names the files
+    from there), else `folder` itself."""
+    folder = Path(folder)
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), folder)
+
+
 def git_dir(folder: Path) -> Path | None:
     """The repository's own folder: `.git`, or where a worktree's `.git` file points."""
     dot = Path(folder) / ".git"
@@ -108,7 +115,7 @@ def stamp(folder: Path, repos=()) -> str:
     repositories, for a folder that holds several. "" when none is a repository."""
     parts = []
     for root in [Path(folder), *[Path(r) for r in repos]]:
-        found = git_dir(root)
+        found = git_dir(top(root))
         if found is None:
             continue
         common = found
@@ -151,7 +158,9 @@ def named(text: str) -> str:
 
 
 def changes(folder: Path, git=_git) -> list[dict] | None:
-    """Each changed file: {path, state, added, removed}, or None outside a repository."""
+    """Each changed file: {path, state, added, removed}, or None outside a repository. The
+    paths begin at the repository's top, wherever in it `folder` is."""
+    folder = top(folder)
     status = git(folder, "status", "--porcelain=v1", "-uall")
     if status is None:
         return None
@@ -219,7 +228,8 @@ def inside(folder: Path, path: str) -> Path | None:
 
 
 def diff(folder: Path, path: str, git=_git) -> str:
-    """One file's changes as a unified diff (a new file: all of it)."""
+    """One file's changes as a unified diff (a new file: all of it); `path` as `changes` says."""
+    folder = top(folder)
     target = inside(folder, path)
     if target is None:
         return ""
@@ -263,7 +273,7 @@ def find_repos(
         found.append(
             {
                 "rel": "",
-                "name": root.name or str(root),
+                "name": top(root).name or str(root),
                 "branch": root_info["branch"],
                 "changed": root_info["changed"],
             }
@@ -308,4 +318,4 @@ def find_repos(
     return found + sub_found
 
 
-__all__ = ["changes", "diff", "find_repos", "git_dir", "info", "inside", "stamp"]
+__all__ = ["changes", "diff", "find_repos", "git_dir", "info", "inside", "stamp", "top"]

@@ -108,6 +108,15 @@ const CodohMentions = (() => {
     return parts.length ? { path: parts.join("/"), hash } : null;
   }
 
+  /* A file as git names it, from its repository's top folder, for a chat in `folder`: from
+     there when it's in it, else its full path. No `top`: the repository begins at `folder`. */
+  function fromTop(path, top, folder) {
+    if (!top) return path;
+    const here = `${folder.replace(/\\/g, "/").replace(/\/+$/, "")}/`;
+    const full = `${top}/${path}`;
+    return full.toLowerCase().startsWith(here.toLowerCase()) ? full.slice(here.length) : full;
+  }
+
   /* A diff's lines, without the ones that name the file (--- a/x, +++ b/x, index …). Those only
      stand before a part (@@): inside one, "--- x" is the removed line "-- x" (SQL has many) and
      "+++i;" the new line "++i;". */
@@ -124,7 +133,7 @@ const CodohMentions = (() => {
   /* [lines added, lines removed] in a diff. */
   const diffCounts = (text) => diffLines(text).reduce(([a, r], line) => [a + (line[0] === "+"), r + (line[0] === "-")], [0, 0]);
 
-  return { tokenAt, score, rank, spans, token, resolveLink, diffLines, diffCounts };
+  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, diffLines, diffCounts };
 })();
 
 if (typeof window !== "undefined") window.CodohMentions = CodohMentions;

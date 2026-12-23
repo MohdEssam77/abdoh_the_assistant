@@ -21,7 +21,7 @@ from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.text import utf8
-from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, new_file, quiet_env
+from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, new_file, quiet_env, top
 
 log = logging.getLogger(__name__)
 
@@ -763,11 +763,14 @@ DESTRUCTIVE = {
 
 
 def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
-    """One operation the page asked for (an allowlist), its result or git's error."""
+    """One operation the page asked for (an allowlist), its result or git's error. A folder
+    inside a repository: the whole repository is meant, and `top` says where its files' names
+    begin."""
     from codoh.engine import gitgraph
 
     a = dict(args or {})
-    folder = Path(folder)
+    asked = Path(folder)
+    folder = top(asked)
     path, index, shown = a.get("path", ""), a.get("index", -1), a.get("shown", "")
     ops = {
         "status": lambda: status(folder),
@@ -812,10 +815,11 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
     }  # fmt: skip
     if op not in ops:
         return {"ok": False, "error": f"Codoh doesn't do “{op}” with git."}
-    if not folder.is_dir():
+    if not asked.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
     try:
-        return ops[op]()
+        done = ops[op]()
+        return done if folder == asked else {**done, "top": folder.as_posix()}
     except GitFailed as e:
         return {"ok": False, "error": e.error, "hint": e.hint, "code": e.code}
     except OSError as e:  # a full disk, or a file another program holds

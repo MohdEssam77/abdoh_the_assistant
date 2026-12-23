@@ -134,7 +134,7 @@ def _code(folder: Path, records: list[dict]) -> list[str]:
             said = _clip(record.get("user"), 80)
             names = ", ".join(f"{f['path']} (+{f['added']} −{f['removed']})" for f in files[:12])
             lines.append(f'The reply to "{said}" changed: {names}')
-    if git.git_dir(folder) is None:
+    if git.git_dir(git.top(folder)) is None:
         return lines
     status = git._git(folder, "status", "--porcelain=v1", "-uall") or ""
     changed = [git.named(line[3:]) for line in status.splitlines() if line.strip()]
@@ -180,7 +180,11 @@ def read(folder: str | Path, path: str) -> str:
     from codoh.engine.cloud import SECRETS
 
     base = Path(str(folder or ""))
-    target = git.inside(base, str(path or "").strip().strip("\"'`"))
+    name = str(path or "").strip().strip("\"'`")
+    target = git.inside(base, name)
+    if target is None or not target.is_file():  # git's names begin at the repository's top
+        base = git.top(base)
+        target = git.inside(base, name)
     if target is None or not target.is_file():
         return f"There's no file {path} in the chat's folder."
     from fnmatch import fnmatch

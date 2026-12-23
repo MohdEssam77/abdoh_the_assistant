@@ -1884,7 +1884,7 @@ window.PhoneCodoh = (() => {
     const title = el("div", { class: "pc-head-title" });
     const view = { node: el("section", { class: "pc-sub" }, el("header", { class: "pc-head" },
       el("button", { class: "pc-btn", type: "button", "aria-label": "Back", onclick: () => { pop(); drawChanges(); } }, icon("back")), title,
-      el("button", { class: "pc-btn", type: "button", "aria-label": "Mention in chat", onclick: () => { pop(); mention(list[at].path); } }, icon("at"))), body) };
+      el("button", { class: "pc-btn", type: "button", "aria-label": "Mention in chat", onclick: () => { pop(); mention(MN.fromTop(list[at].path, P.scm.top, P.chat.folder)); } }, icon("at"))), body) };
     const draw = async () => {
       const cur = list[at];
       const staged = cur.group === "staged";

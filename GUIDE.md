@@ -1061,6 +1061,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   offers **Pull, then push**, a pull blocked by your changes offers **Stash, pull, put back**.
   The branch button switches or creates branches. Codoh never force-pushes or hard-resets, and
   pull follows your repo's own setting.
+- **A chat in one folder of a repository** (`web/` of a project) shows and commits the whole
+  repository, as git does; a file above that folder opens marked as outside the project.
 - **History** shows the commit graph: lanes and colours per branch, branch and tag labels,
   search by message, author or hash, and more as you scroll. Click a commit for its message,
   files and each file's diff.
