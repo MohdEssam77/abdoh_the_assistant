@@ -1,5 +1,7 @@
 """What Codoh says on a call: quick answers without an AI, and the AI's ACTION lines."""
 
+import pytest
+
 from codoh.engine import calls, voice
 from codoh.engine.calls import CallBrain
 from tests.codoh._helpers import codoh_world  # noqa: F401  (the "world" fixture)
@@ -132,10 +134,32 @@ def test_the_ai_answers_briefly_and_its_action_is_run(monkeypatch):
     assert "BRIEF" in b.asked[0] and "add a test please" in b.asked[0]
 
 
-def test_unknown_actions_are_ignored_and_failures_are_spoken(monkeypatch):
+@pytest.mark.parametrize(
+    ("line", "verb"),
+    [
+        ("allow", "allow"),
+        ("allow, always | run the tests, and don't ask again", "always"),
+        ("allow | always", "always"),
+        ("allow | always, run the tests", "always"),
+        ("Always allow", "always"),
+        ("allow | run the tests", "allow"),
+        ("allow | it can always run them", "allow"),
+        ("deny, always", "deny"),
+        ("set | full access", "set"),
+        ("stop", "stop"),
+        ("**set** | ask first", "set"),
+        ("delete everything", "delete_everything"),
+        ("", ""),
+    ],
+)
+def test_the_verb_of_an_action_line(line, verb):
+    assert voice.the_verb(line) == verb
+
+
+def test_unknown_actions_and_failures_are_spoken(monkeypatch):
     acted = []
     b = brain(answer="Fine.\nACTION: delete_everything", acted=acted, monkeypatch=monkeypatch)
-    assert b.respond("hmm").text == "Fine."
+    assert b.respond("hmm").text == f"Fine. {voice.UNKNOWN}"  # its words said it's done
     assert acted == []
     monkeypatch.setattr(voice, "act", lambda *a, **k: voice.Result("It isn't waiting."))
     b2 = brain(answer="Allowing.\nACTION: allow")

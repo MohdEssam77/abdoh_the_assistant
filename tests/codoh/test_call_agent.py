@@ -72,10 +72,18 @@ def test_its_action_lines_are_done_and_never_said(world, call):
     reply = call.respond("Ask me first from now on, and add tests")
     says(world.engines[-1], "Okay, I'll ask first.\nACT", "ION: set | ask first\n",
          "`ACTION: send | Add tests for the dark mode`\nACTION: rm | everything")  # fmt: skip
-    assert list(reply.sentences) == ["Okay, I'll ask first.", voice.QUEUED]
+    assert list(reply.sentences) == ["Okay, I'll ask first.", voice.QUEUED, voice.UNKNOWN]
     chat = world.codoh._chat(world.showing)
     assert chat.data["mode"] == "ask"
     assert [q["text"] for q in chat.queue] == ["Add tests for the dark mode"]
+
+
+def test_an_action_line_right_after_the_words(world, call):
+    reply = call.respond("Think harder and ask me first")
+    says(world.engines[-1], "I'll do that. ACTION: set | high effort\nACTION: set | ask first")
+    assert list(reply.sentences) == ["I'll do that."]
+    data = world.codoh._chat(world.showing).data
+    assert (data["mode"], data["effort"]) == ("ask", "high")
 
 
 def test_an_answer_that_only_acts_is_confirmed_and_a_failure_is_said(world, call):

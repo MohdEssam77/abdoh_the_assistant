@@ -50,6 +50,7 @@ step that looks interrupted here isn't: the original goes on with it.
 With send, put in what you agreed on by voice: the original didn't hear it.){talk}"""
 
 _ACTION = re.compile(r"^[\s`*]*ACTION\s*:\s*(.+?)[\s`*]*$", re.I)
+_SAME_LINE = re.compile(r"(?<=[.!?…])\s+(ACTION\s*:)")
 _MAYBE = re.compile(r"^[\s`*]*(?:A(?:C(?:T(?:I(?:O(?:N.*)?)?)?)?)?)?$", re.I | re.S)
 _END = re.compile(r"(?<=[^\d\s][.!?…])\s+")
 
@@ -89,11 +90,12 @@ class Answer:
             self._line = rest
 
     def _whole(self, line: str) -> None:
-        action = _ACTION.match(line)
-        if action:
-            self._actions.append(action.group(1))
-        else:
-            for sentence in _END.split(line):
+        said, _, action = _SAME_LINE.sub(r"\n\1", line).partition("\n")  # "Okay. ACTION: allow"
+        for part in (said, action):
+            if found := _ACTION.match(part):
+                self._actions.append(found.group(1))
+                continue
+            for sentence in _END.split(part):
                 self._say(sentence)
 
     def finish(self, ok: bool) -> None:

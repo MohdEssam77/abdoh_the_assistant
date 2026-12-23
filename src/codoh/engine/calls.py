@@ -239,8 +239,11 @@ class CallBrain:
 
     def _acted(self, action: str) -> str:
         """One ACTION line done: what to say about it ("" when it worked)."""
-        verb = action.split("|", 1)[0].strip().lower().replace(" ", "_")
-        return self._act(action).said if verb in VERBS else ""
+        verb = voice.the_verb(action)
+        if verb not in VERBS:
+            log.warning("Not something a call can do: %s", action[:200])
+            return "" if verb.startswith(READ) else voice.UNKNOWN
+        return self._act(action).said
 
     def _told(self, text: str, lead: list[str], answer) -> Iterator[str]:
         """The agent's sentences as they come; the quick AI's when it had nothing to say."""
