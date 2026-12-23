@@ -777,7 +777,7 @@ def summary(fetched: dict, chars: int = 0, gmail: bool = False,
     """A message as the AI gets it; `chars`: with its text (quotes removed, shortened);
     `files`: its attachments' names."""
     mail = fetched["mail"]
-    text = without_quotes(text_of(mail))
+    text = without_quotes(text_of(mail), _head(mail, "subject"))
     out = {
         "id": fetched["id"],
         "thread": fetched["thread"],

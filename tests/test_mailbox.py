@@ -255,6 +255,14 @@ def test_a_search_in_arabic_goes_as_a_literal():
     assert ("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW", "عشاء") in server.commands
 
 
+def test_a_forwarded_email_is_read_whole():
+    mb, server, _, _ = box()
+    text = "See below.\n\n---------- Forwarded message ---------\nFrom: Sam\n\nCode 4471."
+    server.add(raw(subject="Fwd: The door", text=text), thread=7)
+    assert mb.thread("1001")[0]["text"].endswith("Code 4471.")
+    assert "Code 4471." in mb.search("door")[0]["snippet"]
+
+
 def test_html_mail_quotes_and_a_thread():
     mb, server, _, _ = box()
     server.add(raw(text="<p>Hello <b>there</b></p><script>x()</script>", html=True), thread=7)

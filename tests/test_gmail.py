@@ -1,6 +1,7 @@
 """Mail for the AI (abdoh/google/gmail.py, act.py, and the router's look-ups; story 178).
 The mailbox itself (IMAP and SMTP, story 183) is tests/test_mailbox.py."""
 
+import pytest
 from test_chatgpt import scramble
 
 from abdoh.commands.registry import CommandRegistry
@@ -22,6 +23,34 @@ def test_html_mail_and_quotes():
     assert without_quotes("Yes, 8 is fine.\n\nOn Fri, Anna wrote:\n> Shall we say 8?") == (
         "Yes, 8 is fine.")  # fmt: skip
     assert without_quotes("Sure\n> quoted\nThanks") == "Sure\nThanks"
+
+
+GMAILS = "---------- Forwarded message ---------"
+THUNDERBIRDS = "-------- Weitergeleitete Nachricht --------"
+
+
+@pytest.mark.parametrize(
+    ("text", "subject"),
+    [
+        (f"Look at this.\n\n{GMAILS}\nFrom: Sam <sam@x.org>\nTo: Anna\n\nThe rent is 900.",
+         "Fwd: Rent"),
+        (f"Look at this.\n\n{THUNDERBIRDS}\nFrom: Sam\n\n> old\nThe rent is 900.", "Rent"),
+        ("Look at this.\n\nFrom: Sam <sam@x.org>\nSent: Monday\n\nThe rent is 900.", "FW: Rent"),
+        ("Begin forwarded message:\n\nFrom: Sam <sam@x.org>\n\nThe rent is 900.", "Rent"),
+        ("FYI\n-----Original Message-----\nFrom: Sam\n\nThe rent is 900.", "WG: Miete"),
+    ],
+)  # fmt: skip
+def test_what_was_forwarded_is_read(text, subject):
+    assert without_quotes(text, subject) == text
+
+
+def test_what_a_reply_quotes_is_still_left_out():
+    outlooks = "Yes.\n\nFrom: Sam <sam@x.org>\nSent: Monday\n\nThe rent is 900."
+    assert without_quotes(outlooks, "Re: Fwd: Rent") == "Yes."
+    older = "Yes.\n-----Original Message-----\nFrom: Sam\n\nThe rent is 900."
+    assert without_quotes(older, "Re: Rent") == "Yes."
+    german = "Ja.\n-------- Ursprüngliche Nachricht --------\nVon: Sam\n\n> 900?"
+    assert "900" not in without_quotes(german, "Re: Miete")
     text = lines([{"id": "1001", "from": ANNA, "to": "you@gmail.com", "date": "today",
                    "subject": "Dinner", "labels": ["UNREAD"], "snippet": "Shall we?"}])  # fmt: skip
     assert "id: 1001" in text and "Labels: UNREAD" in text and text.endswith("Shall we?")

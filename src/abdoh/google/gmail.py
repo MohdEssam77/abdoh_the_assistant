@@ -65,14 +65,23 @@ _QUOTE_START = re.compile(
 )
 
 
-def without_quotes(text: str) -> str:
-    """The new part of a message: no quoted lines (>) and nothing from "On ... wrote:" on."""
-    kept = []
+# "---------- Forwarded message ---------", "Begin forwarded message:", "WG: The invoice"
+_FORWARDED = re.compile(
+    r"^(?:-{4,}\s?(?!.*(?:original|ursprüng))[^-].{3,60}?-{4,}|Begin forwarded message:)$", re.I
+)
+_FORWARD = re.compile(r"\s*(?:fwd?|wg|tr|rv|enc)\s*:", re.I)
+
+
+def without_quotes(text: str, subject: str = "") -> str:
+    """The new part of a message: no quoted lines (>) and nothing from "On ... wrote:" on. What
+    is forwarded is part of the message: that's what it was sent for."""
+    kept, forwarded = [], bool(_FORWARD.match(subject))
     for line in str(text or "").replace("\r\n", "\n").split("\n"):
         stripped = line.strip()
-        if _QUOTE_START.match(stripped):
+        forwarded = forwarded or bool(_FORWARDED.match(stripped))
+        if not forwarded and _QUOTE_START.match(stripped):
             break
-        if stripped.startswith(">"):
+        if not forwarded and stripped.startswith(">"):
             continue
         kept.append(line.rstrip())
     return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
