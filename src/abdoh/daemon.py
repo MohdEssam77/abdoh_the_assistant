@@ -3695,7 +3695,7 @@ class Daemon:
         if site is None:
             return "That site isn't in Abdoh's browser any more."
         if self.router.brain is None or not self.cfg.claude.allow_browser:
-            return "Abdoh's browser is off, or no AI is connected to use it."
+            return "I can't: Abdoh's browser is off, or no AI is connected to use it."
         self._browse(site, held.arg, held.more.get("granted"))
         return f"I'm doing it on {site.name} now, and I'll say how it went."
 
@@ -3740,20 +3740,28 @@ class Daemon:
 
     def decide_held(self, routine_id: str, approve: bool, which: list[int] | None = None) -> str:
         """Do (or drop) what a task routine holds for the user's OK: all of it, or `which`
-        (numbers from 1). What to say."""
+        (numbers from 1). What couldn't be done now waits on. What to say."""
+        from abdoh.routine_tasks import worked
+
         picked = self.held_back.take(routine_id, which)
         if not picked:
             return "Nothing of it waits for your OK."
         if not approve:
             self._routines_changed()
             return f"Okay, I dropped {len(picked)} of them." if len(picked) > 1 else "Dropped."
-        said = []
+        said, failed = [], []
         for h in picked:
             try:
                 said.append(str(h.run() or "Done."))
             except Exception as e:
                 log.exception("A held change failed")
                 said.append(f"It failed: {e}")
+            if not worked(said[-1]):
+                failed.append(h)
+        if failed:  # no internet, a chat app still opening: "Do it" again later
+            self.held_back.give_back(routine_id, failed)
+            said.append("It still waits for your OK." if len(failed) == 1 else
+                        f"{len(failed)} of them still wait for your OK.")  # fmt: skip
         self._routines_changed()
         return " ".join(said)
 

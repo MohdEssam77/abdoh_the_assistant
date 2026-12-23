@@ -123,6 +123,19 @@ class Held:
         return {**self.view(), "arg": self.arg, "more": self.more}
 
 
+_FAILED = re.compile(
+    r"^(it failed|i need|i couldn't|i can't|i didn't|link |which app)|"
+    r"didn't send|didn't work|didn't change|isn't connected|isn't linked|said no|read only for me",
+    re.I,
+)
+
+
+def worked(said: str) -> bool:
+    """Whether what a change's action answered means it was made ("Sent to Omar."), not why it
+    wasn't ("WhatsApp didn't send it just now.")."""
+    return _FAILED.search(str(said or "")) is None
+
+
 class HeldBack:
     """What the routines hold for the user's OK: the newest run's only, for each routine. Kept
     in a file, so it still waits after a restart. `do(routine_id, held)` makes a change that was
@@ -182,6 +195,13 @@ class HeldBack:
                     self._all()[routine_id] = rest
                 self._save()
             return picked
+
+    def give_back(self, routine_id: str, held: list[Held]) -> None:
+        """Taken, but it couldn't be done now: it waits on, before the others."""
+        with self._lock:
+            if held:
+                self._all()[routine_id] = [*held, *self._all().get(routine_id, [])]
+                self._save()
 
     def _save(self) -> None:
         from abdoh.config import write_atomic
@@ -427,7 +447,7 @@ class TaskRun:
     def _done(self, said: str) -> str:
         if said.startswith("Saved a draft"):
             self.drafts += 1
-        if not said.startswith(("It failed", "I need", "I couldn't")):
+        if worked(said):
             self.done.append(said)
         return said
 

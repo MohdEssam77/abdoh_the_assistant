@@ -322,6 +322,48 @@ def test_what_waits_for_your_ok_is_there_after_a_restart(tmp_path, server):
     assert again.delete_routine(r.id) and again.held_for(r.id) == []
 
 
+def test_what_couldnt_be_done_waits_on(tmp_path, server):
+    """The internet was gone, WhatsApp was still opening: "Do it" can be pressed again."""
+    daemon = make(tmp_path, server)
+    daemon._routine_action(TASK)
+    (r,) = daemon.routines_store().list_routines()
+    answers = ["WhatsApp didn't send it just now.", "Sent to Omar."]
+    boom = [OSError("no route to host")]
+
+    def page():
+        if boom:
+            raise boom.pop()
+        return "Done in Notion."
+
+    daemon.held_back.set(r.id, [rt.Held("Send to Omar: hi", lambda: answers.pop(0), "chat"),
+                                rt.Held("Notion: the page", page, "connector")])  # fmt: skip
+    said = daemon.decide_held(r.id, True)
+    assert said == ("WhatsApp didn't send it just now. It failed: no route to host "
+                    "2 of them still wait for your OK.")  # fmt: skip
+    assert [h["question"] for h in daemon.held_for(r.id)] == ["Send to Omar: hi",
+                                                              "Notion: the page"]  # fmt: skip
+    assert daemon.decide_held(r.id, True) == "Sent to Omar. Done in Notion."
+    assert daemon.held_for(r.id) == []
+
+
+def test_what_didnt_work_isnt_told_as_done():
+    def chat(arg, ask_first):
+        return "WhatsApp didn't send it just now."
+
+    run, _ = runner(["ACTION chat: send | whatsapp | Omar | The list is ready",
+                     "I wanted to tell Omar that the list of companies is ready."],
+                    may=["chat"], handlers={"chat": chat})  # fmt: skip
+    result = run.run("the task")
+    assert result.done == [] and "you allowed" not in result.summary
+    for said in ("Sent to Omar.", "Done in Repo. ran create_page", "Added Lunch, Friday at 12:00.",
+                 "Saved a draft to Anna.", "", "Moved it to the trash."):  # fmt: skip
+        assert rt.worked(said)
+    for said in ("It failed: x", "I need who it's for and what it says.", "Repo said no: 403",
+                 "Repo is read only for me, so I didn't change anything.",
+                 "It failed: chat isn't connected in Abdoh any more."):  # fmt: skip
+        assert not rt.worked(said)
+
+
 def test_a_step_on_a_site_that_asks_first_waits_with_the_rest(tmp_path, server):
     from browser_fakes import FakeBackend
     from test_browser_daemon import until
