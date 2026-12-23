@@ -30,6 +30,8 @@ ACTION_HELP: dict[str, str] = {
     "window of it: ACTION open_app: <app name> | new)",
     "media": "ACTION media: <play_pause, next, previous, volume_up, volume_down or mute>",
     "timer": "ACTION timer: <duration>   (e.g. 10 minutes; Abdoh announces when it's done), or "
+    "ACTION timer: add <duration>   (the running one goes on for longer; of several, the one "
+    "that ends first, or say which: add 5 minutes to 1 hour), or "
     "ACTION timer: cancel <its duration, or all>   (when the user talks about timers or "
     "reminders, their message says which are set and how long each has left)",
     "volume": "ACTION volume: <0 to 100>   (sets the speakers to exactly that volume)",

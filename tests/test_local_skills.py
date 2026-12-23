@@ -226,6 +226,40 @@ def test_how_long_a_timer_still_has(skills, asked):
     assert len(timers.items()) == 1  # asking about it doesn't set another one
 
 
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "add 5 minutes to the timer",
+        "add 5 more minutes to my timer",
+        "add another 5 minutes to the timer please",
+        "put 5 more minutes on the timer",
+        "give the timer 5 more minutes",
+        "make the timer 5 minutes longer",
+        "make my 10 minute timer 5 minutes longer",
+        "let the timer run for another 5 minutes",
+        "extend the timer by 5 minutes",
+        "add 5 minutes to the 10 minute timer",
+    ],
+)
+def test_a_timer_goes_on_for_longer(skills, asked):
+    timers = running_timers(skills, "10 minutes", "an hour")
+    old = FakeTimer.started[-2]
+    assert skills.handle(asked) == "Okay, your 10 minute timer has 12 minutes left."
+    assert [(t["text"], t["at"] - NOW.timestamp()) for t in timers.items()] == [
+        ("10 minute timer", 900), ("1 hour timer", 3600)]  # fmt: skip
+    assert old.cancelled
+    old.fire()  # it was just about to ring
+    assert len(timers.items()) == 2
+
+
+def test_adding_time_without_a_timer(skills):
+    running_timers(skills)
+    assert skills.handle("add 5 minutes to the timer") == "There's no timer running."
+    running_timers(skills, "10 minutes")
+    asked = skills.handle("add 5 minutes to the 1 hour timer")
+    assert asked == "There's no 1 hour timer running."
+
+
 def test_how_long_several_timers_still_have(skills):
     running_timers(skills, "an hour", "5 minutes")
     assert skills.handle("what timers do i have") == (
@@ -251,9 +285,9 @@ def test_no_timer_running(skills):
         "how long is left on the pasta timer",  # the AI knows which one that is
         "why did the 10 minute timer not ring",
         "did my 10 minute timer ring",
-        "add 5 minutes to the timer",
-        "make the timer 5 minutes longer",
+        "make the timer 15 minutes",
         "change the timer to 15 minutes",
+        "add 5 minutes to the pasta timer",
         "is a 10 minute timer enough for pasta",
     ],
 )
@@ -267,7 +301,7 @@ def test_talking_about_a_timer_never_sets_another_one(skills, asked):
     "asked",
     ["timer for 5 minutes", "5 minute timer", "how about a 5 minute timer",
      "give me a 5 minute timer", "make a timer for 5 minutes", "i need a 5 minute timer",
-     "let us do a 5 minute timer", "another timer for 5 minutes"],
+     "let us do a 5 minute timer", "another timer for 5 minutes", "add a 5 minute timer"],
 )  # fmt: skip
 def test_the_ways_to_set_a_timer(skills, asked):
     timers = running_timers(skills)

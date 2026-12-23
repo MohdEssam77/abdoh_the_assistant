@@ -238,15 +238,39 @@ class Timers:
         if seconds > LONGEST_TIMER:
             raise ActionError("That's too long for a timer. Ask me to remind you on that day.")
         phone = self._phone_now() if phone is None else phone
+        with self._lock:
+            self._run(seconds, label, phone or "")
+        log.info("Timer set: %s (%.0f s)%s", label, seconds, " from the phone" * bool(phone))
+        return f"Okay, {label} timer starting now."
+
+    def _run(self, seconds: float, label: str, phone: str) -> None:
+        """Start the countdown (holding the lock)."""
         key = secrets.token_hex(4)
         timer = self._start_timer(seconds, self._finished, args=(key, label, phone))
         timer.daemon = True
-        item = {"id": key, "label": label, "at": self._clock() + seconds, "phone": phone or ""}
-        with self._lock:
-            self._running.append({**item, "timer": timer})
+        self._running.append({"id": key, "label": label, "at": self._clock() + seconds,
+                              "phone": phone, "timer": timer})  # fmt: skip
         timer.start()
-        log.info("Timer set: %s (%.0f s)%s", label, seconds, " from the phone" * bool(phone))
-        return f"Okay, {label} timer starting now."
+
+    def longer(self, more_text: str, label: str = "") -> str:
+        """Let a running timer go on for longer ("5 minutes"): the one of this length ("10
+        minute"), else the one that ends first."""
+        more = parse_duration(more_text)
+        if more is None:
+            raise ActionError("I didn't catch how much longer.")
+        with self._lock:
+            found = [t for t in self._running if not label or t["label"] == label]
+            if not found:
+                raise ActionError(f"There's no {label} timer running." if label else NO_TIMER)
+            item = min(found, key=lambda t: t["at"])
+            left = max(0.0, item["at"] - self._clock()) + more[0]
+            if left > LONGEST_TIMER:
+                raise ActionError("That's too long for a timer.")
+            item["timer"].cancel()
+            self._running.remove(item)
+            self._run(left, item["label"], item["phone"])
+        log.info("Timer %s: %.0f s more", item["label"], more[0])
+        return f"Okay, your {item['label']} timer has {length_left(left)} left."
 
     def _finished(self, key: str, label: str, phone: str = "") -> None:
         with self._lock:
@@ -536,7 +560,12 @@ class Computer:
         self._lock()
 
     def timer(self, duration_text: str) -> str:
-        """Start a timer; "cancel 10 minutes" cancels that one, "cancel all" every one."""
+        """Start a timer; "add 5 minutes" (or "add 5 minutes to 1 hour") makes the running one
+        longer, "cancel 10 minutes" cancels that one, "cancel all" every one."""
+        longer = re.match(r"\s*add\b(.*?)(?:\bto\b(.*))?$", duration_text, re.I | re.S)
+        if longer:
+            which = parse_duration(longer[2] or "")
+            return self.timers.longer(longer[1], which[1] if which else "")
         cancel = re.match(r"\s*(?:cancel|stop)\b(.*)", duration_text, re.I | re.S)
         if cancel is None:
             return self.timers.start(duration_text)

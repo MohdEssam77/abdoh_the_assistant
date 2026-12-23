@@ -90,6 +90,19 @@ class FakeTimer:
         self.function(*self.args)
 
 
+def test_the_ai_makes_a_timer_longer():
+    timers = Timers(print, FakeTimer, clock=lambda: 1000.0)
+    computer = Computer(timers=timers)
+    computer.timer("10 minutes")
+    computer.timer("1 hour")
+    assert computer.timer("add 5 minutes") == "Okay, your 10 minute timer has 15 minutes left."
+    said = computer.timer("add half an hour to 1 hour")
+    assert said == "Okay, your 1 hour timer has 1 hour 30 minutes left."
+    assert [t["at"] for t in timers.items()] == [1900.0, 6400.0]
+    with pytest.raises(ActionError, match="no 2 hour timer"):
+        computer.timer("add 5 minutes to 2 hours")
+
+
 def test_timer_starts_and_announces_when_done():
     said = []
     FakeTimer.started = []

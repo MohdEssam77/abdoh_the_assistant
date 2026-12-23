@@ -96,10 +96,22 @@ _ASK_TIMERS = [
 ]
 # Said without the word "timer": only about a timer that's running.
 _ASK_LEFT = re.compile(r"how (?:long|much(?: time| longer)?)(?: is| do i have)? (?:left|to go)")
+# "Add 5 minutes to the timer", "give my timer another minute", "extend it by an hour".
+_LONGER_TIMER = [
+    re.compile(pattern)
+    for pattern in (
+        rf"(?:add|put|give me) (?P<more>.+?) (?:to|on|onto) {_WHICH_TIMER}",
+        rf"(?:extend|lengthen|prolong) {_WHICH_TIMER} (?:by|for|with) (?P<more>.+)",
+        rf"(?:give|make|let|run) {_WHICH_TIMER}(?: (?:run|go on|last))?(?: for)? "
+        r"(?P<more>(?:another|an extra) .+|.+ (?:more|longer)|.+? (?:more|extra) .+)",
+    )
+]
+_EXTRA = re.compile(r"\b(?:another|an extra|extra|more|longer)\b")
 # A question about a timer, or a change to one, is never a new timer.
 _NOT_A_NEW_TIMER = re.compile(
     r"(?:how|what)(?! about\b)|whats|hows|when|why|who|which|where|is|are|was|were|has|did|does"
-    r"|tell|show|list|check|add|extend|shorten|change|(?:give|make|let) (?:the|my|that|this)\b"
+    r"|tell|show|list|check|extend|shorten|change|(?:give|make|let) (?:the|my|that|this)"
+    r"|add .*(?:to|on|onto) (?:the|my|that|this)"
 )
 # "remind me ..." as a request: at the start, after a few filler or polite words. A question
 # about a reminder ("why will you remind me at 10?") is for the AI, never a new reminder.
@@ -807,6 +819,8 @@ class LocalSkills:
             return self._cancel_timers(request)
         if (told := self._timers_left(request)) is not None:
             return told
+        if (told := self._longer_timer(request)) is not None:
+            return Done(told)
         if _TIMER.search(request) and parse_duration(request):
             if re.match(rf"(?:{_NOT_A_NEW_TIMER.pattern})\b", request):
                 return None  # the AI is told which timers are running
@@ -853,6 +867,18 @@ class LocalSkills:
                 if which and not length:
                     return None
                 return self.computer.timers.left(length[1] if length else "")
+        return None
+
+    def _longer_timer(self, request: str) -> str | None:
+        """ "Add 5 minutes to the (10 minute) timer". None: not that, or it isn't clear."""
+        for pattern in _LONGER_TIMER:
+            if found := pattern.fullmatch(request):
+                more = " ".join(_EXTRA.sub(" ", found["more"]).split())
+                which = (found["which"] or "").strip()
+                length = parse_duration(which, only=True) if which else None
+                if not parse_duration(more, only=True) or (which and not length):
+                    return None
+                return self.computer.timers.longer(more, length[1] if length else "")
         return None
 
     def _cancel_timers(self, request: str) -> str | None:

@@ -1235,7 +1235,7 @@ matches exactly wins over one with slots.
 These work instantly, without Claude (your own commands still come first):
 
 - **Timers**: "set a timer for 10 minutes", "how long is left on my timer?", "what timers are
-  running?", "cancel the 10 minute timer". The AI is told which timers and reminders are set when
+  running?", "add 5 minutes to the timer", "cancel the 10 minute timer". The AI is told which timers and reminders are set when
   you talk about them ("is the pasta timer nearly done?")
 - **Reminders**: "remind me to call my mother in 20 minutes", "remind me at 5:30 pm to leave",
   "remind me tomorrow at 9 to water the plants", "remind me on the 17th of December to call my
