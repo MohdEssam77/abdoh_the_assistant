@@ -8,6 +8,8 @@ localhost-only `PhoneHTTPServer` (`ThreadingHTTPServer`).
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import logging
 import re
@@ -15,7 +17,7 @@ import socket
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -31,7 +33,11 @@ HOST = "127.0.0.1"
 MAX_JSON = 64 * 1024
 MAX_VOICE = 60 * 16000 * 2  # a minute of 16 kHz 16-bit audio
 CHUNK = 256 * 1024
+PACK_FROM = 1024  # bytes: a smaller answer is one packet anyway
+PACK_LEVEL = 4  # nearly as small as the slowest level, in a third of its time
+PACKS = ("text/", "application/json", "application/manifest+json", "image/svg+xml")
 
+_GZIP = re.compile(r"\bgzip\b(?!\s*;\s*q=0(\.0*)?\s*(,|$))", re.IGNORECASE)
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 
@@ -84,6 +90,7 @@ class Response:
     path: Path | None = None  # file streamed from disk: from `start`, `size` bytes
     start: int = 0
     size: int = 0
+    packed: bytes = b""  # `body` already compressed (a page's file: once, not each time)
 
 
 def answer(data, status: int = 200) -> Response:
@@ -93,6 +100,30 @@ def answer(data, status: int = 200) -> Response:
 
 def error(status: int, message: str) -> Response:
     return answer({"error": message}, status)
+
+
+def pack(body: bytes, kind: str) -> bytes:
+    """`body` compressed, or b"" when that's no use (it's short, or a picture)."""
+    if len(body) < PACK_FROM or not kind.startswith(PACKS):
+        return b""
+    small = gzip.compress(body, PACK_LEVEL, mtime=0)
+    return small if len(small) < len(body) else b""
+
+
+def light(response: Response, headers: dict) -> Response:
+    """The same answer as small as this phone takes it: nothing at all when it still has that
+    file, compressed when that makes it smaller. Away from home, sending it is most of the wait."""
+    if response.status != 200 or response.path is not None:
+        return response
+    tag = response.headers.get("ETag")
+    if tag and tag.removeprefix("W/") in (headers.get("if-none-match") or ""):
+        return Response(304, b"", "", response.headers)
+    if not _GZIP.search(headers.get("accept-encoding") or ""):
+        return response
+    small = response.packed or pack(response.body, response.type)
+    if not small:
+        return response
+    return replace(response, body=small, headers={**response.headers, "Content-Encoding": "gzip"})
 
 
 def bearer_token(headers: dict) -> str | None:
@@ -165,6 +196,7 @@ class PhoneHTTPBase:
             or f"This phone isn't paired with {app_name}. Scan the code in Settings → Phone again."
         )
         self.old_code_message = old_code_message or OLD_CODE
+        self._files: dict[Path, tuple] = {}  # path -> (changed and size, tag, compressed)
 
     def authenticate(self, headers: dict) -> dict | None:
         return self.phones.check(bearer_token(headers))
@@ -242,7 +274,20 @@ class PhoneHTTPBase:
         kind = TYPES.get(path.suffix)
         if kind is None:
             return Response(404, b"Not found.", "text/plain; charset=utf-8")
-        return Response(200, path.read_bytes(), kind, {"Cache-Control": "no-cache"})
+        return self._page_file(path, kind)
+
+    def _page_file(self, path: Path, kind: str) -> Response:
+        """A page's file with a tag made of what's in it: the phone asks each time ("no-cache"),
+        and gets it again only when it changed."""
+        stat = path.stat()
+        body = path.read_bytes()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        kept = self._files.get(path)
+        if kept is None or kept[0] != stamp:
+            tag = f'"{hashlib.sha256(body).hexdigest()[:20]}"'
+            kept = self._files[path] = (stamp, tag, pack(body, kind))
+        headers = {"Cache-Control": "no-cache", "ETag": f"W/{kept[1]}", "Vary": "Accept-Encoding"}
+        return Response(200, body, kind, headers, packed=kept[2])
 
     def handle_non_api(
         self, method: str, route: str, query: dict, headers: dict
@@ -344,7 +389,7 @@ def make_handler(
             except Exception:
                 log.exception("The phone page's request failed: %s %s", method, self.path)
                 response = error(500, "Something went wrong on your computer.")
-            self._send(response, method)
+            self._send(light(response, headers), method)
 
         def _stream(self, fn: Callable, length: int) -> None:
             headers = {k.lower(): v for k, v in self.headers.items()}
@@ -366,6 +411,9 @@ def make_handler(
             self.send_response(response.status)
             for name, value in {**base_security, **response.headers}.items():
                 self.send_header(name, value)
+            if response.status == 304:  # what it has is still right: no type, no size, no body
+                self.end_headers()
+                return
             self.send_header("Content-Type", response.type)
             size = response.size if response.path is not None else len(response.body)
             self.send_header("Content-Length", str(size))
