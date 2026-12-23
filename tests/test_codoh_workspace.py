@@ -1,6 +1,7 @@
 """Tests for Codoh project file tree, file preview, short hyperlinks, and scroll fix
 (Stories 220 & 221)."""
 
+import locale
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,25 @@ def test_workspace_rejects_path_traversal(tmp_path):
     assert workspace.read_file_preview(proj, "../secret.txt")["ok"] is False
     assert workspace.read_file_preview(proj, str(outside))["ok"] is False
     assert workspace.open_in_editor(proj, "../secret.txt")["ok"] is False
+
+
+def test_preview_counts_lines_as_git_does_and_reads_every_texts_letters(tmp_path):
+    """file.c:3 in an answer opened line 2 of a file with a form feed (old C code has them)."""
+    (tmp_path / "old.c").write_bytes(b"int a;\r\n\x0c\r\nint b;\r\n")
+    page = workspace.read_file_preview(tmp_path, "old.c", line=3)
+    assert page["lines"] == ["int a;", "\x0c", "int b;"] and page["focus"] == page["total"] == 3
+
+    (tmp_path / "out.txt").write_bytes("Größe\r\n".encode("utf-16"))  # PowerShell's > file
+    (tmp_path / "alt.md").write_bytes("Größe: 3 Räder".encode("cp1252"))
+    assert workspace.read_file_preview(tmp_path, "out.txt")["lines"] == ["Größe"]
+    assert workspace.read_document(tmp_path, "out.txt")["text"] == "Größe\n"
+    if locale.getencoding() == "cp1252":
+        assert workspace.read_file_preview(tmp_path, "alt.md")["lines"] == ["Größe: 3 Räder"]
+
+    (tmp_path / "app.bin").write_bytes(b"MZ\0\0")
+    (tmp_path / "empty.txt").write_bytes(b"")
+    assert workspace.read_file_preview(tmp_path, "app.bin")["binary"]
+    assert workspace.read_file_preview(tmp_path, "empty.txt")["total"] == 0
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="VS Code's `code` is a batch file there")

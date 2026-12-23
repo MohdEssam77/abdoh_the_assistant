@@ -6,12 +6,14 @@ a link or tree request can never read files outside the workspace.
 
 from __future__ import annotations
 
+import codecs
 import mimetypes
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
+from abdoh_core.files import decode
 from codoh.engine import git as codoh_git
 
 IGNORE_DIRS = frozenset(
@@ -341,6 +343,15 @@ def outside_file(path: str, root: Path) -> Path | None:
     return target if target.is_file() else None
 
 
+def _text(raw: bytes) -> str | None:
+    """What a file says, whatever wrote it (UTF-8, PowerShell's UTF-16, an old editor's own
+    letters), or None when it isn't text."""
+    utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    if b"\0" in raw[:4096] and not utf16:
+        return None
+    return decode(raw).replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_file_preview(
     folder: Path,
     path: str,
@@ -371,7 +382,8 @@ def read_file_preview(
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
 
-    if b"\x00" in raw[:4096]:
+    text = _text(raw[:MAX_PREVIEW_BYTES])
+    if text is None:
         return {
             "ok": True,
             "path": rel_posix,
@@ -388,11 +400,9 @@ def read_file_preview(
             "lines": [],
         }
 
-    byte_truncated = len(raw) > MAX_PREVIEW_BYTES
-    if byte_truncated:
-        raw = raw[:MAX_PREVIEW_BYTES]
-    text = raw.decode("utf-8", errors="replace")
-    all_lines = text.splitlines()
+    all_lines = text.split("\n")  # not splitlines: it ends a line at a form feed too, git doesn't
+    if not all_lines[-1]:
+        all_lines.pop()
     total = len(all_lines)
     focus = max(1, min(int(line or 1), total)) if total else 0
     return {
@@ -403,7 +413,7 @@ def read_file_preview(
         "external": external,
         "binary": False,
         "size": size,
-        "truncated": byte_truncated,
+        "truncated": len(raw) > MAX_PREVIEW_BYTES,
         "start": 1,
         "end": total,
         "total": total,
@@ -501,10 +511,10 @@ def read_document(folder: Path, path: str, outside: bool = False) -> dict:
             raw = fh.read(MAX_DOC_BYTES + 1)
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
-    if b"\x00" in raw[:4096]:
+    text = _text(raw[:MAX_DOC_BYTES])
+    if text is None:
         return {"ok": False, "error": "That isn't a text file."}
     cut = len(raw) > MAX_DOC_BYTES
-    text = raw[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
     where = str(target) if external else target.relative_to(root_resolved).as_posix()
     return {"ok": True, "path": where, "text": text, "truncated": cut, "external": external}
 
