@@ -1239,12 +1239,8 @@ window.PhoneCodoh = (() => {
   }
 
   function plusMinus(diff) {
-    let a = 0, r = 0;
-    for (const line of String(diff || "").split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++")) a++;
-      else if (line.startsWith("-") && !line.startsWith("---")) r++;
-    }
-    return `+${a} −${r}`;
+    const [added, removed] = MN.diffCounts(diff);
+    return `+${added} −${removed}`;
   }
 
   function toolSheet(t) {
@@ -1259,8 +1255,7 @@ window.PhoneCodoh = (() => {
   function diffBlock(text, { hunk = null } = {}) {
     const lines = el("div", { class: `pc-diff${P.wrap ? " wrap" : ""}` });
     let n = -1;
-    for (const line of String(text || "").split("\n")) {
-      if (/^(---|\+\+\+|diff |index )/.test(line)) continue;
+    for (const line of MN.diffLines(text)) {
       if (line.startsWith("@@")) {
         n++;
         lines.append(el("div", { class: "pc-dl hunk" }, el("span", {}, line.replace(/^@@ (.*?) @@.*/, "$1")), hunk ? hunk(n) : null));

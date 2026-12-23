@@ -51,6 +51,21 @@ def test_the_picker_ranks_the_file_name_first_then_letters_in_order():
     assert none == []
 
 
+def test_every_changed_line_of_a_diff_shows():
+    """A removed SQL comment is "--- note" in a diff, like the line that names the file."""
+    part = "@@ -1,4 +1,4 @@\n select 1;\n--- old note\n----\n+++count;\n+-- new note\n end\n"
+    names = "diff --git a/q.sql b/q.sql\nindex 1..2 100644\n--- a/q.sql\n+++ b/q.sql\n"
+    several = names + part + "--- a/r.sql\n+++ b/r.sql\n@@ -9 +9 @@\n--- x\n+++ y\n"
+    got = run(
+        f"const [part, one, two] = {json.dumps([part, names + part, several])};\n"
+        "console.log(JSON.stringify([M.diffLines(one).join('\\n') === part,"
+        " M.diffLines(part).join('\\n') === part, M.diffCounts(one),"
+        " M.diffLines(two).slice(-4), M.diffCounts(two), M.diffCounts(''), M.diffCounts(null)]))"
+    )
+    last = ["@@ -9 +9 @@", "--- x", "+++ y", ""]
+    assert got == [True, True, [2, 2], last, [3, 3], [0, 0], [0, 0]]
+
+
 def test_the_token_at_the_caret_and_the_mentions_in_a_message():
     got = run(
         "const t = 'Fix @src/ab and mail a@b.com';\n"

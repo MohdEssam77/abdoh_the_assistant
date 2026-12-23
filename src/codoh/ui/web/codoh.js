@@ -304,8 +304,7 @@
   function diffView(text, max = 400, filePath = "") {
     const box = el("div", { class: "cx-diff" });
     let oldNo = 0, newNo = 0, shown = 0;
-    for (const line of String(text || "").split("\n")) {
-      if (line.startsWith("---") || line.startsWith("+++") || line.startsWith("diff ") || line.startsWith("index ")) continue;
+    for (const line of MN.diffLines(text)) {
       if (shown++ > max) { box.append(el("div", { class: "cx-dl more" }, el("span"), el("span"), el("span", {}, "…"))); break; }
       const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/);
       if (hunk) {
@@ -314,6 +313,7 @@
         continue;
       }
       if (line.startsWith("@@")) { box.append(el("div", { class: "cx-dl hunk" }, el("span"), el("span"), el("span", {}, line))); continue; }
+      if (line[0] === "\\") { box.append(el("div", { class: "cx-dl more" }, el("span"), el("span"), el("span", {}, line.slice(2)))); continue; }  // No newline at end of file
       const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
       const a = kind === "add" ? "" : oldNo ? oldNo++ : "";
       const b = kind === "del" ? "" : newNo ? newNo++ : "";
@@ -326,15 +326,6 @@
     return box;
   }
 
-  function counts(diff) {
-    let added = 0, removed = 0;
-    for (const line of String(diff || "").split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++")) added++;
-      else if (line.startsWith("-") && !line.startsWith("---")) removed++;
-    }
-    return [added, removed];
-  }
-
   const plusMinus = (added, removed) => el("span", { class: "cx-pm" },
     added ? el("b", { class: "plus" }, `+${added}`) : null, removed ? el("b", { class: "minus" }, `−${removed}`) : null);
 
@@ -342,7 +333,7 @@
 
   function toolNode(item) {
     const kind = item.kind_of || "other";
-    const [added, removed] = item.diff ? counts(item.diff) : [0, 0];
+    const [added, removed] = MN.diffCounts(item.diff);
     const state = item.status || "done";
     const mark = state === "running" ? el("span", { class: "cx-spin" })
       : state === "waiting" ? el("span", { class: "cx-wait-dot", title: "Waiting for you" })

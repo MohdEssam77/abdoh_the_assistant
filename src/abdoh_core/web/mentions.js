@@ -108,7 +108,23 @@ const CodohMentions = (() => {
     return parts.length ? { path: parts.join("/"), hash } : null;
   }
 
-  return { tokenAt, score, rank, spans, token, resolveLink };
+  /* A diff's lines, without the ones that name the file (--- a/x, +++ b/x, index …). Those only
+     stand before a part (@@): inside one, "--- x" is the removed line "-- x" (SQL has many) and
+     "+++i;" the new line "++i;". */
+  function diffLines(text) {
+    const lines = String(text || "").split("\n");
+    let head = true;
+    return lines.filter((line, i) => {
+      if (line.startsWith("@@")) head = false;
+      else if (line.startsWith("diff ") || (line.startsWith("--- ") && /^\+\+\+ /.test(lines[i + 1]) && /^@@/.test(lines[i + 2]))) head = true;
+      return !head || !/^(---|\+\+\+|diff |index )/.test(line);
+    });
+  }
+
+  /* [lines added, lines removed] in a diff. */
+  const diffCounts = (text) => diffLines(text).reduce(([a, r], line) => [a + (line[0] === "+"), r + (line[0] === "-")], [0, 0]);
+
+  return { tokenAt, score, rank, spans, token, resolveLink, diffLines, diffCounts };
 })();
 
 if (typeof window !== "undefined") window.CodohMentions = CodohMentions;

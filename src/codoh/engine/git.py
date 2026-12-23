@@ -8,7 +8,7 @@ import subprocess
 from collections import deque
 from pathlib import Path
 
-from abdoh_core.ai.agents.cards import DIFF_LINES, counts, unified
+from abdoh_core.ai.agents.cards import DIFF_LINES, unified
 from abdoh_core.proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
@@ -308,4 +308,4 @@ def find_repos(
     return found + sub_found
 
 
-__all__ = ["changes", "counts", "diff", "find_repos", "git_dir", "info", "inside", "stamp"]
+__all__ = ["changes", "diff", "find_repos", "git_dir", "info", "inside", "stamp"]
