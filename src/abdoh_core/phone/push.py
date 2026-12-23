@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from abdoh_core.files import write_atomic
+from abdoh_core.text import utf8
 from abdoh_core.updates import REPO
 
 log = logging.getLogger(__name__)
@@ -303,7 +304,7 @@ class Notifications:
         try:
             keys = subscription["keys"]
             body = encrypt(
-                json.dumps(message, ensure_ascii=False).encode("utf-8"),
+                utf8(json.dumps(message, ensure_ascii=False)),
                 unb64(keys["p256dh"]),
                 unb64(keys["auth"]),
             )

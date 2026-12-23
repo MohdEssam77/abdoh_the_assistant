@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
+from abdoh_core.text import utf8
 from codoh.engine.git import inside
 
 log = logging.getLogger(__name__)
@@ -118,7 +119,7 @@ def _run(
         # bytes in and out: text mode would turn a patch's \n into \r\n on Windows
         raw = subprocess.run(
             [exe, "-C", str(folder), *args],
-            input=stdin.encode("utf-8") if stdin is not None else None,
+            input=utf8(stdin) if stdin is not None else None,
             capture_output=True,
             timeout=seconds,
             env=_env(),

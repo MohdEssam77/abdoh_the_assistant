@@ -26,6 +26,7 @@ from abdoh.router import CLEAR_WAKE, OVER_REPLY, Router
 from abdoh.speech.earcons import Earcons
 from abdoh.speech.tts import Speaker
 from abdoh.system_skills import Done, Failed, Question
+from abdoh_core.text import utf8
 
 log = logging.getLogger(__name__)
 
@@ -3798,7 +3799,7 @@ class Daemon:
             said = f"{item['name']} said: {words}"
             return RoutineCheckResult(ok=False, tell_failure=True, summary=said)
         text = result["text"]
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(utf8(text)).hexdigest()
         if digest == state.last_hash:  # the hash gate: nothing new, no AI
             same = f"No changes in {item['name']}."
             return RoutineCheckResult(ok=True, content_hash=digest, summary=same)
@@ -3838,7 +3839,7 @@ class Daemon:
             what, text = chat_lookup(self.chat_apps, f"read | {app} | {which} | 30")
         if text.startswith("(") and len(text) < 300:  # it couldn't be read: why
             return RoutineCheckResult(ok=False, tell_failure=True, summary=text.strip("()"))
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(utf8(text)).hexdigest()
         if digest == state.last_hash:
             return RoutineCheckResult(
                 ok=True, content_hash=digest, summary=f"Nothing new in {what}."

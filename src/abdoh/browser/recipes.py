@@ -22,6 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from abdoh.browser.engine import BrowserManager
 from abdoh.browser.policy import origin_allowed
 from abdoh.browser.vault import Site
+from abdoh_core.text import utf8
 
 MAX_TEXT = 40_000  # the most page text kept for the next diff
 _VOLATILE_PATTERNS = (
@@ -45,7 +46,7 @@ def normalize_content(text: str) -> str:
 
 
 def content_hash(text: str) -> str:
-    return hashlib.sha256(normalize_content(text).encode("utf-8")).hexdigest()
+    return hashlib.sha256(utf8(normalize_content(text))).hexdigest()
 
 
 def text_diff(old_text: str, new_text: str, max_chars: int = 4000) -> str:

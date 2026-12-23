@@ -17,6 +17,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.text import utf8
+
 log = logging.getLogger(__name__)
 
 COLUMNS, ROWS = 200, 50  # wide: an address isn't broken over two lines
@@ -82,7 +84,7 @@ def run_in_terminal(
                     break
                 typed = keys(text) if keys is not None else None  # also with nothing new
                 if typed:
-                    terminal.write(typed.encode("utf-8") if isinstance(typed, str) else typed)
+                    terminal.write(utf8(typed) if isinstance(typed, str) else typed)
             time.sleep(0.2)
     finally:
         terminal.close()  # its output ends: the reader gets the last of it, then nothing

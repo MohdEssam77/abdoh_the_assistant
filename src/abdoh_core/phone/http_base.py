@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from abdoh_core.phone.devices import Phones, phone_name
 from abdoh_core.phone.push import PushProblem
+from abdoh_core.text import utf8
 from abdoh_core.web import SHARED_SCRIPTS, SHARED_WEB_DIR
 
 log = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ class Response:
 
 
 def answer(data, status: int = 200) -> Response:
-    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    body = utf8(json.dumps(data, ensure_ascii=False))
     return Response(status, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
 
 

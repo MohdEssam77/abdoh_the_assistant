@@ -35,6 +35,8 @@ from typing import Any
 
 import yaml
 
+from abdoh_core.text import utf8
+
 log = logging.getLogger(__name__)
 
 ROUTINES_FILE = "routines.yaml"
@@ -127,7 +129,7 @@ def normalize_due(text: str, now: datetime | None = None) -> str:
 def item_key(course: str, title: str) -> str:
     """The same item gets the same id on every check, however the AI words its due date."""
     words = " ".join(re.findall(r"\w+", f"{course}|{title}".lower()))
-    return hashlib.sha1(words.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(utf8(words)).hexdigest()[:12]
 
 
 def _minutes(hhmm: str) -> int | None:

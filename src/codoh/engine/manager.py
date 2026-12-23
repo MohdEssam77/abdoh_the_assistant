@@ -27,6 +27,7 @@ from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.away import Presence
 from abdoh_core.proc import child_env
+from abdoh_core.text import whole
 from codoh.config import AI_ORDER, CodohConfig, ai_order
 from codoh.engine import (
     DEFAULT_MODE,
@@ -2393,7 +2394,7 @@ class Codoh:
         message written while it works goes (codoh/triage.py; "" or "auto": Codoh picks)."""
         from codoh.engine import attachments as codoh_attachments
 
-        text = str(text or "").strip()
+        text = whole(str(text or "")).strip()
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False, "error": "Nothing to send."}
