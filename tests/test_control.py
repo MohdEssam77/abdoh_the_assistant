@@ -115,6 +115,24 @@ def test_sending_deleting_paying_installing_is_asked_first():
     assert not risky(step("type #7 | send me the file"))  # typing the word isn't sending
 
 
+@pytest.mark.parametrize("command", ["rm -rf build", "cd app && del /s *.log", "git push -f",
+                                     "Remove-Item C:/old -Recurse", "npm install left-pad",
+                                     "sudo shutdown now", "pip uninstall x",
+                                     "winget install y"])  # fmt: skip
+def test_a_command_that_deletes_or_installs_is_asked_first(command):
+    asked = risky(step(f"type | {command}\\n"), program="WindowsTerminal")
+    assert asked == f'run "{command}" in the terminal'
+    assert risky(step(f"type | {command}"), program="cmd")  # enter may come in the next step
+    assert not risky(step(f"type | {command}"), program="notepad")
+
+
+@pytest.mark.parametrize("command", ["git status", "dir", "cd documents", "python app.py --rm",
+                                     "echo format", "npm run build", "ls -la",
+                                     "git log"])  # fmt: skip
+def test_an_ordinary_command_is_just_typed(command):
+    assert not risky(step(f"type | {command}\\n"), program="WindowsTerminal")
+
+
 # ----- doing them -----
 
 

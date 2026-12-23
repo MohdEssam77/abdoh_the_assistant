@@ -41,6 +41,20 @@ RISKY_KEYS = ({"ctrl", "enter"}, {"shift", "delete"}, {"alt", "s"})
 CHATS = re.compile(r"whatsapp|telegram|discord|slack|teams|signal|messenger|outlook|"
                    r"thunderbird|mail|skype|zoom|wechat|line|viber", re.IGNORECASE)  # fmt: skip
 FILES = re.compile(r"^explorer", re.IGNORECASE)
+# Terminals, where what's typed is a command, and the commands that delete, install, publish or
+# switch the computer off.
+TERMINALS = re.compile(r"^(?:windowsterminal|wt|powershell|pwsh|cmd|conhost|openconsole|wezterm|"
+                       r"alacritty|mintty|git-bash|bash|warp|tabby|hyper|putty)\b",
+                       re.IGNORECASE)  # fmt: skip
+RISKY_COMMANDS = re.compile(
+    r"(?:^|[;&|(\n]|\bsudo\b)\s*(?:"
+    r"(?:rm|del|erase|rd|rmdir|ri|remove-item|clear-content|format|diskpart|mkfs|dd|shutdown|"
+    r"restart-computer|stop-computer|taskkill|kill|reg\s+delete)\b"
+    r"|git\s+(?:push|reset|clean|restore|checkout\s+--)"
+    r"|(?:pip|pipx|uv|npm|pnpm|yarn|winget|choco|scoop|cargo|brew|apt|apt-get)\s+(?:\S+\s+)?"
+    r"(?:i|add|install|uninstall|remove|publish)\b)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -61,6 +75,9 @@ def risky(step: Step, name: str = "", program: str = "") -> str:
             return f'click "{step.label or name}"'
     if step.verb == "type" and "\n" in step.text and CHATS.search(program or ""):
         return "press enter to send it"
+    if step.verb == "type" and TERMINALS.search(program or "") and RISKY_COMMANDS.search(step.text):
+        command = " ".join(step.text.split())
+        return f'run "{command if len(command) <= 80 else command[:79] + "…"}" in the terminal'
     if step.verb == "keys":
         for combo in step.combos:
             keys = set(combo)
