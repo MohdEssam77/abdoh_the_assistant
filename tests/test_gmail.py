@@ -7,7 +7,7 @@ from test_chatgpt import scramble
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
 from abdoh.google import auth
-from abdoh.google.gmail import lines, without_quotes
+from abdoh.google.gmail import _from_html, lines, without_quotes
 from abdoh.google.mailbox import MailAccount
 from abdoh.router import Router
 
@@ -23,6 +23,16 @@ def test_html_mail_and_quotes():
     assert without_quotes("Yes, 8 is fine.\n\nOn Fri, Anna wrote:\n> Shall we say 8?") == (
         "Yes, 8 is fine.")  # fmt: skip
     assert without_quotes("Sure\n> quoted\nThanks") == "Sure\nThanks"
+
+
+def test_only_the_text_of_an_html_email():
+    page = (
+        "<html><head><title>Newsletter 12</title><!--[if gte mso 9]><xml>"
+        "<o:PixelsPerInch>96</o:PixelsPerInch></xml><![endif]--><xml><o:x>7</o:x></xml>"
+        "<style>p > a {color: red}</style></head><body><h1>Your order</h1>"
+        "<table><tr><td>Shoes</td><td>&euro;40</td></tr></table><!-- a > b --></body></html>"
+    )
+    assert _from_html(page).split() == ["Your", "order", "Shoes", "€40"]
 
 
 GMAILS = "---------- Forwarded message ---------"

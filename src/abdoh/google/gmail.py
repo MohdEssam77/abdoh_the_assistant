@@ -51,12 +51,13 @@ MORE = "If you need more, you may look once more with an ACTION mail, calendar o
 NO_MORE = "Don't look again: answer with what you have."
 
 
-_TAGS = re.compile(r"<(script|style)\b.*?</\1>|<[^>]+>", re.S | re.I)
+_TAGS = re.compile(r"<(script|style|title|xml)\b.*?</\1\s*>|<[^>]+>", re.S | re.I)
 
 
 def _from_html(text: str) -> str:
-    text = re.sub(r"<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", text, flags=re.I)
-    return html.unescape(_TAGS.sub("", text))
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)  # also what only Outlook reads
+    text = re.sub(r"<br\s*/?>|</p>|</div>|</li>|</tr>|</h\d>", "\n", text, flags=re.I)
+    return html.unescape(_TAGS.sub("", re.sub(r"</t[dh]>", " ", text, flags=re.I)))
 
 
 _QUOTE_START = re.compile(
