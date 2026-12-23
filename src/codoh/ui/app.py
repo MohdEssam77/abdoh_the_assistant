@@ -15,6 +15,7 @@ from abdoh_core.web import SHARED_WEB_DIR
 from abdoh_core.webview_util import (
     LocalAssetServer,
     apply_window_theme,
+    forget_answered,
     forget_old_page,
     own_window_focused,
 )
@@ -307,6 +308,7 @@ class CodohWindow:
                     self.route(kind, value)
                 except Exception:
                     log.exception("Couldn't route Codoh event %r", kind)
+            forget_answered(self.window)
             self._sync_tray_status()
             self._quitting.wait(POLL_SECONDS)
 

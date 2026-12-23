@@ -19,6 +19,7 @@ from abdoh_core.webview_util import (
     LocalAssetServer,
     _registry_value,  # noqa: F401
     apply_window_theme,
+    forget_answered,
     forget_old_page,
     is_dark_theme,
     own_window_focused,  # noqa: F401  (the daemon takes it from here)
@@ -247,6 +248,7 @@ class WebWindow:
                     self.route(kind, value)
                 except Exception:
                     log.exception("Couldn't show event %r", kind)
+            forget_answered(self.window)
             self._quitting.wait(POLL_SECONDS)
 
     def _stop_assets(self) -> None:

@@ -437,8 +437,13 @@ def test_codoh_window_closes_to_tray_and_serves_shared_assets(tmp_path: Path):
         events = win.api.poll()
         assert ["codoh_open", "chat-42"] in events
 
+        # pywebview's entry for each answer is let go of (it was 30 to 60 MB a day)
+        win.window._callbacks = {"waits": print, **{f"answered{n}": None for n in range(500)}}
+
         # restart sets restart_requested and destroys window
-        win.route("restart", None)
+        bus.emit("restart")
+        win._pump()
+        assert win.window._callbacks == {"waits": print}
         assert win.restart_requested is True
         assert win.window.destroyed is True
     finally:

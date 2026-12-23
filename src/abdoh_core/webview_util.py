@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 WEBVIEW2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
+KEPT_ANSWERS = 200  # pywebview's leftovers are let go of from here on (forget_answered)
+
 ASSET_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -148,6 +150,17 @@ def apply_window_theme(window, dark: bool, title: str = "Abdoh") -> None:
             dwm(ctypes.c_void_p(hwnd), 19, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
         log.debug("Couldn't update the window titlebar theme", exc_info=True)
+
+
+def forget_answered(window) -> None:
+    """pywebview keeps an empty entry for each answer it gave the page and never lets go of it:
+    at several calls a second, 30 to 60 MB for each day a window stays open."""
+    kept = getattr(window, "_callbacks", None)
+    if not isinstance(kept, dict) or len(kept) < KEPT_ANSWERS:
+        return
+    for key, callback in list(kept.items()):
+        if callback is None:  # one that waits for a promise has a function
+            kept.pop(key, None)
 
 
 def _safe_join(root: Path, parts: list[str]) -> Path | None:

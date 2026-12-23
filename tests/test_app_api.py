@@ -460,6 +460,15 @@ def test_the_page_gets_the_status_even_if_the_tray_fails(bus):
     ]
 
 
+def test_answers_given_to_the_page_are_let_go_of(bus):
+    """pywebview kept an entry for each: 30 to 60 MB a day."""
+    win = window_without_gui(bus)
+    win.window._callbacks = {"waits": print, **{f"answered{n}": None for n in range(500)}}
+    bus.emit("quit")
+    win._pump()
+    assert win.window._callbacks == {"waits": print}
+
+
 def test_closing_hides_unless_quitting(bus):
     win = window_without_gui(bus)
     assert win._on_closing() is False
