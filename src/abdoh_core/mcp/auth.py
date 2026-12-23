@@ -15,15 +15,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import html
 import logging
 import re
 import secrets
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
+
+from abdoh_core.signin import callback_server
 
 log = logging.getLogger(__name__)
 
@@ -155,7 +155,7 @@ class SignIn:
     def start(self) -> str:
         """Find where to sign in, register Abdoh there, open the page. Raises McpAuthError."""
         self._found = discover(self.url, self.www, self._http)
-        self._server = _callback_server(self)
+        self._server = callback_server(self.callback)
         port = self._server.server_address[1]
         self.redirect_uri = f"http://127.0.0.1:{port}/callback"
         self._client_id = self._register()
@@ -243,25 +243,6 @@ class SignIn:
                   "resource": self._found["resource"]}  # fmt: skip
         self.on_done(record)
         log.info("Signed in to %s", self.name)
-
-
-def _callback_server(sign_in: SignIn) -> HTTPServer:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - the standard library's name
-            status, words = sign_in.callback(self.path)
-            page = ("<!doctype html><meta charset='utf-8'><title>Abdoh</title>"
-                    "<body style='font-family:system-ui;margin:3em'>"
-                    f"<h2>Abdoh</h2><p>{html.escape(words)}</p></body>").encode()  # fmt: skip
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.end_headers()
-            self.wfile.write(page)
-
-        def log_message(self, format, *args) -> None:  # noqa: A002
-            pass  # the request line has the sign-in code in it: never logged
-
-    return HTTPServer(("127.0.0.1", 0), Handler)
 
 
 def fresh(record: dict, save, http=None, now=time.time, force: bool = False) -> str:
