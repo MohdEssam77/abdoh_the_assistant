@@ -103,13 +103,20 @@ class CodohPhoneApp(PhoneHTTPBase):
 
     def _call_turn(self, body: bytes, phone_id: str, query: dict) -> Response:
         """One thing said on a phone call: what was heard and what Codoh answers. The phone
-        speaks the answer itself, so nothing waits for the computer's speakers."""
+        speaks the answer itself, so nothing waits for the computer's speakers. Nothing said and
+        `new`: the call just started; `end`: it's over."""
         if self.manager is None:
             return error(400, desk.NO_CODOH)
         brain = self._brains.get(phone_id)
+        if str(query.get("end") or "") == "1":
+            if brain is not None:
+                brain.close()
+            return answer({"ok": True})
         about = self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
         self.hub.codoh_sent(about, phone_id)  # what that chat needs is told to this phone
         if str(query.get("new") or "") == "1" or brain is None:
+            if brain is not None:
+                brain.close()
             brain = self._brains[phone_id] = CallBrain(
                 self.manager,
                 self.manager.ask_ai,
@@ -118,6 +125,9 @@ class CodohPhoneApp(PhoneHTTPBase):
             )
         if len(body) > MAX_VOICE:
             return error(400, "That was too long: a minute at most.")
+        brain.begin()  # its agent gets ready while you say, or the computer hears, the words
+        if not body:  # the call just started
+            return answer({"ok": True, "text": ""})
         res = self.hub.transcribe(body)
         if not res.get("ok"):
             return answer(res, 400)
@@ -127,7 +137,8 @@ class CodohPhoneApp(PhoneHTTPBase):
         opened: list[str] = []
         brain.show = opened.append  # "open the login chat": the phone shows it
         reply = brain.respond(text)
-        said = {"ok": True, "text": text, "reply": reply.text, "hang_up": bool(reply.hang_up)}
+        words = reply.text or " ".join(reply.sentences)
+        said = {"ok": True, "text": text, "reply": words, "hang_up": bool(reply.hang_up)}
         return answer({**said, "chat": opened[-1]} if opened else said)
 
     def _raw(self, query: dict) -> Response:

@@ -108,6 +108,7 @@ SETTINGS = (
             lambda v: VOICE_SAID.get(v, str(v))),
     Setting("tts_rate", "voice speed", f"{SLOWEST} to {FASTEST}, faster or slower", _rate, str),
     Setting("call_barge_in", "talking over it on a call", SWITCH, _switch),
+    Setting("call_agent", "the chat's own agent answers calls", SWITCH, _switch),
     Setting("tidy_dictation", "tidy dictation", SWITCH, _switch),
     Setting("theme", "theme", "", lambda said, now: None, str),  # its names: themes_of()
     Setting("update_agents", "keep the agents up to date", SWITCH, _switch),

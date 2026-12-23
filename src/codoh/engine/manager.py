@@ -4781,7 +4781,41 @@ class Codoh:
         chat = self._chat(chat_id)
         if chat is None:
             return ""
-        return call_context.build(chat, who(chat.by), self._now() - (chat.started or self._now()))
+        return call_context.build(chat, who(chat.by), self.seconds_of(chat))
+
+    def seconds_of(self, chat: Chat) -> float:
+        """How long its reply has been running."""
+        return self._now() - (chat.started or self._now())
+
+    def call_agent(self, chat_id: str, talk: str = ""):
+        """A copy of the chat's own agent to answer a voice call (engine/call_agent.py), or None:
+        there's no session of its own to copy (a new chat, one that moved to the cloud or has
+        agents side by side), its plan is used up, or it would cost per use. `talk`: the call so
+        far."""
+        chat = self._chat(chat_id)
+        if chat is None or not getattr(self.cfg, "call_agent", True):
+            return None
+        with chat.lock:
+            data = chat.data
+            own = data["sessions"].get(chat.key, {})
+            if (
+                not own.get("session")
+                or own.get("cut")  # a fork, or an edit, the agent hasn't heard of yet
+                or data.get("handoff")  # another agent worked since: this one doesn't know
+                or data["agent"] not in FORKABLE
+                or data["account"] == "openrouter"
+                or chat.workers
+                or data.get("cloud")
+                or (data["account"] == "claude" and self._claude_limit())
+            ):
+                return None
+        from codoh.engine.call_agent import CallAgent
+
+        try:
+            return CallAgent(self, chat, own["session"], talk)
+        except RuntimeError as e:
+            log.info("Codoh: the chat's agent can't answer the call: %s", e)
+            return None
 
     def brief_for_abdoh(self) -> str:
         """Short summary of Codoh's active chat for Abdoh's context prompt ("" if idle/none)."""

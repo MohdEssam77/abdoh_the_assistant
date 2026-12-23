@@ -40,6 +40,10 @@ PERMISSION_MODES = {
     "plan": "plan",
     "full": "bypassPermissions",
 }
+# A copy of a session that only talks (a voice call) leaves no session file behind, and asks
+# before anything that could change something, also what the user's own rules allow (Claude Code
+# goes by "ask" before "allow"). Its tools stay the same, so the session's prompt cache does too.
+ASIDE = {"permissions": {"ask": ["Bash", "PowerShell", "Edit", "Write", "NotebookEdit"]}}
 # Claude's models when Claude Code hasn't said yet (its initialize answer replaces them).
 MODELS = [
     {"id": "default", "name": "Default", "line": "Your Claude Code default model"},
@@ -137,6 +141,7 @@ class ClaudeChat:
         # message (a copy of it: --fork-session), and the uuid each reply ended at.
         self.resume_at = ""
         self.fork = False  # Fork (story 310): go on in a copy of the session, not the session
+        self.aside = False  # a copy that only talks (a voice call): see ASIDE
         self._last_uuid = ""
 
     # ----- the process -----
@@ -172,6 +177,8 @@ class ClaudeChat:
                 args += ["--resume-session-at", self.resume_at]
             if self.resume_at or self.fork:
                 args.append("--fork-session")
+        if self.aside:
+            args += ["--no-session-persistence", "--settings", json.dumps(ASIDE)]
         return args
 
     def alive(self) -> bool:
@@ -197,7 +204,8 @@ class ClaudeChat:
             self._proc = None
             raise RuntimeError(START_FAILED) from e
         log.info("Codoh: Claude Code started in %s", self.folder)
-        self.resume_at, self.fork = "", False  # once: its copy is the chat's session from now on
+        if not self.aside:  # once: its copy is the chat's session from now on
+            self.resume_at, self.fork = "", False
         proc = self._proc
         threading.Thread(
             target=self._read, args=(proc,), name="abdoh-codoh-claude", daemon=True
@@ -218,6 +226,12 @@ class ClaudeChat:
         return request_id
 
     # ----- what the user does -----
+
+    def warm(self) -> None:
+        """Start the process before the first message. Raises RuntimeError."""
+        with self._lock:
+            if not self.alive():
+                self._start()
 
     def send(self, text: str, images: list[dict] | None = None) -> None:
         """A message from the user: starts the process if needed. Raises RuntimeError."""

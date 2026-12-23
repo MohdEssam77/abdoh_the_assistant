@@ -627,6 +627,30 @@ def test_hub_long_poll_wakes_on_notify():
     hub.close()
 
 
+def test_a_phone_call_gets_the_agent_ready_and_closes_it(tmp_path, monkeypatch):
+    log = []
+
+    class Brain:
+        def __init__(self, *args, **kwargs):
+            log.append("made")
+
+        def begin(self):
+            log.append("begin")
+
+        def close(self):
+            log.append("close")
+
+    monkeypatch.setattr("codoh.phone.server.CallBrain", Brain)
+    cfg = CodohConfig(app_dir=tmp_path / "codoh", phone=True)
+    mgr = FakeManager(tmp_path)
+    mgr.ask_ai = None
+    srv = CodohPhoneServer(cfg, mgr, tailscale=_fake_tailscale())
+    auth = _pair(srv.app, srv)
+    for how in ("new=1&chat=c1", "end=1", "new=1&chat=c1"):
+        assert srv.app.handle("POST", f"/api/call/turn?{how}", auth, b"").status == 200
+    assert log == ["made", "begin", "close", "close", "made", "begin"]
+
+
 def test_a_phone_call_turn_hears_and_answers(tmp_path):
     project = tmp_path / "repo"
     project.mkdir()

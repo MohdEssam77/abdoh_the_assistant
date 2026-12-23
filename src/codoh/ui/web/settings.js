@@ -459,6 +459,16 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "The chat's own agent answers calls"),
+          el("small", {}, "It knows everything it did, answers in about a second and works on meanwhile. Uses its plan like a message does. Off: Codoh's quick AI answers from what it can read in the chat.")
+        ),
+        switchControl(settings.call_agent !== false, async (on) => {
+          await call("save_settings", { call_agent: Boolean(on) });
+          await refreshData();
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Voice engine"),
           el("small", {}, withAbdoh() ? "Piper downloads ~60 MB once and shares models with Abdoh." : "Piper downloads ~60 MB once.")
         ),

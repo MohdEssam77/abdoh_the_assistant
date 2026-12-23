@@ -720,9 +720,15 @@ asks Claude Code once with the smallest model. The ⋯ button gets a dot when a 
 
 **Voice calls** (the phone-handset button next to the microphone, and on the phone app next to
 its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
-over it. Quick things are answered at once without asking an AI: "what is Codoh doing?", "stop",
-"yes" or "no" when it is waiting for an approval, "hang up". Anything else goes to Codoh's
-orchestrator AI, which answers in a sentence or two and can act:
+over it. Quick things are done at once without asking an AI: "stop", "yes" or "no" when it is
+waiting for an approval, "hang up". Everything else is answered by **the chat's own agent**: a copy
+of its session, started with the call, so it knows all it read, did and said and answers in about a
+second, while the agent itself works on undisturbed. The copy only talks: it may read, every change
+is refused, and it leaves no session file. With each question it's told what the agent did since.
+It uses the chat's plan as a message does (at low effort; the session's prompt cache is kept). A new
+chat, one in the cloud, agents side by side and OpenRouter have no session to copy: there Codoh's
+orchestrator AI answers, as it does when Settings → Voice → "The chat's own agent answers calls" is
+off, or its plan is used up. Either can act:
 - tell the agent something ("tell it to add a test"), stop it, skip a step, answer its question;
 - allow or deny what it waits for. That may be another chat than the one the call is about: Codoh
   then says which ("Allowed in "Fix login"."). A bare "yes" only counts for the chat of the call,
@@ -743,8 +749,8 @@ goes by loudness. Settings → Voice → "Talk over Codoh on a call" turns talki
 It needs a speech model (Settings → Voice & Dictation). On the desktop the call uses your
 microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
 only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
-A call knows the chat it was started from: its conversation, what each agent said and did, its
-to-do list and git's changes in its folder, and it can read a file there when you ask about one.
+The orchestrator AI knows the chat the call was started from too: its conversation, what each agent
+said and did, its to-do list and git's changes in its folder, and it can read a file there.
 Open another chat during the call and it says so ("Now on …") and goes on about that one.
 
 **Where a chat runs** (the "Here / Cloud / Auto" button in the composer; Settings → General for

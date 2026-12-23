@@ -118,6 +118,7 @@ class CodohConfig:
     voice_notify: bool = True
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent
     call_barge_in: bool = True  # talking over Codoh on a call stops it
+    call_agent: bool = True  # on a call the chat's own agent answers (a copy of its session)
     tidy_dictation: bool = True  # the orchestrator tidies voice typing into a clean message
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"

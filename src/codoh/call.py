@@ -102,8 +102,9 @@ class CodohCall:
                 watch=watch,
             )
             self.on = True
+            brain.begin()
             self._thread = threading.Thread(
-                target=self._run, args=(mic, leased), name="codoh-call", daemon=True
+                target=self._run, args=(mic, leased, brain), name="codoh-call", daemon=True
             )
             self._thread.start()
         return {"ok": True}
@@ -193,7 +194,7 @@ class CodohCall:
         except Exception:
             log.debug("A call event couldn't be passed on", exc_info=True)
 
-    def _run(self, mic, leased: bool) -> None:
+    def _run(self, mic, leased: bool, brain: CallBrain) -> None:
         done = threading.Event()
         if leased:  # Abdoh takes the microphone back if nobody says it is still in use
             threading.Thread(
@@ -206,6 +207,7 @@ class CodohCall:
             self._event({"error": "The call stopped unexpectedly.", "ended": True})
         finally:
             self.on = False
+            brain.close()
             self._engine.transcribe = None  # the speech model may go from memory later
             done.set()
             try:

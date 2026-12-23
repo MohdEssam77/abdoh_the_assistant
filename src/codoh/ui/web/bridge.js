@@ -33,6 +33,7 @@
     default_effort: "",
     voice_notify: true,
     call_barge_in: true,
+    call_agent: true,
     command_limit_minutes: 10,
     tidy_dictation: true,
     run_where: "local",

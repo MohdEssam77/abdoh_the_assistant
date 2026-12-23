@@ -1,11 +1,12 @@
 """What Codoh says on a voice call.
 
 Quick things are answered without asking an AI at all (hang up, stop, allow, "what's going on?"),
-so they come back at once. Everything else goes to the orchestrator AI with the chat the call is
-about (story 318B: the whole conversation, the code changes and what runs, `call_context`) and the
-last few turns, and it answers in a sentence or two and may add `ACTION:` lines to do something
-in Codoh (the same actions Abdoh's voice uses: send, allow, deny, stop, skip, set, answer), or
-`read` a file of the chat's folder to answer about it.
+so they come back at once. Everything else is answered by the chat's own agent: a copy of its
+session, which knows all it did (codoh/engine/call_agent.py). Where there's none, the orchestrator
+AI answers, with the chat the call is about (story 318B: the whole conversation, the code changes
+and what runs, `call_context`) and the last few turns; it may `read` a file of the chat's folder.
+Both answer in a sentence or two and may add `ACTION:` lines to do something in Codoh (the same
+actions Abdoh's voice uses, codoh/engine/voice.py).
 
 A call belongs to the chat it was started from; when the user opens another chat on the page
 during the call, it follows that one and says so once.
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections import deque
 from collections.abc import Callable, Iterator
 
@@ -101,20 +103,132 @@ class CallBrain:
         self.by_phone = by_phone
         self.turns: deque[tuple[str, str]] = deque(maxlen=HISTORY)
         self._on = ""  # the chat of the last turn
+        self._agent = None  # the copy of that chat's agent that answers (CallAgent)
+        self._newer = None  # one that knows what the agent did since, for the next question
+        self._no_agent: set = set()  # chats whose copy failed on this call
+        self._starting = threading.Lock()
         self._kept: tuple = ((), "")  # (its key, its context): built again when it changed
 
     # ----- a turn -----
 
     def respond(self, text: str) -> Reply:
+        """The answer, its sentences as they come (`text` is "" while they still do)."""
         said = _clean(text)
         moved = self._moved()
-        reply = self._quick(said) or self._ask_ai(text)
-        if moved:  # the user opened another chat during the call
-            words = f"Now on {moved}. {reply.text}"
-            reply = Reply(list(sentences(words)), hang_up=reply.hang_up, text=words)
+        lead = [f"Now on {moved}."] if moved else []  # another chat was opened during the call
+        reply = self._quick(said)
+        if reply is None:
+            answer = self._ask_agent(text)
+            if answer is not None:
+                return Reply(self._told(text, lead, answer))
+            status = STATUS.match(said)
+            reply = self._reply(status_words(self._state())) if status else self._ask_ai(text)
+        words = " ".join([*lead, reply.text])
+        self._remember(text, words)
+        return Reply(list(sentences(words)), hang_up=reply.hang_up, text=words)
+
+    def _remember(self, text: str, answer: str) -> None:
         self.turns.append(("You", str(text)))
-        self.turns.append(("Codoh", reply.text))
-        return reply
+        self.turns.append(("Codoh", answer))
+
+    # ----- the chat's own agent -----
+
+    def begin(self) -> None:
+        """The call began: the chat's agent is made ready while you say your first words."""
+        threading.Thread(target=self._ready, name="codoh-call-agent", daemon=True).start()
+
+    def close(self) -> None:
+        """The call is over."""
+        with self._starting:
+            agents, self._agent, self._newer = (self._agent, self._newer), None, None
+        for agent in agents:
+            if agent is not None:
+                agent.close()
+
+    def _ready(self):
+        """The copy of this chat's agent, started when it isn't yet (None: it can't be had)."""
+        chat_id, make = self.chat(), getattr(self.manager, "call_agent", None)
+        if not chat_id or make is None or chat_id in self._no_agent:
+            return None
+        with self._starting:
+            old, new = self._agent, self._newer
+            if new is not None and new.alive() and self._is_of(new, chat_id):
+                self._agent, self._newer = new, None
+                old.close()
+            elif old is None or not old.alive() or not self._is_of(old, chat_id):
+                if old is not None:
+                    old.close()
+                self._agent = self._start(chat_id)
+            return self._agent
+
+    def _is_of(self, agent, chat_id: str) -> bool:
+        """It's a copy of the session this chat goes on in."""
+        chat = self.manager._chat(chat_id)
+        return chat is not None and agent.of == agent.source(chat)
+
+    def _start(self, chat_id: str):
+        try:
+            agent = self.manager.call_agent(
+                chat_id, talk="\n".join(f"{who}: {words}" for who, words in self.turns)
+            )
+            if agent is not None:
+                agent.warm()
+            return agent
+        except Exception:
+            log.exception("The chat's agent couldn't be started for the call")
+            return None
+
+    def _renew(self) -> None:
+        """The agent did a lot since: a copy that knows it all is ready for the next question."""
+        newer = self._start(self.chat())
+        with self._starting:
+            old, self._newer = self._newer, newer
+        if old is not None:
+            old.close()
+
+    def _ask_agent(self, text: str):
+        agent = self._ready()
+        if agent is None:
+            return None
+        if agent.stale() and self._newer is None:
+            threading.Thread(target=self._renew, name="codoh-call-agent", daemon=True).start()
+        try:
+            return agent.ask(text, self._acted)
+        except Exception as e:
+            log.info("The chat's agent couldn't answer on the call: %s", e)
+            self._give_up(agent)
+            return None
+
+    def _give_up(self, agent) -> None:
+        self._no_agent.add(agent.of[0])
+        agent.close()
+
+    def _acted(self, action: str) -> str:
+        """One ACTION line done: what to say about it ("" when it worked)."""
+        verb = action.split("|", 1)[0].strip().lower().replace(" ", "_")
+        return self._act(action).said if verb in VERBS else ""
+
+    def _told(self, text: str, lead: list[str], answer) -> Iterator[str]:
+        """The agent's sentences as they come; the quick AI's when it had nothing to say."""
+        said: list[str] = []
+        try:
+            for sentence in lead:
+                said.append(sentence)
+                yield sentence
+            for sentence in answer.sentences():
+                said.append(sentence)
+                yield sentence
+            if len(said) == len(lead) and not answer.dropped:
+                if answer.ok:  # only an ACTION line, and it worked
+                    rest = ["Done."]
+                else:
+                    self._give_up(self._agent)
+                    rest = sentences(self._ask_ai(text).text)
+                for sentence in rest:
+                    said.append(sentence)
+                    yield sentence
+        finally:
+            self._remember(text, " ".join(said))
 
     def _moved(self) -> str:
         """The new chat's title when the call moved to another chat since the last turn."""
@@ -147,8 +261,6 @@ class CallBrain:
     def _quick(self, said: str) -> Reply | None:
         if HANG_UP.match(said):
             return self._reply("Okay, talk to you later.", hang_up=True)
-        if STATUS.match(said):
-            return self._reply(status_words(self._state()))
         if ALWAYS.match(said):
             return self._do("always")
         if STOP.match(said):
@@ -242,12 +354,9 @@ class CallBrain:
         actions = [a for a in actions if not a.lower().startswith(READ)]
         problems = []
         for action in actions:
-            verb = action.split("|", 1)[0].strip().lower().replace(" ", "_")
-            if verb not in VERBS:
-                continue
-            result = self._act(action)
-            if result.said:
-                problems.append(result.said)
+            said = self._acted(action)
+            if said:
+                problems.append(said)
         if problems:
             spoken = f"{spoken} {' '.join(problems)}".strip()
         if not spoken:

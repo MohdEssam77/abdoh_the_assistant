@@ -772,6 +772,8 @@ window.PhoneCodoh = (() => {
       el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
     document.body.appendChild(root);
     const show = (s) => { call_.state = s; root.dataset.state = orb.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
+    const line = (how, pcm) => call("POST", `/api/call/turn?${how}&chat=${encodeURIComponent(P.chatId || "")}`, pcm || new ArrayBuffer(0), { timeout: 60000 });
+    line("new=1").then(() => { call_.fresh = "0"; }, () => {});  // the chat's agent gets ready meanwhile
     const began = Date.now();
     const tick = () => { const s = Math.floor((Date.now() - began) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
     tick();
@@ -781,6 +783,7 @@ window.PhoneCodoh = (() => {
     function end() {
       if (!call_.on) return;
       call_.on = callOn = false;
+      line("end=1").catch(() => {});
       if (window.speechSynthesis) speechSynthesis.cancel();
       if (node) { node.disconnect(); node.onaudioprocess = null; }
       if (src) src.disconnect();
@@ -800,7 +803,7 @@ window.PhoneCodoh = (() => {
       const mine = ++call_.turn, over = () => !call_.on || call_.turn !== mine; // you cut in: a newer turn
       call_.busy = true; show("thinking");
       try {
-        const r = await call("POST", `/api/call/turn?new=${call_.fresh}&chat=${encodeURIComponent(P.chatId || "")}`, pcm, { timeout: 60000 });
+        const r = await line(`new=${call_.fresh}`, pcm);
         call_.fresh = "0";
         if (over()) return;
         if (r && r.text) {
