@@ -28,9 +28,11 @@ class McpError(Exception):
     """A connector didn't work; the message is for people. `auth`: it needs signing in (again);
     `www`: the server's WWW-Authenticate header, which says where to sign in."""
 
-    def __init__(self, message: str, *, auth: bool = False, status: int = 0, www: str = ""):
+    def __init__(self, message: str, *, auth: bool = False, status: int = 0, www: str = "",
+                 used: str = ""):  # fmt: skip
         super().__init__(message)
         self.auth = auth
+        self.used = used  # the "Authorization" it refused
         self.status = status
         self.www = www
 
@@ -127,13 +129,12 @@ class McpClient:
         """Send one message; its answer (None for a notification)."""
         import httpx
 
-        want = message.get("id")
+        want, headers = message.get("id"), self._headers()
         try:
-            with self._client().stream("POST", self.url, json=message,
-                                       headers=self._headers()) as r:  # fmt: skip
+            with self._client().stream("POST", self.url, json=message, headers=headers) as r:
                 if r.status_code in (401, 403):
                     raise McpError(f"{self.name} needs you to sign in again.", auth=True,
-                                   status=r.status_code,
+                                   status=r.status_code, used=headers.get("Authorization", ""),
                                    www=r.headers.get("WWW-Authenticate", ""))  # fmt: skip
                 if r.status_code == 404 and self.session_id:
                     raise _Expired

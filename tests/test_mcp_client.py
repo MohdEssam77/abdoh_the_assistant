@@ -42,6 +42,7 @@ class Fake:
         self.registered = []
         self.refreshed = 0
         self.refresh_answer = None  # (status, body): what a refresh gets instead of a token
+        self.slow = 0.0  # seconds a refresh takes
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -90,6 +91,7 @@ class Fake:
                                   "expires_in": fake.expires}  # fmt: skip
                         return self._send(200, json.dumps(tokens).encode())
                     fake.refreshed += 1
+                    time.sleep(fake.slow)
                     if fake.refresh_answer:
                         return self._send(*fake.refresh_answer)
                     return self._send(200, json.dumps({"access_token": "tok-2",

@@ -114,8 +114,8 @@ def signed_in(tmp_path, server, **record):
     server.expires = 3600
     c.add("custom", name="Notes", url=server.url, sign_in="oauth")
     assert wait_for(lambda: (c.get("notes") or {}).get("status") == "connected")
-    c.vault.put("notes", {"oauth": {**c.vault.get("notes")["oauth"], **record}})
     c._forget_client("notes")
+    c.vault.put("notes", {"oauth": {**c.vault.get("notes")["oauth"], **record}})
     return c
 
 
@@ -136,6 +136,23 @@ def test_no_internet_for_a_moment_isnt_the_end_of_a_sign_in(tmp_path, fake):
     with pytest.raises(cn.ConnectorError, match="sign in again"):
         c.call("notes", "search")
     assert c.get("notes")["status"] == "sign in"
+
+
+@pytest.mark.parametrize("ran_out", [True, False])
+def test_two_questions_at_once_renew_a_sign_in_once(tmp_path, fake, ran_out):
+    """Most servers take a refresh token once: the second one with it ends the sign-in."""
+    server = fake(token="tok-1")
+    c = signed_in(tmp_path, server, **({"expires_at": 1.0} if ran_out else {}))
+    server.token, server.slow = "tok-2", 0.2
+    said = []
+    asks = [threading.Thread(target=lambda: said.append(c.call("notes", "search")["text"]))
+            for _ in range(3)]  # fmt: skip
+    for ask in asks:
+        ask.start()
+    for ask in asks:
+        ask.join(10)
+    assert len(said) == 3 and all(text.startswith("ran search") for text in said)
+    assert server.refreshed == 1 and c.get("notes")["status"] == "connected"
 
 
 def test_status_follows_what_happens(tmp_path, fake):

@@ -307,6 +307,7 @@ class Connectors:
         self._clients: dict[str, McpClient] = {}
         self._logins: dict[str, str] = {}  # GitHub: whose repositories to offer
         self._sign_ins: dict[str, SignIn] = {}
+        self._changing: dict[str, threading.Lock] = {}
         self._rechecked = 0.0
         self._checking = False
         self.changed = None  # called with no arguments when something changed (the page)
@@ -441,7 +442,8 @@ class Connectors:
             probe.close()
 
         def done(record: dict) -> None:
-            self.vault.put(cid, {"oauth": record})
+            with self._sign_in_of(cid):
+                self.vault.put(cid, {"oauth": record})
             self._forget_client(cid)
             with self._lock:
                 items = [i for i in self.load() if i["id"] != cid] + [item]
@@ -509,7 +511,8 @@ class Connectors:
             if len(kept) == len(items):
                 return False
             self._save(kept)
-        self.vault.drop(cid)
+        with self._sign_in_of(cid):
+            self.vault.drop(cid)
         log.info("Disconnected the connector %s", cid)
         return True
 
@@ -533,16 +536,25 @@ class Connectors:
             headers[kind.readonly_header] = "true"
         if item.get("sign_in") == "token":
             headers["Authorization"] = f"Bearer {secrets.get('token', '')}"
-        record = secrets.get("oauth") or {} if item.get("sign_in") == "oauth" else None
-
-        def save(r, cid=item["id"]):
-            self.vault.put(cid, {"oauth": r})
-
-        def bearer():  # a fresh OAuth token for each request
-            return "Bearer " + fresh(record, save, http=self._http)
-
+        signed_in = item.get("sign_in") == "oauth" and secrets.get("oauth")
         return McpClient(item["url"], name=item["name"], headers=headers,
-                         auth=bearer if record else None, http=self._http)  # fmt: skip
+                         auth=(lambda: self._bearer(item["id"])) if signed_in else None,
+                         http=self._http)  # fmt: skip
+
+    def _sign_in_of(self, cid: str) -> threading.Lock:
+        """Held while a connector's sign-in changes: two questions at once renew it once (most
+        servers take a refresh token only once, and end the sign-in when it comes again)."""
+        with self._lock:
+            return self._changing.setdefault(cid, threading.Lock())
+
+    def _bearer(self, cid: str, refused: str = "") -> str:
+        """The "Authorization" for a request now: the token, renewed when it's about to expire,
+        or when it's the one the server just `refused`."""
+        with self._sign_in_of(cid):
+            record = self.vault.get(cid).get("oauth") or {}
+            again = bool(refused) and refused == f"Bearer {record.get('access_token')}"
+            return "Bearer " + fresh(record, lambda r: self.vault.put(cid, {"oauth": r}),
+                                     http=self._http, force=again)  # fmt: skip
 
     def _client(self, item: dict) -> McpClient:
         with self._lock:
@@ -567,10 +579,7 @@ class Connectors:
             except McpError as e:
                 if not (e.auth and item.get("sign_in") == "oauth"):
                     raise
-                cid = item["id"]  # the server refused the token early: refresh it
-                fresh(self.vault.get(cid).get("oauth") or {},
-                      lambda r: self.vault.put(cid, {"oauth": r}), http=self._http,
-                      force=True)  # fmt: skip
+                self._bearer(item["id"], refused=e.used)  # refused early: renewed
                 self._forget_client(item["id"])
                 return work(self._client(item))
         except McpAuthError as e:
