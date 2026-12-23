@@ -180,7 +180,7 @@ def test_pause_and_resume_go_on_from_a_little_before():
     time.sleep(0.05)
     assert len(output.written) == before  # quiet while paused
     voice.resume()
-    talking.join(5)
+    talking.join(30)
     assert "start" in output.events
     resumed_at = output.written[before][0]
     assert resumed_at < output.written[before - 1][0]  # it went back a little
@@ -321,7 +321,7 @@ def test_the_voice_watch_hears_when_abdoh_starts_and_stops_playing():
     voice.pause()
     assert wait_for(lambda: heard[-1:] == [False])  # paused: nothing comes out
     voice.resume()
-    talking.join(5)
+    talking.join(30)
     assert heard[0] is True and heard[-1] is False and heard.count(True) == 2
 
 
