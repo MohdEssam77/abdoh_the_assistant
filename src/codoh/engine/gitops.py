@@ -616,8 +616,9 @@ def stash_pull_pop(folder: Path) -> dict:
     stash_push(folder, "Codoh: before pulling")
     try:
         pulled = pull(folder)
-    except GitFailed:
-        _run(folder, "stash", "pop", check=False)
+    except GitFailed as e:
+        if _run(folder, "stash", "pop", check=False).returncode != 0:  # not in a conflict
+            e.hint += " Your own changes wait in the stash: put them back after that."
         raise
     popped = _run(folder, "stash", "pop", check=False)
     if popped.returncode != 0:

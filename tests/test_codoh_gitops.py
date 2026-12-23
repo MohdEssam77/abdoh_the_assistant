@@ -391,6 +391,20 @@ def test_a_pull_brings_both_sides_together(repo, other, tmp_path):
     assert now["behind"] == 0 and now["ahead"] == 2 and now["state"] == ""
 
 
+def test_changes_that_wait_in_the_stash_are_said_when_a_pull_ends_in_a_conflict(
+    repo, other, tmp_path
+):
+    commit(other, "app.py", "theirs\n", push=True)
+    commit(repo, "app.py", "mine\n")
+    (repo / "notes.md").write_text("# Mine\n", encoding="utf-8")  # not committed
+    got = do(repo, tmp_path, "stash_pull")
+    assert not got["ok"] and got["code"] == "conflict" and "wait in the stash" in got["hint"]
+    assert len(do(repo, tmp_path, "stash_list")["stashes"]) == 1
+    do(repo, tmp_path, "abort")
+    assert do(repo, tmp_path, "stash_pop", index=0)["ok"]
+    assert (repo / "notes.md").read_text(encoding="utf-8") == "# Mine\n"
+
+
 def test_branches_switch_create_delete_and_bad_names(repo, remote, tmp_path):
     assert do(repo, tmp_path, "create_branch", name="feature/x")["ok"]
     (repo / "x.txt").write_text("x\n", encoding="utf-8")
