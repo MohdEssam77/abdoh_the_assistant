@@ -202,10 +202,8 @@ def test_talking_while_abdoh_still_thinks_is_the_same_request():
 
     def slow():
         thinking.set()
-        for _ in range(100):
-            if daemon._interrupted.is_set():
-                return
-            time.sleep(0.01)
+        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+            return
         yield "It's sunny."
 
     router.replies = [slow, "Sunny in Paris."]
@@ -369,10 +367,8 @@ def test_repeated_video_pauses_while_thinking_never_snowball():
 
     def slow():
         thinking.set()
-        for _ in range(40):
-            if daemon._interrupted.is_set():
-                return
-            time.sleep(0.005)
+        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+            return
         yield "Done thinking."
 
     router.replies = [slow, slow, "Should not run"]
@@ -400,10 +396,8 @@ def test_uncertain_wake_does_not_accumulate_while_thinking():
 
     def slow():
         thinking.set()
-        for _ in range(30):
-            if daemon._interrupted.is_set():
-                return
-            time.sleep(0.005)
+        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+            return
         return
         yield  # pragma: no cover
 
@@ -425,10 +419,8 @@ def test_long_unanswered_transcript_does_not_accumulate(monkeypatch):
 
     def slow():
         thinking.set()
-        for _ in range(30):
-            if daemon._interrupted.is_set():
-                return
-            time.sleep(0.005)
+        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+            return
         yield "Okay."
 
     router.replies = [slow]
@@ -449,10 +441,8 @@ def test_the_rest_of_a_long_request_is_not_lost():
 
     def slow():
         thinking.set()
-        for _ in range(40):
-            if daemon._interrupted.is_set():
-                return
-            time.sleep(0.005)
+        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+            return
         yield "Okay."
 
     router.replies = [slow, slow]
