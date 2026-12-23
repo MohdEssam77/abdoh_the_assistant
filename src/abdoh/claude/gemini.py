@@ -505,18 +505,27 @@ class GeminiPlanBrain(Brain):
                 log.info("Gemini plan: no model %s (%s)", self.model, e)
         return sid
 
-    def _acquire_main_session(self, agent) -> tuple[str, bool]:
-        """Return (session_id, is_first_turn) for the persistent main conversation."""
-        folder = self.folder()
-        now = time.monotonic()
-        stale = (
+    def _stale(self, folder, now: float) -> bool:
+        """The next request starts a new conversation (none yet, it went quiet, it's full, or
+        the model or the folder changed)."""
+        return bool(
             not self._main_sid
             or self._main_turns >= self.MAX_TURNS
             or (self._main_last_at and now - self._main_last_at > self.IDLE_SECONDS)
             or self._main_model != self.model
             or self._main_folder != folder
         )
-        if stale:
+
+    @property
+    def fresh(self) -> bool:
+        """... then it's told today's conversation, as Claude Code is (story 209)."""
+        return self._main_turns == 0 or self._stale(self.folder(), time.monotonic())
+
+    def _acquire_main_session(self, agent) -> tuple[str, bool]:
+        """Return (session_id, is_first_turn) for the persistent main conversation."""
+        folder = self.folder()
+        now = time.monotonic()
+        if self._stale(folder, now):
             sid = self._new_session(agent, folder, raw=False)
             self._main_sid = sid
             self._main_turns = 0

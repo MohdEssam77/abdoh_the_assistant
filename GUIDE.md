@@ -441,9 +441,10 @@ conversation: Abdoh keeps a short list of those requests in `repeats.json` in it
 **Abdoh remembers the day.** Whichever AI answers, it knows today's conversation: "and what
 about tomorrow?", or ten minutes later "what did the SSD analysis say?". Abdoh gives the AI the
 day's exchanges (the newest that fit), also after a restart when conversations are kept, and a
-new day starts afresh. Claude Code keeps the conversation itself and gets the day when it starts
-a new one. With memory off, only a follow-up within `claude.followup_seconds` of an answer gets
-the previous question and answer.
+new day starts afresh. Claude Code and the Gemini plan keep the conversation themselves and get the
+day when they start a new one, when they take over for another AI in the middle of a request, and
+when another one answered meanwhile. With memory off, only a follow-up within
+`claude.followup_seconds` of an answer gets the previous question and answer.
 
 **When Claude asks you something** ("Which city?"), just answer: after a question Abdoh plays
 the listening chime and listens for about 5 seconds, no wake word needed. If you say nothing, it
@@ -506,9 +507,10 @@ always use the key.
 **Or OpenRouter**: one key from https://openrouter.ai/keys for Claude, GPT, Gemini, Llama and
 hundreds more, paid from your OpenRouter credits. Paste it in the AI card (Settings) and pick
 the model there (searchable, with prices and which ones see images; **Auto** lets OpenRouter
-choose). Like an API key, Abdoh's actions (lamps, apps, modes...) and looking at the screen work,
-Gmail and Calendar don't, your files and the web go through the model's agent (see **Tools
-for every account** below), and only the last exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
+choose). Like an API key, Abdoh's actions (lamps, apps, modes, the mail and calendar you connect to
+Abdoh...) and looking at the screen work, your files and the web go through the model's agent (see
+**Tools for every account** below), and it's told today's conversation with each request. Smaller
+models may follow Abdoh's actions less reliably than Claude. In
 `.env`: `OPENROUTER_API_KEY=...`; `claude.backend: openrouter` always uses it.
 
 **Pictures made by AI** (with an OpenRouter key, whichever AI answers): "make me a picture of
@@ -531,11 +533,11 @@ computer); choose your account and allow Abdoh to use your plan. The card then s
 account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**, **Reconnect**,
 **Disconnect** and **Manage usage** (your ChatGPT settings). Choose **Only my ChatGPT plan**
 under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it
-in its place in your order. Like an API key, Abdoh's actions and looking
-at the screen (with a model that sees images) work; Gmail and Calendar don't, your files and the
-web go through Codex (see **Tools for every account** below), and only the last exchange is
-remembered. For coding in
-Codoh, your plan works through Codex, which signs in on its own (see Codoh below).
+in its place in your order. Like an API key, Abdoh's actions (also the mail and calendar you
+connect to Abdoh) and looking at the screen (with a model that sees images) work, your files and the
+web go through Codex (see **Tools for every account** below), and it's told today's conversation
+with each request. For coding in Codoh, your plan works through Codex, which signs in on its own
+(see Codoh below).
 - **When Claude's limit runs out**, your ChatGPT plan takes over by itself in Automatic (the
   next one in your order, see above), and Claude answers again once its limit resets.
 - Your plan's limits apply: for ChatGPT Plus the five-hour limit is shared with ChatGPT itself
@@ -556,8 +558,9 @@ Codoh, your plan works through Codex, which signs in on its own (see Codoh below
   rights; it puts `agy` in `%LOCALAPPDATA%\agy`), then **Sign in with Google** opens Google's page
   in your browser (if Antigravity can't do that by itself, it opens in a window of its own: sign
   in there). Antigravity keeps the sign-in itself (Windows' Credential Manager); Abdoh never sees
-  it. Each request is a new Antigravity session, and Antigravity does it as the agent it is:
-  it searches the web or works with your files when the request needs it (in your home folder,
+  it. One Antigravity session keeps your conversation (a new one after 25 quiet minutes or 20
+  requests, which is told what you talked about today), and Antigravity does each request as the
+  agent it is: it searches the web or works with your files when it needs to (in your home folder,
   or only in the folders under Settings → AI), its approvals answered by Abdoh's switches (the
   web, your files), and it answers with Abdoh's instructions, Abdoh's actions included. Google's
   terms allow running its own CLI from another app this way, but not using it as a bare model

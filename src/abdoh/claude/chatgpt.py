@@ -9,7 +9,8 @@ client id back, kept for signing in again. The browser comes back to a page Abdo
 
 Replies come from OpenAI's Responses API, streamed and not stored. Like an API key: Abdoh's
 actions work, and looking at the screen with a model that sees images; Claude Code's own tools
-(your files, web search, Gmail and Calendar) don't, and only the last exchange is remembered.
+(your files, web search, its connectors) don't, and it keeps nothing: the router gives it today's
+conversation with each request.
 """
 
 import base64

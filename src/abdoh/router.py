@@ -350,7 +350,8 @@ TODAY = """For context, today's conversation so far, oldest first (the user may 
 something else now):
 {rows}
 
-The user now says: {text}"""
+"""
+SAYS_NOW = "The user now says: "
 DAY_CHARS = 16_000  # of today's conversation in one prompt: the newest exchanges that fit
 DAY_YOU_CHARS, DAY_ABDOH_CHARS = 800, 1_500  # of one exchange
 # Modes: "movie mode", "switch to work mode", "back to normal", "which mode am I in".
@@ -2488,13 +2489,17 @@ class Router:
         if getattr(brain, "remembers", False) and not getattr(brain, "fresh", False):
             return text  # Claude Code keeps the conversation itself
         if self.cfg.memory:
-            rows = self._day_rows()
-            return TODAY.format(rows=rows, text=text) if rows else text
+            return (self.today_note() + SAYS_NOW + text) if self._day_list() else text
         turn = self.last_turn
         window = self.cfg.claude.followup_seconds
         if turn and turn.answer and window > 0 and time.monotonic() - turn.finished_at <= window:
             return FOLLOW_UP.format(request=turn.request, answer=turn.answer, text=text)
         return text
+
+    def today_note(self) -> str:
+        """Today's conversation so far, for an AI that doesn't know it ("" without one)."""
+        rows = self._day_rows() if self.cfg.memory else ""
+        return TODAY.format(rows=rows) if rows else ""
 
     def _today(self) -> datetime:
         return self.clock() if self.clock else datetime.now()

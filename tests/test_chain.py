@@ -222,6 +222,34 @@ def test_when_all_of_them_rest_nobody_is_said_to_be_back():
     assert brain.account_id == "code" and told == [("chatgpt", False)]
 
 
+def test_whoever_answers_knows_todays_conversation():
+    """Claude keeps the conversation itself, so a request that went on to the next AI came
+    without it ("and tomorrow?"); and once it was back, Claude had missed what was said
+    meanwhile."""
+    now = Clock()
+    limit = limit_error(now.now + 600)
+    claude = Scripted("Claude", "Sunny.", limit, "a", "b", remembers=True)
+    chatgpt = Scripted("ChatGPT", "Rain.", "NOTHING", "c")
+    brain = chain(now, code=claude, chatgpt=chatgpt)
+    brain.catch_up = lambda: "TODAY so far\n"
+    ask(brain, "weather?")
+    ask(brain, "and tomorrow?")
+    assert claude.asked == ["weather?", "and tomorrow?"]  # it knows
+    assert chatgpt.asked == ["TODAY so far\nand tomorrow?"]
+    with brain.apart(30):
+        ask(brain, "a routine's check")
+    ask(brain, "TODAY so far\nThe user now says: and then?")  # the router's: told once
+    assert chatgpt.asked[1:] == [
+        "a routine's check", "TODAY so far\nThe user now says: and then?"
+    ]  # fmt: skip
+    now.now += 601
+    assert brain.remembers and brain.fresh  # so the router tells it the day
+    ask(brain, "back again")
+    assert claude.asked[-1] == "TODAY so far\nback again" and not brain.fresh
+    ask(brain, "bye")
+    assert claude.asked[-1] == "bye"
+
+
 def test_without_a_reset_time_it_rests_half_an_hour():
     now = Clock()
     claude = Scripted("Claude", limit_error(None), "back")

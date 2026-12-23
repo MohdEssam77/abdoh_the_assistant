@@ -492,6 +492,31 @@ def test_the_whole_day_is_context_and_a_new_day_starts_afresh(learning):
     assert router.brain.asked[3][0] == "tell me about Paris"  # a new day
 
 
+def test_the_next_ai_is_told_the_day_in_the_middle_of_a_request(learning):
+    from abdoh.claude.chain import ChainBrain
+    from abdoh.claude.code import limit_error
+
+    class Keeps(FakeBrain):
+        remembers = True
+
+    router, _, _ = learning
+    claude, gemini = Keeps(["It's sunny in Cairo."]), FakeBrain(["Rain tomorrow."])
+    router.brain = ChainBrain(["code", "gemini"], {"code": claude, "gemini": gemini}.get)
+    router.brain.catch_up = router.today_note
+    text_of(router.handle("what's the weather in Cairo?"))
+
+    def used_up(prompt, image_png=None):
+        raise limit_error(None)
+        yield
+
+    claude.stream = used_up
+    said = text_of(router.handle("and what about tomorrow?"))
+    assert said.endswith("Rain tomorrow.")
+    prompt = gemini.asked[0][0]
+    assert "User: what's the weather in Cairo?\nAbdoh: It's sunny in Cairo." in prompt
+    assert prompt.endswith("and what about tomorrow?")
+
+
 # ----- Claude asks to look at the screen -----
 
 

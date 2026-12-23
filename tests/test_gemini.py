@@ -390,6 +390,26 @@ def test_the_plan_reuses_apart_session_and_rotates_on_model_change(tmp_path):
     plan.brain.close()
 
 
+def test_the_plan_says_when_it_starts_a_new_conversation(tmp_path):
+    """It started over after 25 quiet minutes or 20 requests without saying so, so nobody told
+    it what you had talked about today."""
+    fake = FakeAgy(lambda server, params: server.say("ok"))
+    brain = Plan(tmp_path, fake).brain
+    assert brain.remembers and brain.fresh
+    ask = lambda: "".join(brain.stream("hi"))  # noqa: E731
+    ask()
+    assert not brain.fresh
+    brain._main_last_at -= brain.IDLE_SECONDS + 1
+    assert brain.fresh
+    ask()
+    assert not brain.fresh and len(fake.asked("session/new")) == 2
+    brain._main_turns = brain.MAX_TURNS
+    assert brain.fresh
+    ask()
+    assert not brain.fresh and len(fake.asked("session/new")) == 3
+    brain.close()
+
+
 def test_the_plan_is_told_what_you_connect_while_it_runs(tmp_path):
     from abdoh.roles.store import RoleStore
 

@@ -65,9 +65,15 @@ class ChainBrain(Brain):
         self._on_step = None
         self._state = None
         self._answering = self.accounts[0]
+        # Accounts with a conversation of their own that another one's answer isn't in: they're
+        # told today's conversation when they answer again (`fresh`).
+        self._missed: set[str] = set()
         self._unsure: set[str] = set()  # failed, and didn't say when they work again
         self._tried: dict[str, float] = {}  # when one was last tried (look_again)
         self._trying = False
+        # Today's conversation, for an AI that takes over in the middle of a request (the
+        # router's: it left it out of the prompt when the one before knew it).
+        self.catch_up: Callable[[], str] | None = None
         # (account, back): another account answers now; back: one before it in the order
         self.on_switch: Callable[[str, bool], None] | None = None
         self._apart_tls = threading.local()
@@ -180,7 +186,10 @@ class ChainBrain(Brain):
 
     @property
     def fresh(self) -> bool:
-        return getattr(self.current, "fresh", False)
+        """It needs to be told today's conversation: it starts a new one of its own, or another
+        account answered since."""
+        account = self._current()
+        return account in self._missed or getattr(self.link(account), "fresh", False)
 
     # ----- back to the first one -----
 
@@ -255,6 +264,8 @@ class ChainBrain(Brain):
             if brain is None:
                 continue
             self._ensure_apart(brain)
+            if not apart and (failed or account in self._missed):
+                prompt = self._caught_up(prompt)
             said = False
             inner = brain.stream(prompt, image_png)
             try:
@@ -262,6 +273,8 @@ class ChainBrain(Brain):
                     if not said:
                         said = True
                         self._works(account)
+                        if not apart:
+                            self._told(account)
                         if failed:
                             sentence = self._switched(failed, account)
                             if not apart:
@@ -290,6 +303,22 @@ class ChainBrain(Brain):
         health.worked(account)
         self._unsure.discard(account)
         self._settle(account)
+
+    def _caught_up(self, prompt: str) -> str:
+        """The request for the account that takes over: it doesn't know the conversation the one
+        before kept itself, so today's goes along (once)."""
+        try:
+            note = self.catch_up() if self.catch_up is not None else ""
+        except Exception:
+            log.exception("Couldn't tell the next AI today's conversation")
+            note = ""
+        return prompt if not note or note in prompt else note + prompt
+
+    def _told(self, account: str) -> None:
+        """`account` answers the user: the others that keep a conversation miss this part."""
+        with self._lock:
+            self._missed = {a for a, b in self._links.items()
+                            if a != account and b is not None and b.remembers}  # fmt: skip
 
     def _switched(self, failed: list[tuple[str, BrainError]], account: str) -> str:
         now = self._now()
