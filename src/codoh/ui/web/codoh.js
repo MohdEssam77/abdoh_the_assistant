@@ -3075,20 +3075,25 @@
     if (!peek || !peek.ok) { toast((peek && peek.error) || "Couldn't look at the files.", true); return; }
     const files = peek.files || [];
     const hand = new Set(peek.by_hand || []);
+    const fill = (text, attachments) => {
+      if (C.reply) C.reply.set(text, true);
+      C.attachments = attachments;
+      renderAttachments();
+      updateSend();
+    };
     const go = async (withFiles) => {
       dialog.close();
+      const had = [typedMessage(), C.attachments];
       const res = await call("codoh_rewind", chatId, item.id, withFiles);
       if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
       await openChat(chatId, { force: true });
-      if (C.reply) C.reply.set(res.text || "", true);
-      C.attachments = res.attachments || [];  // its files too
-      renderAttachments();
-      updateSend();
+      fill(res.text || "", res.attachments || []);  // its files too
       undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
         async () => {
           const back = await call("codoh_rewind_undo", chatId, res.undo);
           if (!back || !back.ok) { toast((back && back.error) || "Couldn't undo it.", true); return; }
           await openChat(chatId, { force: true });
+          fill(...had);  // what you were writing before
           toast("Undone.");
         });
     };

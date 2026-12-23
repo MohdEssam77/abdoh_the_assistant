@@ -560,6 +560,7 @@ async def check_edit_from_here(browser, gate: asyncio.Semaphore, at: dict[str, s
         await page.keyboard.press("Escape")
         users = page.locator(".cx-msg.user")
         before = await users.count()
+        await page.locator("#cx-input").fill("half a thought")
         await users.nth(1).hover()
         await users.nth(1).locator("button[aria-label='Edit from here']").click()
         dialog = page.locator(".modal")
@@ -578,6 +579,10 @@ async def check_edit_from_here(browser, gate: asyncio.Semaphore, at: dict[str, s
         await page.locator(".toast button", has_text="Undo").click()
         back = f"document.querySelectorAll('.cx-msg.user').length === {before}"
         await page.wait_for_function(back)
+        await page.locator(".toast", has_text="Undone").wait_for()
+        left = await page.locator("#cx-input").input_value()
+        if left != "half a thought":
+            found.append(f"Undo left {left[:30]!r} in the box, not what was typed before")
         await context.close()
     return [f"Codoh's Edit from here: {line}" for line in found]
 
