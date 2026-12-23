@@ -4721,7 +4721,9 @@
   }
 
   async function loadScm() {
+    const { folder } = C.chat || {}, repo = C.activeRepo;
     const result = await gitDo("status", {}, true);
+    if (!C.chat || C.chat.folder !== folder || C.activeRepo !== repo) return;  // you're elsewhere by now
     const box = $("#cx-scm");
     const list = $("#cx-changes-list");
     if (!box || !list) return;

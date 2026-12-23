@@ -910,6 +910,42 @@ async def check_header_words(browser, gate: asyncio.Semaphore, at: dict[str, str
     return [f"Codoh, the header: {line}" for line in found]
 
 
+# git's answer about a folder takes a while, and names a branch of its own.
+SLOW_GIT = """([folder, ms]) => {
+  const api = window.pywebview.api, asked = api.codoh_git;
+  api.codoh_git = async (of, repo, op, args) => {
+    const r = await asked(of, repo, op, args);
+    if (op !== 'status' || !of.endsWith(folder)) return r;
+    await new Promise((done) => setTimeout(done, ms));
+    return { ...r, branch: 'slow/branch' };
+  };
+}"""
+
+
+async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Changes, read while you go on: what git says about one project never shows at another."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1700, "height": 860})
+        page = await context.new_page()
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        try:
+            await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+            await page.locator("#cx-chip-changes").click()
+            await page.locator(".cx-scm-file").first.wait_for()
+            await page.evaluate(SLOW_GIT, ["weather-app", 500])
+            await page.locator("#cx-insp-refresh").click()
+            await page.evaluate("window.Codoh.open('demo-3')")
+            await page.wait_for_timeout(900)
+            if "slow/branch" in await page.locator(".cx-head").inner_text():
+                found.append("another project's branch shows in the header")
+        except PageTimeout as error:
+            found.append(f"stopped: {str(error).splitlines()[0]}")
+        await context.close()
+    return [f"Codoh, Changes: {line}" for line in found]
+
+
 async def check_box_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A message sent by a button (a suggestion, Try again) leaves what you're writing alone."""
     found: list[str] = []
@@ -1566,6 +1602,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_phone_new_chat,
             check_phone_commit,
             check_header_words,
+            check_changes_steady,
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,
