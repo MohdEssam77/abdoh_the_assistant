@@ -1678,7 +1678,7 @@ class Codoh:
                     {
                         "id": q["id"],
                         "text": q["text"],
-                        "target": q.get("match"),
+                        "target": q.get("match") or q.get("to"),
                         "route_by": q.get("route_by", "user"),
                         "now": bool(q.get("now")),
                         "attachments": [
@@ -3170,6 +3170,12 @@ class Codoh:
                     self._save(chat)
                     log.info("Codoh: a message for step %d's %s", n + 1, member["name"])
                     return {"ok": True, "rev": chat.rev, "step": n + 1}
+                if step.get("item") in chat.workers:  # one of several side by side: its own
+                    entry = self._enqueue(chat, text, text, by_voice, by_phone, None, [])
+                    entry.update(step=step["item"], to=member)
+                    self._queue_changed(chat)
+                    log.info("Codoh: a message for step %d's %s", n + 1, member["name"])
+                    return {"ok": True, "queued": True}
                 if step.get("with"):
                     text = f"(For {member['name']}) {text}"
             elif live or not runs.names_match(name, self._own_names(chat)):
@@ -4010,6 +4016,7 @@ class Codoh:
         proc_for_reply = None
         proc_to_close = None
         queued_send = None
+        told = ""  # what the user wrote for this agent: its step goes on with it
         said = ""
         advance_to: int | None = None
         with chat.lock:
@@ -4127,7 +4134,12 @@ class Codoh:
                     said = notice("question" if question else "approval", "", item)
                     self._tell(said, still=lambda: item.get("state") == "waiting", chat=chat)
                 return
-            if kind == "done":
+            if kind == "done" and (told := self._told(chat, section_id, event)):
+                worker["writing"] = None
+                header["worker_status"] = "Thinking"
+                chat.bump(header)
+                self._save(chat)
+            elif kind == "done":
                 n = worker["n"]
                 step = run["steps"][n]
                 for item in chat.items:
@@ -4215,6 +4227,11 @@ class Codoh:
                                 said = self._done_notice(chat, {})
                         else:
                             advance_to = after
+        if told:
+            try:
+                worker["proc"].send(told)
+            except RuntimeError as e:
+                self._on_worker_event(chat, section_id, {"type": "done", "error": str(e)})
         if allowed is not None and proc_for_reply is not None:
             proc_for_reply.answer(allowed[0], True, data=allowed[1])
         if refused is not None and proc_for_reply is not None:
@@ -4231,6 +4248,17 @@ class Codoh:
         if advance_to is not None:
             with chat.lock:
                 self._go(chat, chat.run, advance_to)
+
+    def _told(self, chat: Chat, section_id: str, event: dict) -> str:
+        """What the user wrote for one of the agents side by side ("tell Astra to also check
+        the tests"), when its reply ended well: out of the queue, and into its step."""
+        mine = [q for q in chat.queue if q.get("step") == section_id]
+        if not mine or event.get("stopped") or event.get("error") or event.get("limit"):
+            return ""
+        chat.queue = [q for q in chat.queue if q not in mine]
+        for entry in mine:
+            chat.add("user", text=entry["text"], section=section_id)
+        return "\n\n".join(q["text"] for q in mine)
 
     def _skip_stopped(self, chat: Chat, stage_steps: list[tuple[int, dict]]) -> None:
         """Skip on steps that ran side by side: those it stopped are skipped, and the run goes

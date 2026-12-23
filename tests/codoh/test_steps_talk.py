@@ -55,3 +55,30 @@ def test_written_during_a_discussions_last_turn_it_goes_when_that_ends(world):
     page = world.codoh.chat(cid)
     assert page["queue_items"] == [] and page["running"]
     assert "now build it" in world.engines[-1].sent[-1]
+
+
+def test_for_one_of_the_agents_side_by_side_it_reaches_that_one(world):
+    cid = running(world, BOTH)
+    opus, sonnet = world.engines
+    assert world.codoh.to_agent(cid, "Sonnet", "use a dark header")["ok"]
+    entry = world.codoh.chat(cid)["queue_items"][0]
+    assert (entry["text"], entry["target"]["name"]) == ("use a dark header", "Sonnet 5.5")
+    ends(opus)
+    ends(sonnet, "A light header.")  # its step goes on with what you said
+    assert sonnet.sent[-1] == "use a dark header" and len(opus.sent) == 1
+    header = items_of(world.codoh, cid, "step")[1]
+    assert header["state"] == "running" and world.codoh.chat(cid)["running"]
+    assert items_of(world.codoh, cid, "user")[-1]["section"] == header["id"]
+    ends(sonnet, "A dark header.")
+    run = items_of(world.codoh, cid, "steps")[-1]["run"]
+    assert run["state"] == "done" and run["steps"][1]["answer"] == "A dark header."
+
+
+def test_for_an_agent_that_stopped_it_waits_in_the_queue(world):
+    cid = running(world, BOTH)
+    opus, sonnet = world.engines
+    assert world.codoh.to_agent(cid, "Sonnet", "use a dark header")["ok"]
+    ends(opus)
+    sonnet.on_event({"type": "done", "error": "It broke."})
+    page = world.codoh.chat(cid)
+    assert waiting(world, cid) == ["use a dark header"] and page["paused"] and not page["running"]
