@@ -136,6 +136,13 @@ LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
 NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
 NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
+# A used-up limit, and no other plan ready: the chat goes on by itself when it resets.
+RESET_SLACK = 60.0  # limits reset on the minute: a little after it
+RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
+RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
+RESET_TRIES = 3  # times in a row it may hit the limit again at once
+GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
+WENT_ON = "It went on already."
 NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
 LOW_CREDIT = "Your OpenRouter credit is low: ${left:.2f} left."
 LOW_CREDIT_USD = 0.5
@@ -283,6 +290,10 @@ def _cfg_fallback(cfg) -> bool:
     if claude is not None and hasattr(claude, "fallback"):
         return bool(claude.fallback)
     return True
+
+
+def _cfg_go_on(cfg) -> bool:
+    return bool(getattr(cfg, "go_on_after_limit", True))
 
 
 def _cfg_steps_at_once(cfg) -> bool:
@@ -443,7 +454,8 @@ class Chat:
     def summary(self) -> dict:
         out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
                                               "account", "model", "mode", "effort", "where",
-                                              "where_note", "created", "updated")}  # fmt: skip
+                                              "where_note", "created", "updated",
+                                              "goes_on_at")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -1111,7 +1123,7 @@ class Codoh:
 
     def tidy(self) -> None:
         """One round of keep_tidy."""
-        for job in (self.prune_checkpoints, self._close_idle,
+        for job in (self.go_on_due, self.prune_checkpoints, self._close_idle,
                     lambda: self._keep_usage(self.accounts())):  # fmt: skip
             try:
                 job()
@@ -3203,6 +3215,7 @@ class Codoh:
         from codoh.engine import attachments as codoh_attachments
 
         chat.sent = (text, attachments)
+        self._no_wait(chat)
         if chat.failed:  # the queue waited since the last one didn't work: it follows this one
             chat.failed = chat.paused = False
         place, told = where.LOCAL, ""
@@ -3371,6 +3384,9 @@ class Codoh:
                         "earlier message."}  # fmt: skip
             kept = [copy.deepcopy(i) for i in items[:end]
                     if not (i.get("kind") == "user" and i.get("state") == "queued")]  # fmt: skip
+            for i in kept:
+                if i.get("kind") == "wait" and i.get("state") == "waiting":
+                    i["state"] = "over"  # the chat it's from goes on, not this one
             while kept and kept[-1].get("kind") == "note":  # "Now with ...": the next turn's
                 kept.pop()
             if not any(i.get("kind") == "user" for i in kept):
@@ -3559,6 +3575,7 @@ class Codoh:
                 except checkpoints.CheckpointError as e:
                     return {"ok": False, "error": f"The files couldn't go back: {e}"}
                 put_back = [f["path"] for f in changed]
+            self._no_wait(chat)
             user = chat.items[at]
             cut = chat.items[at:]
             chat.data["fresh_at"] = self._fresh_from(chat, at)
@@ -3955,6 +3972,7 @@ class Codoh:
                 return self._go(chat, run, after)
             if action == "stop":
                 run["state"] = "stopped"
+                self._no_wait(chat)
                 self._restore_mode(chat, run)
                 self._bump_card(chat)
                 self._save(chat)
@@ -4004,6 +4022,7 @@ class Codoh:
             return {"ok": False, "error": FOLDER_GONE}
 
         now = self._now()
+        self._no_wait(chat)
         stage_id = int(run["steps"][indices[0]].get("stage", 0))
         changes = self._changes_text(folder) if stage_id > 0 else ""
         run["current"], run["state"] = indices[0], "running"
@@ -4049,7 +4068,8 @@ class Codoh:
                 rounds=0,
                 by={"agent": model["agent"], "account": model["account"], "model": model["model"]},
             )
-            step.update(state="running", item=header["id"], started=now, answer="", error="")
+            step.update(state="running", item=header["id"], started=now, answer="", error="",
+                        limit="")  # fmt: skip
             ready = ready_accounts.get(model["account"]) or {}
             if not ready.get("ready"):
                 msg = ready.get("why") or NOT_READY
@@ -4303,11 +4323,13 @@ class Codoh:
                 elif event.get("error") or event.get("limit"):
                     err = event.get("error") or LIMIT_STAYS
                     step.update(state="failed", error=err, answer=answer)
+                    step["limit"] = worker["model"]["account"] if event.get("limit") else ""
                     header.update(
                         state="failed", error=err, seconds=step["seconds"], worker_status="Failed"
                     )
                 else:
                     self._worked(worker["model"]["account"], step.get("started") or 0.0)
+                    chat.data.pop("reset_tries", None)
                     step.update(state="done", answer=answer)
                     header.update(
                         state="done",
@@ -4350,6 +4372,9 @@ class Codoh:
                         self._queue_waits(chat)
                         self._restore_mode(chat, run)
                         self._bump_card(chat)
+                        used_up = [s["limit"] for _, s in stage_steps if s.get("limit")]
+                        if used_up:
+                            self._wait_for_reset(chat, used_up[0], steps=True)
                         self._save(chat)
                         if self._speaks_up(chat):
                             said = self._done_notice(chat, {"error": failed_s.get("error")})
@@ -4635,6 +4660,8 @@ class Codoh:
                 return self._with_files(run, self._step_begin(chat, run, n))
         if event.get("error") or event.get("limit"):
             self._step_failed(chat, run, event.get("error") or LIMIT_STAYS)
+            if event.get("limit") and self._wait_for_reset(chat, chat.data["account"], steps=True):
+                self._save(chat)
             return None
         if step.get("with"):
             return self._turn_done(chat, run, n, header)
@@ -4657,6 +4684,7 @@ class Codoh:
     def _after_step(self, chat: Chat, run: dict, n: int, header: dict):
         """A step is done: the run goes on."""
         self._worked(chat.data["account"], run["steps"][n].get("started") or 0.0)
+        chat.data.pop("reset_tries", None)
         self._bump_card(chat, header)
         return self._go_on(chat, run, n)
 
@@ -5112,14 +5140,20 @@ class Codoh:
 
     def _moved_text(self, account: str, target: str) -> str:
         """ "Claude's limit is used up until 8 PM, so your ChatGPT plan continues this chat."."""
+        from abdoh_core.ai.chain_util import WHO
+
+        next_one = WHO.get(HEALTH.get(target, target), target)
+        return MOVED.format(why=self._limit_text(account), who=next_one)
+
+    def _limit_text(self, account: str) -> str:
+        """ "Claude's limit is used up until 8 PM" (or what else is wrong with it)."""
         from abdoh_core.ai import health
-        from abdoh_core.ai.chain_util import WHO, why
+        from abdoh_core.ai.chain_util import why
 
         name = HEALTH.get(account, account)
         problem = health.of(name, self._now) or {"kind": "limit", "resets_at": 0.0}
         text = why(name, problem["kind"], problem["resets_at"], self._now())
-        next_one = WHO.get(HEALTH.get(target, target), target)
-        return MOVED.format(why=text[:1].upper() + text[1:], who=next_one)
+        return text[:1].upper() + text[1:]
 
     def _worked(self, account: str, since: float) -> None:
         """A reply went well, so its plan works again. One that began before the plan ran out
@@ -5377,12 +5411,15 @@ class Codoh:
             self._move(chat, target, "", note=self._moved_text(chat.data["account"], target))
             self._save(chat)
             return chat.sent
+        elif event.get("limit") and self._wait_for_reset(chat, chat.data["account"]):
+            pass  # its card says until when, and that it goes on then
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
             self._text_questions(chat)
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
             self._worked(chat.data["account"], chat.started)  # its plan works again
+            chat.data.pop("reset_tries", None)
         chat.bump()
         self._save(chat)
         return None
@@ -5426,6 +5463,116 @@ class Codoh:
         account = chat.data["account"]
         self._rest(account, event)
         return self._next_account(account)
+
+    # ----- a used-up limit, and no other plan ready: it goes on when the limit resets -----
+
+    def _first_reset(self, account: str) -> tuple[float, str] | None:
+        """(when, which account) of the first plan the chat can go on with again: its own, or
+        another of the user's while the takeover is on. None: nobody said when."""
+        accounts = [account]
+        if _cfg_fallback(self.cfg):
+            ready = self.accounts()
+            accounts += [a for a in self._account_order() if a != account and ready[a]["ready"]]
+        problems = [(a, self._resting(a)) for a in accounts]
+        found = [(p["resets_at"], a) for a, p in problems
+                 if p and p["kind"] == "limit" and p["resets_at"] > self._now()]  # fmt: skip
+        return min(found, key=lambda f: f[0]) if found else None
+
+    def _wait_for_reset(self, chat: Chat, account: str, steps: bool = False) -> bool:
+        """`account`'s limit stopped the chat: its card says until when, and the chat goes on
+        by itself then (a reset far away is only offered). What it goes on with is kept, for
+        after a restart too. False: nobody said when it resets."""
+        from abdoh_core.ai.chain_util import WHO, when
+
+        found = self._first_reset(account)
+        if found is None or getattr(chat.proc, "place", "") == where.CLOUD:
+            return False
+        resets, first = found
+        now = self._now()
+        tries = int(chat.data.get("reset_tries") or 0)
+        on = _cfg_go_on(self.cfg) and resets - now <= RESET_BY_ITSELF and tries < RESET_TRIES
+        then, at = "It goes on by itself then.", when(resets, now)
+        at = f"at {at}" if at[0].isdigit() else at  # "at 2:10 AM", "Sunday 12 PM"
+        if first != account:
+            then = f"It goes on {at}, with {WHO.get(HEALTH.get(first), first)}."
+        words = {"text": f"{self._limit_text(account)}.", "then": then, "on": on,
+                 "state": "waiting", "clock": at}  # fmt: skip
+        card = chat.items[-1] if chat.items else {}
+        if card.get("kind") == "wait":  # it went on, and the limit was still used up
+            card.update(words)
+            chat.bump(card)
+        else:
+            card = chat.add("wait", **words)
+        since = next((n for n in range(len(chat.items) - 1, -1, -1)
+                      if chat.items[n].get("kind") == "user"
+                      and chat.items[n].get("state") not in NOT_ASKED), 0)  # fmt: skip
+        began = any(i.get("kind") in ("assistant", "tool") for i in chat.items[since:])
+        text, files = (GO_ON, []) if began or chat.sent is None else chat.sent
+        at = resets + RESET_SLACK
+        chat.data["goes_on"] = {"at": at, "card": card["id"], "steps": steps, "text": text,
+                                "files": list(files or []), "by_voice": chat.voice,
+                                "by_phone": chat.phone}  # fmt: skip
+        chat.data["goes_on_at"] = at if on else 0.0
+        return True
+
+    def _no_wait(self, chat: Chat, state: str = "over") -> None:
+        """The chat doesn't wait for a limit anymore: it goes on, or does something else."""
+        plan = chat.data.pop("goes_on", None) or {}
+        due = chat.data.pop("goes_on_at", None)
+        card = chat.by_id.get(plan.get("card", ""))
+        if card is not None:
+            from abdoh_core.ai.chain_util import clock
+
+            card["state"] = state
+            card["text"] = card["text"].replace(" limit is used up ", " limit was used up ")
+            card["then"] = f"It went on at {clock(self._now())}." if state == "went" else ""
+            chat.bump(card)
+        if plan or due:
+            self._save(chat, touch=False)  # the chat list has it too
+
+    def go_on(self, chat_id: str, how: str = "now", by_itself: bool = False) -> dict:
+        """The buttons of a used-up limit's card: go on "now", "on" (by itself, when the limit
+        resets) or "off" (not by itself)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            plan = chat.data.get("goes_on") or {}
+            card = chat.by_id.get(plan.get("card", ""))
+            if chat.running or card is None:
+                self._no_wait(chat)
+                return {"ok": False, "error": WENT_ON}
+            if how == "off" or (how == "on" and self._now() < plan["at"]):
+                card["on"] = how == "on"
+                chat.data["goes_on_at"] = plan["at"] if card["on"] else 0.0
+                chat.bump(card)
+                self._save(chat, touch=False)
+                return {"ok": True}
+            if not Path(chat.data["folder"]).is_dir():
+                self.go_on(chat_id, "off")
+                return {"ok": False, "error": FOLDER_GONE}
+            self._no_wait(chat, "went")
+            tries = int(chat.data.get("reset_tries") or 0) if by_itself else 0
+            chat.data["reset_tries"] = tries + 1
+            chat.voice, chat.phone = plan.get("by_voice", False), plan.get("by_phone", False)
+            log.info("Codoh: a chat goes on after its limit%s", " reset" if by_itself else "")
+            if plan.get("steps"):
+                return self.steps_action(chat_id, "retry")
+            account = chat.data["account"]
+            other = self._next_account(account) if self._resting(account) else None
+            if other is not None:
+                self._move(chat, other, "", note=self._moved_text(account, other))
+            return self._run(chat, plan["text"], attachments=plan.get("files"))
+
+    def go_on_due(self) -> None:
+        """The chats whose limit has reset go on (tidy looks every half minute). One whose
+        time came long ago, while Codoh was closed, only offers it."""
+        now = self._now()
+        for entry in self.store.chats():
+            at = float(entry.get("goes_on_at") or 0)
+            if at and now >= at:
+                late = now - at > RESET_LATE
+                self.go_on(entry["id"], "off" if late else "now", by_itself=True)
 
     def seen(self, chat_id: str) -> bool:
         """The user is actively looking at this chat: on the Codoh page, in Abdoh's open and
@@ -5483,6 +5630,10 @@ class Codoh:
     def _done_notice(self, chat: Chat, event: dict) -> str:
         from codoh.engine.voice import notice
 
+        waits = chat.by_id.get((chat.data.get("goes_on") or {}).get("card", ""))
+        if waits is not None:  # a used-up limit: until when, and that it goes on then
+            words = f"{waits['text']} {waits['then']}" if waits["on"] else waits["text"]
+            return notice("error", "", text=words)
         if event.get("error"):
             return notice("error", "", text=event["error"])
         asked = next((i for i in reversed(chat.items) if i.get("by_text")

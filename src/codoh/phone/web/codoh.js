@@ -428,14 +428,16 @@ window.PhoneCodoh = (() => {
 
   function chatRow(c, live) {
     const state = c.waiting ? "needs" : c.running ? "running" : "";
-    const line = live && live.status ? [`${live.status} · `, ticking(live.began)] : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
+    const line = live && live.status ? [`${live.status} · `, ticking(live.began)]
+      : goesOnAt(c) ? `Goes on ${goesOnAt(c)}, when the limit resets` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
     const row = el("div", { class: "pc-swipe" },
       el("div", { class: "pc-swipe-actions" },
         el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
         el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
       el("button", { class: `pc-chat ${state}`, type: "button", onclick: () => openChat(c.id) },
         logo({ agent: c.agent, account: c.account, model: c.model }),
-        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title), el("small", {}, line)),
+        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title),
+          el("small", { class: goesOnAt(c) ? "pc-goes-on" : null }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null, el("small", {}, ago(c.updated)))));
     swipeRow(row);
     return row;
@@ -974,6 +976,28 @@ window.PhoneCodoh = (() => {
     running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
     stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
   };
+  /* A used-up limit, with no other plan ready: until when, and that the chat goes on by itself
+     then. Afterwards it's one line that says so. */
+  function limitCard(item) {
+    if (item.state !== "waiting") return el("div", { class: "pc-note" }, [item.text, item.then].filter(Boolean).join(" "));
+    const button = (label, how, primary) => el("button", { class: `pc-b small${primary ? " primary" : ""}`, type: "button",
+      onclick: () => tryCall("POST", "/api/codoh/go_on", { id: P.chatId, how }) }, label);
+    return el("div", { class: "pc-card pc-limit" },
+      el("div", { class: "pc-limit-head" }, icon("clock"), el("b", {}, item.text)),
+      item.on ? el("p", {}, item.then) : null,
+      el("div", { class: "pc-limit-row" }, item.on
+        ? [button("Go on now", "now"), button("Don't wait", "off")]
+        : [button(`Go on ${item.clock}`, "on", true), button("Go on now", "now")]));
+  }
+
+  /* When a chat that a used-up limit stopped goes on by itself ("at 2:10 AM", "Sun 12 PM"). */
+  function goesOnAt(c) {
+    if (!c.goes_on_at || c.running) return "";
+    const at = new Date((c.goes_on_at - 60) * 1000);
+    const day = at - Date.now() > 20 * 3600000 ? at.toLocaleDateString("en-US", { weekday: "short" }) : "at";
+    return `${day} ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(":00", "")}`;
+  }
+
   function cloudCard(item) {
     const act = (action, said) => async () => {
       const r = await tryCall("POST", "/api/codoh/cloud", { id: P.chatId, action });
@@ -1171,6 +1195,7 @@ window.PhoneCodoh = (() => {
       case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
       case "error": return el("div", { class: "pc-card error" }, el("b", {}, "That didn't work"), el("p", {}, item.text),
         el("button", { class: "pc-b", type: "button", onclick: retry }, "Try again"));
+      case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
       case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
@@ -1657,11 +1682,12 @@ window.PhoneCodoh = (() => {
     strip.hidden = !P.queue.length;
     if (!P.queue.length) { strip.replaceChildren(); return; }
     const op = (body) => tryCall("POST", "/api/codoh/queue", { id: P.chatId, ...body });
+    const waits = P.paused && P.chat && P.chat.goes_on_at;  // for a limit to reset
     strip.replaceChildren(
-      el("div", { class: "pc-queue-head" }, icon(P.paused ? "stop" : "clock"),
-        el("span", {}, P.paused ? `Stopped · ${plural(P.queue.length, "message")} waiting` : `${plural(P.queue.length, "message")} after this reply`),
+      el("div", { class: "pc-queue-head" }, icon(P.paused && !waits ? "stop" : "clock"),
+        el("span", {}, waits ? `${plural(P.queue.length, "message")} after that` : P.paused ? `Stopped · ${plural(P.queue.length, "message")} waiting` : `${plural(P.queue.length, "message")} after this reply`),
         el("span", { class: "pc-spacer" }),
-        P.paused ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
+        P.paused && !waits ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
         el("button", { class: "pc-b small", type: "button", onclick: () => op({ op: "clear" }) }, "Clear")),
       ...P.queue.map((e, n) => el("div", { class: "pc-queued" },
         el("small", {}, e.now ? "Next" : `#${n + 1}`), queueWords(e.text),

@@ -11,6 +11,8 @@ One command line, `<verb> | <folder> | <message>`:
   answer | <words>               the question it asked
   stop                            its reply stops (or its steps, or their discussion)
   skip                            the step running now (or the one that failed): the next begins
+  limit | wait, no or now         a chat stopped by a used-up limit: whether it goes on by itself
+                                  when the limit resets, or at once
   to | <agent> | <message>        for one agent of the chat's steps ("tell Astra to also check
                                   the tests"): now if it's working, else with its step's task
 
@@ -73,6 +75,7 @@ QUESTION = "AskUserQuestion"  # the tool an agent asks the user something with
 NOTHING_WAITING = "Codoh isn't waiting for anything right now."
 UNKNOWN = "I didn't understand what to do in Codoh."
 NO_STEPS = "Codoh isn't running steps in that chat, so there's nothing to skip."
+NO_LIMIT = "No Codoh chat is waiting for a limit to reset."
 
 
 @dataclass
@@ -165,6 +168,8 @@ def act(
             return _stop(codoh, chat)
         if verb == "skip":
             return _skip(codoh, chat)
+        if verb == "limit":
+            return _limit(codoh, chat, " ".join(parts[1:]))
         if verb == "to":
             name = parts[1] if len(parts) > 1 else ""
             return _to(codoh, chat, name, "|".join(parts[2:]).strip(), by_phone)
@@ -267,6 +272,21 @@ def _skip(codoh, chat: str) -> Result:
         return Result(NO_STEPS, chat=chat, show=True)
     done = codoh.steps_action(chat, "skip")
     return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
+
+
+def _limit(codoh, chat: str, words: str) -> Result:
+    """The chat it's about when a used-up limit stopped it, else the latest that waits for one."""
+    ids = [chat, *(c["id"] for c in codoh.store.chats() if c.get("goes_on_at"))]
+    chats = [codoh._chat(i) for i in ids if i]
+    found = next((c for c in chats if c is not None and c.data.get("goes_on")), None)
+    if found is None:
+        return Result(NO_LIMIT)
+    said = words.lower()
+    off = re.search(r"\b(?:no|not|don'?t|off|never)\b", said)
+    how = "off" if off else "now" if "now" in said else "on"
+    done = codoh.go_on(found.data["id"], how)
+    said = "" if done.get("ok") else done.get("error", "")
+    return Result(said, chat=found.data["id"], show=True)
 
 
 def _to(codoh, chat: str, name: str, message: str, by_phone: bool = False) -> Result:
@@ -604,6 +624,7 @@ DONE = {
     "answer": "answered Codoh",
     "stop": "stopped Codoh",
     "skip": "skipped the step in Codoh",
+    "limit": "told Codoh what to do when the limit resets",
     "to": "told that agent in Codoh",
     "cloud": "did it in Codoh's cloud task",
     "customize": "asked Codoh to change itself",

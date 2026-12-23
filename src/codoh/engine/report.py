@@ -33,6 +33,8 @@ EMPTY = """Codoh has no chats yet. The user's request was: "{request}". Say so i
 sentence, and that they can start one by voice ("make a chat in my … folder and tell Codoh to …") \
 or directly in Codoh. Don't ask for Codoh's state again."""
 
+NOT_BY_ITSELF = "It won't go on by itself (ACTION codoh: limit | wait would let it)."
+
 VERBS = {"read": "read", "search": "searched", "list": "listed", "edit": "edited",
          "write": "wrote", "command": "ran", "web": "looked up", "task": "delegated",
          "todo": "updated its to-do list"}  # fmt: skip
@@ -132,10 +134,14 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
     elif running:
         lines.append(f"Now: working, for {ago(started, now).replace(' ago', '')}: {status}.")
     else:
-        last = next((i for i in reversed(items) if i.get("kind") in ("done", "error", "note")),
-                    None)  # fmt: skip
+        last = next((i for i in reversed(items)
+                     if i.get("kind") in ("done", "error", "note", "wait")), None)  # fmt: skip
         if last is None:
             lines.append("Now: nothing asked yet.")
+        elif last["kind"] == "wait" and last.get("state") == "waiting":
+            then = last["then"] if last.get("on") else NOT_BY_ITSELF
+            since = ago(last.get("at", now), now)
+            lines.append(f"Now: stopped {since}: {last['text']} {then}")
         elif last["kind"] == "error":
             lines.append(f"Now: stopped with an error {ago(last.get('at', now), now)}: "
                          f"{_clip(last.get('text', ''), 300)}")  # fmt: skip

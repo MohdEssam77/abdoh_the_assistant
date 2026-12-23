@@ -667,6 +667,35 @@
       buttons.length ? el("div", { class: "cx-cloud-buttons" }, buttons) : null);
   }
 
+  /* A used-up limit, with no other plan ready: until when, and that the chat goes on by itself
+     then. Afterwards it's one line that says so. */
+  function limitNode(item) {
+    if (item.state !== "waiting") return el("div", { class: "cx-note" }, el("span", {}, icon("clock"), [item.text, item.then].filter(Boolean).join(" ")));
+    const button = (label, how, title, primary) => el("button", { class: `btn small${primary ? " primary" : ""}`, type: "button", title,
+      onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await call("codoh_go_on", C.chatId, how);
+        if (r && !r.ok && r.error) toast(r.error, true);
+        await poll(true);
+        refreshState();
+      } }, label);
+    const now = button("Go on now", "now", "Try it again at once: with another model, or when you have more usage");
+    return el("div", { class: "cx-limit" }, icon("clock"),
+      el("div", {}, el("b", {}, item.text), item.on ? el("p", {}, item.then) : null),
+      el("div", { class: "cx-limit-buttons" }, item.on
+        ? [now, button("Don't wait", "off", "It stays as it is until you say so")]
+        : [button(`Go on ${item.clock}`, "on", "By itself, as soon as the limit resets", true), now]));
+  }
+
+  /* When a chat that a used-up limit stopped goes on by itself ("2:10 AM", "Sun 12 PM"), for the
+     chat list. */
+  function goesOnAt(chat) {
+    if (!chat.goes_on_at || chat.running) return "";
+    const at = new Date((chat.goes_on_at - 60) * 1000);
+    const day = at - Date.now() > 20 * 3600000 ? `${at.toLocaleDateString("en-US", { weekday: "short" })} ` : "";
+    return day + at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(":00", "");
+  }
+
   function askNode(item) {
     if (item.tool === "AskUserQuestion") return questionNode(item);
     if (item.state !== "waiting") return answeredAskNode(item);
@@ -763,6 +792,8 @@
       case "error":
         return el("div", { class: "cx-error" }, icon("alert"), el("div", {}, el("b", {}, "That didn't work"), el("p", {}, item.text)),
           el("button", { class: "btn small", type: "button", onclick: retry }, "Try again"));
+      case "wait":
+        return limitNode(item);
       case "cloud":
         return cloudNode(item);
       case "done":
@@ -1699,7 +1730,9 @@
             class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
             onclick: () => openChat(chat.id),
           }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
-          el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title), el("small", {}, ago(chat.updated))), more);
+          el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
+          goesOnAt(chat) ? el("small", { class: "cx-goes-on", title: `Goes on by itself when the limit resets: ${goesOnAt(chat)}` }, icon("clock", "small"), goesOnAt(chat))
+            : el("small", {}, ago(chat.updated))), more);
       }));
   }
 
@@ -6026,12 +6059,15 @@
     if (!strip) return;
     const items = (queued || []).map((q) => (typeof q === "string" ? { id: "", text: q, target: null, attachments: [] } : q));
     strip.hidden = !items.length;
-    strip.classList.toggle("paused", C.paused);
+    strip.classList.toggle("paused", C.paused && !(C.chat && C.chat.goes_on_at));
     if (!items.length) { strip.replaceChildren(); return; }
     if (strip.querySelector(".cx-queue-edit")) return;  // not while one is being edited
     const nodes = [];
     const clear = el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear");
-    if (C.paused) {
+    if (C.paused && C.chat && C.chat.goes_on_at) {
+      nodes.push(el("div", { class: "cx-queue-head" }, icon("clock", "small"),
+        el("span", {}, `${plural(items.length, "message")} follow${items.length === 1 ? "s" : ""} when it goes on`), el("span", { class: "spacer" }), clear));
+    } else if (C.paused) {
       nodes.push(el("div", { class: "cx-queue-head" }, icon("stop", "small"),
         el("span", {}, `Stopped. ${plural(items.length, "message")} wait${items.length === 1 ? "s" : ""}`), el("span", { class: "spacer" }),
         el("button", { class: "btn small primary", type: "button", onclick: async () => { await call("codoh_queue_resume", C.chatId); poll(true); } }, "Send next"), clear));

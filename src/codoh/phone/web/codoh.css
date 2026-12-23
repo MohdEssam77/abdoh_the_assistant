@@ -281,6 +281,12 @@
 .pc-card.ask.waiting { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); box-shadow: 0 0 0 3px var(--warn-soft), var(--shadow); }
 .pc-card.error { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 .pc-card.error p { margin: 6px 0 10px; color: var(--muted); }
+.pc-limit { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-soft); }
+.pc-limit-head { display: flex; align-items: center; gap: 8px; }
+.pc-limit-head .pc-i { width: 18px; height: 18px; flex: none; color: var(--warn); }
+.pc-limit p { margin: 4px 0 0 26px; color: var(--muted); }
+.pc-limit-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pc-chat-main small.pc-goes-on { color: var(--warn); }
 .pc-flash { animation: pc-flash 1.5s ease-out; }
 @keyframes pc-flash { 0%, 40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 50%, transparent); } }
 .pc-ask { display: flex; flex-direction: column; gap: 8px; }

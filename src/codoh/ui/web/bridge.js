@@ -24,6 +24,7 @@
     theme: params.get("theme") || "system",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
+    go_on_after_limit: true,
     update_agents: true,
     orchestrator_account: "",
     orchestrator_model: "",
@@ -148,6 +149,22 @@
     codoh.chats["demo-busy"] = { id: "demo-busy", title: "7-day forecast view", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", created: now - 900, updated: now - 5,
       items: busyItems, running: true, status: "Waiting for you", started: now - 96, ask: card,
       queue: [{ id: "q1", text: "after that, add the 7-day view to the README screenshots", route_by: "auto" }, { id: "q2", text: "bump the version to 2.4.0", route_by: "user" }] };
+  }
+  // A chat a used-up limit stopped (?chat=demo-limit, &limit=week: one that's only offered)
+  if (params.get("chat") === "demo-limit") {
+    const week = params.get("limit") === "week";
+    const resets = new Date(); resets.setHours(resets.getHours() + 2, 10, 0, 0);
+    const when = week ? "Sunday 12 PM" : `${resets.getHours() % 12 || 12}:10 ${resets.getHours() < 12 ? "AM" : "PM"}`;
+    codoh.chats["demo-limit"] = { id: "demo-limit", title: "Sync the saved cities", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "auto_edit", effort: "", created: now - 1900, updated: now - 60,
+      running: false, status: "", started: 0, paused: true, goes_on_at: week ? 0 : resets / 1000 + 60,
+      items: [
+        item("user", { text: "Keep the saved cities in sync between the phone and the computer." }),
+        item("assistant", { by: BY.opus, text: "The list lives in `src/store/cities.ts`. I'll add a small sync queue next to it, so changes made offline go up later." }),
+        tool("read", "src/store/cities.ts"),
+        tool("edit", "src/store/syncQueue.ts", { diff: "--- a/src/store/syncQueue.ts\n+++ b/src/store/syncQueue.ts\n@@ -0,0 +1,3 @@\n+export const pending: Change[] = [];\n+export const add = (c: Change) => pending.push(c);\n+export const flush = () => send(pending.splice(0));" }),
+        item("wait", { text: `Claude's limit is used up until ${when}.`, then: "It goes on by itself then.", on: !week, state: "waiting", clock: week ? when : `at ${when}` }),
+      ],
+      queue: week ? [] : [{ id: "q1", text: "then write the tests for it", route_by: "user" }] };
   }
   // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought)
   if (params.get("chat") === "demo-cloud") {
@@ -302,7 +319,7 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, ...cloudOf(c) });
+  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -882,6 +899,14 @@ function demoRoute(chat, text, route) {
       c.queue = c.queue.filter((x) => x !== q); return demoRoute(c, q.text, "steer");
     },
     codoh_output: async () => TEST_OUT,
+    codoh_go_on: async (id, how) => {
+      const c = codoh.chats[id], card = c.items.find((i) => i.kind === "wait");
+      if (how !== "now") { card.on = how === "on"; c.goes_on_at = card.on ? Date.now() / 1000 + 7800 : 0; touch(c, card); return { ok: true }; }
+      Object.assign(card, { state: "went", text: card.text.replace("is used up", "was used up"), then: "It went on at 2:11 AM." });
+      c.goes_on_at = 0; c.paused = false; touch(c, card);
+      demoReply(c, "");
+      return { ok: true };
+    },
     codoh_queue_resume: async (id) => {
       const c = codoh.chats[id]; c.paused = false;
       if (!c.queue.length) return { ok: true };

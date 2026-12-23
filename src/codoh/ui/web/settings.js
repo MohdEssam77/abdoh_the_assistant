@@ -365,6 +365,16 @@
           await refreshData();
         })
       ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Go on when a limit resets"),
+          el("small", {}, "When no other account can take over, a chat stopped by a used-up limit goes on by itself once the limit resets, if that's within 12 hours.")
+        ),
+        switchControl(settings.go_on_after_limit !== false, async (on) => {
+          await call("save_settings", { go_on_after_limit: on });
+          await refreshData();
+        })
+      ),
       el("div", { class: "row stack" },
         el("div", { class: "label" },
           el("b", {}, "Account priority order"),

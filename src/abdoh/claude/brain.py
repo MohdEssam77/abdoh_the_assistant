@@ -417,6 +417,8 @@ ACTION codoh: allow (or always, or deny: what Codoh waits for them to allow)
 ACTION codoh: answer | <their answer to Codoh's question>
 ACTION codoh: stop
 ACTION codoh: skip (the step running now, when Codoh runs a task in steps)
+ACTION codoh: limit | wait, or no, or now (a chat stopped by a used-up limit goes on by itself \
+when it resets, doesn't, or goes on at once)
 ACTION codoh: to | <one agent or model of the chat, as they named it> | <the message for it>
 ACTION codoh: set | in the cloud (or here, or auto): where the open chat's next task runs \
 (Claude Code and Codex can work in the cloud, on a branch, even with the computer off)

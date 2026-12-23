@@ -517,7 +517,8 @@ FEATURES: list[dict] = [
         "what": "Automatic goes through your AI accounts in your order. When one can't answer, "
         "Abdoh says so once (“Claude's limit is used up until 8:50 PM, so your ChatGPT plan "
         "answers until then”), the next one answers, and Abdoh goes back to the first by itself "
-        "once its limit resets. Codoh's chats move too.",
+        "once its limit resets. Codoh's chats move too; when no other plan is ready, they wait "
+        "and go on by themselves once the limit resets.",
         "say": [],
         "steps": [
             "Connect two or more AI accounts in Settings → AI.",

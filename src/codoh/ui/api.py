@@ -360,6 +360,10 @@ class CodohApi:
     def codoh_queue_resume(self, chat_id: str) -> dict:
         return self._manager.queue_resume(str(chat_id or ""))
 
+    def codoh_go_on(self, chat_id: str, how: str = "now") -> dict:
+        """A used-up limit's card: "now", "on" (by itself, when it resets) or "off"."""
+        return self._manager.go_on(str(chat_id or ""), str(how or "now"))
+
     def codoh_queue_remove(self, chat_id: str, item_id: str) -> dict:
         return self._manager.queue_remove(str(chat_id or ""), str(item_id or ""))
 

@@ -1377,6 +1377,35 @@ async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return [] if text == want else [f"Codoh: an edited queued message became {text!r}"]
 
 
+async def check_limit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat stopped by a used-up limit: its card's buttons, and what the chat list says."""
+    found: list[str] = []
+    now, wait, dont = "Go on now", "Go on at", "Don't wait"
+    async with gate:
+        for app, chat, card, wide in (
+            ("codoh", "demo-limit", ".cx-limit", 1180),
+            ("codoh_phone", "c5", ".pc-limit", 390),
+        ):
+            context = await browser.new_context(viewport={"width": wide, "height": 844})
+            page = await context.new_page()
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(f"{at[app]}?demo&chat={chat}", wait_until="networkidle")
+            shown = []
+            for press in ("", dont, wait, now):
+                if press:
+                    await page.locator(f"{card} button", has_text=press).click()
+                    await page.wait_for_timeout(1700)
+                said = await page.locator(f"{card} button").all_inner_texts()
+                shown.append([next((b for b in (now, wait, dont) if b in s), s) for s in said])
+                marked = await page.locator(".cx-goes-on").count() > 0
+                if app == "codoh" and marked != (dont in shown[-1]):
+                    found.append(f"the chat list is behind at {shown[-1]}")
+            if shown != [[now, dont], [wait, now], [now, dont], []]:
+                found.append(f"{app} shows {shown}")
+            await context.close()
+    return [f"A used-up limit's card: {line}" for line in found]
+
+
 async def check_step_output(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A step's long output doesn't come with the chat: opening the step brings it."""
     found: list[str] = []
@@ -1738,6 +1767,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_commit_place,
             check_queue_edit,
             check_step_output,
+            check_limit,
             check_cloud_stop,
             check_git_chip,
             check_update_bar,

@@ -1075,6 +1075,15 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   chat continues on the next plan in your order (Settings → AI) by itself with the same request,
   and the chat says so; new chats start there until the limit resets. It works both ways
   (ChatGPT's limit moves a chat to Claude), and Abdoh's own answers skip that plan meanwhile.
+- **When no other plan can take over**, the chat waits and **goes on by itself when the limit
+  resets**: its card says until when ("Claude's limit is used up until 2:10 AM. It goes on by
+  itself then."), with **Go on now** and **Don't wait**, and the chat list shows the time. What
+  it was asked, its files, its steps and the queued messages all go on, also after Codoh or the
+  computer was restarted (up to 12 hours late; later it only offers it). A reset more than 12
+  hours away (a weekly limit) is offered with a button instead. If the limit is still used up,
+  it tries three times. The same on the phone, by voice ("go on when the limit resets", "don't
+  wait for the limit") and off in Settings → AI → **Go on when a limit resets**
+  (`go_on_after_limit`). Codoh and the computer have to be on.
 - Chats are kept in `codoh/` in Codoh's data folder (`%APPDATA%\Codoh`, or `~/.codoh` from source;
   the first start copies those from Abdoh's) (rename and delete them in the list); Claude
   Code and Codex also keep their sessions as usual, so a chat continues after a restart. A chat's

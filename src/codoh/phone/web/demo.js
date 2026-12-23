@@ -14,6 +14,12 @@
     { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false },
   ];
 
+  const resets = new Date(); resets.setHours(resets.getHours() + 2, 10, 0, 0);
+  const LIMIT_AT = `${resets.getHours() % 12 || 12}:10 ${resets.getHours() < 12 ? "AM" : "PM"}`;
+  if (new URLSearchParams(location.search).get("chat") === "c5" || kind === "limit") {  // ?demo&chat=c5
+    CHATS.push({ id: "c5", title: "Sync the notes", folder: NOTES, where: "notes-app", agent: "claude", account: "claude", model: "opus", mode: "auto_edit", updated: now - 90, running: false, goes_on_at: resets / 1000 + 60 });
+  }
+
   const THEME_DIFF = "@@ -8,6 +8,12 @@ :root {\n :root {\n   --bg: #ffffff;\n   --text: #111827;\n+  --card: #f4f5f7;\n }\n+@media (prefers-color-scheme: dark) {\n+  :root { --bg: #0f1115; --text: #eceef3; }\n+}";
   const HOOK_DIFF = "@@ -0,0 +1,10 @@\n+import { useState } from \"react\";\n+export function useTheme() {\n+  return useState(\"system\");\n+}";
 
@@ -51,6 +57,19 @@
               { label: "unittest", about: "Standard library" },
             ] },
           ] },
+        ],
+      };
+    }
+    if (id === "c5") {  // a used-up limit stopped it
+      return {
+        ...base,
+        paused: true,
+        queue: [{ id: "q1", text: "then write the tests for it" }],
+        items: [
+          { id: "l1", kind: "user", text: "Keep the notes in sync between the phone and the computer." },
+          { id: "l2", kind: "assistant", by: CLAUDE, text: "I'll add a small sync queue next to `store/notes.ts`, so changes made offline go up later." },
+          { id: "l3", kind: "tool", kind_of: "edit", title: "store/syncQueue.ts", status: "done", ok: true, diff: HOOK_DIFF },
+          { id: "l4", kind: "wait", text: `Claude's limit is used up until ${LIMIT_AT}.`, then: "It goes on by itself then.", on: true, state: "waiting", clock: `at ${LIMIT_AT}` },
         ],
       };
     }
@@ -208,6 +227,16 @@
     }
     if (p === "/api/codoh/output") return { ok: true, output: LINT };  // a step was opened
     if (p === "/api/codoh/clear") return { ok: true };
+    if (p === "/api/codoh/go_on") {  // a used-up limit's card
+      const d = chatOf(body.id), row = CHATS.find((c) => c.id === body.id);
+      const card = d.items.find((i) => i.kind === "wait");
+      const again = body.how === "now";
+      change(body.id, again ? { id: card.id, state: "went", text: card.text.replace("is used up", "was used up"), then: "It went on at 2:11 AM." }
+        : { id: card.id, on: body.how === "on" });
+      row.goes_on_at = body.how === "on" ? resets / 1000 + 60 : 0;
+      if (again) { d.running = row.running = true; d.paused = false; d.status = "Thinking"; d.started = Date.now(); }
+      return { ok: true };
+    }
     if (p === "/api/codoh/stop") {
       const d = chatOf(body.id);
       d.running = false;

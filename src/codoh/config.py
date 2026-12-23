@@ -110,6 +110,7 @@ class CodohConfig:
     steps_at_once: bool = False  # run multi-step plans without waiting for plan approval
     default_mode: str = "ask"  # ask | edit | plan | auto
     default_effort: str = ""  # "" | low | medium | high | max
+    go_on_after_limit: bool = True  # a chat stopped by a used-up limit goes on when it resets
     command_limit_minutes: int = 10  # an agent's command running longer is stopped (0: never)
     update_agents: bool = True  # Claude Code, Codex and Antigravity kept up to date (new models)
 

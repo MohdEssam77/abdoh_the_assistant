@@ -416,6 +416,17 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-error > .cx-ico { color: var(--danger); margin-top: 2px; }
 .cx-error > div { flex: 1; }
 .cx-error p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+/* a used-up limit: until when, and that the chat goes on by itself then */
+.cx-limit {
+  margin-left: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: var(--warn-soft);
+}
+.cx-limit > .cx-ico { color: var(--warn); }
+.cx-limit > div:not(.cx-limit-buttons) { flex: 1; min-width: 200px; }
+.cx-limit p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.cx-limit-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.cx-chat small.cx-goes-on { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--warn); }
+.cx-goes-on .cx-ico svg { width: 12px; height: 12px; }
 .cx-done { margin-left: 40px; display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; }
 .cx-done .cx-ico svg { width: 13px; height: 13px; }
 .cx-working { margin-left: 40px; display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }
@@ -870,7 +881,7 @@ button.cx-chip.quiet { cursor: pointer; }
   .cx-main { --cx-chat-pad: 16px; }
   .cx-thread { padding: 18px var(--cx-chat-pad) 20px; }
   .cx-composer { padding: 0 calc(var(--cx-chat-pad) + var(--cx-gutter)) 12px; }
-  .cx-tool, .cx-ask, .cx-error, .cx-done, .cx-working { margin-left: 0; }
+  .cx-tool, .cx-ask, .cx-error, .cx-limit, .cx-done, .cx-working { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cx-orb, .cx-shimmer, .cx-hero-mark::after, .cx-spin { animation: none; }
