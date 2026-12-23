@@ -21,7 +21,7 @@ from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.text import utf8
-from codoh.engine.git import NAMES, SETTINGS, inside, quiet_env
+from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, quiet_env
 
 log = logging.getLogger(__name__)
 
@@ -312,22 +312,11 @@ def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
         out[key] = out[key][:limit]
     if limit is not None:  # only for the ones that are shown: it reads the file
         for f in out["untracked"]:
-            f["added"] = _lines(Path(folder) / f["path"])
+            f["added"] = lines_in(Path(folder) / f["path"])
     out["state"] = _in_progress(folder)
     out["stashes"] = stash_list(folder)["stashes"]
     out["remotes"] = [r for r in _out(folder, "remote", check=False).split() if r]
     return out
-
-
-def _lines(path: Path) -> int:
-    try:
-        with open(path, "rb") as fh:
-            data = fh.read(2_000_000)
-    except OSError:
-        return 0
-    if b"\0" in data[:4096]:
-        return 0
-    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
 # ----- stage, unstage -----

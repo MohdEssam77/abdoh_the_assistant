@@ -63,6 +63,20 @@ def test_status_groups_staged_changed_and_new_files(repo, tmp_path):
     assert [(f["path"], f["added"]) for f in got["untracked"]] == [("new file.txt", 2)]
 
 
+def test_a_new_file_that_isnt_text_says_so_and_a_huge_one_isnt_read_whole(repo, tmp_path):
+    (repo / "photo.png").write_bytes(b"\x89PNG\r\n\0" + bytes(range(256)) * 40)
+    with open(repo / "data.csv", "wb") as fh:  # 3 MB
+        fh.write(b"1,2\n" * 750_000)
+    (repo / "empty.txt").write_bytes(b"")
+    assert codoh_git.diff(repo, "photo.png") == "Binary files /dev/null and b/photo.png differ"
+    assert codoh_git.diff(repo, "empty.txt") == ""
+    assert len(codoh_git.diff(repo, "data.csv").splitlines()) == 800
+    added = {f["path"]: f["added"] for f in codoh_git.changes(repo)}
+    assert added == {"photo.png": 0, "data.csv": 500_000, "empty.txt": 0}  # the first 2 MB
+    listed = do(repo, tmp_path / "app", "status")["untracked"]
+    assert added == {f["path"]: f["added"] for f in listed}
+
+
 def test_file_names_in_any_language(repo, tmp_path):
     names = ["übung.py", "مرحبا.md", "two words.txt"]
     for name in names:

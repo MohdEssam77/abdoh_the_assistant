@@ -172,11 +172,7 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
         mark = (code.strip() or "M")[0]
         added, removed = numbers.get(path, (0, 0))
         if mark == "?":
-            try:
-                text = (Path(folder) / path).read_text(encoding="utf-8", errors="replace")
-                added = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-            except OSError:
-                added = 0
+            added = lines_in(Path(folder) / path)
         found.append(
             {
                 "path": path,
@@ -186,6 +182,21 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
             }
         )
     return found
+
+
+def beginning(path: Path) -> bytes:
+    """A new file's first 2 MB (nobody reads on from there), or nothing when it isn't text."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(2_000_000)
+    except OSError:
+        return b""
+    return b"" if b"\0" in data[:4096] else data
+
+
+def lines_in(path: Path) -> int:
+    data = beginning(path)
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
 def far(path: Path, root: Path) -> bool:
@@ -217,10 +228,9 @@ def diff(folder: Path, path: str, git=_git) -> str:
     if not text:
         text = (git(folder, "diff", "--", name) or "").strip()
     if not text and target.is_file():  # untracked: all of it is new
-        try:
-            text = unified("", target.read_text(encoding="utf-8", errors="replace"), name)
-        except OSError:
-            text = ""
+        text = unified("", beginning(target).decode("utf-8", errors="replace"), name)
+        if not text and target.stat().st_size:  # as git says it
+            text = f"Binary files /dev/null and b/{name} differ"
     lines = text.splitlines()
     return "\n".join(lines[:DIFF_LINES]) + ("\n…" if len(lines) > DIFF_LINES else "")
 

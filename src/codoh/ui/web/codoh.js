@@ -5202,6 +5202,9 @@
   }
 
   /* A file's diff, each hunk with its buttons (Stage / Unstage / Discard). */
+  const nothingToShow = (text) => el("p", { class: "cx-side-empty" },
+    /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : "No difference to show.");
+
   async function showDiff(f, staged) {
     C.scmSel = { path: f.path, staged };
     $$(".cx-scm-file").forEach((row) => row.classList.remove("on"));
@@ -5218,12 +5221,13 @@
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
-      box.replaceChildren(headRow, result && result.diff ? diffView(result.diff, 1200, full) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      const text = (result && result.diff) || "";
+      box.replaceChildren(headRow, text.includes("\n@@") ? diffView(text, 1200, full) : nothingToShow(text));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
     if (!r || !r.ok || !r.text.trim()) {
-      box.replaceChildren(headRow, el("p", { class: "cx-side-empty" }, "No difference to show."));
+      box.replaceChildren(headRow, nothingToShow(""));
       return;
     }
     const lines = r.text.split("\n");
@@ -5233,8 +5237,7 @@
       else if (hunks.length) hunks[hunks.length - 1].push(line);
     }
     if (!hunks.length) {
-      const words = /^Binary files /m.test(r.text) ? "This file isn't text, so its changes can't be shown." : "No difference to show.";
-      box.replaceChildren(headRow, el("p", { class: "cx-side-empty" }, words));
+      box.replaceChildren(headRow, nothingToShow(r.text));
       return;
     }
     const parts = hunks.map((h, i) => {
