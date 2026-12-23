@@ -135,7 +135,8 @@ function openModal({ title, body, actions = [], wide = false, onClose }) {
   document.addEventListener("keydown", onKey);
   document.body.append(back);
   const first = modal.querySelector("input, select, textarea");
-  if (first) setTimeout(() => first.focus(), 30);
+  // not when you clicked into another box meanwhile: the cursor stays where you put it
+  if (first) setTimeout(() => { if (!modal.contains(document.activeElement)) first.focus(); }, 30);
   return { close, modal };
 }
 
