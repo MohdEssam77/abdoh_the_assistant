@@ -293,6 +293,33 @@ def test_a_held_change_is_done_or_dropped_by_voice(tmp_path, server):
     assert daemon._routine_action("skip | Find buyers") == "Nothing of it waits for your OK."
 
 
+def test_what_waits_for_your_ok_and_codohs_notices_dont_mix(tmp_path, server):
+    """They shared one variable: a notice of Codoh's threw away what waited, and what waited kept
+    the music paused and Abdoh's own notices unsaid."""
+    from test_ducking import FakeDucker
+
+    daemon = make(tmp_path, server)
+    daemon.ducker = FakeDucker(order := [])
+    daemon.router.brain = FakeBrain([
+        'ACTION connector: repo | create_page | {"title": "Buyers"} | add the page Buyers',
+        "Made the list; the Buyers page waits for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    free = daemon._free_to_talk()
+    store.run_routine(r.id, daemon._check_routine, now=NOW)
+    waits = daemon.held_for(r.id)
+    assert len(waits) == 1
+    assert daemon._free_to_talk() == free  # something waits: Abdoh still says its notices
+    daemon.hold_others(True)  # Codoh says a notice
+    assert not daemon._free_to_talk()
+    daemon.hold_others(False)
+    assert order[-1] == ("release",)  # the music goes on
+    assert daemon.held_for(r.id) == waits  # and it still waits for you
+    daemon.stop_event.set()
+
+
 def test_the_page_lists_what_waits_and_decides_it(tmp_path, server):
     from abdoh.ui.api import AppApi, UiState
 

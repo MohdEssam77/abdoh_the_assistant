@@ -259,7 +259,7 @@ class Daemon:
         # You talked over Abdoh and your request comes next: paused music stays paused until it
         # is answered (it played for the moment between, 2026-12-21)
         self._your_turn = False
-        self._held = False  # Codoh is saying a notice with its own voice (hold_others)
+        self._codoh_talks = False  # Codoh is saying a notice with its own voice (hold_others)
         self._media_touched = False  # user asked Abdoh to control media: don't auto-resume it
         self._via_voice = False  # this request interrupted a reply
         self._via_speech = False  # ... was heard while Abdoh keeps listening (no wake word)
@@ -1898,7 +1898,7 @@ class Daemon:
             self._handle_lock.locked()
             or self._recording
             or self._your_turn
-            or self._held
+            or self._codoh_talks
             or self._heard_for > 0
             or self._awaiting_answer
             or self._answer_window
@@ -2683,16 +2683,17 @@ class Daemon:
         """The others get their volume back, unless a spoken conversation is still going on
         (the main loop gives it back when that ends): Abdoh hears you, waits for your answer,
         or is about to answer what you said over it."""
-        if not (self._recording or self._awaiting_answer or self._your_turn or self._held):
+        talking = self._recording or self._awaiting_answer or self._your_turn
+        if not (talking or self._codoh_talks):
             self._unduck()
 
     def hold_others(self, on: bool) -> None:
         """Codoh says a notice with its own voice (ipc_server's /ipc/hold): the other apps pause
         or go quieter for it as for Abdoh's own words, and come back after it, unless you're
         talking with Abdoh by then (that conversation gives them back when it ends)."""
-        if bool(on) == self._held:
+        if bool(on) == self._codoh_talks:
             return
-        self._held = bool(on)
+        self._codoh_talks = bool(on)
         log.info("Codoh is talking: the others stay down" if on else "Codoh stopped talking")
         if on:
             self._duck()
@@ -5161,7 +5162,7 @@ class Daemon:
             self._listen_and_answer(mic)
         finally:
             self._your_turn = False  # whatever happened to it, never keep the music paused
-            if not (self._awaiting_answer or self._held) or self.stop_event.is_set():
+            if not (self._awaiting_answer or self._codoh_talks) or self.stop_event.is_set():
                 self._unduck()  # (while Codoh talks, the end of its notice gives them back)
 
     def _listen_and_answer(self, mic) -> None:
