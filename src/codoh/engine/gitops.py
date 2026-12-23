@@ -26,7 +26,9 @@ from codoh.engine.git import AS_NAMED, inside
 log = logging.getLogger(__name__)
 
 SECONDS = 20  # local operations
-NETWORK_SECONDS = 120  # push, pull, fetch
+# Push, pull, fetch, and what runs the project's own hooks (a commit that first checks and tests
+# everything): minutes are normal, and so is a sign-in window waiting for you.
+LONG_SECONDS = 900
 KEEP_DISCARDS = 20
 MAX_LISTED = 500
 ARGS_CHARS = 24_000  # file names in one command: Windows takes a line of 32,767 characters
@@ -533,7 +535,7 @@ def commit(folder: Path, message: str, amend: bool = False, all: bool = False) -
         args += ["-F", "-"]
     else:
         args.append("--no-edit")
-    _run(folder, *args, stdin=message or None)
+    _run(folder, *args, stdin=message or None, seconds=LONG_SECONDS)
     done = _out(folder, "log", "-1", "--format=%h%x00%s").strip().split("\0")
     return {"ok": True, "commit": done[0], "subject": done[1] if len(done) > 1 else ""}
 
@@ -597,13 +599,13 @@ def push(folder: Path, force: bool = False) -> dict:
     if not now["upstream"]:
         args += ["-u", _remote(folder), now["branch"]]
         published = True
-    _run(folder, *args, seconds=NETWORK_SECONDS)
+    _run(folder, *args, seconds=LONG_SECONDS)
     return {"ok": True, "published": published, "branch": now["branch"]}
 
 
 def pull(folder: Path) -> dict:
     """git pull as the repository says (merge or rebase). Conflicts: reported, not undone."""
-    done = _run(folder, "pull", seconds=NETWORK_SECONDS, check=False)
+    done = _run(folder, "pull", seconds=LONG_SECONDS, check=False)
     words = (done.stderr + "\n" + done.stdout).strip()
     if done.returncode != 0:
         hint, code = _explain(words)
@@ -632,7 +634,7 @@ def stash_pull_pop(folder: Path) -> dict:
 
 
 def fetch(folder: Path) -> dict:
-    _run(folder, "fetch", "--all", "--prune", seconds=NETWORK_SECONDS)
+    _run(folder, "fetch", "--all", "--prune", seconds=LONG_SECONDS)
     return {"ok": True}
 
 
@@ -739,9 +741,9 @@ def stash_drop(folder: Path, index) -> dict:
 def go_on(folder: Path) -> dict:
     what = _in_progress(folder)
     if what == "merge":
-        _run(folder, "commit", "-q", "--no-edit")
+        _run(folder, "commit", "-q", "--no-edit", seconds=LONG_SECONDS)
     elif what in ("cherry-pick", "revert", "rebase"):
-        _run(folder, what, "--continue")
+        _run(folder, what, "--continue", seconds=LONG_SECONDS)
     else:
         raise GitFailed("Nothing is in progress.")
     return {"ok": True}

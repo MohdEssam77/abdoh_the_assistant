@@ -354,6 +354,23 @@ def test_conflicts_show_and_can_be_aborted(repo, tmp_path):
     assert do(repo, tmp_path, "status")["state"] == ""
 
 
+def test_a_commit_waits_for_the_projects_own_checks(repo, remote, tmp_path, monkeypatch):
+    """Hooks that check or test everything before a commit or a push take minutes."""
+    waits, real = {}, subprocess.run
+
+    def run(args, **kw):
+        waits.update({what: kw["timeout"] for what in ("status", "commit", "push") if what in args})
+        return real(args, **kw)
+
+    monkeypatch.setattr(gitops.subprocess, "run", run)
+    (repo / "app.py").write_text("one\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    assert do(repo, tmp_path, "commit", message="fix: checked first")["ok"]
+    assert do(repo, tmp_path, "push")["ok"]
+    assert waits["commit"] >= 600 and waits["push"] >= 600
+    assert waits["status"] <= 30  # a quick look still gives up soon
+
+
 def test_paths_outside_and_unknown_operations_are_refused(repo, tmp_path):
     assert not do(repo, tmp_path, "stage", paths=["../outside.txt"])["ok"]
     assert not do(repo, tmp_path, "discard", paths=[str(tmp_path / "x")])["ok"]
