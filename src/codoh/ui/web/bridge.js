@@ -78,7 +78,8 @@
   // ----- a weather app project with a finished chat, a busy one and live replies -----
   const now = Date.now() / 1000;
   const WEATHER = "C:\\Users\\you\\code\\weather-app";
-  const demoGit = { changed: 2, stamp: 1 };  // the demo folder's git state (story 318A)
+  const demoGit = { changed: 2, stamp: 1, edits: 0 };  // the demo folder's git state (story 318A)
+  window.codohDemoEdit = () => { codoh.scm.unstaged[0].added += 7; demoGit.edits += 1; };  // an editor saves a file
   window.codohDemoCommit = () => { demoGit.changed = 0; demoGit.stamp += 1; };
   const codoh = {
     folders: [
@@ -545,7 +546,7 @@ function demoRoute(chat, text, route) {
     codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
     codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: demoGit.changed } : null }),
     // story 318A: the folder's git state; window.codohDemoCommit() commits "in a terminal"
-    codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}` }),
+    codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}`, seen: `${demoGit.edits}` }),
     codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
     codoh_remove_project: async (path) => {
       const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
@@ -741,7 +742,7 @@ function demoRoute(chat, text, route) {
         stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
         branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
       });
-      const out = () => ({ ok: true, ...g, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
+      const out = () => ({ ok: true, ...g, seen: `${demoGit.edits}`, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
       const take = (list, paths) => { const keep = []; const took = []; for (const f of list) (paths.includes(f.path) ? took : keep).push(f); list.splice(0, list.length, ...keep); return took; };
       const paths = args.all ? null : (args.paths || []);
       const pick = (list) => take(list, paths || list.map((f) => f.path));

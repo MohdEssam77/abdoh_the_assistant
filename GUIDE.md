@@ -1132,6 +1132,7 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   message or press ✨ for one written by AI from the staged diff, then **Commit** or **Commit &
   Push**. **Pull**, **Push** and **Fetch** show ↑/↓; a push refused because the remote moved on
   offers **Pull, then push**, a pull blocked by your changes offers **Stash, pull, put back**.
+  It follows the edits as they happen, an agent's and your editor's, and keeps your place.
   The branch button switches or creates branches. Codoh never force-pushes or hard-resets, and
   pull follows your repo's own setting.
 - **A chat in one folder of a repository** (`web/` of a project) shows and commits the whole

@@ -24,6 +24,7 @@ from abdoh_core.text import utf8
 from codoh.engine.git import (
     NAMES,
     SETTINGS,
+    files_stamp,
     inside,
     lines_in,
     new_file,
@@ -331,6 +332,7 @@ def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
     if limit is not None:  # only for the ones that are shown: it reads the file
         for f in out["untracked"]:
             f["added"] = lines_in(Path(folder) / f["path"])
+        out["seen"] = files_stamp(folder, [f["path"] for key in groups for f in out[key]])
     out["state"], out["stashes"], out["remotes"] = state, stashes["stashes"], remotes
     return out
 

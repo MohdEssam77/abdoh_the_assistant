@@ -1458,10 +1458,11 @@ class Codoh:
 
         return workspace.stamps(Path(str(folder or "")), rels, file, outside=outside)
 
-    def git_stamp(self, folder: str) -> dict:
+    def git_stamp(self, folder: str, repo: str = "", files=()) -> dict:
         """The folder's git state as a fingerprint (story 318A): the page asks every two
         seconds and reads the chip, Changes and History again only when it moves. A folder of
-        several repositories: they're found again at most once a minute."""
+        several repositories: they're found again at most once a minute. `files`: the ones
+        Changes shows (of `repo`), their own fingerprint, as "seen" in git_op's "status"."""
         root = Path(str(folder or ""))
         if not root.is_dir():
             return {"ok": False}
@@ -1475,7 +1476,9 @@ class Codoh:
                 kept = (now, [root / r["rel"] for r in found or [] if r.get("rel")])
                 self._repos_cache[key] = kept
             repos = kept[1]
-        return {"ok": True, "stamp": git.stamp(root, repos)}
+        shown = self._repo_dir(root, repo) if files else None
+        seen = git.files_stamp(git.top(shown), list(files)[:2000]) if shown else ""
+        return {"ok": True, "stamp": git.stamp(root, repos), "seen": seen}
 
     def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
         from codoh.engine import workspace

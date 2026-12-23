@@ -1,6 +1,7 @@
 """The project folder's git state for Codoh's header and Changes panel: the branch, what
 changed, and each file's diff. Nothing is changed in the repository."""
 
+import hashlib
 import logging
 import os
 import shutil
@@ -150,6 +151,18 @@ def stamp(folder: Path, repos=()) -> str:
             except OSError:
                 parts.append("-")
     return "|".join(parts)
+
+
+def files_stamp(folder: Path, names) -> str:
+    """The same for these files, named from the repository's top: an edit changes it."""
+    parts = []
+    for name in names:
+        try:
+            st = os.stat(Path(folder) / name) if not Path(name).drive else None
+        except OSError:
+            st = None
+        parts.append(f"{st.st_mtime_ns}:{st.st_size}" if st else "-")
+    return hashlib.blake2b("|".join(parts).encode(), digest_size=8).hexdigest() if parts else ""
 
 
 _STATUS = {
@@ -325,6 +338,7 @@ def _nested(root: Path, max_depth: int, limit: int):
 __all__ = [
     "changes",
     "diff",
+    "files_stamp",
     "find_repos",
     "git_dir",
     "info",

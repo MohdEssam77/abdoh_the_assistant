@@ -538,8 +538,9 @@ class CodohApi:
         names = [str(r or "") for r in rels or [""]]
         return self._manager.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
 
-    def codoh_git_stamp(self, folder: str) -> dict:
-        return self._manager.git_stamp(str(folder or ""))
+    def codoh_git_stamp(self, folder: str, repo: str = "", files=None) -> dict:
+        names = [str(f) for f in files or []]
+        return self._manager.git_stamp(str(folder or ""), str(repo or ""), names)
 
     def codoh_read_doc(self, folder: str, path: str) -> dict:
         return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)

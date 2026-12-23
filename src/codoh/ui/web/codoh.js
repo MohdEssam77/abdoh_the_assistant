@@ -4009,8 +4009,11 @@
   async function gitMoved() {
     const folder = C.chat.folder;
     const now = Date.now();
-    const res = await call("codoh_git_stamp", folder);
+    const scm = C.changesOpen && C.inspectorTab === "changes" && C.changesFolder === folder ? C.scm : null;
+    const shown = scm ? [...scm.staged, ...scm.unstaged, ...scm.untracked, ...scm.conflicts].map((f) => f.path) : [];
+    const res = await call("codoh_git_stamp", folder, C.activeRepo, shown);
     if (!res || !res.ok || !C.chat || C.chat.folder !== folder) return;
+    if (shown.length && scm === C.scm && scm.seen !== res.seen) await loadScm();  // one of its files was edited
     const before = C.gitStamps[folder];
     const due = C.gitForce || now - (C.gitLooked[folder] || 0) > 30000;
     C.gitForce = false;
@@ -5529,15 +5532,22 @@
         : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
     const pair = await pictureChange(f.path, { staged, orig: f.orig || "" }, C.activeRepo || "");
+    const shown = (text) => {  // already there: it stays as it is, with your place and what you selected
+      if (C.scmSel !== picked) return true;  // another file was clicked meanwhile
+      const now = [full, staged, f.state, text, pair ? pair.outerHTML : ""].join("\n"), same = box._shown === now && box.childElementCount > 0;
+      box._shown = now;
+      return same;
+    };
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
-      if (C.scmSel !== picked) return;  // another file was clicked meanwhile
-      box.replaceChildren(headRow, ...changeNodes(pair, (result && result.diff) || "", full));
+      const text = (result && result.diff) || "";
+      if (!shown(text)) box.replaceChildren(headRow, ...changeNodes(pair, text, full));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
-    if (C.scmSel !== picked) return;
-    const lines = ((r && r.ok && r.text) || "").split("\n");
+    const text = (r && r.ok && r.text) || "";
+    if (shown(text)) return;
+    const lines = text.split("\n");
     const hunks = [];
     for (const line of lines) {
       if (line.startsWith("@@")) hunks.push([line]);
@@ -6361,6 +6371,8 @@
         return true;
       });
     }
+    // an edit or a command may have changed files: the chip and Changes look again at their next turn
+    if (!first && result.items.some((i) => i.kind === "tool" && ["edit", "write", "command"].includes(i.kind_of) && i.status !== "running")) C.gitForce = true;
     const before = new Map(result.items.map((item) => [item.id, C.items.get(item.id)]));
     for (const item of result.items) C.items.set(item.id, item);
     const sideParents = new Set();

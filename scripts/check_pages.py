@@ -1389,7 +1389,8 @@ SLOW_GIT = """([folder, ms, file]) => {
 
 async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Changes, read while you go on: what git says about one project never shows at another,
-    and a commit message you're writing keeps the cursor."""
+    a commit message you're writing keeps the cursor, and an edit made elsewhere shows by
+    itself, while a difference that's the same isn't drawn again."""
     found: list[str] = []
     async with gate:
         context = await browser.new_context(viewport={"width": 1700, "height": 860})
@@ -1408,8 +1409,14 @@ async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, s
             await page.keyboard.type("empty days")
             if (text := await box.input_value()) != "fix: empty days":
                 found.append(f"the commit message says {text!r}")
+            row = page.locator(".cx-scm-file", has_text="forecast.ts")
+            await page.evaluate("document.querySelector('.cx-hunk').dataset.mine = 1")
+            await page.evaluate("codohDemoEdit()")
+            await row.get_by_text("+12").wait_for()
+            if not await page.locator(".cx-hunk[data-mine]").count():
+                found.append("the same difference was drawn again")
             await page.evaluate(SLOW_GIT, ["weather-app", 400, "src/forecast.ts"])
-            await page.locator(".cx-scm-file", has_text="forecast.ts").click()
+            await row.click()
             await page.locator(".cx-scm-file", has_text="DayCard.tsx").click()
             await page.wait_for_timeout(600)
             if "DayCard" not in (name := await page.locator(".cx-diff-name").inner_text()):
