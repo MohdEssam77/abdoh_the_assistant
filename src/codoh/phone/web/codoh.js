@@ -1389,8 +1389,10 @@ window.PhoneCodoh = (() => {
     try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { toast("Couldn't copy."); }
   }
 
+  /* The message that didn't work: not one that still waits in the queue, or was only noted. */
+  const NOT_ASKED = ["queued", "not_sent", "noted", "deciding", "answering", "answered"];
   function retry() {
-    const last = [...P.order].reverse().map((i) => P.items.get(i)).find((i) => i && i.kind === "user");
+    const last = [...P.order].reverse().map((i) => P.items.get(i)).find((i) => i && i.kind === "user" && !i.answer_to && !NOT_ASKED.includes(i.state));
     if (last) send(last.text, "", false, last.attachments || []);
   }
 

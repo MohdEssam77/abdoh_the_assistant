@@ -148,7 +148,7 @@ class CodohStore:
             return index
         chats = (self.load(path.stem) for path in (self.root / "chats").glob("*.json"))
         index = {chat["id"]: _row(chat) for chat in chats if chat}
-        if index:
+        if len(index) > 1:  # (one: the very first chat)
             log.warning("The list of chats couldn't be used: made again from %d chats", len(index))
             _write(self.root / "index.json", index)
         return index

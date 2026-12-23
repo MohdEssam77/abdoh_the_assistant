@@ -120,3 +120,16 @@ def test_without_codoh_claude_has_no_such_action(tmp_path):
     from abdoh.config import Config
 
     assert "ACTION codoh_state:" in system_prompt(Config())
+
+
+def test_a_message_still_waiting_isnt_reported_as_said(tmp_path):
+    """Its AI hasn't got it yet, so it isn't one it left unanswered."""
+    world = World(tmp_path)
+    chat_id = world.chat()
+    world.codoh.send(chat_id, "Fix the form")
+    world.codoh.send(chat_id, "then run the tests")
+    chat = world.codoh._chat(chat_id)
+    chat.items.append({"id": "q", "kind": "user", "text": "then run the tests", "state": "queued"})
+    text = report(world.codoh, "what's Codoh doing?")
+    assert "User: Fix the form" in text and "User: then run the tests" not in text
+    assert 'wait, sent when this reply ends: "then run the tests"' in text
