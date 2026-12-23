@@ -162,6 +162,41 @@ def test_a_discard_comes_back_however_git_shows_differences(repo, tmp_path):
     assert (repo / "notes.md").read_text(encoding="utf-8") == "# Notes\nmine\n"
 
 
+def test_discard_all_takes_all_of_many_files(repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(gitops, "MAX_LISTED", 5)  # what the page shows (500)
+    monkeypatch.setattr(gitops, "ARGS_CHARS", 60)  # a few names fill a command
+    names = [f"file number {n:02}.txt" for n in range(12)]
+    for name in names:
+        (repo / name).write_text("old\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "many")
+    for name in names:
+        (repo / name).write_text("mine\n", encoding="utf-8")
+        (repo / f"new {name}").write_text("new\n", encoding="utf-8")
+    seen = gitops.status(repo, 5)
+    assert len(seen["unstaged"]) == len(seen["untracked"]) == 5
+    assert seen["unstaged_total"] == seen["untracked_total"] == 12
+    assert do(repo, tmp_path, "stage", paths=names)["ok"]
+    assert do(repo, tmp_path, "unstage", paths=names)["ok"]
+    done = do(repo, tmp_path, "discard", all=True)
+    assert done["ok"] and done["count"] == 24
+    assert git(repo, "status", "--porcelain") == ""
+    assert do(repo, tmp_path, "undo_discard", key=done["undo"])["ok"]
+    assert len(git(repo, "status", "--porcelain").splitlines()) == 24
+
+
+def test_a_file_that_cant_be_kept_is_said_and_nothing_is_thrown_away(repo, tmp_path, monkeypatch):
+    (repo / "mine.txt").write_text("mine\n", encoding="utf-8")
+
+    def full(src, dst):
+        raise OSError(28, "No space left on device", str(dst))
+
+    monkeypatch.setattr(gitops.shutil, "copy2", full)
+    done = do(repo, tmp_path, "discard", all=True)
+    assert not done["ok"] and "No space left" in done["error"]
+    assert (repo / "mine.txt").exists()
+
+
 def test_one_file_is_discarded_and_only_twenty_are_kept(repo, tmp_path):
     app = tmp_path / "app"
     for n in range(22):

@@ -29,6 +29,7 @@ SECONDS = 20  # local operations
 NETWORK_SECONDS = 120  # push, pull, fetch
 KEEP_DISCARDS = 20
 MAX_LISTED = 500
+ARGS_CHARS = 24_000  # file names in one command: Windows takes a line of 32,767 characters
 # A diff that can be put back exactly, whatever the user's git says about showing one: no
 # colours, a/ and b/ before the names, and a Word file or a PDF as itself, not as its text (Git
 # for Windows shows those that way).
@@ -187,6 +188,19 @@ def _rels(folder: Path, paths) -> list[str]:
     return found
 
 
+def _batches(names: list[str]):
+    """These file names in groups that each fit in one command."""
+    some, size = [], 0
+    for name in names:
+        if some and size + len(name) + 3 > ARGS_CHARS:
+            yield some
+            some, size = [], 0
+        some.append(name)
+        size += len(name) + 3
+    if some:
+        yield some
+
+
 def check_branch(folder: Path, name: str) -> str:
     name = str(name or "").strip()
     if not name or name.startswith("-"):
@@ -238,8 +252,9 @@ def _in_progress(folder: Path) -> str:
     return ""
 
 
-def status(folder: Path) -> dict:
-    """The repository now: branch, upstream, ahead/behind, and its files in four groups."""
+def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
+    """The repository now: branch, upstream, ahead/behind, and its files in four groups (at most
+    `limit` of each, with how many there are; None: all of them)."""
     text = _out(folder, "status", "--porcelain=v2", "--branch", "-z", "-uall")
     out = {"ok": True, "branch": "", "detached": False, "upstream": "", "ahead": 0, "behind": 0,
            "staged": [], "unstaged": [], "untracked": [], "conflicts": [],
@@ -285,16 +300,17 @@ def status(folder: Path) -> dict:
             out["conflicts"].append({"path": path, "state": "conflict", "code": "U",
                                      "added": 0, "removed": 0})  # fmt: skip
         elif line.startswith("? "):
-            path = line[2:]
-            added = _lines(Path(folder) / path)
             out["untracked"].append(
-                {"path": path, "state": "new", "code": "U", "added": added, "removed": 0}
+                {"path": line[2:], "state": "new", "code": "U", "added": 0, "removed": 0}
             )
     if out["detached"]:
         out["branch"] = _out(folder, "rev-parse", "--short", "HEAD", check=False).strip() or "HEAD"
     for key in ("staged", "unstaged", "untracked", "conflicts"):
         out[f"{key}_total"] = len(out[key])
-        out[key] = out[key][:MAX_LISTED]
+        out[key] = out[key][:limit]
+    if limit is not None:  # only for the ones that are shown: it reads the file
+        for f in out["untracked"]:
+            f["added"] = _lines(Path(folder) / f["path"])
     out["state"] = _in_progress(folder)
     out["stashes"] = stash_list(folder)["stashes"]
     out["remotes"] = [r for r in _out(folder, "remote", check=False).split() if r]
@@ -319,16 +335,18 @@ def stage(folder: Path, paths=None, all: bool = False) -> dict:
     if all:
         _run(folder, "add", "-A")
     else:
-        _run(folder, "add", "-A", "--", *_rels(folder, paths))
+        for some in _batches(_rels(folder, paths)):
+            _run(folder, "add", "-A", "--", *some)
     return {"ok": True}
 
 
 def unstage(folder: Path, paths=None, all: bool = False) -> dict:
-    names = None if all else _rels(folder, paths)
-    if _has_head(folder):
-        _run(folder, "reset", "-q", "HEAD", "--", *(names or ["."]))
-    else:  # before the first commit there's no HEAD to go back to
-        _run(folder, "rm", "--cached", "-r", "-q", "--", *(names or ["."]))
+    has_head = _has_head(folder)
+    for some in _batches(["."] if all else _rels(folder, paths)):
+        if has_head:
+            _run(folder, "reset", "-q", "HEAD", "--", *some)
+        else:  # before the first commit there's no HEAD to go back to
+            _run(folder, "rm", "--cached", "-r", "-q", "--", *some)
     return {"ok": True}
 
 
@@ -350,7 +368,7 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     are deleted. What was thrown away is kept first (a patch and copies of the new files) so
     `undo_discard` can put it back."""
     folder = Path(folder).resolve()
-    now = status(folder)
+    now = status(folder, limit=None)
     states: dict[str, str] = {}
     for f in now["unstaged"] + now["staged"]:
         states.setdefault(f["path"], "tracked")
@@ -376,10 +394,10 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     key = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     keep = _discard_root(app_dir) / key
     (keep / "files").mkdir(parents=True, exist_ok=True)
-    patch = ""
-    if tracked and _has_head(folder):
-        patch = _patch(folder, "HEAD", "--binary", "--", *tracked)
-    (keep / "patch.diff").write_bytes(_bytes(patch))
+    has_head = _has_head(folder)
+    with open(keep / "patch.diff", "wb") as patch:
+        for some in _batches(tracked) if has_head else ():
+            patch.write(_bytes(_patch(folder, "HEAD", "--binary", "--", *some)))
     for name in fresh:
         src = folder / name
         if src.is_file():
@@ -389,14 +407,10 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     (keep / "meta.json").write_text(json.dumps({"folder": str(folder), "tracked": tracked,
                                                 "new": fresh, "time": time.time()}),
                                     encoding="utf-8")  # fmt: skip
-    if tracked:
-        if _has_head(folder):
-            _run(folder, "checkout", "-q", "HEAD", "--", *tracked)
-        else:
-            _run(folder, "checkout", "-q", "--", *tracked)
-    added = [n for n in fresh if states[n] == "added"]
-    if added:
-        _run(folder, "rm", "--cached", "-q", "-f", "--", *added)
+    for some in _batches(tracked):
+        _run(folder, "checkout", "-q", *(["HEAD"] if has_head else []), "--", *some)
+    for some in _batches([n for n in fresh if states[n] == "added"]):
+        _run(folder, "rm", "--cached", "-q", "-f", "--", *some)
     for name in fresh:
         try:
             (folder / name).unlink()
@@ -788,3 +802,7 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
         return ops[op]()
     except GitFailed as e:
         return {"ok": False, "error": e.error, "hint": e.hint, "code": e.code}
+    except OSError as e:  # a full disk, or a file another program holds
+        log.warning("Codoh: git %s in %s didn't work: %s", op, folder.name, e)
+        why = f"{e.strerror or e}{f': {e.filename}' if e.filename else ''}"
+        return {"ok": False, "error": f"That didn't work: {why}", "hint": "", "code": ""}
