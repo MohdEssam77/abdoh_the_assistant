@@ -103,7 +103,7 @@ def test_claude_code_gets_it_in_its_instructions_and_with_each_message(tmp_path)
         def flush(self):
             pass
 
-    session = type("S", (), {"proc": type("P", (), {"stdin": Pipe()})()})()
+    session = type("S", (), {"proc": type("P", (), {"stdin": Pipe()})(), "told": ""})()
     brain._send(session, "what mode is on")
     assert "mode on: Movie" in sent[0] and "what mode is on" in sent[0]
 

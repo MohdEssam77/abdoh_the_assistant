@@ -390,6 +390,31 @@ def test_the_plan_reuses_apart_session_and_rotates_on_model_change(tmp_path):
     plan.brain.close()
 
 
+def test_the_plan_is_told_what_you_connect_while_it_runs(tmp_path):
+    from abdoh.roles.store import RoleStore
+
+    asked = []
+
+    def prompt(server, params):
+        asked.append(params["prompt"][0]["text"])
+        server.update(
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ok"}},
+            session=params["sessionId"],
+        )
+
+    fake = FakeAgy(prompt)
+    plan = Plan(tmp_path, fake)
+    "".join(plan.brain.stream("hello"))
+    roles = RoleStore(plan.cfg.app_dir / "roles.yaml")
+    roles.save_item({"name": "Pirate", "instructions": "Talk like a pirate."})
+    "".join(plan.brain.stream("be my pirate"))
+    "".join(plan.brain.stream("thanks"))
+    assert "<abdoh_instructions>" in asked[0] and "Pirate" not in asked[0]
+    assert "Pirate" in asked[1] and "<abdoh_instructions>" not in asked[1]
+    assert asked[1].endswith("be my pirate") and "Pirate" not in asked[2]
+    plan.brain.close()
+
+
 def test_just_after_abdoh_starts_an_installed_plan_counts(app_dir, monkeypatch):
     later = []
     fake = FakeAgy()

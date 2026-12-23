@@ -552,6 +552,12 @@ INSTRUCTIONS = """
 
 The user's own instructions for you (follow them unless they ask for something unsafe):
 {text}"""
+# For a conversation that stays open, with its next message (added_since).
+ADDED = """(Since this conversation began, something was connected or changed: these lines are now \
+part of your instructions from Abdoh, like the ones you have.)
+{lines}
+
+"""
 
 
 def _platform() -> str:
@@ -726,6 +732,21 @@ def stamp(prompt: str, now: datetime | None = None, state: str = "") -> str:
     return f"[{_date(now)}, {_time(now)}{extra}]\n{prompt}"
 
 
+def added_since(before: str, now: str) -> str:
+    """What Abdoh's instructions got since a conversation that stays open began (Claude Code, the
+    Gemini plan): a service the user just connected, a new role. It goes with the next message,
+    so "any new WhatsApps?" works right after linking WhatsApp. "" when nothing was added."""
+    if before == now:
+        return ""
+    import difflib
+
+    old, new = before.splitlines(), now.splitlines()
+    changes = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    lines = [line for kind, _, _, start, end in changes if kind in ("insert", "replace")
+             for line in new[start:end] if line.strip()]  # fmt: skip
+    return ADDED.format(lines="\n".join(lines)) if lines else ""
+
+
 def stamped_user(
     prompt: str,
     state: str = "",
@@ -769,6 +790,7 @@ def _prompt_cache_key(
     about: str,
     work: str,
     codoh: bool,
+    chats: str,
 ) -> tuple:
     app = cfg.app_dir
     files = (
@@ -798,6 +820,7 @@ def _prompt_cache_key(
         about,
         work,
         bool(codoh),
+        chats,
     )
 
 
@@ -830,9 +853,9 @@ def system_prompt(
     now = now or datetime.now()
     now_key = "" if stamped else f"{_date(now)}|{_time(now)}"
     include_codoh = _codoh_available() if codoh is None else bool(codoh)
-    cache_key = _prompt_cache_key(
-        cfg, web, now_key, home, folders, only, stamped, connectors, about, work, include_codoh
-    )
+    chats = _chat_apps()  # (in memory: an app linked, or its permission changed, while it runs)
+    cache_key = _prompt_cache_key(cfg, web, now_key, home, folders, only, stamped, connectors,
+                                  about, work, include_codoh, chats)  # fmt: skip
     with _PROMPT_CACHE_LOCK:
         cached = _PROMPT_CACHE.get(cache_key)
         if cached is not None:
@@ -873,7 +896,7 @@ def system_prompt(
         if cfg.claude.allow_screen
         else "",
         logs=LOGS if cfg.claude.allow_logs else "",
-        google=_google(cfg, connectors) + _abdoh_connectors(cfg) + _chat_apps(),
+        google=_google(cfg, connectors) + _abdoh_connectors(cfg) + chats,
         show=SHOW,
         background=BACKGROUND,
         browser=BROWSER_PROMPT,

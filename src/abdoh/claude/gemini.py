@@ -35,6 +35,7 @@ from abdoh.claude.brain import (
     UNREACHABLE,
     Brain,
     BrainError,
+    added_since,
     connection_error,
     image_type,
     stamped_user,
@@ -319,6 +320,7 @@ class GeminiPlanBrain(Brain):
         self._main_turns = 0
         self._main_model = ""
         self._main_folder = None
+        self._main_told = ""  # the instructions the main conversation has
         self._main_last_at = 0.0
         self._main_active = False
         self._raw_sessions: set[str] = set()  # tool-free apart(raw=True) sessions
@@ -566,6 +568,10 @@ class GeminiPlanBrain(Brain):
                 else:
                     sid, first_turn = self._acquire_main_session(agent)
                     self._main_active = True
+                    rules = self.instructions()
+                    if not first_turn:  # connected or changed since it began: it's told now
+                        prompt = added_since(self._main_told, rules) + prompt
+                    self._main_told = rules
                 blocks = self.blocks(prompt, image_png, agent.takes_images(), first_turn=first_turn)
             except AppServerError as e:
                 errored = True

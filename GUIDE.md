@@ -1439,8 +1439,8 @@ keys, card numbers or health details unless you explicitly ask.
 - **Remember things about me** (`memory`) on that page: off, nothing new is kept and nothing is
   sent to Claude; what's there stays until you delete it.
 - It lives in `memory.yaml` in Abdoh's data folder, on this computer, and goes to Claude with
-  your requests like everything else. A new memory reaches Claude's next conversation (the one
-  that's open already knows, it just saved it).
+  your requests like everything else. What you add on the page counts from your next words on
+  (the same goes for a service you connect, a chat app you link, or a new role or mode).
 - "Remember that" is Claude's to understand: after it **did** something, the steps become a
   command; after you told it something, it's remembered; when it could be either, it asks.
 - While memory is on, requests that took several actions are noted in `repeats.json`, so Abdoh

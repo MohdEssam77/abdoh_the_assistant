@@ -536,6 +536,35 @@ def test_same_setup_keeps_the_conversation_only_if_nothing_changed(tmp_path):
     brain.close()
 
 
+def test_what_you_connect_while_it_runs_is_told_with_your_next_words(tmp_path):
+    """The conversation is started ahead of time: right after linking WhatsApp, Claude said it
+    couldn't read it."""
+    from abdoh import chat_apps
+    from abdoh.chat_apps import ChatApps, FakeChatApp
+
+    phone = FakeChatApp("whatsapp", linked=False)
+    hub = ChatApps(tmp_path, {"whatsapp": lambda: phone})
+    chat_apps.set_current(hub, None)
+    popen = FakePopen(turn("Hi."), turn("Two."), turn("Done."))
+    brain = make_brain(tmp_path, popen)
+    try:
+        "".join(brain.stream("hello"))
+        hub.understood("whatsapp")
+        hub.link("whatsapp")
+        phone.link()
+        "".join(brain.stream("any new WhatsApps?"))
+        "".join(brain.stream("thanks"))
+        first, second, third = popen.procs[0].stdin.prompts
+        assert first == "hello" and third == "thanks"  # said once, and only when there's news
+        assert "ACTION chat: read" in second and second.endswith("any new WhatsApps?")
+        assert len(second) < 3500  # what's new, not the whole instructions again
+        assert len(popen.procs) == 1  # the same conversation goes on
+        assert brain.same_setup(make_brain(tmp_path, popen))  # also when a setting is saved
+    finally:
+        chat_apps.set_current(None, None)
+        brain.close()
+
+
 def test_tools_are_reported_as_activity(tmp_path):
     tool = json.dumps(
         {
