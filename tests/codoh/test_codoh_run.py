@@ -51,6 +51,21 @@ def quiet(monkeypatch):
     return said
 
 
+def test_codoh_starts_with_a_damaged_settings_file_and_says_so(tmp_path, quiet, monkeypatch):
+    """Nothing at all happened when you opened it: the error came before anything could be shown."""
+    home = tmp_path / "app"
+    home.mkdir()
+    (home / "config.yaml").write_bytes(b"\0" * 60)
+    monkeypatch.setattr(cli, "setup_logging", lambda *args, **kw: None)  # not the real log
+    monkeypatch.setattr(cli, "LOCK_DIR", tmp_path / "state")
+    monkeypatch.setattr(cli, "_default_phone_server", lambda *args: None)
+    monkeypatch.setattr(cli, "_default_ipc_server", lambda *args: Link(*args, lambda manager: None))
+    assert cli.main(["--app-dir", str(home), "run", "--headless"]) == 0
+    assert quiet == [cli.SETTINGS_RENEWED]
+    (kept,) = home.glob("config.yaml.damaged-*")
+    assert kept.read_bytes() == b"\0" * 60 and not (home / "config.yaml").exists()
+
+
 def test_codoh_starts_tells_and_stops(tmp_path, quiet):
     cfg = CodohConfig(app_dir=tmp_path / "app", phone=True)
     made: dict = {}

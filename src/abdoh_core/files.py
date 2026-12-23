@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import itertools
 import json
 import locale
 import logging
@@ -78,19 +79,53 @@ def read_saved(path: Path, default: Any = None, parse: Callable[[str], Any] = js
 
 
 def keep_aside(path: Path) -> Path | None:
-    """A copy of a file that couldn't be used, beside it: "<name>.damaged-<date>" (the first of
-    a day). None when there's nothing in it, or no copy could be made."""
+    """A copy of a file that couldn't be used, beside it: "<name>.damaged-<date>" (with a number
+    when that day's is another). None when there's nothing in it, or no copy could be made."""
     path = Path(path)
-    kept = path.with_name(f"{path.name}.damaged-{date.today():%Y-%m-%d}")
+    name = f"{path.name}.damaged-{date.today():%Y-%m-%d}"
     try:
-        if not path.stat().st_size:
+        data = path.read_bytes()
+        if not data:
             return None
-        if not kept.exists():
-            shutil.copy2(path, kept)
-        return kept
+        for n in itertools.count(1):
+            kept = path.with_name(name if n == 1 else f"{name}-{n}")
+            if not kept.exists():
+                shutil.copy2(path, kept)
+                return kept
+            if kept.read_bytes() == data:
+                return kept
     except OSError:
         log.warning("Couldn't keep a copy of %s", path, exc_info=True)
         return None
+
+
+def read_settings(path: Path, broken: list | None = None) -> dict:
+    """What's in config.yaml. Damaged, it's an error (someone may just be editing it); but as an
+    app starts, that goes into `broken`, and the app starts with the standard settings."""
+    import yaml
+
+    try:
+        found = yaml.safe_load(read_text(path)) if Path(path).exists() else None
+        if not isinstance(found, dict | None):
+            raise ValueError(f"{Path(path).name} has no settings in it")
+        return found or {}
+    except Exception as e:
+        if broken is None:
+            raise
+        broken.append(e)
+        return {}
+
+
+def renew_settings(path: Path, broken: list) -> bool:
+    """The app started without its damaged settings file: that's kept beside it, to make room
+    for a new one. False when there was nothing wrong with it."""
+    if not broken:
+        return False
+    kept = keep_aside(path)
+    if kept is not None:
+        Path(path).unlink(missing_ok=True)
+        log.warning("Started with the standard settings; the old file is kept as %s", kept)
+    return True
 
 
 def _short(e: Exception) -> str:

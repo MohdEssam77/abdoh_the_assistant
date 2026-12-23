@@ -2334,6 +2334,11 @@ hear me?" or "check your logs, did anything go wrong today?", and Claude reads t
 time, with how Abdoh is meant to work, and explains it (Permissions → **Read its own log**,
 `claude.allow_logs`). **Ask Abdoh what happened** under the log asks it for you.
 
+**"My settings file was damaged", or a list is empty.** Abdoh and Codoh start without a file they
+can't use, and keep it beside the new one: look for `config.yaml.damaged-<date>`,
+`routines.yaml.damaged-<date>`, ... in `%APPDATA%\Abdoh` (Codoh: `%APPDATA%\Codoh`). To use it
+again, quit the app, repair it and give it its old name back.
+
 **Abdoh doesn't wake up.** The window's `Wake word:` line shows which engine is used. With your
 openWakeWord model, lower `wake_word_threshold`. If it says **Hotkey only**, the model couldn't
 start: the log says why. `python -m abdoh listen-once` should print your request.

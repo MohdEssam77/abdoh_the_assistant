@@ -2,9 +2,11 @@
 one takes the old one's place, so a power cut or a full disk never costs the user a list."""
 
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
+import yaml
 
 from abdoh.brief import Brief
 from abdoh.browser.vault import SiteVault
@@ -221,6 +223,37 @@ def test_a_file_of_yours_is_read_whatever_wrote_it(tmp_path, monkeypatch, name, 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.replace("\n", "\r\n").encode(written_as))
     assert read(tmp_path) == expected
+
+
+DAMAGED = {"zeros": b"\0" * 90, "half a line": b'tts_rate: 190\nlanguages: ["en"\nhotkey: "ct',
+           "no settings": b"just some words\n"}  # fmt: skip
+
+
+@pytest.mark.parametrize("left", DAMAGED.values(), ids=DAMAGED)
+@pytest.mark.parametrize("load", [load_config, codoh_config], ids=["abdoh", "codoh"])
+def test_an_app_starts_with_a_damaged_settings_file(tmp_path, load, left):
+    standard = load(tmp_path / "new")
+    path = tmp_path / "config.yaml"
+    path.write_bytes(left)
+    with pytest.raises((ValueError, yaml.YAMLError)):
+        load(tmp_path)  # while it runs, you may just be editing it: nothing is replaced
+    assert path.read_bytes() == left
+    broken = []
+    cfg = load(tmp_path, broken=broken)
+    assert cfg.tts_rate == standard.tts_rate and len(broken) == 1
+    assert files.renew_settings(path, broken)
+    (kept,) = tmp_path.glob("config.yaml.damaged-*")
+    assert kept.read_bytes() == left
+    assert replace(load(tmp_path), app_dir=standard.app_dir) == standard
+    assert not files.renew_settings(path, [])
+
+
+def test_every_damaged_file_is_kept(tmp_path):
+    path = tmp_path / "a.json"
+    for text in ("{1", "{2", "{1", "{2"):
+        path.write_text(text)
+        files.read_saved(path)
+    assert sorted(p.read_text() for p in tmp_path.glob("a.json.damaged-*")) == ["{1", "{2"]
 
 
 def test_a_letter_cut_in_half_costs_only_that_letter():
