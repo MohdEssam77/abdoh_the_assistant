@@ -573,13 +573,21 @@ class Connectors:
                       force=True)  # fmt: skip
                 self._forget_client(item["id"])
                 return work(self._client(item))
-        except (McpAuthError, McpError) as e:
-            if isinstance(e, McpAuthError) or e.auth:
-                self._update(item["id"], status="sign in", error="Sign in again.")
-                raise ConnectorError(f"{name} needs you to sign in again: open Connectors.") from e
+        except McpAuthError as e:
+            if e.later:
+                self._update(item["id"], status="unreachable", error=str(e))
+                raise ConnectorError(f"{name} can't be reached now.") from e
+            raise self._signed_out(item) from e
+        except McpError as e:
+            if e.auth:
+                raise self._signed_out(item) from e
             if not e.status or e.status >= 500:
                 self._update(item["id"], status="unreachable", error=str(e))
             raise ConnectorError(str(e)) from e
+
+    def _signed_out(self, item: dict) -> ConnectorError:
+        self._update(item["id"], status="sign in", error="Sign in again.")
+        return ConnectorError(f"{item['name']} needs you to sign in again: open Connectors.")
 
     def check(self, cid: str) -> dict:
         """Ask it for its tools again: is it working? {"ok", "error"}."""

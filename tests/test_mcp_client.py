@@ -41,6 +41,7 @@ class Fake:
         self.answers = {}  # tool → what it answers (else "ran <tool> <arguments>")
         self.registered = []
         self.refreshed = 0
+        self.refresh_answer = None  # (status, body): what a refresh gets instead of a token
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -89,6 +90,8 @@ class Fake:
                                   "expires_in": fake.expires}  # fmt: skip
                         return self._send(200, json.dumps(tokens).encode())
                     fake.refreshed += 1
+                    if fake.refresh_answer:
+                        return self._send(*fake.refresh_answer)
                     return self._send(200, json.dumps({"access_token": "tok-2",
                                                        "expires_in": 3600}).encode())  # fmt: skip
                 message = json.loads(body)
@@ -253,6 +256,23 @@ def test_oauth_sign_in_register_pkce_and_refresh(fake):
     saved = []
     assert auth.fresh(kept, saved.append) == "tok-2" and server.refreshed == 1
     assert saved and saved[0]["access_token"] == "tok-2" and saved[0]["refresh_token"] == "ref-1"
+
+
+@pytest.mark.parametrize(("answer", "later"), [
+    ((400, b'{"error":"invalid_grant"}'), False),  # the sign-in itself is over
+    ((503, b'{"error":"down"}'), True),
+    ((429, b""), True),
+    ((200, b"<html>Welcome to the hotel's wifi</html>"), True),
+    (None, True),  # no internet
+])  # fmt: skip
+def test_a_sign_in_is_only_over_when_its_server_says_so(fake, answer, later):
+    server = fake()
+    url = f"http://127.0.0.1:{server.port}/token" if answer else "http://127.0.0.1:9/token"
+    server.refresh_answer = answer
+    record = {"access_token": "a", "refresh_token": "r", "expires_at": 1.0, "token_url": url}
+    with pytest.raises(auth.McpAuthError) as e:
+        auth.fresh(record, lambda r: None)
+    assert e.value.later is later and record["refresh_token"] == "r"
 
 
 def test_a_wrong_state_is_refused():

@@ -107,6 +107,37 @@ def test_oauth_sign_in_then_checked_then_refreshed_on_a_401(tmp_path, fake):
     assert c.vault.get("notes")["oauth"]["access_token"] == "tok-2"
 
 
+def signed_in(tmp_path, server, **record):
+    """A connector whose sign-in is kept, as after a sign-in in the browser."""
+    c = make(tmp_path)
+    c.open_browser = browser_for(server)
+    server.expires = 3600
+    c.add("custom", name="Notes", url=server.url, sign_in="oauth")
+    assert wait_for(lambda: (c.get("notes") or {}).get("status") == "connected")
+    c.vault.put("notes", {"oauth": {**c.vault.get("notes")["oauth"], **record}})
+    c._forget_client("notes")
+    return c
+
+
+def test_no_internet_for_a_moment_isnt_the_end_of_a_sign_in(tmp_path, fake):
+    """Before: "Sign in again", and the AI didn't use it for up to six hours."""
+    server = fake(token="tok-1")
+    c = signed_in(tmp_path, server, expires_at=1.0)  # it ran out over night
+    server.token, server.refresh_answer = "tok-2", (503, b"")
+    with pytest.raises(cn.ConnectorError, match="can't be reached now"):
+        c.call("notes", "search")
+    assert c.get("notes")["status"] == "unreachable"
+
+    server.refresh_answer = None  # it's back
+    assert c.call("notes", "search")["text"].startswith("ran search")
+    assert c.get("notes")["status"] == "connected"
+
+    server.token, server.refresh_answer = "tok-3", (400, b'{"error":"invalid_grant"}')
+    with pytest.raises(cn.ConnectorError, match="sign in again"):
+        c.call("notes", "search")
+    assert c.get("notes")["status"] == "sign in"
+
+
 def test_status_follows_what_happens(tmp_path, fake):
     server = fake()
     c = make(tmp_path)
