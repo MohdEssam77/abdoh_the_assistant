@@ -1486,6 +1486,10 @@ async function start() {
   reportFocus();
   poll();
   setTimeout(() => checkUpdate(false), 5000);
+  setInterval(async () => {  // Abdoh runs for weeks; one it told you about doesn't come back by itself
+    const update = await call("check_update", false);
+    if (update && update.available && !(App.update && App.update.version === update.version)) showUpdate(update);
+  }, 6 * 3600 * 1000);
   setTimeout(() => { if ($("#banner").hidden) checkMicVolume(); }, 2500);
 }
 

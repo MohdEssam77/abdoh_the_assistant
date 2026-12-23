@@ -1263,9 +1263,12 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
         page.on("pageerror", lambda error: found.append(f"Codoh update: script error: {error}"))
         await page.goto(f"{at['codoh']}?demo&update", wait_until="networkidle")
         await page.evaluate(SETTLED)
-        await page.evaluate("window.openCodohSettings('general')")
+        try:  # it looked by itself: its name says so, a click leads to Install
+            await page.click(".cx-brand .cx-update:has-text('Update to 9.9.9')", timeout=8000)
+        except Exception:
+            found.append("Codoh doesn't say by itself that a newer version is out")
+            await page.evaluate("window.openCodohSettings('general')")
         await page.wait_for_selector("#st-update-row", timeout=15000)
-        await page.click("#st-update-row button:has-text('Check updates')")
         install = "#st-update-row button:has-text('Install v9.9.9')"
         await page.wait_for_selector(install, timeout=8000)
         await page.click(install)

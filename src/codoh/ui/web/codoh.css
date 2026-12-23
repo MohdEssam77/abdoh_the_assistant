@@ -39,6 +39,16 @@
 .codoh.side-hidden .cx-side { display: none; }
 .cx-brand-name { flex: 1; min-width: 0; }
 .cx-brand-name small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-update {
+  display: block; max-width: 100%; height: 16px; margin: 0 0 0 -7px; padding: 0 8px; line-height: 16px; border: 0; border-radius: 999px; background: var(--accent-soft);
+  color: var(--accent-text); font: inherit; font-size: 11.5px; font-weight: 650; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cx-update:hover { filter: brightness(1.06); text-decoration: underline; }
+.cx-app-menu.has-update { position: relative; }
+.cx-app-menu.has-update::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel);
+}
 .cx-brand .cx-icon-btn { width: 26px; margin-left: -6px; }
 /* the Codoh menu moves above the chat while the chats list is hidden */
 .cx-icon-btn.cx-app-menu-head { display: none; }

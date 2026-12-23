@@ -1467,7 +1467,7 @@
   /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
      name, and above the chat while the chats list is hidden. */
   function appMenuButton(cls = "") {
-    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}${App.update ? " has-update" : ""}`, type: "button", title: "Codoh menu",
       "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
   }
 
@@ -1616,6 +1616,7 @@
     const settings = (tab) => () => window.openCodohSettings(tab);
     popover(e.currentTarget, [
       { options: [
+        App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
         { label: "Phone app", icon: "phone", run: settings("phone"),
           line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
         link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"),
@@ -1646,7 +1647,9 @@
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
-        el("div", { class: "cx-brand-name" }, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        el("div", { class: "cx-brand-name" }, el("b", {}, "Codoh"),
+          App.update ? el("button", { class: "cx-update", type: "button", title: `Codoh ${App.update.version} is out (you have ${App.version})`, onclick: () => window.openCodohSettings("general") }, `Update to ${App.update.version}`)
+            : el("small", {}, "Your coding assistant")),
         appMenuButton(),
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
@@ -6338,6 +6341,12 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    /* A newer Codoh is out (App.update): its name and its menu say so. */
+    updateFound: () => {
+      const brand = $(".cx-brand");
+      if (brand) brand.replaceWith(side().querySelector(".cx-brand"));
+      for (const button of document.querySelectorAll(".cx-app-menu")) button.classList.add("has-update");
+    },
     /* The open chat (a call is about it: call.js, story 318B). */
     chatId: () => C.chatId || "",
     /* A file in Preview (the demo's ?file=path:line, scripts/check_pages.py). */

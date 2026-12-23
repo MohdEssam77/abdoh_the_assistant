@@ -314,6 +314,10 @@ async function bootShell() {
   window.addEventListener("focus", () => { call("window_focused", true); });
   window.addEventListener("blur", () => { call("window_focused", false); });
 
+  // Codoh stays open for days: it looks for a newer version now and then (GitHub is asked once a day at most)
+  setTimeout(lookForUpdate, new URLSearchParams(location.search).has("update") ? 0 : 5000);
+  setInterval(lookForUpdate, 6 * 3600 * 1000);
+
   await call("page_shown", "codoh");
   showPage("codoh");
   refreshShellStatus();
@@ -324,6 +328,16 @@ async function bootShell() {
   };
   pollOn();
   setInterval(refreshShellStatus, 10000);
+}
+
+/* A newer Codoh is out: the line under Codoh's name and its menu say so, and Settings → General
+   installs it. */
+async function lookForUpdate() {
+  const found = await call("check_update", false);
+  if (!found || !found.available || (App.update && App.update.version === found.version)) return;
+  App.update = found;
+  if (window.CodohSettings) window.CodohSettings.setUpdate(found);
+  if (window.Codoh) window.Codoh.updateFound();
 }
 
 window.CodohShell = {

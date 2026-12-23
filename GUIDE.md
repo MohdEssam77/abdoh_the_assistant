@@ -2134,6 +2134,10 @@ the size and SHA-256 GitHub lists for it. Then Abdoh closes, a small helper inst
 (no windows, nothing to click, your choices like starting at sign-in kept) and opens the new
 Abdoh. If the download fails, **Try again**. Run from source, update with `git pull`.
 
+Codoh does the same: when a newer version is out, **Update to …** shows under its name and in its
+menu, and **Settings → General** installs it (**Look for updates** there switches the checking
+off). Both apps go on checking while they stay open.
+
 ### The download pages
 
 `docs/index.html` is Abdoh's download page: a **Download for Windows** button that always gets

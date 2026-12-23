@@ -474,3 +474,23 @@ def test_microphones_are_what_is_plugged_in_now(tmp_path: Path):
     mics = api.microphones()
     assert [d["name"] for d in mics["devices"]] == [laptop]
     assert mics["connected"] is False and mics["current"] == webcam[:31]
+
+
+def test_codoh_only_looks_for_updates_by_itself_while_thats_on(tmp_path):
+    asked = []
+
+    def newer(force=False):
+        asked.append(force)
+        return {"version": "99.0.0", "url": "https://github.com/x"}
+
+    _, _, voice, _, api = _make_api(tmp_path, check_for_update=newer)
+    try:
+        assert api.get_settings()["check_updates"] is True
+        assert api.check_update(False)["version"] == "99.0.0"
+        assert api.save_settings({"check_updates": False})["ok"]
+        assert api.get_settings()["check_updates"] is False
+        assert not api.check_update(False)["available"]  # it doesn't even ask
+        assert api.check_update(True)["available"]  # Check updates, pressed
+        assert asked == [False, True]
+    finally:
+        voice.close()
