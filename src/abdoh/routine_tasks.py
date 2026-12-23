@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from abdoh_core.files import read_saved
+
 log = logging.getLogger(__name__)
 
 ROUNDS = 8  # times the AI is asked again with what its actions found
@@ -149,13 +151,7 @@ class HeldBack:
 
     def _all(self) -> dict[str, list[Held]]:
         if self._items is None:
-            try:
-                saved = json.loads(self._path.read_text("utf-8"))
-            except FileNotFoundError:
-                saved = {}
-            except (OSError, ValueError):
-                log.warning("Couldn't read what the routines hold for your OK", exc_info=True)
-                saved = {}
+            saved = read_saved(self._path)
             self._items = {}
             for routine_id, items in (saved if isinstance(saved, dict) else {}).items():
                 read = [self._read(routine_id, i) for i in items or [] if isinstance(i, dict)]

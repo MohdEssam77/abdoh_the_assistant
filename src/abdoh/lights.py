@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -417,12 +417,11 @@ class Lamps:
         self._before_preview: dict | None = None
 
     def all(self) -> list[Lamp]:
-        try:
-            entries = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
+        entries = read_saved(self.path)
         keys = ("name", "mac", "ip", "kind")
-        return [Lamp(**{k: str(e.get(k) or "") for k in keys}) for e in entries]
+        return [Lamp(**{k: str(e.get(k) or "") for k in keys})
+                for e in (entries if isinstance(entries, list) else [])
+                if isinstance(e, dict)]  # fmt: skip
 
     def _save(self, lamps: list[Lamp]) -> None:
         write_atomic(self.path, json.dumps([asdict(lamp) for lamp in lamps], indent=2))

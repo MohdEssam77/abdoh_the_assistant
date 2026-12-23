@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -53,16 +53,6 @@ def migrate(chat: dict) -> dict:
     return chat
 
 
-def _read(path: Path, default):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return default
-    except (OSError, ValueError):
-        log.warning("Codoh: couldn't read %s", path, exc_info=True)
-        return default
-
-
 def _write(path: Path, data) -> None:
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
@@ -94,7 +84,7 @@ class CodohStore:
     # ----- folders -----
 
     def folders(self) -> list[dict]:
-        found = _read(self.root / "folders.json", [])
+        found = read_saved(self.root / "folders.json", [])
         return [f for f in found if isinstance(f, dict) and f.get("path")]
 
     def add_folder(self, path: Path) -> dict:
@@ -111,13 +101,13 @@ class CodohStore:
     # ----- the user's own Run buttons, per folder (story 311) -----
 
     def runs(self, folder: str | Path) -> list[dict]:
-        found = _read(self.root / "runs.json", {})
+        found = read_saved(self.root / "runs.json", {})
         kept = found.get(_folder_key(folder)) if isinstance(found, dict) else None
         return [r for r in kept or [] if isinstance(r, dict) and r.get("name")]
 
     def save_runs(self, folder: str | Path, runs: list[dict]) -> None:
         with self._index_lock:
-            found = _read(self.root / "runs.json", {})
+            found = read_saved(self.root / "runs.json", {})
             found = found if isinstance(found, dict) else {}
             if runs:
                 found[_folder_key(folder)] = runs
@@ -129,7 +119,7 @@ class CodohStore:
 
     def cloud_worked(self) -> dict:
         """The agents a cloud task has started for: {agent: when}."""
-        found = _read(self.root / "cloud.json", {})
+        found = read_saved(self.root / "cloud.json", {})
         return found if isinstance(found, dict) else {}
 
     def note_cloud_worked(self, agent: str) -> None:
@@ -148,7 +138,7 @@ class CodohStore:
         """Every chat's summary, the latest first."""
         from abdoh_core.ai.agents import AGENTS, agent_for
 
-        index = _read(self.root / "index.json", {})
+        index = read_saved(self.root / "index.json", {})
         found = [c for c in index.values() if isinstance(c, dict) and c.get("id")]
         for c in found:  # from before agents (or with an agent Codoh no longer has)
             if "agent" not in c:
@@ -159,14 +149,14 @@ class CodohStore:
         return sorted(found, key=lambda c: c.get("updated", 0), reverse=True)
 
     def load(self, chat_id: str) -> dict | None:
-        data = _read(self._chat_path(chat_id), None)
+        data = read_saved(self._chat_path(chat_id), None)
         return migrate(data) if isinstance(data, dict) and data.get("id") == chat_id else None
 
     def save(self, chat: dict) -> None:
         chat["updated"] = chat.get("updated") or self._clock()
         _write(self._chat_path(chat["id"]), chat)
         with self._index_lock:
-            index = _read(self.root / "index.json", {})
+            index = read_saved(self.root / "index.json", {})
             index[chat["id"]] = {**{key: chat.get(key) for key in SUMMARY},
                                  "last": last_reply(chat.get("items") or [])}  # fmt: skip
             _write(self.root / "index.json", index)
@@ -174,6 +164,6 @@ class CodohStore:
     def delete(self, chat_id: str) -> None:
         self._chat_path(chat_id).unlink(missing_ok=True)
         with self._index_lock:
-            index = _read(self.root / "index.json", {})
+            index = read_saved(self.root / "index.json", {})
             if index.pop(chat_id, None) is not None:
                 _write(self.root / "index.json", index)

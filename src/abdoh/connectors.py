@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.mcp.auth import McpAuthError, SignIn, fresh
 from abdoh_core.mcp.client import McpClient, McpError
 from abdoh_core.mcp.vault import Vault
@@ -322,13 +322,7 @@ class Connectors:
     # ----- the file -----
 
     def load(self) -> list[dict]:
-        try:
-            found = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError):
-            log.warning("Couldn't read %s", self.path, exc_info=True)
-            return []
+        found = read_saved(self.path)
         items = found.get("connectors") if isinstance(found, dict) else None
         return [i for i in items or [] if isinstance(i, dict) and i.get("id")]
 

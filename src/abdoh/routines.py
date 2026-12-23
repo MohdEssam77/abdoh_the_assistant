@@ -35,6 +35,7 @@ from typing import Any
 
 import yaml
 
+from abdoh_core.files import read_saved
 from abdoh_core.text import utf8
 
 log = logging.getLogger(__name__)
@@ -722,14 +723,8 @@ class RoutinesStore:
     # ----- kept -----
 
     def _load(self) -> list[Routine]:
-        try:
-            raw = yaml.safe_load(self.routines_path.read_text("utf-8")) or {}
-        except FileNotFoundError:
-            return []
-        except (OSError, yaml.YAMLError):
-            log.warning("Couldn't read %s: starting with no routines", self.routines_path)
-            return []
-        items = raw.get("routines", []) if isinstance(raw, dict) else []
+        raw = read_saved(self.routines_path, parse=yaml.safe_load)
+        items = (raw.get("routines") if isinstance(raw, dict) else None) or []
         return [Routine.from_dict(x) for x in items if isinstance(x, dict)][:MAX_ROUTINES]
 
     def _save(self) -> None:
@@ -743,14 +738,10 @@ class RoutinesStore:
             log.warning("Couldn't keep the routines", exc_info=True)
 
     def load_state(self, routine_id: str) -> RoutineState:
-        path = self.state_dir / f"{routine_id}.json"
-        try:
-            return RoutineState.from_dict(json.loads(path.read_text("utf-8")))
-        except FileNotFoundError:
-            return RoutineState()
-        except (OSError, ValueError, TypeError):
-            log.warning("Couldn't read what routine %s saw: starting afresh", routine_id)
-            return RoutineState()
+        def parse(text: str) -> RoutineState:
+            return RoutineState.from_dict(json.loads(text))
+
+        return read_saved(self.state_dir / f"{routine_id}.json", RoutineState(), parse)
 
     def save_state(self, routine_id: str, state: RoutineState) -> None:
         from abdoh.config import write_atomic

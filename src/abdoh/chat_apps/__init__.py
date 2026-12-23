@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -293,13 +293,7 @@ class ChatApps:
     # ----- kept -----
 
     def _load(self) -> dict[str, _Settings]:
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-        except FileNotFoundError:
-            raw = {}
-        except (OSError, ValueError):
-            log.warning("Couldn't read %s: chat apps start unlinked", self._path)
-            raw = {}
+        raw = read_saved(self._path)
         found = {}
         for app_id in APPS:
             item = raw.get(app_id) if isinstance(raw, dict) else None

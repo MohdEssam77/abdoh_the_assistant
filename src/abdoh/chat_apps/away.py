@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from abdoh.chat_apps import APPS, Chat, ChatAppError, ChatApps, Message
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -113,14 +113,11 @@ class Away:
     # ----- kept -----
 
     def _load(self) -> Period | None:
-        try:
-            data = json.loads(self._path.read_text("utf-8"))
+        def parse(text: str) -> Period | None:
+            data = json.loads(text)
             return Period(**data) if data else None
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError, TypeError):
-            log.warning("Couldn't read %s: no away period", self._path)
-            return None
+
+        return read_saved(self._path, None, parse)
 
     def _save(self) -> None:
         try:

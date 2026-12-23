@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 import yaml
 
 from abdoh.browser.policy import normalize_origin
-from abdoh_core.files import write_atomic, write_bytes
+from abdoh_core.files import read_saved, write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -182,13 +182,7 @@ class SiteVault:
         self._load()
 
     def _load(self) -> None:
-        if not self.sites_path.is_file():
-            return
-        try:
-            raw = yaml.safe_load(self.sites_path.read_text(encoding="utf-8")) or {}
-        except (OSError, yaml.YAMLError):
-            log.warning("Couldn't read browser sites.yaml", exc_info=True)
-            return
+        raw = read_saved(self.sites_path, parse=yaml.safe_load)
         entries = raw.get("sites") if isinstance(raw, dict) else raw
         if not isinstance(entries, list):
             return

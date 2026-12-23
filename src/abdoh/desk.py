@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -271,15 +271,11 @@ class Reminders:
             self._schedule(when, text, phone)
 
     def _read(self) -> list[tuple[datetime, str, str]]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+        def parse(text: str) -> list[tuple[datetime, str, str]]:
             return [(datetime.fromisoformat(d["at"]), str(d["text"]), str(d.get("for") or ""))
-                    for d in data]  # fmt: skip
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            log.warning("Couldn't read the reminders file %s", self.path, exc_info=True)
-            return []
+                    for d in json.loads(text)]  # fmt: skip
+
+        return read_saved(self.path, [], parse)
 
     def _write(self) -> None:
         data = [{"at": i["at"].isoformat(), "text": i["text"], **({"for": i["phone"]} if i["phone"]

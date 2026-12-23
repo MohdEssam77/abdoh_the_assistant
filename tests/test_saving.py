@@ -54,6 +54,7 @@ def reminders(folder):
 
 def lamps(folder):
     kept = Lamps(folder / "lamps.json", wiz=object())
+    kept.all()  # as before each change
     return lambda text: kept._save([Lamp(name=text, mac="a", ip="1", kind="x")]), kept.path
 
 
@@ -69,6 +70,7 @@ def sites(folder):
 
 def screens(folder):
     kept = Displays(folder / "displays.json", object())
+    kept._load()  # as before each change
     return lambda text: kept._save([{"id": text}]), kept.path
 
 
@@ -116,3 +118,46 @@ def test_a_list_is_whole_when_saving_it_goes_wrong(tmp_path, monkeypatch, kind):
     monkeypatch.undo()
     save("two")
     assert path.read_bytes() != before
+
+
+@pytest.mark.parametrize("kind", [watches, reminders, lamps, sites, screens, chat_apps, away])
+def test_a_damaged_list_is_kept_not_written_over(tmp_path, kind):
+    save, path = kind(tmp_path)
+    save("one")
+    damaged = path.read_bytes()[:-3] + b"\x00\x00"  # a power cut with an older Abdoh
+    path.write_bytes(damaged)
+    save, path = kind(tmp_path)  # Abdoh starts: without it, but it starts
+    save("two")
+    (kept,) = path.parent.glob(f"{path.name}.damaged-*")
+    assert kept.read_bytes() == damaged and path.read_bytes() != damaged
+
+
+def test_a_file_another_program_holds_is_waited_for(tmp_path, monkeypatch):
+    """A virus scanner or a backup has it open: reading it as empty, and saving that, would lose
+    everything in it."""
+    path = tmp_path / "phones.json"
+    files.write_atomic(path, '{"phones": [1]}')
+    naps, held = [], [PermissionError("in use")] * 3
+    monkeypatch.setattr(files.time, "sleep", naps.append)
+    real = type(path).read_text
+
+    def read_text(self, *args, **kw):
+        if held:
+            raise held.pop()
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(type(path), "read_text", read_text)
+    assert files.read_saved(path) == {"phones": [1]} and len(naps) == 3
+    held[:] = [PermissionError("in use")] * 9  # it doesn't let go
+    assert files.read_saved(path, {}) == {}
+    held.clear()
+    files.write_atomic(path, '{"phones": []}')  # what it had is still there
+    (kept,) = tmp_path.glob("phones.json.damaged-*")
+    assert kept.read_text("utf-8") == '{"phones": [1]}'
+
+
+def test_nothing_saved_yet_is_no_damage(tmp_path):
+    assert files.read_saved(tmp_path / "none.json", []) == []
+    (tmp_path / "empty.json").write_bytes(b"")
+    assert files.read_saved(tmp_path / "empty.json", []) == []
+    assert os.listdir(tmp_path) == ["empty.json"]
