@@ -29,6 +29,7 @@ class LiveText:
     def __init__(self, transcribe: Callable[[bytes], str], partials: bool = True):
         self.transcribe = transcribe
         self.partials = partials
+        self.levels: list[float] = []  # how loud each block of the recording is, measured once
         self.done = 0  # bytes of the recording already in finished pieces
         self.pieces: list[str] = []
         self.partial = ""
@@ -39,73 +40,66 @@ class LiveText:
         return " ".join(p for p in [*self.pieces, self.partial] if p).strip()
 
     def update(self, audio: bytes) -> str:
-        threshold = _threshold(audio)
+        for at in range(len(self.levels) * BLOCK, len(audio) - BLOCK + 1, BLOCK):
+            self.levels.append(rms(audio[at : at + BLOCK]))
+        threshold = _threshold(self.levels)
         while True:
-            open_ = audio[self.done :]
-            cut = _cut(open_, threshold)
+            said = self.levels[self.done // BLOCK :]  # a piece ends between two blocks
+            cut = _cut(said, threshold)
             if cut is None:
                 break
-            self._keep(open_[:cut], threshold)
-            self.done += cut
+            if _speech(said[:cut], threshold) >= 2:  # 0.2 s that sound like someone talking
+                self._keep(audio[self.done : self.done + cut * BLOCK])
+            self.done += cut * BLOCK
             self.partial, self.partial_size = "", 0
-        open_ = audio[self.done :]
-        grown = len(open_) - self.partial_size >= GROWN_SECONDS * BYTES_PER_SECOND
-        if self.partials and grown and _speech(open_, threshold) > 0:
-            self.partial = self.transcribe(open_).strip()
-            self.partial_size = len(open_)
+        size = len(audio) - self.done
+        grown = size - self.partial_size >= GROWN_SECONDS * BYTES_PER_SECOND
+        if self.partials and grown and _speech(said, threshold) > 0:
+            self.partial = self.transcribe(audio[self.done :]).strip()
+            self.partial_size = size
         return self.text
 
     def finish(self, audio: bytes) -> str:
         self.partials = False  # the last piece is transcribed once, below
         self.update(audio)
-        threshold = _threshold(audio)
         self.partial = ""
         rest = audio[self.done :]
         if len(rest) >= BYTES_PER_SECOND // 4:  # always: a quiet voice may not look like talk
-            self._keep(rest, threshold, sure=True)
+            self._keep(rest)
         self.done = len(audio)
         return self.text
 
-    def _keep(self, piece: bytes, threshold: float, sure: bool = False) -> None:
-        if sure or _speech(piece, threshold) >= 2:  # 0.2 s that sound like someone talking
-            said = self.transcribe(piece).strip()
-            if said:
-                self.pieces.append(said)
+    def _keep(self, piece: bytes) -> None:
+        said = self.transcribe(piece).strip()
+        if said:
+            self.pieces.append(said)
 
 
-def _threshold(audio: bytes) -> float:
+def _threshold(levels: list[float]) -> float:
     """Talk is louder than this: a few times the room's own noise."""
-    levels = [rms(b) for b in _blocks(audio)]
     if not levels:
         return QUIETEST
     noise, loud = np.percentile(levels, [10, 90])
     return max(QUIETEST, min(float(noise) * 3, float(loud) / 2))  # talk without a break: still talk
 
 
-def _blocks(audio: bytes) -> list[bytes]:
-    return [audio[i : i + BLOCK] for i in range(0, len(audio) - len(audio) % BLOCK, BLOCK)]
+def _speech(levels: list[float], threshold: float) -> int:
+    return sum(1 for level in levels if level >= threshold)
 
 
-def _speech(audio: bytes, threshold: float) -> int:
-    return sum(1 for b in _blocks(audio) if rms(b) >= threshold)
-
-
-def _cut(audio: bytes, threshold: float) -> int | None:
-    """Where the first finished piece of `audio` ends (bytes), or None while it goes on."""
-    blocks = _blocks(audio)
+def _cut(levels: list[float], threshold: float) -> int | None:
+    """After how many blocks the first finished piece ends, or None while it goes on."""
     pause, need = round(PAUSE_SECONDS * 10), round(SPEECH_SECONDS * 10)
     spoken = quiet = 0
-    for i, block in enumerate(blocks):
-        if rms(block) >= threshold:
+    for i, level in enumerate(levels):
+        if level >= threshold:
             spoken += 1
             quiet = 0
         else:
             quiet += 1
             if spoken >= need and quiet >= pause:
-                return (i + 1 - quiet // 2) * BLOCK  # in the middle of the pause
+                return i + 1 - quiet // 2  # in the middle of the pause
     longest = round(LONGEST_SECONDS * 10)
-    if len(blocks) > longest:  # no pause: at the quietest moment of its second half
-        start = longest // 2
-        quietest = min(range(start, longest), key=lambda i: rms(blocks[i]))
-        return (quietest + 1) * BLOCK
+    if len(levels) > longest:  # no pause: at the quietest moment of its second half
+        return min(range(longest // 2, longest), key=levels.__getitem__) + 1
     return None
