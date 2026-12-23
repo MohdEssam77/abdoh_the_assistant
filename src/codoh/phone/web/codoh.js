@@ -128,7 +128,7 @@ window.PhoneCodoh = (() => {
     open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
     chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", seconds: 0, queue: [], paused: false,
     route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
-    models: null, modelsAt: 0, control: null, reply: null, dictation: null, term: { id: "", since: 0, timer: null },
+    models: null, modelsAt: 0, control: null, reply: null, mic: null, term: { id: "", since: 0, timer: null },
   };
 
   async function call(method, path, body, opts) {
@@ -210,7 +210,7 @@ window.PhoneCodoh = (() => {
       ...right);
   }
 
-  function sheet(title, body, { actions = null, tall = false } = {}) {
+  function sheet(title, body, { actions = null, tall = false, gone = null } = {}) {
     const back = el("div", { class: "pc-sheet-back", onclick: (e) => { if (e.target === back) shut(); } });
     const box = el("div", { class: `pc-sheet${tall ? " tall" : ""}`, role: "dialog", "aria-label": title },
       el("div", { class: "pc-grip" }), title ? el("h3", {}, title) : null, body, actions ? el("div", { class: "pc-sheet-actions" }, actions) : null);
@@ -227,7 +227,11 @@ window.PhoneCodoh = (() => {
       if (d > 110) shut();
       y0 = null;
     });
-    function shut() { back.classList.remove("on"); setTimeout(() => back.remove(), 260); }
+    function shut() {
+      if (gone) gone();
+      back.classList.remove("on");
+      setTimeout(() => back.remove(), 260);
+    }
     return { shut, box };
   }
 
@@ -543,10 +547,11 @@ window.PhoneCodoh = (() => {
         el("button", { type: "button", "aria-label": `Remove ${x.name}`, onclick: () => { pick.files.splice(n, 1); draw(); } }, icon("x")))));
     };
     draw();
+    const mic = dictateButton(text, plainBox(text));
     const s = sheet("New chat", el("div", { class: "pc-new" }, chips, text, files,
       el("div", { class: "pc-row" },
         el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles((got) => { pick.files.push(...got); draw(); }) }, icon("clip")),
-        dictateButton(text, plainBox(text)), el("span", { class: "pc-spacer" }),
+        mic, el("span", { class: "pc-spacer" }),
         el("button", { class: "pc-b primary", type: "button", onclick: async (e) => {
           if (!pick.folder) return toast("Pick a project first.");
           e.currentTarget.disabled = true;
@@ -562,7 +567,7 @@ window.PhoneCodoh = (() => {
           }
           P.pulse = "";
           openChat(made.chat);
-        } }, "Start"))), { tall: true });
+        } }, "Start"))), { tall: true, gone: () => mic.leave() });
     setTimeout(() => text.focus(), 300);
   }
 
@@ -630,50 +635,82 @@ window.PhoneCodoh = (() => {
 
   /* Dictation via standalone Codoh /api/voice (CodohVoiceService STT), into `reply`'s part. */
   function dictateButton(box, reply) {
-    const state = { on: false, stream: null, node: null, src: null, chunks: [], rate: 16000 };
-    const button = el("button", { class: "pc-btn", type: "button", "aria-label": "Dictate" }, icon("mic"));
-    P.dictation = state;
-    button.addEventListener("click", async () => {
-      const part = reply.current();  // it's for this part, also when another is written meanwhile
-      if (!state.on) {
-        try {
-          state.stream = await openMic();
-        } catch (error) { return toast(error.message || "The microphone isn't available."); }
-        state.chunks = [];
-        if (state.stream) {
-          const ctx = audioContext();
-          state.rate = ctx.sampleRate;
-          state.src = ctx.createMediaStreamSource(state.stream);
-          state.node = ctx.createScriptProcessor(4096, 1, 1);
-          state.node.onaudioprocess = (e) => state.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-          state.src.connect(state.node);
-          state.node.connect(ctx.destination);
-        }
-        state.on = true;
-        button.classList.add("rec");
-        return;
+    const state = { on: false, left: false, stream: null, node: null, src: null, chunks: [], rate: 16000 };
+    const button = el("button", { class: "pc-btn", type: "button", "aria-label": "Dictate", onclick: () => (state.on ? finish() : start()) }, icon("mic"));
+
+    async function start() {
+      let stream;
+      try { stream = await openMic(); } catch (error) { return toast(error.message || "The microphone isn't available."); }
+      if (state.left) return off(stream);  // its page is gone already
+      state.stream = stream;
+      state.chunks = [];
+      if (stream) {
+        const ctx = audioContext();
+        state.rate = ctx.sampleRate;
+        state.src = ctx.createMediaStreamSource(stream);
+        state.node = ctx.createScriptProcessor(4096, 1, 1);
+        state.node.onaudioprocess = (e) => state.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        state.src.connect(state.node);
+        state.node.connect(ctx.destination);
       }
+      state.on = true;
+      button.classList.add("rec");
+    }
+
+    const off = (stream) => { if (stream) stream.getTracks().forEach((t) => t.stop()); };
+
+    /* The microphone goes off; the words said, once the computer wrote them. */
+    async function heard() {
       state.on = false;
       button.classList.remove("rec");
       if (state.node) { state.node.disconnect(); state.node.onaudioprocess = null; }
       if (state.src) state.src.disconnect();
-      if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+      off(state.stream);
       const pcm = DEMO ? new ArrayBuffer(32000) : toPcm16k(state.chunks, state.rate);
+      state.chunks = [];
+      const r = await call("POST", "/api/voice", pcm, { timeout: 60000 });
+      return String((r && r.text) || "").trim();
+    }
+
+    async function finish() {
+      const chatId = P.chatId, part = reply.current();  // it's for this part, also when another is written meanwhile
       button.classList.add("busy");
       try {
-        const r = await call("POST", "/api/voice", pcm, { timeout: 60000 });
-        if (r && r.text) {
+        const words = await heard();
+        if (words && state.left) lateWords(chatId, words);
+        else if (words) {
           let before = "";
           reply.put(part, (text) => {
             before = text.trim() ? `${text.trimEnd()} ` : "";
-            return `${before}${r.text}`;
+            return `${before}${words}`;
           });
-          tidyDictation(box, reply, part, before, r.text);
+          tidyDictation(box, reply, part, before, words);
         } else toast("Nothing heard.");
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
       button.classList.remove("busy");
-    });
+    }
+
+    /* Its page is left: the microphone goes off, and what was said goes to the chat it was said
+       in (New chat has none yet: closing it drops it). */
+    button.leave = (chatId) => {
+      state.left = true;
+      if (!state.on) return;
+      const words = heard();
+      if (chatId) words.then((text) => text && lateWords(chatId, text)).catch(() => toast("Couldn't hear what you said last."));
+      else words.catch(() => {});
+    };
     return button;
+  }
+
+  /* What was said in a chat that was left before the words were written. */
+  function lateWords(chatId, words) {
+    if (!chatId) return;
+    if (P.chatId === chatId && P.reply) {  // back in it by now
+      P.reply.put(P.reply.current(), (text) => [text.trimEnd(), words].filter(Boolean).join(" "));
+      return;
+    }
+    drafts.add(chatId, words);
+    toast("What you said waits in its chat.");
   }
 
   /* ---------- voice call: the phone listens and speaks, the computer thinks ---------- */
@@ -861,7 +898,7 @@ window.PhoneCodoh = (() => {
       jumpButtons();
     }, { passive: true });
     setTimeout(() => drawChatHead(), 0);
-    return { node, gone: () => { keepDraft(); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
+    return { node, gone: () => { keepDraft(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
   }
 
   function drawChatHead() {
@@ -1377,7 +1414,7 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-box" }, el("div", { class: "pc-parts" }, above, box, below),
         el("div", { class: "pc-row" },
           el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
-          dictateButton(box, P.reply),
+          P.mic = dictateButton(box, P.reply),
           el("button", { class: "pc-btn", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
           el("button", { class: "pc-btn", type: "button", "aria-label": "Mention a file", onclick: () => {
             box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
@@ -1418,7 +1455,7 @@ window.PhoneCodoh = (() => {
     selectedText = "";
     window.getSelection().removeAllRanges();
     if (!text || !P.reply) return;
-    const mic = P.dictation && P.dictation.on ? document.querySelector(".pc-box .pc-btn.rec") : null;
+    const mic = document.querySelector(".pc-box .pc-btn.rec");
     if (mic) mic.click();  // what was said so far is for the part above
     P.reply.add(text);
   }

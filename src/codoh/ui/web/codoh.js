@@ -2092,14 +2092,29 @@
     closeMentions();
   }
 
+  /* Another chat is opened while you dictate, or while the last words are written: they go to the
+     chat they were said in (finishDictation), and none into this one. */
+  function leaveDictation() {
+    const box = $("#cx-input");
+    if (box) box.value = C.dictateAround.typed;  // its draft, without the words so far: they come again
+    C.dictateAround = null;
+    C.pending = null;
+    if (C.dictating) finishDictation(false);
+  }
+
   async function finishDictation(cancel = false) {
     if (!C.dictating) return;
     C.dictating = false;
     clearInterval(C.dictateTimer);
     updateDictateButton();
-    const box = $("#cx-input");
+    const chat = C.chat, box = $("#cx-input");
     if (box) box.classList.add("finishing");  // the last words are still being written
     const res = await call("codoh_dictate_stop", cancel);
+    if (chat && (C.chatId !== chat.id || !box || !box.isConnected)) {
+      const words = !cancel && res && res.ok ? String(res.text || "").trim() : "";
+      if (words) lateWords(chat, words);
+      return;
+    }
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
@@ -2115,6 +2130,17 @@
     box.focus();
     updateSend();
     tidyDictation(text);
+  }
+
+  /* What was said in a chat that was left before the words were written. */
+  function lateWords(chat, words) {
+    const box = $("#cx-input");
+    if (box && box.dataset.chat === chat.id && C.chatId === chat.id) {  // back in it by now
+      C.reply.put(C.reply.current(), (text) => [text.trimEnd(), words].filter(Boolean).join(" "));
+      return;
+    }
+    drafts.add(chat.id, words);
+    toast(`What you said waits in “${chat.title}”.`);
   }
 
   function updateDictateButton() {
@@ -5584,6 +5610,7 @@
       poll(true);
       return;
     }
+    if (C.dictateAround) leaveDictation();
     keepDraft();  // it waits for this chat (story 313)
     C.recall = null;
     saveScroll();

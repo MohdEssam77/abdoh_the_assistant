@@ -911,6 +911,58 @@ async def check_drafts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return [f"Drafts: {line}" for line in found]
 
 
+async def check_dictation_left(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Another chat opened while you dictate: the words go to the chat they were said in, none
+    into the other one, and the phone's microphone goes off."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1300, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        box = page.locator("#cx-input")
+        await box.fill("Also")
+        await page.locator("#cx-mic").click()
+        await page.wait_for_function("document.querySelector('#cx-input').value.length > 8")
+        partly = await box.input_value()
+        await page.locator(".cx-chat-title", has_text="Add a dark mode toggle").click()
+        await page.wait_for_timeout(900)  # the words would be there by now
+        other = await box.input_value()
+        if other:
+            found.append(f"Codoh: the other chat got {other!r}")
+        await page.locator(".cx-chat-title", has_text="Fix the empty days").click()
+        await page.wait_for_function("document.querySelector('#cx-input').value")
+        back = await box.input_value()
+        whole = await page.evaluate("App.api.codoh_dictate_stop(false).then((r) => r.text)")
+        if back != f"Also {whole}":
+            found.append(f"Codoh: {partly!r}, all of it said, became {back!r}")
+        await context.close()
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        await page.evaluate("""() => {  // a microphone that can be looked at
+          const tone = new AudioContext().createMediaStreamDestination();
+          window.openMic = async () => { window.mic = tone.stream; return tone.stream; };
+        }""")
+        await page.locator("#pc-input").fill("Also")
+        await page.locator(".pc-box [aria-label=Dictate]").click()
+        await page.locator(".pc-box .pc-btn.rec").wait_for(timeout=5000)
+        await page.locator(".pc-chatview [aria-label=Back]").click()
+        await page.wait_for_function("!document.querySelector('.pc-chatview')")
+        if await page.evaluate("window.mic.getTracks()[0].readyState") != "ended":
+            found.append("the phone's microphone stays on")
+        await page.evaluate("window.PhoneCodoh.open('c1')")
+        back = await page.locator("#pc-input").input_value()
+        if back != "Also run the tests and check dark mode contrast":
+            found.append(f"the phone's chat has {back!r}")
+        await context.close()
+    return [f"Dictating while leaving: {line}" for line in found]
+
+
 async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A queued message of several lines keeps them when it's edited."""
     async with gate:
@@ -1171,7 +1223,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
                  check_watch_dialog, check_slash_menu, check_context, check_skills,
                  check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
                  check_palette, check_recall, check_reply, check_box_stays, check_drafts,
-                 check_queue_edit, check_cloud_stop, check_git_chip,
+                 check_dictation_left, check_queue_edit, check_cloud_stop, check_git_chip,
                  check_update_bar]  # fmt: skip
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
