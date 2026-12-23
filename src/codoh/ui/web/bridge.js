@@ -456,7 +456,10 @@ function demoRoute(chat, text, route) {
     async snapshot() {
       return { status: "idle", voice_notify: settings.voice_notify, theme: settings.theme, update: { state: "idle" }, download: { state: "idle" } };
     },
-    async poll() { return demoEvents.splice(0); },
+    async poll(wait) {  // as the app does: it waits until there's something
+      for (const end = Date.now() + (wait || 0) * 1000; !demoEvents.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      return demoEvents.splice(0);
+    },
     async page_shown() {},
     async window_focused() {},
     async app_info() {

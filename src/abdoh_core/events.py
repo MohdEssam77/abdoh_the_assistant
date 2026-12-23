@@ -20,11 +20,13 @@ class Bus:
         self.to_daemon: queue.Queue[Message] = queue.Queue()
         self._listeners: list[Callable[[str, Any], None]] = []
         self._lock = threading.Lock()
+        self._news = threading.Event()  # something was emitted or requested: see wait()
 
     def emit(self, kind: str, value: Any = None) -> None:
         """Daemon side: send an event to the UI (and to the listeners)."""
         if self.ui_attached and not kind.startswith(LISTENERS_ONLY):
             self.to_ui.put((kind, value))
+            self._news.set()
         with self._lock:
             listeners = list(self._listeners)
         for listener in listeners:
@@ -46,12 +48,22 @@ class Bus:
     def request(self, kind: str, value: Any = None) -> None:
         """UI side: ask the daemon to do something."""
         self.to_daemon.put((kind, value))
+        self._news.set()
 
     def next_request(self, timeout: float) -> Message | None:
         try:
             return self.to_daemon.get(timeout=timeout)
         except queue.Empty:
             return None
+
+    def wait(self, seconds: float) -> None:
+        """UI side: until something is emitted or requested, `seconds` at most."""
+        self._news.wait(seconds)
+        self._news.clear()
+
+    def wake(self) -> None:
+        """End a wait() now."""
+        self._news.set()
 
     def pending_events(self) -> list[Message]:
         events = []

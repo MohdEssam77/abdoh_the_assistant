@@ -44,7 +44,7 @@ def page_stamp(version: str, web_dir: Path | None = None, *extra_dirs: Path) -> 
     return _wv.page_stamp(version, *dirs)
 
 
-POLL_SECONDS = 0.1
+LOOK_SECONDS = 1.0  # how long the pump waits when nothing comes; an event ends the wait
 # The tray's notice when the phone starts using the mouse and keyboard (story 160).
 REMOTE_NOTICE = "{phone} is using this computer's mouse and keyboard. Stop it in Abdoh's window."
 
@@ -223,12 +223,12 @@ class WebWindow:
         elif kind == "own_window":  # "hide yourself", "maximize Abdoh" (story 194)
             self.own_window(str(value))
         elif kind == "quit":
-            self._quitting.set()
+            self._end()
             self.window.destroy()
             self._stop_assets()
         elif kind == "restart":  # Abdoh restarts itself, when you said yes (a setting)
             self.restart_requested = True
-            self._quitting.set()
+            self._end()
             self.window.destroy()
             self._stop_assets()
         else:
@@ -241,6 +241,12 @@ class WebWindow:
                 self.set_theme(str(value["value"]))
             self.state.feed(kind, value)
 
+    def _end(self) -> None:
+        """The window closes for good: whatever waits, waits no more."""
+        self._quitting.set()
+        self.state.close()
+        self.bus.wake()
+
     def _pump(self) -> None:
         while not self._quitting.is_set():
             for kind, value in self.bus.pending_events():
@@ -249,7 +255,8 @@ class WebWindow:
                 except Exception:
                     log.exception("Couldn't show event %r", kind)
             forget_answered(self.window)
-            self._quitting.wait(POLL_SECONDS)
+            if not self._quitting.is_set():
+                self.bus.wait(LOOK_SECONDS)
 
     def _stop_assets(self) -> None:
         assets = getattr(self, "_assets", None)
@@ -264,5 +271,5 @@ class WebWindow:
         try:
             self._webview.start(self._pump, gui=gui, private_mode=False, storage_path=str(STORAGE))
         finally:
-            self._quitting.set()
+            self._end()
             self._stop_assets()

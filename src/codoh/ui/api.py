@@ -28,6 +28,7 @@ from abdoh_core.audio.mic import input_devices, same_name
 from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
+from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
 from codoh import __version__, custom_themes
 from codoh.call import CodohCall
@@ -77,12 +78,11 @@ def theme_prompt(slug: str, name: str, wish: str) -> str:
     )
 
 
-class CodohUiState:
-    """Thread-safe event buffer polled by the standalone Codoh desktop webview."""
+class CodohUiState(PageFeed):
+    """What Codoh's window shows, and what its page still has to hear."""
 
     def __init__(self, *, voice_notify: bool = True, theme: str = "system") -> None:
-        self._lock = threading.Lock()
-        self._pending: list[tuple[str, object]] = []
+        super().__init__()
         self._status = "idle"
         self._voice_notify = bool(voice_notify)
         self._theme = str(theme or "system")
@@ -105,12 +105,7 @@ class CodohUiState:
                 and value.get("key") == "theme"
             ):
                 self._theme = str(value.get("value") or "system")
-            self._pending.append((kind, value))
-
-    def drain(self) -> list[tuple[str, object]]:
-        with self._lock:
-            events, self._pending = self._pending, []
-            return events
+            self._push(kind, value)
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -196,12 +191,21 @@ class CodohApi:
     def snapshot(self) -> dict:
         return self._state.snapshot()
 
-    def poll(self) -> list[list]:
+    def poll(self, wait: float = 0) -> list[list]:
+        """What happened since the last call, as [kind, value] pairs. When nothing did, it
+        waits for it, `wait` seconds at most."""
+        self.look_at_themes()
+        found = self._state.wait(wait)
+        if found is None:
+            raise SystemExit  # ends this call's thread: its page is gone, nobody hears it
+        return [[kind, value] for kind, value in found]
+
+    def look_at_themes(self) -> None:
+        """The window's pump asks each second: a theme's files changed, so it's worn now."""
         try:
             self._themes_changed()
         except Exception:
             log.debug("Codoh: couldn't look at the themes", exc_info=True)
-        return [[kind, value] for kind, value in self._state.drain()]
 
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"
@@ -800,6 +804,11 @@ class CodohApi:
             if hasattr(self._window, "set_theme"):
                 self._window.set_theme(self._cfg.theme)  # dark or light may have changed
 
+    def _themes_again(self) -> None:
+        """The themes changed here: the page and the phone get the list now."""
+        self._themes_stamp, self._themes_checked = None, 0.0
+        self._bus.wake()
+
     def theme_create(self, name: str = "", wish: str = "", start=None) -> dict:
         """A new theme, worn at once, and a chat in the Themes folder where the user's own AI
         makes it: from `wish` straight away, or from what they type next."""
@@ -810,7 +819,7 @@ class CodohApi:
         except OSError as e:
             return {"ok": False, "error": f"Couldn't make the theme's folder: {e}"}
         theme = made["theme"]
-        self._themes_stamp = None  # the next poll sends the list with it
+        self._themes_again()
         saved = self.save_settings({"theme": theme["id"]})
         if not saved.get("ok"):
             return saved
@@ -857,7 +866,7 @@ class CodohApi:
         if self._cfg.theme == theme_id:
             self.save_settings({"theme": "system"})
         done = custom_themes.delete(self._cfg.app_dir, theme_id)
-        self._themes_stamp = None
+        self._themes_again()
         return done
 
     def set_voice_notify(self, on: bool) -> dict:
