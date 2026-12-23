@@ -43,13 +43,11 @@ STATUS = re.compile(
 STOP = re.compile(
     r"^(please )?(stop|cancel|abort)( it| that| this| everything| codoh| working| the run)?\W*$"
 )
-ALLOW = re.compile(
-    r"^(yes[, ]+)?(please )?(allow|approve|go ahead|do it|yes|yeah|sure|okay|ok)( it| that)?\W*$"
-)
+ALLOW = re.compile(r"^(yes[, ]+)?(please )?(allow|approve|go ahead|do it)( it| that)?\W*$")
+YES = re.compile(r"^(yes|yeah|yep|sure|okay|ok)( please)?\W*$")  # only to what was asked here
 ALWAYS = re.compile(r"^(yes[, ]+)?always allow( it| that| this)?\W*$")
-DENY = re.compile(
-    r"^(no[, ]+)?(please )?(deny|don'?t|do not|reject|no|nope)( it| that| do that)?\W*$"
-)
+DENY = re.compile(r"^(no[, ]+)?(please )?(deny|don'?t|do not|reject)( it| that| do that)?\W*$")
+NO = re.compile(r"^(no|nope)( thanks| thank you)?\W*$")
 
 
 def _clean(text: str) -> str:
@@ -83,12 +81,20 @@ def sentences(text: str) -> Iterator[str]:
 
 class CallBrain:
     """`respond(text)` for a CallEngine. `chat()`: the chat the call is about now (the page's or
-    the phone's open chat, else the one it started from)."""
+    the phone's open chat, else the one it started from). `by_phone`: the call is on the phone,
+    which then hears what the chat needs and when it's done."""
 
-    def __init__(self, manager, ask: Callable[..., str], chat: Callable[[], str] | None = None):
+    def __init__(
+        self,
+        manager,
+        ask: Callable[..., str],
+        chat: Callable[[], str] | None = None,
+        by_phone: bool = False,
+    ):
         self.manager = manager
         self.ask = ask
         self.chat = chat or (lambda: str(getattr(manager, "viewing", "") or ""))
+        self.by_phone = by_phone
         self.turns: deque[tuple[str, str]] = deque(maxlen=HISTORY)
         self._on = ""  # the chat of the last turn
         self._kept: tuple = ((), "")  # (its key, its context): built again when it changed
@@ -143,11 +149,14 @@ class CallBrain:
             return self._do("always")
         if STOP.match(said):
             return self._do("stop", "Stopped.")
-        if ALLOW.match(said) and self._waiting():
-            return self._do("allow", "Allowed.")
-        if DENY.match(said) and self._waiting():
-            return self._do("deny", "Okay, I said no.")
-        return None
+        yes = ALLOW.match(said) and self._waiting() or YES.match(said) and self._asked_here()
+        no = DENY.match(said) and self._waiting() or NO.match(said) and self._asked_here()
+        if not yes and not no:
+            return None
+        item = voice.waiting(self.manager, self.chat())[1] or {}
+        if item.get("tool") == voice.QUESTION:  # "Delete the old one too?" "Yes."
+            return self._do(f"answer | {said}", "Okay, I told it.")
+        return self._do("allow", "Allowed.") if yes else self._do("deny", "Okay, I said no.")
 
     @staticmethod
     def _reply(words: str, hang_up: bool = False) -> Reply:
@@ -161,11 +170,20 @@ class CallBrain:
             return {}
 
     def _waiting(self) -> bool:
-        return any(c.get("waiting") for c in self._state().get("chats") or [])
+        return bool(self.manager.asking())
+
+    def _asked_here(self) -> bool:
+        """The call's chat waits for a yes or no, or the one Codoh asked about out loud: another
+        chat's command is never allowed by a "yes" that was meant for something else."""
+        asking = self.manager.asking()
+        return self.chat() in asking or self.manager.asked_aloud in asking
+
+    def _act(self, arg: str) -> voice.Result:
+        return voice.act(self.manager, arg, by_phone=self.by_phone, chat=self.chat())
 
     def _do(self, verb: str, said: str = "") -> Reply:
-        result = voice.act(self.manager, verb)
-        return self._reply(result.said or said or "Done.")
+        result = self._act(verb)
+        return self._reply(result.said or result.done or said or "Done.")
 
     # ----- everything else -----
 
@@ -224,11 +242,7 @@ class CallBrain:
             verb = action.split("|", 1)[0].strip().lower().replace(" ", "_")
             if verb not in VERBS:
                 continue
-            try:
-                result = voice.act(self.manager, action)
-            except Exception:
-                log.exception("A call action failed: %r", action)
-                result = voice.Result("Something went wrong in Codoh.")
+            result = self._act(action)
             if result.said:
                 problems.append(result.said)
         if problems:

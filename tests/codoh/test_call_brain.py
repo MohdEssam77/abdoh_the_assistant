@@ -2,14 +2,20 @@
 
 from codoh.engine import calls, voice
 from codoh.engine.calls import CallBrain
+from tests.codoh._helpers import codoh_world  # noqa: F401  (the "world" fixture)
 
 
 class Manager:
+    viewing = asked_aloud = ""
+
     def __init__(self, chats=()):
         self.chats = list(chats)
 
     def state(self):
         return {"chats": self.chats}
+
+    def asking(self):
+        return {c.get("id", ""): {} for c in self.chats if c.get("waiting")}
 
     def brief_for_abdoh(self):
         return "BRIEF"
@@ -50,6 +56,67 @@ def test_yes_only_means_allow_when_something_is_waiting(monkeypatch):
     idle = brain([], answer="Sure.", acted=acted, monkeypatch=monkeypatch)
     idle.respond("yes")
     assert acted == [] and idle.asked  # nothing waiting: it is a normal sentence for the AI
+
+
+def wants_to_run(world, title, command):
+    """A chat whose agent asks to run a command."""
+    cid = world.new_chat()
+    world.codoh.rename(cid, title)
+    world.codoh.send(cid, "go")
+    engine = world.engines[-1]
+    engine.on_event(
+        {"type": "approval", "id": title, "tool": "Bash", "input": {"command": command}}
+    )
+    return cid, engine
+
+
+def test_allow_it_reaches_the_chat_that_waits_not_the_one_on_the_page(world):
+    waits, engine = wants_to_run(world, "Fix login", "pytest")
+    here = world.new_chat()
+    world.codoh.viewing = here
+    b = CallBrain(world.codoh, lambda prompt, seconds=0: "Sure.", chat=lambda: here)
+    assert b.respond("allow it").text == 'Allowed in "Fix login".'
+    assert engine.answers == [("Fix login", True, {"command": "pytest"}, None)]
+    assert b.respond("allow it").text == "Sure."  # nothing waits any more: an ordinary sentence
+
+
+def test_a_yes_never_allows_what_another_chat_asked_unless_it_was_asked_out_loud(world):
+    world.codoh._speaks_up = lambda chat: False  # nothing was said about it
+    waits, engine = wants_to_run(world, "Fix login", "rm -rf build")
+    here = world.new_chat()
+    b = CallBrain(world.codoh, lambda prompt, seconds=0: "Then I'll add tests.", chat=lambda: here)
+    assert b.respond("yes").text == "Then I'll add tests." and engine.answers == []
+    world.codoh._speaks_up = lambda chat: True
+    other, engine = wants_to_run(world, "Colours", "npm test")
+    assert world.codoh.asked_aloud == other  # "Codoh wants to run a command: npm test. Allow it?"
+    assert b.respond("no").text == 'Okay, I said no in "Colours".'
+    assert engine.answers[0][:2] == ("Colours", False)
+
+
+def test_a_yes_answers_the_agents_question(world):
+    cid = world.new_chat()
+    world.codoh.send(cid, "go")
+    engine = world.engines[-1]
+    asks = {"questions": [{"question": "Delete the old one too?", "options": []}]}
+    engine.on_event({"type": "approval", "id": "q", "tool": voice.QUESTION, "input": asks})
+    b = CallBrain(world.codoh, lambda prompt, seconds=0: "", chat=lambda: cid)
+    assert b.respond("Yes.").text == "Okay, I told it."
+    assert engine.answers[0][2]["answers"] == {"Delete the old one too?": "yes."}
+
+
+def test_a_phone_calls_wishes_go_to_the_phones_chat(world):
+    on_the_computer, on_the_phone = world.new_chat(), world.new_chat()
+    world.codoh.viewing = on_the_computer
+    answers = iter(["Okay.\nACTION: set | full access, high effort", "Yes.\nACTION: send | Hi"])
+    b = CallBrain(
+        world.codoh, lambda p, seconds=0: next(answers), chat=lambda: on_the_phone, by_phone=True
+    )
+    b.respond("give it full access and high effort")
+    b.respond("say hi to it")
+    chat = world.codoh._chat(on_the_phone)
+    assert (chat.data["mode"], chat.data["effort"]) == ("full", "high")
+    assert world.codoh._chat(on_the_computer).data["mode"] == "ask"
+    assert world.engines[-1].sent == ["Hi"] and chat.phone and not chat.voice
 
 
 def test_the_ai_answers_briefly_and_its_action_is_run(monkeypatch):

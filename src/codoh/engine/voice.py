@@ -58,6 +58,7 @@ ROUTED = {
     "stop": "Stopping Codoh, then it does that.",
     "auto": "Codoh got it.",
 }
+QUESTION = "AskUserQuestion"  # the tool an agent asks the user something with
 NOTHING_WAITING = "Codoh isn't waiting for anything right now."
 UNKNOWN = "I didn't understand what to do in Codoh."
 NO_STEPS = "Codoh isn't running steps in that chat, so there's nothing to skip."
@@ -68,6 +69,7 @@ class Result:
     said: str = ""  # what went wrong, to say ("" when it worked)
     chat: str = ""  # the chat to show on the page
     show: bool = False  # bring up the Codoh page
+    done: str = ""  # what was done, for a call to say when nothing else is said about it
 
 
 def normalize(name: str) -> str:
@@ -126,33 +128,37 @@ def find_folder(name: str, known: list[Path], roots: list[Path]) -> Path | None:
     return best if best is not None and score >= MATCH else None
 
 
-def act(codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False) -> Result:
+def act(
+    codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False, chat: str = ""
+) -> Result:
     """Do what Claude's `ACTION codoh` line asks (`by_phone`: for a request from the phone,
-    which then hears what the chat needs and when it's done)."""
+    which then hears what the chat needs and when it's done; `chat`: the chat it's about, a
+    call's: "" is the one on the page, else the latest)."""
     parts = [p.strip() for p in str(arg or "").split("|")]
     verb = parts[0].lower().replace(" ", "_") if parts else ""
+    chat = current(codoh, chat)
     try:
         if verb in ("new", "create", "open"):
             return _folder_verb(codoh, verb, parts, roots, by_phone)
         if verb == "send":
-            return _send(codoh, "|".join(parts[1:]).strip(), by_phone=by_phone)
+            return _send(codoh, "|".join(parts[1:]).strip(), chat, by_phone)
         if verb == "set":
             if len(parts) >= 3:
-                return _set(codoh, " ".join(parts[2:]), agent_hint=parts[1])
-            return _set(codoh, " ".join(parts[1:]))
+                return _set(codoh, chat, " ".join(parts[2:]), agent_hint=parts[1])
+            return _set(codoh, chat, " ".join(parts[1:]))
         if verb in ("allow", "always", "deny"):
-            return _decide(codoh, verb)
+            return _decide(codoh, chat, verb)
         if verb == "answer":
-            return _answer(codoh, "|".join(parts[1:]).strip())
+            return _answer(codoh, chat, "|".join(parts[1:]).strip())
         if verb == "stop":
-            return _stop(codoh)
+            return _stop(codoh, chat)
         if verb == "skip":
-            return _skip(codoh)
+            return _skip(codoh, chat)
         if verb == "to":
             name = parts[1] if len(parts) > 1 else ""
-            return _to(codoh, name, "|".join(parts[2:]).strip(), by_phone)
+            return _to(codoh, chat, name, "|".join(parts[2:]).strip(), by_phone)
         if verb == "cloud":
-            return _cloud(codoh, parts[1:], roots, by_phone)
+            return _cloud(codoh, chat, parts[1:], roots, by_phone)
         if verb == "customize":
             return _customize(codoh, "|".join(parts[1:]).strip())
     except Exception:
@@ -161,12 +167,19 @@ def act(codoh, arg: str, roots: list[Path] | None = None, by_phone: bool = False
     return Result(UNKNOWN)
 
 
-def current(codoh) -> str:
-    """The chat the page shows, else the latest one ("" if there's none)."""
-    if codoh.viewing and codoh.store.load(codoh.viewing) is not None:
-        return codoh.viewing
+def current(codoh, chat: str = "") -> str:
+    """`chat`, else the one the page shows, else the latest one ("" if there's none)."""
+    for one in (chat, codoh.viewing):
+        if one and codoh.store.load(one) is not None:
+            return one
     chats = codoh.store.chats()
     return chats[0]["id"] if chats else ""
+
+
+def titled(codoh, chat: str) -> str:
+    """The chat's title, in quotes, to say it."""
+    found = codoh._chat(chat)
+    return f'"{(found.data.get("title") if found is not None else "") or "a new chat"}"'
 
 
 def _folder_verb(codoh, verb: str, parts: list[str], roots, by_phone: bool = False) -> Result:
@@ -200,8 +213,7 @@ def _folder_verb(codoh, verb: str, parts: list[str], roots, by_phone: bool = Fal
     return Result(chat=chat, show=True)
 
 
-def _send(codoh, message: str, chat: str = "", by_phone: bool = False) -> Result:
-    chat = chat or current(codoh)
+def _send(codoh, message: str, chat: str, by_phone: bool = False) -> Result:
     if not chat:
         return Result(NO_CHAT)
     if not message:
@@ -216,9 +228,8 @@ def _send(codoh, message: str, chat: str = "", by_phone: bool = False) -> Result
     return Result(chat=chat, show=True)
 
 
-def _stop(codoh) -> Result:
+def _stop(codoh, chat: str) -> Result:
     """Its reply stops; steps that wait (failed, or not started) stop too."""
-    chat = current(codoh)
     if not chat:
         return Result(NO_CHAT)
     found = codoh._chat(chat)
@@ -236,8 +247,7 @@ def _stop(codoh) -> Result:
     return Result(chat=chat, show=True)
 
 
-def _skip(codoh) -> Result:
-    chat = current(codoh)
+def _skip(codoh, chat: str) -> Result:
     if not chat:
         return Result(NO_CHAT)
     found = codoh._chat(chat)
@@ -248,8 +258,7 @@ def _skip(codoh) -> Result:
     return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
 
 
-def _to(codoh, name: str, message: str, by_phone: bool = False) -> Result:
-    chat = current(codoh)
+def _to(codoh, chat: str, name: str, message: str, by_phone: bool = False) -> Result:
     if not chat:
         return Result(NO_CHAT)
     if not name or not message:
@@ -258,8 +267,7 @@ def _to(codoh, name: str, message: str, by_phone: bool = False) -> Result:
     return Result("" if sent.get("ok") else sent.get("error", ""), chat=chat, show=True)
 
 
-def _set(codoh, words: str, agent_hint: str = "") -> Result:
-    chat = current(codoh)
+def _set(codoh, chat: str, words: str, agent_hint: str = "") -> Result:
     if not chat:
         return Result(NO_CHAT)
     said = " ".join(words.lower().replace("-", " ").split())
@@ -329,7 +337,7 @@ def _set(codoh, words: str, agent_hint: str = "") -> Result:
     return Result(chat=chat, show=True)
 
 
-def _cloud(codoh, parts: list[str], roots, by_phone: bool) -> Result:
+def _cloud(codoh, chat: str, parts: list[str], roots, by_phone: bool) -> Result:
     """cloud | new | <folder> | <message>: a new chat whose work runs in the cloud;
     cloud | back: its changes into the folder; cloud | done: the user read its answer there."""
     what = (parts[0] if parts else "").lower().replace(" ", "_")
@@ -344,7 +352,6 @@ def _cloud(codoh, parts: list[str], roots, by_phone: bool) -> Result:
             return Result(done.get("error") or "Codoh couldn't run it in the cloud.", made.chat,
                           True)  # fmt: skip
         return _send(codoh, message, made.chat, by_phone) if message else made
-    chat = current(codoh)
     if not chat:
         return Result(NO_CHAT)
     action = {"back": "bring_back", "bring_back": "bring_back", "done": "done"}.get(what)
@@ -390,37 +397,34 @@ def _model(codoh, said: str) -> str:
     return ""
 
 
-def _waiting(codoh, chat: str) -> dict | None:
-    """What the chat waits for the user to allow or answer. Read directly: codoh.chat() is the
-    page asking, and would count as the user looking at the chat."""
-    found = codoh._chat(chat)
-    if found is None:
-        return None
-    with found.lock:
-        waiting = [dict(i) for i in found.items if i.get("kind") == "approval"
-                   and i.get("state") == "waiting"]  # fmt: skip
-    return waiting[-1] if waiting else None
+def waiting(codoh, chat: str) -> tuple[str, dict | None]:
+    """Which chat the user's "allow it" or answer is for, and what that chat asked: the one it's
+    about or the one Codoh asked about out loud last, whichever asked later; else any that waits."""
+    asking = codoh.asking()  # the one that asked last first
+    for one in (*(c for c in asking if c in (chat, codoh.asked_aloud)), *asking):
+        return one, asking[one]
+    return chat, None
 
 
-def _decide(codoh, decision: str) -> Result:
-    chat = current(codoh)
-    item = _waiting(codoh, chat) if chat else None
+def _decide(codoh, about: str, decision: str) -> Result:
+    chat, item = waiting(codoh, about)
     if item is None:
         return Result(NOTHING_WAITING)
-    if item.get("tool") == "AskUserQuestion":
+    if item.get("tool") == QUESTION:
         return Result("Codoh asked a question: say the answer.", chat=chat, show=True)
     done = codoh.answer(chat, item["id"], decision)
-    return Result("" if done.get("ok") else done.get("error", ""), chat=chat, show=True)
+    where = "" if chat == about else f" in {titled(codoh, chat)}"
+    said = f"Okay, I said no{where}." if decision == "deny" else f"Allowed{where}."
+    return Result("" if done.get("ok") else done.get("error", ""), chat, True, done=said)
 
 
-def _answer(codoh, words: str) -> Result:
-    chat = current(codoh)
-    item = _waiting(codoh, chat) if chat else None
+def _answer(codoh, about: str, words: str) -> Result:
+    chat, item = waiting(codoh, about)
     if item is None:
         return Result(NOTHING_WAITING)
-    if item.get("tool") != "AskUserQuestion":  # "yes" to an approval
+    if item.get("tool") != QUESTION:  # "yes" to an approval
         yes = re.match(r"^(yes|yeah|ok|okay|sure|allow|go ahead|do it)\b", words.lower())
-        return _decide(codoh, "allow" if yes else "deny")
+        return _decide(codoh, about, "allow" if yes else "deny")
     questions = (item.get("input") or {}).get("questions") or []
     answers = {}
     for q in questions:

@@ -570,6 +570,7 @@ class Codoh:
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
+        self.asked_aloud = ""  # the chat whose question was said out loud last ("yes" is for it)
         self._repos_cache: dict[str, tuple[float, list]] = {}  # git_stamp's nested repositories
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
         # always; a chat typed on the page when the user isn't looking at it).
@@ -1061,6 +1062,20 @@ class Codoh:
         thread = threading.Thread(target=loop, name="codoh-model-lists", daemon=True)
         thread.start()
         return thread
+
+    def asking(self) -> dict[str, dict]:
+        """The chats that wait for the user's OK or answer, and what for: the one that asked last
+        first."""
+        with self._lock:
+            chats = list(self._chats.values())
+        found = []
+        for chat in chats:
+            with chat.lock:
+                item = next((i for i in reversed(chat.items) if i.get("kind") == "approval"
+                             and i.get("state") == "waiting"), None)  # fmt: skip
+                if item is not None:
+                    found.append((chat.data["id"], dict(item)))
+        return dict(sorted(found, key=lambda one: one[1].get("at", 0), reverse=True))
 
     def models_key(self) -> str:
         """Changes when a model list or a model's name does (a new Opus): the page polls it
@@ -5421,6 +5436,8 @@ class Codoh:
         still true then (Codoh still waits for that OK). A chat the phone sent to: the phone
         is told instead, and nothing is said here."""
         phone = self.on_phone_notice
+        if chat is not None and still is not None and text:
+            self.asked_aloud = chat.data.get("id", "")
         if chat is not None and chat.phone and phone is not None and text and self._at_laptop():
             log.info("Codoh: the user is at the computer, so it isn't sent to the phone")
             phone = None  # Abdoh's window is in front of them: said here, not on the phone

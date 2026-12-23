@@ -104,10 +104,14 @@ class CodohPhoneApp(PhoneHTTPBase):
         if self.manager is None:
             return error(400, desk.NO_CODOH)
         brain = self._brains.get(phone_id)
-        self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
+        about = self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
+        self.hub.codoh_sent(about, phone_id)  # what that chat needs is told to this phone
         if str(query.get("new") or "") == "1" or brain is None:
             brain = self._brains[phone_id] = CallBrain(
-                self.manager, self.manager.ask_ai, chat=lambda: self._call_chats.get(phone_id, "")
+                self.manager,
+                self.manager.ask_ai,
+                chat=lambda: self._call_chats.get(phone_id, ""),
+                by_phone=True,
             )
         if len(body) > MAX_VOICE:
             return error(400, "That was too long: a minute at most.")
