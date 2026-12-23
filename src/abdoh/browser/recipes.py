@@ -148,8 +148,9 @@ def run_recipe(
     new_hash = content_hash(combined)
     if last_hash and new_hash == last_hash:
         return {"ok": True, "changed": False, "hash": new_hash}
-    out = {"ok": True, "changed": True, "hash": new_hash, "text": combined[:MAX_TEXT],
-           "diff": text_diff(last_text, combined)}  # fmt: skip
+    text = combined[:MAX_TEXT]  # against as much as was kept: the rest isn't new
+    out = {"ok": True, "changed": True, "hash": new_hash, "text": text,
+           "diff": text_diff(last_text, text)}  # fmt: skip
     if feeds and not pages:
         out["items"] = items
     return out

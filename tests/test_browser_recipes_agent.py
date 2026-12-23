@@ -50,6 +50,21 @@ def test_the_hash_gate(tmp_path):
     )  # page text not kept there
 
 
+def test_the_end_of_a_very_long_page_isnt_called_new(tmp_path, monkeypatch):
+    monkeypatch.setattr("abdoh.browser.recipes.MAX_TEXT", 200)
+    text = "\n".join(f"line {n}" for n in range(100))
+    backend = FakeBackend({ML: PageSnapshot(url=ML, title="ML26", text=text)})
+    mgr = BrowserManager(tmp_path, backend=backend)
+    site = mgr.vault.register(ML, name="ML26")
+    recipe = SiteRecipe(urls=[ML])
+    first = run_recipe(mgr, site, recipe)
+    changed = text.replace("line 3\n", "line three\n")
+    backend.pages[ML] = PageSnapshot(url=ML, title="ML26", text=changed)
+    more = run_recipe(mgr, site, recipe, last_hash=first["hash"], last_text=first["text"])
+    assert more["changed"] and more["diff"].splitlines()[:2] == ["-line 3", "+line three"]
+    assert "line 99" not in more["diff"]
+
+
 def test_a_recipe_only_reads_the_sites_own_addresses(tmp_path):
     backend = FakeBackend()
     mgr = BrowserManager(tmp_path, backend=backend)
