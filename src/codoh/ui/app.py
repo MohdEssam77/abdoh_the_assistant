@@ -293,6 +293,7 @@ class CodohWindow:
         """The window closes for good: whatever waits, waits no more."""
         self._quitting.set()
         self.state.close()
+        self.manager.let_go()
         self.bus.wake()
 
     def _pump(self) -> None:

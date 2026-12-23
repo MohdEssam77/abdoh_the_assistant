@@ -13,10 +13,12 @@ plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same 
 """
 
 import copy
+import json
 import logging
 import re
 import threading
 import time
+import zlib
 from pathlib import Path
 
 from abdoh_core import proc_tree
@@ -131,6 +133,8 @@ ONE_STEP = "Steps need two at least: send it as a message instead."
 EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
 LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 # OpenRouter's models (agents/opencode.py): paid from the user's credit
+NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
+NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
 NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
 LOW_CREDIT = "Your OpenRouter credit is low: ${left:.2f} left."
 LOW_CREDIT_USD = 0.5
@@ -306,8 +310,9 @@ class Chat:
     """One chat while the app runs: its saved data, its agent's process, and what the page
     has."""
 
-    def __init__(self, data: dict):
+    def __init__(self, data: dict, told=None):
         self.data = data
+        self.told = told or (lambda: None)  # called when anything in it changes
         data.setdefault("sessions", {})
         raw_target = data.get("target")
         target = ExecutionTarget.from_dict(raw_target)
@@ -383,6 +388,7 @@ class Chat:
         self.rev += 1
         if item is not None:
             item["rev"] = self.rev
+        self.told()
 
     @property
     def by(self) -> dict:
@@ -558,6 +564,9 @@ class Codoh:
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
+        self._news = threading.Condition()  # who waits for a change in a chat (chat, news)
+        self._changes = 0
+        self._closing = False  # nobody waits anymore: Codoh closes
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
@@ -1123,8 +1132,6 @@ class Codoh:
     def models_key(self) -> str:
         """Changes when a model list or a model's name does (a new Opus): the page polls it
         and asks for the lists again then."""
-        import json
-        import zlib
 
         def names(models) -> list:
             return [[m.get("id"), m.get("name")] for m in models or [] if isinstance(m, dict)]
@@ -1710,7 +1717,7 @@ class Codoh:
         if exec_target.kind == LOCAL and Path(folder).is_dir():
             self.store.add_folder(Path(folder))
         with self._lock:
-            self._chats[data["id"]] = Chat(data)
+            self._chats[data["id"]] = Chat(data, self._chat_changed)
         return {"ok": True, "chat": self._chats[data["id"]].summary()}
 
     def _chat(self, chat_id: str) -> Chat | None:
@@ -1720,30 +1727,79 @@ class Codoh:
                 data = self.store.load(chat_id)
                 if data is None:
                     return None
-                chat = self._chats[chat_id] = Chat(data)
+                chat = self._chats[chat_id] = Chat(data, self._chat_changed)
             return chat
 
-    def chat(self, chat_id: str, since: int = 0, look: bool = True) -> dict:
+    def _chat_changed(self) -> None:
+        """Something changed in a chat: whoever waits for it hears now."""
+        with self._news:
+            self._changes += 1
+            self._news.notify_all()
+
+    def _until(self, changed, seconds: float) -> None:
+        """Wait until `changed()`, `seconds` at most (or Codoh closes)."""
+        with self._news:
+            self._news.wait_for(lambda: self._closing or changed(), max(seconds, 0.0))
+
+    def news(self, known: int = -1, seconds: float = 0.0) -> int:
+        """A number that grows with every change in any chat. With `seconds` it waits, that
+        long at most, until it isn't `known` anymore."""
+        if seconds > 0:
+            self._until(lambda: self._changes != known, min(seconds, NEWS_WAIT))
+        return self._changes
+
+    def let_go(self) -> None:
+        """Codoh closes: every call that waits ends."""
+        self._closing = True
+        self._chat_changed()
+
+    def chat(self, chat_id: str, since: int = 0, look: bool = True, wait: float = 0.0,
+             seen: str = "") -> dict:  # fmt: skip
         """The chat's items changed since revision `since` (all of them for 0). `look`: the
-        page shows it (the phone reading it doesn't count as the window looking)."""
+        page shows it (the phone reading it doesn't count as the window looking). With `wait`
+        and the last answer's `mark` in `seen`, it waits until anything about the chat changes,
+        that many seconds at most."""
+        end = time.monotonic() + min(max(float(wait or 0), 0.0), NEWS_WAIT)
+        while True:
+            chat = self._chat(chat_id)
+            if chat is None:
+                return {"ok": False, "error": "That chat is gone."}
+            if look:
+                self.viewing = chat_id  # the page asks for the chat it shows
+            rev = chat.rev
+            found = self._chat_now(chat, since)
+            left = end - time.monotonic()
+            news = found["mark"] != seen if seen else since <= 0 or found["rev"] > since
+            if news or left <= 0 or self._closing:
+                return found
+            self._until(lambda: chat.rev != rev, min(left, NEWS_LOOK))  # noqa: B023
+
+    def glance(self, chat_id: str) -> dict | None:
+        """What a chat does now, without its items: its status, for how long, and what it
+        waits for the user to answer."""
         chat = self._chat(chat_id)
         if chat is None:
-            return {"ok": False, "error": "That chat is gone."}
-        if look:
-            self.viewing = chat_id  # the page asks for the chat it shows
+            return None
+        with chat.lock:
+            return {
+                "status": chat.status,
+                "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
+                "needs": [_copied(i) for i in chat.items
+                          if i.get("kind") == "approval" and i.get("state") == "waiting"],
+            }  # fmt: skip
+
+    def _chat_now(self, chat: Chat, since: int) -> dict:
         models_key = self.models_key()
         with chat.lock:
             items = [i for i in chat.items if since <= 0 or i.get("rev", 0) > since]
-            return {
+            found = {
                 "ok": True,
                 "models_key": models_key,
                 "chat": chat.summary(),
                 "rev": chat.rev,
-                "items": [_copied(i) for i in items],
                 "running": chat.running,
                 "context": chat.data.get("context"),
                 "status": chat.status,
-                "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
                 "queued": [q["text"] for q in chat.queue],
                 "paused": chat.paused and bool(chat.queue),
                 "queue_items": [
@@ -1760,6 +1816,13 @@ class Codoh:
                     }
                     for q in chat.queue
                 ],
+            }
+            mark = zlib.crc32(json.dumps(found, default=str).encode("utf-8"))
+            return {
+                **found,
+                "mark": format(mark, "08x"),  # changes with anything above
+                "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
+                "items": [_copied(i) for i in items],
             }
 
     def rename(self, chat_id: str, title: str) -> dict:
@@ -3361,7 +3424,7 @@ class Codoh:
             data["handoff"] = handoff
         if 0 < fresh <= len(kept):
             data["fresh_at"] = fresh
-        forked = Chat(data)
+        forked = Chat(data, self._chat_changed)
         forked.add("note", text=FORKED.format(title=title))
         self.store.save(data)
         with self._lock:
@@ -5610,6 +5673,7 @@ class Codoh:
         return stopped
 
     def close_all(self) -> None:
+        self.let_go()
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:

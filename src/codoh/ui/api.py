@@ -306,8 +306,15 @@ class CodohApi:
         """Settings > Customize: a chat in the mods folder where the user's AI makes the change."""
         return self._mods().customize(self._manager, str(words or ""), str(chat_id or ""))
 
-    def codoh_chat(self, chat_id: str, since: int = 0) -> dict:
-        return self._manager.chat(str(chat_id), int(since or 0))
+    def codoh_chat(self, chat_id: str, since: int = 0, wait: float = 0, seen: str = "") -> dict:
+        """The open chat, from revision `since`. With `wait` the call waits until something
+        about it changed since the answer with the mark `seen`."""
+        found = self._manager.chat(
+            str(chat_id), int(since or 0), wait=float(wait or 0), seen=str(seen or "")
+        )
+        if self._state.closed:
+            raise SystemExit  # ends this call's thread: the window is gone
+        return found
 
     def codoh_send(
         self,

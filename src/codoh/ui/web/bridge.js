@@ -533,10 +533,12 @@ function demoRoute(chat, text, route) {
       codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
       return { ok: true, chat: summaryOf(codoh.chats[id]) };
     },
-    codoh_chat: async (id, since) => {
+    codoh_chat: async (id, since, wait, seen) => {
       const chat = codoh.chats[id];
       if (!chat) return { ok: false, error: "That chat is gone." };
-      return { ok: true, chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
+      const now = () => JSON.stringify([summaryOf(chat), chat.items.map((i) => i.rev), chat.running, chat.status, chat.queue, chat.paused, demoContext(chat)]);
+      for (const end = Date.now() + (wait || 0) * 1000; now() === seen && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      return { ok: true, mark: now(), chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
         running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, context: demoContext(chat),
         queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
     },

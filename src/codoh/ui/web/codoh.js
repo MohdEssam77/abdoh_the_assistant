@@ -116,7 +116,7 @@
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
     state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
-    rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
+    rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
@@ -5664,6 +5664,8 @@
     C.chatId = id;
     store("abdoh.codoh.chat", id);
     C.rev = 0;
+    C.mark = "";
+    C.asked++;  // an answer still on its way isn't for this one
     const opening = C.opening = { id };
     C.items = new Map();
     C.nodes = new Map();
@@ -5847,8 +5849,9 @@
     const wasRunning = C.running;
     C.running = result.running;
     C.status = result.status;
-    C.seconds = result.seconds;
+    C.began = performance.now() / 1000 - (result.seconds || 0);
     C.rev = result.rev;
+    C.mark = result.mark || "";
     if ("context" in result) { C.context = result.context || null; drawContext(); }
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
@@ -6091,34 +6094,56 @@
   function working(thread) {
     let node = $("#cx-working");
     if (!C.running) { if (node) node.remove(); return; }
-    const seconds = Math.round(C.seconds || 0);
     const waiting = C.status === "Waiting for you";
     const text = waiting ? "Waiting for your answer above" : `${C.status || "Working"}…`;
     if (!node) node = el("div", { class: "cx-working", id: "cx-working" });
     node.classList.toggle("waiting", waiting);
     const there = stuckInCloud();
     const how = there ? `stop it on ${there.site || "its page"}` : "Esc to stop";
-    node.replaceChildren(el("span", { class: "cx-orb" }), el("span", { class: "cx-shimmer" }, text), el("small", {}, `${elapsed(seconds)} · ${how}`));
+    node.replaceChildren(el("span", { class: "cx-orb" }), el("span", { class: "cx-shimmer" }, text), el("small", {}, runs(), ` · ${how}`));
     thread.append(node);
   }
 
-  function schedule() {
+  /* The open chat: the call waits in Codoh until something about it changes, so it's on the
+     page at once, and a quiet chat costs nothing. What streams in is drawn a few times a second,
+     and less often when drawing takes long (`took` ms). */
+  const CHAT_WAIT = 20;  // seconds
+
+  function schedule(took = 0, missed = false) {
     clearTimeout(C.timer);
+    C.timer = 0;
     if (!C.visible || !C.chatId) return;
     // minimized: less often (Abdoh says what Codoh needs meanwhile)
-    C.timer = setTimeout(() => poll(), document.hidden ? 2000 : C.running ? 220 : 1500);
+    C.timer = setTimeout(() => poll(), document.hidden || missed ? 2000 : Math.min(400, Math.max(70, took * 8)));
   }
 
   async function poll(now = false) {
-    if (now) clearTimeout(C.timer);
+    clearTimeout(C.timer);
+    C.timer = 0;
     if (!C.chatId || !C.visible || C.opening) return;
-    const id = C.chatId;
+    const id = C.chatId, mine = ++C.asked;
+    let took = 0, missed = true;
     try {
-      const result = await App.api.codoh_chat(id, C.rev);
-      if (result && result.ok && id === C.chatId) apply(result);
-    } catch (e) { /* the next poll tries again */ }
-    schedule();
+      const result = await App.api.codoh_chat(id, C.rev, now ? 0 : CHAT_WAIT, C.mark);
+      if (mine !== C.asked) return;  // a newer call has it all
+      if (result && result.ok && id === C.chatId) {
+        const start = performance.now();
+        apply(result);
+        took = performance.now() - start;
+        missed = false;
+      }
+    } catch (e) { /* the next one tries again */ }
+    if (mine === C.asked) schedule(took, missed);
   }
+
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && C.timer) poll(true); });
+
+  /* How long the reply runs, counted here. */
+  const runs = () => elapsed(Math.max(0, Math.round(performance.now() / 1000 - C.began)));
+  setInterval(() => {
+    const time = C.running && !document.hidden && $("#cx-working small");
+    if (time) time.firstChild.data = runs();
+  }, 1000);
 
   /* What's in the message box, sent. */
   function sendTyped(route = "") {

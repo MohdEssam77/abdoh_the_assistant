@@ -85,7 +85,15 @@ class FakeManager:
             ]
         }
 
-    def chat(self, chat_id: str, since: int = 0, look: bool = True) -> dict:
+    def news(self, known: int = -1, seconds: float = 0.0) -> int:
+        return self.rev
+
+    def glance(self, chat_id: str) -> dict:
+        found = self.chat(chat_id)
+        needs = [i for i in found["items"] if i["kind"] == "approval" and i["state"] == "waiting"]
+        return {"status": found["status"], "seconds": 12.0, "needs": needs}
+
+    def chat(self, chat_id: str, since: int = 0, look: bool = True, wait=0.0, seen="") -> dict:
         meta = self.chats_meta.get(chat_id)
         if not meta:
             return {"ok": False, "error": "Chat not found."}

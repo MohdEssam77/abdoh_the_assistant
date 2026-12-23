@@ -117,6 +117,12 @@ window.PhoneCodoh = (() => {
     if (s < 86400) return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
     return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
   };
+  /* How long something runs, counted here each second: `began` in seconds since 1970. */
+  const ticking = (began) => el("span", { class: "pc-time", "data-since": String(began) }, clock(Date.now() / 1000 - began));
+  setInterval(() => {
+    if (document.hidden) return;
+    for (const node of document.querySelectorAll(".pc-time")) node.textContent = clock(Date.now() / 1000 - node.dataset.since);
+  }, 1000);
   const ago = (t) => { const s = Date.now() / 1000 - (t || 0); return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const store = {
@@ -128,7 +134,7 @@ window.PhoneCodoh = (() => {
 
   const P = {
     open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
-    chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", seconds: 0, queue: [], paused: false,
+    chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", began: 0, mark: "", queue: [], paused: false,
     route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
     models: null, modelsAt: 0, control: null, reply: null, mic: null, term: { id: "", since: 0, timer: null },
   };
@@ -331,6 +337,7 @@ window.PhoneCodoh = (() => {
   async function loadHome(wait = 0) {
     const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
     if (!data || !data.ok) return;
+    for (const live of data.live || []) live.began = Date.now() / 1000 - (live.seconds || 0);
     P.home = data;
     P.pulse = data.pulse || "";
     store.set("home", data);
@@ -420,7 +427,7 @@ window.PhoneCodoh = (() => {
 
   function chatRow(c, live) {
     const state = c.waiting ? "needs" : c.running ? "running" : "";
-    const line = live && live.status ? `${live.status} · ${clock(live.seconds)}` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
+    const line = live && live.status ? [`${live.status} · `, ticking(live.began)] : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
     const row = el("div", { class: "pc-swipe" },
       el("div", { class: "pc-swipe-actions" },
         el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
@@ -896,7 +903,7 @@ window.PhoneCodoh = (() => {
     P.chatId = id;
     P.chat = (P.home && (P.home.chats || []).find((c) => c.id === id)) || { id, title: "Codoh", agent: "claude" };
     P.chat = { ...P.chat };
-    P.rev = 0; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto";
+    P.rev = 0; P.mark = ""; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto";
     P.tab = "chat"; P.fresh = 0; P.atEnd = true; P.focus = item; P.running = false; P.status = ""; P.control = null;
     P.branch = ""; P.branchFor = ""; P.filesRel = ""; P.hist = null;
     blockNodes.clear();
@@ -956,7 +963,7 @@ window.PhoneCodoh = (() => {
     if (pill) {
       const waiting = P.status === "Waiting for you";
       pill.className = `pc-pill ${waiting ? "needs" : P.running ? "running" : ""}`;
-      pill.textContent = waiting ? "Needs you" : P.running ? `● ${clock(P.seconds)}` : "Idle";
+      pill.replaceChildren(...(waiting ? ["Needs you"] : P.running ? ["● ", ticking(P.began)] : ["Idle"]));
     }
   }
 
@@ -1048,12 +1055,13 @@ window.PhoneCodoh = (() => {
     let wait = 0;
     while (P.open && gen === P.chatGen && id === P.chatId) {
       try {
-        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "" })}`, undefined, { timeout: (wait + 8) * 1000 });
+        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
         if (gen !== P.chatGen || id !== P.chatId) return;
         if (!data.ok) { document.getElementById("pc-thread").replaceChildren(empty(data.error || "That chat is gone.")); return; }
         apply(data);
         wait = WAIT;
-        if (DEMO) await sleep(1500);
+        // the computer answers as soon as something changes: what streams in comes in turns
+        await sleep(DEMO ? 1500 : P.running ? 150 : 0);
       } catch (error) {
         if (error instanceof Unpaired) return;
         await sleep(2500);
@@ -1066,7 +1074,8 @@ window.PhoneCodoh = (() => {
     if (data.chat) { P.chat = { ...P.chat, ...data.chat, runs: data.chat.where || "local" }; P.chat.where = short(P.chat.folder); }
     if (P.chat.folder && P.branchFor !== P.chat.folder) { P.branchFor = P.chat.folder; branchOf(); }
     if (!cached) {
-      P.running = Boolean(data.running); P.status = data.status || ""; P.seconds = data.seconds || 0;
+      P.running = Boolean(data.running); P.status = data.status || ""; P.began = Date.now() / 1000 - (data.seconds || 0);
+      P.mark = data.mark || "";
       P.queue = data.queue_items || (data.queued || []).map((t) => ({ id: "", text: t }));
       P.paused = Boolean(data.paused);
     }
@@ -1145,7 +1154,7 @@ window.PhoneCodoh = (() => {
   function workingLine() {
     const waiting = P.status === "Waiting for you";
     return el("div", { class: `pc-working${waiting ? " needs" : ""}` }, el("i", { class: "pc-orb" }),
-      el("span", { class: "pc-shimmer" }, waiting ? "Waiting for your answer above" : `${P.status || "Working"}…`), el("small", {}, clock(P.seconds)));
+      el("span", { class: "pc-shimmer" }, waiting ? "Waiting for your answer above" : `${P.status || "Working"}…`), el("small", {}, ticking(P.began)));
   }
 
   function blockNode(b) {

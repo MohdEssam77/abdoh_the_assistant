@@ -13,7 +13,7 @@ class PageFeed:
         self._lock = threading.Condition()
         self._pending: list[tuple[str, object]] = []
         self._turn = 0  # the latest call that waits: one from before ends
-        self._over = False  # the window is closing
+        self.closed = False  # the window is closing
 
     def _look(self) -> None:
         """Called with the lock held, before and after waiting: what only time changes."""
@@ -40,15 +40,15 @@ class PageFeed:
             self._lock.notify_all()
             self._look()
             self._lock.wait_for(
-                lambda: self._pending or self._over or self._turn != mine,
+                lambda: self._pending or self.closed or self._turn != mine,
                 min(max(float(seconds or 0), 0.0), WAIT_MAX),
             )
-            if self._over or self._turn != mine:
+            if self.closed or self._turn != mine:
                 return None
             return self.drain()
 
     def close(self) -> None:
         """The window closes: every call that waits ends."""
         with self._lock:
-            self._over = True
+            self.closed = True
             self._lock.notify_all()
