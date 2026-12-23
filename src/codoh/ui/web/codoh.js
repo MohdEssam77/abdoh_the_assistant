@@ -1797,7 +1797,7 @@
   function gitChips(git) {
     return el("span", { class: "cx-git-chips", id: "cx-git-chips" },
       git ? el("button", { class: "cx-chip quiet", id: "cx-chip-branch", type: "button", title: "Branches and history", onclick: (e) => branchChip(e) },
-        icon("branch"), git.branch,
+        icon("branch"), el("span", { class: "cx-chip-name" }, git.branch),
         git.ahead ? el("span", { class: "cx-ab up", title: `${git.ahead} to push` }, `↑${git.ahead}`) : null,
         git.behind ? el("span", { class: "cx-ab down", title: `${git.behind} to pull` }, `↓${git.behind}`) : null) : null,
       git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen && C.inspectorTab === "changes" ? " on" : ""}`,
@@ -1821,7 +1821,7 @@
         ? el("button", { class: "cx-chip", type: "button", title: "Back to your themes (Settings → Themes)", onclick: () => window.openCodohSettings("themes") },
           icon("palette"), "Themes")
         : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
-          icon("folder"), chat.folder.split(/[\\/]/).pop()),
+          icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },

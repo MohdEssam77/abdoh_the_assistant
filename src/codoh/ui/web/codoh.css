@@ -166,10 +166,14 @@
 }
 .cx-chip.quiet { cursor: default; color: var(--muted); background: transparent; }
 button.cx-chip.quiet { cursor: pointer; }
+/* in a narrow header the chat's name gives way first, then the folder's and the branch's; a word like "Terminal" is never cut */
+.cx-head .cx-chip { flex: none; }
+.cx-head .cx-chip:has(> .cx-chip-name) { flex: 0 1 auto; }
+.cx-chip-name { min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
 .cx-chip.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .cx-chip.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .cx-title {
-  max-width: 34%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
+  flex: 0 999 auto; min-width: 70px; max-width: 34%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; padding: 4px 8px; border-radius: 8px;
 }
 .cx-title:hover { background: var(--hover); color: var(--text); }
@@ -1033,8 +1037,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-muted { color: var(--muted); }
 .cx-remove-body p { margin: 0 0 8px; line-height: 1.5; }
 
-/* a narrow header (a wide panel beside it): the chips keep their icons, their names go to the tooltip */
+/* a narrow header (a wide panel beside it): the chips keep their icons, their names go to the
+   tooltip; first the ones whose icon says it all */
 .cx-main { container-type: inline-size; container-name: cxmain; }
+@container cxmain (max-width: 900px) {
+  .cx-head :is(#cx-chip-files, #cx-chip-term, #cx-chip-run) { font-size: 0; gap: 0; padding: 0 8px; }
+  .cx-head :is(#cx-chip-files, #cx-chip-term, #cx-chip-run) .cx-ico { font-size: 13px; }
+}
 @container cxmain (max-width: 720px) {
   .cx-head .cx-chip { font-size: 0; gap: 0; padding: 0 8px; }
   .cx-head .cx-chip .cx-ico { font-size: 13px; }

@@ -889,6 +889,27 @@ async def check_phone_save(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return [f"Codoh's phone app, saving a file: {line}" for line in found]
 
 
+async def check_header_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """In a narrow header nothing is cut off in the middle of a word: names end in dots, and
+    Files, Terminal and Run become icons."""
+    found: list[str] = []
+    cut = """() => [...document.querySelectorAll('.cx-head .cx-chip')].filter((c) =>
+      !c.querySelector('.cx-chip-name') && c.scrollWidth > c.clientWidth).map((c) => c.id)"""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1920, "height": 700})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.locator("#cx-chip-changes").click()
+        for wide in (1300, 1440, 1536, 1600, 1700, 1800):
+            await page.set_viewport_size({"width": wide, "height": 700})
+            await page.wait_for_timeout(120)
+            if chips := await page.evaluate(cut):
+                found.append(f"{wide} wide: {', '.join(chips)} cut off")
+        await context.close()
+    return [f"Codoh, the header: {line}" for line in found]
+
+
 async def check_box_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A message sent by a button (a suggestion, Try again) leaves what you're writing alone."""
     found: list[str] = []
@@ -1544,6 +1565,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_dictation_sent,
             check_phone_new_chat,
             check_phone_commit,
+            check_header_words,
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,
