@@ -7,7 +7,8 @@ a problem another account doesn't share (a used-up limit, no credit, a rejected 
 be reached, it's signed out, busy, or its model can't answer), the next one answers the same
 request after one sentence about it ("Claude's limit is used up until 8 PM, so your ChatGPT
 plan answers for now"), and the failed one rests (abdoh.claude.health.REST_SECONDS). After its
-rest it's asked first again. Nothing switches in the middle of an answer.
+rest it's asked first again. Nothing switches in the middle of an answer. A question asked apart
+(a routine's check, a browser step) gets the answer alone: its reader isn't the user.
 
 The problems are kept in abdoh.claude.health, which the AI card shows too.
 """
@@ -201,7 +202,9 @@ class ChainBrain(Brain):
                         health.worked(account)
                         self._settle(account)
                         if failed:
-                            yield self._switched(failed, account) + "\n"
+                            sentence = self._switched(failed, account)
+                            if getattr(self._apart_tls, "active", None) is None:
+                                yield sentence + "\n"
                     yield chunk
                 if not said:
                     health.worked(account)

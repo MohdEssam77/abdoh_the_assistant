@@ -93,6 +93,20 @@ def test_a_limit_before_any_words_goes_to_the_next_with_one_sentence():
     assert health.of("code", now)["kind"] == "limit"
 
 
+def test_a_question_asked_apart_gets_the_answer_alone():
+    """A routine's check read the switch sentence as part of the answer: "NOTHING" became news,
+    a "YES" wasn't seen, and "until 8 PM" was taken for the number of a link."""
+    now = Clock()
+    brain = chain(now, code=Scripted("Claude", limit_error(now.now + 3600)),
+                  chatgpt=Scripted("ChatGPT", "NOTHING", "hi"))  # fmt: skip
+    told = []
+    brain.on_switch = lambda account, back: told.append(account)
+    with brain.apart(30):
+        assert ask(brain) == "NOTHING"
+    assert told == ["chatgpt"]  # the AI card still shows who answers now
+    assert ask(brain) == "hi"
+
+
 def test_the_next_answers_until_the_limit_resets_then_the_first_again():
     now = Clock()
     claude = Scripted("Claude", limit_error(now.now + 600), "Claude here.")
