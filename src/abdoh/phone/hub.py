@@ -183,6 +183,7 @@ class PhoneHub:
         camera_to: Callable[[], Path] | None = None,
         theme: str = "system",
         today=conversations.today,
+        lines=(),
         clock=time.monotonic,
     ):
         self.bus = bus
@@ -211,8 +212,9 @@ class PhoneHub:
         self._cond = threading.Condition()
         self._events: deque[tuple[int, dict]] = deque(maxlen=MAX_EVENTS)
         self._seq = 0
-        self._history: deque[str] = deque(maxlen=HISTORY)
-        self._lines = 0  # today's conversation lines so far: where a picture or file falls
+        # Today's conversation, also what was said before a restart (day_chat.py)
+        self._history: deque[str] = deque(lines, maxlen=HISTORY)
+        self._lines = len(self._history)  # so far: where a picture or file falls
         self._shown: deque[dict] = deque(maxlen=SHOWN)  # pictures and files sent today
         self._board: list[dict] = []  # the board's cards: {id, text} (story 150)
         self._board_keys: list[str] = []  # its pictures' links (kept as long as it is)

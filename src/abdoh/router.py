@@ -476,7 +476,8 @@ class Router:
         self.on_board_pdf: Callable[[], None] = lambda: None
         # ACTION mail: show | <id>: the whole email, as it looks, in the chat (story 189)
         self.on_mail_view: Callable[[dict], bool] | None = None
-        self._cards = itertools.count(1)
+        # The cards' numbers: later ones than those still in the chat from before a restart
+        self._cards = itertools.count(int(time.time()))
         self._last_turn: ClaudeTurn | None = None
         self._turn_before: ClaudeTurn | None = None
         # What Abdoh did by itself for the request being handled (steps.StepRecorder notes it).

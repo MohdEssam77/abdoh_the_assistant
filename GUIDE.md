@@ -260,9 +260,12 @@ back to its old, simple window.
   check on?", "what commands do I have?". Claude is told Abdoh's version, models, voices and
   settings, your modes, commands and lamps, and with every message the mode that's on. It
   can't change settings itself, but says where they are.
-- **Only today's conversation**: the chat in the window starts empty every day, at 4 in the
-  morning (so a talk that goes past midnight isn't cut in two). The log file (which also has what
-  you said) keeps today's and yesterday's only.
+- **Today's conversation, all day**: the chat in the window (and on the phone) is still there when
+  you quit Abdoh and open it again, cards and pictures included; of an email only the sender and
+  the subject. It starts empty every day, at 4 in the morning (so a talk that goes past midnight
+  isn't cut in two). It's kept in `conversations/chat.json` with the week's conversations, and not
+  at all when "Keep conversations" or memory is off. The log file (which also has what you said)
+  keeps today's and yesterday's only.
 - **It keeps you posted**: before slow work Claude says so ("Let me look that up"), the window
   shows what it's doing ("Searching the web…"), and after a few quiet seconds Abdoh says it's
   still on it.

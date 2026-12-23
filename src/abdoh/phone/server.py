@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+from abdoh import day_chat
 from abdoh.phone.files import MAX_UPLOAD
 from abdoh.phone.hub import (
     CAMERA_FOLDER,
@@ -487,6 +488,7 @@ class PhoneService:
                             alarms=alarms, cancel_alarm=cancel_alarm,
                             lamps=lamps, commands=commands,
                             camera_to=lambda: cfg.app_dir / CAMERA_FOLDER,
+                            lines=day_chat.texts(day_chat.load(cfg)),
                             theme=getattr(cfg, "theme", "system"))  # fmt: skip
         # The phone may use the mouse and keyboard: as the settings say now (they change)
         allowed = remote_allowed or (lambda: False)

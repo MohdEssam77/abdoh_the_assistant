@@ -9,8 +9,9 @@ from test_keep_listening import make_daemon
 from test_mailbox import box
 
 from abdoh.config import Config
+from abdoh.day_chat import MAIL_MARK
 from abdoh.google.mailview import attachment, clean_html, page, view
-from abdoh.ui.api import MAIL_MARK, AppApi, UiState
+from abdoh.ui.api import AppApi, UiState
 
 PIXEL = b"\x89PNG\r\n\x1a\nfake-picture"
 

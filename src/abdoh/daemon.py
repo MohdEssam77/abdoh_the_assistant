@@ -254,6 +254,7 @@ class Daemon:
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
         self._pictures = None  # abdoh.pictures.Pictures, made when first needed
+        self.chat = None  # today's chat, kept for after a restart (day_chat.py)
         self._last_ai_picture = None  # the latest picture made by AI (its copy), for save_picture
         self._watching = False  # the voice watch is following a reply
         self._watch_looks = None  # the watch (its generation) a look loop runs for
@@ -445,6 +446,8 @@ class Daemon:
 
     def stop(self) -> None:
         self.stop_event.set()
+        if self.chat is not None:
+            self.chat.close()  # first: what follows may take a while
         self._reopen_mic.set()  # it may be waiting for a microphone
         if self.gpu_speech is not None:
             self.gpu_speech.stop()  # a download continues next time
@@ -2057,6 +2060,8 @@ class Daemon:
         for f in fields(ClaudeConfig):
             setattr(self.cfg.claude, f.name, getattr(new.claude, f.name))
         self._use_brain(make_brain(self.cfg))  # permissions, folders, API key
+        if self.chat is not None:
+            self.chat.save()  # "Keep conversations" went on or off
         self._show_listening()  # in lessons or not (lesson_listen_seconds)
         configure = getattr(self.speaker, "configure", None)
         if configure:
@@ -5383,8 +5388,8 @@ class Daemon:
                     daemon=True,
                 ).start()
 
-    def _get_picture(self, what: str, phone: bool = False) -> None:
-        from abdoh.pictures import FOLDER, PictureError, Pictures
+    def _picture_store(self):
+        from abdoh.pictures import FOLDER, Pictures
 
         if self._pictures is None:
             self._pictures = Pictures(self.cfg.app_dir / FOLDER, ai=self._ai_picture)
@@ -5392,10 +5397,43 @@ class Daemon:
                 self._pictures.clean()
             except OSError:
                 log.debug("Couldn't clean the board's old pictures", exc_info=True)
+        return self._pictures
+
+    @staticmethod
+    def _picture_shown(what: str, found) -> dict:
+        return {"what": what, "ok": True, "src": found.data_url(), "credit": found.credit,
+                "title": found.title, "ai": found.ai, "saved": found.saved}  # fmt: skip
+
+    def _start_chat(self) -> None:
+        """Today's chat goes on where it was before a restart (the window and the phone read it
+        themselves): from now on it's kept, and its cards get their pictures back."""
+        from abdoh import day_chat
+        from abdoh.pictures import picture_lines
+
+        self.chat = day_chat.DayChat(self.cfg, self.bus)
+        self.chat.start()
+        whats = [w for text in day_chat.cards(self.chat.lines()) for w in picture_lines(text)]
+
+        def show() -> None:
+            for what in dict.fromkeys(whats):
+                shown = {"what": what, "ok": False, "error": f"A picture: {what}"}
+                try:
+                    found = self._picture_store().kept(what)
+                    if found is not None:
+                        shown = self._picture_shown(what, found)
+                except OSError:
+                    log.debug("Couldn't read a picture shown before", exc_info=True)
+                self.bus.emit("board_picture", shown)
+
+        if whats:
+            threading.Thread(target=show, name="abdoh-pictures", daemon=True).start()
+
+    def _get_picture(self, what: str, phone: bool = False) -> None:
+        from abdoh.pictures import PictureError
+
         try:
-            found = self._pictures.find(what)
-            shown = {"what": what, "ok": True, "src": found.data_url(), "credit": found.credit,
-                     "title": found.title, "ai": found.ai, "saved": found.saved}  # fmt: skip
+            found = self._picture_store().find(what)
+            shown = self._picture_shown(what, found)
             log.info("Board picture of %r: %s", what, found.credit)
             if found.ai and found.saved:
                 self._last_ai_picture = Path(found.saved)
@@ -5822,6 +5860,7 @@ class Daemon:
             voice_watch=None if listen_error else make_voice_watch(cfg),
             ducker=Ducker(),
         )
+        daemon._start_chat()
         router.computer = Computer(
             timers=Timers(announce=daemon.announce, phone_now=daemon.phone_now),
             apps=AppIndex(),

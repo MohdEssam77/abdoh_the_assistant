@@ -12,6 +12,7 @@ import base64
 import hashlib
 import html
 import ipaddress
+import json
 import logging
 import re
 import shutil
@@ -23,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from abdoh import __version__
+from abdoh_core.files import write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -207,6 +209,32 @@ class Pictures:
             raise PictureError("There's nothing to look for.")
         if what.lower().startswith("draw:"):
             return self._draw(what[5:].strip())
+        found = self._find(what)
+        note = {"file": found.path.name, "credit": found.credit, "title": found.title}
+        try:
+            write_atomic(self._note(what), json.dumps(note, ensure_ascii=False))
+        except OSError:
+            log.debug("Couldn't note which picture it was", exc_info=True)
+        return found
+
+    def _note(self, what: str) -> Path:
+        return self.folder / f"found-{hashlib.sha1(what.encode('utf-8')).hexdigest()[:20]}.json"
+
+    def kept(self, what: str) -> Picture | None:
+        """The picture shown for `what` before, if it's still here: nothing is searched for,
+        downloaded or paid."""
+        what = " ".join(str(what or "").split())
+        if what.lower().startswith("draw:"):
+            return self._drawn(what[5:].strip())
+        try:
+            note = json.loads(self._note(what).read_text(encoding="utf-8"))
+            path = self.folder / Path(note["file"]).name
+            mime = next(m for m, ext in TYPES.items() if ext == path.suffix)
+            return Picture(path, mime, note["credit"], note["title"]) if path.is_file() else None
+        except (OSError, ValueError, KeyError, TypeError, StopIteration):
+            return None
+
+    def _find(self, what: str) -> Picture:
         if what.lower().startswith("http://"):
             raise PictureError("I only open pictures from secure (https) links.")
         if what.lower().startswith("https://"):
@@ -234,15 +262,11 @@ class Pictures:
         second charge)."""
         if not description:
             raise PictureError("There's nothing to draw.")
-        name = "ai-" + hashlib.sha1(description.encode("utf-8")).hexdigest()[:20]
+        if (drawn := self._drawn(description)) is not None:
+            return drawn
+        name = self._drawing(description)
         credit_file = self.folder / f"{name}.txt"
         saved_file = self.folder / f"{name}.saved"  # where its copy went
-        for mime, ext in TYPES.items():
-            kept = self.folder / f"{name}{ext}"
-            if kept.exists():
-                credit = credit_file.read_text(encoding="utf-8") if credit_file.exists() else ""
-                saved = saved_file.read_text(encoding="utf-8") if saved_file.exists() else ""
-                return Picture(kept, mime, credit or "Made by AI", description, True, saved)
         if self._ai is None:
             raise PictureError("I can't make pictures with AI here.")
         made = self._ai(description)  # (bytes, mime, credit) and, maybe, where its copy went
@@ -256,6 +280,21 @@ class Pictures:
         if saved:
             saved_file.write_text(saved, encoding="utf-8")
         return Picture(kept, mime, credit, description, ai=True, saved=saved)
+
+    @staticmethod
+    def _drawing(description: str) -> str:
+        return "ai-" + hashlib.sha1(description.encode("utf-8")).hexdigest()[:20]
+
+    def _drawn(self, description: str) -> Picture | None:
+        name = self._drawing(description)
+        credit_file, saved_file = self.folder / f"{name}.txt", self.folder / f"{name}.saved"
+        for mime, ext in TYPES.items():
+            kept = self.folder / f"{name}{ext}"
+            if kept.exists():
+                credit = credit_file.read_text(encoding="utf-8") if credit_file.exists() else ""
+                saved = saved_file.read_text(encoding="utf-8") if saved_file.exists() else ""
+                return Picture(kept, mime, credit or "Made by AI", description, True, saved)
+        return None
 
     def _commons(self, what: str) -> list[tuple[str, str, str]]:
         r = self._client().get(COMMONS, params={

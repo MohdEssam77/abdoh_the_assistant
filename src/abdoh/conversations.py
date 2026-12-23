@@ -25,6 +25,7 @@ from abdoh_core.text import utf8
 log = logging.getLogger(__name__)
 
 FOLDER = "conversations"
+CHAT = "chat.json"  # today's chat as the window shows it (day_chat.py)
 DAYS = 7
 # Longest text kept per exchange: a request, an answer, a board (it may hold a drawing).
 MAX_YOU, MAX_ABDOH, MAX_BOARD = 2_000, 8_000, 20_000
@@ -43,6 +44,11 @@ def day_of(at: datetime) -> date:
 
 def today() -> date:
     return day_of(datetime.now())
+
+
+def keeping(cfg) -> bool:
+    """Are conversations kept (memory, and the Memory page's "Keep conversations")?"""
+    return bool(cfg.memory and cfg.keep_conversations)
 
 
 @dataclass
@@ -193,6 +199,7 @@ class Conversations:
         """Delete every conversation kept. Returns how many days there were."""
         deleted = 0
         with _LOCK:
+            (self.folder / CHAT).unlink(missing_ok=True)
             for path in self._files().values():
                 try:
                     path.unlink()

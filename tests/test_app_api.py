@@ -7,6 +7,7 @@ import pytest
 
 from abdoh import __version__
 from abdoh.config import load_config
+from abdoh.day_chat import HISTORY
 from abdoh.events import Bus
 from abdoh.ui.api import AppApi, UiState
 from abdoh.ui.app import INDEX, WEB_DIR, WebWindow, webview2_available, windows_dark_mode
@@ -58,11 +59,11 @@ def test_snapshot_replaces_queued_events():
 
 def test_history_is_bounded():
     state = UiState()
-    for i in range(UiState.HISTORY + 20):
+    for i in range(HISTORY + 20):
         state.feed("history", f"Abdoh: {i}")
     history = state.snapshot()["history"]
-    assert len(history) == UiState.HISTORY
-    assert history[-1] == f"Abdoh: {UiState.HISTORY + 19}"
+    assert len(history) == HISTORY
+    assert history[-1] == f"Abdoh: {HISTORY + 19}"
 
 
 # ----- AppApi -----
