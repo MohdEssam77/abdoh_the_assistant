@@ -1474,6 +1474,44 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+ASKED = """() => {
+  window.asked = 0;
+  const real = App.api.phone_state;
+  App.api.phone_state = async () => {
+    asked++;
+    const state = await real();
+    return window.phoneOn ? { ...state, running: true, tailscale: { shared: true } } : state;
+  };
+}"""
+
+
+async def check_menu_status(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What Codoh's menu says about the phone is asked when it opens, not all day: asking starts
+    Tailscale's program, twice."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        await page.clock.install()
+        await page.goto(f"{at['codoh']}?demo", wait_until="networkidle")
+        await page.evaluate(ASKED)
+        await page.clock.run_for(65_000)  # over a minute goes by
+        if asked := await page.evaluate("asked"):
+            found.append(f"Codoh asked Tailscale {asked} times in a minute nobody touched it")
+        line = "document.querySelector('.cx-menu small[data-says=phone]')?.textContent || ''"
+        await page.click(".cx-side .cx-app-menu")
+        was = await page.evaluate(line)
+        await page.keyboard.press("Escape")
+        await page.evaluate("window.phoneOn = true")
+        await page.click(".cx-side .cx-app-menu")
+        try:  # turned on meanwhile: the open menu says so, where it is
+            await page.wait_for_function(f"({line}).startsWith('On: your phone')", timeout=5000)
+        except Exception:
+            found.append(f"Codoh's menu still says {await page.evaluate(line)!r} (was {was!r})")
+        await context.close()
+    return found
+
+
 async def check_dialog_cursor(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A dialog puts the cursor in its first box, unless you're already in another one."""
     found: list[str] = []
@@ -1698,6 +1736,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_git_chip,
             check_update_bar,
             check_dialog_cursor,
+            check_menu_status,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]

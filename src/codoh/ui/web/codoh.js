@@ -1607,20 +1607,36 @@
     ask(true);
   }
 
+  /* What it says about the phone and Abdoh. It opens with what was known last, asks, and these two
+     lines change where they are if that's no longer so. */
+  const SAYS = {
+    phone: () => {
+      const phone = App.phoneState || {};
+      const shared = Boolean(phone.tailscale && phone.tailscale.shared);
+      return phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off";
+    },
+    abdoh: () => {
+      const link = App.abdohLink || {};
+      return link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : "Not running: Codoh works on its own";
+    },
+  };
+
+  function statusChanged() {
+    for (const node of C.menu ? C.menu.menu.querySelectorAll("small[data-says]") : []) {
+      const now = SAYS[node.dataset.says]();
+      if (node.textContent !== now) node.textContent = now;
+    }
+  }
+
   function appMenu(e) {
     C.nextMenu = "app"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
-    const anchor = e.currentTarget;
-    const phone = App.phoneState || {};
     const link = App.abdohLink || {};
-    const shared = Boolean(phone.tailscale && phone.tailscale.shared);
     const settings = (tab) => () => window.openCodohSettings(tab);
     popover(e.currentTarget, [
       { options: [
         App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
-        { label: "Phone app", icon: "phone", run: settings("phone"),
-          line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
-        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"),
-          line: link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : "Not running: Codoh works on its own" } : null,
+        { label: "Phone app", icon: "phone", run: settings("phone"), line: SAYS.phone(), says: "phone" },
+        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
@@ -1628,6 +1644,7 @@
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
     ], "down");
+    window.CodohShell.refreshStatus();
   }
 
   function side() {
@@ -3386,7 +3403,7 @@
         "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
         onclick: () => { closeMenu(); o.run(); },
       }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
-      el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", {}, o.line) : null),
+      el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", { "data-says": o.says || null }, o.line) : null),
       o.selected ? icon("check", "good") : null);
       if (section.search && (section.options || []).length) {  // hundreds (OpenRouter): a search box, a few shown
         const box = el("input", { class: "cx-menu-search", type: "search", placeholder: section.search, "aria-label": section.search });
@@ -6401,6 +6418,7 @@
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
     /* A newer Codoh is out (App.update): its name and its menu say so. */
+    statusChanged,
     updateFound: () => {
       const brand = $(".cx-brand");
       if (brand) brand.replaceWith(side().querySelector(".cx-brand"));

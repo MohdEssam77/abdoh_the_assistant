@@ -215,7 +215,8 @@ window.Board = {
   },
 };
 
-/* ----- What the menu next to "Codoh" shows (codoh.js appMenu) ----- */
+/* ----- What the menu next to "Codoh" shows (codoh.js appMenu): asked at the start, when the menu
+   opens and after Settings, not all the time (asking starts Tailscale's program, twice) ----- */
 
 async function refreshShellStatus() {
   const [link, phone] = await Promise.all([
@@ -224,6 +225,7 @@ async function refreshShellStatus() {
   ]);
   if (link) App.abdohLink = link;
   if (phone) App.phoneState = phone;
+  if (window.Codoh) window.Codoh.statusChanged();
 }
 
 async function toggleVoice() {
@@ -340,7 +342,6 @@ async function bootShell() {
   showPage("codoh");
   refreshShellStatus();
   listen();
-  setInterval(refreshShellStatus, 10000);
 }
 
 /* A newer Codoh is out: the line under Codoh's name and its menu say so, and Settings → General
