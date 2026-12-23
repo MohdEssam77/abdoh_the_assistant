@@ -137,7 +137,7 @@ def _code(folder: Path, records: list[dict]) -> list[str]:
     if git.git_dir(folder) is None:
         return lines
     status = git._git(folder, "status", "--porcelain=v1", "-uall") or ""
-    changed = [line[3:] for line in status.splitlines() if line.strip()]
+    changed = [git.named(line[3:]) for line in status.splitlines() if line.strip()]
     if changed:
         more = f" and {len(changed) - FILES} more" if len(changed) > FILES else ""
         lines.append(f"Uncommitted now: {', '.join(changed[:FILES])}{more}.")

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from codoh.engine import git as codoh_git
 from codoh.engine import gitops
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git isn't installed")
@@ -60,6 +61,28 @@ def test_status_groups_staged_changed_and_new_files(repo, tmp_path):
     assert [(f["path"], f["added"], f["removed"]) for f in got["staged"]] == [("notes.md", 1, 0)]
     assert [(f["path"], f["state"]) for f in got["unstaged"]] == [("app.py", "changed")]
     assert [(f["path"], f["added"]) for f in got["untracked"]] == [("new file.txt", 2)]
+
+
+def test_file_names_in_any_language(repo, tmp_path):
+    names = ["übung.py", "مرحبا.md", "two words.txt"]
+    for name in names:
+        (repo / name).write_text("a\nb\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "names")
+    for name in names:
+        (repo / name).write_text("a\nc\nd\n", encoding="utf-8")
+    got = do(repo, tmp_path, "status")["unstaged"]
+    assert {f["path"]: (f["added"], f["removed"]) for f in got} == dict.fromkeys(names, (2, 1))
+    panel = codoh_git.changes(repo)
+    assert {f["path"]: (f["added"], f["removed"]) for f in panel} == dict.fromkeys(names, (2, 1))
+    assert "+c" in codoh_git.diff(repo, "übung.py")
+    assert do(repo, tmp_path, "commit", message="feat: more", all=True)["ok"]
+    head = git(repo, "rev-parse", "HEAD").strip()
+    shown = do(repo, tmp_path, "show", ref=head)["files"]
+    assert {f["path"]: (f["added"], f["removed"]) for f in shown} == dict.fromkeys(names, (2, 1))
+    assert "+c" in do(repo, tmp_path, "commit_diff", ref=head, path="übung.py")["text"]
+    git(repo, "mv", "two words.txt", "three more words.txt")
+    assert [f["path"] for f in codoh_git.changes(repo)] == ["three more words.txt"]
 
 
 def test_stage_unstage_and_commit_with_amend(repo, tmp_path):

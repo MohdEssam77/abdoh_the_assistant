@@ -14,6 +14,8 @@ from abdoh_core.proc import NO_WINDOW
 log = logging.getLogger(__name__)
 
 SECONDS = 8
+# File names as they are: git writes "\303\274bung.py" for "übung.py" otherwise.
+AS_NAMED = ("-c", "core.quotePath=off")
 MAX_FILES = 300
 MAX_REPOS = 30
 MAX_SCAN_DIRS = 400
@@ -48,7 +50,7 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
         return None
     try:
         done = run(
-            [exe, "-C", str(folder), *args],
+            [exe, *AS_NAMED, "-C", str(folder), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -132,6 +134,12 @@ _STATUS = {
 }
 
 
+def named(text: str) -> str:
+    """The file a `git status --porcelain=v1` line is about (a rename: its new name), without
+    the quotes git puts around a name with spaces."""
+    return text.split(" -> ", 1)[-1].strip().strip('"')
+
+
 def changes(folder: Path, git=_git) -> list[dict] | None:
     """Each changed file: {path, state, added, removed}, or None outside a repository."""
     status = git(folder, "status", "--porcelain=v1", "-uall")
@@ -150,9 +158,7 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
     for line in status.splitlines()[:MAX_FILES]:
         if len(line) < 4:
             continue
-        code, path = line[:2], line[3:].strip().strip('"')
-        if " -> " in path:
-            path = path.split(" -> ", 1)[1]
+        code, path = line[:2], named(line[3:])
         mark = (code.strip() or "M")[0]
         added, removed = numbers.get(path, (0, 0))
         if mark == "?":
