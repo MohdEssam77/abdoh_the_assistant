@@ -240,6 +240,7 @@ FEATURES: list[dict] = [
             "Set a timer for 10 minutes",
             "How long is left on my timer?",
             "Remind me at 5 to call mom",
+            "Snooze it for 10 minutes",
             "Volume 30",
             "Open Spotify",
             "Next song",

@@ -1237,6 +1237,8 @@ These work instantly, without Claude (your own commands still come first):
 - **Timers**: "set a timer for 10 minutes", "how long is left on my timer?", "what timers are
   running?", "add 5 minutes to the timer", "cancel the 10 minute timer". The AI is told which timers and reminders are set when
   you talk about them ("is the pasta timer nearly done?")
+- **Snooze**: when a reminder or timer has just rung, "snooze", "5 more minutes" or "remind me
+  again in half an hour" (or "tomorrow at 9"); 10 minutes when you don't say how long
 - **Reminders**: "remind me to call my mother in 20 minutes", "remind me at 5:30 pm to leave",
   "remind me tomorrow at 9 to water the plants", "remind me on the 17th of December to call my
   sister", "remind me next Friday at 5 to pay the rent", "remind me in 3 days to ...", "what are

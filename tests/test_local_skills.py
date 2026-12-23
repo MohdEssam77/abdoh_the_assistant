@@ -1,11 +1,12 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 from test_computer import FakeTimer
 
 from abdoh.commands.actions import ActionError
-from abdoh.computer import Timers
+from abdoh.commands.matcher import normalize
+from abdoh.computer import Computer, Timers
 from abdoh.desk import Reminders
 from abdoh.local_skills import HELP, LocalSkills, parse_reminder, spoken_number
 
@@ -430,6 +431,88 @@ def test_window_controls(skills, request_text, action):
 
 
 # ----- time, reminders -----
+
+
+def rung(skills, tmp_path, *, reminder="", timer="", minutes_ago=1):
+    """A reminder or timer that just rang; {what rings, when}: what is set after that."""
+    clock = [NOW - timedelta(minutes=minutes_ago)]
+    timers = Timers(print, FakeTimer, clock=lambda: clock[0].timestamp())
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: clock[0])
+    skills.computer = Computer(timers=timers, reminders=reminders, now=lambda: clock[0])
+    skills.computer.reminders.add(NOW + timedelta(days=1), "water the plants")
+    if reminder:
+        reminders.add(clock[0], reminder)
+        FakeTimer.started[-1].fire()
+    if timer:
+        timers.start(timer)
+        FakeTimer.started[-1].fire()
+    clock[0] = NOW
+    return lambda: [(r["text"], datetime.fromtimestamp(r["at"]))
+                    for r in reminders.items() + timers.items()
+                    if r["text"] != "water the plants"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("asked", "back", "at"),
+    [
+        ("Snooze", "in 10 minutes", NOW.replace(minute=10)),
+        ("snooze it", "in 10 minutes", NOW.replace(minute=10)),
+        ("Snooze the reminder for 5 minutes.", "in 5 minutes", NOW.replace(minute=5)),
+        ("snooze for half an hour", "in 30 minutes", NOW.replace(minute=30)),
+        ("snooze 20 minutes", "in 20 minutes", NOW.replace(minute=20)),
+        ("Snooze that until 5:30", "at 5:30 PM", NOW.replace(hour=17, minute=30)),
+        ("remind me again", "in 10 minutes", NOW.replace(minute=10)),
+        ("Remind me again in an hour", "in 1 hour", NOW.replace(hour=15)),
+        ("remind me again later", "in 10 minutes", NOW.replace(minute=10)),
+        ("Remind me about that again in 15 minutes", "in 15 minutes", NOW.replace(minute=15)),
+        ("remind me again tomorrow at 9", "tomorrow at 9 AM", NOW.replace(day=17, hour=9)),
+        ("5 more minutes", "in 5 minutes", NOW.replace(minute=5)),
+        ("give me another 5 minutes", "in 5 minutes", NOW.replace(minute=5)),
+    ],
+)
+def test_a_reminder_that_rang_rings_again(skills, tmp_path, asked, back, at):
+    left = rung(skills, tmp_path, reminder="call your mother")
+    said = skills.handle(normalize(asked), asked)
+    assert said == f"Okay, again {back}: call your mother."
+    assert left() == [("call your mother", at)]
+
+
+def test_a_timer_that_rang_starts_again(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="call your mother", timer="8 minutes")
+    assert skills.handle("snooze for 5 minutes") == "Okay, 5 minute timer starting now."
+    assert left() == [("5 minute timer", NOW.replace(minute=5))]
+
+
+def test_with_nothing_that_rang(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="call your mother", minutes_ago=90)
+    assert skills.handle("snooze") == "There's nothing to snooze."
+    assert skills.handle("remind me again in 10 minutes") is None  # the AI knows about what
+    assert skills.handle("5 more minutes") is None
+    assert left() == []
+
+
+def test_more_time_only_counts_right_after_it_rang(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="call your mother", minutes_ago=5)
+    assert skills.handle("5 more minutes") is None  # about something else by now
+    assert skills.handle("snooze") == "Okay, again in 10 minutes: call your mother."
+    assert len(left()) == 1
+
+
+@pytest.mark.parametrize("asked", ["snooze the meeting with Sam", "remind me again to be nice",
+                                   "snooze until the meeting is over", "tell me again later",
+                                   "no more music"])  # fmt: skip
+def test_what_is_not_a_snooze(skills, tmp_path, asked):
+    left = rung(skills, tmp_path, reminder="call your mother")
+    assert skills.handle(asked, asked) in (None, "")
+    assert left() == []
+
+
+def test_a_new_reminder_said_with_again(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="water the garden")
+    said = skills.handle("remind me again to call mom in 20 minutes",
+                         "Remind me again to call mom in 20 minutes")  # fmt: skip
+    assert said == "Okay, I'll remind you to call mom in 20 minutes."
+    assert left() == [("call mom", NOW.replace(minute=20))]
 
 
 def test_time_and_date(skills):

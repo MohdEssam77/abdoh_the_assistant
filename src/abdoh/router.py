@@ -2472,6 +2472,9 @@ class Router:
             for item in reminders[:20]:
                 when = clock_text(datetime.fromtimestamp(item["at"]), now)
                 said.append(f'reminder "{item["text"]}" ({when})')
+            if rang := self.computer.rang(3600):  # "remind me again when I'm home"
+                when = clock_text(datetime.fromtimestamp(rang["at"]), now)
+                said.append(f'the {rang["kind"]} "{rang["text"]}" already rang at {when}')
         except Exception:
             log.debug("Couldn't read the timers and reminders", exc_info=True)
             return ""

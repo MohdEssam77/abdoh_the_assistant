@@ -42,5 +42,12 @@ def test_the_ai_knows_what_is_set(router):
     assert router._set_note("tell me a joke") == ""
 
 
+def test_the_ai_knows_what_just_rang(router):
+    router.computer.reminders.add(NOW, "call your mother")
+    FakeTimer.started[-1].fire()
+    note = router._set_note("remind me again when the meeting is over")
+    assert note.endswith(': the reminder "call your mother" already rang at 2 PM.')
+
+
 def test_the_ai_knows_that_nothing_is_set(router):
     assert router._set_note("did you set the reminder").endswith("(it's 2 PM): none.")

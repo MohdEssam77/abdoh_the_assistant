@@ -121,6 +121,17 @@ _REMIND = re.compile(
     r"remind me\b(?P<rest>.*)",
     re.I | re.S,
 )
+# "Snooze", "remind me again in 10 minutes", "snooze it until 5": what rang last, once more.
+_RANG = r"(?: (?:(?:about |of )?(?:it|that|this)|(?:the |that |my )?(?:reminder|timer)))?"
+_SNOOZE = re.compile(
+    rf"(?:snooze{_RANG}|remind me{_RANG} again)(?P<when>"
+    r"(?: (?:in|for|until|till|at|on|by|this|tomorrow|tonight|another|later|\d|an?|half) ?.*)?)"
+)
+_ANOTHER_FEW = re.compile(  # "5 more minutes", right after it rang
+    r"(?:(?:just|give me|i need) )*(?P<more>another .+|an extra .+|.+? (?:more|extra) .+)"
+)
+_UNTIL = re.compile(r"^ (?:for|until|till|by|later)\b")
+SNOOZE = "10 minutes"
 _LIST_REMINDERS = re.compile(
     r"(?:what are|whats|show|list|read)(?: me)? my reminders|do i have (?:any )?reminders"
 )
@@ -130,6 +141,7 @@ _CANCEL_REMINDERS = re.compile(
 _CANCEL_ONE_REMINDER = re.compile(
     r"(?:cancel|delete|clear|remove|forget) (?:the |my )?(?P<before>.*?) ?\breminder\b(?P<after>.*)"
 )
+_AGAIN = re.compile(r"^\W*again\b", re.I)  # "remind me again to call mom at 5"
 _SMALL_WORDS = {"a", "an", "the", "my", "your", "to", "about", "for", "that", "at", "on", "in",
                 "of", "me", "and", "please", "one"}  # fmt: skip
 _NOTE = re.compile(
@@ -839,15 +851,44 @@ class LocalSkills:
         found = _CANCEL_ONE_REMINDER.fullmatch(request)
         if found:
             return self._cancel_reminder(f"{found['before']} {found['after']}", now)
+        if (told := self._snooze(request, now)) is not None:
+            return told
         found = _REMIND.search(original)
         if found:
-            parsed = _reminder(found["rest"], now)
+            parsed = _reminder(_AGAIN.sub("", found["rest"]), now)
             if parsed is None:
                 return None  # Claude can work out what was meant (and use its remind action)
             when, what, said, joint = parsed
             computer.reminders.add(when, _yours(what))
             return Done(f"Okay, I'll remind you {joint} {_yours(what)} {said}.")
         return None
+
+    def _snooze(self, request: str, now: datetime) -> str | None:
+        """What rang last rings again: 10 minutes later, or when you say. None: that isn't what
+        was asked ("remind me again" with nothing that rang: the AI knows what you talked of)."""
+        found = _SNOOZE.fullmatch(request)
+        more = _ANOTHER_FEW.fullmatch(request) if not found else None
+        if not found and not more:
+            return None
+        rang = self.computer.rang(120 if more else 3600)
+        if rang is None:
+            return "There's nothing to snooze." if request.startswith("snooze") else None
+        when = _EXTRA.sub(" ", more["more"] if more else _UNTIL.sub("", found["when"]))
+        when = " ".join(when.split()) or SNOOZE
+        length = parse_duration(when, only=True)
+        if rang["kind"] == "timer" and length:
+            return Done(self.computer.timer(length[1]))
+        if length:
+            when = f"in {spoken_length(length[1])}"
+        elif more:
+            return None
+        elif not re.match(r"(?:at|on|this|tomorrow|tonight)\b", when):
+            when = f"at {when}"
+        parsed = parse_reminder(f"{when}, to ring", now)
+        if parsed is None or parsed[1] != "ring":
+            return None
+        self.computer.reminders.add(parsed[0], rang["text"])
+        return Done(f"Okay, again {parsed[2]}: {rang['text']}.")
 
     @staticmethod
     def _listed(pending: list[tuple[datetime, str]], now: datetime) -> str:

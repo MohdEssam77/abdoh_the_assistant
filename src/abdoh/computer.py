@@ -227,6 +227,7 @@ class Timers:
         self._phone_now = phone_now  # the phone whose request is being handled ("" for none)
         self._clock = clock
         self._running: list[dict] = []  # {id, label, at (time.time), phone, timer}
+        self.last: dict | None = None  # the one that rang last: {kind, text, at}, for "snooze"
         self._lock = threading.Lock()
 
     def start(self, duration_text: str, phone: str | None = None) -> str:
@@ -278,6 +279,7 @@ class Timers:
             if len(left) == len(self._running):
                 return  # cancelled, or ring_overdue was first
             self._running = left
+            self.last = {"kind": "timer", "text": f"{label} timer", "at": self._clock()}
         text = f"Your {label} timer is done."
         if phone:
             self._announce(text, phone)
@@ -1070,6 +1072,12 @@ class Computer:
         when, _, said = parsed
         self.reminders.add(when, what)
         return said
+
+    def rang(self, within: float) -> dict | None:
+        """What rang last, if that was less than `within` seconds ago: {kind, text, at}."""
+        both = [getattr(source, "last", None) for source in (self.timers, self._reminders)]
+        last = max((r for r in both if r), key=lambda r: r["at"], default=None)
+        return last if last and self.now().timestamp() - last["at"] < within else None
 
     def _cancel_reminder(self, what: str) -> str:
         if what.lower() in ("all", "all of them", "every one"):
