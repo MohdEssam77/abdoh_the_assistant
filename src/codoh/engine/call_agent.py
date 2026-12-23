@@ -20,7 +20,7 @@ import threading
 from collections.abc import Callable, Iterator
 
 from codoh.engine import call_context, side, voice
-from codoh.engine.calls import status_words
+from codoh.engine.calls import IN_THE_ROOM, is_ignore, status_words
 
 log = logging.getLogger(__name__)
 
@@ -38,14 +38,16 @@ NO_CHANGES = (
 )
 ASK_ALOUD = "You're on a voice call: ask it in your own words, in one short sentence."
 
-INTRO = """(The user called. This is a copy of your session, only for talking with them on a voice \
-call: the original goes on with the work and doesn't hear this. Speak the way people talk, in the \
-user's language: at most two short sentences unless they ask for more; no Markdown, lists, code or \
-whole file paths. You know this chat: answer from it, at once. When you must read something first, \
-say so in a few words before you do. Change nothing and start no work here: the original does it. \
-A step that looks interrupted here isn't: the original goes on with it.
+CALLED = "The user called."
+TOLD = "Codoh told the user something out loud, and they may answer it."
+INTRO = """({how} This is a copy of your session, only for talking with them by voice: the \
+original goes on with the work and doesn't hear this. Speak the way people talk, in the user's \
+language: at most two short sentences unless they ask for more; no Markdown, lists, code or whole \
+file paths. You know this chat: answer from it, at once. When you must read something first, say \
+so in a few words before you do. Change nothing and start no work here: the original does it. A \
+step that looks interrupted here isn't: the original goes on with it.
 {wishes}
-With send, put in what you agreed on during the call: the original didn't hear it.){talk}"""
+With send, put in what you agreed on by voice: the original didn't hear it.){talk}"""
 
 _ACTION = re.compile(r"^[\s`*]*ACTION\s*:\s*(.+?)[\s`*]*$", re.I)
 _MAYBE = re.compile(r"^[\s`*]*(?:A(?:C(?:T(?:I(?:O(?:N.*)?)?)?)?)?)?$", re.I | re.S)
@@ -60,6 +62,7 @@ class Answer:
         self.over = threading.Event()  # the agent stopped writing
         self.ok = True
         self.dropped = False  # you talked over it: what it still wanted to do isn't done
+        self.ignored = False  # what was heard wasn't meant for it
         self.said = 0
         self._line = ""  # the line being written
         self._out: queue.Queue = queue.Queue()
@@ -67,6 +70,9 @@ class Answer:
 
     def _say(self, text: str) -> None:
         words = voice.unpathed(text)
+        if is_ignore(words):
+            self.ignored = True
+            return
         if words and self.said < MOST_SAID:
             self.said += len(words)
             self._out.put(words)
@@ -129,11 +135,13 @@ class Answer:
 class CallAgent:
     """The copy of one chat's agent, for one call. Raises RuntimeError when it can't start."""
 
-    def __init__(self, manager, chat, session: str, talk: str = ""):
+    def __init__(self, manager, chat, session: str, talk: str = "", in_the_room: bool = False):
         self.manager = manager
         self.chat = chat
         self.of = self.source(chat)
         self.talk = talk  # the call so far, for a newer copy
+        self.in_the_room = in_the_room  # what's heard may not be meant for it (IN_THE_ROOM)
+        self._aloud: list[str] = []  # what Codoh said by itself since the last question
         self._told = chat.rev  # what changed in the chat after this is told
         self._items = len(chat.items)
         self._started = self._asked = False
@@ -177,6 +185,10 @@ class CallAgent:
 
     # ----- a question -----
 
+    def told(self, text: str) -> None:
+        """Codoh said this on the call by itself (a chat is done, or asks)."""
+        self._aloud.append(text)
+
     def ask(self, words: str, act: Callable[[str], str]) -> Answer:
         """The answer, being written; its ACTION lines go to `act`, which says what went wrong
         with one ("" when it worked)."""
@@ -200,10 +212,16 @@ class CallAgent:
         parts = []
         if not self._asked:
             talk = f"\n\nThe call so far:\n{self.talk}" if self.talk else ""
-            parts.append(INTRO.format(wishes=voice.wishes(self.manager), talk=talk))
+            how = TOLD if self.in_the_room else CALLED
+            parts.append(INTRO.format(how=how, wishes=voice.wishes(self.manager), talk=talk))
         if news:
             parts.append(f"(What the original did since:\n{news})")
         parts.append(f"({now} All of Codoh: {status_words(self.manager.state())})")
+        if self._aloud:
+            said, self._aloud = " ".join(self._aloud), []
+            parts.append(f"(Codoh told them out loud meanwhile: {said})")
+        if self.in_the_room:
+            parts.append(IN_THE_ROOM)
         parts.append(f"The user says: {words}")
         return "\n\n".join(parts)
 

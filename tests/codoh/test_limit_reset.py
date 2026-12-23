@@ -211,7 +211,7 @@ def test_a_fork_doesnt_wait_too(world):
 
 def test_you_are_told_until_when_and_that_it_goes_on(world):
     told = []
-    world.codoh.on_notice = lambda text, still=None: told.append(text)
+    world.codoh.on_notice = lambda text, still=None, chat="": told.append(text)
     cid = stopped(world, by_voice=True)
     hits(world)
     assert told[-1].startswith("Codoh stopped: Claude's limit is used up until ")

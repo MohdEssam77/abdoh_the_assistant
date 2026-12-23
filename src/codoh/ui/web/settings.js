@@ -436,7 +436,7 @@
 
     const piperCard = el("div", { class: "card" },
       el("h3", {}, "Spoken notices", sharedBadge({ shared: vm.piper_shared, source: vm.piper_source })),
-      el("p", { class: "lead" }, "Short spoken alerts when an agent needs approval or finishes work." + (withAbdoh() ? " Hands off to Abdoh automatically when linked." : "")),
+      el("p", { class: "lead" }, "Short spoken alerts when an agent needs approval or finishes work." + (withAbdoh() ? " They wait while Abdoh is talking." : "")),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Spoken alerts"),
@@ -446,6 +446,18 @@
           await call("set_voice_notify", on);
           await refreshData();
         })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Hear your answer"),
+          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. Not while another app uses the microphone, like a meeting.")
+        ),
+        (() => {
+          const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Hear your answer" },
+            [["always", "After every alert"], ["questions", "When it asks something"], ["off", "Off"]].map(([v, l]) => el("option", { value: v, selected: (settings.listen_after_notice || "always") === v }, l)));
+          pick.addEventListener("change", async () => { await call("save_settings", { listen_after_notice: pick.value }); await refreshData(); });
+          return pick;
+        })()
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },

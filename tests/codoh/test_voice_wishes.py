@@ -72,6 +72,8 @@ def test_a_name_that_fits_two_models_is_asked_about(world, chat):
         ("where new chats run", "auto", "run_where", "auto"),
         ("spoken notices", "off", "voice_notify", False),
         ("spoken notice", "don't", "voice_notify", False),  # nearly its name
+        ("hear my answer", "only when it asks", "listen_after_notice", "questions"),
+        ("hear my answers", "no", "listen_after_notice", "off"),
         ("voice", "Windows", "tts_engine", "windows"),
         ("voice", "off", "tts_engine", "off"),
         ("voice speed", "a bit faster", "tts_rate", 205),

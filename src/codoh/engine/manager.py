@@ -4787,11 +4787,11 @@ class Codoh:
         """How long its reply has been running."""
         return self._now() - (chat.started or self._now())
 
-    def call_agent(self, chat_id: str, talk: str = ""):
+    def call_agent(self, chat_id: str, talk: str = "", in_the_room: bool = False):
         """A copy of the chat's own agent to answer a voice call (engine/call_agent.py), or None:
         there's no session of its own to copy (a new chat, one that moved to the cloud or has
         agents side by side), its plan is used up, or it would cost per use. `talk`: the call so
-        far."""
+        far. `in_the_room`: no call, what's heard after a spoken notice."""
         chat = self._chat(chat_id)
         if chat is None or not getattr(self.cfg, "call_agent", True):
             return None
@@ -4812,7 +4812,7 @@ class Codoh:
         from codoh.engine.call_agent import CallAgent
 
         try:
-            return CallAgent(self, chat, own["session"], talk)
+            return CallAgent(self, chat, own["session"], talk, in_the_room)
         except RuntimeError as e:
             log.info("Codoh: the chat's agent can't answer the call: %s", e)
             return None
@@ -5732,9 +5732,9 @@ class Codoh:
         thread.start()
 
     def _tell(self, text: str, still=None, chat: Chat | None = None) -> None:
-        """Abdoh says it when it's free (daemon.say_later: never over a reply), if `still()` is
-        still true then (Codoh still waits for that OK). A chat the phone sent to: the phone
-        is told instead, and nothing is said here."""
+        """Codoh says it when Abdoh isn't talking, if `still()` is still true then (it still
+        waits for that OK), and hears what you answer (CodohVoiceService.speak_notice). A chat
+        the phone sent to: the phone is told instead, and nothing is said here."""
         phone = self.on_phone_notice
         if chat is not None and still is not None and text:
             self.asked_aloud = chat.data.get("id", "")
@@ -5759,7 +5759,7 @@ class Codoh:
             return
         log.info("Codoh: telling the user: %s", text)
         try:
-            hook(text, still)
+            hook(text, still, chat.data.get("id", "") if chat is not None else "")
         except Exception:
             log.exception("Couldn't tell the user about Codoh")
 

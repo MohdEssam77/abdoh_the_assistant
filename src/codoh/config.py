@@ -116,6 +116,7 @@ class CodohConfig:
 
     # Voice & Dictation
     voice_notify: bool = True
+    listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent
     call_barge_in: bool = True  # talking over Codoh on a call stops it
     call_agent: bool = True  # on a call the chat's own agent answers (a copy of its session)

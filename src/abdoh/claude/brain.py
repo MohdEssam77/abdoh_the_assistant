@@ -431,8 +431,9 @@ ACTION codoh: chat | <a chat's name> (opens that chat in Codoh) or rename | <a n
 the open one>
 ACTION codoh: setting | <which> | <its new value> (Codoh's own settings, not Abdoh's: theme, mode \
 of new chats, effort of new chats, where new chats run, steps without asking first, go on when a \
-limit resets, longest command, spoken notices, voice, voice speed, talking over it on a call, \
-tidy dictation, keep the agents up to date, look for updates, phone app, start with Windows)
+limit resets, longest command, spoken notices, hear my answer (after every notice, when it asks \
+something, or off), voice, voice speed, talking over it on a call, the chat's own agent answers \
+calls, tidy dictation, keep the agents up to date, look for updates, phone app, start with Windows)
 ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that works in the cloud)
 ACTION codoh: cloud | back (a finished cloud task's changes into the folder) or cloud | done \
 (they read its answer there). Stop also works for a cloud task when Codoh can stop it there; \

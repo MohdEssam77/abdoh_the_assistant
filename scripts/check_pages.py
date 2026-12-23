@@ -1731,6 +1731,66 @@ async def check_voice_setting(browser, gate: asyncio.Semaphore, at: dict[str, st
     return found
 
 
+async def check_answer_sign(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """No call, but Codoh said something and hears your answer: a small sign says so, and goes."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"Codoh answer: script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo", wait_until="networkidle")
+        seen = await page.evaluate("""() => {
+          const stopped = [], shown = [];
+          App.api.call_stop = async () => { stopped.push(1); return { ok: true }; };
+          const say = (e) => window.onShellEvent(["call", { short: true, ...e }]);
+          const sign = () => document.querySelector(".call-sign");
+          const text = () => sign() && sign().querySelector(".call-sign-text").textContent;
+          for (const e of [{ state: "speaking", codoh: "Codoh wants to run a command. Allow it?" },
+            { state: "listening" }, { state: "listening", hearing: true }, { state: "thinking" }]) {
+            say(e);
+            shown.push(text());
+          }
+          sign().querySelector("button").click();
+          const overlay = Boolean(document.querySelector(".call-overlay"));
+          say({ state: "listening", ended: true });
+          return { shown, stopped: stopped.length, overlay, left: Boolean(sign()) };
+        }""")
+        words = ["Speaking…", "Listening for your answer", "Listening…", "Thinking…"]
+        if seen != {"shown": words, "stopped": 1, "overlay": False, "left": False}:
+            found.append(f"Codoh: the sign that it hears your answer is wrong ({seen})")
+        await context.close()
+    return found
+
+
+async def check_phone_call_news(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat is done while you're on a call on the phone: the call says it, once it's quiet."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c2", wait_until="networkidle")
+        await page.get_by_label("Talk with Codoh", exact=True).first.click()
+        await page.locator(".pc-call").wait_for(timeout=5000)
+        seen = await page.evaluate("""async () => {
+          const state = () => document.querySelector(".pc-call").dataset.state;
+          const later = () => new Promise((r) => setTimeout(r, 50));
+          const quiet = async () => {
+            for (let i = 0; i < 200 && state() !== "listening"; i++) await later();
+          };
+          const toasts = () => document.querySelectorAll(".toast.show, .toasts .toast").length;
+          await quiet();
+          PhoneCodoh.event({ type: "codoh", chat: "c1", text: "Codoh is done: The login works." });
+          const said = state();
+          await quiet();
+          return { said, then: state(), toasts: toasts() };
+        }""")
+        if seen != {"said": "speaking", "then": "listening", "toasts": 0}:
+            found.append(f"news during a call isn't said in it ({seen})")
+        await context.close()
+    return [f"A call on the phone: {line}" for line in found]
+
+
 ASKED = """() => {
   window.asked = 0;
   const real = App.api.phone_state;
@@ -2032,6 +2092,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_update_bar,
             check_dialog_cursor,
             check_voice_setting,
+            check_answer_sign,
+            check_phone_call_news,
             check_menu_status,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time

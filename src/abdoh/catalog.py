@@ -965,7 +965,8 @@ FEATURES: list[dict] = [
         "needs": "tools",
         "tips": [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
-            "Abdoh speaks Codoh's alerts by default (Settings → Codoh (Coding App)).",
+            "Codoh says out loud when it's done or needs your OK, and hears what you answer: just "
+            "say “yes, allow it” or “now add tests”, without its window or a call.",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
             "Abdoh can change a chat's model, mode or effort, open or rename a chat, and change "
             "Codoh's own settings: just say it.",

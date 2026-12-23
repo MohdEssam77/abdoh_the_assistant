@@ -97,7 +97,30 @@
     await call("call_mute", S.muted);
   }
 
+  /* You're not on a call: Codoh said something ("Allow it?") and hears what you answer for a few
+     seconds (codoh/call.py). A small sign says the microphone is on; its X ends that. */
+  const ANSWER = { listening: "Listening for your answer", thinking: "Thinking…", speaking: "Speaking…" };
+  let sign = null;
+
+  function onAnswer(e) {
+    if (e.ended) {
+      if (sign) sign.remove();
+      sign = null;
+      return;
+    }
+    if (!sign) {
+      sign = el("div", { class: "call-sign", role: "status" },
+        el("div", { class: "call-logo" }, el("div", { class: "call-logo-mark", html: LOGO })),
+        el("span", { class: "call-sign-text" }),
+        el("button", { class: "call-sign-end", type: "button", title: "Stop listening", "aria-label": "Stop listening", onclick: () => call("call_stop") }, "×"));
+      document.body.appendChild(sign);
+    }
+    sign.querySelector(".call-logo").dataset.state = e.state;
+    sign.querySelector(".call-sign-text").textContent = e.hearing ? "Listening…" : ANSWER[e.state] || ANSWER.listening;
+  }
+
   function onEvent(e) {
+    if (e && e.short) return onAnswer(e);
     if (!e || !S.on) return;
     S.error = e.error || (e.hearing || e.you || e.codoh ? "" : S.error);
     if (e.state) S.state = e.state;

@@ -45,7 +45,9 @@ def quiet(monkeypatch):
     """What it says goes to a list, and there's no old Abdoh to copy chats from."""
     said: list = []
     monkeypatch.setattr(
-        cli.CodohVoiceService, "speak_notice", lambda self, text, still=None: said.append(text)
+        cli.CodohVoiceService,
+        "speak_notice",
+        lambda self, text, still=None, chat="": said.append(text),
     )
     monkeypatch.setattr(cli, "migrate_from_abdoh", lambda app_dir: {"migrated": False})
     return said

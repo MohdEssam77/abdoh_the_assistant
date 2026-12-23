@@ -739,7 +739,8 @@ off, or its plan is used up. Either can act:
 - change Codoh's own settings ("use the ocean theme", "make new chats start in full access",
   "turn off the spoken notices", "speak a bit faster"): the theme, the mode, effort and place of
   new chats, steps without asking first, going on when a limit resets, the longest command, the
-  spoken notices, the voice and its speed, talking over it, tidy dictation, updates, the phone app
+  spoken notices and hearing your answer to them, the voice and its speed, talking over it, the
+  chat's own agent answering calls, tidy dictation, updates, the phone app
   and starting with Windows. Keys, accounts and paired phones are only changed on the page.
 Abdoh can do all of this too ("Hey Abdoh, set Codoh's theme to ocean", "give Codoh full access").
 Mute and End are on the call window; **Esc** ends it. Talking over Codoh works as it does with Abdoh:
@@ -752,6 +753,25 @@ only does the hearing and the thinking. The microphone is borrowed from Abdoh wh
 The orchestrator AI knows the chat the call was started from too: its conversation, what each agent
 said and did, its to-do list and git's changes in its folder, and it can read a file there.
 Open another chat during the call and it says so ("Now on …") and goes on about that one.
+
+**Answering Codoh when it talks to you**, without its window or a call: after a spoken notice
+("Codoh wants to run a command: run the tests. Allow it?", "Codoh is done: …") a soft note sounds and
+Codoh hears you for a few seconds (9 after a question, 6 after other news). You can also talk over
+the notice. What you say is done as on a call, in the notice's chat: "yes, allow it", "no, use pnpm
+instead", "switch it to Opus", "great, now add tests"; "thanks" ends it, and so does saying nothing.
+It keeps listening a few seconds after each answer. The window shows a small sign meanwhile; its ×
+stops it.
+- What isn't meant for Codoh (someone else in the room, a film) is left alone: the chat's agent
+  decides that, so talk in the room right after a notice costs one short question on its plan. The
+  speech model and the agent's copy are only started once somebody talks.
+- "Hey Abdoh" works meanwhile: Abdoh keeps the microphone too, and what you say to Abdoh isn't taken
+  for an answer.
+- Codoh doesn't listen while another program uses the microphone (a call, a meeting, a recording),
+  while another notice waits to be said, or without a speech model on the computer. The log says so.
+- Settings → Voice → "Hear your answer": after every alert (the default), only when it asks
+  something, or off.
+During a call the news is said in the call, on the computer and on the phone, once nobody is talking;
+while you dictate it waits until you're done.
 
 **Where a chat runs** (the "Here / Cloud / Auto" button in the composer; Settings → General for
 new chats; the chat's menu on the phone): on this computer, in the cloud, or **Let Codoh choose**
@@ -2527,11 +2547,10 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
   pages in `tests/fixtures/chat_apps/`. When a site changes, the card says Abdoh no longer
   understands it, until an update fixes the scripts.
 
-- **Voice calls are tried only with test audio so far.** The turn-taking is tested with a scripted
-  microphone, not yet in a long real call. Codoh's talking-over check learns how loud its own voice
-  is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
-  speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
-  speed comes from short answers and the instant ones above.
+- **Voice calls are tried only with test audio so far.** The turn-taking, and hearing your answer
+  after a notice, are tested with a scripted microphone, and the answers with the real Claude Code,
+  not yet in a long real call. Where the echo canceller isn't there, talking over Codoh goes by
+  loudness: on loud speakers it may need the setting off.
 - **Cloud tasks are tried for real only with Claude Code, and only once.** On 2026-12-20 a small
   task went all the way: the copy, the work, its push, and **Bring back** into another checkout.
   Follow-ups in the same task, Codex and Antigravity are tested only with stand-ins.

@@ -89,6 +89,7 @@ class CodohPhoneApp(PhoneHTTPBase):
         self.hub = hub
         self._brains: dict[str, CallBrain] = {}
         self._call_chats: dict[str, str] = {}  # each phone's chat on a call (story 318B)
+        hub.on_told = self._told
 
     def _push_store(self):
         return self.hub.push
@@ -101,6 +102,12 @@ class CodohPhoneApp(PhoneHTTPBase):
             return answer(res, 400)
         return answer({"ok": True, "text": str(res.get("text") or "")})
 
+    def _told(self, phone_id: str, text: str) -> None:
+        """News for this phone: on a call its page says it out loud, so the call knows it."""
+        brain = self._brains.get(phone_id)
+        if brain is not None:
+            brain.told(text)
+
     def _call_turn(self, body: bytes, phone_id: str, query: dict) -> Response:
         """One thing said on a phone call: what was heard and what Codoh answers. The phone
         speaks the answer itself, so nothing waits for the computer's speakers. Nothing said and
@@ -109,7 +116,7 @@ class CodohPhoneApp(PhoneHTTPBase):
             return error(400, desk.NO_CODOH)
         brain = self._brains.get(phone_id)
         if str(query.get("end") or "") == "1":
-            if brain is not None:
+            if self._brains.pop(phone_id, None) is not None:
                 brain.close()
             return answer({"ok": True})
         about = self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat

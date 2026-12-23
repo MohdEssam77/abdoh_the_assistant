@@ -161,3 +161,31 @@ def test_claude_codes_copy_asks_before_every_change_and_leaves_no_file():
     assert "--fork-session" in args and "--no-session-persistence" in args
     rules = args[args.index("--settings") + 1]
     assert all(f'"{tool}"' in rules for tool in ("Bash", "Edit", "Write"))
+
+
+def test_after_a_notice_the_copy_knows_it_and_may_ignore_what_it_hears(world, call):
+    notice = "Codoh is done: The dark mode works."
+    heard = CallBrain(world.codoh, call.ask, chat=lambda: world.showing, after=notice)
+    reply = heard.respond("Did you feed the cat?")
+    copy = world.engines[-1]
+    assert f"Codoh: {notice}" in copy.sent[0] and "answer exactly IGNORE" in copy.sent[0]
+    says(copy, "IGN", "ORE")
+    assert list(reply.sentences) == [] and world.asked == []
+    assert heard.turns[-1] == ("Codoh", notice)  # as if it was never said
+    reply = heard.respond("Great, now commit it")
+    says(copy, "ACTION: send | Commit the dark mode")
+    assert list(reply.sentences) == [voice.QUEUED]
+    heard.close()
+
+
+def test_news_said_on_the_call_is_known_to_the_copy(world, call):
+    first = call.respond("Hi")
+    copy = world.engines[-1]
+    says(copy, "Hello.")
+    assert list(first.sentences) == ["Hello."]
+    call.told('Codoh is done: "Colours" has a new palette.')
+    call.respond("Nice, which colours?")
+    assert "has a new palette" in copy.sent[1] and "IGNORE" not in copy.sent[1]
+    says(copy, "Blue and green.")
+    call.respond("And?")
+    assert "has a new palette" not in copy.sent[2]  # told once

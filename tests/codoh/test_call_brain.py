@@ -171,3 +171,36 @@ def test_a_task_that_only_mentions_status_goes_to_the_ai():
     for said in ("What's the status?", "Okay, what are you working on right now?"):
         assert b.respond(said).text.startswith("Nothing is running")
     assert len(b.asked) == 3
+
+
+# ----- what you answer after a spoken notice (no call) -----
+
+
+def answering(world, notice, ai=""):
+    cid, engine = wants_to_run(world, "Fix login", "pytest")
+    asked = []
+    b = CallBrain(
+        world.codoh, lambda p, seconds=0: asked.append(p) or ai, chat=lambda: cid, after=notice
+    )
+    b.asked = asked
+    return b, engine
+
+
+def test_thanks_is_the_end_of_it_but_okay_to_a_question_allows(world):
+    b, engine = answering(world, "Codoh wants to run a command: pytest. Allow it?")
+    first = b.respond("Okay.")
+    assert first.text == "Allowed." and not first.hang_up and engine.answers
+    for words in ("Okay, thanks.", "Great, thank you Codoh!", "Not now", "Got it, that's all."):
+        reply = b.respond(words)
+        assert reply.hang_up and list(reply.sentences) == [], words
+    assert b.asked == []
+
+
+def test_talk_that_is_not_for_codoh_is_not_answered_or_remembered(world):
+    b, engine = answering(world, "Codoh is done: The login works.", ai="IGNORE.")
+    reply = b.respond("Mom, what's for dinner?")
+    assert list(reply.sentences) == [] and not reply.hang_up
+    assert "answer exactly IGNORE" in b.asked[0] and "Codoh is done: The login works." in b.asked[0]
+    on_a_call = CallBrain(world.codoh, lambda p, seconds=0: b.asked.append(p) or "", chat=b.chat)
+    assert on_a_call.respond("Is it done?").text  # on a call every word is meant for it
+    assert "IGNORE" not in b.asked[-1]

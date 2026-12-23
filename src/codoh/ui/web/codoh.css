@@ -1591,6 +1591,10 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .call-buttons .call-mute.on { border-color: var(--accent); color: var(--accent-text); }
 .call-buttons .call-end { background: var(--danger); border-color: var(--danger); color: #fff; }
 .call-hint { font-size: 11.5px; color: var(--faint); }
+/* no call: Codoh said something and hears your answer (its own voice, a few seconds) */
+.call-sign { --call-brand: var(--cx-brand); --call-logo: 22px; position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); font-size: 13px; font-weight: 600; }
+.call-sign-end { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+.call-sign-end:hover { background: var(--panel-2); color: var(--text); }
 
 /* ----- a cloud task, and the line that suggests one ----- */
 .cx-cloud { margin-left: 40px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); font-size: 13px; }

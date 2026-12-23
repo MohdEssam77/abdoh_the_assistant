@@ -67,7 +67,7 @@ def test_a_queued_message_decides_its_own_notices(tmp_path):
     world = World(tmp_path)
     codoh = world.codoh
     said, phoned = [], []
-    codoh.on_notice = lambda text, still=None: said.append(text)
+    codoh.on_notice = lambda text, still=None, chat="": said.append(text)
     codoh.on_phone_notice = lambda chat, text: phoned.append(text)
     chat_id = world.chat()
     codoh.send(chat_id, "Fix the form")  # from the page

@@ -1935,6 +1935,16 @@ class Daemon:
         """Abdoh is talking, hearing you or waiting for your answer: Codoh waits to speak."""
         return not self._free_to_talk()
 
+    def with_you(self) -> bool:
+        """You're talking with Abdoh: what Codoh hears meanwhile (it listens for your answer
+        after a notice) is meant for Abdoh."""
+        return bool(
+            self._handle_lock.locked()
+            or self._recording
+            or self._your_turn
+            or self._awaiting_answer
+        )
+
     def _free_to_talk(self) -> bool:
         """Nothing else going on: no reply, nobody talking, no answer awaited, and Abdoh's last
         words have died away. (Not _hear_from: the wake-word loop moves it on every block.)"""

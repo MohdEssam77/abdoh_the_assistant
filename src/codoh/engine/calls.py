@@ -10,6 +10,9 @@ actions Abdoh's voice uses, codoh/engine/voice.py).
 
 A call belongs to the chat it was started from; when the user opens another chat on the page
 during the call, it follows that one and says so once.
+
+After a spoken notice ("Codoh wants to run a command. Allow it?") Codoh hears your answer the same
+way for a few seconds (`after`): only what's meant for it counts, and "thanks" is the end of it.
 """
 
 from __future__ import annotations
@@ -51,6 +54,24 @@ YES = re.compile(r"^(yes|yeah|yep|sure|okay|ok)( please)?\W*$")  # only to what 
 ALWAYS = re.compile(r"^(yes[, ]+)?always allow( it| that| this)?\W*$")
 DENY = re.compile(r"^(no[, ]+)?(please )?(deny|don'?t|do not|reject)( it| that| do that)?\W*$")
 NO = re.compile(r"^(no|nope)( thanks| thank you)?\W*$")
+# After a spoken notice: heard, and nothing more to say.
+ENOUGH = re.compile(
+    r"^((ok(ay)?|all ?right|thank(s| you)( a lot| very much| so much)?|great|nice|cool|perfect|"
+    r"good( job| work)?|well done|got it|i see|never ?mind|not now|later|nothing|no|nope|stop|"
+    r"(be )?quiet|that'?s (all|it|fine|good|great)|codoh)\b[,.! ]*)+$"
+)
+
+# Codoh said something out loud and hears what comes next: it may be meant for someone else.
+NOT_FOR_YOU = "IGNORE"
+IN_THE_ROOM = (
+    "(They aren't on a call: Codoh said its last words out loud, and this was heard in the room "
+    "right after. If it clearly isn't meant for you (talk with someone else or with Abdoh, a "
+    f"film, a scrap of words), answer exactly {NOT_FOR_YOU}.)"
+)
+
+
+def is_ignore(words: str) -> bool:
+    return words.strip(" .!\"'*").upper() == NOT_FOR_YOU
 
 
 def _clean(text: str) -> str:
@@ -95,8 +116,10 @@ class CallBrain:
         chat: Callable[[], str] | None = None,
         by_phone: bool = False,
         show: Callable[[str], None] = lambda chat: None,
+        after: str = "",
     ):
         self.manager = manager
+        self.after = after  # a notice was said, and this hears what you answer: no call
         self.show = show
         self.ask = ask
         self.chat = chat or (lambda: str(getattr(manager, "viewing", "") or ""))
@@ -108,6 +131,8 @@ class CallBrain:
         self._no_agent: set = set()  # chats whose copy failed on this call
         self._starting = threading.Lock()
         self._kept: tuple = ((), "")  # (its key, its context): built again when it changed
+        if after:
+            self.told(after)
 
     # ----- a turn -----
 
@@ -123,9 +148,16 @@ class CallBrain:
                 return Reply(self._told(text, lead, answer))
             status = STATUS.match(said)
             reply = self._reply(status_words(self._state())) if status else self._ask_ai(text)
-        words = " ".join([*lead, reply.text])
+        words = " ".join([*lead, reply.text]).strip()
         self._remember(text, words)
         return Reply(list(sentences(words)), hang_up=reply.hang_up, text=words)
+
+    def told(self, text: str) -> None:
+        """Codoh said this by itself (a chat is done, or asks something): "it" may mean that."""
+        self.turns.append(("Codoh", text))
+        for agent in (self._agent, self._newer):
+            if agent is not None:
+                agent.told(text)
 
     def _remember(self, text: str, answer: str) -> None:
         self.turns.append(("You", str(text)))
@@ -169,7 +201,9 @@ class CallBrain:
     def _start(self, chat_id: str):
         try:
             agent = self.manager.call_agent(
-                chat_id, talk="\n".join(f"{who}: {words}" for who, words in self.turns)
+                chat_id,
+                talk="\n".join(f"{who}: {words}" for who, words in self.turns),
+                in_the_room=bool(self.after),
             )
             if agent is not None:
                 agent.warm()
@@ -218,7 +252,7 @@ class CallBrain:
             for sentence in answer.sentences():
                 said.append(sentence)
                 yield sentence
-            if len(said) == len(lead) and not answer.dropped:
+            if len(said) == len(lead) and not answer.dropped and not answer.ignored:
                 if answer.ok:  # only an ACTION line, and it worked
                     rest = ["Done."]
                 else:
@@ -228,7 +262,8 @@ class CallBrain:
                     said.append(sentence)
                     yield sentence
         finally:
-            self._remember(text, " ".join(said))
+            if said or not answer.ignored:
+                self._remember(text, " ".join(said))
 
     def _moved(self) -> str:
         """The new chat's title when the call moved to another chat since the last turn."""
@@ -259,6 +294,8 @@ class CallBrain:
         return context
 
     def _quick(self, said: str) -> Reply | None:
+        if self.after and ENOUGH.match(said) and not self._asked_here():
+            return self._reply("", hang_up=True)
         if HANG_UP.match(said):
             return self._reply("Okay, talk to you later.", hang_up=True)
         if ALWAYS.match(said):
@@ -322,6 +359,7 @@ class CallBrain:
             if self.chat()
             else "What Codoh's open chat is doing:\n"
         )
+        room = f"{IN_THE_ROOM}\n" if self.after else ""
         read_note = (
             f"The file you asked to read:\n{file}\n\n"
             if file
@@ -334,7 +372,7 @@ class CallBrain:
             "file paths read out in full.\n"
             f"What Codoh is doing: {status_words(self._state())}\n\n"
             f"{about}{context}\n\n{read_note}"
-            f"{voice.wishes(self.manager)}\n\n{talk}\nYou: {text}\nCodoh:"
+            f"{voice.wishes(self.manager)}\n\n{talk}\n{room}You: {text}\nCodoh:"
         )
 
     def _ask_ai(self, text: str) -> Reply:
@@ -351,6 +389,8 @@ class CallBrain:
             elif line.strip():
                 words.append(line.strip())
         spoken = voice.spoken(" ".join(words), SPOKEN_MAX).strip()
+        if self.after and (is_ignore(spoken) or not raw.strip()):
+            return self._reply("")  # not meant for Codoh, or no answer to it: nothing is said
         actions = [a for a in actions if not a.lower().startswith(READ)]
         problems = []
         for action in actions:

@@ -753,6 +753,7 @@ window.PhoneCodoh = (() => {
   const CALL = { start: 0.012, over: 0.04, snr: 3.5, overSnr: 6, pause: 650, minTalk: 300, longest: 45000, overFrames: 4 };
 
   let callOn = false;
+  let tellOnCall = null; // news during a call: it says it
 
   async function startCall() {
     if (callOn) return;
@@ -783,6 +784,7 @@ window.PhoneCodoh = (() => {
     function end() {
       if (!call_.on) return;
       call_.on = callOn = false;
+      tellOnCall = null;
       line("end=1").catch(() => {});
       if (window.speechSynthesis) speechSynthesis.cancel();
       if (node) { node.disconnect(); node.onaudioprocess = null; }
@@ -816,7 +818,22 @@ window.PhoneCodoh = (() => {
       if (over()) return;
       call_.busy = false;
       show("listening");
+      tellNews();
     }
+    /* A chat is done or asks something: said once nobody talks, and you can talk over it. */
+    const news = [];
+    async function tellNews() {
+      if (!call_.on || call_.busy || call_.talking || !news.length) return;
+      const mine = ++call_.turn;
+      Object.assign(call_, { busy: true, chunks: [], over: 0 });
+      show("speaking");
+      await speak(news.shift());
+      if (!call_.on || call_.turn !== mine) return;
+      call_.busy = false;
+      show("listening");
+      tellNews();
+    }
+    tellOnCall = (text) => { news.push(text); tellNews(); };
     if (DEMO || !stream) {
       show("listening");
       setTimeout(() => call_.on && turn(new ArrayBuffer(32000)), 1200);
@@ -859,6 +876,7 @@ window.PhoneCodoh = (() => {
         const pcm = spoke >= CALL.minTalk ? toPcm16k(call_.chunks, ctx.sampleRate) : null;
         call_.chunks = []; call_.talking = false;
         if (pcm) turn(pcm);
+        else tellNews();
       }
     };
   }
@@ -2259,6 +2277,7 @@ window.PhoneCodoh = (() => {
   }
 
   function event(e) {
+    if (tellOnCall && e.text) tellOnCall(e.text);
     if (P.open && P.chatId === e.chat) return;
     P.pulse = "";
     if (P.home) {
@@ -2266,7 +2285,7 @@ window.PhoneCodoh = (() => {
       if (c) c.waiting = true;
       drawHome();
     }
-    if (e.text) toast(e.text);
+    if (e.text && !tellOnCall) toast(e.text);
   }
 
   /* This phone isn't paired any more: nothing of the chats stays on it. */

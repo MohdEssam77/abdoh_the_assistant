@@ -182,7 +182,7 @@ def watched(tmp_path, gone):
     world = steps_world(tmp_path)
     codoh, chat_id = world.codoh, world.chat()
     said, phoned = [], []
-    codoh.on_notice = lambda text, still=None: said.append(text)
+    codoh.on_notice = lambda text, still=None, chat="": said.append(text)
     codoh.on_phone_notice = lambda chat, text, everyone=False: phoned.append((chat, text, everyone))
     codoh.page_open, codoh.viewing = True, chat_id
     codoh.window_open = lambda: True

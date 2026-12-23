@@ -144,12 +144,13 @@ class AbdohIpcServer:
             "listening": (not paused) and (not leased),
             "paused": paused,
             "mic_leased": leased,
-            "talking": self._talking(),
+            "talking": self._asked("talking"),
+            "with_you": self._asked("with_you"),
         }
 
-    def _talking(self) -> bool:
+    def _asked(self, what: str) -> bool:
         try:
-            return bool(self.daemon.talking())
+            return bool(getattr(self.daemon, what)())
         except Exception:
             return False
 

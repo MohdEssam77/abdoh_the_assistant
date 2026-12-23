@@ -11,6 +11,10 @@
 - keeps listening while it speaks. If you talk over it, it stops at once and your words are the
   next turn (`barge_in`).
 
+It can also say something by itself (`tell`): when nobody is talking, and you can talk over that
+too. With `idle_seconds` it's over once nobody said a word for so long: the few seconds in which
+you can just answer something it said (codoh/call.py).
+
 Barge-in has to tell you from its own voice coming back into the microphone. With a `watch`
 (audio/bargein.py's VoiceWatch: what the speakers play, taken back out of the microphone by
 WebRTC's echo canceller, then Silero VAD) it works as Abdoh's does: you can talk over it at an
@@ -81,10 +85,14 @@ class Timing:
 class Turn:
     """One answer on its way. Cancelled when you talk over it or the call ends."""
 
-    def __init__(self, audio: bytes = b"", ended: float = 0.0, barged: bool = False):
+    def __init__(
+        self, audio: bytes = b"", ended: float = 0.0, barged: bool = False, tells: str = ""
+    ):
         self.audio = audio
         self.ended = ended
         self.barged = barged  # you started it by talking over its voice
+        self.tells = tells  # no answer: something it says by itself
+        self.spoke = False
         self.cancelled = threading.Event()
         self.thread: threading.Thread | None = None
 
@@ -125,6 +133,7 @@ class CallEngine:
         pause_seconds: float = PAUSE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         watch=None,
+        idle_seconds: float = 0.0,
     ):
         self.mic = mic
         self.transcribe = transcribe
@@ -136,6 +145,9 @@ class CallEngine:
         self.barge_in = barge_in
         self.pause_seconds = pause_seconds
         self.clock = clock
+        self.idle_seconds = idle_seconds  # nobody said a word for so long: it's over (0: never)
+        self._quiet_since = 0.0
+        self._news: deque[tuple[str, Callable[[], bool] | None]] = deque()
         self.muted = False
         self.state = LISTENING
         self.echo = EchoLevel()
@@ -165,6 +177,26 @@ class CallEngine:
         """Your microphone off or on. What it is saying goes on."""
         self.muted = bool(on)
         self._say(LISTENING if self.state in (LISTENING, MUTED) else None)
+
+    def tell(self, text: str, still: Callable[[], bool] | None = None) -> None:
+        """Say this once nobody is talking. `still()`: it's still true then, else it's left out."""
+        self._news.append((text, still))
+
+    def left(self) -> list[tuple[str, Callable[[], bool] | None]]:
+        """What there was no time to say before it was over."""
+        left = list(self._news)
+        self._news.clear()
+        return left
+
+    def _tell_news(self) -> None:
+        text, still = self._news.popleft()
+        try:
+            true = still is None or bool(still())
+        except Exception:
+            log.debug("Couldn't tell whether news is still true", exc_info=True)
+            true = False
+        if true:
+            self._begin(Turn(ended=self.clock(), tells=text), 0.0)
 
     # ----- hearing -----
 
@@ -217,6 +249,7 @@ class CallEngine:
 
     def run(self, stop: threading.Event) -> None:
         """The call, until `stop` is set, the microphone fails, or the reply hangs up."""
+        self._quiet_since = self.clock()
         self._say(LISTENING)
         heard: list[bytes] = []
         spoke = quiet = run_blocks = 0
@@ -224,6 +257,11 @@ class CallEngine:
         barged = False
         try:
             while not stop.is_set() and not self._hang_up.is_set():
+                if self._now is None and not heard:
+                    if self._news:
+                        self._tell_news()
+                    elif 0 < self.idle_seconds < self.clock() - self._quiet_since:
+                        break
                 try:
                     block = self.mic.read(timeout=MIC_SECONDS)
                 except TimeoutError:
@@ -289,7 +327,8 @@ class CallEngine:
         waits for the AI."""
         self._now = turn
         self.timing = Timing(heard=seconds)
-        self._say(THINKING)
+        if not turn.tells:
+            self._say(THINKING)
         turn.thread = threading.Thread(
             target=self._turn, args=(turn,), name="call-turn", daemon=True
         )
@@ -304,14 +343,20 @@ class CallEngine:
         finally:
             if self._now is turn and not turn.cancelled.is_set():
                 self._speaking.clear()
-                self._now = None
-                if over.pop("hang_up", False):
-                    self._hang_up.set()
-                else:
-                    self._say(LISTENING, **over)
+                if turn.spoke:
+                    self._quiet_since = self.clock()
+                try:
+                    if over.pop("hang_up", False):
+                        self._hang_up.set()
+                    else:
+                        self._say(LISTENING, **over)
+                finally:
+                    self._now = None  # last: the next turn may begin now
 
     def _answer(self, turn: Turn) -> dict | None:
         t = self.clock()
+        if turn.tells:
+            return self._speak_reply(turn, Reply([turn.tells]), t)
         try:
             text = (self.transcribe(turn.audio) or "").strip()
         except Exception:
@@ -330,16 +375,18 @@ class CallEngine:
         except Exception:
             log.exception("The call couldn't answer")
             reply = Reply(["Sorry, something went wrong."])
-        first = True
+        return self._speak_reply(turn, reply, t)
+
+    def _speak_reply(self, turn: Turn, reply: Reply, began: float) -> dict | None:
         for sentence in reply.sentences:
             if turn.cancelled.is_set():
                 return None
             sentence = str(sentence or "").strip()
             if not sentence:
                 continue
-            if first:
-                first = False
-                self.timing.reply = self.clock() - t
+            if not turn.spoke:
+                turn.spoke = True
+                self.timing.reply = self.clock() - began
                 self.timing.to_voice = self.clock() - turn.ended
                 self.echo.forget_recent()
                 self._recent_hot.clear()
@@ -433,6 +480,7 @@ class CallEngine:
         turn, self._now = self._now, None
         if turn is not None:
             turn.cancelled.set()
+            self._quiet_since = self.clock()
         speaking = self._speaking.is_set()
         self._speaking.clear()
         try:
