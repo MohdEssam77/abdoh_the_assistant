@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from abdoh.computer import parse_duration
+from abdoh.computer import parse_duration, spoken_length
 from abdoh.system import POWER_NAMES
 
 CONFIRM_SECONDS = 60
@@ -334,7 +334,7 @@ class SystemSkills:
                 return "In how long should I shut down? For example: in 30 minutes."
             seconds = round(delay[0])
             if seconds >= 60:  # a timer for later (after a film): no need to ask
-                return self._shutdown(seconds, False, f"in {delay[1]}s".replace("1 s", "1 "))
+                return self._shutdown(seconds, False, f"in {spoken_length(delay[1])}")
         return self._ask("Shut down the computer?", lambda: self._shutdown(SHUTDOWN_DELAY, False))
 
     def _sleep(self) -> str:

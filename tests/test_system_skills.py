@@ -230,6 +230,8 @@ def test_a_shutdown_later_needs_no_yes(abdoh):
         "Shutting down in 30 minutes. Say cancel the shutdown to stop it."
     )
     assert abdoh.computer.done == [("shutdown", 1800)]
+    assert "in 1 hour 15 minutes. " in abdoh("shut down in an hour and a quarter")
+    assert abdoh.computer.done[-1] == ("shutdown", 4500)
 
 
 def test_power_can_be_turned_off(abdoh):
