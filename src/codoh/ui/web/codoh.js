@@ -105,6 +105,12 @@
     hide: '<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
     expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
     shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
+    // where the terminal is: a card on the page, or docked
+    termSmall: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="12.5" width="6.5" height="5" rx="1" fill="currentColor" stroke="none"/>',
+    termWide: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="5.5" y="12.5" width="13" height="5" rx="1" fill="currentColor" stroke="none"/>',
+    termTall: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12.5" y="6.5" width="6" height="11" rx="1" fill="currentColor" stroke="none"/>',
+    termLarge: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="5.5" y="6.5" width="13" height="11" rx="1" fill="currentColor" stroke="none"/>',
+    termDock: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/>',
   };
   let logoSeq = 0;
   const codohSvg = (w = 2.6) => {
@@ -124,6 +130,7 @@
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
+    termEl: null, termCard: savedCard(), termRoom: null,
     termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null, runUrls: {}, runOffer: new Map(),
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
     termHistory: [], termHistIdx: -1, termLines: [],
@@ -135,6 +142,11 @@
   };
 
   /* ---------- small things ---------- */
+
+  /* Where the terminal was: one of TERM_SIZES, or a place and size of your own. */
+  function savedCard() {
+    try { return { size: "small", ...JSON.parse(store("abdoh.codoh.termCard") || "{}") }; } catch (e) { return { size: "small" }; }
+  }
 
   function ago(epoch) {
     const s = Math.max(0, Date.now() / 1000 - epoch);
@@ -1410,14 +1422,17 @@
   function render() {
     const page = root();
     if (!page) return;
-    page.replaceChildren(side(), main(), inspectorPanel(), ...splitters(),
+    // the terminal's card stays as it is: what you're typing there, how far you scrolled
+    for (const node of [...page.children]) if (node !== C.termEl) node.remove();
+    page.prepend(side(), main(), inspectorPanel(), ...splitters(),
       el("div", { class: "cx-scrim", onclick: () => { C.sideOpen = false; page.classList.remove("side-open"); } }));
     page.classList.toggle("side-open", C.sideOpen);
     applySizes();
     page.classList.toggle("changes-open", C.changesOpen && !!C.chat);
     page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
     if (C.chat && C.changesOpen) renderInspectorTab();
-    if (C.chat && C.termOpen) syncTerminal(true);
+    placeTerminal();
+    if (C.chat && C.termOpen) syncTerminal(false);
   }
 
   /* ---------- the panes' sizes (story 234) ---------- */
@@ -1943,7 +1958,8 @@
     scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
       "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
-    return [head, scroll, el("div", { class: "cx-jump-row" }, jump), terminalPanel(), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
+    return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
+      el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
   }
 
   /* Scrolled up: an arrow over the message box takes you to the latest; it shows a dot when
@@ -2814,6 +2830,7 @@
       { kind: "command", title: "New chat", line: "In this project, with this model", run: () => newChat() },
       { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
+      ...(C.chat ? TERM_SIZES.map(([size, name, line]) => ({ kind: "command", title: `Terminal: ${name}`, line, run: () => { if (!C.termOpen) toggleTerminal(); sizeTerminal(size); } })) : []),
       { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
       ...(C.chat ? CODOH_COMMANDS.map((c) => ({ kind: "command", title: `/${c.name}`, line: c.about, run: () => c.run() })) : []),
     ];
@@ -5508,9 +5525,17 @@
       }
     });
     const tabs = el("div", { class: "cx-term-tabs", id: "cx-term-tabs", role: "tablist", "aria-label": "Terminals" });
-    const panel = el("section", { class: "cx-term", id: "cx-term", hidden: !C.termOpen, style: `height:${C.termHeight}px` },
+    // its bar is what you drag it by; the arrow keys do the same
+    const bar = {
+      class: "cx-term-head", tabindex: "0", role: "group", title: "Drag it anywhere · double-click for large",
+      "aria-label": "Terminal: the arrow keys move its card, with Shift they change its size",
+      onpointerdown: (e) => { if (!e.target.closest("button")) dragTerminal(e, ""); },
+      ondblclick: (e) => { if (!e.target.closest("button")) sizeTerminal(C.termCard.size === "large" ? "" : "large"); },
+      onkeydown: nudgeTerminal,
+    };
+    const panel = el("section", { class: "cx-term", id: "cx-term", "aria-label": "Terminal", hidden: true },
       grip,
-      el("div", { class: "cx-term-head" },
+      el("div", bar,
         icon("command", "small"),
         tabs,
         el("button", { class: "cx-icon-btn cx-term-add", id: "cx-term-new", type: "button", title: "New terminal", "aria-label": "New terminal", onclick: newTerminalTab }, icon("plus", "small")),
@@ -5520,21 +5545,188 @@
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
-        el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
+        el("button", { class: "cx-icon-btn", id: "cx-term-place", type: "button", title: "Size and place", "aria-label": "Size and place", "aria-haspopup": "menu",
+          onclick: (e) => terminalMenu(e.currentTarget) }),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Hide terminal (Ctrl+`)", "aria-label": "Hide terminal", onclick: toggleTerminal }, icon("x", "small"))),
       el("div", { class: "cx-term-offer", id: "cx-term-offer", hidden: true }),
       el("div", { class: "cx-term-out", id: "cx-term-out" }),
-      el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input));
+      el("div", { class: "cx-term-form" }, el("span", { class: "cx-term-prompt" }, "›"), input),
+      ["n", "e", "s", "w", "ne", "nw", "se", "sw"].map((edge) => el("div", { class: `cx-term-edge ${edge}`, onpointerdown: (e) => dragTerminal(e, edge) })));
     queueMicrotask(() => {
       if (panel.isConnected) renderTermTabs();
     });
     return panel;
   }
 
+  /* ---------- where the terminal is: a card anywhere on the page, of any size, or docked ---------- */
+
+  const TERM_MIN = { w: 300, h: 150 };
+  const TERM_SIZES = [ // [size, its name, what it is, its icon]
+    ["small", "Small", "In the corner, over the message box", "termSmall"],
+    ["wide", "Wide", "Along the bottom", "termWide"],
+    ["tall", "Tall", "Down the right side", "termTall"],
+    ["large", "Large", "Nearly the whole page", "termLarge"],
+    ["dock", "Docked", "Under the chat, which gets shorter", "termDock"],
+  ];
+
+  /* A size of the menu, as a box on the page: they keep to the chat's room (`room`), so they
+     follow when the window or a panel changes. */
+  function terminalBox(size, room, page) {
+    if (size === "large") return { x: page.w * 0.05, y: 60, w: page.w * 0.9, h: page.h - 84 };
+    const w = Split.clamp(size === "wide" ? room.w : size === "tall" ? room.w * 0.5 : 560, TERM_MIN.w, room.w);
+    const h = Split.clamp(size === "wide" ? 260 : size === "tall" ? room.h : 280, TERM_MIN.h, room.h);
+    return { x: room.x + room.w - w, y: room.y + room.h - h, w, h };
+  }
+
+  /* What the page and the chat's text have room for (the whole page while a panel fills it). */
+  function terminalRoom() {
+    const at = root().getBoundingClientRect();
+    const page = { x: at.left, y: at.top, w: at.width, h: at.height };
+    const s = $("#cx-scroll").getBoundingClientRect();
+    const room = s.width > TERM_MIN.w ? { x: s.left - at.left + 12, y: s.top - at.top + 12, w: s.width - 24, h: s.height - 20 }
+      : { x: 12, y: 60, w: at.width - 24, h: at.height - 72 };
+    return { page, room, chat: s };
+  }
+
+  /* The terminal where it belongs, open or not. A place of your own is kept from the page's
+     nearest sides, so it's still in its corner when the window gets bigger. While it's dragged
+     the chat under it keeps still. */
+  function placeTerminal(dragging = false) {
+    const open = C.termOpen && !!C.chat;
+    if (!open && !C.termEl) return;
+    if (!C.termEl) C.termEl = terminalPanel();
+    const panel = C.termEl, docked = C.termCard.size === "dock";
+    const home = docked && C.chat ? $("#cx-term-dock") : root();
+    if (panel.parentElement !== home) home.append(panel);
+    panel.hidden = !open;
+    panel.classList.toggle("float", !docked);
+    const button = panel.querySelector("#cx-term-place"), now = (TERM_SIZES.find(([size]) => size === C.termCard.size) || TERM_SIZES[0])[3];
+    if (button.dataset.now !== now) { button.dataset.now = now; button.replaceChildren(icon(now, "small")); }
+    if (!open) { chatClears(); return; }
+    followRoom();
+    if (docked) { panel.style.cssText = `height:${C.termHeight}px`; chatClears(); return; }
+    const { page, room, chat } = terminalRoom();
+    const card = C.termCard.size ? sided(terminalBox(C.termCard.size, room, page), page) : C.termCard;
+    panel.style.cssText = `--w:${card.w}px;--h:${card.h}px;--x:${card.x}px;--y:${card.y}px`;
+    panel.classList.toggle("at-right", !!card.right);
+    panel.classList.toggle("at-bottom", !!card.bottom);
+    if (!dragging) chatClears(panel.getBoundingClientRect(), chat);
+  }
+
+  /* A box, measured from the page's nearest sides. */
+  function sided(box, page) {
+    const right = box.x + box.w / 2 > page.w / 2, bottom = box.y + box.h / 2 > page.h / 2;
+    return { w: box.w, h: box.h, right, bottom, x: right ? page.w - box.x - box.w : box.x, y: bottom ? page.h - box.y - box.h : box.y };
+  }
+
+  /* The chat's text makes room for the card: its last lines can be scrolled out from under one
+     that lies over its end, and it's beside one that stands at its side. */
+  function chatClears(card = null, chat = null) {
+    const s = $("#cx-scroll");
+    if (!s) return;
+    const over = card && card.left < chat.right && card.right > chat.left && card.bottom > chat.bottom - 60;
+    const tall = over && card.height > chat.height * 0.7;
+    const room = {
+      "--cx-under": over && !tall ? chat.bottom - card.top : 0,
+      "--cx-right": tall && card.right > chat.right - 60 && card.left - chat.left > 340 ? chat.right - card.left : 0,
+      "--cx-left": tall && card.left < chat.left + 60 && chat.right - card.right > 340 ? card.right - chat.left : 0,
+    };
+    const end = nearBottom();
+    let changed = false;
+    for (const [name, px] of Object.entries(room)) {
+      if ((parseFloat(s.style.getPropertyValue(name)) || 0) === Math.round(px)) continue;
+      s.style.setProperty(name, `${Math.round(px)}px`);
+      changed = true;
+    }
+    if (changed && end) s.scrollTop = s.scrollHeight;
+  }
+
+  /* The chat's room changes (the window, a panel, a longer message): the card follows. */
+  function followRoom() {
+    const s = $("#cx-scroll");
+    if (C.termRoom && C.termRoom.of === s) return;
+    if (C.termRoom) C.termRoom.disconnect();
+    C.termRoom = new ResizeObserver(() => { if (C.termOpen && C.chat && s.isConnected) placeTerminal(); });
+    C.termRoom.of = s;
+    C.termRoom.observe(s);
+  }
+
+  function keepCard(card) {
+    C.termCard = card;
+    placeTerminal();
+    store("abdoh.codoh.termCard", JSON.stringify(card));
+  }
+
+  /* One of the menu's sizes; "" goes back to where it was before Large. */
+  function sizeTerminal(size) {
+    if (!size) { keepCard(C.termBefore || { size: "small" }); return; }
+    if (size === "large" && C.termCard.size !== "large") C.termBefore = C.termCard;
+    keepCard({ size });
+  }
+
+  function terminalMenu(anchor) {
+    popover(anchor, [{ title: "The terminal", options: TERM_SIZES.map(([size, label, line, ico]) => (
+      { label, line, icon: ico, selected: C.termCard.size === size, run: () => sizeTerminal(size) })) }], "down", "terminal");
+  }
+
+  function boxNow() {
+    const at = root().getBoundingClientRect(), r = C.termEl.getBoundingClientRect();
+    return { box: { x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }, page: { x: at.left, y: at.top, w: at.width, h: at.height } };
+  }
+
+  /* Drag it by its bar (edge ""), or make it bigger by an edge or a corner. The docked one comes
+     off as a card. The page has the pointer meanwhile: the card may change its place in it. */
+  function dragTerminal(e, edge) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    closeMenu();
+    const html = document.documentElement;
+    let start = null, frame = 0, to = null;
+    const move = (ev) => {
+      const dx = ev.clientX - e.clientX, dy = ev.clientY - e.clientY;
+      if (!start) {
+        if (Math.hypot(dx, dy) < 4) return; // a click
+        start = boxNow();
+        if (C.termCard.size === "dock") {
+          const { box, page } = start, w = Math.min(640, box.w), part = (e.clientX - page.x - box.x) / box.w;
+          start.box = { ...box, w, x: e.clientX - page.x - part * w, h: Math.min(box.h, page.h * 0.6) };
+        }
+        html.setPointerCapture(e.pointerId); // (not before: a double-click is the bar's)
+        html.classList.add("cx-resizing");
+        html.style.cursor = edge ? `${edge}-resize` : "grabbing";
+      }
+      to = { size: "", ...sided(Split.dragged(start.box, edge, dx, dy, start.page, TERM_MIN), start.page) };
+      frame = frame || requestAnimationFrame(() => { frame = 0; C.termCard = to; placeTerminal(true); });
+    };
+    const end = () => {
+      html.removeEventListener("pointermove", move);
+      html.removeEventListener("pointerup", end);
+      html.removeEventListener("pointercancel", end);
+      cancelAnimationFrame(frame);
+      if (!start) return;
+      html.classList.remove("cx-resizing");
+      html.style.cursor = "";
+      keepCard(to);
+    };
+    html.addEventListener("pointermove", move);
+    html.addEventListener("pointerup", end);
+    html.addEventListener("pointercancel", end);
+  }
+
+  function nudgeTerminal(e) {
+    const by = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[e.key];
+    if (!by || e.target !== e.currentTarget || C.termCard.size === "dock") return;
+    e.preventDefault();
+    const { box, page } = boxNow();
+    keepCard({ size: "", ...sided(Split.dragged(box, e.shiftKey ? "se" : "", ...by, page, TERM_MIN), page) });
+  }
+
   function toggleTerminal() {
+    const typing = C.termEl && C.termEl.contains(document.activeElement);
     C.termOpen = !C.termOpen;
     store("abdoh.codoh.termOpen", C.termOpen ? "1" : "0");
-    const panel = $("#cx-term");
-    if (panel) panel.hidden = !C.termOpen;
+    placeTerminal();
+    if (typing && !C.termOpen && $("#cx-input")) $("#cx-input").focus();
     const chip = $("#cx-chip-term");
     if (chip) chip.classList.toggle("on", C.termOpen);
     if (C.termOpen) {
@@ -5562,8 +5754,7 @@
       C.termChat = C.chatId;
       C.termTabs = [];
       C.termActiveId = "";
-      const out = $("#cx-term-out");
-      if (out) out.replaceChildren();
+      paintActiveTerminal();
     } else if (reset && C.termActiveId) {
       const buf = termBuf();
       buf.seq = 0;

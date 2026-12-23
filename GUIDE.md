@@ -929,8 +929,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
   targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,
   a command and, if you like, its preview address) for that folder in Codoh's own store:
-  nothing is written into the project. A run opens as a tab of its own name in the terminal
-  panel, with its Stop button; when its output shows a local address
+  nothing is written into the project. A run opens as a tab of its own name in the terminal,
+  with its Stop button; when its output shows a local address
   (`http://localhost:5173/`), **Open in Preview** shows the page in Preview's tabs. A running
   one is marked in Run: pick it to see it, or stop it there. On the phone: **Run** in the
   chat's menu runs or stops one (with "Allow terminal from phone" on).
@@ -987,10 +987,16 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   answer says **Needs you**, and one that finished since you last looked is bold with **Done**
   (also in the phone app; reading it on either one clears it on both). **Draft** marks a chat
   with a message you didn't send yet.
-- **Panes**: drag the border of the chats list, the right pane (Files, Preview, Changes,
-  History) or the terminal to resize it; drag far enough and it closes. **Ctrl+B** hides the
-  chats list (a dot on its button shows other chats still working), **Ctrl+`** the terminal,
-  and the right pane can fill the window (Esc brings it back). Sizes are kept.
+- **Panes**: drag the border of the chats list or the right pane (Files, Preview, Changes,
+  History) to resize it; drag far enough and it closes. **Ctrl+B** hides the chats list (a dot
+  on its button shows other chats still working), and the right pane can fill the window (Esc
+  brings it back). Sizes are kept.
+- **The terminal** (the **Terminal** pill, or **Ctrl+`**) is a card that floats on the page:
+  drag it by its bar to anywhere, make it bigger or smaller by any edge or corner, or pick
+  **Small**, **Wide**, **Tall**, **Large** or **Docked** (under the chat) with the button next to
+  its ×. A double-click on its bar makes it large, and back. It stays where you put it, also
+  after a restart, and stays inside a smaller window; the chat's last lines move out from under
+  it. Each chat has its own terminals, as tabs (**+** opens another, **×** on a tab closes it).
 - **Files and Preview follow the disk**: a file added, deleted, renamed or saved outside Codoh
   (Explorer, another editor) shows within 2 seconds, or at once when you come back to Codoh's
   window. Open folders stay open; a folder deleted outside closes. Only what changed is read
@@ -1957,7 +1963,8 @@ when something needs you) opens Codoh full screen, built for the phone:
   hunk, with Undo), commit with ✨, push and pull, switch branches; browse the project like the
   Files app, with a viewer and Markdown as documents (Mention in chat, Save to phone); the
   commit graph (5 lanes on a phone); and the chat's terminals, with recent commands as chips.
-  The terminal works only with **Control the computer from the phone** on (Settings → Phone).
+  The terminal works only with **Allow terminal from phone** on (Settings → Phone App on the
+  computer).
 
 Home and the open chat are kept on the phone, so Codoh opens at once and then refreshes. A
 notification's tap opens that chat at the card that waits. You can also just tell Abdoh ("tell

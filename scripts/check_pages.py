@@ -676,6 +676,115 @@ async def check_run_buttons(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return [f"Codoh's Run buttons: {line}" for line in found]
 
 
+async def check_terminal_card(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's terminal is a card: dragged anywhere on the page, resized by its edges and
+    corners, kept in its place (also in a smaller window and after a restart), or docked."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1400, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+
+        async def box() -> list[int]:
+            at_now = await page.locator("#cx-term").bounding_box() or {}
+            return [round(at_now.get(k, -1)) for k in ("x", "y", "width", "height")]
+
+        async def drag(start: tuple[float, float], by: tuple[float, float]) -> None:
+            await page.mouse.move(*start)
+            await page.mouse.down()
+            await page.mouse.move(start[0] + by[0] / 2, start[1] + by[1] / 2, steps=3)
+            await page.mouse.move(start[0] + by[0], start[1] + by[1], steps=3)
+            await page.mouse.up()
+
+        def differs(what: str, got: list[int], wanted: list[int]) -> None:
+            if any(abs(g - w) > 1 for g, w in zip(got, wanted, strict=True)):
+                found.append(f"{what}: it's at {got}, not {wanted}")
+
+        await page.locator("#cx-chip-term").click()
+        await page.locator("#cx-term.float").wait_for()
+        x, y, w, h = await box()
+        composer = await page.locator(".cx-composer").bounding_box()
+        if y + h > composer["y"]:
+            found.append("the new card covers the message box")
+        await page.evaluate("document.querySelector('#cx-scroll').scrollTop = 1e6")
+        last = await page.locator("#cx-thread > *").last.bounding_box()
+        if last["y"] + last["height"] > y:
+            found.append("the chat's last lines stay behind the card")
+
+        await page.locator("#cx-term-in").fill("npm run half-typed")
+        await drag((x + w * 0.62, y + 14), (-340, -260))
+        differs("dragged by its bar", await box(), [x - 340, y - 260, w, h])
+        x, y = x - 340, y - 260
+        await drag((x + 1, y + 1), (-60, -40))
+        differs("its corner dragged", await box(), [x - 60, y - 40, w + 60, h + 40])
+        x, y, w, h = x - 60, y - 40, w + 60, h + 40
+        await drag((x + w - 1, y + h / 2), (50, 0))
+        differs("its edge dragged", await box(), [x, y, w + 50, h])
+        w += 50
+
+        await page.locator(".cx-chat", has_text="Add a dark mode toggle").first.click()
+        await page.locator(".cx-title", has_text="Add a dark mode toggle").wait_for()
+        if await page.locator("#cx-term-in").input_value() != "npm run half-typed":
+            found.append("another chat opened: the command you were typing is gone")
+        differs("another chat opened", await box(), [x, y, w, h])
+
+        await drag((x + w * 0.62, y + 14), (3000, 3000))
+        out = await box()
+        if out[0] + out[2] > 1400 or out[1] + out[3] > 900:
+            found.append(f"it left the page: {out}")
+        corner = [1400 - out[0] - out[2], 900 - out[1] - out[3]]
+        await page.set_viewport_size({"width": 1180, "height": 640})
+        bx, by, bw, bh = await box()
+        now = [1180 - bx - bw, 640 - by - bh, bw, bh]
+        differs("a smaller window: its corner", now, [*corner, w, h])
+        await page.set_viewport_size({"width": 1400, "height": 900})
+        await page.reload(wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        differs("Codoh opened again", await box(), out)
+
+        async def pick(size: str) -> list[int]:
+            await page.locator("#cx-term-place").click()
+            await page.locator(".cx-menu-item", has_text=size).click()
+            return await box()
+
+        small, wide, tall = await pick("Small"), await pick("Wide"), await pick("Tall")
+        text = await page.locator("#cx-thread").bounding_box()
+        if text["x"] + text["width"] > tall[0]:
+            found.append("the chat's text is behind the tall card, not beside it")
+        large, docked = await pick("Large"), await pick("Docked")
+        if not (wide[2] > 1.5 * small[2] and wide[3] < 300 and tall[3] > 2 * small[3]):
+            found.append(f"its sizes: small {small}, wide {wide}, tall {tall}")
+        if large[2] < 1200 or large[3] < 700:
+            found.append(f"Large isn't large: {large}")
+        chat = await page.locator(".cx-main").bounding_box()
+        if round(chat["width"]) != docked[2] or await page.locator("#cx-term.float").count():
+            found.append(f"docked: {docked} in a chat of {chat}")
+        await drag((docked[0] + docked[2] * 0.6, docked[1] + 16), (0, -300))
+        if not await page.locator("#cx-term.float").count():
+            found.append("the docked terminal can't be dragged off")
+
+        # The list of a "/" or "@" is over the card, not behind it
+        await pick("Small")
+        await page.locator("#cx-input").fill("/")
+        menu = page.locator(".cx-mentions:not([hidden])").first
+        await menu.wait_for()
+        over = await page.evaluate(
+            """() => {
+              const list = document.querySelector('.cx-mentions:not([hidden])');
+              const m = list.getBoundingClientRect();
+              const hit = document.elementFromPoint(m.right - 40, m.bottom - 30);
+              return !!hit.closest('.cx-mentions'); }"""
+        )
+        if not over:
+            found.append("the / list opens behind the card")
+        await page.locator("#cx-input").fill("")
+
+        await context.close()
+    return [f"Codoh's terminal card: {line}" for line in found]
+
+
 async def check_commands_in_text(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A command with a file in it (`node src/x.ts`) and a web address stay whole, in an
     answer, in a document and in the terminal: only a file on its own is shown by its name."""
@@ -1815,6 +1924,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_fork,
             check_run_buttons,
             check_commands_in_text,
+            check_terminal_card,
             check_palette,
             check_recall,
             check_reply,
