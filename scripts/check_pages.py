@@ -1036,6 +1036,30 @@ async def check_phone_new_chat(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"New chat on the phone: {line}" for line in found]
 
 
+async def check_phone_quick_back(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Back, and another chat at once (the first one still slides away): it shows its own."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+        await page.locator("#pc-input").fill("for the first chat")
+        await page.evaluate("""() => {
+          document.querySelector(".pc-chatview [aria-label=Back]").click();
+          window.PhoneCodoh.open("c2");
+        }""")
+        await page.wait_for_timeout(600)
+        shown = await page.evaluate("""() => [document.querySelectorAll(".pc-chatview").length,
+          document.querySelector("#pc-chat-title").innerText.split("\\n")[0],
+          document.querySelectorAll("#pc-thread .pc-msg").length > 0,
+          document.querySelector("#pc-input").value]""")
+        if shown != [1, "Fix the contact form", True, ""]:
+            found.append(f"it shows {shown}")
+        await context.close()
+    return [f"Back and another chat on the phone: {line}" for line in found]
+
+
 async def check_phone_storage(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """The phone's storage full of chats opened long ago: they make room, and a chat and what's
     typed in it are kept. Unpaired: nothing of the chats stays."""
@@ -1398,6 +1422,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_phone_new_chat,
             check_phone_commit,
             check_phone_storage,
+            check_phone_quick_back,
             check_commit_place,
             check_queue_edit,
             check_cloud_stop,

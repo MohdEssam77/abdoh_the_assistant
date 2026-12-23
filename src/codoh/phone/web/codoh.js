@@ -891,6 +891,7 @@ window.PhoneCodoh = (() => {
   }
 
   function openChat(id, item = "") {
+    for (const left of root().querySelectorAll(".pc-out")) left.remove();  // still sliding away, with the same ids
     while (P.views.length > 1) { const v = P.views.pop(); if (v.gone) v.gone(); v.node.remove(); }
     P.chatId = id;
     P.chat = (P.home && (P.home.chats || []).find((c) => c.id === id)) || { id, title: "Codoh", agent: "claude" };
