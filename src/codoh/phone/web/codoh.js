@@ -135,7 +135,7 @@ window.PhoneCodoh = (() => {
   const P = {
     open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
     chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", began: 0, mark: "", queue: [], paused: false,
-    route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
+    route: "auto", attachments: [], adding: 0, tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
     models: null, modelsAt: 0, control: null, reply: null, mic: null, term: { id: "", since: 0, timer: null },
   };
 
@@ -213,7 +213,8 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-head-title" },
         el("b", {}, title),
         back ? (sub ? el("small", {}, sub) : null)
-          : el("small", {}, el("i", { class: `dot ${S.online === false ? "off" : "on"}`, id: "pc-conn-dot" }), el("span", { id: "pc-conn-text" }, S.online === false ? "Offline — trying again…" : sub || "Connected to your computer"))
+          : el("small", {}, el("i", { class: `dot ${S.online === false ? "off" : S.online ? "on" : ""}`, id: "pc-conn-dot" }),
+            el("span", { id: "pc-conn-text" }, S.online === false ? "Offline — trying again…" : S.online ? sub || "Connected to your computer" : "Connecting…"))
       ),
       ...right);
   }
@@ -336,7 +337,7 @@ window.PhoneCodoh = (() => {
 
   async function loadHome(wait = 0) {
     const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
-    if (!data || !data.ok) return;
+    if (!data || !data.ok || !P.open) return;  // unpaired meanwhile: nothing of it stays here
     for (const live of data.live || []) live.began = Date.now() / 1000 - (live.seconds || 0);
     P.home = data;
     P.pulse = data.pulse || "";
@@ -723,6 +724,7 @@ window.PhoneCodoh = (() => {
       if (chatId) words.then((text) => text && lateWords(chatId, text)).catch(() => toast("Couldn't hear what you said last."));
       else words.catch(() => {});
     };
+    button.hears = () => state.on;
     return button;
   }
 
@@ -1549,7 +1551,8 @@ window.PhoneCodoh = (() => {
     const chatId = P.chatId;
     for (const f of files) {
       if (P.chatId === chatId && P.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} files on one message.`); break; }
-      const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, ...f });
+      P.adding++;
+      const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, ...f }).finally(() => { P.adding--; });
       if (!r || !r.ok) continue;
       const sent = r.attachment || { name: f.name };
       if (P.chatId !== chatId) { drafts.add(chatId, "", [sent]); continue; }  // left meanwhile: its draft
@@ -2236,5 +2239,24 @@ window.PhoneCodoh = (() => {
     for (const k of store.keys()) if (/^(home|seen|drafts|chat\..*)$/.test(k)) store.drop(k);
   }
 
-  return { open, close, forget, event, isOpen: () => P.open };
+  /* What a newer page mustn't end: dictating, a call, something open over the chat, a message or a
+     file on its way. */
+  const busy = () => Boolean((P.mic && P.mic.hears()) || callOn || P.sending.length || P.adding || document.querySelector(".pc-sheet-back"));
+
+  /* Before a newer page comes in: what's typed is kept, and the chat that's open is said. */
+  function leave() {
+    keepDraft();
+    if (P.seenTimer) keepSeen();
+    return P.chatId;
+  }
+
+  /* Back in the app after a while: what the phone was waiting for may never come (it slept, or
+     changed networks), so it asks again, at once. */
+  function again() {
+    if (!P.open) return;
+    if (P.chatId) chatLoop();
+    else homeLoop();
+  }
+
+  return { open, close, forget, event, busy, leave, again, isOpen: () => P.open };
 })();

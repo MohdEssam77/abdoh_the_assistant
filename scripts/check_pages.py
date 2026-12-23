@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 
+from check_phone_copy import check_phone_copy
 from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
@@ -1701,6 +1702,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
+        checks += [check_phone_copy(browser, gate)]
         checks += [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
         await browser.close()

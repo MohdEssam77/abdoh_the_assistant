@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import http.client
 import json
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -13,6 +14,8 @@ import pytest
 
 from abdoh_core.phone.devices import Phones
 from abdoh_core.phone.http_base import (
+    VERSION,
+    WORKER,
     PhoneHTTPBase,
     PhoneHTTPServer,
     Response,
@@ -315,6 +318,37 @@ def test_a_phone_isnt_sent_the_page_files_it_still_has(tmp_path):
         assert gzip.decompress(packed) == (web / "app.js").read_bytes()
     finally:
         close()
+
+
+def test_the_phone_learns_of_a_newer_page_from_its_worker(tmp_path):
+    """The page opens from the phone's own copy. sw.js carries the page's version, so it's
+    another file as soon as anything the page is made of is another."""
+    ask, web, close = _phone_page(tmp_path)
+    try:
+        (web / "sw.js").write_text('const VERSION = "0";\n', encoding="utf-8")
+
+        def version():
+            found, body = ask("/sw.js", **BROWSER)
+            assert found.status == 200 and found.getheader("Cache-Control") == "no-cache"
+            return re.fullmatch(rb'const VERSION = "([0-9a-f]{12})";\s*', body)[1]
+
+        first = version()
+        assert version() == first  # nothing changed: the phone goes on with what it has
+        (web / "app.js").write_text("const words = 'newer';\n", encoding="utf-8")
+        second = version()
+        assert second != first
+        (web / "notes.txt").write_text("not a part of the page", encoding="utf-8")
+        assert version() == second
+        (web / "index.html").write_text("<p>Codoh 2</p>", encoding="utf-8")
+        assert version() not in (first, second)
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("app", ["abdoh", "codoh"])
+def test_both_workers_have_a_place_for_the_version(app):
+    worker = SHARED_WEB_DIR.parent.parent / app / "phone" / "web" / WORKER
+    assert worker.read_bytes().count(VERSION) == 1
 
 
 def test_turning_the_phone_off_ends_a_connection_thats_open(tmp_path):

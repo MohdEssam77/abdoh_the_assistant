@@ -37,6 +37,9 @@ PACK_FROM = 1024  # bytes: a smaller answer is one packet anyway
 PACK_LEVEL = 4  # nearly as small as the slowest level, in a third of its time
 PACKS = ("text/", "application/json", "application/manifest+json", "image/svg+xml")
 
+WORKER = "sw.js"
+VERSION = b'const VERSION = "0"'  # in it: the page's own version goes here
+
 _GZIP = re.compile(r"\bgzip\b(?!\s*;\s*q=0(\.0*)?\s*(,|$))", re.IGNORECASE)
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
@@ -196,7 +199,8 @@ class PhoneHTTPBase:
             or f"This phone isn't paired with {app_name}. Scan the code in Settings → Phone again."
         )
         self.old_code_message = old_code_message or OLD_CODE
-        self._files: dict[Path, tuple] = {}  # path -> (changed and size, tag, compressed)
+        self._tags: dict[Path, tuple] = {}  # a page's file -> (when changed and how big, its tag)
+        self._packed: dict[str, bytes] = {}  # a file's tag -> the file compressed
 
     def authenticate(self, headers: dict) -> dict | None:
         return self.phones.check(bearer_token(headers))
@@ -279,15 +283,39 @@ class PhoneHTTPBase:
     def _page_file(self, path: Path, kind: str) -> Response:
         """A page's file with a tag made of what's in it: the phone asks each time ("no-cache"),
         and gets it again only when it changed."""
-        stat = path.stat()
         body = path.read_bytes()
+        if path.name == WORKER:
+            body = body.replace(VERSION, b'const VERSION = "%s"' % self.version().encode())
+            return Response(200, body, kind, {"Cache-Control": "no-cache"})
+        tag = self._tag(path)
+        packed = self._packed.get(tag)
+        if packed is None:
+            packed = self._packed[tag] = pack(body, kind)
+        headers = {"Cache-Control": "no-cache", "ETag": f'W/"{tag}"', "Vary": "Accept-Encoding"}
+        return Response(200, body, kind, headers, packed=packed)
+
+    def _tag(self, path: Path) -> str:
+        """What's in a page's file, as a few letters: read once, and again when it changed."""
+        stat = path.stat()
         stamp = (stat.st_mtime_ns, stat.st_size)
-        kept = self._files.get(path)
+        kept = self._tags.get(path)
         if kept is None or kept[0] != stamp:
-            tag = f'"{hashlib.sha256(body).hexdigest()[:20]}"'
-            kept = self._files[path] = (stamp, tag, pack(body, kind))
-        headers = {"Cache-Control": "no-cache", "ETag": f"W/{kept[1]}", "Vary": "Accept-Encoding"}
-        return Response(200, body, kind, headers, packed=kept[2])
+            tag = hashlib.sha256(path.read_bytes()).hexdigest()[:20]
+            kept = self._tags[path] = (stamp, tag)
+        return kept[1]
+
+    def version(self) -> str:
+        """The page's version: another one as soon as any file it's made of is another. The
+        phone opens the page from its own copy, and this in sw.js tells it there's a newer one."""
+        files = list(self.web.iterdir())
+        for folder in (self.shared, *self.extra_web_dirs):
+            files += [folder / name for name in self.shared_names]
+            files += (folder / "vendor").rglob("*")
+        found = hashlib.sha256()
+        for path in sorted(files):
+            if path.suffix in TYPES and path.is_file():
+                found.update(f"{path.name} {self._tag(path)}\n".encode())
+        return found.hexdigest()[:12]
 
     def handle_non_api(
         self, method: str, route: str, query: dict, headers: dict

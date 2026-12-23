@@ -19,10 +19,12 @@ const KEY = "abdoh.key";
 const SPEAK = "abdoh.speak";
 const LOCATE = "abdoh.locate";
 const THEME = "abdoh.theme";
+const TODAY = "abdoh.today"; // today's conversation, as this phone saw it last
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 const WAIT_MS = 35000; // the computer answers within 25 s, even with nothing new
 const RETRY_MS = [1000, 2000, 4000, 8000];
+const AWAY_MS = 3000; // in the background for longer: what it was waiting for may never come
 const MAX_MESSAGES = 300;
 const LINE = /^(You|You \(phone\)|Abdoh): ([\s\S]*)$/;
 const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
@@ -38,6 +40,8 @@ const S = {
   steps: null, // the steps of the request being answered: {node, box, title, list, count, done}
   asked: 0, answered: 0, // this phone's requests that reached the computer, and those answered
   cut: 0, // replies to the requests up to this one aren't said (stopped, or the call ended)
+  asking: null, // the request that waits for what's new
+  again: false, away: 0, // ask again at once; when the app went to the background
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -70,11 +74,13 @@ async function api(method, path, body, { timeout = 20000, keepalive = false } = 
   }
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
+  if (path.startsWith("/api/events")) S.asking = abort;
   let response;
   try {
     response = await fetch(path, { method, headers, body: payload, cache: "no-store", signal: abort.signal, keepalive });
   } finally {
     clearTimeout(timer);
+    if (S.asking === abort) S.asking = null;
   }
   if (response.status === 401 && path !== "/api/pair") throw new Unpaired();
   const data = await response.json().catch(() => ({}));
@@ -201,7 +207,8 @@ function installScreen(code) {
 
 function unpaired(message = "This phone isn't paired any more. Pair it again to use Abdoh.") {
   S.key = null;
-  if (!DEMO) localStorage.removeItem(KEY);
+  clearTimeout(today.timer); // nothing of the conversation stays here
+  if (!DEMO) { localStorage.removeItem(KEY); localStorage.removeItem(TODAY); }
   pairScreen(message);
 }
 
@@ -211,6 +218,11 @@ async function openApp() {
   $("#screen").hidden = true;
   $("#app").hidden = false;
   $("#where").textContent = DEMO ? "laptop.tail1234.ts.net" : location.host;
+  if (!DEMO) {
+    showToday(); // what this phone has already, then what's new
+    if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
+    KeptPage.start(occupied);
+  }
   try {
     await load();
   } catch (error) {
@@ -218,10 +230,6 @@ async function openApp() {
     online(false);
   }
   poll();
-  if ("serviceWorker" in navigator && !DEMO && location.protocol === "https:") {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
-    navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
-  }
   refreshPush();
   sendPlace(true); // where this phone is, if Location is on
   setInterval(() => sendPlace(), 60 * 1000);
@@ -245,9 +253,41 @@ function openFrom(data) {
   scrollDown(true);
 }
 
+/* What a newer page mustn't end: words or a file in the box, talking, a call, an answer on its
+   way or being said, or anything open over the conversation. */
+function occupied() {
+  return Boolean($("#text").value.trim() || S.attached || S.pending.length || S.answered < S.asked
+    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || alarm.stop
+    || document.querySelector(".sheet-back:not([hidden]), .viewer:not([hidden]), .codoh-view:not([hidden]), .board-view:not([hidden]), #question:not([hidden])"));
+}
+
+/* Today's conversation stays on this phone, so it's there at once when the app opens, also while
+   the computer sleeps. `lines` as the computer sends them. */
+const today = { lines: [], timer: 0 };
+const dayNow = () => new Date(Date.now() - 4 * 3600 * 1000).toDateString(); // a new one starts at 4 (conversations.py)
+
+function keepToday(lines) {
+  today.lines = lines.slice(-100);
+  clearTimeout(today.timer);
+  today.timer = DEMO ? 0 : setTimeout(() => {
+    try { localStorage.setItem(TODAY, JSON.stringify({ day: dayNow(), lines: today.lines })); } catch (error) { /* full, or private mode */ }
+  }, 300);
+}
+
+function showToday() {
+  let was = null;
+  try { was = JSON.parse(localStorage.getItem(TODAY) || "null"); } catch (error) { /* nothing to show */ }
+  if (!was || was.day !== dayNow()) return;
+  was.lines.forEach((line) => addLine(line));
+  S.final = true; // nothing is being answered, as far as this phone knows
+  render();
+  scrollDown(true);
+}
+
 /* Everything as it is now: today's conversation, the status, the AI, the mode. */
 async function load() {
   const state = await api("GET", "/api/state");
+  keepToday(state.history || []);
   S.boot = state.boot;
   S.seq = state.seq;
   S.me = state.phone_id || "";
@@ -294,6 +334,7 @@ async function poll() {
       online(true);
       S.retry = 0;
       if (data.reset || data.boot !== S.boot) {  // missed some, or Abdoh restarted
+        if (data.boot !== S.boot && !DEMO) KeptPage.check(); // maybe a newer one
         await load();
         continue;
       }
@@ -303,6 +344,7 @@ async function poll() {
       }
     } catch (error) {
       if (error instanceof Unpaired) { unpaired(); break; }
+      if (S.again) { S.again = false; continue; } // back in the app: asked again at once
       const forceDemoOffline = DEMO && params.get("demo") === "offline";
       if (forceDemoOffline || S.online !== true || S.retry >= 1) online(false);
       await rest(S.retry === 0 && S.online === true ? 500 : RETRY_MS[Math.min(S.retry, RETRY_MS.length - 1)]);
@@ -322,9 +364,14 @@ function rest(ms) {
 
 function take(event) {
   switch (event.type) {
-    case "history": addLine(event.line, true); break;
-    case "history_replace": replaceLine(event.line); break;
-    case "clear": $("#messages").replaceChildren(); S.live = null; S.steps = null; updateEmpty(); break;
+    case "history": addLine(event.line, true); keepToday([...today.lines, event.line]); break;
+    case "history_replace": {
+      replaceLine(event.line);
+      const last = today.lines[today.lines.length - 1] || "";
+      keepToday([...(last.startsWith("You") ? today.lines.slice(0, -1) : today.lines), event.line]);
+      break;
+    }
+    case "clear": keepToday([]); $("#messages").replaceChildren(); S.live = null; S.steps = null; updateEmpty(); break;
     case "status": S.status = event.text || ""; S.activity = ""; render(); break;
     case "activity":
     case "aside": S.activity = event.text || ""; render(); break;
@@ -3387,6 +3434,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden && remote.on) controlOff(); // the computer's mouse isn't left to a phone in a pocket
   if (document.hidden && camera.on) closeCamera(); // the camera stops in the background
   tellPresence();
+  if (document.hidden) S.away = Date.now();
+  else if (S.asking && S.away && Date.now() - S.away > AWAY_MS && !DEMO) { S.again = true; S.asking.abort(); }
   if (!document.hidden && S.wake) S.wake(); // back in the app: try again now
   if (!document.hidden && S.boot) refreshPush();
   if (!document.hidden) sendPlace(true);

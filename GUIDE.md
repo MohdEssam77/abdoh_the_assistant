@@ -1841,6 +1841,13 @@ computer now?"), **Yes** and **No** appear. The controls button (top right) has 
 your modes and **Lock the computer**. The conversation is the same as on the computer: what you
 asked from the phone shows there with a small "Phone" tag.
 
+**It opens at once.** Both phone apps, Abdoh's and Codoh's, keep their page and what they showed
+last on the phone (Abdoh: today's conversation; Codoh: your chats). So they open right away, also
+on a slow connection or while the computer sleeps, and then get what's new. After an update on
+the computer, the phone fetches the new page behind the one that's open and changes to it when
+you open the app or come back to it, never while you're writing, talking or on a call. Unpairing
+the phone removes all of it.
+
 **A call.** For a back-and-forth conversation, tap the phone button at the top. Abdoh listens;
 when you pause (about a second), it answers out loud on the phone, then listens again, with no
 buttons to press, until you tap **End**. **Mute** stops it hearing you. The screen stays on

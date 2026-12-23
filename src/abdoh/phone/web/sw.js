@@ -1,15 +1,18 @@
-/* The phone page's service worker: keeps the page itself (never the API) so the app opens at
-   once, and says "can't reach your computer" when the computer is asleep instead of Safari's
-   error page. Always asks the computer first, so a new Abdoh's page is used right away.
+/* The phone page's service worker: keeps the page itself on the phone (never the API), so the app
+   opens at once, and says "can't reach your computer" when the computer is asleep.
    It also shows the notifications your computer sends while the app is closed (story 158). */
 "use strict";
 
-const CACHE = "abdoh-phone-10";
+// The computer writes the page's version here: when any of its files changes, so does this one. The
+// phone then fetches the new page whole, behind the one that's open (kept_page.js brings it in).
+const VERSION = "0";
+const CACHE = `abdoh-phone-${VERSION}`;
 const SHARED = "abdoh-share"; // what Android's share sheet sent, until the page takes it
-const PAGE = ["./", "index.html", "phone.css", "phone.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
+const PAGE = ["./", "index.html", "phone.css", "phone.js", "kept_page.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PAGE)).then(() => self.skipWaiting()));
+  const page = PAGE.map((name) => new Request(name, { cache: "no-cache" }));  // each as it is now
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(page)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -73,6 +76,23 @@ self.addEventListener("notificationclick", (event) => {
   }));
 });
 
+/* The page's own files come from the phone, at once. What isn't among them (the code that draws a
+   diagram) is asked for the first time, then kept with them. */
+async function fromPhone(request) {
+  const cache = await caches.open(CACHE);
+  const found = await cache.match(request, { ignoreSearch: true });
+  if (found) return found;
+  try {
+    const response = await fetch(request);
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (error) {
+    const page = request.mode === "navigate" && await cache.match("index.html");
+    if (page) return page;
+    throw error;
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method === "POST" && url.origin === location.origin && url.pathname === "/share") {
@@ -81,14 +101,5 @@ self.addEventListener("fetch", (event) => {
   }
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return; // never kept
-  event.respondWith(fetch(event.request)
-    .then((response) => {
-      if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-      }
-      return response;
-    })
-    .catch(() => caches.match(event.request, { ignoreSearch: true })
-      .then((found) => found || caches.match("index.html"))));
+  event.respondWith(fromPhone(event.request));
 });
