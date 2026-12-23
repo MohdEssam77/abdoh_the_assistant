@@ -168,6 +168,39 @@ def test_it_always_ends_with_a_report():
     assert not result.ok or "ACTION" not in result.report  # never the action lines themselves
 
 
+def test_what_was_done_isnt_forgotten_when_the_ai_stops_halfway():
+    """Its limit was used up after it wrote to Acme: the next run must know, or it writes to
+    them again."""
+
+    class Limited:
+        def __init__(self, answers, then):
+            self.answers, self.then = answers, then
+
+        def __call__(self, prompt):
+            if self.answers:
+                return self.answers.pop(0)
+            raise self.then
+
+    used_up = RuntimeError("Claude's limit is used up. It resets at 14:10.")
+    send = (
+        "ACTION mail: send | ceo@acme.test | Hi | Hello\nACTION chat: send | whatsapp | Omar | Hi"
+    )
+    handlers = {"mail": Mail(), "chat": Chat()}
+    result = rt.TaskRun(Limited([send], used_up), handlers, ["mail"]).run("the task")
+    assert result.ok and result.done == ["Sent to ceo@acme.test."]
+    assert result.report.startswith("I had to stop halfway: Claude's limit is used up.")
+    assert "- Sent to ceo@acme.test." in result.report
+    assert "Done already: Sent to ceo@acme.test." in result.memory
+    assert [h.kind for h in result.held] == ["chat"]  # still waits for the OK
+    assert "I did 1 thing you allowed. 1 thing waits for your OK." in result.summary
+    # an answer with nothing in it, after something was done: the same
+    result = rt.TaskRun(Limited([send, ""], used_up), handlers, ["mail"]).run("the task")
+    assert result.ok and "Done already: Sent to ceo@acme.test." in result.memory
+    # nothing done yet: an error, as before
+    with pytest.raises(RuntimeError):
+        rt.TaskRun(Limited(["ACTION mail: search | list"], used_up), handlers, []).run("the task")
+
+
 def test_no_report_is_a_failure():
     run, _ = runner(["   "])
     result = run.run("the task")

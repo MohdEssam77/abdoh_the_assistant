@@ -373,7 +373,13 @@ class TaskRun:
                 task=prompt, transcript=self._recent(transcript))  # fmt: skip
             if round_ == ROUNDS:
                 text += LAST_ROUND
-            answer = self.ask(text)
+            try:
+                answer = self.ask(text)
+            except Exception as e:  # its limit is used up, the internet is gone
+                if not self.done and not self.held:
+                    raise  # nothing happened yet: nothing to tell or to remember
+                log.warning("A routine's AI stopped halfway: %s", e)
+                return self._halfway(str(e))
             wanted = actions_in(answer)
             if not wanted or round_ == ROUNDS:
                 break
@@ -384,9 +390,22 @@ class TaskRun:
                 transcript.append(f"(Only the first {ACTIONS_PER_ROUND} actions of that round "
                                   "were done: write the others again.)")  # fmt: skip
         report, memory = split_report(answer)
+        if not report and (self.done or self.held):
+            return self._halfway("the AI didn't write its report.")
         if not report:
             return TaskResult("", "", memory, self.held, self.done, self.drafts, ok=False,
                               error="The AI didn't write a report.")  # fmt: skip
+        return TaskResult(report, summary_of(report, self.done, self.held, self.drafts), memory,
+                          self.held, self.done, self.drafts)  # fmt: skip
+
+    def _halfway(self, why: str) -> TaskResult:
+        """It couldn't go on, but it did (or holds) something already: that's told, and the next
+        run knows it, so it isn't done a second time."""
+        report = f"I had to stop halfway: {why}"
+        if self.done:
+            report += "\n\nDone before that:\n\n" + "\n".join(f"- {d}" for d in self.done)
+        memory = ("It had to stop halfway. Done already: " + "; ".join(self.done)
+                  if self.done else "")[:MEMORY_CHARS]  # fmt: skip
         return TaskResult(report, summary_of(report, self.done, self.held, self.drafts), memory,
                           self.held, self.done, self.drafts)  # fmt: skip
 
