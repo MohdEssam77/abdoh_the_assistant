@@ -554,17 +554,18 @@ window.PhoneCodoh = (() => {
         mic, el("span", { class: "pc-spacer" }),
         el("button", { class: "pc-b primary", type: "button", onclick: async (e) => {
           if (!pick.folder) return toast("Pick a project first.");
-          e.currentTarget.disabled = true;
+          const button = e.currentTarget;  // gone from the event once we've waited
+          button.disabled = true;
           store.set("lastFolder", pick.folder); store.set("mode", pick.mode);
-          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, text: pick.files.length ? "" : text.value.trim() });
-          e.currentTarget.disabled = false;
-          if (!made || !made.ok) return;
+          await mic.said();  // still dictating: with those words
+          const said = text.value.trim();
+          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, text: pick.files.length ? "" : said });
+          if (!made || !made.chat) { button.disabled = false; return; }
+          const files = [];
+          for (const f of pick.files) { const a = await tryCall("POST", "/api/codoh/attach", { id: made.chat, ...f }); if (a && a.ok) files.push(a.attachment); }
+          const sent = pick.files.length ? await tryCall("POST", "/api/codoh/send", { id: made.chat, text: said, attachments: files }) : made;
+          if (!sent || !sent.ok) drafts.keep(made.chat, said, files);  // the chat is there: the message waits in its box
           s.shut();
-          if (pick.files.length && (text.value.trim() || pick.files.length)) {
-            const sent = [];
-            for (const f of pick.files) { const a = await tryCall("POST", "/api/codoh/attach", { id: made.chat, ...f }); if (a && a.ok) sent.push(a.attachment); }
-            await tryCall("POST", "/api/codoh/send", { id: made.chat, text: text.value.trim(), attachments: sent });
-          }
           P.pulse = "";
           openChat(made.chat);
         } }, "Start"))), { tall: true, gone: () => mic.leave() });

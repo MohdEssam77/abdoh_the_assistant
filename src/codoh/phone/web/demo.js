@@ -208,6 +208,9 @@
       d.running = false;
       return { ok: true };
     }
+    if (p === "/api/codoh/attach") {
+      return { ok: true, attachment: { id: `att${Date.now()}`, name: body.name, rel: "", path: body.name, mime: body.mime, kind: /^image/.test(body.mime || "") ? "image" : "file", size: Math.round((body.data || "").length * 0.75) } };
+    }
     if (p === "/api/codoh/new") {
       const id = `c${CHATS.length + 10}`;
       CHATS.unshift({ id, title: body.text ? body.text.slice(0, 40) : "New chat", folder: body.folder, where: body.folder.split("/").pop(), agent: "claude", account: body.account || "claude", model: body.model || "opus", mode: body.mode || "ask", updated: Date.now() / 1000, running: Boolean(body.text) });

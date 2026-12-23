@@ -1005,6 +1005,37 @@ async def check_dictation_sent(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"Sending while dictating: {line}" for line in found]
 
 
+async def check_phone_new_chat(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """New chat on the phone: Start opens the chat, with your message in it."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo", wait_until="networkidle")
+        await page.get_by_label("New chat", exact=True).first.click()
+        await page.locator(".pc-prompt").fill("Add a test for the parser")
+        async with page.expect_file_chooser() as chooser:
+            await page.locator(".pc-sheet [aria-label='Attach a photo or file']").click()
+        picked = {"name": "parser.txt", "mimeType": "text/plain", "buffer": b"rules"}
+        await (await chooser.value).set_files(picked)
+        await page.locator(".pc-sheet .pc-att").wait_for(timeout=5000)
+        await page.locator(".pc-sheet .pc-b.primary").click()
+        try:
+            await page.locator(".pc-chatview .pc-bubble").first.wait_for(timeout=5000)
+            said = await page.locator(".pc-chatview .pc-bubble").first.inner_text()
+            if (
+                said.split("\n")[0].strip() != "Add a test for the parser"
+                or "parser.txt" not in said
+            ):
+                found.append(f"it opened a chat with {said!r}")
+            await page.wait_for_function("!document.querySelector('.pc-sheet')", timeout=3000)
+        except PageTimeout:
+            found.append("Start doesn't open the chat")
+        await context.close()
+    return [f"New chat on the phone: {line}" for line in found]
+
+
 async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A queued message of several lines keeps them when it's edited."""
     async with gate:
@@ -1265,8 +1296,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
                  check_watch_dialog, check_slash_menu, check_context, check_skills,
                  check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
                  check_palette, check_recall, check_reply, check_box_stays, check_drafts,
-                 check_dictation_left, check_dictation_sent, check_queue_edit, check_cloud_stop,
-                 check_git_chip, check_update_bar]  # fmt: skip
+                 check_dictation_left, check_dictation_sent, check_phone_new_chat,
+                 check_queue_edit, check_cloud_stop, check_git_chip, check_update_bar]  # fmt: skip
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
