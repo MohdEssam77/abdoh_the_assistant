@@ -199,15 +199,14 @@ def screens_off() -> None:
 
 
 def shutdown(seconds: int, restart: bool = False) -> None:
-    _windows()
-    flag = "/r" if restart else "/s"
-    subprocess.run(
-        ["shutdown", flag, "/t", str(max(0, int(seconds)))],
-        creationflags=NO_WINDOW,
-        check=True,
-        capture_output=True,
-        timeout=15,
-    )
+    """In so many seconds. The new time counts when one was waiting already: Windows keeps the
+    old one and refuses a second."""
+    cancel_shutdown()
+    command = ["shutdown", "/r" if restart else "/s", "/t", str(max(0, int(seconds)))]
+    done = subprocess.run(command, creationflags=NO_WINDOW, capture_output=True, timeout=15)
+    if done.returncode:
+        log.warning("Windows refused %s: %s", " ".join(command), done.stderr[:200])
+        raise ActionError(f"Windows didn't let me {'restart' if restart else 'shut down'}.")
 
 
 def cancel_shutdown() -> bool:

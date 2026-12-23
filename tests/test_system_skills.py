@@ -1,11 +1,14 @@
 """Controlling the computer by voice, and the system actions (fakes; nothing on this PC changes)."""
 
+import sys
 import time
+import types
 
 import pytest
 import yaml
 from test_displays import FakeBackend
 
+from abdoh import system
 from abdoh.commands.actions import (
     ActionError,
     parse_window,
@@ -238,6 +241,31 @@ def test_power_can_be_turned_off(abdoh):
     abdoh.power["allowed"] = False
     assert abdoh("shut down the computer") == NO_POWER
     assert abdoh("go to sleep") == NO_POWER
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own shutdown")
+def test_a_new_shutdown_time_replaces_the_one_that_waits(monkeypatch):
+    waiting, asked = [], []
+
+    def run(command, **kwargs):  # as Windows' shutdown.exe answers
+        asked.append(command)
+        if command[1] == "/a":
+            code = 0 if waiting else 1116
+            waiting.clear()
+        else:
+            code = 1190 if waiting else 0
+            waiting.append(command)
+        return types.SimpleNamespace(returncode=code, stderr=b"")
+
+    monkeypatch.setattr(system.subprocess, "run", run)
+    system.shutdown(1800)
+    system.shutdown(3600)
+    assert waiting == [["shutdown", "/s", "/t", "3600"]]
+    monkeypatch.setattr(
+        system.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=5, stderr=b"No")
+    )
+    with pytest.raises(ActionError, match="didn't let me restart"):
+        system.shutdown(20, restart=True)
 
 
 def test_sleep_after_yes(abdoh):
