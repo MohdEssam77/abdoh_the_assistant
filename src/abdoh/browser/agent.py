@@ -170,12 +170,14 @@ class BrowserAgent:
                 intro += "\n- Known pages on this site: " + ", ".join(known)
         return intro
 
-    def run(self, site: Site, task: str, *, use_interactive: bool = True,
+    def run(self, site: Site, task: str, *, use_interactive: bool = True, read_only: bool = False,
             granted: dict | None = None) -> dict:  # fmt: skip
         """Do `task` on `site`. {"ok", "summary"} | {"needs_login"} | {"paused": Paused} |
         {"ok": False, "error"}. The tab may be one in the user's open window (it's their
-        request); a background check never does that. `granted`: an action the user said yes to
-        already (its "action", "label" and the page's "url"), done once without asking again."""
+        request); a background check never does that. `read_only`: nothing on the site may be
+        changed, whatever its trust setting allows (a check). `granted`: an action the user said
+        yes to already (its "action", "label" and the page's "url"), done once without asking
+        again."""
         if site.trust == "blocked":
             return {"ok": False, "error": f"{site.name} is blocked in Abdoh's browser."}
         tab = ExitStack()
@@ -183,7 +185,7 @@ class BrowserAgent:
             session = tab.enter_context(
                 self.manager.session(
                     site,
-                    read_only=site.trust != "ask_first",
+                    read_only=read_only or site.trust != "ask_first",
                     use_interactive=use_interactive,
                     task=task[:80],
                 )  # fmt: skip

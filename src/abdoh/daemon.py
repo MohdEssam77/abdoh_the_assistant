@@ -3880,7 +3880,8 @@ class Daemon:
         if res.get("broken") and recipe.broken_count >= 2 and brain is not None:
             log.info("%s looks different: finding its pages again", site.name)
             with alone():  # the agent learns where the routine's things are now
-                BrowserAgent(mgr, brain).run(site, routine.what, use_interactive=False)
+                BrowserAgent(mgr, brain).run(site, routine.what, use_interactive=False,
+                                             read_only=True)  # fmt: skip
             site = mgr.vault.get(site.id) or site
             recipe = SiteRecipe.of(site)
             res = run_recipe(mgr, site, recipe, last_hash=state.last_hash,

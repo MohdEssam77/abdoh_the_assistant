@@ -151,6 +151,23 @@ def test_a_site_routine_asks_the_ai_only_when_the_page_changed(tmp_path):
     assert "- ML: Sheet 1" in brain.prompts[1]  # it knows what it knows
 
 
+def test_looking_for_a_sites_pages_again_only_reads(tmp_path):
+    """A check whose pages can't be read any more has the AI find them again: never more than
+    reading, also on a site set to ask first."""
+    button = {"id": 1, "tag": "button", "label": "Submit solution"}
+    daemon, backend, site, *_ = make(tmp_path, {CMS: PageSnapshot(url=CMS, error="Not found")})
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    store = daemon.routines_store()
+    r = store.add("submit what's due", sources=[f"browser:{site.id}"])
+    store.run_routine(r.id, daemon._check_routine, now=NOW)
+    backend.pages[CMS] = PageSnapshot(url=CMS, error="Not found", elements=[button])
+    brain = daemon.router.brain = FakeBrain(['{"action": "click", "id": 1}'])
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=2))
+    assert "Not allowed" in brain.prompts[1]  # refused, not asked about
+    assert backend.acts == [] and backend.sessions == {} and daemon.browser_waiting() is None
+    assert not daemon._browser.status()["busy"]
+
+
 def test_signing_in_and_closing_the_window_wakes_the_routine(tmp_path):
     walled = PageSnapshot(url="https://idp.example/", login_wall="needs_login")
     daemon, backend, site, *_ = make(tmp_path, {CMS: walled})
