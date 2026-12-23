@@ -232,7 +232,7 @@ def test_the_diary_is_one_readable_file_you_may_change(tmp_path):
     (tmp_path / DIARY).write_text(changed + "## 2026-99-99 no day\n\nx\n", encoding="utf-8")
     lamps, trip = kept(tmp_path).summaries()
     assert (trip.headline, trip.topics, lamps.topics) == ("The trip to Lisbon", "", "a")
-    assert trip.text.endswith("- two")
+    assert trip.text == "- one\n**2026-01-01 no**\n- two"
     assert read_diary("") == read_diary("just a line") == {}
     assert read_diary("## 2026-12-22") == {YESTERDAY: Summary(YESTERDAY, "", "")}
 

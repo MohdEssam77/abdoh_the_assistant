@@ -1863,6 +1863,40 @@ CHAT_EXPECTED = {
 }  # fmt: skip
 
 
+async def check_memory_days(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Abdoh's Memory page: a week of days with their headlines, the earlier ones by month, a
+    search over them, and a day whose words are gone still opens with its summary."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1100, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['abdoh']}?demo&page=memory", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        days = page.locator("#conv-list .memory-item")
+        await days.first.wait_for()
+        few = await days.count()
+        await page.locator("#conv-more").click()
+        months = await page.locator("#conv-list .memory-group").all_text_contents()
+        if few != 7 or await days.count() <= few or months != ["October 2026"]:
+            found.append(f"{few} days, then {await days.count()} in {months}")
+        await page.locator("#conv-search input").fill("lisbon tap")
+        await days.nth(1).wait_for(state="detached")
+        if "Flights to Lisbon" not in await days.first.inner_text():
+            found.append("the search doesn't find the day by its summary")
+        await days.first.locator("button", has_text="Open").click()
+        text = await page.locator(".conv-summary").inner_text()
+        if "89 euros" not in text or "**" in text or await page.locator(".conv-exchange").count():
+            found.append(f"a day with only its summary shows: {text}")
+        await page.keyboard.press("Escape")
+        await page.locator("#conv-search input").fill("submarine")
+        await page.locator("#conv-none").wait_for()
+        await page.locator("#conv-search input").fill("")
+        await days.nth(few).wait_for()
+        await context.close()
+    return [f"The Memory page's days: {line}" for line in found]
+
+
 async def check_chat_sites(browser, gate: asyncio.Semaphore) -> list[str]:
     """Each chat app's page scripts on its saved pages: they read what's there, mark a chat to
     open, know a sent message from one still waiting, and say when the page changed."""
@@ -1943,6 +1977,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_run_buttons,
             check_commands_in_text,
             check_terminal_card,
+            check_memory_days,
             check_palette,
             check_recall,
             check_reply,

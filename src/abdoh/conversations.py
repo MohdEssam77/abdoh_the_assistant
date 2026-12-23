@@ -110,7 +110,7 @@ class Summary:
     topics: str = ""  # words to find it by
 
     def as_text(self) -> str:
-        text = re.sub(r"(?m)^#+ ", "**", self.text)  # only days have a heading
+        text = re.sub(r"(?m)^#+ (.*)$", r"**\1**", self.text)  # only days have a heading
         return f"## {self.day} {self.headline}\n\n{text}\n\n{_TOPICS} {self.topics}\n\n"
 
 
@@ -235,6 +235,18 @@ class Conversations:
         for day in sorted(d for d in self._files() if first - timedelta(days=1) <= d <= last):
             found += [e for e in self.day(day) if day >= first or e.at.date() >= first]
         return found
+
+    def search(self, text: str) -> list[date]:
+        """The days whose words or summary have every word of `text`, the latest first."""
+        wanted, said = text.lower().split(), {}
+        for s in self.summaries():
+            said[s.day] = f"{day_label(s.day, date.max)} {s.headline}\n{s.text}\n{s.topics}"
+        for e in self.exchanges():
+            day = day_of(e.at)
+            before = said.get(day) or day_label(day, date.max)
+            said[day] = f"{before}\n{e.you}\n{e.abdoh}\n{e.board}"
+        found = [d for d, t in said.items() if all(w in t.lower() for w in wanted)]
+        return sorted(found, reverse=True) if wanted else []
 
     # ----- the summaries of finished days -----
 

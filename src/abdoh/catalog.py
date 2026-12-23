@@ -900,7 +900,8 @@ FEATURES: list[dict] = [
         "needs": "claude",
         "setting": "keep_conversations",
         "tips": [
-            "Delete a day, or everything, on the Memory page.",
+            "Every day with its headline is on the Memory page: open one, search them, or "
+            "delete a day or everything.",
             "There you also choose how long the words and the summaries are kept.",
         ],
     },

@@ -1496,9 +1496,10 @@ keys, card numbers or health details unless you explicitly ask.
   are kept word for word in `conversations/` in Abdoh's data folder, one file a day, and deleted
   after `conversation_days` (7; choose on the page). Not what Abdoh says by itself (timers,
   reminders), nor what wasn't
-  meant for it. **Conversations since <the oldest day>** on the Memory page lists the days:
-  open one to read it (the board is drawn again), delete a day, or **Delete all**. Off, or
-  memory off: nothing new is kept.
+  meant for it. **Conversations since <the oldest day>** on the Memory page lists the days, each
+  with its summary's headline: open one to read the summary and, while they're kept, the words
+  (the board is drawn again), search all of them ("lisbon", "october"), delete a day, or
+  **Delete all**. Off, or memory off: nothing new is kept.
 - **A summary of each day** (`day_summaries`): when a day is over (at 4 in the morning, or when
   you start Abdoh the next time), whichever AI answers sums it up in the background: a headline,
   what you wanted and what came out (names, numbers, dates, links), what's still open, and words to

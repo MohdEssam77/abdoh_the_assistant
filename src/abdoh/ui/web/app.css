@@ -854,12 +854,21 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 #memory-switch > .row:first-child { padding-bottom: 12px; }
 #memory-switch > .row:last-child { padding-bottom: 0; }
 .keep-switch { display: flex; align-items: center; gap: 12px; }
-.keep-switch .input { width: 122px; }
+.keep-switch select.input { width: 122px; }
 .conv-section { margin-top: 34px; }
 .conv-head { margin-bottom: 4px; }
 .conv-head h2 { font-size: 17px; font-weight: 650; }
 .conv-lead { margin: 0 0 12px; font-size: 13.5px; }
 .conv-empty { margin: 4px 2px; font-size: 13.5px; }
+.conv-search { margin: 0 0 10px; }
+.conv-more { margin-top: 10px; }
+.memory-item .conv-headline { display: block; margin: 1px 0 2px; font-size: 13.5px; overflow-wrap: anywhere; }
+.conv-summary { border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; background: var(--panel-2); font-size: 14px; line-height: 1.5; }
+.conv-summary h4 { margin: 0 0 6px; font-size: 14.5px; }
+.conv-summary ul { margin: 0; padding-left: 18px; }
+.conv-summary li + li { margin-top: 3px; }
+.conv-summary p { margin: 6px 0 0; }
+.conv-gone { margin: 0; font-size: 13.5px; }
 .conv-day { display: flex; flex-direction: column; gap: 18px; }
 .conv-exchange { display: flex; flex-direction: column; gap: 8px; }
 .conv-exchange .msg { animation: none; }

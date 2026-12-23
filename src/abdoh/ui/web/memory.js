@@ -1,13 +1,17 @@
 /* The Memory page: what Abdoh remembers about you (facts) and what it learned works on this
    computer (lessons). Add, change and delete entries, or switch memory off (then nothing is kept
    or sent to Claude). Claude adds and forgets entries too; the page refreshes when it does.
-   Below them, the week's conversations (conversations.py): each day kept, to open or delete. */
+   Below them, the days you talked (conversations.py): each with its summary's headline, to open
+   (the summary, and the words while they're kept), search or delete. */
 "use strict";
 
 (() => {
   const KINDS = [["fact", "About you"], ["lesson", "Lesson (what works on this computer)"]];
   const state = { entries: [], error: null, chars: 0, max_entries: 60, max_chars: 4000 };
   const talks = { days: [], keep_days: 7, since: "" }; // the conversations kept
+  const FIRST = 7; // days shown before "Show earlier days"
+  let earlier = false; // ... pressed
+  let found = null; // the dates a search gave
 
   async function load() {
     const [result, kept] = await Promise.all([call("memory"), call("conversations")]);
@@ -103,30 +107,68 @@
     const list = talks.days || [];
     const keep = App.settings.memory !== false && App.settings.keep_conversations !== false;
     $("#conv-title").textContent = list.length ? `Conversations since ${talks.since}` : "Conversations";
-    $("#conv-lead").textContent = list.length || keep
-      ? `Kept on this computer for ${lasting(talks.keep_days, WORDS_FOR)}, then deleted. ${Ai()} gets its notes of the last days, and the rest only when you ask about it.`
-      : "Not kept: switch on “Keep conversations” above.";
+    const words = lasting(talks.keep_days, WORDS_FOR);
+    $("#conv-lead").textContent = !list.length && !keep ? "Not kept: switch on “Keep conversations” above."
+      : App.settings.day_summaries === false ? `Kept on this computer for ${words}, then deleted. ${Ai()} sees a part only when you ask about it.`
+        : `The words stay on this computer for ${words}, the summaries for ${lasting(App.settings.summary_days || 365, SUMMARIES_FOR)}. ${Ai()} gets the notes of the last days with your requests, the rest only when you ask about it.`;
     $("#conv-forget").hidden = !list.length;
-    $("#conv-list").replaceChildren(...list.map(dayItem));
+    $("#conv-search").hidden = list.length < 5 && !found;
+    const shown = found ? list.filter((d) => found.has(d.date)) : earlier ? list : list.slice(0, FIRST);
+    const items = [];
+    for (const day of shown) { // the months, once it's a long list
+      const before = shown[shown.indexOf(day) - 1];
+      if ((earlier || found) && before && before.month !== day.month) items.push(el("div", { class: "memory-group" }, day.month));
+      items.push(dayItem(day));
+    }
+    $("#conv-list").replaceChildren(...items);
+    const more = list.length - FIRST;
+    $("#conv-more").hidden = earlier || !!found || more <= 0;
+    $("#conv-more").textContent = more === 1 ? "Show the day before" : `Show ${more} earlier days`;
+    $("#conv-none").hidden = !found || !!shown.length;
     $("#conv-empty").hidden = !!list.length || !keep;
   }
 
+  let typed = 0;
+  async function search(text) {
+    const mine = ++typed;
+    const result = text.trim() ? await call("search_conversations", text) : null;
+    if (mine !== typed) return; // more was typed meanwhile
+    found = result ? new Set(result.dates) : null;
+    renderConversations();
+  }
+
   function dayItem(day) {
+    const said = day.count === 1 ? "1 exchange" : `${day.count} exchanges`;
     return el("div", { class: "memory-item" },
-      el("span", { class: "cmd-icon", html: svg("say") }),
-      el("div", { class: "memory-text" }, el("b", {}, day.label),
-        el("small", {}, day.count === 1 ? "1 exchange" : `${day.count} exchanges`)),
+      el("span", { class: "cmd-icon", html: svg(day.count ? "say" : "calendar") }),
+      el("div", { class: "memory-text" }, el("b", {}, day.label), day.headline ? el("span", { class: "conv-headline" }, day.headline) : null,
+        el("small", {}, !day.count ? "The summary" : day.summary ? `${said} and the summary` : said)),
       el("button", { class: "btn small", onclick: () => openDay(day) }, "Open"),
       el("button", { class: "icon-btn", title: "Delete this day", "aria-label": `Delete ${day.label}`, html: svg("trash"), onclick: () => deleteDay(day) }));
   }
 
-  /* One day, as it was said: the time, what you said, what Abdoh answered, and the board. */
+  /* One day: its summary, and as it was said: the time, what you said, what Abdoh answered, and
+     the board. */
   async function openDay(day) {
     const result = await call("conversation_day", day.date);
     if (!result) return;
     if (!result.ok) { toast(result.error, true); loadConversations(); return; }
-    const body = el("div", { class: "conv-day" }, result.exchanges.map(exchange));
+    const body = el("div", { class: "conv-day" }, result.summary ? summary(result.summary) : null,
+      result.exchanges.length ? result.exchanges.map(exchange) : el("p", { class: "muted conv-gone" }, "What was said word for word is deleted by now."));
     openModal({ title: result.label === "Today" || result.label === "Yesterday" ? `${result.label}'s conversation` : `Conversation, ${result.label}`, body, wide: true });
+  }
+
+  /* The AI's notes: "- " points as a list, **bold**, other lines as they are. */
+  function summary({ headline, text }) {
+    const words = (line) => line.split("**").map((part, i) => (i % 2 ? el("b", {}, part) : part));
+    const parts = [];
+    for (const line of text.split("\n").filter((l) => l.trim())) {
+      const point = line.match(/^\s*[-*•]\s+(.*)$/);
+      if (!point) { parts.push(el("p", {}, words(line))); continue; }
+      if (!parts.length || parts[parts.length - 1].tagName !== "UL") parts.push(el("ul", {}));
+      parts[parts.length - 1].append(el("li", {}, words(point[1])));
+    }
+    return el("div", { class: "conv-summary" }, el("h4", {}, headline), parts);
   }
 
   function exchange(x) {
@@ -154,7 +196,7 @@
 
   async function deleteDay(day) {
     const ask = day.label === "Today" ? "Delete today's conversation? The chat on the home page is emptied too."
-      : `Delete the conversations of ${day.label === "Yesterday" ? "yesterday" : day.label}?`;
+      : `Delete the conversations of ${day.label === "Yesterday" ? "yesterday" : day.label}${day.summary ? ", with the summary" : ""}?`;
     if (!(await confirmBox(ask, "Delete", true))) return;
     const result = await call("delete_conversation_day", day.date);
     if (result && result.ok) { toast("Deleted."); loadConversations(); }
@@ -206,6 +248,12 @@
     boot() {
       $("#memory-add").addEventListener("click", () => openEditor(null));
       $("#conv-forget").addEventListener("click", forgetAll);
+      $("#conv-more").addEventListener("click", () => { earlier = true; renderConversations(); });
+      let wait = 0;
+      $("#conv-search input").addEventListener("input", (e) => {
+        clearTimeout(wait);
+        wait = setTimeout(() => search(e.target.value), 180);
+      });
     },
     show: load,
     event(kind) {

@@ -263,6 +263,46 @@ def test_the_memory_page_lists_opens_and_deletes_days(tmp_path, monkeypatch):
     assert api.conversations()["days"] == []
 
 
+def test_the_memory_page_shows_days_that_only_have_their_summary(tmp_path, monkeypatch):
+    from abdoh.conversations import DIARY, Summary
+    from abdoh.ui.api import AppApi, UiState
+
+    monkeypatch.setattr("abdoh.conversations.datetime", FrozenDatetime)
+    api = AppApi(Bus(), UiState(), Config(app_dir=tmp_path))
+    kept(tmp_path / FOLDER).add("a pasta recipe please", "Carbonara: eggs and pecorino.")
+    kept(tmp_path / FOLDER, NOW - timedelta(days=1)).add("which lamps", "Two WiZ.")
+    days = (
+        Summary(date(2026, 11, 24), "New lamps", "- Two WiZ E27, warm white."),
+        Summary(date(2026, 10, 14), "Planned the trip", "- TAP on 3 May, 89 euros.", "Lisbon"),
+    )
+    (tmp_path / FOLDER / DIARY).write_text("".join(s.as_text() for s in days), encoding="utf-8")
+    listed = api.conversations()
+    assert listed["since"] == "Wednesday 14 October"
+    assert [(d["label"], d["count"], d["summary"], d["headline"]) for d in listed["days"]] == [
+        ("Today", 1, False, ""),
+        ("Yesterday", 1, True, "New lamps"),
+        ("Wednesday 14 October", 0, True, "Planned the trip"),
+    ]
+    assert [d["month"] for d in listed["days"]][1:] == ["November 2026", "October 2026"]
+    long_ago = api.conversation_day("2026-10-14")
+    assert long_ago["ok"] and long_ago["exchanges"] == []
+    assert long_ago["summary"] == {
+        "headline": "Planned the trip",
+        "text": "- TAP on 3 May, 89 euros.",
+    }
+    assert api.conversation_day("2026-11-25")["summary"] is None
+
+    def search(text):
+        return api.search_conversations(text)["dates"]
+
+    assert search("lisbon tap") == ["2026-10-14"] == search("october")
+    assert search("wiz") == ["2026-11-24"] and search("PECORINO") == ["2026-11-25"]
+    assert search("e") == ["2026-11-25", "2026-11-24", "2026-10-14"]
+    assert search("submarine") == search("  ") == search(None) == []
+    assert api.delete_conversation_day("2026-10-14") == {"ok": True}
+    assert search("lisbon") == [] and api.conversation_day("2026-10-14")["ok"] is False
+
+
 def test_deleting_today_empties_the_chat_and_the_ai_forgets_it(tmp_path, monkeypatch):
     """The Memory page deleted today's conversation, but the AI still knew it and it stayed in
     the chat."""

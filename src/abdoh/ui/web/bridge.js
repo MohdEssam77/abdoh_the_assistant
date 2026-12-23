@@ -162,15 +162,24 @@ const Bridge = (() => {
           board: "## Carbonara\nThe classic, from Rome:\n| Ingredient | Why |\n|---|---|\n| Guanciale | The soul of the dish |\n| Pecorino | Salty, sharp |\n[picture: spaghetti carbonara]" },
         { at: "14:05", you: "save the board", abdoh: "The board is saved as a PDF in your Documents, Abdoh, Boards.", role: "Chef", typed: true },
       ] },
-      "2026-11-24": { label: "Yesterday", exchanges: [
+      "2026-11-24": { label: "Yesterday", headline: "A DFA for divisibility by 3, and a movie evening", summary: "- You prepared for the exam in theoretical computer science: a **DFA for binary numbers divisible by 3**, whose state is the remainder so far (3 states: 0, 1, 2; 0 accepts).\n- Movie mode in the evening: the lamps dimmed, the music off.\n- Still open: the same for divisible by 5.", exchanges: [
         { at: "20:41", you: "Show me a DFA for binary numbers divisible by 3", abdoh: "The state is the remainder so far: reading a bit doubles it and adds the bit.", role: "Theoretical CS professor",
           board: "## Divisible by 3\n```dot\ndigraph { rankdir=LR; q0 [shape=doublecircle]; q0 -> q0 [label=0]; q0 -> q1 [label=1]; q1 -> q2 [label=0]; q1 -> q0 [label=1]; q2 -> q1 [label=0]; q2 -> q2 [label=1]; }\n```" },
         { at: "21:10", you: "movie mode", abdoh: "Done.", mode: "Movie" },
       ] },
-      "2026-11-21": { label: "Saturday 21 November", exchanges: [
+      "2026-11-21": { label: "Saturday 21 November", headline: "Pizza, and a present for Lina", summary: "- A reminder for the pizza.\n- Ideas for Lina's birthday on 2 December: you liked the **pottery class** (45 euros) best.", exchanges: [
         { at: "11:00", you: "Remind me in 20 minutes to take the pizza out", abdoh: "I'll remind you at 11:20." },
       ] },
     };
+    // Days whose words are gone by now: only their summaries
+    for (const [date, label, headline, summary] of [
+      ["2026-11-14", "Saturday 14 November", "Two lamps for the desk", "- You compared Hue and WiZ and picked **two WiZ E27, warm white, 11 euros each**.\n- Still open: one for the hallway."],
+      ["2026-11-09", "Monday 9 November", "The photos moved to the new drive", "- 214 GB of photos are on the Samsung T7 now; it took two hours.\n- The folder 2019 had 31 duplicates: deleted."],
+      ["2026-10-30", "Friday 30 October", "Flights to Lisbon, and a packing list", "- The cheapest: **TAP on Sunday 3 May at 7:40, 89 euros**, back on 9 May for 74 euros. Ryanair 61 euros, but it lands at night.\n- You wait for your holidays before you book.\n- The packing list is in your notes."],
+      ["2026-10-22", "Thursday 22 October", "The seminar talk: outline and slides", "- The outline: motivation, the model, two examples, open questions.\n- 12 slides, saved in Documents."],
+      ["2026-10-14", "Wednesday 14 October", "A name for the cat", "- You went through names and picked **Miso**; Olive was second."],
+      ["2026-10-03", "Saturday 3 October", "Bread, and the bicycle's brakes", "- Sourdough: 500 g flour, 350 g water, 100 g starter, 10 g salt; 230 degrees for 45 minutes.\n- The brakes: new pads fit, B01S."],
+    ]) demoTalks[date] = { label, headline, summary, exchanges: [] };
     /* Settings → Advanced: the speech models (abdoh/models.py) and a pretend download. */
     const demoModels = [
       { id: "parakeet-v3", name: "Parakeet v3", line: "English, German and 23 more European languages, and the most accurate for its speed. Comes with the app. On a graphics card with 4 GB or more it runs there (downloads 2.4 GB once), otherwise on the processor.", size_mb: 0, gpu: true, ready: true },
@@ -200,7 +209,8 @@ const Bridge = (() => {
         push("speech_model", demoStatus);
       }, window.DEMO_MODEL_TICK || 400);
     };
-    const talkList = () => Object.entries(demoTalks).map(([date, d]) => ({ date, label: d.label, count: d.exchanges.length }));
+    const talkList = () => Object.entries(demoTalks).map(([date, d]) => ({ date, label: d.label, count: d.exchanges.length, summary: !!d.summary, headline: d.headline || "",
+      month: `${date.startsWith("2026-10") ? "October" : "November"} 2026` }));
     const memoryChanged = (result) => {
       if (result.ok) push("memory", null);
       return result;
@@ -443,7 +453,14 @@ const Bridge = (() => {
         const days = talkList();
         return { days, keep_days: settings.conversation_days || 7, since: days.length ? days[days.length - 1].label : "", since_date: days.length ? days[days.length - 1].date : "" };
       },
-      conversation_day: async (date) => (demoTalks[date] ? { ok: true, label: demoTalks[date].label, exchanges: demoTalks[date].exchanges } : { ok: false, error: "That day isn't kept anymore." }),
+      conversation_day: async (date) => {
+        const d = demoTalks[date];
+        return d ? { ok: true, label: d.label, exchanges: d.exchanges, summary: d.summary ? { headline: d.headline, text: d.summary } : null } : { ok: false, error: "That day isn't kept anymore." };
+      },
+      search_conversations: async (text) => {
+        const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+        return { ok: true, dates: Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date) };
+      },
       delete_conversation_day: async (date) => { delete demoTalks[date]; return { ok: true }; },
       forget_conversations: async () => { const n = Object.keys(demoTalks).length; demoTalks = {}; return { ok: true, days: n }; },
       forget_memory: async (text) => {

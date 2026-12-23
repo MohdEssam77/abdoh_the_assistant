@@ -569,15 +569,19 @@ class AppApi:
         return conversations.Conversations.of(self._config())
 
     def conversations(self) -> dict:
-        """The days kept, newest first, with how many exchanges each has."""
-        from abdoh.conversations import day_label
+        """The days kept, newest first: how many exchanges there still are word for word, and
+        its summary's headline (days without their words have only that)."""
+        from abdoh.conversations import MONTHS, day_label
 
         kept = self._conversations()
-        today = kept.today()
+        today, words = kept.today(), dict(kept.days_kept())
+        notes = {s.day: s.headline for s in kept.summaries()}
         days = [
-            {"date": d.isoformat(), "label": day_label(d, today), "count": n}
-            for d, n in kept.days_kept()
-        ]
+            {"date": d.isoformat(), "label": day_label(d, today), "count": words.get(d, 0),
+             "month": f"{MONTHS[d.month - 1]} {d.year}", "summary": d in notes,
+             "headline": notes.get(d, "")}
+            for d in sorted({*words, *notes}, reverse=True)
+        ]  # fmt: skip
         since = days[-1] if days else None
         return {
             "days": days,
@@ -594,14 +598,20 @@ class AppApi:
         except ValueError:
             return {"ok": False, "error": "That day isn't kept."}
         kept = self._conversations()
-        exchanges = kept.day(when)
-        if not exchanges:
+        exchanges, notes = kept.day(when), kept.summary(when)
+        if not exchanges and notes is None:
             return {"ok": False, "error": "That day isn't kept anymore."}
         return {
             "ok": True,
             "label": day_label(when, kept.today()),
             "exchanges": [e.as_item() for e in exchanges],
+            "summary": {"headline": notes.headline, "text": notes.text} if notes else None,
         }
+
+    def search_conversations(self, text) -> dict:
+        """The days (their dates) with these words, said or in the summary."""
+        found = self._conversations().search(str(text or "")[:200])
+        return {"ok": True, "dates": [d.isoformat() for d in found]}
 
     def delete_conversation_day(self, day) -> dict:
         try:
