@@ -540,6 +540,24 @@ def test_it_starts_again_after_it_stopped(folder):
     assert run.turn()["ok"] and len(fake.procs) == 2
 
 
+def test_an_earlier_process_that_ends_late_doesnt_end_the_new_reply(folder):
+    """It died between two messages, and the next message was told "stopped unexpectedly"."""
+    ended = threading.Event()
+
+    def on_prompt(server, params):
+        if len(server.procs) == 2:  # only now the first one's end is noticed
+            server.procs[0].stdout.close()
+            assert ended.wait(WAIT)
+
+    fake = FakeAgy(on_prompt)
+    run = Run(folder, fake)
+    assert run.turn()["ok"]
+    first = run.chat._agent.server
+    first._on_exit = lambda detail, real=first._on_exit: (real(detail), ended.set())
+    fake.proc.returncode = 1
+    assert run.turn()["ok"] and len(fake.procs) == 2 and ended.is_set()
+
+
 def test_it_cant_start(folder):
     def broken(command, **kwargs):
         raise OSError("not there")

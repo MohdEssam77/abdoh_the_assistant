@@ -105,6 +105,7 @@ class AntigravityChat:
         self.fork = False  # Fork (story 310): go on in a copy of the session (session/fork)
         self._popen = popen
         self._agent: AcpAgent | None = None
+        self._run: object = None  # which process this is: an earlier one may end late
         self._lock = threading.Lock()
         self._setup = threading.Lock()  # one handshake at a time
         self._ready = False
@@ -135,10 +136,11 @@ class AntigravityChat:
         return self._agent is not None and self._agent.alive()
 
     def _spawn(self) -> None:
+        run = self._run = object()
         try:
             self._agent = AcpAgent(
                 self.command(), self.folder, self.env(), self._on_update, self._on_permission,
-                self._on_exit, popen=self._popen, name="antigravity",
+                lambda detail: self._on_exit(run, detail), popen=self._popen, name="antigravity",
             )  # fmt: skip
         except OSError as e:
             log.error("Codoh couldn't start %s (%s): %s", self.who, self.exe, e)
@@ -349,9 +351,9 @@ class AntigravityChat:
         except Exception:
             log.exception("Codoh: couldn't handle %s", event.get("type"))
 
-    def _on_exit(self, detail: str) -> None:
-        if not self.busy or self._agent is None:
-            return  # closed by Codoh, or between replies
+    def _on_exit(self, run: object, detail: str) -> None:
+        if not self.busy or self._agent is None or run is not self._run:
+            return  # closed by Codoh, or between replies (another one answers by now)
         if detail:
             log.warning("Codoh: %s ended: %s", self.who, detail[-300:])
         self._finish("cancelled" if self._stopping else "", AppServerError(self.DIED, gone=True))

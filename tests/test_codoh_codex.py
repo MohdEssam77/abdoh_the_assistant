@@ -783,6 +783,25 @@ def test_codex_stops_in_the_middle(folder):
     assert run.turn()["ok"] and len(fake.procs) == 2  # started again for the next message
 
 
+def test_an_earlier_codex_that_ends_late_doesnt_end_the_new_reply(folder):
+    """It died between two messages, and the next message was told "stopped unexpectedly"."""
+    ended = threading.Event()
+
+    def on_turn(server, params):
+        if len(server.procs) == 2:  # only now the first one's end is noticed
+            server.procs[0].stdout.close()
+            assert ended.wait(WAIT)
+        server.finish()
+
+    fake = FakeCodex(on_turn)
+    run = Run(folder, fake)
+    assert run.turn()["ok"]
+    first = run.chat._server
+    first._on_exit = lambda detail, real=first._on_exit: (real(detail), ended.set())
+    fake.proc.returncode = 1
+    assert run.turn()["ok"] and len(fake.procs) == 2 and ended.is_set()
+
+
 def test_codex_that_wont_start(folder):
     def broken(command, **kwargs):
         raise OSError("not a program")

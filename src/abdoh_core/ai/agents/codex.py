@@ -148,6 +148,7 @@ class CodexChat:
         self._popen = popen
         self._windows_sandbox = windows_sandbox
         self._server: AppServer | None = None
+        self._run: object = None  # which process this is: an earlier one may end late
         self._lock = threading.Lock()
         self._setup = threading.Lock()  # one handshake at a time
         self._ready = False  # initialized, with a thread
@@ -190,10 +191,11 @@ class CodexChat:
         return self._server is not None and self._server.alive()
 
     def _spawn(self) -> None:
+        run = self._run = object()
         try:
             self._server = AppServer(
-                self.command(), self.folder, self.env(), self._on_message, self._on_exit,
-                popen=self._popen, name="codex",
+                self.command(), self.folder, self.env(), self._on_message,
+                lambda detail: self._on_exit(run, detail), popen=self._popen, name="codex",
             )  # fmt: skip
         except OSError as e:
             log.error("Codoh couldn't start Codex (%s): %s", self.exe, e)
@@ -433,9 +435,9 @@ class CodexChat:
         except Exception:
             log.exception("Codoh: couldn't handle %s", event.get("type"))
 
-    def _on_exit(self, detail: str) -> None:
-        if not self.busy or self._server is None:
-            return  # closed by Codoh, or between replies
+    def _on_exit(self, run: object, detail: str) -> None:
+        if not self.busy or self._server is None or run is not self._run:
+            return  # closed by Codoh, or between replies (another one answers by now)
         if detail:
             log.warning("Codoh: Codex ended: %s", detail[-300:])
         self._finish({"status": "interrupted" if self._stopping else "failed",
