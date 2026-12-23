@@ -564,6 +564,7 @@ class CodohApi:
             str(path or ""),
             int(line or 0),
             open_path=self._open_path,
+            outside=True,
         )
 
     # ----- AI Accounts & Orchestrator -----

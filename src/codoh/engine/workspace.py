@@ -412,14 +412,23 @@ def read_file_preview(
     }
 
 
+def _command(exe: str, args: list[str]) -> list[str] | str:
+    """How to start a program. VS Code's `code` is a batch file: cmd reads its line, and takes
+    an & in a name ("R&D") as the end of the command unless the name is in quotes."""
+    if not exe.lower().endswith((".cmd", ".bat")):
+        return [exe, *args]
+    return " ".join(f'"{part}"' for part in [exe, *args])  # a Windows name has no " in it
+
+
 def open_in_editor(
     folder: Path,
     path: str = "",
     line: int = 0,
     open_path=None,
+    outside: bool = False,
 ) -> dict:
     """Open `folder` (or a specific `path` inside it, optionally at `line`) in VS Code / Cursor,
-    falling back to the OS file explorer."""
+    falling back to the OS file explorer. With `outside`, a full path elsewhere too."""
     root = Path(folder)
     if not root.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
@@ -428,6 +437,8 @@ def open_in_editor(
     is_file = False
     if str(path or "").strip():
         resolved = resolve_inside(root_resolved, path)
+        if resolved is None and outside:
+            resolved = outside_file(path, root_resolved)
         if resolved is None or not resolved.exists():
             return {"ok": False, "error": "That file wasn't found in this project."}
         target = resolved
@@ -438,14 +449,10 @@ def open_in_editor(
         exe = shutil.which(name)
         if not exe:
             continue
-        cmd = [exe]
-        if is_file and line_no > 0:
-            cmd.extend(["--goto", f"{target}:{line_no}"])
-        else:
-            cmd.append(str(target))
+        args = ["--goto", f"{target}:{line_no}"] if is_file and line_no > 0 else [str(target)]
         try:
             subprocess.Popen(  # noqa: S603 - the user's own editor, their own workspace
-                cmd,
+                _command(exe, args),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             return {"ok": True, "editor": "VS Code" if name == "code" else "Cursor"}

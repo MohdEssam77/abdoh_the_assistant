@@ -5622,7 +5622,8 @@
 
   async function openEditor(folder, path = "", line = 0) {
     const result = await call("codoh_open_editor", folder, path, line);
-    if (result && result.ok) toast(result.editor === "Explorer" ? "VS Code isn't installed: opened the folder." : `Opened in ${result.editor}.`);
+    if (result && !result.ok) toast(result.error, true);
+    else if (result) toast(result.editor === "Explorer" ? "VS Code isn't installed: opened the folder." : `Opened in ${result.editor}.`);
   }
 
   function saveScroll() {
