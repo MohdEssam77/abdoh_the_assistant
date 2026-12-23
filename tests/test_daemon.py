@@ -482,6 +482,13 @@ def test_automatic_going_back_is_shown_and_a_kept_chain_adopts_new_settings():
     history = [e for e in bus.pending_events() if e[0] == "history"]
     assert history == [("history", "Abdoh: Claude answers again.")]
 
+    asked = []  # housekeeping looks whether the first one is back, more so while you use Abdoh
+    router.brain = type("Chain", (), {"look_again": lambda self, used: asked.append(used)})()
+    daemon._housekeeping_tick()
+    daemon._last_exchange = time.monotonic() - 60
+    daemon._housekeeping_tick()
+    assert asked == [False, True]
+
     old = ChainBrain(["code", "chatgpt"], lambda a: None)
     new = ChainBrain(["code", "chatgpt"], lambda a: None)
     router.brain = old

@@ -40,6 +40,8 @@ RELOAD_WAIT_SECONDS = 30.0
 # Housekeeping (see _housekeeping_tick): how often it looks, how often the speech model is
 # warmed while idle, and how often old unclear clips are deleted.
 HOUSEKEEPING_SECONDS = 30.0
+# Used this lately, Abdoh tries now and then whether your first AI's limit was lifted early.
+AI_BACK_USED_SECONDS = 2 * 3600.0
 WARM_EVERY_SECONDS = 240.0
 PRUNE_EVERY_SECONDS = 3600.0
 SORRY = "Sorry, something went wrong."
@@ -3034,6 +3036,7 @@ class Daemon:
         for what, do in (
             # a timer that slept with the computer
             ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
+            ("the first AI", lambda: self._first_ai_again(now)),
             ("the morning brief", self._brief_by_itself),
             ("the watches", lambda: self.watching.tick()),
             ("the away reply", lambda: self.away.tick()),  # a period ends at its time
@@ -4476,6 +4479,12 @@ class Daemon:
             who = WHO.get(account, account)
             self.bus.emit("history", f"Abdoh: {who[:1].upper()}{who[1:]} answers again.")
         self._report_claude()
+
+    def _first_ai_again(self, now: float) -> None:
+        """Automatic goes back to your first AI by itself once it can answer again."""
+        look = getattr(self.router.brain, "look_again", None)
+        if look is not None:
+            look(used=now - self._last_exchange < AI_BACK_USED_SECONDS)
 
     def _report_claude(self) -> None:
         """Show which AI answers and how it's connected ({name, label, status}: Claude,

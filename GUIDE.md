@@ -470,7 +470,7 @@ answers** starts with the plans you already pay for (Claude account, ChatGPT pla
 then the pay-per-use keys (Claude API key, OpenRouter, Gemini API key); the arrows change it (`claude.order`), and an
 account that isn't connected is greyed and skipped. The first one that can answer does. When it
 can't, before it said anything, the next one answers the same request and Abdoh says so once:
-"Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers for now". The one that
+"Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers until then". The one that
 failed rests, then it's asked first again:
 
 | What went wrong | It rests |
@@ -486,8 +486,13 @@ failed rests, then it's asked first again:
 Other problems (a reply cut off in the middle, say) don't switch: nothing switches in the middle
 of an answer. When every account rests, they're all tried anyway, in order. **Only <one>**
 never switches. **Go on to the next one** off (`claude.fallback: false`) makes Automatic use
-only the first connected account. The side line and the phone say who answers now, and when
-the first one is back the chat shows "Claude answers again".
+only the first connected account. The side line and the phone say who answers now.
+
+**It goes back by itself**, also while nobody asks anything: at the minute its limit resets, the
+chat shows "Claude answers again". An account that didn't say when it works again is tried with a
+tiny question after its rest (at most every 10 minutes, while you used Abdoh in the last two
+hours), and one whose limit lasts for days is tried each hour, in case it's lifted early. So
+"answers again" is only said when it's true.
 
 A pasted key is checked before it's saved: a key with a space or a character keys don't have is
 refused, and a key the service rejects isn't kept. When the service can't be reached to check it,

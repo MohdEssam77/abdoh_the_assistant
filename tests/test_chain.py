@@ -17,7 +17,7 @@ from abdoh.claude.brain import (
     BrainError,
     make_brain,
 )
-from abdoh.claude.chain import ALL_FAILED, ChainBrain, clock, why
+from abdoh.claude.chain import ALL_FAILED, TINY, ChainBrain, clock, why
 from abdoh.claude.code import ClaudeCodeBrain, failure, limit_error, read_events
 from abdoh.config import Config, ai_order
 
@@ -85,7 +85,7 @@ def test_a_limit_before_any_words_goes_to_the_next_with_one_sentence():
     reply = ask(brain, "weather?")
     assert reply == (
         f"Claude's limit is used up until {clock(now.now + 3600)}, so your ChatGPT plan "
-        "answers for now.\nIt is sunny."
+        "answers until then.\nIt is sunny."
     )
     assert chatgpt.asked == ["weather?"]
     assert told == [("chatgpt", False)]
@@ -121,6 +121,105 @@ def test_the_next_answers_until_the_limit_resets_then_the_first_again():
     assert brain.account_id == "code"  # the window sees it's back
     assert ask(brain, "three") == "Claude here."
     assert told == [("chatgpt", False), ("code", True)]
+
+
+def limited(now, resets, *after, **kw):
+    """Claude ran into its limit and ChatGPT answered: (the chain, Claude, what was told)."""
+    claude = Scripted("Claude", limit_error(resets), *after)
+    brain = chain(now, code=claude, chatgpt=Scripted("ChatGPT", *(["fine"] * 9)), **kw)
+    told = []
+    brain.on_switch = lambda account, back: told.append((account, back))
+    ask(brain, "one")
+    assert told == [("chatgpt", False)]
+    return brain, claude, told
+
+
+def look(brain, used=True):
+    brain.look_again(used)
+    for _ in range(500):  # the tiny question is asked on a thread of its own
+        if not brain._trying:
+            return
+        time.sleep(0.01)
+    raise AssertionError("still trying")
+
+
+def test_it_goes_back_by_itself_when_the_limit_resets():
+    """Only the next question found out: the window went on showing the second AI for hours
+    after the first one's limit had reset (seen on 2026-12-23)."""
+    now = Clock()
+    brain, claude, told = limited(now, now.now + 600)
+    look(brain)
+    assert told == [("chatgpt", False)]
+    now.now += 601
+    look(brain, used=False)  # it said when: no question needed
+    assert told == [("chatgpt", False), ("code", True)]
+    assert claude.asked == ["one"]
+    look(brain)
+    assert len(told) == 2  # said once
+
+
+def test_a_limit_without_a_time_ends_when_a_tiny_question_works():
+    now = Clock()
+    brain, claude, told = limited(now, None, limit_error(None), "OK")
+    now.now += health.REST_SECONDS["limit"] + 1
+    assert brain.account_id == "code" and len(told) == 1  # asked first, but is it back?
+    look(brain, used=False)  # nobody uses Abdoh now: the next question finds out
+    assert claude.asked == ["one"]
+    look(brain)
+    assert claude.asked == ["one", TINY] and len(told) == 1  # not yet: it rests again
+    look(brain)
+    assert len(claude.asked) == 2
+    now.now += health.REST_SECONDS["limit"] + 1
+    look(brain)
+    assert claude.asked == ["one", TINY, TINY]
+    assert told == [("chatgpt", False), ("code", True)]
+
+
+def test_a_limit_of_days_that_is_lifted_early_is_noticed_within_the_hour():
+    now = Clock()
+    days = now.now + 4 * 86400
+    offline = BrainError("no internet", kind=UNREACHABLE)
+    brain, claude, told = limited(now, days, limit_error(days), offline, "OK")
+    now.now += 3500
+    look(brain)
+    assert claude.asked == ["one"]
+    for asked in (2, 3):  # still used up; then offline, which doesn't end the limit
+        now.now += 3601
+        look(brain)
+        look(brain)
+        assert len(claude.asked) == asked and len(told) == 1
+        assert health.of("code", now)["resets_at"] == days
+    now.now += 3601
+    look(brain)
+    assert told[-1] == ("code", True) and brain.account_id == "code"
+
+
+def test_an_ai_that_still_cannot_answer_isnt_said_to_be_back():
+    now = Clock()
+    signed_out = BrainError("sign in", kind=SIGNED_OUT)
+    claude = Scripted("Claude", *[signed_out] * 3, "hello")
+    brain = chain(now, code=claude, chatgpt=Scripted("ChatGPT", "a", "b"))
+    told = []
+    brain.on_switch = lambda account, back: told.append((account, back))
+    ask(brain)
+    now.now += 601
+    assert brain.account_id == "code"  # asked first again...
+    look(brain)
+    assert told == [("chatgpt", False)]  # ... but it wasn't back
+    now.now += 601
+    ask(brain)
+    assert told == [("chatgpt", False)]
+    now.now += 601
+    assert ask(brain) == "hello"
+    assert told == [("chatgpt", False), ("code", True)]
+
+
+def test_when_all_of_them_rest_nobody_is_said_to_be_back():
+    now = Clock()
+    brain, claude, told = limited(now, now.now + 900)
+    health.failed("chatgpt", "limit", "x", now.now + 1800, now=now, resets_at=now.now + 1800)
+    look(brain)
+    assert brain.account_id == "code" and told == [("chatgpt", False)]
 
 
 def test_without_a_reset_time_it_rests_half_an_hour():
