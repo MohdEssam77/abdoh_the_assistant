@@ -37,6 +37,7 @@ EDGE_FADE = 0.4
 ESC_TWICE = 0.6  # Esc, Esc within this long clears the screen
 HIT = 14  # a click this close to a mark (at scale 1) counts as inside it
 MONITORS_SECONDS = 5.0
+KEEP_WINDOW = 60.0  # s an empty window stays for the next mark; then it goes, with its memory
 DONE_KINDS = ("point", "circle", "box", "step", "highlight")
 
 
@@ -57,6 +58,7 @@ class _Placed:
 class _Screen:
     window: object
     boxes: list = field(default_factory=list)  # what was drawn last frame
+    used: float = 0.0  # when something was last on it
 
 
 def _inside(rect, point) -> bool:
@@ -165,8 +167,8 @@ class Overlay:
                     time.sleep(1 / FPS)
                 elif moving or self._placed or self._watch is not None:
                     self._wake.wait(POLL)
-                else:
-                    self._wake.wait(0.5)
+                else:  # with no window left there's nothing to look after until the next mark
+                    self._wake.wait(0.5 if self._screens else None)
         except Exception:
             log.exception("The overlay stopped")
         finally:
@@ -187,7 +189,19 @@ class Overlay:
             job()
         now = self._clock()
         self._input(backend, now)
-        return self._frame(backend, now)
+        moving = self._frame(backend, now)
+        self._tidy(now)
+        return moving
+
+    def _tidy(self, now: float) -> None:
+        """A window that's been empty for a minute goes: it holds a picture as big as its
+        screen (33 MB for a 4K one), and a look at the screen makes one on every monitor."""
+        for rect, screen in list(self._screens.items()):
+            if screen.boxes:
+                screen.used = now
+            elif now - screen.used > KEEP_WINDOW:
+                del self._screens[rect]
+                screen.window.close()
 
     def _monitor_list(self, backend) -> list[tuple]:
         now = self._clock()
@@ -366,7 +380,7 @@ class Overlay:
                 continue  # nothing changed since the last frame
             if screen is None:
                 try:
-                    screen = _Screen(backend.screen(rect))
+                    screen = _Screen(backend.screen(rect), used=now)
                 except Exception as e:
                     self.failed = str(e)
                     log.warning("Couldn't make the overlay's window: %s", e)

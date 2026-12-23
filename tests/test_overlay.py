@@ -1,6 +1,8 @@
 """Abdoh draws on the screen (ABDOH_EPIC_20.md, story 266): the ink and the overlay, with a
 fake backend (no window, no mouse)."""
 
+import time
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -197,6 +199,48 @@ def test_a_look_sends_light_down_the_screen(screen):
     clock.now += ink.SWEEP
     overlay.tick()
     assert not window.visible
+
+
+def test_an_empty_window_goes_after_a_minute_and_comes_back(screen):
+    overlay, backend, clock = screen
+    overlay.looked(BIG)
+    overlay.tick()
+    clock.now += 0.2
+    overlay.tick()
+    first = backend.windows[BIG]
+    assert first.visible
+    clock.now += 1
+    overlay.tick()
+    clock.now += 50
+    overlay.tick()
+    assert not first.visible and not first.closed  # kept a while: the next look may come soon
+    clock.now += 20
+    overlay.tick()
+    assert first.closed and not overlay._screens
+    overlay.draw([Mark("box", [(100, 100), (300, 200)], "Here")])
+    clock.now += 1
+    overlay.tick()
+    assert backend.windows[BIG] is not first and backend.windows[BIG].visible
+
+
+def test_nothing_runs_while_nothing_is_drawn():
+    """The overlay's thread sleeps until the next mark, and that wakes it."""
+    backend, ticks = FakeBackend(), []
+    overlay = Overlay(backend=lambda: backend)
+    overlay.tick_ = overlay.tick
+    overlay.tick = lambda: (ticks.append(1), overlay.tick_())[1]
+    overlay.clear()
+    until = time.monotonic() + 10
+    while not ticks and time.monotonic() < until:
+        time.sleep(0.01)
+    time.sleep(0.8)
+    assert len(ticks) <= 2
+    overlay.draw([Mark("box", [(100, 100), (300, 200)], "Here")])
+    while BIG not in backend.windows and time.monotonic() < until:
+        time.sleep(0.01)
+    assert BIG in backend.windows
+    overlay.close()
+    assert backend.windows[BIG].closed
 
 
 def test_every_kind_of_mark_draws():
