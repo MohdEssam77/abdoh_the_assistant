@@ -545,6 +545,13 @@ def test_the_side_helper_may_read_but_never_change_anything():
     assert may("run_command", {"command": "rg -n python_requires"})
     assert not may("Edit", {"file_path": "a.py"}) and not may("Write", {})
     assert not may("delete_file", {})
+    # a connector's tools, by their own names: only the ones that read
+    for name in ("mcp__mail__search_messages", "mcp__github__get_issue", "list_posts", "WebFetch"):
+        assert may(name, {}), name
+    for name in ("mcp__mail__send_email", "mcp__github__create_issue", "mcp__bank__pay",
+                 "NotebookEdit", "MultiEdit", "get_or_create_label", "something", ""):  # fmt: skip
+        assert not may(name, {}), name
+    assert may("Bash", {"command": "Get-ChildItem | Where-Object { $_.Name -like '*.py' }"})
     for cmd in (
         "rm -rf src",
         "Remove-Item x",
@@ -556,6 +563,12 @@ def test_the_side_helper_may_read_but_never_change_anything():
         "npm install",
         "Get-ChildItem | Where-Object { $_.Delete() }",
         "find . -delete",
+        "$null = Remove-Item x",
+        "$cmd = 'rm x'; & $cmd",
+        "Get-ChildItem | ForEach-Object { $_.IsReadOnly = $false }",
+        "git diff --output=notes.md",
+        "git log --output notes.md",
+        "rg --pre ./run.sh x",
         "",
         "git",
     ):
