@@ -207,6 +207,7 @@
     if (p === "/api/codoh/term/list") return { ok: true, terminals: [{ id: "t1", name: "shell" }], active_id: "t1" };
     if (p === "/api/codoh/term/poll") return { ok: true, cwd: PORTFOLIO, lines: termLines.filter((l) => l.n > Number(arg("since") || 0)) };
     if (p === "/api/codoh/term") {
+      if (body.op === "run" && body.command === "exit") return { ok: true, closed: true, terminals: [], active_id: "" };
       if (body.op === "run") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› ${body.command}` }, { n: termLines.length + 2, text: "(demo output)" });
       if (body.op === "clear") termLines = [];
       if (body.op === "script") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› npm run ${String(body.key).split(":").pop()}` }, { n: termLines.length + 2, text: "(demo output)" });

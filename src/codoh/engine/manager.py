@@ -1613,12 +1613,10 @@ class Codoh:
         return self.terminals.close_session(chat_id, term_id)
 
     def term_run(self, chat_id: str, command: str, term_id: str = "") -> dict:
-        session = self._terminal_for(chat_id, term_id=term_id)
-        if session is None:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
-        result = session.run(command)
-        result["term_id"] = session.id
-        return result
+        return self.terminals.run(chat_id, folder, command, term_id=term_id)
 
     def term_poll(self, chat_id: str, since: int = 0, term_id: str = "") -> dict:
         folder = self._terminal_folder(chat_id)

@@ -835,10 +835,16 @@ function demoRoute(chat, text, route) {
       return { ok: true, closed: true, terminals: codoh.terms, active_id: codoh.terms[0] ? codoh.terms[0].id : "" };
     },
     codoh_term_run: async (chatId, command, termId) => {
-      const t = (codoh.terms || []).find((x) => x.id === termId) || (codoh.terms || [])[0];
-      const said = [["cmd", `$ ${command}`], ["out", "Done. More at http://localhost:5173/docs/index.html"]];
-      if (t) t.lines = [...(t.lines || []), ...said.map(([kind, text], i) => ({ n: (t.lines || []).length + i + 1, kind, text }))];
-      return { ok: true, running: false, term_id: termId || "t1" };
+      if (!/^exit(\s+\d+)?$/i.test(command)) {
+        const t = (codoh.terms || []).find((x) => x.id === termId) || (codoh.terms || [])[0];
+        const said = [["cmd", `$ ${command}`], ["out", "Done. More at http://localhost:5173/docs/index.html"]];
+        if (t) t.lines = [...(t.lines || []), ...said.map(([kind, text], i) => ({ n: (t.lines || []).length + i + 1, kind, text }))];
+        return { ok: true, running: false, term_id: termId || "t1" };
+      }
+      codoh.terms = (codoh.terms || []).filter((t) => t.id !== termId);
+      const left = codoh.terms;
+      if (!left.length) codoh.terms = null;
+      return { ok: true, closed: true, term_id: termId, terminals: left, active_id: left[0] ? left[0].id : "" };
     },
     codoh_term_poll: async (chatId, since, termId) => {
       codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];

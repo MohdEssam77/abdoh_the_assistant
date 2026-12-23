@@ -781,6 +781,24 @@ async def check_terminal_card(browser, gate: asyncio.Semaphore, at: dict[str, st
             found.append("the / list opens behind the card")
         await page.locator("#cx-input").fill("")
 
+        # exit closes the terminal it's typed in, and the card with the last one
+        command, tabs = page.locator("#cx-term-in"), page.locator(".cx-term-tab")
+        await page.locator("#cx-term-new").click()
+        await tabs.nth(1).wait_for()
+        await command.fill("exit")
+        await command.press("Enter")
+        await tabs.nth(1).wait_for(state="detached")
+        if not await page.locator("#cx-term").is_visible():
+            found.append("exit in one of two terminals closed the card")
+        await command.fill("exit")
+        await command.press("Enter")
+        await page.locator("#cx-term").wait_for(state="hidden")
+        if not await page.evaluate("document.activeElement.id === 'cx-input'"):
+            found.append("after exit you can't go on typing in the message box")
+        await page.keyboard.press("Control+`")
+        await page.locator("#cx-term.float").wait_for()
+        if await tabs.count() != 1:
+            found.append(f"opened again after exit: {await tabs.count()} terminals")
         await context.close()
     return [f"Codoh's terminal card: {line}" for line in found]
 

@@ -5483,14 +5483,20 @@
 
   async function closeTerminalTab(termId) {
     if (!C.chatId || !termId) return;
-    const res = await call("codoh_term_close", C.chatId, termId);
-    C.termBuffers.delete(`${C.chatId}:${termId}`);
+    terminalClosed(C.chatId, termId, await call("codoh_term_close", C.chatId, termId));
+  }
+
+  /* A terminal closed (its ×, or `exit`): the next one shows, or the card goes with the last. */
+  function terminalClosed(chatId, termId, res) {
+    C.termBuffers.delete(`${chatId}:${termId}`);
+    if (chatId !== C.chatId) return;
     if (res && Array.isArray(res.terminals)) C.termTabs = res.terminals;
     if (C.termActiveId === termId) {
       C.termActiveId = (res && res.active_id) || (C.termTabs[0] ? C.termTabs[0].id : "");
     }
     paintActiveTerminal();
-    syncTerminal(false);
+    if (!C.termTabs.length && C.termOpen) toggleTerminal();
+    else syncTerminal(false);
   }
 
   function terminalPanel() {
@@ -5822,8 +5828,10 @@
     if (buf.history.length > 100) buf.history.shift();
     buf.histIdx = -1;
     C.termHistIdx = -1;
-    const result = await call("codoh_term_run", C.chatId, cmd, C.termActiveId);
+    const chatId = C.chatId;
+    const result = await call("codoh_term_run", chatId, cmd, C.termActiveId);
     if (result && !result.ok && result.error) { toast(result.error, true); return; }
+    if (result && result.closed) { terminalClosed(chatId, result.term_id, result); return; } // exit
     if (result && result.term_id && !C.termActiveId) C.termActiveId = result.term_id;
     if (result && result.cleared) {
       buf.lines = [];

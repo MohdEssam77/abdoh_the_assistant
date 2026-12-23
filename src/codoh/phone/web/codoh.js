@@ -2219,8 +2219,12 @@ window.PhoneCodoh = (() => {
       command = command.trim();
       if (!command) return;
       input.value = "";
+      const r = await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "run", term: P.term.id, command });
+      if (r && r.closed) {  // exit: the next one, or back to the chat
+        P.term.id = r.active_id || "";
+        return P.term.id ? drawTerminal() : showTab("chat");
+      }
       store.set("recentCommands", [command, ...store.get("recentCommands", []).filter((c) => c !== command)].slice(0, 8));
-      await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "run", term: P.term.id, command });
       termPoll();
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(input.value); });

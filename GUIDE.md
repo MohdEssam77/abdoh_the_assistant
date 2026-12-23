@@ -996,7 +996,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   **Small**, **Wide**, **Tall**, **Large** or **Docked** (under the chat) with the button next to
   its ×. A double-click on its bar makes it large, and back. It stays where you put it, also
   after a restart, and stays inside a smaller window; the chat's last lines move out from under
-  it. Each chat has its own terminals, as tabs (**+** opens another, **×** on a tab closes it).
+  it. Each chat has its own terminals, as tabs (**+** opens another). `exit` closes the one it's
+  typed in, and the card with the last one; so does **×** on a tab.
 - **Files and Preview follow the disk**: a file added, deleted, renamed or saved outside Codoh
   (Explorer, another editor) shows within 2 seconds, or at once when you come back to Codoh's
   window. Open folders stay open; a folder deleted outside closes. Only what changed is read
@@ -1963,8 +1964,8 @@ when something needs you) opens Codoh full screen, built for the phone:
   hunk, with Undo), commit with ✨, push and pull, switch branches; browse the project like the
   Files app, with a viewer and Markdown as documents (Mention in chat, Save to phone); the
   commit graph (5 lanes on a phone); and the chat's terminals, with recent commands as chips.
-  The terminal works only with **Allow terminal from phone** on (Settings → Phone App on the
-  computer).
+  `exit` closes one, like on the computer. The terminal works only with **Allow terminal from
+  phone** on (Settings → Phone App on the computer).
 
 Home and the open chat are kept on the phone, so Codoh opens at once and then refreshes. A
 notification's tap opens that chat at the card that waits. You can also just tell Abdoh ("tell

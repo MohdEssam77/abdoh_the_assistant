@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
@@ -63,6 +64,27 @@ def test_terminal_session_and_manager_tabs(tmp_path: Path):
     assert created["ok"] and len(created["terminals"]) == 2
     assert mgr.close_session("c1", created["terminal"]["id"])["ok"]
     mgr.close_all()
+
+
+def test_exit_closes_the_terminal_its_typed_in(world, tmp_path: Path):
+    cid = world.new_chat()
+    other = world.codoh.term_new(cid)["terminal"]["id"]
+    # Also while something runs there: it's stopped, like when a terminal window closes
+    session = world.codoh.terminals.session(cid, world.codoh._terminal_folder(cid), other)
+    session.run("ping -n 30 127.0.0.1" if sys.platform == "win32" else "sleep 30")
+    assert session.running
+    closed = world.codoh.term_run(cid, "exit", other)
+    assert closed["ok"] and closed["closed"] and closed["term_id"] == other
+    assert [t["id"] for t in closed["terminals"]] == ["t1"] and closed["active_id"] == "t1"
+    assert not _wait_idle(session)["running"]
+    # Not a program that only begins like it
+    assert "closed" not in world.codoh.term_run(cid, "exiting", "t1")
+    _wait_idle(world.codoh.terminals.session(cid, world.codoh._terminal_folder(cid), "t1"))
+    closed = world.codoh.term_run(cid, " EXIT 0 ", "t1")
+    assert closed["closed"] and closed["terminals"] == [] and closed["active_id"] == ""
+    again = world.codoh.term_list(cid)["terminals"]  # opened again: a new one
+    assert [t["name"] for t in again] == ["Terminal 1"]
+    assert world.codoh.term_poll(cid, 0, "t1")["lines"] == []
 
 
 def test_report_describes_chats_with_standalone_codoh_wording(world):
