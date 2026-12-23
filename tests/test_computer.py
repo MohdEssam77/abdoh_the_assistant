@@ -101,6 +101,25 @@ def test_timer_starts_and_announces_when_done():
     assert said == ["Your 5 minute timer is done."]
 
 
+def test_a_timer_that_ended_while_the_computer_slept_rings_once():
+    said, now = [], [1000.0]
+    FakeTimer.started = []
+    timers = Timers(announce=said.append, start_timer=FakeTimer, clock=lambda: now[0])
+    timers.start("5 minutes")
+    timers.start("2 hours")
+    assert timers.ring_overdue() == 0
+    now[0] += 3600  # it slept for an hour: the countdowns stood still
+    assert timers.ring_overdue() == 1
+    assert said == ["Your 5 minute timer is done."] and FakeTimer.started[0].cancelled
+    FakeTimer.started[0].fire()  # its own countdown comes too late
+    assert len(said) == 1 and [t["text"] for t in timers.items()] == ["2 hour timer"]
+
+
+def test_a_timer_of_months_says_what_to_do_instead():
+    with pytest.raises(ActionError, match="remind you on that day"):
+        Timers(announce=print, start_timer=FakeTimer).start("2000 hours")
+
+
 def test_cancel_timers():
     FakeTimer.started = []
     timers = Timers(announce=lambda t: None, start_timer=FakeTimer)

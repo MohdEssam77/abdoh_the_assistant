@@ -420,6 +420,22 @@ def test_a_reminder_the_computer_slept_through_rings_once(tmp_path):
     assert said == ["Reminder: stretch."] and reminders.pending() == []
 
 
+def test_a_reminder_months_ahead_waits_in_steps(tmp_path):
+    """Python can't wait for more than 49 days at once: its timer died with an error."""
+    FakeTimer.made.clear()
+    said, clock = [], [NOW]
+    reminders = Reminders(tmp_path / "r.json", said.append, FakeTimer, now=lambda: clock[0])
+    reminders.add(NOW + timedelta(days=70), "renew the passport")
+    waited = 0
+    while not said:
+        timer = FakeTimer.made[-1]
+        assert timer.seconds <= 40 * 24 * 3600
+        clock[0] += timedelta(seconds=timer.seconds)
+        waited += timer.seconds
+        timer.fire()
+    assert waited == 70 * 24 * 3600 and said == ["Reminder: renew the passport."]
+
+
 def test_claude_sets_reminders_for_any_day(tmp_path):
     FakeTimer.made.clear()
     reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)

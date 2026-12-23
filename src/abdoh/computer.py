@@ -197,6 +197,9 @@ def spoken_length(label: str) -> str:
     )
 
 
+LONGEST_TIMER = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
+
+
 class Timers:
     """Countdown timers; when one finishes, announce() is called with what to say (and the
     phone it was set from, which it rings on: ABDOH_EPIC_12.md story 159)."""
@@ -221,6 +224,8 @@ class Timers:
         if parsed is None:
             raise ActionError("I didn't catch how long the timer should be.")
         seconds, label = parsed
+        if seconds > LONGEST_TIMER:
+            raise ActionError("That's too long for a timer. Ask me to remind you on that day.")
         phone = self._phone_now() if phone is None else phone
         key = secrets.token_hex(4)
         timer = self._start_timer(seconds, self._finished, args=(key, label, phone))
@@ -234,12 +239,27 @@ class Timers:
 
     def _finished(self, key: str, label: str, phone: str = "") -> None:
         with self._lock:
-            self._running = [t for t in self._running if t["id"] != key]
+            left = [t for t in self._running if t["id"] != key]
+            if len(left) == len(self._running):
+                return  # cancelled, or ring_overdue was first
+            self._running = left
         text = f"Your {label} timer is done."
         if phone:
             self._announce(text, phone)
         else:
             self._announce(text)
+
+    def ring_overdue(self, late_seconds: float = 5.0) -> int:
+        """Ring the timers that should have ended more than `late_seconds` ago: their countdown
+        stands still while the computer sleeps. Called every half a minute."""
+        now = self._clock()
+        with self._lock:
+            late = [t for t in self._running if now - t["at"] > late_seconds]
+        for item in late:
+            item["timer"].cancel()
+            log.info("A timer ended while the computer slept: %s", item["label"])
+            self._finished(item["id"], item["label"], item["phone"])
+        return len(late)
 
     def items(self) -> list[dict]:
         """The running timers: {id, kind, text, at (epoch seconds), phone}, soonest first."""

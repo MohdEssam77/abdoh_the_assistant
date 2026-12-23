@@ -497,6 +497,16 @@ def test_automatic_going_back_is_shown_and_a_kept_chain_adopts_new_settings():
     assert old.on_switch is None  # not connected again: it was already
 
 
+def test_housekeeping_rings_what_slept_with_the_computer():
+    rang = []
+    router = StubRouter([])
+    late = [type(name, (), {"ring_overdue": lambda self: rang.append(type(self).__name__)})()
+            for name in ("Timers", "Reminders")]  # fmt: skip
+    router.computer = type("Computer", (), {"timers": late[0], "_reminders": late[1]})()
+    make_daemon(router)._housekeeping_tick()
+    assert rang == ["Timers", "Reminders"]
+
+
 def test_no_claude_is_reported():
     bus = Bus()
     daemon = make_daemon(StubRouter([]), bus=bus)

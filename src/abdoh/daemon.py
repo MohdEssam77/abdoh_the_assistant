@@ -3033,9 +3033,12 @@ class Daemon:
         self._last_tick = wall
         if slept:
             log.info("The computer woke up: warming the speech model")
-        reminders = getattr(getattr(self.router, "computer", None), "_reminders", None)
+        computer = getattr(self.router, "computer", None)
+        timers = getattr(computer, "timers", None)
+        reminders = getattr(computer, "_reminders", None)
         for what, do in (
-            # a timer that slept with the computer
+            # what slept with the computer
+            ("the timers", lambda: timers is not None and timers.ring_overdue()),
             ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
             ("the first AI", lambda: self._first_ai_again(now)),
             ("the morning brief", self._brief_by_itself),

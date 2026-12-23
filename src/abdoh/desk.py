@@ -249,6 +249,8 @@ class Notes:
 
 # ----- reminders -----
 
+LONGEST_WAIT = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
+
 
 class Reminders:
     """Reminders that are said aloud at their time, and survive a restart. One set from the
@@ -288,15 +290,29 @@ class Reminders:
             log.warning("Couldn't save the reminders", exc_info=True)
 
     def _schedule(self, when: datetime, text: str, phone: str = "") -> None:
-        seconds = max(1.0, (when - self._now()).total_seconds())  # one you missed: right away
         key = secrets.token_hex(4)
-        timer = self._start_timer(seconds, self._due, args=(key,))
-        timer.daemon = True
+        timer = self._waiting(when, key)
         with self._lock:
             self._items.append({"id": key, "at": when, "text": text, "phone": phone,
                                 "timer": timer})  # fmt: skip
             self._items.sort(key=lambda item: item["at"])
         timer.start()
+
+    def _waiting(self, when: datetime, key: str):
+        """The timer for a reminder (not started yet). One that is months away waits in steps."""
+        seconds = max(1.0, (when - self._now()).total_seconds())  # one you missed: right away
+        far = seconds > LONGEST_WAIT
+        wait, then = (LONGEST_WAIT, self._wait_on) if far else (seconds, self._due)
+        timer = self._start_timer(wait, then, args=(key,))
+        timer.daemon = True
+        return timer
+
+    def _wait_on(self, key: str) -> None:
+        with self._lock:
+            item = next((i for i in self._items if i["id"] == key), None)
+            if item is not None:
+                item["timer"] = self._waiting(item["at"], key)
+                item["timer"].start()
 
     def add(self, when: datetime, text: str, phone: str | None = None) -> None:
         """`phone`: the phone it rings on (None: the one asking now, if any)."""
@@ -315,7 +331,7 @@ class Reminders:
             self._items = [i for i in self._items if i["id"] != key]
             self._write()
         for item in found:
-            text = f"Reminder: {item['text']}."
+            text = f"Reminder: {item['text']}" + "." * (item["text"][-1:] not in ".!?…")
             if item["phone"]:
                 self._announce(text, item["phone"])
             else:
