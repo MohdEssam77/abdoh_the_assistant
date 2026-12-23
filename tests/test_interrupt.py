@@ -123,6 +123,16 @@ def long_reply(daemon, closed=None):
     return sentences
 
 
+def talked_over(daemon, watch) -> bool:
+    """The pretend AI thinks until you talk over it, however busy the computer is. True: that
+    stopped it. False: everything you were going to say was heard, and it goes on."""
+    until = time.monotonic() + 5
+    while time.monotonic() < until and not daemon._interrupted.wait(0.005):
+        if not watch.shots and not watch.fired:
+            return daemon._interrupted.wait(0.05)
+    return daemon._interrupted.is_set()
+
+
 def said_at_least(daemon, n):
     return lambda: len(daemon.speaker.said) >= n
 
@@ -202,7 +212,7 @@ def test_talking_while_abdoh_still_thinks_is_the_same_request():
 
     def slow():
         thinking.set()
-        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+        if talked_over(daemon, watch):
             return
         yield "It's sunny."
 
@@ -367,7 +377,7 @@ def test_repeated_video_pauses_while_thinking_never_snowball():
 
     def slow():
         thinking.set()
-        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+        if talked_over(daemon, watch):
             return
         yield "Done thinking."
 
@@ -396,7 +406,7 @@ def test_uncertain_wake_does_not_accumulate_while_thinking():
 
     def slow():
         thinking.set()
-        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+        if talked_over(daemon, watch):
             return
         return
         yield  # pragma: no cover
@@ -419,7 +429,7 @@ def test_long_unanswered_transcript_does_not_accumulate(monkeypatch):
 
     def slow():
         thinking.set()
-        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+        if talked_over(daemon, watch):
             return
         yield "Okay."
 
@@ -441,7 +451,7 @@ def test_the_rest_of_a_long_request_is_not_lost():
 
     def slow():
         thinking.set()
-        if daemon._interrupted.wait(5):  # you talk while it thinks, however busy the computer is
+        if talked_over(daemon, watch):
             return
         yield "Okay."
 
