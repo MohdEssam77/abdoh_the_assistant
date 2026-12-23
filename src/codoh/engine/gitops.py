@@ -29,6 +29,10 @@ SECONDS = 20  # local operations
 NETWORK_SECONDS = 120  # push, pull, fetch
 KEEP_DISCARDS = 20
 MAX_LISTED = 500
+# A diff that can be put back exactly, whatever the user's git says about showing one: no
+# colours, a/ and b/ before the names, and a Word file or a PDF as itself, not as its text (Git
+# for Windows shows those that way).
+EXACT = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
 
 
 class GitFailed(Exception):
@@ -110,8 +114,15 @@ def _env() -> dict:
 
 
 def _run(
-    folder: Path, *args: str, stdin: str | None = None, seconds: float = SECONDS, check=True
+    folder: Path,
+    *args: str,
+    stdin: str | bytes | None = None,
+    seconds: float = SECONDS,
+    check=True,
+    exact=False,
 ) -> subprocess.CompletedProcess:
+    """git with these arguments. `exact`: what it says keeps bytes that aren't UTF-8 (`_bytes`
+    gives them back), for a patch."""
     exe = shutil.which("git")
     if exe is None:
         raise GitFailed("git isn't installed.", "Install Git for Windows, then open Codoh again.")
@@ -119,7 +130,7 @@ def _run(
         # bytes in and out: text mode would turn a patch's \n into \r\n on Windows
         raw = subprocess.run(
             [exe, *AS_NAMED, "-C", str(folder), *args],
-            input=utf8(stdin) if stdin is not None else None,
+            input=utf8(stdin) if isinstance(stdin, str) else stdin,
             capture_output=True,
             timeout=seconds,
             env=_env(),
@@ -128,7 +139,7 @@ def _run(
         done = subprocess.CompletedProcess(
             raw.args,
             raw.returncode,
-            raw.stdout.decode("utf-8", errors="replace"),
+            raw.stdout.decode("utf-8", errors="surrogateescape" if exact else "replace"),
             raw.stderr.decode("utf-8", errors="replace"),
         )
     except subprocess.TimeoutExpired as e:
@@ -146,6 +157,16 @@ def _run(
 
 def _out(folder: Path, *args: str, **kw) -> str:
     return _run(folder, *args, **kw).stdout
+
+
+def _patch(folder: Path, *args: str) -> str:
+    """A diff to keep or to apply, with every byte of the files as it is (an old file is often in
+    Latin-1, not UTF-8)."""
+    return _run(folder, "diff", *EXACT, *args, exact=True).stdout
+
+
+def _bytes(patch: str) -> bytes:
+    return patch.encode("utf-8", "surrogateescape")
 
 
 def _rel(folder: Path, path: str) -> str:
@@ -357,8 +378,8 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     (keep / "files").mkdir(parents=True, exist_ok=True)
     patch = ""
     if tracked and _has_head(folder):
-        patch = _out(folder, "diff", "HEAD", "--binary", "--", *tracked)
-    (keep / "patch.diff").write_text(patch, encoding="utf-8", newline="\n")
+        patch = _patch(folder, "HEAD", "--binary", "--", *tracked)
+    (keep / "patch.diff").write_bytes(_bytes(patch))
     for name in fresh:
         src = folder / name
         if src.is_file():
@@ -416,8 +437,7 @@ def undo_discard(folder: Path, app_dir: Path, key: str) -> dict:
 def file_diff(folder: Path, path: str, staged: bool = False) -> dict:
     """One file's staged or unstaged diff, with its hunks numbered (for the hunk buttons)."""
     name = _rel(folder, path)
-    args = ["diff", "--no-color", "--no-ext-diff"] + (["--cached"] if staged else []) + ["--", name]
-    text = _out(folder, *args)
+    text = _out(folder, "diff", *EXACT, *(["--cached"] if staged else []), "--", name)
     head, hunks = split_hunks(text)
     return {"ok": True, "path": name, "staged": staged, "text": text, "hunks": len(hunks)}
 
@@ -443,9 +463,7 @@ def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str) -> dic
         raise GitFailed("That isn't something to do with a hunk.")
     staged = action == "unstage"
     name = _rel(folder, path)
-    text = _out(folder, "diff", "--no-color", "--no-ext-diff", *(["--cached"] if staged else []),
-                "--", name)  # fmt: skip
-    head, hunks = split_hunks(text)
+    head, hunks = split_hunks(_patch(folder, *(["--cached"] if staged else []), "--", name))
     if not head or not 0 <= int(index) < len(hunks):
         raise GitFailed("That part of the file changed meanwhile.", "Look at it again and retry.")
     patch = head + hunks[int(index)]
@@ -459,12 +477,12 @@ def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str) -> dic
         undo = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         keep = _discard_root(app_dir) / undo
         keep.mkdir(parents=True, exist_ok=True)
-        (keep / "patch.diff").write_text(patch, encoding="utf-8", newline="\n")
+        (keep / "patch.diff").write_bytes(_bytes(patch))
         meta = {"folder": str(Path(folder).resolve()), "tracked": [name], "new": []}
         meta["time"] = time.time()
         (keep / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         _keep_last(_discard_root(app_dir))
-    _run(folder, "apply", *args, "--whitespace=nowarn", "--recount", "-", stdin=patch)
+    _run(folder, "apply", *args, "--whitespace=nowarn", "--recount", "-", stdin=_bytes(patch))
     return {"ok": True, "undo": undo}
 
 

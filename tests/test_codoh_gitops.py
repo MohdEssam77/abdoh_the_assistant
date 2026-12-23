@@ -125,6 +125,43 @@ def test_discard_and_undo_puts_everything_back(repo, tmp_path):
     assert not do(repo, app, "undo_discard", key=done["undo"])["ok"]  # used up
 
 
+def test_a_discard_of_a_file_that_isnt_utf8_comes_back(repo, tmp_path):
+    git(repo, "config", "core.autocrlf", "false")
+    old = "eins\nzwei für alle\ndrei\n".encode("latin-1")
+    mine = "eins\nzwei für alle\ndrei\nvier schön\n".encode("latin-1")
+    (repo / "alt.txt").write_bytes(old)
+    git(repo, "add", "alt.txt")
+    git(repo, "commit", "-q", "-m", "alt")
+    (repo / "alt.txt").write_bytes(mine)
+    done = do(repo, tmp_path, "discard", paths=["alt.txt"])
+    assert (repo / "alt.txt").read_bytes() == old
+    assert do(repo, tmp_path, "undo_discard", key=done["undo"])["ok"]
+    assert (repo / "alt.txt").read_bytes() == mine
+    # and a part of it is staged as it is
+    assert do(repo, tmp_path, "hunk_stage", path="alt.txt", index=0)["ok"]
+    assert do(repo, tmp_path, "commit", message="feat: four")["ok"]
+    assert "alt.txt" not in [f["path"] for f in do(repo, tmp_path, "status")["unstaged"]]
+
+
+def test_a_discard_comes_back_however_git_shows_differences(repo, tmp_path):
+    # Git for Windows shows a Word file as its text; a patch of that text can't be put back
+    (repo / ".gitattributes").write_text("*.docx diff=word\n", encoding="utf-8")
+    old, mine = b"PK\x03\x04\x00one\x00", b"PK\x03\x04\x00one\x00and two\x00"
+    (repo / "letter.docx").write_bytes(old)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "letter")
+    for name, value in (("diff.word.textconv", "cat"), ("diff.noprefix", "true"),
+                        ("color.ui", "always")):  # fmt: skip
+        git(repo, "config", name, value)
+    (repo / "letter.docx").write_bytes(mine)
+    (repo / "notes.md").write_text("# Notes\nmine\n", encoding="utf-8")
+    done = do(repo, tmp_path, "discard", all=True)
+    assert done["count"] == 2 and (repo / "letter.docx").read_bytes() == old
+    assert do(repo, tmp_path, "undo_discard", key=done["undo"])["ok"]
+    assert (repo / "letter.docx").read_bytes() == mine
+    assert (repo / "notes.md").read_text(encoding="utf-8") == "# Notes\nmine\n"
+
+
 def test_one_file_is_discarded_and_only_twenty_are_kept(repo, tmp_path):
     app = tmp_path / "app"
     for n in range(22):
