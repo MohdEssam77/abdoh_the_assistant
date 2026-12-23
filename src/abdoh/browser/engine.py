@@ -731,9 +731,13 @@ class PlaywrightBackend(BrowserBackend):
                 c = self._contexts[key] = _Context(ctx, headless=True, profile_dir=Path(key),
                                                    app=True)  # fmt: skip
                 ctx.expose_binding("abdohChanged", lambda source, *args: on_change())
-            page = c.ctx.pages[0] if c.ctx.pages else c.ctx.new_page()
-            if not page.url.startswith(url):
-                page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            try:
+                page = c.ctx.pages[0] if c.ctx.pages else c.ctx.new_page()
+                if not page.url.startswith(url):
+                    page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            except Exception:  # (no internet) no browser stays open behind a page that didn't come
+                self._close_context(key)
+                raise
             return AppTab(self, key, url)
 
         return self._call(work, timeout=90.0)

@@ -46,6 +46,7 @@ STATUS_WORDS = {
     CHANGED: "{name} Web changed: Abdoh needs an update",
     FAILED: "Couldn't open",
 }
+REOPENING = "Can't reach {name} Web, trying again"  # a linked app: it's opened again by itself
 # Said once, before the first link (decision 1 of the epic).
 RISK = (
     "Abdoh reads and types in {name} Web for you, in its own browser. {name} doesn't allow "
@@ -103,6 +104,10 @@ class ChatApp:
 
     id = ""
     name = ""
+
+    def is_linked(self) -> bool:
+        """The user linked it (the hub sets this): its page is kept open."""
+        return False
 
     def status(self) -> str:
         return OFF
@@ -323,6 +328,7 @@ class ChatApps:
                 found = self._apps[app_id] = self._make[app_id]()
                 found.on_news(self._news)
                 found.on_status = lambda app, a=app_id: self._status_of(a, app)
+                found.is_linked = lambda a=app_id: self._settings[a].linked
             return found
 
     def _status_of(self, app_id: str, app: ChatApp) -> None:
@@ -378,9 +384,10 @@ class ChatApps:
             s = self._settings[app_id]
             app = self._apps.get(app_id)
             status = app.status() if app is not None else (STARTING if s.linked else OFF)
+            words = REOPENING if status == FAILED and s.linked else STATUS_WORDS.get(status, status)
             rows.append({
                 "id": app_id, "name": name, "status": status,
-                "words": STATUS_WORDS.get(status, status).format(name=name),
+                "words": words.format(name=name),
                 "linked": s.linked, "permission": s.permission,
                 "permissions": PERMISSIONS, "understood": s.understood,
                 "risk": RISK.format(name=name),
@@ -450,7 +457,7 @@ class ChatApps:
         if status == CHANGED:
             raise ChatAppError(STATUS_WORDS[CHANGED].format(name=name) + ".")
         if status == FAILED:
-            raise ChatAppError(f"{name} couldn't open just now.")
+            raise ChatAppError(f"I can't reach {name} just now: I keep trying.")
         return app
 
     def find(self, app_id: str, spoken: str) -> tuple[ChatApp, Chat]:

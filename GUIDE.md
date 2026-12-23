@@ -1652,7 +1652,8 @@ device.
   back**. When it ends (at the time you gave, or "I'm back"), Abdoh tells you who got it. It works
   only while Abdoh runs.
 - A linked app that needs you (its phone offline, signed out, a page Abdoh no longer knows after
-  an update by WhatsApp) says so on its card, and Abdoh tells you.
+  an update by WhatsApp) says so on its card, and Abdoh tells you. When there's no internet (just
+  after the computer started, say), Abdoh keeps trying by itself.
 - Signal, Messenger and Discord aren't offered: none has a web app Abdoh could use safely.
 - **Unlink** signs Abdoh's browser out and deletes its profile; also remove it from your phone's
   linked devices.

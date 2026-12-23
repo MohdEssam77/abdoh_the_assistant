@@ -165,6 +165,40 @@ def session(page="page", allowed=("https://cms.sic.saarland",), read_only=True):
     return engine._Session("key", page, list(allowed), read_only, None)
 
 
+def test_an_apps_page_that_didnt_come_leaves_no_browser_open(tmp_path):
+    online, made = {"now": False}, []
+
+    class Ctx:
+        def __init__(self):
+            self.closed, self.page = False, SimpleNamespace(url="about:blank", goto=self.goto)
+            self.pages = [self.page]
+            made.append(self)
+
+        def goto(self, url, **kwargs):
+            if not online["now"]:
+                raise RuntimeError("net::ERR_INTERNET_DISCONNECTED")
+            self.page.url = url
+
+        def expose_binding(self, name, callback):
+            pass
+
+        def cookies(self):
+            return []
+
+        def close(self):
+            self.closed = True
+
+    backend = PlaywrightBackend(tmp_path / "chromium")
+    backend._launch = lambda profile, headless: Ctx()
+    with pytest.raises(RuntimeError, match="DISCONNECTED"):
+        backend.open_app(tmp_path / "wa", "https://web.whatsapp.com/", lambda: None)
+    assert made[0].closed and backend._contexts == {}
+    online["now"] = True
+    tab = backend.open_app(tmp_path / "wa", "https://web.whatsapp.com/", lambda: None)
+    assert tab.run(lambda page: page.url) == "https://web.whatsapp.com/" and len(made) == 2
+    backend.close()
+
+
 def test_requests_follow_the_sites_rules():
     s = session()
     cases = [

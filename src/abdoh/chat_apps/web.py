@@ -46,6 +46,8 @@ LOOK_SECONDS = 30.0  # linked: a look at the list this often, besides the page's
 QR_SECONDS = 3.0  # linking: a fresh picture of the QR code
 UNKNOWN_SECONDS = 90.0  # a page that isn't any page Abdoh knows for this long: it changed
 LINK_SECONDS = 600.0  # a QR code nobody scanned: the page closes after this long
+REOPEN_SECONDS = (15.0, 30.0, 60.0, 120.0, 300.0)  # a page that couldn't open, or died: again
+LOOKS_FAILED = 5  # looks in a row that failed: the page died
 OPEN_SECONDS = 6.0  # the most opening a chat may take
 SENT_SECONDS = 15.0  # the most a message may take to show it was sent
 VIEW = {"width": 1280, "height": 2200}  # tall: the chat list shows more chats at once
@@ -108,6 +110,7 @@ class WebChatApp(ChatApp):
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
+            self._changed.set()  # (waiting to open its page again: now)
             return
         self._stop.clear()
         self._linking_since = None
@@ -135,33 +138,57 @@ class WebChatApp(ChatApp):
         shutil.rmtree(self._profile, ignore_errors=True)  # its link lives in the profile
 
     def _loop(self) -> None:
+        """Open the page and keep looking at it until `stop`. A linked app's page that couldn't
+        open (no internet yet when the computer started) or died is opened again, a little later
+        each time; to link one, the user presses Link again."""
+        tries = 0
+        while not self._stop.is_set():
+            if self._open() and self._keep_looking():
+                tries = 0
+            if self._stop.is_set():
+                return
+            tab, self._tab = self._tab, None
+            if tab is not None:
+                tab.close()
+            self._set(FAILED)
+            if not self.is_linked():
+                return
+            self._changed.clear()
+            self._changed.wait(REOPEN_SECONDS[min(tries, len(REOPEN_SECONDS) - 1)])
+            tries += 1
+
+    def _open(self) -> bool:
         try:
             tab = self._open_page(self._profile, self.site.url, self._changed.set)
             if self._stop.is_set():  # stopped while it opened: it mustn't stay open
                 tab.close()
-                return
+                return False
             self._tab = tab
             with self._page:
                 tab.run(lambda page: page.set_viewport_size(VIEW))
-        except Exception:
-            log.exception("Couldn't open %s Web", self.name)
-            self._set(FAILED)
-            return
+        except Exception as e:
+            log.warning("Couldn't open %s Web: %s", self.name, str(e).split("\n", 1)[0])
+            return False
         self._unknown_since = self._clock()
-        failures = 0
+        return True
+
+    def _keep_looking(self) -> bool:
+        """Until it's stopped, or its page stops answering. Whether it ever answered."""
+        failures, answered = 0, False
         while not self._stop.is_set():
             try:
                 self._look()
-                failures = 0
+                failures, answered = 0, True
             except Exception:
                 failures += 1
                 log.debug("Couldn't look at %s Web", self.name, exc_info=True)
-                if failures >= 5:
+                if failures >= LOOKS_FAILED:
                     log.warning("%s Web stopped answering", self.name)
-                    self._set(FAILED)
+                    break
             wait = QR_SECONDS if self._status in (LINKING, STARTING) else LOOK_SECONDS
             self._changed.wait(wait)
             self._changed.clear()
+        return answered
 
     def _js(self, name: str, arg=None):
         script = self.site.js[name]
