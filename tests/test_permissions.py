@@ -13,7 +13,7 @@ from abdoh.commands.registry import CommandRegistry
 from abdoh.config import ClaudeConfig, Config
 from abdoh.daemon import SAMPLE, Daemon
 from abdoh.events import Bus
-from abdoh.router import SCREEN_OFF, Router
+from abdoh.router import REFUSED_SAID, SCREEN_OFF, Router
 from abdoh.settings import save_settings
 from abdoh.speech.tts import FakeSpeaker
 
@@ -171,7 +171,7 @@ def test_actions_claude_may_not_do_are_ignored(tmp_path):
     acted, captured = [], []
     brain = Brain("ACTION open_app: Spotify\nACTION open_url: https://x.com\nDone.")
     router = router_for(tmp_path, cfg_with(actions=["open_url"]), brain, acted, captured)
-    assert list(router.handle("open spotify plus x")) == ["Done."]
+    assert list(router.handle("open spotify plus x")) == ["Done.", REFUSED_SAID]  # not both
     assert acted == [("open_url", "https://x.com")]
 
 

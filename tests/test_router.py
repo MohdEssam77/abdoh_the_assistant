@@ -559,6 +559,27 @@ def test_only_one_look_per_request(tmp_path):
     assert len(brain.asked) == 2 and seen == ["Looking at your screen"]
 
 
+def test_what_it_may_not_do_isnt_left_as_done(tmp_path):
+    """ "Opening Spotify." with that switched off in the permissions: it isn't opened."""
+    from abdoh.router import REFUSED_SAID
+
+    brain = LookingBrain(first=("ACTION open_app: Spotify\n", "Opening Spotify."))
+    router, _ = looking_router(tmp_path, brain, actions=["timer"])
+    assert list(router.handle("play my music")) == ["Opening Spotify.", REFUSED_SAID]
+
+
+def test_an_earlier_talk_and_the_screen_in_one_request(tmp_path):
+    """It asked for both: only the first was given, the other was dropped without a word."""
+    asks = ("ACTION look: the error\n", "ACTION recall: the error | yesterday\n")
+    brain = LookingBrain(first=asks, second=("One moment.",))
+    brain.replies.append(("It's the same one.",))
+    router, seen = looking_router(tmp_path, brain)
+    said = list(router.handle("is this the error from yesterday?"))
+    assert said == ["One moment.", "It's the same one."]
+    assert seen == ["Remembering", "Looking at your screen"]
+    assert [image for _, image in brain.asked] == [None, None, b"PNG"]
+
+
 def test_no_look_when_the_screen_is_off(tmp_path):
     brain = LookingBrain()
     router, seen = looking_router(tmp_path, brain, allow_screen=False)

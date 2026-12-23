@@ -182,7 +182,7 @@ def test_claude_is_told_when_it_cant(tmp_path):
 
 def test_off_offers_no_memory_actions(tmp_path):
     router = make_router(tmp_path, "ACTION remember: Their sister is called Lina.\nOkay.", False)
-    assert " ".join(router.handle("my sister is called Lina")) == "Okay."
+    assert " ".join(router.handle("my sister is called Lina")) == "Okay. Sorry, I couldn't do that."
     assert not (tmp_path / "memory.yaml").exists()  # nothing kept
 
 

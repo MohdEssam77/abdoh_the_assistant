@@ -399,6 +399,15 @@ needs to. Before it deletes or overwrites anything, it says what it will do and 
 answer "yes" (no wake word needed). Deleted files go to the Recycle Bin. Abdoh can mishear you,
 so listen to what Claude says it's about to do. `claude.allow_files: false` turns this off.
 
+**One request, several steps.** "Remind me half an hour before the dentist", "put this in my
+calendar", "is there time for this on Thursday?": Abdoh looks in your mail, calendar or chats, or
+at your screen, and then does what you asked for. After it has read someone else's words, the
+everyday things (a reminder, a timer, music, the lamps) are simply done; opening a link,
+remembering something, sending a file to your phone, watching for something, Codoh and its browser
+wait for your yes ("Should I open dhl.de?"), and settings, commands and your mouse are left alone
+until you ask once more: a text in an email could be asking for them. When something you asked for
+wasn't done, Abdoh says so.
+
 **Gmail, Google Calendar and your other connectors.** Connect them to your Claude account at
 claude.ai → Settings → Connectors (each person connects their own). Abdoh lets Claude use the
 ones switched on under **Permissions → Your connected services** (Gmail and Google Calendar by

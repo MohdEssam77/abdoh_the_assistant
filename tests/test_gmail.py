@@ -170,17 +170,59 @@ def test_mail_lookup_blocks_privileged_actions(tmp_path):
         ],
     )
     ran = []
-    router.act = lambda kind, arg, *a, **k: ran.append((kind, arg))
+    router._act = lambda kind, arg, *a, **k: ran.append((kind, arg))
     codoh_calls = []
     router.codoh_bridge = type(
         "FakeCodoh",
         (),
         {"act": lambda self, arg, by_phone=False: codoh_calls.append(arg) or {"ok": True}},
     )()
-    assert said(router, "check my mail") == "Summary."
-    assert codoh_calls == []
+    assert said(router, "check my mail") == (
+        "Summary. To be safe, I don't change that in Codoh or change my commands right after "
+        "reading your mail, calendar or chats. If you want that, ask me once more. Should I open "
+        "evil.example?")  # fmt: skip
+    assert codoh_calls == [] and ran == []
+    said(router, "no")
     assert ran == []
     assert not (tmp_path / "commands.yaml").exists()
+
+
+def test_what_a_mail_asks_for_waits_for_your_yes(tmp_path):
+    """A link, something to remember, a job for Codoh: asked, as one question, never just done."""
+    router, _, _, _ = mail_router(
+        tmp_path, ["ACTION mail: search | from:dhl\n"],
+        ["ACTION open_url: https://www.dhl.de/track?id=7\nACTION remember: DHL comes on Friday\n"
+         "ACTION codoh: new | shop | Add a tracking page.\nACTION note: DHL on Friday\n",
+         "It comes on Friday."])  # fmt: skip
+    ran, codoh = [], []
+    router._act = lambda kind, arg, *a, **k: ran.append((kind, arg))
+    router.codoh_bridge = type("Codoh", (), {
+        "act": lambda self, arg, by_phone=False: codoh.append(arg) or {"ok": True}})()  # fmt: skip
+    assert said(router, "where's my parcel") == (
+        "It comes on Friday. Should I open www.dhl.de; remember this: DHL comes on Friday; and "
+        "tell Codoh: Add a tracking page?")  # fmt: skip
+    assert ran == [("note", "DHL on Friday")] and codoh == []  # your notes: just done
+    assert not (tmp_path / "memory.yaml").exists()
+    said(router, "yes")
+    assert ran[1:] == [("open_url", "https://www.dhl.de/track?id=7")]
+    assert codoh == ["new | shop | Add a tracking page."]
+    assert "DHL comes on Friday" in (tmp_path / "memory.yaml").read_text(encoding="utf-8")
+
+
+def test_an_ai_that_keeps_nothing_hears_what_it_did_and_found_before(tmp_path):
+    """With an API key each message stands alone: the second look-up forgot the first one, and
+    what was already done was done again."""
+    answers = (["ACTION timer: 10 minutes\nACTION mail: search | from:anna\n"],
+               ["ACTION mail: search | from:bo\n"], ["Both wrote."])  # fmt: skip
+    router, _, brain, _ = mail_router(tmp_path, *answers)
+    router._act = lambda *a, **k: None
+    said(router, "a timer for 10 minutes, and did Anna or Bo write?")
+    assert "ACTION timer: 10 minutes" in brain.asked[1] and "don't do" in brain.asked[1]
+    assert brain.asked[2].count("Shall we say 8?") == 2  # what both searches found
+    router, _, brain, _ = mail_router(tmp_path, *answers)
+    router._act, brain.remembers = (lambda *a, **k: None), True  # Claude Code: it knows
+    said(router, "a timer for 10 minutes, and did Anna or Bo write?")
+    assert "ACTION timer" not in brain.asked[1] and brain.asked[2].count("Shall we say 8?") == 1
 
 
 def test_reply_trash_archive_and_mark(tmp_path):

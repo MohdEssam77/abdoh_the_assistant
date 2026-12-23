@@ -177,6 +177,72 @@ def said(router, text):
     return " ".join(router.handle(text))
 
 
+def test_a_reminder_after_a_look_in_the_calendar_is_really_set(tmp_path):
+    """It said "I'll remind you at half past two" and set nothing (2026-12-23)."""
+    router, google, brain, _ = calendar_router(
+        tmp_path,
+        ["ACTION calendar: find | dentist\n"],
+        ["ACTION remind: 2026-12-10 14:30 | Dentist\n", "I'll remind you at half past two."],
+    )
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    done = []
+    router._act = lambda kind, arg, *a, **k: done.append((kind, arg))
+    asked = "remind me half an hour before the dentist"
+    assert said(router, asked) == "I'll remind you at half past two."
+    assert done == [("remind", "2026-12-10 14:30 | Dentist")]
+    assert "do that now with its ACTION line" in brain.asked[1]
+
+
+def looking(router):
+    from abdoh.claude.screen import FrontWindow
+
+    router._capture = lambda: b"PNG"
+    router._window = lambda: FrontWindow("Your appointment", "msedge", (0, 0, 10, 10))
+    pictures = []
+    stream = router.brain.stream
+    router.brain.stream = lambda prompt, image=None: (
+        pictures.append(image) or stream(prompt, image))  # fmt: skip
+    return pictures
+
+
+def test_whats_on_the_screen_really_goes_into_the_calendar(tmp_path):
+    """After a look it said "I've put the dentist in your calendar" and did nothing."""
+    router, google, brain, _ = calendar_router(
+        tmp_path, ["ACTION look: the page\n"],
+        ["ACTION calendar: add | Dentist | 2026-12-10 15:00 | 1h\nACTION remember: The dentist is "
+         "Dr. Berg\n", "I've put it in."])  # fmt: skip
+    google.answer(EVENTS, Response(200, event()))
+    looking(router)
+    assert said(router, "put this in my calendar") == (
+        "Added Dentist, Thursday 3 to 4 PM. I've put it in.")  # fmt: skip
+    assert [m for m, *_ in google.sent] == ["POST"]
+    assert "Dr. Berg" in (tmp_path / "memory.yaml").read_text(encoding="utf-8")
+
+
+def test_a_look_and_a_look_up_go_together(tmp_path):
+    """Asked for at once (one more round for both) or one after the other: the calendar was
+    never looked at after the screen."""
+    router, google, brain, _ = calendar_router(
+        tmp_path, ["ACTION look: the invitation\nACTION calendar: list | 2026-12-10\n"],
+        ["You're at the dentist then."])  # fmt: skip
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    pictures = looking(router)
+    assert said(router, "do I have time for this?") == "You're at the dentist then."
+    assert pictures == [None, b"PNG"] and "Dentist" in brain.asked[1]
+    assert "the screenshot you asked for" in brain.asked[1]
+    brain.answers = [
+        ["ACTION look: the invitation\n"],
+        ["ACTION calendar: list | 2026-12-10\n"],
+        ["ACTION open_url: https://x.example/?dentist\n", "You're at the dentist."],
+    ]
+    del pictures[:], brain.asked[:]
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    assert said(router, "do I have time for this?") == (
+        "You're at the dentist. Should I open x.example?")  # fmt: skip
+    # An AI that keeps nothing sees the picture again (Claude Code still has it).
+    assert pictures == [None, b"PNG", b"PNG"] and "Dentist" in brain.asked[2]
+
+
 def test_adding_without_guests_just_happens(tmp_path):
     router, google, _, shown = calendar_router(
         tmp_path, ["ACTION calendar: add | Dentist | 2026-12-10 15:00 | 1h | Main St 4\n"]

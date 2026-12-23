@@ -235,7 +235,7 @@ def test_no_steps_without_the_permission(tmp_path):
     router, _, _, _ = make_router(tmp_path, "ACTION look: x", "ACTION do: click 1,1\nOkay.")
     hooks = Hooks(router)
     router.cfg.claude.allow_control = False
-    assert " ".join(router.handle("click it")) == "Okay."
+    assert " ".join(router.handle("click it")) == "Okay. Sorry, I couldn't do that."
     assert hooks.steps == []
 
 

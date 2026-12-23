@@ -13,7 +13,9 @@ LOOK_FOLLOW_UP = (
     "Here is the screenshot you asked for: the screen the user is using.{window} Their request "
     'was: "{request}". Answer it now from what you see, in a few spoken sentences. Quote short '
     "pieces of text exactly when they matter. If they asked you to read something, read it as "
-    "written, up to twelve sentences. Don't ask to look again."
+    "written, up to twelve sentences. If they asked you to do something with it (put it in the "
+    "calendar, remember it, set a reminder), do that now with its ACTION line. Don't ask to look "
+    "again."
 )
 LOOK_WINDOW = ' The window in front is "{title}"{program}.'
 SCREEN_ATTACHED = (
