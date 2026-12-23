@@ -690,6 +690,28 @@ class Transcriber:
         self.last_language = "en"  # the language of the last thing heard
         self.arabic = None  # Munsit (audio/munsit.py), when it hears Arabic for this model
 
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    def kind(self) -> dict:
+        """Which model it is and what it listens for, loaded or not: two apps with the same kind
+        can share one (Codoh uses Abdoh's, codoh/abdohs_ears.py)."""
+        model = getattr(self, "model_size", "") or self.model_dir.name
+        return {
+            "model": f"{self.name} {model}",
+            "languages": sorted(self.languages),
+            "arabic": self.arabic is not None,
+            "gpu": False,
+        }
+
+    def does_for(self, wanted: dict) -> bool:
+        """Is this one loaded, and does it hear what a model of the kind `wanted` would? On the
+        graphics card it's at least as good; on the processor it's no match for one there."""
+        mine = self.kind()
+        same = all(wanted.get(k) == mine[k] for k in ("model", "languages", "arabic"))
+        return self.loaded and same and (mine["gpu"] or not wanted.get("gpu"))
+
     def _load(self):
         raise NotImplementedError
 
@@ -760,6 +782,10 @@ class ParakeetTranscriber(Transcriber):
         self.gpu_dir = Path(gpu_dir) if gpu_dir is not None and self.v3 else None
         self.on_gpu = False  # the model now in use runs on the graphics card
         self.gpu_failed = False  # it did, then failed: the processor until restart
+
+    def kind(self) -> dict:
+        gpu = self.on_gpu if self.loaded else self.gpu_dir is not None
+        return {**super().kind(), "gpu": gpu}
 
     def _make(self) -> Callable:
         if self._make_model is not None:

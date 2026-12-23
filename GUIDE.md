@@ -620,7 +620,10 @@ do?"), and when it reads its own log it uses the same descriptions to tell what 
 > `Codoh-Setup.exe`, or `python -m codoh run --show` from source. It has its own window and its own phone app
 > (port **8443**, next to Abdoh's on **443**; add each to the home screen separately). Both apps
 > share one voice models cache, `%LOCALAPPDATA%\AbdohSuite\models`, so models download once. Either
-> installer puts Parakeet v3, the speech model, there.
+> installer puts Parakeet v3, the speech model, there. While Abdoh runs with the same speech model
+> and languages, Codoh hears with the one Abdoh has loaded: no second copy in memory (about 2 GB on
+> a graphics card, 0.8 GB without one), and no wait for it. The sound goes to Abdoh on this computer
+> only, and isn't kept.
 > Codoh works without Abdoh. When both run, **Abdoh links to Codoh** over a local connection:
 > "tell Codoh to run the tests", "what is Codoh doing?". When a chat is done or needs you,
 > Codoh itself says so with its own voice and shows its own notification (it waits while Abdoh
@@ -2581,7 +2584,8 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
 
 - **Memory while idle is about 870 MB**: the Parakeet speech model is big. On a graphics card
   with 4 GB or more it's about 360 MB less (see "On a graphics card"); the Lighter quality
-  setting (Whisper) brings it down to about 350 MB.
+  setting (Whisper) brings it down to about 350 MB. Codoh loads a speech model of its own only when
+  you talk to it while Abdoh isn't running or uses another one, and lets go of it after an hour.
 - **On a laptop running on battery,** speech recognition on the graphics card uses more power
   than on the processor. Switch it off in Settings if that matters to you.
 - **Languages Parakeet doesn't have use Whisper** (Arabic, Turkish, Hindi, Chinese, ...): `small`

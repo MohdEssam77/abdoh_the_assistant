@@ -12,8 +12,9 @@ from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
 from abdoh.ipc_server import AbdohIpcServer
 from abdoh.router import Router
+from abdoh_core.audio.stt import Transcriber
 from abdoh_core.events import Bus
-from abdoh_core.ipc import LocalBridgeClient
+from abdoh_core.ipc import LocalBridgeClient, LocalBridgeServer
 from codoh.config import CodohConfig
 from codoh.engine.voice import Result
 from codoh.ipc_server import CodohIpcServer
@@ -350,3 +351,136 @@ def test_both_apps_degrade_cleanly_when_sibling_is_offline(tmp_path):
         assert local_speaker.said == ["Codoh finished locally."]
     finally:
         voice.close()
+
+
+# ----- one speech model for both apps (codoh/abdohs_ears.py) -----
+
+
+class Ears(Transcriber):
+    """A speech model that loads in no time and says whose it is and how long the sound was."""
+
+    name = "Parakeet"
+
+    def __init__(self, owner: str, languages=("en",), model: str = "parakeet-v3", gpu=False):
+        super().__init__()
+        self.owner, self.languages, self.gpu = owner, list(languages), gpu
+        self.model_dir = Path("models") / model
+        self.loads = 0
+
+    def kind(self) -> dict:
+        return {**super().kind(), "gpu": self.gpu}
+
+    def _load(self):
+        self.loads += 1
+        return object()
+
+    def _recognize(self, model, samples) -> str:
+        return f"{self.owner} heard {len(samples) / 16000:.0f} s"
+
+
+SECOND = b"\1\0" * 16000
+
+
+class Both:
+    """Abdoh's side of the link with its speech model, and Codoh's voice service."""
+
+    def __init__(self, tmp_path, abdohs: Ears | None, codohs, **cfg):
+        self.daemon = FakeAbdohDaemon(tmp_path / "abdoh")
+        self.daemon.transcriber = abdohs
+        if abdohs is not None:
+            abdohs.warm_up()
+        self.server = AbdohIpcServer(self.daemon, directory=tmp_path / "ipc")
+        self.server.start()
+        self.voice = CodohVoiceService(
+            CodohConfig(app_dir=tmp_path / "codoh", **cfg),
+            ipc_client=LocalBridgeClient("abdoh", directory=tmp_path / "ipc"),
+            mic_factory=lambda _c: FakeMic(),
+            transcriber_factory=codohs if callable(codohs) else lambda _c: codohs,
+        )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.voice.close()
+        self.server.stop()
+
+
+def test_codoh_hears_with_the_speech_model_abdoh_has_loaded(tmp_path):
+    codohs = Ears("Codoh", gpu=True)
+    with Both(tmp_path, Ears("Abdoh", gpu=True), codohs) as both:
+        assert both.voice.transcribe_audio(SECOND) == {"ok": True, "text": "Abdoh heard 1 s"}
+        assert both.voice.dictate_start()["ok"]
+        time.sleep(0.05)
+        assert both.voice.dictate_stop()["text"].startswith("Abdoh heard")
+        five_minutes = both.voice.transcribe_audio(SECOND * 300)  # far more than other messages
+        assert five_minutes["text"] == "Abdoh heard 300 s"
+    assert codohs.loads == 0  # no second copy in memory
+
+
+def test_codoh_has_its_own_model_when_abdohs_is_another_one(tmp_path):
+    others = [
+        Ears("Abdoh", languages=["en", "de"]),
+        Ears("Abdoh", model="canary"),
+        Ears("Abdoh", gpu=False),  # slower than Codoh's own, on the graphics card
+        None,
+    ]
+    for n, abdohs in enumerate(others):
+        with Both(tmp_path / str(n), abdohs, Ears("Codoh", gpu=True)) as both:
+            assert both.voice.transcribe_audio(SECOND)["text"] == "Codoh heard 1 s"
+    with Both(tmp_path / "off", Ears("Abdoh"), Ears("Codoh"), abdoh_bridge=False) as both:
+        assert both.voice.transcribe_audio(SECOND)["text"] == "Codoh heard 1 s"  # no link: none
+
+
+def test_abdohs_model_still_loading_isnt_waited_for(tmp_path):
+    with Both(tmp_path, Ears("Abdoh"), Ears("Codoh")) as both:
+        both.daemon.transcriber = Ears("Abdoh")  # chosen now, and not loaded yet
+        assert both.voice.transcribe_audio(SECOND)["text"] == "Codoh heard 1 s"
+
+
+def test_an_abdoh_without_this_leaves_codoh_its_own_model(tmp_path):
+    with Both(tmp_path, None, Ears("Codoh")) as both:
+        both.server.stop()
+        with LocalBridgeServer("abdoh", "0.24.1", {}, directory=tmp_path / "ipc"):
+            assert both.voice.transcribe_audio(SECOND)["text"] == "Codoh heard 1 s"
+
+
+def test_abdoh_closing_while_you_talk_loses_nothing(tmp_path):
+    with Both(tmp_path, Ears("Abdoh"), Ears("Codoh")) as both:
+        ears = both.voice._ensure_transcriber(warm=True)
+        assert ears.transcribe(SECOND) == "Abdoh heard 1 s"
+        both.server.stop()
+        assert ears.transcribe(SECOND * 2) == "Codoh heard 2 s"
+
+
+def test_codohs_own_model_goes_when_abdohs_is_there_or_nobody_uses_it(tmp_path):
+    import gc
+    import weakref
+
+    made = []
+
+    def make(_cfg):
+        model = Ears("Codoh")
+        made.append(weakref.ref(model))
+        return model
+
+    with Both(tmp_path, None, make) as both:
+        assert both.voice.transcribe_audio(SECOND)["text"] == "Codoh heard 1 s"
+        both.daemon.transcriber = Ears("Abdoh")  # Abdoh started, and has it loaded
+        both.daemon.transcriber.warm_up()
+        assert both.voice.transcribe_audio(SECOND)["text"] == "Abdoh heard 1 s"
+        gc.collect()
+        assert made[0]() is None  # Codoh's copy is gone at once
+
+        both.server.stop()
+        both.voice._let_go_timer.cancel()
+        both.voice._let_go_timer, both.voice.keep_model = None, 0.2
+        assert both.voice.dictate_start()["ok"]
+        time.sleep(0.4)  # longer than it's kept, but you're dictating
+        assert both.voice.dictate_stop()["text"].startswith("Codoh heard")
+        deadline = time.monotonic() + 5.0
+        while both.voice._transcriber is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        gc.collect()
+        assert [model() for model in made] == [None] * len(made)  # nobody holds on to it
+        assert both.voice.transcribe_audio(SECOND)["text"] == "Codoh heard 1 s"  # and it's back

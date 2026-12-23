@@ -57,7 +57,7 @@ class CodohCall:
                 return {"ok": True, "already": True}
             self._chat = str(chat_id or "")
             try:
-                transcriber = self.voice._ensure_transcriber()
+                transcriber = self.voice._ensure_transcriber(warm=True)
             except Exception as e:
                 log.exception("Couldn't load the speech model for a call")
                 return {"ok": False, "error": f"Couldn't load the speech model: {e}"}
@@ -197,6 +197,7 @@ class CodohCall:
             self._event({"error": "The call stopped unexpectedly.", "ended": True})
         finally:
             self.on = False
+            self._engine.transcribe = None  # the speech model may go from memory later
             done.set()
             try:
                 mic.stop()
