@@ -18,6 +18,7 @@ SETTINGS = (  # for every git command of ours
     "-c", "core.quotePath=off",  # names as they are: "übung.py", not "\303\274bung.py"
     "-c", "diff.autoRefreshIndex=off",  # a diff saves nothing either (see quiet_env)
 )  # fmt: skip
+NAMES = "--literal-pathspecs"  # "app/[id]/page.tsx" is that file, not app/i/page.tsx as well
 MAX_FILES = 300
 MAX_REPOS = 30
 MAX_SCAN_DIRS = 400
@@ -58,7 +59,7 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
         return None
     try:
         done = run(
-            [exe, *SETTINGS, "-C", str(folder), *args],
+            [exe, *SETTINGS, *([NAMES] if "--" in args else []), "-C", str(folder), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",

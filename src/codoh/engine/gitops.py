@@ -21,7 +21,7 @@ from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.text import utf8
-from codoh.engine.git import SETTINGS, inside, quiet_env
+from codoh.engine.git import NAMES, SETTINGS, inside, quiet_env
 
 log = logging.getLogger(__name__)
 
@@ -132,7 +132,7 @@ def _run(
     try:
         # bytes in and out: text mode would turn a patch's \n into \r\n on Windows
         raw = subprocess.run(
-            [exe, *SETTINGS, "-C", str(folder), *args],
+            [exe, *SETTINGS, *([NAMES] if "--" in args else []), "-C", str(folder), *args],
             input=utf8(stdin) if isinstance(stdin, str) else stdin,
             capture_output=True,
             timeout=seconds,

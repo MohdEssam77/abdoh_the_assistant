@@ -143,6 +143,31 @@ def test_a_discard_of_a_file_that_isnt_utf8_comes_back(repo, tmp_path):
     assert "alt.txt" not in [f["path"] for f in do(repo, tmp_path, "status")["unstaged"]]
 
 
+def test_a_folder_named_in_brackets_is_only_that_folder(repo, tmp_path):
+    """app/[id]/page.tsx (Next.js has many) was a pattern for git: app/i/page.tsx fits it too."""
+    mine, other = repo / "app/[id]/page.tsx", repo / "app/i/page.tsx"
+    for path in (mine, other):
+        path.parent.mkdir(parents=True)
+        path.write_text("one\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "feat: pages")
+    for path in (mine, other):
+        path.write_text("two\n", encoding="utf-8")
+    name, app = "app/[id]/page.tsx", tmp_path / "app"
+    assert "app/i/" not in codoh_git.diff(repo, name)
+    assert "app/i/" not in do(repo, app, "diff", path=name)["text"]
+    assert do(repo, app, "stage", paths=[name])["ok"]
+    now = do(repo, app, "status")
+    assert [[f["path"] for f in now[g]] for g in ("staged", "unstaged")] == [
+        [name],
+        ["app/i/page.tsx"],
+    ]
+    assert do(repo, app, "unstage", paths=[name])["ok"]
+    gone = do(repo, app, "discard", paths=[name])
+    assert gone["ok"] and mine.read_text() == "one\n" and other.read_text() == "two\n"
+    assert do(repo, app, "undo_discard", key=gone["undo"])["ok"] and mine.read_text() == "two\n"
+
+
 def test_a_discard_comes_back_however_git_shows_differences(repo, tmp_path):
     # Git for Windows shows a Word file as its text; a patch of that text can't be put back
     (repo / ".gitattributes").write_text("*.docx diff=word\n", encoding="utf-8")
