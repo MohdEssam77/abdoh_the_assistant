@@ -89,6 +89,10 @@
     rev: 0,
     limited: params.has("limit"),
   };
+  // docs/forecast.png: what the weather app looks like, 1440 × 900
+  const FORECAST_PNG = `<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" font-family="Segoe UI, sans-serif" fill="#fff"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#2f6fdb"/><stop offset="1" stop-color="#8fc3ff"/></linearGradient></defs><rect width="1440" height="900" fill="url(#s)"/><circle cx="1150" cy="230" r="110" fill="#ffd34d"/><path d="M960 380h330a75 75 0 0 0 0-150 120 120 0 0 0-225-30 90 90 0 0 0-105 180z" opacity=".92"/><text x="110" y="170" font-size="52">Lisbon</text><text x="104" y="360" font-size="190" font-weight="200">21°</text><text x="112" y="430" font-size="36">Mostly sunny, some rain tonight</text>${
+    [["Mon", 21, 14], ["Tue", 23, 15], ["Wed", 19, 13], ["Thu", 18, 12], ["Fri", 20, 12], ["Sat", 24, 16], ["Sun", 25, 17]].map(([day, high, low], i) =>
+      `<g transform="translate(${100 + i * 180} 560)"><rect width="160" height="230" rx="22" opacity=".2"/><text x="28" y="56" font-size="30">${day}</text><circle cx="80" cy="112" r="24" fill="#ffd34d"/><text x="28" y="196" font-size="34">${high}°</text><text x="96" y="196" font-size="34" opacity=".7">${low}°</text></g>`).join("")}</svg>`;
   const PATCH = "--- a/src/forecast.ts\n+++ b/src/forecast.ts\n@@ -18,9 +18,12 @@ export function dailySummary(hours: Hour[]): Day {\n   const temps = hours.map((h) => h.temperature);\n-  const high = Math.max(temps);\n-  const low = Math.min(temps);\n+  if (!temps.length) {\n+    return { high: null, low: null, rain: 0 };\n+  }\n+  const high = Math.max(...temps);\n+  const low = Math.min(...temps);\n   const rain = hours.filter((h) => h.rain > 0.2).length;\n   return { high, low, rain };\n }";
   const TEST_OUT = " PASS  src/forecast.test.ts\n  dailySummary\n    \u2713 finds the highest and lowest temperature (3 ms)\n    \u2713 counts the rainy hours (1 ms)\n    \u2713 copes with a day without data (1 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       3 passed, 3 total\nTime:        1.84 s";
   const item = (kind, fields) => ({ id: `d${++codoh.rev}`, kind, rev: codoh.rev, at: now, ...fields });
@@ -762,6 +766,7 @@ function demoRoute(chat, text, route) {
       : PATCH }),
     codoh_tree: async (folder, rel = "") => {
       if (!rel) return { ok: true, path: "", entries: [
+        { name: "docs", path: "docs", kind: "dir", state: "" },
         { name: "src", path: "src", kind: "dir", state: "changed" },
         { name: "package.json", path: "package.json", kind: "file", size: 612, state: "" },
         { name: "README.md", path: "README.md", kind: "file", size: 1240, state: "" },
@@ -769,6 +774,9 @@ function demoRoute(chat, text, route) {
       if (rel === "src") return { ok: true, path: "src", entries: [
         { name: "forecast.ts", path: "src/forecast.ts", kind: "file", size: 1120, state: "changed" },
         { name: "forecast.test.ts", path: "src/forecast.test.ts", kind: "file", size: 420, state: "new" },
+      ] };
+      if (rel === "docs") return { ok: true, path: "docs", entries: [
+        { name: "forecast.png", path: "docs/forecast.png", kind: "file", size: 184320, state: "" },
       ] };
       return { ok: true, path: rel, entries: [] };
     },
@@ -797,11 +805,15 @@ function demoRoute(chat, text, route) {
     }),
     codoh_read_doc: async (folder, path) => ({ ok: true, path, truncated: false,
       text: path.toLowerCase().endsWith("readme.md") ? "# Weather app\n\n![Weather app icon](public/icon.svg) A small forecast for the next **seven days**, with hourly rain.\n\n## Getting started\n\n1. Install the packages\n   - `npm install`\n   - copy `.env.example` to `.env`\n2. Start it with `npm run dev`\n3. Open <http://localhost:5173> \u2014 see [the architecture](docs/architecture.md) for more.\n\n## How a day is summed up\n\n```mermaid\nflowchart LR\n  A[Hourly data] --> B{Any temperatures?}\n  B -- yes --> C[High and low]\n  B -- no --> D[Empty day card]\n```\n\nThe daily mean is $\\bar{t} = \\frac{1}{n}\\sum_{i=1}^{n} t_i$ over the hours that have a reading.\n\n| Field | Type | Empty day |\n|:------|:-----|----------:|\n| `high` | number | `null` |\n| `low` | number | `null` |\n| `rain` | hours | `0` |\n\n## To do\n\n- [x] Show empty days\n- [ ] Add a dark theme toggle\n- [ ] Weekly view\n\n> Data comes from Open-Meteo; see [their terms](https://open-meteo.com/en/terms).\n" : "# " + path.split("/").pop() + "\n\nNothing here yet." }),
-    codoh_read_image: async () => ({ ok: true, url: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" fill="#f2a600"/><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/></svg>') }),
+    codoh_read_image: async (folder, path) => (/forecast/.test(path) ? { ok: true, path, size: 184320, external: false, url: "data:image/svg+xml;utf8," + encodeURIComponent(FORECAST_PNG) }
+      : { ok: true, path, size: 312, external: false, url: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" fill="#f2a600"/><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/></svg>') }),
     codoh_read_file: async (folder, path, line = 1) => (/long/.test(path) ? {  // a long file: Preview shows all of it
       ok: true, path, name: path.split("/").pop(), lang: "ts", binary: false, size: 96000, truncated: false,
       start: 1, end: 3000, total: 3000, focus: line || 1,
       lines: Array.from({ length: 3000 }, (_, i) => `export const hour${i + 1} = { temperature: ${(i * 7) % 31}, rain: ${(i * 3) % 10} };`),
+    } : /\.svg$/.test(path) ? {
+      ok: true, path, name: path.split("/").pop(), lang: "xml", binary: false, size: 312, truncated: false, start: 1, end: 4, total: 4, focus: 1,
+      lines: ['<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24">', '  <circle cx="9" cy="9" r="5" fill="#f2a600"/>', '  <path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/>', "</svg>"],
     } : {
       ok: true, path, name: path.split("/").pop(), lang: path.endsWith(".ts") ? "ts" : "md",
       binary: false, size: 512, truncated: false, start: 1, end: 12, total: 12, focus: line || 1,

@@ -1052,6 +1052,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   the whole path, the copy button copies it. Only on the computer, never from the phone.
 - **Markdown files read as documents**: a `.md` file opens in Preview as a page, with an
   outline, tables, code and pictures; **Source** shows the text.
+- **Photos and drawings in Preview**: a picture file (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, ICO,
+  TIFF, PSD and a few more) opens in Preview at its full quality, whatever its size, from the
+  tree, a link in an answer or something you attached. A click shows it at 100% there, another
+  one all of it again; Ctrl and the mouse wheel (or **−** and **+**) zoom, a drag moves it. Its
+  size is below it. An SVG has **Preview** and **Source**. iPhone photos in HEIC can't be shown:
+  save them as JPEG or PNG.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each
   part with who did it. An agent that worked on the chat before goes on in its own session and
   is told only what happened since. Chats from before are kept as they were.

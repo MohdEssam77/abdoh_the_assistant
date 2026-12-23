@@ -191,7 +191,7 @@
   const GENERIC_NAMES = new Set(["index.js", "index.ts", "index.tsx", "index.jsx", "index.html", "index.css",
     "__init__.py", "main.py", "app.py", "app.js", "app.ts", "app.tsx", "mod.rs", "lib.rs", "page.tsx", "page.js",
     "layout.tsx", "route.ts", "styles.css", "package.json", "readme.md"]);
-  const FILE_EXT_RE = /\.(py|pyw|js|mjs|cjs|jsx|ts|tsx|json|css|scss|less|html|htm|md|mdx|yaml|yml|toml|ini|cfg|env|sh|bash|ps1|bat|cmd|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|rb|php|sql|dart|swift|vue|svelte|xml|svg|txt|log|lock|gradle)$/i;
+  const FILE_EXT_RE = /\.(py|pyw|js|mjs|cjs|jsx|ts|tsx|json|css|scss|less|html|htm|md|mdx|yaml|yml|toml|ini|cfg|env|sh|bash|ps1|bat|cmd|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|rb|php|sql|dart|swift|vue|svelte|xml|svg|txt|log|lock|gradle|a?png|jpe?g|jfif|gif|webp|avif|bmp|ico|tiff?|psd|hei[cf])$/i;
 
   function toRelPath(raw) {
     let p = String(raw || "").trim().replace(/^['"`]|['"`]$/g, "");
@@ -4111,7 +4111,7 @@
     syncInspectorChips();
     pvRemember();
     pvOpenTab(rel, line, end, side);
-    C.docLine = isMarkdownFile(rel) && line > 1;  // a line asked for (a file:line link): the source, at that line
+    C.docLine = (isMarkdownFile(rel) || isDrawing(rel)) && line > 1;  // a line asked for (a file:line link): the source, at that line
     if (!C.lineSel || C.lineSel.path !== rel) C.lineSel = null;
     drawPreview();  // the tab at once, "Loading…" until the file is in
     const data = await pvRead(rel);
@@ -4146,7 +4146,7 @@
 
   function pvSave() {
     if (!C.pv) return;
-    const plain = { ...C.pv, groups: C.pv.groups.map((g) => ({ active: g.active, tabs: g.tabs.map(({ fresh, ...x }) => x) })) };
+    const plain = { ...C.pv, groups: C.pv.groups.map((g) => ({ active: g.active, tabs: g.tabs.map(({ fresh, zoom, left, ...x }) => x) })) };
     try { localStorage.setItem(pvKey(), JSON.stringify(plain)); } catch (e) { /* no storage: tabs last this session */ }
   }
 
@@ -4167,18 +4167,21 @@
   async function pvRead(rel) {
     if (!C.chat) return { ok: false };
     if (isWeb(rel)) { const page = { ok: true, web: true, path: rel }; C.pvData.set(rel, page); return page; }
-    const markdownFile = isMarkdownFile(rel);
+    const markdownFile = isMarkdownFile(rel), picture = MN.isPicture(rel);
     C.pvLoading.add(rel);
-    const [result, doc] = await Promise.all([
-      call("codoh_read_file", C.chat.folder, rel, 1),
-      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : Promise.resolve(null),
+    const [result, doc, seen] = await Promise.all([
+      picture && !isDrawing(rel) ? null : call("codoh_read_file", C.chat.folder, rel, 1),
+      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : null,
+      picture ? call("codoh_read_image", C.chat.folder, rel, true) : null,
     ]);
     C.pvLoading.delete(rel);
+    const main = result || seen;
     let data;
-    if (!result || !result.ok) data = { ok: false, path: rel, error: (result && result.error) || "Couldn't open that file." };
+    if (!main || !main.ok) data = { ok: false, path: rel, error: (main && main.error) || "Couldn't open that file." };
     else {
-      data = result;
+      data = main;
       if (doc && doc.ok) { data.doc = doc.text; data.docCut = doc.truncated; }
+      if (seen && seen.ok) data.picture = { url: seen.url, size: seen.size };
     }
     C.pvData.set(rel, data);
     return data;
@@ -4191,7 +4194,7 @@
       const body = node.querySelector(".cx-prev-body");
       const g = C.pv.groups[Number(node.dataset.group)];
       const tab = g && body && g.tabs.find((x) => x.path === body._path);
-      if (tab) tab.top = body.scrollTop;
+      if (tab) { tab.top = body.scrollTop; tab.left = body.scrollLeft; }
     });
     pvSave();
   }
@@ -4358,12 +4361,95 @@
   /* ---------- Markdown files read as documents (story 237) ---------- */
 
   const isMarkdownFile = (path) => /\.(md|markdown|mdx)$/i.test(path) || /(^|\/)(README|CHANGELOG|CONTRIBUTING|LICENSE)$/i.test(path);
-  const docView = () => localStorage.getItem("abdoh.codoh.mdView") || "preview";
+  const isDrawing = (path) => /\.svg$/i.test(path);  // a picture that's also text
+  const docViewKey = (path) => `abdoh.codoh.${isDrawing(path) ? "svgView" : "mdView"}`;
+  const docView = (path) => localStorage.getItem(docViewKey(path)) || "preview";
 
-  function setDocView(view) {
-    localStorage.setItem("abdoh.codoh.mdView", view);
+  function setDocView(path, view) {
+    localStorage.setItem(docViewKey(path), view);
     C.docLine = false;
     drawPreview();
+  }
+
+  /* A photo or a drawing in Preview: all of it, in the middle of the pane. A click shows it at its
+     full size there (again: all of it), Ctrl and the wheel (or a pinch) zoom where the pointer
+     is, a drag moves it; + - 0 do the same. `tab.zoom`: 0 is "all of it". */
+  const ZOOM_MOST = 8;
+  function pictureView(p, tab) {
+    const name = p.path.split("/").pop();
+    const img = el("img", { class: "cx-pic", alt: name, src: p.picture.url, draggable: "false" });
+    const body = el("div", { class: "cx-prev-body cx-pic-body", tabindex: "0", role: "group", "aria-label": `${name}. Click to zoom in or out.` }, img);
+    body._path = p.path;
+    const about = el("span", {}), percent = el("button", { class: "btn small cx-pic-percent", type: "button", title: "Full size (100%), or all of it", onclick: () => toggle() });
+    const step = (label, mark, by) => el("button", { class: "cx-icon-btn", type: "button", title: `${label} (Ctrl + mouse wheel)`, "aria-label": label, onclick: () => show(now() * by) }, icon(mark, "small"));
+    const foot = el("div", { class: "cx-prev-note cx-pic-foot" }, about, el("span", { class: "spacer" }), step("Zoom out", "minus", 1 / 1.5), percent, step("Zoom in", "plus", 1.5));
+    const wide = () => img.naturalWidth || 300, high = () => img.naturalHeight || 150;
+    const fit = () => {
+      const room = Math.min((body.clientWidth - 32) / wide(), (body.clientHeight - 32) / high());
+      return Math.max(0.01, Math.min(room, isDrawing(p.path) ? Math.max(1, 480 / Math.max(wide(), high())) : 1));  // a small drawing: bigger, it stays sharp
+    };
+    const now = () => tab.zoom || fit();
+    const show = (zoom, at) => {  // `at`: the point of the window that stays where it is
+      const box = body.getBoundingClientRect(), was = img.getBoundingClientRect();
+      const x = at ? at.x : box.left + body.clientWidth / 2, y = at ? at.y : box.top + body.clientHeight / 2;
+      const [fx, fy] = [(x - was.left) / (was.width || 1), (y - was.top) / (was.height || 1)];
+      const all = fit();
+      tab.zoom = !zoom || Math.abs(zoom / all - 1) < 0.02 ? 0 : Math.max(Math.min(all, 0.1), Math.min(ZOOM_MOST, zoom));
+      const scale = now();
+      img.style.width = `${wide() * scale}px`;
+      img.style.height = `${high() * scale}px`;
+      body.classList.toggle("in", scale > all * 1.001);
+      percent.textContent = isDrawing(p.path) && !tab.zoom ? "Fit" : `${Math.round(scale * 100)}%`;
+      const is = img.getBoundingClientRect();
+      body.scrollLeft += is.left + fx * is.width - x;
+      body.scrollTop += is.top + fy * is.height - y;
+    };
+    const toggle = (at) => show(tab.zoom ? 0 : fit() < 0.99 ? 1 : fit() * 2, at);
+    const ready = () => {
+      about.textContent = [`${wide()} × ${high()}`, p.picture.size ? formatSize(p.picture.size) : ""].filter(Boolean).join(" · ");
+      show(tab.zoom);
+      body.scrollTop = tab.top || 0;
+      body.scrollLeft = tab.left || 0;
+    };
+    img.addEventListener("load", ready);
+    img.addEventListener("error", () => { body.replaceChildren(el("p", { class: "cx-side-empty" }, "This picture can't be shown. It may be damaged.")); foot.hidden = true; });
+    if (window.ResizeObserver) new ResizeObserver(() => { if (img.naturalWidth && !tab.zoom) show(0); }).observe(body);
+    body.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      show(now() * Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) / 240), e);
+    }, { passive: false });
+    body.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === "+" || e.key === "=") show(now() * 1.5);
+      else if (e.key === "-") show(now() / 1.5);
+      else if (e.key === "0" || e.key === "Enter") toggle();
+      else return;
+      e.preventDefault();
+    });
+    let held = null;
+    body.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target !== img && !tab.zoom) return;
+      held = { x: e.clientX, y: e.clientY, left: body.scrollLeft, top: body.scrollTop, moved: false };
+      body.setPointerCapture(e.pointerId);
+    });
+    body.addEventListener("pointermove", (e) => {
+      if (!held) return;
+      if (Math.hypot(e.clientX - held.x, e.clientY - held.y) > 4) held.moved = true;
+      if (!held.moved) return;
+      body.classList.add("held");
+      body.scrollLeft = held.left - (e.clientX - held.x);
+      body.scrollTop = held.top - (e.clientY - held.y);
+    });
+    const letGo = (e) => {
+      const was = held;
+      held = null;
+      body.classList.remove("held");
+      if (was && !was.moved && e.type === "pointerup") toggle(e);
+    };
+    body.addEventListener("pointerup", letGo);
+    body.addEventListener("pointercancel", letGo);
+    return { nodes: [body, foot], start: () => { if (img.complete && img.naturalWidth) ready(); } };
   }
 
   /* $x$ in a document's words: KaTeX inline (the rest as it is). */
@@ -4532,16 +4618,18 @@
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, p.error));
       return;
     }
-    const asDoc = typeof p.doc === "string" && docView() === "preview" && !C.docLine;
-    const rendered = asDoc ? docBody(p) : null;
-    const switcher = typeof p.doc === "string" ? el("div", { class: "cx-seg", role: "group", "aria-label": "Show as" },
-      el("button", { type: "button", class: asDoc ? "on" : "", onclick: () => setDocView("preview") }, "Preview"),
-      el("button", { type: "button", class: asDoc ? "" : "on", onclick: () => setDocView("source") }, "Source")) : null;
+    const both = typeof p.doc === "string" || (p.picture && p.lines);  // it can be read as text too
+    const asDoc = both && docView(p.path) === "preview" && !C.docLine;
+    const picture = p.picture && (asDoc || !p.lines);
+    const rendered = asDoc && !picture ? docBody(p) : null;
+    const switcher = both ? el("div", { class: "cx-seg", role: "group", "aria-label": "Show as" },
+      el("button", { type: "button", class: asDoc ? "on" : "", onclick: () => setDocView(p.path, "preview") }, "Preview"),
+      el("button", { type: "button", class: asDoc ? "" : "on", onclick: () => setDocView(p.path, "source") }, "Source")) : null;
     const bar = el("div", { class: "cx-prev-bar" },
       switcher,
       p.external ? el("span", { class: "cx-prev-outside", title: "This file isn't in the project folder: shown to read only" }, icon("folder", "small"), "Outside the project") : null,
       el("span", { class: "cx-prev-path mono", title: p.path }, p.path),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Find in this file (Ctrl+F)", "aria-label": "Find in this file", onclick: () => openFind("preview") }, icon("search", "small")),
+      picture ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Find in this file (Ctrl+F)", "aria-label": "Find in this file", onclick: () => openFind("preview") }, icon("search", "small")),
       rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
@@ -4551,6 +4639,13 @@
         onclick: () => insertMention(MN.token(p.path)) }, el("b", { class: "cx-at-ico" }, "@")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
         onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
+    if (picture) {
+      const view = pictureView(p, tab);
+      pane.replaceChildren(bar, ...view.nodes);
+      view.start();
+      tab.fresh = false;
+      return;
+    }
     if (p.binary) {
       pane.replaceChildren(bar, el("p", { class: "cx-side-empty" }, `Binary file (${Math.round((p.size || 0) / 1024)} KB) — cannot preview as text.`));
       return;

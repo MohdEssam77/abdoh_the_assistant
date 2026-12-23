@@ -1102,9 +1102,10 @@ FEATURES: list[dict] = [
         "line": "Folder tree, terminal, resizable panes, file:line links, Markdown documents and voice.",
         "what": "Browse and filter your project's folder tree, click short file:line links anywhere "
         "to preview the exact line in place or open it in VS Code, and run commands directly in the "
-        "built-in project terminal. Markdown files open as documents with an outline. Drag any "
-        "pane's border to resize it, hide the chats list with Ctrl+B, dictate prompts with the "
-        "mic button, and attach or paste files and images.",
+        "built-in project terminal. Markdown files open as documents with an outline, photos as "
+        "pictures you can zoom. Select part of a file to add it to your message. Drag any pane's "
+        "border to resize it, hide the chats list with Ctrl+B, dictate prompts with the mic "
+        "button, and attach or paste files and images.",
         "say": [],
         "steps": [
             "Click Files or Terminal in the Codoh header to open the file tree or bottom terminal.",
@@ -1116,6 +1117,7 @@ FEATURES: list[dict] = [
         "needs": "tools",
         "tips": [
             "Clicking + on a file in the tree or preview attaches it directly to your message.",
+            "Selected words in a previewed file: Add to message, or Ctrl+L.",
             "Ctrl+B hides the chats list, Ctrl+` the terminal; Esc shrinks a full-window pane.",
         ],
     },

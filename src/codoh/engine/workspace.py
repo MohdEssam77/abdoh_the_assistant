@@ -480,8 +480,10 @@ MAX_DOC_BYTES = 512 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {
     ".png": "image/png",
+    ".apng": "image/apng",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
+    ".jfif": "image/jpeg",
     ".gif": "image/gif",
     ".webp": "image/webp",
     ".svg": "image/svg+xml",
@@ -489,6 +491,9 @@ IMAGE_TYPES = {
     ".ico": "image/x-icon",
     ".avif": "image/avif",
 }
+# pictures a page can't draw: they're turned into a PNG or JPEG, at most this wide and high
+OTHER_IMAGES = {".tif", ".tiff", ".tga", ".psd", ".ppm", ".pgm", ".pbm", ".jp2", ".dds", ".icns"}
+REDRAWN_SIDE = 4096
 MAX_WHOLE_BYTES = 200 * 1024 * 1024  # a file saved to the phone
 
 
@@ -519,28 +524,48 @@ def read_document(folder: Path, path: str, outside: bool = False) -> dict:
     return {"ok": True, "path": where, "text": text, "truncated": cut, "external": external}
 
 
-def read_image(folder: Path, path: str) -> dict:
-    """A project image as a data URL (for a Markdown file's pictures): inside the project, a
-    picture by its name, at most 5 MB."""
+def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> dict:
+    """A picture for Preview or in a Markdown file: {ok, url, path, size, external}, by its name.
+    `offer(file, type)` gives the link the computer's window loads it from, whatever its size;
+    without one it's a data URL, at most 5 MB. With `outside`, a full path elsewhere is fine too."""
     import base64
 
     root = Path(folder)
     if not root.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
-    target = codoh_git.inside(root_resolved, str(path or "").split("#")[0].split("?")[0])
+    asked = str(path or "")
+    external = False
+    target = resolve_inside(root_resolved, asked)
+    if target is None or not target.is_file():  # in a Markdown file: icon.svg#dark, a.png?raw=1
+        target = resolve_inside(root_resolved, asked.split("#")[0].split("?")[0])
+    if (target is None or not target.is_file()) and outside:
+        target = outside_file(asked, root_resolved)
+        external = target is not None
     if target is None or not target.is_file():
         return {"ok": False, "error": "That picture isn't in this project."}
-    kind = IMAGE_TYPES.get(target.suffix.lower())
-    if kind is None:
+    ending = target.suffix.lower()
+    kind = IMAGE_TYPES.get(ending)
+    if ending in (".heic", ".heif"):
+        why = "This kind of photo (HEIC, from an iPhone) can't be shown here."
+        return {"ok": False, "error": f"{why} Save it as a JPEG or PNG to see it."}
+    if kind is None and ending not in OTHER_IMAGES:
         return {"ok": False, "error": "That isn't a picture."}
     try:
-        if target.stat().st_size > MAX_IMAGE_BYTES:
-            return {"ok": False, "error": "That picture is over 5 MB."}
-        data = target.read_bytes()
+        size = target.stat().st_size
+        if kind and offer is not None:
+            url = offer(target, kind)
+        else:
+            if kind and size > MAX_IMAGE_BYTES:
+                return {"ok": False, "error": "That picture is over 5 MB."}
+            data = target.read_bytes() if kind else b""
+            if not kind:
+                data, kind = _redrawn(target)
+            url = f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that picture: {e.strerror or e}"}
-    return {"ok": True, "url": f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"}
+    where = str(target) if external else target.relative_to(root_resolved).as_posix()
+    return {"ok": True, "url": url, "path": where, "size": size, "external": external}
 
 
 def whole_file(folder: Path, path: str) -> dict:
@@ -558,3 +583,31 @@ def whole_file(folder: Path, path: str) -> dict:
     kind = IMAGE_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0]
     kind = kind or "application/octet-stream"
     return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}
+
+
+def _redrawn(target: Path, side: int = REDRAWN_SIDE) -> tuple[bytes, str]:
+    """(the picture as a JPEG, or as a PNG when parts of it are see-through, its type), at most
+    `side` pixels wide and high. OSError when it can't be read."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(target) as opened:
+            opened.draft("RGB", (side, side))  # a big JPEG: read at half or a quarter of its size
+            image = ImageOps.exif_transpose(opened)
+            if image.mode.startswith(("I", "F")):  # 16 or 32 bits a pixel: scaled to 8, not cut
+                image = image.convert("F")
+                low, high = image.getextrema()
+                image = image.point(lambda v: (v - low) * (255 / ((high - low) or 1))).convert("L")
+            image.thumbnail((side, side), Image.Resampling.LANCZOS)
+            see_through = "A" in image.getbands() or "transparency" in image.info
+            out = io.BytesIO()
+            keep = {"icc_profile": image.info.get("icc_profile")}  # a phone's photos: wide colours
+            if see_through:
+                image.convert("RGBA").save(out, "PNG", **keep)
+            else:
+                image.convert("RGB").save(out, "JPEG", quality=88, **keep)
+    except (ValueError, SyntaxError, Image.DecompressionBombError) as e:
+        raise OSError(0, "it's damaged, or too big") from e
+    return out.getvalue(), "image/png" if see_through else "image/jpeg"

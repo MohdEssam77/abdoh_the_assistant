@@ -194,6 +194,67 @@ async def check_whole_file(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+PICTURE = """() => {
+  const picture = document.querySelector('#cx-pane-preview .cx-pic');
+  if (!picture) return null;
+  const at = picture.getBoundingClientRect();
+  const pane = picture.parentElement.getBoundingClientRect();
+  return { wide: Math.round(at.width), x: at.left, y: at.top,
+           inside: at.left >= pane.left && at.right <= pane.right && at.bottom <= pane.bottom,
+           foot: document.querySelector('.cx-pic-foot').innerText.replace(/\\s+/g, ' ') };
+}"""
+
+
+async def check_picture(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Preview shows a photo: all of it, at full size with a click, the wheel zooms where the
+    pointer is, and a drag moves it."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1500, "height": 860})
+        page = await context.new_page()
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        view = "demo&chat=demo-1&file=docs/forecast.png"
+        await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
+        try:
+            size = page.locator(".cx-pic-foot", has_text="1440 × 900 · 180 KB")
+            await size.wait_for()
+            whole = await page.evaluate(PICTURE)
+            if not whole["inside"]:
+                found.append(f"the photo doesn't fit the pane ({whole})")
+            x, y = whole["x"] + whole["wide"] * 0.75, whole["y"] + 100
+            await page.mouse.click(x, y)
+            full = await page.evaluate(PICTURE)
+            if full["wide"] != 1440 or abs((x - full["x"]) / 1440 - 0.75) > 0.01:
+                found.append(f"a click doesn't show it at full size there ({full})")
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + 90, y, steps=4)
+            await page.mouse.up()
+            moved = await page.evaluate(PICTURE)
+            if abs(moved["x"] - full["x"] - 90) > 2 or moved["wide"] != 1440:
+                found.append(f"a drag doesn't move it ({full} -> {moved})")
+            await page.keyboard.down("Control")
+            await page.mouse.wheel(0, 120)
+            await page.keyboard.up("Control")
+            await page.wait_for_timeout(100)
+            smaller = await page.evaluate(PICTURE)
+            if not whole["wide"] < smaller["wide"] < 1440:
+                found.append(f"Ctrl and the wheel don't zoom ({smaller})")
+            await page.evaluate("window.Codoh.preview('public/icon.svg', 1)")
+            await page.locator(".cx-pic-foot", has_text="Fit").wait_for()
+            await page.locator(".cx-seg button", has_text="Source").click()
+            await page.locator(".cx-prev-row", has_text="viewBox").first.wait_for()
+            await page.evaluate("window.Codoh.preview('docs/forecast.png', 1)")
+            again = await page.evaluate(PICTURE)
+            if again is None or again["wide"] != smaller["wide"]:
+                found.append(f"back in its tab the photo isn't as you left it ({again})")
+        except PageTimeout as error:
+            found.append(f"stopped: {str(error).splitlines()[0]}")
+        await context.close()
+    return [f"Codoh, a photo in Preview: {line}" for line in found]
+
+
 COUNT_CALLS = """() => {
   const api = window.pywebview.api;
   window.__calls = [];
@@ -2143,6 +2204,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_box,
             check_tall_box,
             check_whole_file,
+            check_picture,
             check_refresh,
             check_preview_tabs,
             check_watch_dialog,

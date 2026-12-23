@@ -315,6 +315,10 @@ class CodohWindow:
             if not self._quitting.is_set():
                 self.bus.wait(STATUS_TICK_SECONDS)
 
+    def offer(self, path: Path, kind: str) -> str:
+        """A link the page can load this one file from (a photo in Preview)."""
+        return self._assets.offer(path, kind)
+
     def _stop_assets(self) -> None:
         assets = getattr(self, "_assets", None)
         if assets is not None:

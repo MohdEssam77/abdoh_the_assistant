@@ -263,6 +263,8 @@ def test_project_pictures_come_as_data_urls_inside_the_project_only(tmp_path):
     assert not workspace.read_image(root, "notes.txt")["ok"]
     (root / "huge.png").write_bytes(b"0" * (workspace.MAX_IMAGE_BYTES + 1))
     assert "5 MB" in workspace.read_image(root, "huge.png")["error"]
+    assert workspace.read_image(root, "docs/shot.png#dark")["ok"]  # as a Markdown file may say it
+    assert workspace.read_image(root, "docs/shot.png?raw=true")["ok"]
 
 
 # ----- story 238: source control -----

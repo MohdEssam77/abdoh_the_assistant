@@ -544,8 +544,11 @@ class CodohApi:
     def codoh_read_doc(self, folder: str, path: str) -> dict:
         return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)
 
-    def codoh_read_image(self, folder: str, path: str) -> dict:
-        return self._manager.read_image(str(folder or ""), str(path or ""))
+    def codoh_read_image(self, folder: str, path: str, outside: bool = False) -> dict:
+        """`outside`: Preview may show a picture elsewhere on the computer too, a Markdown file's
+        pictures are the project's own."""
+        how = {"outside": bool(outside), "offer": getattr(self._window, "offer", None)}
+        return self._manager.read_image(str(folder or ""), str(path or ""), **how)
 
     def codoh_git(self, folder: str, repo: str = "", op: str = "status", args=None) -> dict:
         parsed = args if isinstance(args, dict) else {}

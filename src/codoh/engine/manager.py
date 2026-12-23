@@ -1505,10 +1505,10 @@ class Codoh:
 
         return workspace.read_document(Path(str(folder or "")), path, outside=outside)
 
-    def read_image(self, folder: str, path: str) -> dict:
+    def read_image(self, folder: str, path: str, **how) -> dict:
         from codoh.engine import workspace
 
-        return workspace.read_image(Path(str(folder or "")), path)
+        return workspace.read_image(Path(str(folder or "")), path, **how)
 
     def whole_file(self, folder: str, path: str) -> dict:
         from codoh.engine import workspace

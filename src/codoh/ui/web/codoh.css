@@ -726,6 +726,15 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-prev-row.focus .n { color: #93c5fd; font-weight: 700; }
 .cx-prev-note { padding: 6px 12px; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
+/* A photo or a drawing: on squares, so that see-through parts show. */
+.cx-prev-body.cx-pic-body { display: flex; padding: 16px; background: var(--panel); outline: 0; }
+.cx-pic-body:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.cx-pic { flex: none; margin: auto; cursor: zoom-in; user-select: none; background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.cx-pic-body.in .cx-pic { cursor: zoom-out; }
+.cx-pic-body.held .cx-pic { cursor: grabbing; }
+.cx-pic-foot { gap: 4px; font-variant-numeric: tabular-nums; }
+.cx-pic-percent { min-width: 54px; justify-content: center; }
+
 /* ----- integrated terminal drawer ----- */
 .cx-term {
   display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--cx-code-bg);
