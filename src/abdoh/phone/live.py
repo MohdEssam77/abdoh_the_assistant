@@ -68,30 +68,24 @@ def _nearest(monitors: list[dict], point: tuple[int, int] | None) -> dict | None
 class Grabber:
     """The real screens (Windows): their places, pictures of them, where windows are. Every
     call runs per-monitor DPI-aware (`per_monitor_dpi`), so a screen's picture is that
-    screen, whatever each one's Windows scaling (story 244)."""
-
-    def __init__(self):
-        self._local = threading.local()
-
-    def _sct(self):
-        sct = getattr(self._local, "sct", None)
-        if sct is None:
-            import mss
-
-            sct = self._local.sct = mss.MSS()  # one per thread: mss isn't shared
-        return sct
+    screen, whatever each one's Windows scaling (story 244). mss is made anew each time, as in
+    abdoh.claude.screen.grab: kept ones stayed after their thread, with the screen's picture."""
 
     def monitors(self) -> list[dict]:
+        import mss
+
         from abdoh.claude.screen import per_monitor_dpi
 
-        with per_monitor_dpi():
-            return [dict(m) for m in self._sct().monitors[1:]]
+        with per_monitor_dpi(), mss.MSS() as sct:
+            return [dict(m) for m in sct.monitors[1:]]
 
     def grab(self, monitor: dict) -> Image.Image:
+        import mss
+
         from abdoh.claude.screen import per_monitor_dpi
 
-        with per_monitor_dpi():
-            shot = self._sct().grab(monitor)
+        with per_monitor_dpi(), mss.MSS() as sct:
+            shot = sct.grab(monitor)
         return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
     def front_point(self) -> tuple[int, int] | None:
@@ -116,12 +110,6 @@ class Grabber:
             if left > -30000 and width > 0 and height > 0:  # not minimized
                 return left + width // 2, top + height // 2
         return None
-
-    def close(self) -> None:
-        sct = getattr(self._local, "sct", None)
-        if sct is not None:
-            sct.close()
-            self._local.sct = None
 
 
 class LiveScreen:
@@ -266,9 +254,6 @@ class LiveScreen:
                 self._wake.clear()
         finally:
             log.info("The phone stopped watching the screen")
-            close = getattr(self._grabber, "close", None)
-            if close is not None:
-                close()
 
     def shoot(self, which: str) -> bool:
         """One look at the screen: a new frame when it changed (True). The thread calls it;
