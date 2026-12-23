@@ -2461,7 +2461,7 @@ class Codoh:
                 if match is not None and not rest and not attached:
                     return {"ok": False, "error": BUSY}
                 pick = route or decided
-                if match is not None or chat.section or pick == "after":
+                if match is not None or chat.section or chat.workers or pick == "after":
                     # it goes next, when this reply ends (and then it's its own)
                     self._enqueue(chat, text, rest, by_voice, by_phone, match, attached,
                                   route_by="user" if route else "auto")  # fmt: skip
@@ -2597,8 +2597,9 @@ class Codoh:
     def _route(self, chat: Chat, item: dict, route: str, by: str):
         """Send a message where `route` says (the lock is held). Returns the work to do
         without the lock, or None."""
-        if route == "steer" and getattr(chat.proc, "place", "") == where.CLOUD:
-            route = "after"  # a cloud task can't be added to while it works: a follow-up
+        in_cloud = getattr(chat.proc, "place", "") == where.CLOUD
+        if route == "steer" and (in_cloud or chat.section or chat.workers):
+            route = "after"  # a cloud task or a step can't be added to while it works
         item["route"], item["route_by"] = route, by
         text = item.get("text", "")
         item_id = item["id"]
@@ -2904,10 +2905,14 @@ class Codoh:
         if chat is None:
             return {"ok": True}
         with chat.lock:
-            if chat.running or chat.paused or not chat.queue or self._held(chat):
-                return {"ok": True}
-            entry = self._pop_queue(chat)
-        return self._send_entry(chat, entry)
+            entry = self._next_entry(chat)
+        return {"ok": True} if entry is None else self._send_entry(chat, entry)
+
+    def _next_entry(self, chat: Chat) -> dict | None:
+        """The queue's next message, to send now (None: it has to wait, or there's none)."""
+        if chat.running or chat.paused or not chat.queue or self._held(chat):
+            return None
+        return self._pop_queue(chat)
 
     def _send_entry(self, chat: Chat, entry: dict) -> dict:
         """A queued message sent, to the model it was queued for. One that can't go (its
@@ -4004,6 +4009,7 @@ class Codoh:
         refused = None
         proc_for_reply = None
         proc_to_close = None
+        queued_send = None
         said = ""
         advance_to: int | None = None
         with chat.lock:
@@ -4204,7 +4210,8 @@ class Codoh:
                         if after is None:
                             chat.running, chat.status = False, ""
                             self._finish_run(chat, run)
-                            if self._speaks_up(chat):
+                            queued_send = self._next_entry(chat)  # written while they worked
+                            if queued_send is None and self._speaks_up(chat):
                                 said = self._done_notice(chat, {})
                         else:
                             advance_to = after
@@ -4219,6 +4226,8 @@ class Codoh:
                 pass
         if said and kind == "done":
             self._tell_done(said, chat)
+        if queued_send is not None:
+            self._send_entry(chat, queued_send)
         if advance_to is not None:
             with chat.lock:
                 self._go(chat, chat.run, advance_to)
@@ -5126,6 +5135,9 @@ class Codoh:
                     said = self._done_notice(chat, failed)
                 elif resend is not None and run["current"] != before and self._away():
                     said = runs.step_notice(run, before)  # away: each step, on the phone
+                if resend is None and run["state"] == "done":
+                    queued_send = self._next_entry(chat)  # written in the last step's last turn
+                    said = "" if queued_send is not None else said
             elif kind == "done":
                 self._cost_after(chat)
                 user_stop, chat.user_stop = chat.user_stop, False
