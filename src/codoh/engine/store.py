@@ -1,7 +1,8 @@
 """Codoh's folders and chats, kept in <app_dir>/codoh/.
 
 folders.json: the project folders opened lately, newest first. index.json: a short line for
-each chat (for the chats list). chats/<id>.json: a whole chat: what the page shows (items),
+each chat (for the chats list; made again from the chats when it's damaged or gone).
+chats/<id>.json: a whole chat: what the page shows (items),
 which agent, account and model, and each agent's session (Claude Code's session id, the ChatGPT
 items to send again). Chats from before agents (story 169) are brought up to date on loading.
 """
@@ -62,6 +63,11 @@ def last_reply(items: list[dict], chars: int = 160) -> str:
     last = next((i.get("text") for i in reversed(items)
                  if i.get("kind") == "assistant" and i.get("text")), "")  # fmt: skip
     return " ".join(str(last).split())[:chars]
+
+
+def _row(chat: dict) -> dict:
+    """A chat's line in the chats list."""
+    return {**{key: chat.get(key) for key in SUMMARY}, "last": last_reply(chat.get("items") or [])}
 
 
 def _folder_key(folder: str | Path) -> str:
@@ -134,11 +140,27 @@ class CodohStore:
         safe = "".join(c for c in str(chat_id) if c.isalnum() or c in "-_")
         return self.root / "chats" / f"{safe}.json"
 
+    def _index(self) -> dict:
+        """The chats list, by id (call it with the lock). Damaged or gone, it's made again: the
+        chats' own files have everything, and saving one chat would leave out all the others."""
+        index = read_saved(self.root / "index.json")
+        if isinstance(index, dict):
+            return index
+        chats = (self.load(path.stem) for path in (self.root / "chats").glob("*.json"))
+        index = {chat["id"]: _row(chat) for chat in chats if chat}
+        if index:
+            log.warning("The list of chats couldn't be used: made again from %d chats", len(index))
+            _write(self.root / "index.json", index)
+        return index
+
     def chats(self) -> list[dict]:
         """Every chat's summary, the latest first."""
         from abdoh_core.ai.agents import AGENTS, agent_for
 
-        index = read_saved(self.root / "index.json", {})
+        index = read_saved(self.root / "index.json")
+        if not isinstance(index, dict):
+            with self._index_lock:
+                index = self._index()
         found = [c for c in index.values() if isinstance(c, dict) and c.get("id")]
         for c in found:  # from before agents (or with an agent Codoh no longer has)
             if "agent" not in c:
@@ -156,14 +178,13 @@ class CodohStore:
         chat["updated"] = chat.get("updated") or self._clock()
         _write(self._chat_path(chat["id"]), chat)
         with self._index_lock:
-            index = read_saved(self.root / "index.json", {})
-            index[chat["id"]] = {**{key: chat.get(key) for key in SUMMARY},
-                                 "last": last_reply(chat.get("items") or [])}  # fmt: skip
+            index = self._index()
+            index[chat["id"]] = _row(chat)
             _write(self.root / "index.json", index)
 
     def delete(self, chat_id: str) -> None:
         self._chat_path(chat_id).unlink(missing_ok=True)
         with self._index_lock:
-            index = read_saved(self.root / "index.json", {})
+            index = self._index()
             if index.pop(chat_id, None) is not None:
                 _write(self.root / "index.json", index)

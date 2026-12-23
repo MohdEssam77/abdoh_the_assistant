@@ -16,6 +16,7 @@ from abdoh.lights import Lamp, Lamps
 from abdoh.watching import Watching
 from abdoh_core import files
 from abdoh_core.mcp.vault import Vault
+from codoh.engine.store import CodohStore
 
 NOW = datetime(2026, 12, 23, 8, 0)
 
@@ -130,6 +131,32 @@ def test_a_damaged_list_is_kept_not_written_over(tmp_path, kind):
     save("two")
     (kept,) = path.parent.glob(f"{path.name}.damaged-*")
     assert kept.read_bytes() == damaged and path.read_bytes() != damaged
+
+
+@pytest.mark.parametrize("left", [b'{"a1": {"id": "a1", "ti', b"", None], ids=str)
+def test_codohs_list_of_chats_is_made_again_from_the_chats(tmp_path, left):
+    """The chats are there, each in its own file: a damaged list, saved again with only the chat
+    you wrote in, hid all the others for good."""
+    store = CodohStore(tmp_path, clock=lambda: 5.0)
+    said = [{"kind": "user", "text": "hi"}, {"kind": "assistant", "text": "Fixed the login."}]
+    for n, chat_id in enumerate(("a1", "b2", "c3")):
+        store.save({"id": chat_id, "title": f"Chat {n}", "agent": "claude", "account": "claude",
+                    "updated": n + 1, "items": said})  # fmt: skip
+    before, index = store.chats(), tmp_path / "index.json"
+    assert [c["id"] for c in before] == ["c3", "b2", "a1"]
+
+    def damage():
+        index.unlink() if left is None else index.write_bytes(left)
+
+    damage()
+    assert store.chats() == before and store.chats() == before
+    damage()
+    store.save({**store.load("a1"), "title": "Login", "updated": 9})
+    assert [(c["id"], c["title"]) for c in store.chats()] == [
+        ("a1", "Login"), ("c3", "Chat 2"), ("b2", "Chat 1")]  # fmt: skip
+    damage()
+    store.delete("b2")
+    assert [c["id"] for c in store.chats()] == ["a1", "c3"]
 
 
 def test_a_file_another_program_holds_is_waited_for(tmp_path, monkeypatch):
