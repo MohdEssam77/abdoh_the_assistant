@@ -19,13 +19,13 @@ INLINE_MAX = 4_000_000  # bytes of inline pictures put in, in all
 NAME_CHARS = 120
 
 # Taken out with everything inside them.
-_DROP = {"script", "iframe", "frameset", "object", "applet", "noscript", "template", "form",
-         "svg", "math", "title"}  # fmt: skip
+_DROP = {"script", "iframe", "frameset", "object", "applet", "noscript", "template", "svg",
+         "math", "title"}  # fmt: skip
 # Taken out; they have no end tag, so nothing inside them to drop.
 _SKIP = {"embed", "frame", "param", "keygen"}
-# Taken out, their contents kept.
-_UNWRAP = {"html", "head", "body", "button", "select", "option", "textarea", "input", "label",
-           "base", "link", "meta"}  # fmt: skip
+# Taken out, their contents kept (some mails are laid out inside one big form).
+_UNWRAP = {"form", "html", "head", "body", "button", "select", "option", "textarea", "input",
+           "label", "base", "link", "meta"}  # fmt: skip
 _VOID = {"area", "br", "col", "hr", "img", "wbr", "source", "track", "input", "link", "meta",
          "base"}  # fmt: skip
 _URL_ATTRS = {"href", "src", "background", "action", "poster", "xlink:href", "srcset"}
@@ -33,6 +33,7 @@ _SAFE_SCHEMES = ("http:", "https:", "mailto:", "cid:", "data:image/", "#")
 _REMOTE = re.compile(
     r"(?:src|background|srcset)=\"\s*(?:https?:)?//|url\(\s*['\"]?\s*(?:https?:)?//", re.I
 )
+_UNSEEN = re.compile(r"<style\b.*?</style>|<(?!img\b)[^>]*>|&(?:nbsp|zwnj);|\s", re.I | re.S)
 _CSS_BAD = re.compile(r"expression\s*\(|javascript:|behavior\s*:|-moz-binding|@import", re.I)
 
 
@@ -220,6 +221,8 @@ def view(mail: EmailMessage) -> dict:
     body = _text(html_part) if html_part is not None else ""
     text = _text(text_part) if text_part is not None else ""
     cleaned = clean_html(body, inline) if body and len(body) <= HTML_MAX else ""
+    if text and not _UNSEEN.sub("", cleaned):
+        cleaned = ""  # nothing left to see in it: its plain text instead
     if not text and body:
         from abdoh.google.gmail import _from_html
 
