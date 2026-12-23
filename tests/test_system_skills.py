@@ -249,6 +249,23 @@ def test_sleep_after_yes(abdoh):
 # ----- windows, folders, clipboard -----
 
 
+@pytest.mark.parametrize("asked", ["put it on my calendar", "send it to sara", "move it to friday",
+                                   "send this to my phone", "put it on the list",
+                                   "put spotify on repeat", "move this to the trash"])  # fmt: skip
+def test_only_a_screen_is_a_place_for_a_window(abdoh, asked):
+    assert abdoh(asked) is None  # the AI knows what was meant
+    assert abdoh.computer.done == []
+
+
+@pytest.mark.parametrize("asked", ["move this to 1", "put it on the laptop", "move it to the tv",
+                                   "move this to the next screen", "put it on the other monitor",
+                                   "send it to the second screen left"])  # fmt: skip
+def test_a_window_goes_to_a_screen_by_any_name(abdoh, asked):
+    displays = abdoh.computer.displays
+    displays.rename(displays.all()[2].id, "TV")
+    assert abdoh(asked).startswith("On screen")
+
+
 def test_programs_and_windows(abdoh):
     assert abdoh("close spotify") == ""
     assert abdoh("switch to chrome") == ""
