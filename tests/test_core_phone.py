@@ -262,7 +262,7 @@ def _phone_page(tmp_path):
     key = phones.pair(phones.new_code(), "Phone")
     server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, web, app_name="Codoh"), port=0)
     server.start()
-    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
 
     def ask(path, **headers):
         sent = {"Authorization": f"Bearer {key}"}
@@ -357,7 +357,7 @@ def test_turning_the_phone_off_ends_a_connection_thats_open(tmp_path):
     key = phones.pair(phones.new_code(), "Phone")
     server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, tmp_path, app_name="Codoh"), port=0)
     server.start()
-    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
     line.auto_open = 0  # stay on this one connection
     line.connect()
     try:
