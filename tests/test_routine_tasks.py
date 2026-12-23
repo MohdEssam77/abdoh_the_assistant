@@ -243,6 +243,13 @@ def test_a_task_routine_by_voice(tmp_path, server):
     assert "a task that may mail" in daemon._routine_action("list")
     assert daemon._routine_action("edit | Find buyers | may | nothing") == ""
     assert daemon.routines_store().get(r.id).may == []
+    # at most hourly: the page shows what really happens, not what was asked for
+    assert daemon._routine_action("edit | Find buyers | schedule | every 20 minutes") == ""
+    changed = daemon.routines_store().get(r.id)
+    assert changed.schedule == "every 1h"
+    watch = daemon.routines_store().add("the CMS", schedule="every 15m")
+    assert daemon.routines_store().update(watch.id, name="CMS").schedule == "every 15m"
+    assert daemon.routines_store().update(watch.id, kind="task").schedule == "every 1h"
 
 
 def test_a_run_uses_the_connector_saves_a_report_and_remembers(tmp_path, server):

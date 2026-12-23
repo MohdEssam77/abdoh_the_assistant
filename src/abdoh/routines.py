@@ -843,12 +843,14 @@ class RoutinesStore:
                 r.watch = clean_watch(changes["watch"])
             if changes.get("may") is not None:
                 r.may = _may(changes["may"])
-            if changes.get("kind") in KINDS and changes["kind"] != r.kind:
+            new_kind = changes.get("kind") in KINDS and changes["kind"] != r.kind
+            if new_kind:
                 r.kind = changes["kind"]
-                r.next_at = compute_next_at(r.schedule, self._now(), r.shortest)
-            schedule = changes.get("schedule")
-            if schedule is not None and str(schedule).strip() and schedule != r.schedule:
-                r.schedule = str(schedule).strip()
+            schedule = str(changes.get("schedule") or "").strip() or r.schedule
+            # as often as this kind of routine may run, so the page shows what really happens
+            schedule = normalize_schedule(schedule, r.shortest) or schedule
+            if new_kind or schedule != r.schedule:
+                r.schedule = schedule
                 r.next_at = compute_next_at(r.schedule, self._now(), r.shortest)
             self._save()
             return r
