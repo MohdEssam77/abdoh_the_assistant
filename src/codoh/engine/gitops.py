@@ -470,6 +470,36 @@ def file_diff(folder: Path, path: str, staged: bool = False) -> dict:
     return {"ok": True, "path": name, "staged": staged, "text": text, "hunks": len(hunks)}
 
 
+def picture(folder: Path, path: str, a: dict) -> dict:
+    """A changed picture, to look at side by side: {before, now}, each {url, size} or {error},
+    or None where there's none (it's new, or deleted). As with `file_diff`: what's staged against
+    the last commit, or the file against what's staged; with `ref`, that commit against the one
+    before it. `orig`: the name it had before."""
+    from codoh.engine.gitgraph import _hash
+    from codoh.engine.workspace import seen
+
+    name, side = _rel(folder, path), int(a.get("side") or 1400)
+    was = _rel(folder, a["orig"]) if a.get("orig") else name
+
+    def kept(commit: str, name: str) -> bytes | None:
+        done = _run(folder, "cat-file", "blob", f"{commit}:./{name}", check=False, exact=True)
+        return _bytes(done.stdout) if done.returncode == 0 else None
+
+    def here() -> bytes | None:
+        file = Path(folder) / name
+        return file.read_bytes() if file.is_file() else None
+
+    if a.get("ref"):
+        ref = _hash(folder, a["ref"])
+        before, now = (kept, f"{ref}^", was), (kept, ref, name)
+    elif a.get("staged"):
+        before, now = (kept, "HEAD", was), (kept, "", name)
+    else:
+        before, now = (lambda: kept("", was) or kept("HEAD", was),), (here,)
+    old, new = together(before, now)
+    return {"ok": True, "before": seen(old, was, side), "now": seen(new, name, side)}
+
+
 def split_hunks(text: str) -> tuple[str, list[str]]:
     """A one-file diff -> (its header, its hunks, each from its @@ line)."""
     head: list[str] = []
@@ -799,6 +829,7 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
         "discard": lambda: discard(folder, app_dir, a.get("paths"), bool(a.get("all"))),
         "undo_discard": lambda: undo_discard(folder, app_dir, a.get("key", "")),
         "diff": lambda: file_diff(folder, a.get("path", ""), bool(a.get("staged"))),
+        "picture": lambda: picture(folder, path, a),
         "hunk_stage": lambda: hunk(folder, app_dir, path, index, "stage", shown),
         "hunk_unstage": lambda: hunk(folder, app_dir, path, index, "unstage", shown),
         "hunk_discard": lambda: hunk(folder, app_dir, path, index, "discard", shown),

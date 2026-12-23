@@ -136,7 +136,16 @@ const CodohMentions = (() => {
   /* [lines added, lines removed] in a diff. */
   const diffCounts = (text) => diffLines(text).reduce(([a, r], line) => [a + (line[0] === "+"), r + (line[0] === "-")], [0, 0]);
 
-  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, isPicture, diffLines, diffCounts };
+  /* A changed picture as it was and as it is; a click shows both as wide as the panel. */
+  function beforeNow({ before, now }, { el, cls, size }) {
+    const one = (word, p) => (p ? el("figure", {}, el("figcaption", {}, el("b", {}, word), p.size ? ` ${size(p.size)}` : ""),
+      p.url ? el("img", { src: p.url, alt: word, draggable: "false" }) : el("p", {}, p.error)) : null);
+    const box = el("div", { class: `${cls}-pair`, onclick: () => box.classList.toggle("wide") },
+      one(now ? "Before" : "Deleted", before), one(before ? "Now" : "New", now));
+    return box;
+  }
+
+  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, isPicture, diffLines, diffCounts, beforeNow };
 })();
 
 if (typeof window !== "undefined") window.CodohMentions = CodohMentions;

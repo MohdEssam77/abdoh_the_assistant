@@ -736,7 +736,8 @@ function demoRoute(chat, text, route) {
         unstaged: [{ path: "src/forecast.ts", state: "changed", code: "M", added: 5, removed: 2, orig: "" },
           { path: "src/components/DayCard.tsx", state: "changed", code: "M", added: 3, removed: 1, orig: "" }],
         untracked: [{ path: "docs/forecast.md", state: "new", code: "U", added: 18, removed: 0 }],
-        conflicts: [], remotes: ["origin"], state: "", has_commits: true,
+        conflicts: [], remotes: ["origin"], state: "", has_commits: true, ...(params.get("change") === "picture" ? {  // ?change=picture: a changed one
+          unstaged: [{ path: "docs/forecast.png", state: "changed", code: "M", added: 0, removed: 0, orig: "" }], untracked: [{ path: "docs/new.png", state: "new", code: "U", added: 0, removed: 0 }] } : {}),
         stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
         branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
       });
@@ -750,6 +751,11 @@ function demoRoute(chat, text, route) {
       if (op === "unstage") { for (const f of pick(g.staged)) (f.code === "A" ? g.untracked : g.unstaged).push({ ...f, state: f.code === "A" ? "new" : f.state }); return { ok: true }; }
       if (op === "discard") { const gone = [...pick(g.unstaged), ...pick(g.untracked)]; const key = `d${Date.now()}`; g.kept[key] = gone; return { ok: true, count: gone.length, undo: key }; }
       if (op === "undo_discard") { for (const f of g.kept[args.key] || []) (f.state === "new" ? g.untracked : g.unstaged).push(f); delete g.kept[args.key]; return { ok: true }; }
+      if (op === "picture") {
+        const url = (svg) => "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+        return { ok: true, before: /new/.test(args.path) ? null : { url: url(FORECAST_PNG.replace("21°", "NaN°")), size: 181200 }, now: { url: url(FORECAST_PNG), size: 184320 } };
+      }
+      if (op === "diff" && /png$/.test(args.path)) return { ok: true, path: args.path, staged: !!args.staged, text: `Binary files a/${args.path} and b/${args.path} differ` };
       if (op === "diff") return { ok: true, path: args.path, staged: !!args.staged, text: PATCH + "\n@@ -40,6 +43,8 @@ export function weekly(days: Day[]) {\n   const out = [];\n   for (const d of days) {\n+    if (d.high === null) continue;\n+    // a day without data stays out of the week's range\n     out.push(d);\n   }\n   return out;\n", hunks: 2 };
       if (op.startsWith("hunk_")) return { ok: true, undo: op === "hunk_discard" ? "h1" : "" };
       if (op === "ai_message") { await new Promise((r) => setTimeout(r, 1200)); return { ok: true, message: "fix(forecast): show empty days instead of NaN\n\nA day without readings gets null highs and lows, and the day card\nshows a dash for them." }; }
@@ -764,7 +770,7 @@ function demoRoute(chat, text, route) {
       if (op === "stash_drop" || op === "stash_pop") { g.stashes.splice(Number(args.index), 1); return { ok: true }; }
       return { ok: true };
     },
-    codoh_diff: async (folder, path) => ({ ok: true, diff: path.endsWith("test.ts")
+    codoh_diff: async (folder, path) => ({ ok: true, diff: /png$/.test(path) ? `Binary files /dev/null and b/${path} differ` : path.endsWith("test.ts")
       ? "--- /dev/null\n+++ b/src/forecast.test.ts\n@@ -0,0 +1,8 @@\n+import { dailySummary } from \"./forecast\";\n+\n+describe(\"dailySummary\", () => {\n+  it(\"copes with a day without data\", () => {\n+    expect(dailySummary([])).toEqual({ high: null, low: null, rain: 0 });\n+  });\n+});\n+"
       : PATCH }),
     codoh_tree: async (folder, rel = "") => {

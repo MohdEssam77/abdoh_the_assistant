@@ -3243,8 +3243,8 @@
     if (!r || !r.ok) { list.replaceChildren(el("p", { class: "cx-use-note" }, (r && r.error) || "That checkpoint is gone.")); return; }
     const open = async (f, row) => {
       $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
-      const d = await call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path });
-      if (row.classList.contains("on")) slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r, "")) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      const [pair, d] = await Promise.all([pictureChange(f.path, { ref: item.checkpoint }), call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path })]);
+      if (row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, (d && d.ok && d.text) || "", repoPath(f.path, r, "")));
     };
     list.replaceChildren(...r.files.map((f) => {
       const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
@@ -5462,9 +5462,9 @@
       onclick: async (e) => {
         const row = e.currentTarget;
         $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
-        const d = await gitDo("commit_diff", { ref: r.hash, path: f.path }, true);
+        const [pair, d] = await Promise.all([pictureChange(f.path, { ref: r.hash }, C.activeRepo || ""), gitDo("commit_diff", { ref: r.hash, path: f.path }, true)]);
         const slot = $("#cx-hist-diff");
-        if (slot && d && d.ok && row.classList.contains("on")) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r)) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+        if (slot && d && d.ok && row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, d.text, repoPath(f.path, r)));
       } },
     el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
     el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
@@ -5505,6 +5505,15 @@
   const nothingToShow = (text) => el("p", { class: "cx-side-empty" },
     /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : "No difference to show.");
 
+  /* A changed picture as it was and as it is (null: it's another kind of file). */
+  async function pictureChange(path, args, repo = "") {
+    const r = MN.isPicture(path) ? await call("codoh_git", C.chat.folder, repo, "picture", { path, ...args }) : null;
+    return r && r.ok && (r.before || r.now) ? MN.beforeNow(r, { el, cls: "cx", size: formatSize }) : null;
+  }
+
+  /* What changed in a file: a picture's two versions, its lines, or why there's nothing. */
+  const changeNodes = (pair, text, path) => [pair, /^@@/m.test(text) ? diffView(text, 1200, path) : null].filter(Boolean).concat(pair || /^@@/m.test(text) ? [] : nothingToShow(text));
+
   async function showDiff(f, staged) {
     const picked = C.scmSel = { path: f.path, staged };
     $$(".cx-scm-file").forEach((row) => row.classList.remove("on"));
@@ -5519,27 +5528,23 @@
       staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
         : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
+    const pair = await pictureChange(f.path, { staged, orig: f.orig || "" }, C.activeRepo || "");
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
       if (C.scmSel !== picked) return;  // another file was clicked meanwhile
-      const text = (result && result.diff) || "";
-      box.replaceChildren(headRow, text.includes("\n@@") ? diffView(text, 1200, full) : nothingToShow(text));
+      box.replaceChildren(headRow, ...changeNodes(pair, (result && result.diff) || "", full));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
     if (C.scmSel !== picked) return;
-    if (!r || !r.ok || !r.text.trim()) {
-      box.replaceChildren(headRow, nothingToShow(""));
-      return;
-    }
-    const lines = r.text.split("\n");
+    const lines = ((r && r.ok && r.text) || "").split("\n");
     const hunks = [];
     for (const line of lines) {
       if (line.startsWith("@@")) hunks.push([line]);
       else if (hunks.length) hunks[hunks.length - 1].push(line);
     }
     if (!hunks.length) {
-      box.replaceChildren(headRow, nothingToShow(r.text));
+      box.replaceChildren(headRow, ...changeNodes(pair, lines.join("\n"), full));
       return;
     }
     const parts = hunks.map((h, i) => {
@@ -5556,7 +5561,7 @@
           staged ? btn("Unstage", "hunk_unstage") : [btn("Discard", "hunk_discard", true), btn("Stage", "hunk_stage")]),
         diffView(h.join("\n"), 800, full));
     });
-    box.replaceChildren(headRow, ...parts);
+    box.replaceChildren(headRow, ...(pair ? [pair] : []), ...parts);
   }
 
   /* ---------- integrated project terminals (multi-tab) ---------- */

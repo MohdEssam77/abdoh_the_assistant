@@ -276,6 +276,7 @@ GETS = (
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
+    "/api/codoh/picture",
     "/api/codoh/tree",
     "/api/codoh/file",
     "/api/codoh/log",
@@ -354,6 +355,10 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
                 folder, repo, "commit_diff", {"ref": str(q("commit")), "path": args["path"]}
             )
         return codoh.git_op(folder, repo, "diff", args)
+    if route == "/api/codoh/picture":  # a changed one, as it was and as it is
+        args = {k: str(q(k) or "") for k in ("path", "orig")}
+        args |= {"staged": q("staged") == "1", "ref": str(q("commit") or ""), "side": 1000}
+        return codoh.git_op(folder, repo, "picture", args)
     if route == "/api/codoh/tree":
         return codoh.tree(folder, str(q("rel") or ""))
     if route == "/api/codoh/file":

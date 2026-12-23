@@ -1252,6 +1252,54 @@ async def check_answer_picture(browser, gate: asyncio.Semaphore, at: dict[str, s
     return sum(await asyncio.gather(*(one(*way) for way in ways)), [])
 
 
+async def check_changed_picture(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A changed picture shows as it was and as it is, in Changes, on the computer and the phone;
+    a new one only as it is."""
+    found: list[str] = []
+    shown = """(sel) => [...document.querySelectorAll(`${sel} figure`)].map((f) =>
+      `${f.querySelector('b').textContent} ${f.querySelector('img')?.naturalWidth || 0}`)"""
+
+    async def window(page) -> None:
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1&change=picture", wait_until="networkidle")
+        await page.locator("button", has_text="2 changed").first.click()
+        for name, wanted in (
+            ("forecast.png", ["Before 1440", "Now 1440"]),
+            ("new.png", ["New 1440"]),
+        ):
+            await page.locator(".cx-scm-file", has_text=name).click()
+            word = page.locator(".cx-pair figcaption", has_text=wanted[-1].split()[0])
+            await word.wait_for()
+            await page.wait_for_timeout(100)
+            got = await page.evaluate(shown, ".cx-pair")
+            if got != wanted:
+                found.append(f"{name}: {got}")
+
+    async def phone(page) -> None:
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c1&change=picture")
+        await page.get_by_role("tab", name="Changes").or_(page.get_by_text("Changes")).first.click()
+        await page.locator(".pc-file", has_text="home-dark.png").first.click()
+        await page.locator(".pc-pair img").nth(1).wait_for()
+        await page.wait_for_timeout(100)
+        got = await page.evaluate(shown, ".pc-pair")
+        if got != ["Before 1280", "Now 1280"]:
+            found.append(f"on the phone: {got}")
+
+    async def one(steps, wide, high) -> None:
+        async with gate:
+            context = await browser.new_context(viewport={"width": wide, "height": high})
+            page = await context.new_page()
+            page.set_default_timeout(6000)
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            try:
+                await steps(page)
+            except PageTimeout as error:
+                found.append(f"stopped: {str(error).splitlines()[0]}")
+            await context.close()
+
+    await asyncio.gather(one(window, 1500, 860), one(phone, 390, 844))
+    return [f"Codoh, a changed picture: {line}" for line in found]
+
+
 # The height of the first picture's frame, as often as the page is drawn.
 FRAME_HEIGHTS = """(frame) => {
   window.__heights = [];
@@ -2324,6 +2372,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_changes_steady,
             check_phone_picture,
             check_answer_picture,
+            check_changed_picture,
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,

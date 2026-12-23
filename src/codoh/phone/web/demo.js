@@ -116,13 +116,14 @@
     shots: [["home-dark.png", 412000]],
   };
   const ALL_FILES = ["README.md", "package.json", "src/theme.css", "src/useTheme.ts"];
+  const picture = new URLSearchParams(location.search).get("change") === "picture";  // ?change=picture: a changed one
   const CHANGES = {
     branch: "feature/dark-mode",
     ahead: 1,
     behind: 0,
     conflicts: [],
     staged: [{ path: "src/useTheme.ts", status: "A" }],
-    unstaged: [{ path: "src/theme.css", status: "M" }],
+    unstaged: [{ path: "src/theme.css", status: "M" }, ...(picture ? [{ path: "shots/home-dark.png", state: "changed" }] : [])],
     untracked: [],
   };
   const DIFFS = { "src/theme.css": THEME_DIFF, "src/useTheme.ts": HOOK_DIFF };
@@ -219,6 +220,11 @@ export function useTheme() {
       return { ok: true, lines, lang: file.split(".").pop(), start: 1, end: lines.length, total: lines.length, truncated: false };
     }
     if (p === "/api/codoh/changes") return { ok: true, ...CHANGES };
+    if (p === "/api/codoh/picture") {
+      const url = (svg) => "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+      return { ok: true, before: { url: url(PICTURE.replace(/#12151d/g, "#f4f5f8").replace(/#e8ecf5/g, "#1b2030")), size: 398000 }, now: { url: url(PICTURE), size: 412000 } };
+    }
+    if (p === "/api/codoh/diff" && /png$/.test(arg("path"))) return { ok: true, text: "Binary files differ" };
     if (p === "/api/codoh/diff") return { ok: true, text: DIFFS[arg("path")] || THEME_DIFF };
     if (p === "/api/codoh/log") return { ok: true, commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
     if (p === "/api/codoh/show") return { ok: true, hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", message: "Add dark mode toggle", author: "You", time: now - 1200, files: [{ path: "src/theme.css", state: "M", added: 6, removed: 0 }] };

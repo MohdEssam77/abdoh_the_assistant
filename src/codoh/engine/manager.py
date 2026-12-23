@@ -1353,7 +1353,8 @@ class Codoh:
         if op == "ai_message":
             return self._commit_message(target)
         done = gitops.do(target, self.cfg.app_dir, op, args)
-        if op not in ("status", "diff", "branches", "stash_list", "log", "show", "commit_diff"):
+        if op not in ("status", "diff", "picture", "branches", "stash_list", "log", "show",
+                      "commit_diff"):  # fmt: skip
             self._paths_cache.pop(str(root), None)
             said = "done" if done.get("ok") else done.get("error")
             log.info("Codoh: git %s in %s: %s", op, target.name, said)

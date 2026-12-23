@@ -624,7 +624,34 @@ def whole_file(folder: Path, path: str, side: int = 0, outside: bool = False) ->
     return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}
 
 
-def _redrawn(target: Path, side: int = REDRAWN_SIDE) -> tuple[bytes, str]:
+def seen(data: bytes | None, name: str, side: int) -> dict | None:
+    """A version of a picture (from git) to look at: {url, size} with a data URL, made at most
+    `side` pixels wide and high when it's heavy; {error, size} when it can't be shown."""
+    import base64
+
+    if data is None:
+        return None
+    ending, size = Path(name).suffix.lower(), len(data)
+    kind = IMAGE_TYPES.get(ending)
+    if data.startswith(b"version https://git-lfs"):
+        return {"error": "Git LFS keeps this one somewhere else.", "size": 0}
+    if ending in (".heic", ".heif"):
+        return {"error": NO_HEIC, "size": size}
+    if kind is None or (size > HEAVY_IMAGE and ending != ".svg"):
+        try:
+            small, small_kind = _redrawn(data, max(400, min(side, REDRAWN_SIDE)))
+            if kind is None or len(small) < size:
+                data, kind = small, small_kind
+        except OSError as e:
+            if kind is None:
+                return {"error": f"Couldn't read that picture: {e.strerror}", "size": size}
+    if len(data) > MAX_IMAGE_BYTES:
+        return {"error": "That picture is over 5 MB.", "size": size}
+    url = f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"
+    return {"url": url, "size": size}
+
+
+def _redrawn(picture: Path | bytes, side: int = REDRAWN_SIDE) -> tuple[bytes, str]:
     """(the picture as a JPEG, or as a PNG when parts of it are see-through, its type), at most
     `side` pixels wide and high. OSError when it can't be read, or when it moves."""
     import io
@@ -632,7 +659,7 @@ def _redrawn(target: Path, side: int = REDRAWN_SIDE) -> tuple[bytes, str]:
     from PIL import Image, ImageOps
 
     try:
-        with Image.open(target) as opened:
+        with Image.open(io.BytesIO(picture) if isinstance(picture, bytes) else picture) as opened:
             if getattr(opened, "is_animated", False) and opened.format in ("GIF", "PNG", "WEBP"):
                 raise OSError(0, "it moves")
             opened.draft("RGB", (side, side))  # a big JPEG: read at half or a quarter of its size

@@ -1320,6 +1320,19 @@ window.PhoneCodoh = (() => {
     sheet(`${(DID[t.kind_of] || DID.other)[0]} ${t.title || ""}`, body, { tall: true });
   }
 
+  /* What changed in a file: a picture as it was and as it is, then its lines, or why there's
+     nothing. `args`: of what (staged, commit, orig). */
+  async function changeNodes(path, args, how) {
+    const ask = (what, more = {}) => call("GET", `/api/codoh/${what}?${q({ folder: P.chat.folder, path, ...args, ...more })}`)
+      .catch((e) => ({ error: e.shown ? e.message : "Your computer didn't answer." }));
+    const [d, two] = await Promise.all([ask("diff"), MN.isPicture(path) ? ask("picture") : null]);
+    const text = d && (d.text || d.diff) || "";
+    const lines = /^@@/m.test(text) ? diffBlock(text, how && how(text)) : null;
+    const pair = two && two.ok && (two.before || two.now) ? MN.beforeNow(two, { el, cls: "pc", size: sizeOf }) : null;
+    if (lines || pair) return [pair, lines].filter(Boolean);
+    return [empty(/^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : (d && d.error) || "No difference to show.")];
+  }
+
   function diffBlock(text, { hunk = null } = {}) {
     const lines = el("div", { class: `pc-diff${P.wrap ? " wrap" : ""}` });
     let n = -1;
@@ -2003,19 +2016,20 @@ window.PhoneCodoh = (() => {
       const staged = cur.group === "staged";
       title.replaceChildren(el("b", {}, short(cur.path)), el("small", {}, `${at + 1} of ${list.length} · ${staged ? "staged" : cur.group === "untracked" ? "new file" : "changed"}`));
       body.replaceChildren(skeleton(8));
-      let d;
-      try { d = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: cur.path, staged: staged ? 1 : "" })}`); } catch (e) { d = { error: e.shown ? e.message : "Your computer didn't answer." }; }
-      const text = d && (d.text || d.diff) || "";
-      const why = /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : (d && d.error) || "No difference to show.";
-      const parts = text.split(/^(?=@@)/m).filter((p) => p.startsWith("@@"));  // the computer changes the part you see, wherever it is by then
+      let parts = [];  // the computer changes the part you see, wherever it is by then
       const hunk = (n) => el("span", { class: "pc-hunk-act" },
         el("button", { type: "button", onclick: async () => { await git(staged ? "hunk_unstage" : "hunk_stage", { path: cur.path, index: n, shown: parts[n] }); draw(); } }, staged ? "Unstage" : "Stage"),
         staged ? null : el("button", { type: "button", class: "danger", onclick: async () => { const r = await git("hunk_discard", { path: cur.path, index: n, shown: parts[n] }); undoToast(r); draw(); } }, "Discard"));
+      const change = await changeNodes(cur.path, { staged: staged ? 1 : "", orig: cur.orig }, (text) => {
+        parts = text.split(/^(?=@@)/m).filter((p) => p.startsWith("@@"));
+        return { hunk: cur.group === "untracked" ? null : hunk };
+      });
+      if (list[at] !== cur) return;  // you're at the next one already
       body.replaceChildren(
         el("div", { class: "pc-row pc-diff-actions" },
           el("button", { class: "pc-b small", type: "button", onclick: async () => { await stageFile(cur); pop(); } }, staged ? "Unstage file" : "Stage file"),
           staged ? null : el("button", { class: "pc-b small danger", type: "button", onclick: () => { pop(); discard(cur); } }, "Discard file")),
-        /^@@/m.test(text) ? diffBlock(text, { hunk: cur.group === "untracked" ? null : hunk }) : empty(why));
+        ...change);
     };
     let x0 = null;
     body.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX > 30 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
@@ -2279,10 +2293,7 @@ window.PhoneCodoh = (() => {
   async function commitFile(commit, f) {
     const body = el("div", { class: "pc-scroll pc-diffview" }, skeleton(8));
     push({ node: el("section", { class: "pc-sub" }, header({ title: short(f.path), sub: `${commit.short || commit.hash.slice(0, 7)} · ${f.path}` }), body) });
-    let r;
-    try { r = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: f.path, commit: commit.hash })}`); } catch (e) { r = null; }
-    const text = r && (r.text || r.diff);
-    body.replaceChildren(text ? diffBlock(text) : empty((r && r.error) || "Nothing to show."));
+    body.replaceChildren(...await changeNodes(f.path, { commit: commit.hash }));
   }
 
   /* ---------- Terminal (gated by phone_terminal) ---------- */
