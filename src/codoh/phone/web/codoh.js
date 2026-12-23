@@ -2058,23 +2058,27 @@ window.PhoneCodoh = (() => {
     return box;
   }
 
+  /* The whole file, as it is on the computer, into the phone's share menu (Save to Files, Photos). */
   async function saveFile(path) {
+    const slow = setTimeout(() => toast("Getting it from your computer…"), 800);
+    let file;
     try {
-      const folder = P.chat.folder;
-      let blob;
-      if (IMAGE.test(path)) {
-        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "image" })}`);
-        blob = await (await fetch(r.url)).blob();
-      } else {
-        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
-        if (!r || !r.ok) return toast((r && r.error) || "Couldn't save it.");
-        blob = new Blob([r.text], { type: "text/plain" });
-      }
-      const file = new File([blob], short(path), { type: blob.type });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file] });
-      const a = el("a", { href: URL.createObjectURL(blob), download: short(path) });
+      const blob = await call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, path })}`, undefined, { raw: true, timeout: 300000 });
+      file = new File([blob], short(path), { type: blob.type });
+    } catch (e) { return toast(e.shown ? e.message : "Couldn't save it."); } finally { clearTimeout(slow); }
+    if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
+      const link = URL.createObjectURL(file);
+      const a = el("a", { href: link, download: short(path) });
       document.body.append(a); a.click(); a.remove();
-    } catch (e) { toast("Couldn't save it."); }
+      setTimeout(() => URL.revokeObjectURL(link), 60000);
+      return;
+    }
+    const share = (again) => navigator.share({ files: [file] }).catch((e) => {
+      if (e.name === "AbortError") return;  // closed without choosing
+      // it took a while to get, and a phone only opens this menu right after a tap
+      if (again) toast("Couldn't save it."); else choose(short(path), [{ label: "Save or share", line: "It's here now", icon: "save", run: () => share(true) }]);
+    });
+    share(false);
   }
 
   /* ---------- History ---------- */

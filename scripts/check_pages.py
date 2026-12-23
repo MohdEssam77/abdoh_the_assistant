@@ -847,6 +847,48 @@ async def check_reply(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return [f"Reply to parts: {line}" for line in found]
 
 
+# A phone's share menu, that opens only right after a tap: `__late` says this one isn't.
+SHARE_MENU = """() => {
+  window.__shared = [];
+  window.__late = true;
+  navigator.canShare = () => true;
+  navigator.share = async ({ files }) => {
+    if (window.__late) {
+      window.__late = false;
+      throw new DOMException("no tap", "NotAllowedError");
+    }
+    window.__shared.push([files[0].name, await files[0].text()]);
+  };
+}"""
+
+
+async def check_phone_save(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Save to phone gives the share menu the file as it is; when that came too long after the
+    tap for a phone to open it, a button does."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+        await page.evaluate(SHARE_MENU)
+        try:
+            await page.locator("#pc-thread .pc-file-link", has_text="useTheme.ts").first.click()
+            await page.locator(".pc-viewer .pc-ln").first.wait_for()
+            await page.get_by_label("File actions").click()
+            await page.get_by_role("button", name="Save to phone").click()
+            await page.get_by_role("button", name="Save or share").click()
+            await page.wait_for_timeout(200)
+            shared = await page.evaluate("window.__shared")
+            if shared != [["useTheme.ts", "// demo file"]]:
+                found.append(f"the share menu got {shared}")
+        except PageTimeout as error:
+            found.append(f"stopped: {str(error).splitlines()[0]}")
+        await context.close()
+    return [f"Codoh's phone app, saving a file: {line}" for line in found]
+
+
 async def check_box_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A message sent by a button (a suggestion, Try again) leaves what you're writing alone."""
     found: list[str] = []
@@ -1502,6 +1544,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_dictation_sent,
             check_phone_new_chat,
             check_phone_commit,
+            check_phone_save,
             check_phone_storage,
             check_phone_quick_back,
             check_quick_switch,

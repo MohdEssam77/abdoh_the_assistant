@@ -1471,6 +1471,11 @@ class Codoh:
 
         return workspace.read_image(Path(str(folder or "")), path)
 
+    def whole_file(self, folder: str, path: str) -> dict:
+        from codoh.engine import workspace
+
+        return workspace.whole_file(Path(str(folder or "")), path)
+
     def read_file(self, folder: str, path: str, line: int = 1, outside: bool = False) -> dict:
         """The whole file, `line` the one to show first. `outside`: the computer's Preview may
         open a full path elsewhere (never the phone)."""

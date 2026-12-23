@@ -170,6 +170,7 @@
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
+    if (p === "/api/codoh/raw") return new Blob([DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {
       const file = arg("path");
       if (arg("as") === "doc") return { ok: true, text: "# Portfolio\n\nStandalone Codoh Phone PWA demo." };

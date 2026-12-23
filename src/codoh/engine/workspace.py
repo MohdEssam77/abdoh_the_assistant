@@ -6,6 +6,7 @@ a link or tree request can never read files outside the workspace.
 
 from __future__ import annotations
 
+import mimetypes
 import os
 import shutil
 import subprocess
@@ -471,6 +472,7 @@ IMAGE_TYPES = {
     ".ico": "image/x-icon",
     ".avif": "image/avif",
 }
+MAX_WHOLE_BYTES = 200 * 1024 * 1024  # a file saved to the phone
 
 
 def read_document(folder: Path, path: str, outside: bool = False) -> dict:
@@ -522,3 +524,20 @@ def read_image(folder: Path, path: str) -> dict:
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that picture: {e.strerror or e}"}
     return {"ok": True, "url": f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"}
+
+
+def whole_file(folder: Path, path: str) -> dict:
+    """A project file as it is, for the phone to save: {ok, file, name, type, size}."""
+    root = Path(folder).resolve()
+    target = resolve_inside(root, path)
+    if target is None or not target.is_file():
+        return {"ok": False, "error": "That file wasn't found in this project."}
+    try:
+        size = target.stat().st_size
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
+    if size > MAX_WHOLE_BYTES:
+        return {"ok": False, "error": f"That file is too big for the phone ({size >> 20} MB)."}
+    kind = IMAGE_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0]
+    kind = kind or "application/octet-stream"
+    return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}
