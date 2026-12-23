@@ -1083,6 +1083,9 @@ class Brain(ABC):
         except Exception:
             return ""
 
+    def forget(self) -> None:  # noqa: B027 - optional hook
+        """The user deleted today's conversation: one it keeps itself starts over."""
+
     def close(self) -> None:  # noqa: B027 - optional hook
         """Let go of anything kept open (a Claude Code process)."""
 

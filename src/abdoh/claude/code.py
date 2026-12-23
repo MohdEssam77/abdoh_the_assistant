@@ -523,6 +523,11 @@ class ClaudeCodeBrain(Brain):
         if self._keep_warm:
             self.warm_up()  # a fresh, empty one, ready for the next question
 
+    def forget(self) -> None:
+        with self._lock:
+            if self._session is not None:
+                self._session.turns = self.MAX_TURNS  # as if full: the next request starts anew
+
     def warm_up(self) -> None:
         """Start Claude Code now, in the background, so the next question doesn't wait for it."""
 

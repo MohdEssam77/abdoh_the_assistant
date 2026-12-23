@@ -4450,6 +4450,9 @@ class Daemon:
             self.jobs.remove(str(value or ""))
         elif kind == "stop_watch_for":  # the window's Stop on something watched: its id
             self.watching.remove(str(value or ""))
+        elif kind == "forget_today":  # the Memory page deleted today's conversation
+            self.router.forget_today()
+            self.bus.emit("chat_clear")
         elif kind == "listen":
             self.push_to_talk()  # the window's Talk button
         elif kind == "voice":

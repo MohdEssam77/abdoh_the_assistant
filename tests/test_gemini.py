@@ -407,6 +407,10 @@ def test_the_plan_says_when_it_starts_a_new_conversation(tmp_path):
     assert brain.fresh
     ask()
     assert not brain.fresh and len(fake.asked("session/new")) == 3
+    brain.forget()  # today's conversation was deleted
+    assert brain.fresh
+    ask()
+    assert not brain.fresh and len(fake.asked("session/new")) == 4
     brain.close()
 
 

@@ -184,6 +184,9 @@ class UiState:
                     self._mails.pop(next(iter(self._mails)))
                 value = mail_card(value)
                 self._history.append(f"{MAIL_MARK}{key}\x00{json.dumps(value)}")
+            elif kind == "chat_clear":  # today's conversation was deleted (the Memory page)
+                self._history.clear()
+                kind = "clear"
             elif kind == "watching":
                 self._watching = [dict(w) for w in value or []]
             elif kind == "away":
@@ -639,11 +642,16 @@ class AppApi:
             when = date.fromisoformat(str(day))
         except ValueError:
             return {"ok": False, "error": "That day isn't kept."}
-        self._conversations().delete_day(when)
+        kept = self._conversations()
+        kept.delete_day(when)
+        if when == kept.today():  # also from the chat, and the AI doesn't know it any more
+            self._bus.request("forget_today")
         return {"ok": True}
 
     def forget_conversations(self) -> dict:
-        return {"ok": True, "days": self._conversations().forget_all()}
+        days = self._conversations().forget_all()
+        self._bus.request("forget_today")
+        return {"ok": True, "days": days}
 
     def _roles_store(self):
         from abdoh.roles.store import RoleStore

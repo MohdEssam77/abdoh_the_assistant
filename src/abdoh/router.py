@@ -2513,6 +2513,15 @@ class Router:
         day.append((self._today(), request, answer))
         del day[:-200]
 
+    def forget_today(self) -> None:
+        """Today's conversation was deleted: the AI isn't told it any more, nor goes on with it."""
+        self._day = []
+        self.last_turn = None
+        self.last_reply = ""
+        forget = getattr(self.brain, "forget", None)
+        if forget is not None:
+            forget()
+
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""

@@ -263,6 +263,40 @@ def test_the_memory_page_lists_opens_and_deletes_days(tmp_path, monkeypatch):
     assert api.conversations()["days"] == []
 
 
+def test_deleting_today_empties_the_chat_and_the_ai_forgets_it(tmp_path, monkeypatch):
+    """The Memory page deleted today's conversation, but the AI still knew it and it stayed in
+    the chat."""
+    from abdoh.phone.hub import PhoneHub
+    from abdoh.ui.api import AppApi, UiState
+
+    monkeypatch.setattr("abdoh.conversations.datetime", FrozenDatetime)
+    bus, state = Bus(), UiState()
+    api = AppApi(bus, state, Config(app_dir=tmp_path))
+    kept(tmp_path / FOLDER, NOW - timedelta(days=4)).add("a", "b")
+    kept(tmp_path / FOLDER).add("my secret", "Okay.")
+    assert api.delete_conversation_day("2026-11-21") == {"ok": True}
+    assert bus.next_request(0) is None  # an earlier day: the chat stays
+    assert api.delete_conversation_day("2026-11-25") == {"ok": True}
+    assert bus.next_request(0) == ("forget_today", None)
+    api.forget_conversations()
+    assert bus.next_request(0) == ("forget_today", None)
+
+    daemon, _ = daemon_with(tmp_path, [])
+    forgot, seen = [], []
+    daemon.router.forget_today = lambda: forgot.append(True)
+    daemon.bus.listen(lambda kind, value: seen.append(kind))
+    daemon.handle_request("forget_today", None)
+    assert forgot == [True] and seen == ["chat_clear"]
+    hub = PhoneHub(bus)
+    for shown in (state.feed, hub.take):
+        shown("history", "You: my secret")
+        shown("chat_clear", None)
+    assert state.snapshot()["history"] == [] == hub.state()["history"]
+    assert [e["type"] for e in hub.events(0, wait=0)["events"]] == ["history", "clear"]
+    state.feed("chat_clear", None)
+    assert state.drain() == [("clear", None)]  # as at the start of a new day
+
+
 class FrozenDatetime(datetime):
     @classmethod
     def now(cls, tz=None):

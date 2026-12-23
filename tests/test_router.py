@@ -495,6 +495,17 @@ def test_the_whole_day_is_context_and_a_new_day_starts_afresh(learning):
     assert router.brain.asked[-1][0] == "tell me about Paris"  # a new day
 
 
+def test_a_deleted_conversation_isnt_told_to_the_ai(learning):
+    router, _, _ = learning
+    forgot = []
+    router.brain = FakeBrain(["Okay."])
+    router.brain.forget = lambda: forgot.append(True)
+    text_of(router.handle("my code is 1234"))
+    router.forget_today()
+    text_of(router.handle("what's my code?"))
+    assert router.brain.asked[1][0] == "what's my code?" and forgot == [True]
+
+
 def test_the_next_ai_is_told_the_day_in_the_middle_of_a_request(learning):
     from abdoh.claude.chain import ChainBrain
     from abdoh.claude.code import limit_error

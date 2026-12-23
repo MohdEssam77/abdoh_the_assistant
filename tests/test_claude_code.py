@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from abdoh.claude.brain import BrainError
+from abdoh.claude.chain import ChainBrain
 from abdoh.claude.code import (
     FAILED,
     FILE_TOOLS,
@@ -857,6 +858,22 @@ def test_claude_codes_commands_may_run_long(monkeypatch):
     assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "600000"
     monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", "5000")  # the user's own choice stays
     assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "5000"
+
+
+def test_a_deleted_conversation_starts_over(tmp_path):
+    popen = FakePopen(turn("One."), turn("Two."))
+    brain = make_brain(tmp_path, popen)
+    brain.forget()  # none yet
+    "".join(brain.stream("my code is 1234"))
+    ChainBrain(["code"], lambda account: brain).forget()  # (its account wasn't asked yet)
+    assert not brain.fresh
+    chain = ChainBrain(["code"], lambda account: brain)
+    chain.link("code")
+    chain.forget()
+    assert brain.fresh
+    "".join(brain.stream("what's my code?"))
+    assert len(popen.calls) == 2  # a new Claude Code
+    brain.close()
 
 
 def test_it_says_when_the_next_request_starts_a_new_conversation(tmp_path):

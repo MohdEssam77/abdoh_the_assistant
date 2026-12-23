@@ -77,9 +77,9 @@ SAID_KEPT = 12
 # phone does: the reply goes on, it stops, the call ends, or it stops and this is asked instead.
 OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
-    {"history", "history_replace", "status", "activity", "claude", "mode", "phone_say",
-     "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step", "phone_image",
-     "phone_note", "phone_file", "board", "board_picture", "phone_live",
+    {"history", "history_replace", "chat_clear", "status", "activity", "claude", "mode",
+     "phone_say", "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step",
+     "phone_image", "phone_note", "phone_file", "board", "board_picture", "phone_live",
      "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify",
      "away"}
 )  # fmt: skip
@@ -311,6 +311,8 @@ class PhoneHub:
                     self._history.append(line)
                     self._lines += 1
             self._add({"type": "history_replace", "line": line})
+        elif kind == "chat_clear":
+            self._clear()
         elif kind == "status":
             self._status = str(value or "")
             self._add({"type": "status", "text": self._status})
@@ -464,11 +466,14 @@ class PhoneHub:
         today = self._today()
         if today != self._day:
             self._day = today
-            with self._cond:
-                self._history.clear()
-                self._lines = 0
-                self._shown.clear()
-            self._add({"type": "clear"})
+            self._clear()
+
+    def _clear(self) -> None:
+        with self._cond:
+            self._history.clear()
+            self._lines = 0
+            self._shown.clear()
+        self._add({"type": "clear"})
 
     def _turn_starts(self, text: str) -> None:
         """The request with this text is being answered now (under self._cond)."""

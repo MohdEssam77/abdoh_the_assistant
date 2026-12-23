@@ -410,6 +410,10 @@ class ChainBrain(Brain):
                 return stop
         return None
 
+    def forget(self) -> None:
+        for brain in self._each():
+            brain.forget()
+
     def warm_up(self) -> None:
         warm = getattr(self.current, "warm_up", None)
         if warm:

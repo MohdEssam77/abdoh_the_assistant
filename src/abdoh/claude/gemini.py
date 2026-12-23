@@ -537,6 +537,9 @@ class GeminiPlanBrain(Brain):
         self._session = self._main_sid
         return self._main_sid, self._main_turns == 0
 
+    def forget(self) -> None:
+        self._main_turns = self.MAX_TURNS  # as if full: the next request starts a new one
+
     def _reset_main_session(self) -> None:
         self._main_sid = ""
         self._main_turns = 0
