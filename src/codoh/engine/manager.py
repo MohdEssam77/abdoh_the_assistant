@@ -2491,7 +2491,7 @@ class Codoh:
                 ]
             pointed = codoh_mentions.find(chat.data["folder"], said)
             if pointed:
-                user_fields["mentions"] = codoh_mentions.for_item(pointed)
+                user_fields["mentions"] = codoh_mentions.for_item(pointed, said)
             chat.add("user", **user_fields)
             self._name_first(chat, text)
             self._save(chat)
@@ -2546,7 +2546,7 @@ class Codoh:
             ]
         pointed = codoh_mentions.find(chat.data["folder"], text)
         if pointed:
-            user_fields["mentions"] = codoh_mentions.for_item(pointed)
+            user_fields["mentions"] = codoh_mentions.for_item(pointed, text)
         return chat.add("user", **user_fields)
 
     def _files_of(self, chat: Chat, item: dict) -> list[dict]:

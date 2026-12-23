@@ -59,6 +59,18 @@ def test_mentions_finds_files_folders_ranges_and_blocks_traversal(tmp_path: Path
     assert "src/ (a folder)" in appendix
 
 
+def test_a_mention_after_an_emoji_is_where_the_page_looks_for_it(tmp_path: Path):
+    """JavaScript counts an emoji as two characters: the file chip was gone after one."""
+    (tmp_path / "app.py").write_text("line1\n", encoding="utf-8")
+    text = "👍🎉 now @app.py:1 please"
+    (kept,) = mentions.for_item(mentions.find(tmp_path, text), text)
+    page = text.encode("utf-16-le")  # the text as the page has it, two bytes a character
+    assert page[2 * kept["at"] : 2 * (kept["at"] + kept["length"])].decode("utf-16-le") == (
+        "@app.py:1"
+    )
+    assert (kept["path"], kept["kind"], kept["start"], kept["end"]) == ("app.py", "file", 1, 1)
+
+
 def test_questions_extract_and_text_ask_flow_in_manager(world):
     raw = (
         "Before I proceed, please pick:\n"
