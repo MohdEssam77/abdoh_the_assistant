@@ -287,13 +287,48 @@
   const inline = (text) => MD.inline(text, {
     plain: linkifyPlain,
     code: codeText,
-    image: (to, alt) => { const ref = parseFileRef(to); return ref ? fileLink(ref.path, ref.line, alt, ref.end) : alt; },
+    image: (to, alt) => answerPicture(to, alt),
     link: (to, label) => {
       if (/^https?:\/\//i.test(to)) return webLink(to, label);
       const ref = parseFileRef(to);
       return ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "", ref.end) : el("span", {}, label);
     },
   });
+
+  /* A picture an agent put in its answer: small, in a frame as high before it's there as after,
+     so nothing jumps; a click opens it in Preview. It's asked for once it's in view. One on the
+     web is only a link: loading it would tell its server what's being read here, and an answer can
+     be made to say anything. */
+  const inView = new IntersectionObserver((seen) => seen.forEach((e) => {
+    if (e.isIntersecting) { inView.unobserve(e.target); e.target._load(); }
+  }), { rootMargin: "600px", scrollMargin: "600px" });
+  function answerPicture(to, alt) {
+    if (/^https?:\/\//i.test(to)) return el("a", { href: "#", title: to, onclick: (e) => { e.preventDefault(); call("open_link", to); } }, alt || to);
+    let path = to;
+    try { path = decodeURIComponent(to); } catch (e) { /* a % in its name */ }
+    path = toRelPath(path);
+    const kept = keptPictures.findIndex((x) => x._path === path);
+    if (kept >= 0) return keptPictures.splice(kept, 1)[0];
+    const name = alt || path.split("/").pop(), folder = C.chat ? C.chat.folder : "";
+    const pic = el("button", { class: "cx-md-pic", type: "button", title: `Open ${path}`, onclick: (e) => { e.stopPropagation(); openFilePreview(path, 1); } });
+    const gone = (why) => { pic.classList.add("gone"); pic.replaceChildren(`[${name}: ${why}]`); };
+    pic._path = path;
+    pic._load = async () => {
+      const r = await call("codoh_read_image", folder, path, true);
+      if (r && r.ok) pic.append(el("img", { src: r.url, alt: name, draggable: "false", onerror: () => gone("it can't be shown") }));
+      else gone((r && r.error) || "not found");
+    };
+    inView.observe(pic);
+    return pic;
+  }
+
+  /* More of an answer came: it's written again, with the same nodes for its pictures (new ones would blink). */
+  let keptPictures = [];
+  function rewrite(body, text) {
+    keptPictures = [...body.querySelectorAll(".cx-md-pic")];
+    body.replaceChildren(markdown(text));
+    keptPictures = [];
+  }
 
   /* A model's Markdown (markdown.js parses it; lists nest and keep their numbers). */
   function markdown(text) {
@@ -6331,7 +6366,7 @@
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
         if (body) {
-          body.replaceChildren(markdown(item.text));
+          rewrite(body, item.text);
           const pane = node.closest(".cx-stage-board .cx-step");
           if (pane) touchedPanes.add(pane);
           continue;

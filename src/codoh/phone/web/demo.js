@@ -243,6 +243,17 @@ export function useTheme() {
       change(body.id, { id: `u${d.rev + 1}`, kind: "user", text: body.text, attachments: body.attachments || [] });
       d.running = true;
       d.status = "Thinking";
+      if (/screenshot/i.test(body.text)) {  // an answer with a picture, a word at a time
+        const words = "Here's the page as it is now:\n\n![The home page in the dark](shots/home-dark.png)\n\nThe toggle is at the top right, and your choice is kept.".split(" ");
+        const ai = { id: `a${d.rev + 1}`, kind: "assistant", by: CLAUDE, text: "" };
+        const step = () => {
+          ai.text += (ai.text ? " " : "") + words.shift();
+          if (!words.length) d.running = false;
+          change(body.id, { ...ai });
+          if (words.length) setTimeout(step, 120);
+        };
+        setTimeout(step, 200);
+      }
       return { ok: true };
     }
     if (p === "/api/codoh/output") return { ok: true, output: LINT };  // a step was opened

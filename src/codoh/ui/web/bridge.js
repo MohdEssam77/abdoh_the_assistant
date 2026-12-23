@@ -432,12 +432,15 @@ function demoRoute(chat, text, route) {
   function demoReply(chat, text) {
     chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
     const ai = item("assistant", { by: byOf(chat), text: "" });
-    const words = `Sure. I'll start by looking at where the settings live, then make the change.`.split(" ");
+    const shot = /screenshot/i.test(text);  // an answer with a picture in it
+    const words = (shot ? "Here's the week view as it is now:\n\n![The week view](docs/forecast.png)\n\nThe temperatures are above their days again, and a day without data shows a dash. Shall I put it in the README too?"
+      : `Sure. I'll start by looking at where the settings live, then make the change.`).split(" ");
     let i = 0;
     const step = () => {
       if (!chat.running) return;
       if (i === 0) chat.items.push(ai);
       if (i < words.length) { ai.text += (i ? " " : "") + words[i++]; touch(chat, ai); chat.status = "Writing"; setTimeout(step, 70); return; }
+      if (shot) { chat.running = false; chat.status = ""; chat.items.push(item("done", { seconds: 6 })); return; }
       const read = tool("read", "src/settings.ts", { status: "running" });
       chat.items.push(read); chat.status = "Reading src/settings.ts";
       setTimeout(() => {

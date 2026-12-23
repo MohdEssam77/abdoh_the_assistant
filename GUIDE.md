@@ -1058,6 +1058,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   one all of it again; Ctrl and the mouse wheel (or **−** and **+**) zoom, a drag moves it. Its
   size is below it. An SVG has **Preview** and **Source**. iPhone photos in HEIC can't be shown:
   save them as JPEG or PNG.
+- **Pictures in an answer**: when an agent puts a picture of the project (a screenshot, a chart)
+  in its answer, you see it there, small, on the computer and the phone; a click opens it whole.
+  One on the web is only shown as a link, as loading it would tell its server what you read.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each
   part with who did it. An agent that worked on the chat before goes on in its own session and
   is told only what happened since. Chats from before are kept as they were.

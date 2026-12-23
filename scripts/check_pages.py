@@ -1207,6 +1207,63 @@ async def check_phone_picture(browser, gate: asyncio.Semaphore, at: dict[str, st
     return [f"Codoh's phone app, a photo: {line}" for line in found]
 
 
+async def check_answer_picture(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A picture in an answer: its frame is as high before it's there as after, it's the same one
+    when the rest of the answer has come (it didn't blink), and a click opens it."""
+    ways = (
+        ("Codoh", "codoh", (1500, 860), ".cx-md-pic", "#cx-input", ".cx-pic-foot"),
+        ("Codoh's phone", "codoh_phone", (390, 844), ".pc-md-pic", "#pc-input", ".pc-img"),
+    )
+
+    async def one(name, page_of, size, frame, box, opened) -> list[str]:
+        found: list[str] = []
+        async with gate:
+            view = {"width": size[0], "height": size[1]}
+            context = await browser.new_context(viewport=view)
+            page = await context.new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            chat = "demo-1" if page_of == "codoh" else "c2"
+            await page.goto(f"{at[page_of]}?demo&chat={chat}", wait_until="networkidle")
+            try:
+                await page.evaluate(FRAME_HEIGHTS, frame)
+                await page.locator(box).fill("Show me a screenshot")
+                if page_of == "codoh":
+                    await page.keyboard.press("Enter")
+                else:
+                    await page.locator("#pc-send").click()
+                await page.wait_for_function(
+                    f"document.querySelector('{frame} img')?.naturalWidth > 0"
+                )
+                await page.evaluate(f"document.querySelector('{frame} img').first = true")
+                await page.get_by_text(re.compile("README too|choice is kept")).wait_for()
+                if not await page.evaluate(f"document.querySelector('{frame} img').first"):
+                    found.append("it's drawn anew with each word that comes")
+                heights = await page.evaluate("[...new Set(window.__heights)]")
+                if len(heights) != 1 or heights[0] < 100:
+                    found.append(f"its frame changes its height ({heights})")
+                await page.locator(frame).click()
+                await page.locator(opened).first.wait_for()
+            except PageTimeout as error:
+                found.append(f"stopped: {str(error).splitlines()[0]}")
+            await context.close()
+        return [f"{name}, a picture in an answer: {line}" for line in found]
+
+    return sum(await asyncio.gather(*(one(*way) for way in ways)), [])
+
+
+# The height of the first picture's frame, as often as the page is drawn.
+FRAME_HEIGHTS = """(frame) => {
+  window.__heights = [];
+  const look = () => {
+    const pic = document.querySelector(frame);
+    if (pic) window.__heights.push(Math.round(pic.getBoundingClientRect().height));
+    requestAnimationFrame(look);
+  };
+  look();
+}"""
+
+
 # A phone's share menu, that opens only right after a tap: `__late` says this one isn't.
 SHARE_MENU = """() => {
   window.__shared = [];
@@ -2266,6 +2323,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_header_words,
             check_changes_steady,
             check_phone_picture,
+            check_answer_picture,
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,

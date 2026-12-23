@@ -1181,7 +1181,9 @@ window.PhoneCodoh = (() => {
       let known = blockNodes.get(b.key);
       if (!known || known.sig !== sig) {
         const open = known && known.node.tagName === "DETAILS" && known.node.open;
+        keptPictures = known ? [...known.node.querySelectorAll(".pc-md-pic")] : [];  // more words came: its pictures don't blink
         known = { sig, node: blockNode(b) };
+        keptPictures = [];
         if (open) known.node.open = true;
         blockNodes.set(b.key, known);
       }
@@ -1428,10 +1430,38 @@ window.PhoneCodoh = (() => {
       el("span", {}, el("b", {}, `Step ${item.n} of ${item.of} · ${item.name || ""}`), el("small", {}, item.summary || item.error || item.task || "")));
   }
 
-  function markdown(text) {
+  /* A picture in an answer (or in the document `from`): small, in a frame as high before it's
+     there as after, so nothing jumps; a tap opens it. It's asked for once it's nearly on the
+     screen. One on the web is only a link: loading it would tell its server what's read here. */
+  let keptPictures = [];  // of an answer drawn again: the same nodes, or they'd blink
+  const inView = new IntersectionObserver((seen) => seen.forEach((e) => {
+    if (e.isIntersecting) { inView.unobserve(e.target); e.target._load(); }
+  }), { rootMargin: "600px", scrollMargin: "600px" });
+  function smallPicture(to, alt, from) {
+    if (/^https?:\/\//i.test(to)) return el("a", { href: to, target: "_blank", rel: "noopener" }, alt || to);
+    let path = to;
+    try { path = decodeURIComponent(to); } catch (e) { /* a % in its name */ }
+    path = from ? (MN.resolveLink(from, to) || { path }).path : path.replace(/^file:\/\/\//i, "").replace(/\\/g, "/").replace(/^\.\//, "");
+    const kept = keptPictures.findIndex((x) => x._path === path);
+    if (kept >= 0) return keptPictures.splice(kept, 1)[0];
+    const name = alt || short(path);
+    const pic = el("button", { class: "pc-md-pic", type: "button", "aria-label": `Open ${name}`, onclick: () => openFile(path) });
+    const gone = (why) => { pic.classList.add("gone"); pic.disabled = true; pic.replaceChildren(`[${name}: ${why}]`); };
+    pic._path = path;
+    pic._load = async () => {
+      try {
+        const url = await pictureOf(path, 1000);
+        pic.append(el("img", { src: url, alt: name, onload: () => URL.revokeObjectURL(url), onerror: () => gone("it can't be shown") }));
+      } catch (e) { gone(e.shown ? e.message : "your computer didn't answer"); }
+    };
+    inView.observe(pic);
+    return pic;
+  }
+
+  function markdown(text, from = "") {
     const box = el("div", { class: "pc-md" });
     if (!MD) { box.textContent = text; return box; }
-    box.append(MD.render(MD.parse(text), { tableClass: "pc-table", heading: (l) => `h${Math.min(l + 2, 6)}`, code: codeBlock, inline: (t) => MD.inline(t) }));
+    box.append(MD.render(MD.parse(text), { tableClass: "pc-table", heading: (l) => `h${Math.min(l + 2, 6)}`, code: codeBlock, inline: (t) => MD.inline(t, { image: (to, alt) => smallPicture(to, alt, from) }) }));
     for (const code of box.querySelectorAll("code")) {
       if (code.closest("pre")) continue;
       const m = /^([\w./\\-]+\.\w{1,8})(?::(\d+))?$/.exec(code.textContent.trim());
@@ -2042,19 +2072,19 @@ window.PhoneCodoh = (() => {
   }
 
   const sizeOf = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-  /* A picture of the project, in the size this screen shows: a link to it, here on the phone.
-     The last few are kept in its memory. */
-  const pictures = [];
-  async function pictureOf(path) {
-    const side = Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1));
-    const blob = await call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, path, side })}`, undefined, { raw: true, timeout: 60000 });
-    pictures.push(URL.createObjectURL(blob));
-    while (pictures.length > 12) URL.revokeObjectURL(pictures.shift());
-    return pictures[pictures.length - 1];
-  }
+  /* A file of the project as it is; a picture (`side`) no bigger than that many pixels. `chat`:
+     a picture from elsewhere on the computer comes too when an answer in this chat shows it. */
+  const wholeFile = (path, side = "", timeout = 60000) =>
+    call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, chat: P.chatId, path, side })}`, undefined, { raw: true, timeout });
+  const pictureOf = async (path, side) => URL.createObjectURL(await wholeFile(path, side));
 
-  /* It fits the screen; a tap shows it at its full size, there, and again all of it. */
-  function pictureView(path, url) {
+  /* It fits the screen; a tap shows it at its full size, there, and again all of it. The last few
+     stay in the phone's memory (to save one with a long press). */
+  const pictures = [];
+  async function pictureView(path) {
+    const url = await pictureOf(path, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
+    pictures.push(url);
+    if (pictures.length > 12) URL.revokeObjectURL(pictures.shift());
     const img = el("img", { class: "pc-img", src: url, alt: short(path), onclick: (e) => {
       const was = img.getBoundingClientRect(), [fx, fy] = [(e.clientX - was.left) / was.width, (e.clientY - was.top) / was.height];
       img.classList.toggle("full");
@@ -2101,7 +2131,7 @@ window.PhoneCodoh = (() => {
     push(view);
     const folder = P.chat.folder;
     try {
-      if (MN.isPicture(path)) return body.replaceChildren(pictureView(path, await pictureOf(path)));
+      if (MN.isPicture(path)) return body.replaceChildren(await pictureView(path));
       if (MARKDOWN.test(path)) {
         const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
         if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
@@ -2109,7 +2139,7 @@ window.PhoneCodoh = (() => {
         let mode = store.get("mdView", "preview");
         const draw = () => {
           seg.replaceChildren(...[["preview", "Preview"], ["source", "Source"]].map(([k, label]) => el("button", { class: k === mode ? "on" : "", type: "button", onclick: () => { mode = k; store.set("mdView", k); draw(); } }, label)));
-          body.replaceChildren(mode === "preview" ? el("article", { class: "pc-doc" }, markdown(r.text)) : codeLines(r.text.split("\n"), "markdown", 1, 0));
+          body.replaceChildren(mode === "preview" ? el("article", { class: "pc-doc" }, markdown(r.text, path)) : codeLines(r.text.split("\n"), "markdown", 1, 0));
         };
         seg.hidden = false;
         return draw();
@@ -2163,7 +2193,7 @@ window.PhoneCodoh = (() => {
     const slow = setTimeout(() => toast("Getting it from your computer…"), 800);
     let file;
     try {
-      const blob = await call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, path })}`, undefined, { raw: true, timeout: 300000 });
+      const blob = await wholeFile(path, "", 300000);
       file = new File([blob], short(path), { type: blob.type });
     } catch (e) { return toast(e.shown ? e.message : "Couldn't save it."); } finally { clearTimeout(slow); }
     if (!navigator.canShare || !navigator.canShare({ files: [file] })) {

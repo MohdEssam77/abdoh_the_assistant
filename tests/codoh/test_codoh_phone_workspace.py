@@ -67,8 +67,8 @@ class WorkspaceFakeManager:
     def read_image(self, folder: str, path: str) -> dict:
         return {"ok": True, "url": "data:image/png;base64,iVBORw0KGgo="}
 
-    def whole_file(self, folder: str, path: str, side: int = 0) -> dict:
-        return workspace.whole_file(Path(folder), path, side)
+    def whole_file(self, folder: str, path: str, side: int = 0, chat_id: str = "") -> dict:
+        return workspace.whole_file(Path(folder), path, side, outside=chat_id == "c1")
 
     def git_op(self, folder: str, repo: str, op: str, args: dict) -> dict:
         self.git_calls.append((folder, repo, op, args))
@@ -271,5 +271,8 @@ def test_a_saved_file_is_the_whole_file_whatever_it_is(tmp_path):
     text = ask("log.txt")
     assert text.type == "text/plain" and text.size == len(long)
     assert ask("../secret.txt").status == 404 and ask("gone.txt").status == 404
+    Image.new("RGB", (9, 9)).save(tmp_path / "shot.png")  # one an answer in that chat shows
+    assert ask(f"{tmp_path / 'shot.png'}&chat=c1").status == 200
+    assert ask(str(tmp_path / "shot.png")).status == 404
     assert ask("secret.txt", tmp_path).status == 403  # not a folder Codoh works in
     assert srv.app.handle("GET", "/api/codoh/raw?path=log.txt", {}).status == 401

@@ -9,9 +9,11 @@ from __future__ import annotations
 import codecs
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
 
 from abdoh_core.files import decode
 from codoh.engine import git as codoh_git
@@ -572,12 +574,30 @@ def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> di
     return {"ok": True, "url": url, "path": where, "size": size, "external": external}
 
 
-def whole_file(folder: Path, path: str, side: int = 0) -> dict:
+_SHOWN = re.compile(r"!\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)")
+
+
+def shows(text: str, path: str) -> bool:
+    """Whether an agent's answer shows the picture `path` (![what](path)), however it wrote it."""
+
+    def plain(name: str) -> str:
+        name = unquote(name.strip("<>")).replace("\\", "/").lower()
+        return name.removeprefix("file:///")
+
+    return plain(path) in {plain(found) for found in _SHOWN.findall(text)}
+
+
+def whole_file(folder: Path, path: str, side: int = 0, outside: bool = False) -> dict:
     """A project file as it is, for the phone to save: {ok, file, name, type, size}. With `side`,
     a picture to look at: a heavy one is made at most that many pixels wide and high ({data}
-    instead of {file}), as no more fits the phone's screen."""
+    instead of {file}), as no more fits the phone's screen. `outside`: a full path to a picture
+    elsewhere is fine too."""
     root = Path(folder).resolve()
     target = resolve_inside(root, path)
+    if target is None and outside:
+        target = outside_file(path, root)
+        if target is not None and target.suffix.lower() not in {*IMAGE_TYPES, *OTHER_IMAGES}:
+            target = None
     if target is None or not target.is_file():
         return {"ok": False, "error": "That file wasn't found in this project."}
     try:

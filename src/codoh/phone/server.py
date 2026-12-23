@@ -154,7 +154,8 @@ class CodohPhoneApp(PhoneHTTPBase):
         folder = desk.known_folder(self.manager, str(query.get("folder") or ""))
         side = str(query.get("side") or "")
         side = int(side) if side.isdecimal() else 0
-        got = self.manager.whole_file(folder, str(query.get("path") or ""), side)
+        path, chat = str(query.get("path") or ""), str(query.get("chat") or "")
+        got = self.manager.whole_file(folder, path, side, chat)
         if not got["ok"]:
             return error(404, got["error"])
         how = f"attachment; filename*=UTF-8''{quote(got['name'])}"

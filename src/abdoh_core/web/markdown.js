@@ -218,23 +218,23 @@
   /* Inline marks: `code`, **bold**, *italic*, ~~gone~~, [links](…), bare https links. */
   function inline(text, opts = {}) {
     const out = document.createDocumentFragment();
-    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![\w*])\*[^*\s][^*\n]*\*|(?<!\w)_[^_\s][^_\n]*_(?!\w)|!?\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?<![\w*])\*[^*\s][^*\n]*\*|(?<!\w)_[^_\s][^_\n]*_(?!\w)|!?\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"]*")?\)|<https?:\/\/[^\s<>]+>|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
     const plain = opts.plain || ((s) => s);
     let at = 0;
     const src = String(text || "");
     for (const m of src.matchAll(re)) {
       if (m.index > at) out.append(plain(src.slice(at, m.index)));
-      const t = m[0];
+      const t = m[0], to = (m[2] || "").replace(/^<(.*)>$/, "$1");  // (<a path with spaces.png>)
       if (t.startsWith("`")) out.append(opts.code ? opts.code(t.slice(1, -1)) : h("code", { class: "md-code" }, t.slice(1, -1)));
       else if (t.startsWith("**") || t.startsWith("__")) out.append(h("strong", {}, inline(t.slice(2, -2), opts)));
       else if (t.startsWith("~~")) out.append(h("del", {}, inline(t.slice(2, -2), opts)));
       else if (t.startsWith("*") || t.startsWith("_")) out.append(h("em", {}, inline(t.slice(1, -1), opts)));
       else if (t.startsWith("![")) {
         const alt = t.slice(2, t.indexOf("]"));
-        out.append(opts.image ? opts.image(m[2], alt) : alt);
+        out.append(opts.image ? opts.image(to, alt) : alt);
       } else if (t.startsWith("[")) {
         const label = t.slice(1, t.indexOf("]"));
-        out.append(opts.link ? opts.link(m[2], label) : h("a", { href: m[2], target: "_blank", rel: "noopener" }, label));
+        out.append(opts.link ? opts.link(to, label) : h("a", { href: to, target: "_blank", rel: "noopener" }, label));
       } else {
         const url = t.startsWith("<") ? t.slice(1, -1) : t;  // <https://…>: an autolink
         out.append(opts.link ? opts.link(url, url) : h("a", { href: url, target: "_blank", rel: "noopener" }, url));

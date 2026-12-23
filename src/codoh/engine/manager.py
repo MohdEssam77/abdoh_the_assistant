@@ -1510,10 +1510,21 @@ class Codoh:
 
         return workspace.read_image(Path(str(folder or "")), path, **how)
 
-    def whole_file(self, folder: str, path: str, side: int = 0) -> dict:
+    def whole_file(self, folder: str, path: str, side: int = 0, chat_id: str = "") -> dict:
+        """For the phone. A picture outside the project (an agent's screenshot in its own folder)
+        only when an answer in that chat shows it."""
         from codoh.engine import workspace
 
-        return workspace.whole_file(Path(str(folder or "")), path, side)
+        root = Path(str(folder or ""))
+        got = workspace.whole_file(root, path, side)
+        chat = self._chat(chat_id) if chat_id and not got["ok"] else None
+        if chat is None:
+            return got
+        with chat.lock:
+            said = [i.get("text") or "" for i in chat.items if i.get("kind") == "assistant"]
+        if any(workspace.shows(text, path) for text in said):
+            return workspace.whole_file(root, path, side, outside=True)
+        return got
 
     def read_file(self, folder: str, path: str, line: int = 1, outside: bool = False) -> dict:
         """The whole file, `line` the one to show first. `outside`: the computer's Preview may

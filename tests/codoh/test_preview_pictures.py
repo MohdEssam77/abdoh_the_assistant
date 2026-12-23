@@ -12,6 +12,7 @@ from PIL import Image
 from codoh.config import CodohConfig
 from codoh.engine import workspace
 from codoh.ui.api import CodohApi
+from tests.codoh._helpers import codoh_world  # noqa: F401  (the "world" fixture)
 
 
 @pytest.fixture
@@ -95,6 +96,31 @@ def test_the_phone_gets_moving_and_drawn_pictures_as_they_are(shop, monkeypatch)
     (shop / "iphone.heic").write_bytes(b"..")
     for name, why in (("bad.tif", "Couldn't read"), ("iphone.heic", "HEIC")):
         assert why in workspace.whole_file(shop, name, side=1200)["error"]
+
+
+def test_the_phone_gets_an_agents_own_screenshot_once_its_answer_shows_it(world, tmp_path):
+    """Agents keep screenshots in a folder of their own. Nothing else of the computer comes."""
+    own = tmp_path / "agent files"
+    own.mkdir()
+    for name in ("home (1).png", "other.png"):
+        Image.new("RGB", (40, 30), "teal").save(own / name)
+    (own / "notes.txt").write_text("private", encoding="utf-8")
+    shot, notes = str(own / "home (1).png"), str(own / "notes.txt")
+    cid, other = world.new_chat(), world.new_chat()
+    assert world.codoh.send(cid, f"never show ![this]({(own / 'other.png').as_posix()})")["ok"]
+
+    def ask(path, chat=cid):
+        return world.codoh.whole_file(str(world.project), path, 1000, chat)
+
+    assert not ask(shot)["ok"]
+    said = f"Here it is: ![Home](<{shot}>) and ![notes]({notes.replace(' ', '%20')})"
+    world.engines[-1].on_event({"type": "text", "delta": said})
+    world.engines[-1].on_event({"type": "done", "ok": True, "seconds": 1})
+    assert ask(shot)["file"].read_bytes() == (own / "home (1).png").read_bytes()
+    assert ask(shot.replace("\\", "/"))["ok"]  # as the phone writes it
+    assert not ask(notes)["ok"]  # not a picture
+    assert not ask(str(own / "other.png"))["ok"]  # you wrote that one, no agent showed it
+    assert not ask(shot, other)["ok"] and not ask(shot, "")["ok"]
 
 
 def test_preview_asks_with_the_windows_links(shop, tmp_path):
