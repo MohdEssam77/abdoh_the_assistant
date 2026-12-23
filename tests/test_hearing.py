@@ -295,6 +295,22 @@ def test_housekeeping_warms_every_few_minutes_and_after_sleep(tmp_path):
     assert stt.warm_count == 3  # the computer slept in between
 
 
+def test_one_chore_failing_never_stops_the_others(tmp_path):
+    def broken(*args, **kw):
+        raise OSError("the disk is full")
+
+    stt = WarmTranscriber()
+    daemon = make_daemon(tmp_path, transcriber=stt)
+    daemon._brief_by_itself = daemon._tick_routines = daemon.watching.tick = broken
+    daemon._recheck_connectors = (looked := []).append
+    clip = unclear.save_clip(tmp_path / "voice", b"\0\0" * 1600)
+    day_ago = time.time() - 25 * 3600
+    os.utime(clip, (day_ago, day_ago))
+    daemon._housekeeping_tick(wall=1000.0, now=0.0)
+    assert looked == [1000.0] and stt.warmed.wait(2)
+    assert unclear.clips(tmp_path / "voice") == []
+
+
 def test_housekeeping_deletes_old_clips(tmp_path):
     daemon = make_daemon(tmp_path)
     clip = unclear.save_clip(tmp_path / "voice", b"\0\0" * 1600)

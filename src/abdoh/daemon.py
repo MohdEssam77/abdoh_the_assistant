@@ -3025,17 +3025,20 @@ class Daemon:
         if slept:
             log.info("The computer woke up: warming the speech model")
         reminders = getattr(getattr(self.router, "computer", None), "_reminders", None)
-        if reminders is not None:
+        for what, do in (
+            # a timer that slept with the computer
+            ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
+            ("the morning brief", self._brief_by_itself),
+            ("the watches", lambda: self.watching.tick()),
+            ("the away reply", lambda: self.away.tick()),  # a period ends at its time
+            ("the routines", lambda: self._tick_routines(slept=slept)),
+            ("the sites' sign-ins", lambda: self._keep_sites_signed_in(wall)),
+            ("the connectors", lambda: self._recheck_connectors(wall)),
+        ):
             try:
-                reminders.ring_overdue()  # a timer that slept with the computer
-            except Exception:
-                log.exception("Couldn't check the reminders")
-        self._brief_by_itself()
-        self.watching.tick()
-        self.away.tick()  # an away period ends at its time
-        self._tick_routines(slept=slept)
-        self._keep_sites_signed_in(wall)
-        self._recheck_connectors(wall)
+                do()
+            except Exception:  # whatever happens to one, the others have their turn
+                log.exception("Housekeeping: couldn't look after %s", what)
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
