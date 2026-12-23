@@ -1,4 +1,4 @@
-"""Codoh's logo: code brackets with three sound bars between them ("code that listens"), white on
+"""Codoh's logo: code brackets with a sound wave between them ("code that listens"), white on
 an indigo-to-blue tile.
 
 One drawing behind every bitmap icon: tray icon, executable & Start Menu shortcut icon, and
@@ -20,21 +20,33 @@ STATUS_COLORS: dict[str, tuple[int, int, int]] = {
     "error": (220, 38, 38),  # #dc2626 red
 }
 
-LEFT_BRACKET = [(6.2, 7.8), (2.6, 12.0), (6.2, 16.2)]
-RIGHT_BRACKET = [(17.8, 7.8), (21.4, 12.0), (17.8, 16.2)]
-BARS = [[(9.0, 10.6), (9.0, 13.4)], [(12.0, 8.6), (12.0, 15.4)], [(15.0, 10.2), (15.0, 13.8)]]
+LEFT_BRACKET = [(6.4, 7.2), (2.4, 12.0), (6.4, 16.8)]
+RIGHT_BRACKET = [(17.6, 7.2), (21.6, 12.0), (17.6, 16.8)]
+WAVE_X, WAVE_Y, HUMP, RISE = 7.7, 12.0, 4.3, 3.7  # "~" wave centered at x=12, y=12
 STROKE_WIDTH = 2.5
+WAVE_WIDTH = 2.4
 
 SVG = (
     '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" '
     'stroke-linejoin="round" stroke-width="2.5">'
-    '<path d="M6.2 7.8 2.6 12l3.6 4.2"/>'
-    '<path d="M17.8 7.8 21.4 12l-3.6 4.2"/>'
-    '<path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>'
+    '<path d="M6.4 7.2 2.4 12l4 4.8"/>'
+    '<path d="M17.6 7.2 21.6 12l-4 4.8"/>'
+    '<path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/>'
     "</svg>"
 )
 
 SCALE = 4  # render 4x and downsample with LANCZOS for smooth anti-aliased edges
+
+
+def wave_points(steps: int = 16) -> list[tuple[float, float]]:
+    """Sample the two quadratic humps of the sound wave in the 24-unit coordinate box."""
+    points: list[tuple[float, float]] = []
+    for i in range(2):
+        x0, bend = WAVE_X + i * HUMP, -RISE if i == 0 else RISE
+        for s in range(steps + i):
+            t = s / steps
+            points.append((x0 + HUMP * t, WAVE_Y + 2 * t * (1 - t) * bend))
+    return points
 
 
 def _stroke(draw: ImageDraw.ImageDraw, points: list[tuple[float, float]], width: float, fill):
@@ -75,9 +87,13 @@ def tile(
     offset = (big - 24 * unit) / 2
     draw = ImageDraw.Draw(image)
     white = (255, 255, 255, 255)
-    for points in (LEFT_BRACKET, RIGHT_BRACKET, *BARS):
+    for points, width in (
+        (LEFT_BRACKET, STROKE_WIDTH),
+        (RIGHT_BRACKET, STROKE_WIDTH),
+        (wave_points(), WAVE_WIDTH),
+    ):
         scaled = [(offset + x * unit, offset + y * unit) for x, y in points]
-        _stroke(draw, scaled, STROKE_WIDTH * unit, white)
+        _stroke(draw, scaled, width * unit, white)
     return image.resize((size, size), Image.LANCZOS)
 
 

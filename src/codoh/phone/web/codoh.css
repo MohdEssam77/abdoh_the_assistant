@@ -493,7 +493,7 @@
 .pc-call { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; background: var(--bg, #0f1115); color: var(--text, #eee); }
 .pc-call { --call-brand: var(--pc-brand); --call-logo: 136px; }
 .pc-call .call-logo { margin-bottom: 18px; }
-/* The call shows Codoh's logo: its three bars move as Codoh talks (same in codoh/ui and codoh/phone) */
+/* The call shows Codoh's logo: its sound wave moves as Codoh talks (same in codoh/ui and codoh/phone) */
 .call-logo { position: relative; display: grid; place-items: center; width: var(--call-logo, 112px); height: var(--call-logo, 112px); flex: none; }
 .call-logo-mark {
   position: relative; z-index: 1; display: grid; place-items: center; width: 100%; height: 100%;
@@ -502,7 +502,7 @@
   transition: filter 0.3s, transform 0.3s;
 }
 .call-logo svg { width: 70%; height: 70%; overflow: visible; }
-.call-logo .bar { transform-box: fill-box; transform-origin: center; will-change: transform; transition: transform 0.25s ease; }
+.call-logo .wave { transform-box: fill-box; transform-origin: center; will-change: transform; transition: transform 0.25s ease; }
 /* the halo: a soft ring that breathes while it listens */
 .call-logo::before, .call-logo::after {
   content: ""; position: absolute; inset: 0; border-radius: 30%; background: var(--call-brand); opacity: 0; pointer-events: none;
@@ -510,19 +510,15 @@
 .call-logo[data-state="listening"]::before, .call-logo[data-state="hearing"]::before { animation: call-halo 2.4s ease-out infinite; }
 .call-logo[data-state="listening"]::after, .call-logo[data-state="hearing"]::after { animation: call-halo 2.4s ease-out 1.2s infinite; }
 .call-logo[data-state="listening"] .call-logo-mark, .call-logo[data-state="hearing"] .call-logo-mark { animation: call-breathe 2.4s ease-in-out infinite; }
-/* talking: the bars bounce, one after another */
-.call-logo[data-state="speaking"] .bar { animation: call-talk 0.9s ease-in-out infinite; }
-.call-logo[data-state="speaking"] .bar:nth-of-type(2) { animation-delay: 0.15s; --peak: 1.55; }
-.call-logo[data-state="speaking"] .bar:nth-of-type(3) { animation-delay: 0.3s; }
-/* thinking: a small wave runs through them */
-.call-logo[data-state="thinking"] .bar { animation: call-think 1.2s ease-in-out infinite; }
-.call-logo[data-state="thinking"] .bar:nth-of-type(2) { animation-delay: 0.2s; }
-.call-logo[data-state="thinking"] .bar:nth-of-type(3) { animation-delay: 0.4s; }
+/* talking: the wave oscillates smoothly */
+.call-logo[data-state="speaking"] .wave { animation: call-talk 0.65s ease-in-out infinite; }
+/* thinking: a gentle vertical pulse */
+.call-logo[data-state="thinking"] .wave { animation: call-think 1.2s ease-in-out infinite; }
 .call-logo[data-state="connecting"] .call-logo-mark { animation: call-breathe 1.2s ease-in-out infinite; }
 .call-logo[data-state="muted"] .call-logo-mark { filter: grayscale(1) brightness(0.75); }
-.call-logo[data-state="muted"] .bar { transform: scaleY(0.45); }
-@keyframes call-talk { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(var(--peak, 2.1)); } }
-@keyframes call-think { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+.call-logo[data-state="muted"] .wave { transform: scaleY(0.18); }
+@keyframes call-talk { 0%, 100% { transform: scaleY(1.15); } 50% { transform: scaleY(-1.15); } }
+@keyframes call-think { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.4px); } }
 @keyframes call-breathe { 50% { transform: scale(1.04); } }
 @keyframes call-halo { 0% { transform: scale(1); opacity: 0.35; } 100% { transform: scale(1.55); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

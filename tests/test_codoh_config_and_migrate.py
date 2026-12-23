@@ -272,11 +272,10 @@ def test_migrate_skips_when_codoh_already_has_chats(tmp_path: Path):
 
 def test_logo_tile_and_svg():
     assert 'viewBox="0 0 24 24"' in SVG
-    assert "<path" in SVG
+    assert 'class="wave"' in SVG
 
     img = tile(64)
-    assert img.size == (64, 64)
-    assert img.mode == "RGBA"
+    assert img.size == (64, 64) and img.mode == "RGBA"
     # Rounded corners have transparent corners and opaque interior.
     assert img.getpixel((0, 0))[3] == 0
     assert img.getpixel((32, 32))[3] == 255
@@ -293,6 +292,27 @@ def test_logo_tile_and_svg():
         st = status_tile(name, size=24)
         assert st.size == (24, 24)
         assert st.mode == "RGBA"
+
+
+def test_codoh_web_pages_draw_the_same_logo():
+    root = Path(__file__).resolve().parents[1]
+    paths = (
+        '<path d="M6.4 7.2 2.4 12l4 4.8"/>'
+        '<path d="M17.6 7.2 21.6 12l-4 4.8"/>'
+        '<path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/>'
+    )
+    assert paths in SVG
+    for page in [
+        "src/codoh/ui/web/codoh.js",
+        "src/codoh/ui/web/call.js",
+        "src/codoh/phone/web/codoh.js",
+        "src/codoh/phone/web/index.html",
+        "docs/codoh/favicon.svg",
+        "docs/codoh/index.html",
+    ]:
+        text = (root / page).read_text(encoding="utf-8")
+        assert paths in text, page
+        assert "M9 10.6v2.8" not in text, page
 
 
 def test_cli_version_and_help():

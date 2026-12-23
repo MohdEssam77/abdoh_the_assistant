@@ -88,7 +88,7 @@ window.PhoneCodoh = (() => {
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     arrow: '<path d="M12 5v14M6 13l6 6 6-6"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4.5V9h-4.5"/>',
-    code: '<path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/>',
+    code: '<path d="M6.4 7.2 2.4 12l4 4.8"/><path d="M17.6 7.2 21.6 12l-4 4.8"/><path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/>',
     trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
     undo: '<path d="M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/>',
     save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
@@ -96,7 +96,7 @@ window.PhoneCodoh = (() => {
     history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4.5V9h4.5M12 8v4.5l3 1.5"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `pc-i ${cls}`, "aria-hidden": "true", html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[name] || ""}</svg>` });
-  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"><path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><path d="M9 10.6v2.8M12 8.6v6.8M15 10.2v3.6"/></svg>' });
+  const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"><path d="M6.4 7.2 2.4 12l4 4.8"/><path d="M17.6 7.2 21.6 12l-4 4.8"/><path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/></svg>' });
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
   const short = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || path;
   const agentName = (a) => AGENTS[a] || a || "Codoh";
@@ -675,7 +675,7 @@ window.PhoneCodoh = (() => {
     const state = el("div", { class: "pc-call-state" }, "Listening");
     const clock = el("div", { class: "pc-call-time" }); // like a phone call: how long, never a transcript
     const mute = el("button", { class: "pc-call-btn", type: "button" }, "Mute");
-    const orb = el("div", { class: "call-logo", "data-state": "listening" }, el("div", { class: "call-logo-mark", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" aria-hidden="true"><path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><rect class="bar" x="7.9" y="9.5" width="2.2" height="5" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="10.9" y="7.5" width="2.2" height="9" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="13.9" y="9.1" width="2.2" height="5.8" rx="1.1" fill="currentColor" stroke="none"/></svg>' }));
+    const orb = el("div", { class: "call-logo", "data-state": "listening" }, el("div", { class: "call-logo-mark", html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3" aria-hidden="true"><path d="M6.4 7.2 2.4 12l4 4.8"/><path d="M17.6 7.2 21.6 12l-4 4.8"/><path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/></svg>' }));
     const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, clock, el("div", { class: "pc-call-row" }, mute,
       el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
     document.body.appendChild(root);

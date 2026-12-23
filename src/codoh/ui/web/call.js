@@ -10,8 +10,8 @@
     muted: "Muted",
     connecting: "Starting…",
   };
-  /* Codoh's logo: the brackets stay, the three bars move as it talks (codoh.css .call-logo) */
-  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" aria-hidden="true"><path d="M6.2 7.8 2.6 12l3.6 4.2"/><path d="M17.8 7.8 21.4 12l-3.6 4.2"/><rect class="bar" x="7.9" y="9.5" width="2.2" height="5" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="10.9" y="7.5" width="2.2" height="9" rx="1.1" fill="currentColor" stroke="none"/><rect class="bar" x="13.9" y="9.1" width="2.2" height="5.8" rx="1.1" fill="currentColor" stroke="none"/></svg>';
+  /* Codoh's logo: the brackets stay, the sound wave moves as it talks (codoh.css .call-logo) */
+  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3" aria-hidden="true"><path d="M6.4 7.2 2.4 12l4 4.8"/><path d="M17.6 7.2 21.6 12l-4 4.8"/><path class="wave" d="M7.7 12q2.15-3.7 4.3 0t4.3 0"/></svg>';
   const S = { on: false, state: "connecting", muted: false, error: "", root: null };
 
   function draw() {
