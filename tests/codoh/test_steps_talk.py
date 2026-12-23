@@ -82,3 +82,58 @@ def test_for_an_agent_that_stopped_it_waits_in_the_queue(world):
     sonnet.on_event({"type": "done", "error": "It broke."})
     page = world.codoh.chat(cid)
     assert waiting(world, cid) == ["use a dark header"] and page["paused"] and not page["running"]
+
+
+@pytest.mark.parametrize("goal", [IN_TURN, BOTH])
+def test_stop_and_send_stops_the_steps_and_sends_it(world, goal):
+    cid = running(world, goal)
+    working = list(world.engines)
+    assert world.codoh.send(cid, "do something else", route="stop")["ok"]
+    assert all(e.interrupted for e in working)
+    for engine in working:
+        engine.on_event({"type": "done", "stopped": True})
+    assert items_of(world.codoh, cid, "steps")[-1]["run"]["state"] == "stopped"
+    assert "do something else" in world.engines[-1].sent[-1]
+    assert waiting(world, cid) == [] and world.codoh.chat(cid)["running"]
+
+
+@pytest.mark.parametrize("goal", [IN_TURN, BOTH])
+def test_a_question_on_the_side_is_answered_while_steps_run(world, goal):
+    cid = running(world, goal)
+    world.codoh.ask_ai = lambda prompt, seconds=0: "It plans the backend."
+    assert world.codoh.send(cid, "what is it doing?", route="side")["route"] == "side"
+    assert items_of(world.codoh, cid, "side")[-1]["text"] == "It plans the backend."
+    assert waiting(world, cid) == [] and not any(e.interrupted for e in world.engines)
+
+
+@pytest.mark.parametrize("goal", [IN_TURN, BOTH])
+def test_stop_keeps_what_waits_for_the_steps(world, goal):
+    cid = running(world, goal)
+    world.codoh.send(cid, "write the docs too", route="after")
+    world.codoh.steps_action(cid, "stop")
+    for engine in list(world.engines):
+        engine.on_event({"type": "done", "stopped": True})
+    page = world.codoh.chat(cid)
+    assert page["paused"] and waiting(world, cid) == ["write the docs too"]
+    assert items_of(world.codoh, cid, "note")[-1]["text"] == "Stopped. 1 waiting."
+
+
+@pytest.mark.parametrize("goal", [IN_TURN, BOTH])
+def test_send_now_says_that_a_step_cant_take_it_yet(world, goal):
+    cid = running(world, goal)
+    world.codoh.send(cid, "write the docs too")
+    entry = world.codoh.chat(cid)["queue_items"][0]
+    refused = world.codoh.queue_send_now(cid, entry["id"])
+    assert not refused["ok"] and "when that step is done" in refused["error"]
+    assert waiting(world, cid) == ["write the docs too"]
+    assert not any(e.interrupted for e in world.engines)
+
+
+def test_skip_keeps_what_waits_for_the_next_step(world):
+    cid = running(world, IN_TURN)
+    world.codoh.send(cid, "write the docs too")
+    assert world.codoh.steps_action(cid, "skip")["ok"]
+    world.engines[-1].on_event({"type": "done", "stopped": True})
+    assert waiting(world, cid) == ["write the docs too"] and world.codoh.chat(cid)["running"]
+    ends(world.engines[-1])
+    assert waiting(world, cid) == [] and world.engines[-1].sent[-1] == "write the docs too"

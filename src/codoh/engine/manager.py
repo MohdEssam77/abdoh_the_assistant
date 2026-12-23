@@ -117,6 +117,7 @@ GEMINI_WHY = {
     "signing_in": "Finish signing in to Google in your browser…",
 }
 BUSY = "Codoh is still answering. Stop it first, or wait."
+STEP_WORKS = "A step can't take it while it works: it goes when that step is done."
 # One task, several agents (codoh/steps.py)
 STEPS_GONE = "Those steps aren't waiting anymore."
 STEP_NEEDS_MODEL = "Pick a model for step {n} first."
@@ -2461,7 +2462,9 @@ class Codoh:
                 if match is not None and not rest and not attached:
                     return {"ok": False, "error": BUSY}
                 pick = route or decided
-                if match is not None or chat.section or chat.workers or pick == "after":
+                if (chat.section or chat.workers) and route not in ("side", "noted", "stop"):
+                    pick = "after"  # a step gets it when its reply ends
+                if match is not None or pick == "after":
                     # it goes next, when this reply ends (and then it's its own)
                     self._enqueue(chat, text, rest, by_voice, by_phone, match, attached,
                                   route_by="user" if route else "auto")  # fmt: skip
@@ -2908,6 +2911,16 @@ class Codoh:
             entry = self._next_entry(chat)
         return {"ok": True} if entry is None else self._send_entry(chat, entry)
 
+    def _after_run(self, chat: Chat, run: dict) -> dict | None:
+        """The steps ended, and so what was written meanwhile goes now (None: nothing does).
+        Stopped: only "Stop and send" goes, the others wait for "Send next"."""
+        if run["state"] == "stopped" and chat.queue:
+            if chat.queue[0].get("now"):
+                return self._pop_queue(chat)
+            self._pause_queue(chat)
+            self._save(chat)
+        return self._next_entry(chat) if run["state"] == "done" else None
+
     def _next_entry(self, chat: Chat) -> dict | None:
         """The queue's next message, to send now (None: it has to wait, or there's none)."""
         if chat.running or chat.paused or not chat.queue or self._held(chat):
@@ -2955,6 +2968,8 @@ class Codoh:
             entry = next((q for q in chat.queue if q["id"] == entry_id), None)
             if entry is None:
                 return {"ok": False, "error": "That one was sent already."}
+            if chat.running and (chat.section or chat.workers):
+                return {"ok": False, "error": STEP_WORKS}
             chat.queue.remove(entry)
             chat.bump()
             running = chat.running
@@ -4196,9 +4211,9 @@ class Codoh:
                     if any(s["state"] == "stopped" for _, s in stage_steps):
                         chat.running, chat.status, chat.section = False, "", ""
                         run["state"] = "stopped"
-                        self._next_queued(chat, stopped=True)
                         self._restore_mode(chat, run)
                         chat.add("note", text="Stopped.")
+                        queued_send = self._after_run(chat, run)
                         self._bump_card(chat)
                         self._save(chat)
                     elif any(s["state"] == "failed" for _, s in stage_steps):
@@ -4222,7 +4237,7 @@ class Codoh:
                         if after is None:
                             chat.running, chat.status = False, ""
                             self._finish_run(chat, run)
-                            queued_send = self._next_entry(chat)  # written while they worked
+                            queued_send = self._after_run(chat, run)
                             if queued_send is None and self._speaks_up(chat):
                                 said = self._done_notice(chat, {})
                         else:
@@ -4266,7 +4281,6 @@ class Codoh:
         stopped = [(i, s) for i, s in stage_steps if s["state"] == "stopped"]
         if not stopped:
             return
-        self._next_queued(chat, stopped=True)
         for _, step in stopped:
             step["state"] = "skipped"
             header = chat.by_id.get(step.get("item", ""))
@@ -4472,14 +4486,12 @@ class Codoh:
         step["seconds"] = round(self._now() - (step.get("started") or self._now()), 1)
         skip = run.pop("skip", False)
         if event.get("stopped") and skip:
-            self._next_queued(chat, stopped=True)
             step["state"] = header["state"] = "skipped"
             chat.section = ""
             chat.add("note", text=f"Skipped step {n + 1}.")
             self._bump_card(chat, header)
             return self._go_on(chat, run, n)
         if event.get("stopped"):
-            self._next_queued(chat, stopped=True)
             step["state"] = header["state"] = "stopped"
             run["state"] = "stopped"
             chat.section = ""
@@ -4502,7 +4514,7 @@ class Codoh:
             return None
         if step.get("with"):
             return self._turn_done(chat, run, n, header)
-        queued = self._next_queued(chat, stopped=False)
+        queued = self._next_queued(chat)
         if queued is not None:
             return queued  # typed while the step ran: it goes to the same step
         section = [i for i in chat.items if i.get("section") == step.get("item")]
@@ -5163,8 +5175,8 @@ class Codoh:
                     said = self._done_notice(chat, failed)
                 elif resend is not None and run["current"] != before and self._away():
                     said = runs.step_notice(run, before)  # away: each step, on the phone
-                if resend is None and run["state"] == "done":
-                    queued_send = self._next_entry(chat)  # written in the last step's last turn
+                if resend is None:
+                    queued_send = self._after_run(chat, run)
                     said = "" if queued_send is not None else said
             elif kind == "done":
                 self._cost_after(chat)
@@ -5202,7 +5214,7 @@ class Codoh:
                     elif chat.queue[0].get("match") is None:
                         queued_send = self._pop_queue(chat)
                     else:
-                        resend = self._next_queued(chat, stopped=False)
+                        resend = self._next_queued(chat)
                     if queued_send is not None or resend is not None:
                         said = ""  # not done: the next message goes now
                     elif self._speaks_up(chat) and not event.get("stopped"):
@@ -5320,16 +5332,9 @@ class Codoh:
             log.debug("Couldn't tell if the user is away", exc_info=True)
             return False
 
-    def _next_queued(self, chat: Chat, stopped: bool):
-        """A reply ended: the next queued message, to send now (None if there's none). Stopped:
-        the queue is dropped (you stopped to change course)."""
+    def _next_queued(self, chat: Chat):
+        """A reply ended: the next queued message, to send now (None if there's none)."""
         if not chat.queue:
-            return None
-        if stopped:
-            for entry in chat.queue:
-                chat.add("note", text=f"Not sent: {entry['text']}")
-            chat.queue.clear()
-            self._save(chat)
             return None
         entry = chat.queue.pop(0)
         if entry.get("match") is not None:  # "@opus and the docs" or targeted queue item
