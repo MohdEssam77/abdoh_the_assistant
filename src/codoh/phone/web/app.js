@@ -255,7 +255,7 @@ function unpaired(message = "This phone isn't paired any more. Pair it again to 
   S.polling = false;
   if (!DEMO) localStorage.removeItem(KEY);
   $("#menu").hidden = true;
-  if (window.PhoneCodoh) window.PhoneCodoh.close();
+  if (window.PhoneCodoh) window.PhoneCodoh.forget();
   pairScreen(message);
 }
 

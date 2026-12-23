@@ -121,7 +121,9 @@ window.PhoneCodoh = (() => {
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
   const store = {
     get: (k, d = null) => { try { const v = localStorage.getItem(CACHE + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set: (k, v) => { try { localStorage.setItem(CACHE + k, JSON.stringify(v)); } catch (e) { /* storage full */ } },
+    set: (k, v) => { try { localStorage.setItem(CACHE + k, JSON.stringify(v)); return true; } catch (e) { return false; } },  // false: full
+    drop: (k) => { try { localStorage.removeItem(CACHE + k); } catch (e) { /* none */ } },
+    keys: () => { try { return Object.keys(localStorage).filter((k) => k.startsWith(CACHE)).map((k) => k.slice(CACHE.length)); } catch (e) { return []; } },
   };
 
   const P = {
@@ -511,6 +513,7 @@ window.PhoneCodoh = (() => {
       if (r && r.ok) {
         if (P.chatId === c.id) pop();
         drafts.keep(c.id);
+        store.drop(`chat.${c.id}`);
         P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);
         drawHome();
       }
@@ -858,7 +861,34 @@ window.PhoneCodoh = (() => {
     if (!P.draftTimer) P.draftTimer = setTimeout(keepDraft, 400);
   }
 
-  document.addEventListener("visibilitychange", () => { if (document.hidden) keepDraft(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { keepDraft(); if (P.seenTimer) keepSeen(); } });
+
+  /* The end of each chat as it was seen last, so it's there at once when you open it. Only the
+     chats opened latest, and not all of a long one: the phone gives a page 5 MB, and a full one
+     keeps nothing any more (no drafts either). */
+  const SEEN_CHATS = 12, SEEN_CHARS = 200000;
+
+  function keepSeen() {
+    clearTimeout(P.seenTimer);
+    P.seenTimer = 0;
+    if (!P.chatId || !P.rev || !P.order.length) return;
+    const items = [];
+    for (let i = P.order.length - 1, size = 0; i >= 0 && items.length < 150; i--) {
+      const item = P.items.get(P.order[i]);
+      size += JSON.stringify(item).length;
+      if (size > SEEN_CHARS && items.length) break;
+      items.unshift(item);
+    }
+    const ids = [P.chatId, ...store.get("seen", []).filter((id) => id !== P.chatId)].slice(0, SEEN_CHATS);
+    for (const k of store.keys()) if (k.startsWith("chat.") && !ids.includes(k.slice(5))) store.drop(k);
+    while (!store.set(`chat.${P.chatId}`, { chat: P.chat, items }) && ids.length > 1) store.drop(`chat.${ids.pop()}`);
+    store.set("seen", ids);
+  }
+
+  /* Soon, not at each word that comes in: writing it is slow on a phone. */
+  function seenSoon() {
+    if (!P.seenTimer) P.seenTimer = setTimeout(keepSeen, P.running ? 5000 : 500);
+  }
 
   function openChat(id, item = "") {
     while (P.views.length > 1) { const v = P.views.pop(); if (v.gone) v.gone(); v.node.remove(); }
@@ -912,7 +942,7 @@ window.PhoneCodoh = (() => {
       jumpButtons();
     }, { passive: true });
     setTimeout(() => drawChatHead(), 0);
-    return { node, gone: () => { keepDraft(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
+    return { node, gone: () => { keepDraft(); keepSeen(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
   }
 
   function drawChatHead() {
@@ -1049,7 +1079,7 @@ window.PhoneCodoh = (() => {
     drawThread();
     drawQueue();
     composerState();
-    if (!cached && P.order.length) store.set(`chat.${P.chatId}`, { chat: P.chat, items: P.order.slice(-150).map((i) => P.items.get(i)) });
+    if (!cached) seenSoon();
     if (P.focus === "needs" && !cached) {
       const card = [...P.items.values()].find((i) => i.kind === "approval" && i.state === "waiting");
       P.focus = card ? card.id : "";
@@ -2182,5 +2212,12 @@ window.PhoneCodoh = (() => {
     if (e.text) toast(e.text);
   }
 
-  return { open, close, event, isOpen: () => P.open };
+  /* This phone isn't paired any more: nothing of the chats stays on it. */
+  function forget() {
+    close();
+    P.home = null;
+    for (const k of store.keys()) if (/^(home|seen|drafts|chat\..*)$/.test(k)) store.drop(k);
+  }
+
+  return { open, close, forget, event, isOpen: () => P.open };
 })();

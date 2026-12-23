@@ -1036,6 +1036,35 @@ async def check_phone_new_chat(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"New chat on the phone: {line}" for line in found]
 
 
+async def check_phone_storage(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The phone's storage full of chats opened long ago: they make room, and a chat and what's
+    typed in it are kept. Unpaired: nothing of the chats stays."""
+    found: list[str] = []
+    fill = """() => { try { for (let n = 0; ; n++)
+      localStorage.setItem(`codoh.phone.chat.old${n}`, "x".repeat(500000 / (1 + (n > 8) * 99)));
+    } catch (e) { return Object.keys(localStorage).length; } }"""
+    kept = """() => Object.keys(localStorage).filter((k) => k.startsWith("codoh.phone."))
+      .map((k) => k.slice(12)).filter((k) => /^(chat|drafts|seen|home)/.test(k)).sort()"""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo", wait_until="networkidle")
+        await page.evaluate(fill)
+        await page.goto(f"{at['codoh_phone']}?demo&chat=c2", wait_until="networkidle")
+        await page.locator("#pc-input").fill("half a thought")
+        await page.wait_for_timeout(1200)
+        await page.locator(".pc-chatview [aria-label=Back]").click()
+        now = await page.evaluate(kept)
+        if now != ["chat.c2", "drafts", "home", "seen"]:
+            found.append(f"it keeps {now}")
+        await page.evaluate("window.PhoneCodoh.forget()")
+        if await page.evaluate(kept):
+            found.append("an unpaired phone still has the chats")
+        await context.close()
+    return [f"The phone's storage: {line}" for line in found]
+
+
 async def check_commit_place(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A commit message being written stays with its project."""
     found: list[str] = []
@@ -1368,6 +1397,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_dictation_sent,
             check_phone_new_chat,
             check_phone_commit,
+            check_phone_storage,
             check_commit_place,
             check_queue_edit,
             check_cloud_stop,
