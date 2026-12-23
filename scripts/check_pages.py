@@ -1036,6 +1036,36 @@ async def check_phone_new_chat(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"New chat on the phone: {line}" for line in found]
 
 
+async def check_commit_place(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A commit message being written stays with its project."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+        titles = {"weather": "Fix the empty days", "portfolio": "Explain the project layout"}
+        box = page.locator("#cx-commit-msg")
+        await page.keyboard.press("Control+Alt+b")
+        await page.locator(".cx-insp-tab[data-tab=changes]").click()
+        await box.fill("fix: the empty days")
+        seen = []
+        for title in ("portfolio", "weather"):
+            await page.locator(".cx-chat-title", has_text=titles[title]).click()
+            await page.wait_for_function(
+                "(t) => (document.querySelector('.cx-title') || {}).textContent.includes(t)",
+                arg=titles[title],
+            )
+            await box.wait_for(timeout=5000)
+            await page.wait_for_timeout(300)  # its changes are read
+            seen.append(await box.input_value())
+        if seen != ["", "fix: the empty days"]:
+            found.append(f"the other project shows {seen[0]!r}, and back in the first {seen[1]!r}")
+        await context.close()
+    return [f"Commit message: {line}" for line in found]
+
+
 async def check_phone_commit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Changes on the phone: the AI writes the commit message into its box."""
     found: list[str] = []
@@ -1338,6 +1368,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_dictation_sent,
             check_phone_new_chat,
             check_phone_commit,
+            check_commit_place,
             check_queue_edit,
             check_cloud_stop,
             check_git_chip,

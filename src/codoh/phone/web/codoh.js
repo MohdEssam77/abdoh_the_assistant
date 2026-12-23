@@ -1719,6 +1719,7 @@ window.PhoneCodoh = (() => {
 
   /* ---------- Changes ---------- */
 
+  const commitDrafts = new Map();  // the commit message being written, for each project
   const git = (op, args = {}) => tryCall("POST", "/api/codoh/git", { folder: P.chat.folder, op, args });
 
   async function drawChanges() {
@@ -1738,15 +1739,16 @@ window.PhoneCodoh = (() => {
     ];
     P.scmFiles = files;
     const msg = el("textarea", { class: "pc-input pc-commit-msg", rows: 2, placeholder: `Message (commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
-    msg.value = P.commitMsg || "";
-    msg.addEventListener("input", () => { P.commitMsg = msg.value; });
+    const folder = P.chat.folder;
+    msg.value = commitDrafts.get(folder) || "";
+    msg.addEventListener("input", () => commitDrafts.set(folder, msg.value));
     const commit = async (push) => {
       const message = msg.value.trim();
       if (!message) return toast("Write a message first (or tap ✨).");
       const all = !(st.staged || []).length;
       const r = await git("commit", { message, all });
       if (!r || !r.ok) return gitTrouble(r);
-      P.commitMsg = "";
+      commitDrafts.delete(folder);
       toast(`Committed: ${r.subject || message.split("\n")[0]}`);
       if (push) { const p = await git("push", {}); if (p && !p.ok) gitTrouble(p, "push"); else if (p) toast("Pushed"); }
       drawChanges();
@@ -1776,7 +1778,10 @@ window.PhoneCodoh = (() => {
             const r = await git("ai_message");
             button.classList.remove("busy");
             msg.placeholder = "Message";
-            if (r && r.ok && r.message) { msg.value = P.commitMsg = r.message; }
+            if (!r || !r.ok || !r.message) return;
+            commitDrafts.set(folder, r.message);
+            const box = document.querySelector(".pc-commit-msg");  // drawn again meanwhile, maybe
+            if (box && P.chat.folder === folder) box.value = r.message;
           } }, icon("sparkle")),
           el("span", { class: "pc-spacer" }),
           el("button", { class: "pc-b", type: "button", onclick: () => commit(true) }, "Commit & Push"),

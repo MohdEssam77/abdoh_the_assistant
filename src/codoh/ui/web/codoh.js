@@ -4754,8 +4754,8 @@
       el("button", { class: "btn small", type: "button", disabled: st.conflicts.length > 0, onclick: async () => { const r = await gitDo("continue"); if (r && r.ok) { toast("Done."); loadScm(); } } }, "Continue"),
       el("button", { class: "btn small", type: "button", onclick: async () => { if (await confirmBox(`Abort the ${st.state}? Your files go back to how they were before it.`, "Abort", true)) { const r = await gitDo("abort", { force_busy: false }); if (r && r.ok) loadScm(); } } }, "Abort")) : null;
     const msg = el("textarea", { id: "cx-commit-msg", rows: 2, placeholder: `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
-    msg.value = C.commitDraft || "";
-    msg.addEventListener("input", () => { C.commitDraft = msg.value; });
+    msg.value = commitDrafts.get(commitPlace()) || "";
+    msg.addEventListener("input", () => commitDrafts.set(commitPlace(), msg.value));
     msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
     const nothingStaged = !st.staged.length;
     const anything = st.staged.length || st.unstaged.length || st.untracked.length;
@@ -4891,13 +4891,17 @@
     }
   }
 
+  /* The commit message being written, for each project (and each repository in it). */
+  const commitDrafts = new Map();
+  const commitPlace = () => `${(C.chat || {}).folder || ""}|${C.activeRepo || ""}`;
+
   async function commitNow({ all = false, amend = false, push = false }) {
-    const box = $("#cx-commit-msg");
+    const box = $("#cx-commit-msg"), place = commitPlace();
     const message = box ? box.value.trim() : "";
     if (!message && !amend) { toast("Write a commit message first (or ✨ to generate one).", true); if (box) box.focus(); return; }
     const r = await gitDo("commit", { message, all, amend });
     if (!r || !r.ok) return;
-    C.commitDraft = "";
+    commitDrafts.delete(place);
     toast(`Committed ${r.commit}: ${r.subject}`);
     if (push) {
       const p = await gitDo("push");
@@ -4909,14 +4913,16 @@
   async function aiMessage(button) {
     button.disabled = true;
     button.classList.add("busy");
-    const box = $("#cx-commit-msg");
-    if (box) box.placeholder = "Codoh is writing the message…";
+    const place = commitPlace(), asked = $("#cx-commit-msg");
+    if (asked) asked.placeholder = "Codoh is writing the message…";
     const r = await call("codoh_git", C.chat.folder, C.activeRepo || "", "ai_message", {});
     button.disabled = false;
     button.classList.remove("busy");
-    if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (box) box.placeholder = "Message"; return; }
-    if (box) {
-      box.value = r.message; C.commitDraft = r.message;
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (asked) asked.placeholder = "Message"; return; }
+    commitDrafts.set(place, r.message);
+    const box = $("#cx-commit-msg");  // the list may have been drawn again meanwhile
+    if (box && place === commitPlace()) {
+      box.value = r.message;
       box.style.height = `${Math.min(box.scrollHeight + 4, 160)}px`;
       box.focus(); box.classList.add("cx-name-in");
     }
