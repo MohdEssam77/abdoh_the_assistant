@@ -1612,6 +1612,7 @@ class Router:
         keeps = getattr(brain, "remembers", False)  # it knows what it said and found before
         known: list[tuple[str, str]] = []  # what its look-ups found
         looked = 0  # rounds of look-ups
+        recalled = False
         chunks = None
         failed = ""  # why the AI couldn't answer, if it couldn't
         try:
@@ -1625,10 +1626,17 @@ class Router:
                 told = next((k for k in ASKED_FOR if k in wants and k != LOOK), "")
                 if told:
                     chunks.close()
-                    allowed = [a for a in allowed if a != told]  # once
-                    ask = {RECALL: self._recall, LOGS: self._read_log, WORK: self._work,
-                           CODOH_STATE: self._codoh_state}[told]  # fmt: skip
-                    chunks = ask(brain, wants.pop(told), request, before)
+                    more = False  # each once, but a recall may lead to another day
+                    if told == RECALL:
+                        found, more = self._recall(wants.pop(told), request, first=not recalled)
+                        recalled = True
+                        chunks = brain.stream(before + found, None)
+                    else:
+                        ask = {LOGS: self._read_log, WORK: self._work,
+                               CODOH_STATE: self._codoh_state}[told]  # fmt: skip
+                        chunks = ask(brain, wants.pop(told), request, before)
+                    if not more:
+                        allowed = [a for a in allowed if a != told]
                 elif LOOK in wants or (lookups and looked < LOOKUPS):
                     chunks.close()
                     follow_up, picture = before, None if keeps else image
@@ -1714,17 +1722,19 @@ class Router:
                 if not turn.ignored:
                     self.note_exchange(turn.request, turn.answer)
 
-    def _recall(self, brain, arg: str, request: str, before: str = ""):
-        """Claude asked what was said before (ACTION recall: what | when): it's asked again,
-        with the exchanges kept that match."""
+    def _recall(self, arg: str, request: str, first: bool) -> tuple[str, bool]:
+        """Claude asked what was said before (ACTION recall: what | when): the message it's
+        asked again with, and whether it may ask for one of the other days it's told of (only
+        the `first` time)."""
         from abdoh.conversations import Conversations
-        from abdoh.recall import follow_up, split
+        from abdoh.recall import MORE, follow_up, split
 
         what, when = split(arg)
-        log.info("Claude asked to recall %r (%s)", what, when or "the whole week")
+        log.info("Claude asked to recall %r (%s)", what, when or "any day")
         self.on_activity(REMEMBERING)
         kept = Conversations.of(self.cfg)
-        return brain.stream(before + follow_up(kept, what, when, request), None)
+        found = follow_up(kept, what, when, request, again=first)
+        return found, MORE in found
 
     # ----- watching the screen (abdoh/watch.py) -----
 

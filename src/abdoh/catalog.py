@@ -893,6 +893,7 @@ FEATURES: list[dict] = [
         "say": [
             "What was that recipe you told me on Monday?",
             "Yesterday we talked about my lamps, what did we decide?",
+            "What was the price of that flight we looked at last month?",
         ],
         "steps": ["Just ask about it."],
         "where": {"page": "memory", "label": "Memory → Conversations"},

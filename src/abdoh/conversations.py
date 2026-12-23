@@ -278,6 +278,11 @@ class Conversations:
             self._write_diary({**self._diary(), summary.day: summary})
         return True
 
+    def reach(self) -> int:
+        """How many days back something is kept: the words, or the oldest summary there is."""
+        oldest = min(self._diary(), default=self.today())
+        return max(self.days, (self.today() - max(oldest, self.oldest_summary())).days)
+
     def summary(self, day: date) -> Summary | None:
         return self._diary().get(day)
 

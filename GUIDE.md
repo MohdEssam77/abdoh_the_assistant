@@ -1491,8 +1491,7 @@ keys, card numbers or health details unless you explicitly ask.
   reminders), nor what wasn't
   meant for it. **Conversations since <the oldest day>** on the Memory page lists the days:
   open one to read it (the board is drawn again), delete a day, or **Delete all**. Off, or
-  memory off: nothing new is kept. Claude sees a part only when you ask about an earlier
-  conversation.
+  memory off: nothing new is kept.
 - **A summary of each day** (`day_summaries`): when a day is over (at 4 in the morning, or when
   you start Abdoh the next time), whichever AI answers sums it up in the background: a headline,
   what you wanted and what came out (names, numbers, dates, links), what's still open, and words to
@@ -1503,11 +1502,16 @@ keys, card numbers or health details unless you explicitly ask.
   day's words wait for it (a month at most). The days you still have get theirs too. Deleting a day
   deletes its summary.
 - **Ask about earlier conversations**: "yesterday you explained an automaton, how many states
-  did it have?", "what name did we pick for my cat on Monday?". Claude asks Abdoh
-  (`ACTION recall: <what> | <when>`); Abdoh finds the exchanges that match (each with the one
-  before and after it, at most about 4,000 characters; the latest of those days when none uses
-  the same words) and Claude answers from them, in about 3 to 4 seconds. Only what was found goes
-  to Claude.
+  did it have?", "what was the price of that flight last month?", "which lamps did we pick in
+  October?". It works the same whichever AI answers. The AI has its notes of the last days with
+  every request (the summary of the latest day, and the headlines of two weeks), so "what did we do
+  yesterday?" is answered at once. For the rest it asks Abdoh (`ACTION recall: <what> | <when>`,
+  with the time as you said it: "two weeks ago", "last month", "in October"), and answers from what
+  Abdoh finds, a few seconds later: the exchanges that match, word for word (each with the one
+  before and after it, at most about 4,000 characters), the summaries of the days about it (about
+  6,000), and the other days in a few words each, from which the AI may open one more. When
+  nothing uses the same words it gets the latest of those days and judges itself. A year of days
+  is searched in less than a tenth of a second. Only those notes and what was found go to the AI.
 
 ### Long work, the chat, and things Abdoh keeps an eye on
 

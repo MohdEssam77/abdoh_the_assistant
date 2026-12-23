@@ -104,7 +104,7 @@
     const keep = App.settings.memory !== false && App.settings.keep_conversations !== false;
     $("#conv-title").textContent = list.length ? `Conversations since ${talks.since}` : "Conversations";
     $("#conv-lead").textContent = list.length || keep
-      ? `Kept on this computer for ${lasting(talks.keep_days, WORDS_FOR)}, then deleted. ${Ai()} sees a part only when you ask about an earlier conversation.`
+      ? `Kept on this computer for ${lasting(talks.keep_days, WORDS_FOR)}, then deleted. ${Ai()} gets its notes of the last days, and the rest only when you ask about it.`
       : "Not kept: switch on “Keep conversations” above.";
     $("#conv-forget").hidden = !list.length;
     $("#conv-list").replaceChildren(...list.map(dayItem));

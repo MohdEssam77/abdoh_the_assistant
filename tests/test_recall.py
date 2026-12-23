@@ -8,8 +8,18 @@ from test_router import FakeAct, LookingBrain
 from abdoh.claude.brain import system_prompt
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config
-from abdoh.conversations import FOLDER, Conversations, Exchange
-from abdoh.recall import MAX_CHARS, describe, find, follow_up, line, parse_when, split
+from abdoh.conversations import DIARY, FOLDER, Conversations, Exchange, Summary
+from abdoh.recall import (
+    MAX_CHARS,
+    MAX_SUMMARIES,
+    describe,
+    find,
+    follow_up,
+    line,
+    notes,
+    parse_when,
+    split,
+)
 from abdoh.router import Router
 
 TODAY = date(2026, 11, 25)  # a Wednesday
@@ -151,6 +161,122 @@ def test_claude_recalls_and_then_answers(tmp_path):
     (_, _), (message, image) = brain.asked
     assert image is None and "Eggs, pecorino, guanciale" in message
     assert '"what was in the carbonara you told me about"' in message
+
+
+def summed(folder, *days):
+    """These days were summed up long ago: (day, headline, text, topics)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    diary = [Summary(date.fromisoformat(day), *rest).as_text() for day, *rest in days]
+    (folder / DIARY).write_text("".join(diary), encoding="utf-8")
+
+
+LISBON = ("2026-10-14", "Planned the Lisbon trip", "- TAP on 3 May, 89 euros.", "Lissabon, flight")
+LAMPS = ("2026-11-20", "New lamps for the desk", "- WiZ, the warm ones.\n- Still open: a third.",
+         "bulb, light")  # fmt: skip
+PASTA = ("2026-11-23", "Carbonara and a joke", "- Eggs, pecorino, no cream.", "recipe, dinner")
+
+
+def test_a_day_of_last_month_is_remembered_from_its_summary(tmp_path):
+    """After a week everything about a day was gone."""
+    summed(tmp_path, LISBON, LAMPS, PASTA)
+    kept(tmp_path).add("hello", "Hi.")
+    message = follow_up(kept(tmp_path), "the flight to Lisbon", "last month", "what was the price?")
+    assert "from Wednesday 14 October to Saturday 31 October" in message  # the 14th: the oldest
+    assert "Wednesday 14 October: Planned the Lisbon trip\n- TAP on 3 May, 89 euros." in message
+    assert "Carbonara" not in message and "Hi." not in message
+    # Without a time: the day it's about, and the others in a few words, to open one of them
+    message = follow_up(kept(tmp_path), "the flight", "", "what was the price?", again=True)
+    assert "89 euros" in message and "none uses the words" not in message
+    assert "- Friday 20 November (2026-11-20): New lamps for the desk" in message
+    assert "warm ones" not in message and "recall: <what> | <its date>" in message
+    again = follow_up(kept(tmp_path), "the flight", "", "what was the price?")
+    assert "recall: <what>" not in again and "Don't ask to recall again" in again
+    # Nothing in those words: the latest days, and the AI judges
+    message = follow_up(kept(tmp_path), "submarine", "", "the thing we said?")
+    assert "User: hello" in message and "no cream" in message
+
+
+def test_a_year_of_days_is_searched_in_a_moment(tmp_path):
+    import time
+
+    days = [(str(TODAY - timedelta(days=n + 1)), f"Day {n}", "x") for n in range(365)]
+    text = [f"- something about topic {{}} and word{i}" for i in range(40)]
+    summed(tmp_path, *((d, h, "\n".join(text).format(*[n] * 40), t)
+                       for n, (d, h, t) in enumerate(days)))  # fmt: skip
+    began = time.perf_counter()
+    message = follow_up(kept(tmp_path), "topic 200 lamps submarine", "", "what was it?", True)
+    took = time.perf_counter() - began
+    assert "Day 200\n" in message and len(message) < 2 * MAX_SUMMARIES
+    assert took < 2.0  # 0.1 s on the owner's computer
+
+
+def test_the_ai_opens_one_of_the_other_days(tmp_path):
+    summed(tmp_path / FOLDER, LISBON, LAMPS, PASTA)
+    brain = LookingBrain(
+        first=("ACTION recall: the warm light | \n",),
+        second=("ACTION recall: warm light | 2026-11-20\n",),
+    )
+    brain.replies.append(("ACTION recall: again | \n", "The warm WiZ ones."))
+    router, seen = recall_router(tmp_path, brain)
+    router.cfg.summary_days = 3650
+    assert list(router.handle("which lamps did we pick")) == ["The warm WiZ ones."]
+    assert len(brain.asked) == 3 and "warm ones" in brain.asked[2][0]
+
+
+def test_the_last_days_are_in_the_instructions(tmp_path, monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr("abdoh.conversations.datetime", Frozen)
+    cfg = Config(app_dir=tmp_path)
+    assert "Your notes of the last days" not in system_prompt(cfg)
+    summed(tmp_path / FOLDER, LISBON, LAMPS, PASTA)
+    prompt = system_prompt(cfg)  # at once: nothing was restarted
+    assert "Monday 23 November 2026: Carbonara and a joke\n- Eggs, pecorino, no cream." in prompt
+    assert "Friday 20 November 2026: New lamps for the desk\n" in prompt
+    assert "WiZ, the warm ones" not in prompt and "Lisbon" not in prompt  # the last day, two weeks
+    assert "when your notes below don't answer it" in prompt
+    cfg.keep_conversations = False
+    assert "Carbonara" not in system_prompt(cfg)
+    assert notes(kept(tmp_path / "nothing")) == ""
+
+
+@pytest.mark.parametrize(
+    "when, first, last",
+    [
+        ("two weeks ago", date(2026, 11, 8), date(2026, 11, 14)),
+        ("a week ago", date(2026, 11, 15), date(2026, 11, 21)),
+        ("10 days ago", date(2026, 11, 14), date(2026, 11, 16)),
+        ("3 months ago", date(2026, 8, 12), date(2026, 9, 11)),
+        ("the last two weeks", date(2026, 11, 11), TODAY),
+        ("last week", date(2026, 11, 16), date(2026, 11, 24)),
+        ("last month", date(2026, 10, 1), date(2026, 10, 31)),
+        ("this month", date(2026, 11, 1), TODAY),
+        ("in October", date(2026, 10, 1), date(2026, 10, 31)),
+        ("in December", date(2025, 12, 1), date(2025, 12, 31)),
+        ("in October 2025", date(2025, 11, 25), date(2025, 10, 31)),  # before what's kept
+        ("on October 23rd", date(2026, 10, 23), date(2026, 10, 23)),
+        ("on the 23rd of October", date(2026, 10, 23), date(2026, 10, 23)),
+        ("Friday, 23 October 2026", date(2026, 10, 23), date(2026, 10, 23)),
+        ("from September to October", date(2026, 9, 1), date(2026, 10, 31)),
+        ("last weekend", date(2026, 11, 21), date(2026, 11, 22)),
+        ("last year", date(2025, 11, 25), date(2025, 12, 31)),
+        ("this year", date(2026, 1, 1), TODAY),
+        ("recently", date(2026, 11, 11), TODAY),
+        ("vor zwei Wochen", date(2026, 11, 8), date(2026, 11, 14)),
+        ("vor einem Monat", date(2026, 10, 11), date(2026, 11, 10)),
+        ("letzten Monat", date(2026, 10, 1), date(2026, 10, 31)),
+        ("am 23. Oktober", date(2026, 10, 23), date(2026, 10, 23)),
+        ("im März", date(2026, 3, 1), date(2026, 3, 31)),
+        ("a long time ago", date(2025, 11, 25), TODAY),
+        ("February 30", date(2026, 2, 1), date(2026, 2, 28)),
+    ],
+)
+def test_when_with_a_year_of_days(when, first, last):
+    found = parse_when(when, TODAY, 365)
+    assert found == (first, last) or found[1] == last < TODAY - timedelta(days=365)
 
 
 def test_only_one_recall_per_request(tmp_path):
