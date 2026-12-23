@@ -311,6 +311,7 @@ class CodohWindow:
             forget_answered(self.window)
             self._sync_tray_status()
             self.api.look_at_themes()
+            self.api.look_at_chats()
             if not self._quitting.is_set():
                 self.bus.wait(STATUS_TICK_SECONDS)
 

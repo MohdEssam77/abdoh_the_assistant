@@ -367,6 +367,7 @@ window.PhoneCodoh = (() => {
     if (!list) return;
     const h = P.home;
     if (!h) { list.replaceChildren(skeleton(6)); return; }
+    P.unsent = drafts.chats();
     const view = P.views[0];
     const words = (view && view.search ? view.search.value : "").toLowerCase().split(/\s+/).filter(Boolean);
     const match = (c) => words.every((w) => `${c.title} ${c.where}`.toLowerCase().includes(w));
@@ -427,7 +428,8 @@ window.PhoneCodoh = (() => {
   }
 
   function chatRow(c, live) {
-    const state = c.waiting ? "needs" : c.running ? "running" : "";
+    const state = c.waiting ? "needs" : c.running ? "running" : c.unread ? "done" : "";
+    const unsent = !state && !goesOnAt(c) && P.unsent.has(c.id);
     const line = live && live.status ? [`${live.status} · `, ticking(live.began)]
       : goesOnAt(c) ? `Goes on ${goesOnAt(c)}, when the limit resets` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
     const row = el("div", { class: "pc-swipe" },
@@ -438,7 +440,8 @@ window.PhoneCodoh = (() => {
         logo({ agent: c.agent, account: c.account, model: c.model }),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title),
           el("small", { class: goesOnAt(c) ? "pc-goes-on" : null }, line)),
-        el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null, el("small", {}, ago(c.updated)))));
+        el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
+          el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : null }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
     swipeRow(row);
     return row;
   }

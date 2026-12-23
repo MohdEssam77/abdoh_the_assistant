@@ -163,6 +163,7 @@ class CodohApi:
         self._snapshot = devices  # the microphones Windows has now
         self._updater = None
         self._focused = True
+        self._chats_mark = ""  # the list of chats, as the page has it
         self._call = CodohCall(
             voice,
             manager,
@@ -206,6 +207,17 @@ class CodohApi:
             self._themes_changed()
         except Exception:
             log.debug("Codoh: couldn't look at the themes", exc_info=True)
+
+    def look_at_chats(self) -> None:
+        """The window's pump asks each second: a chat began, waits, ended or got another name,
+        so the page's list shows it (chats work in the background and from the phone)."""
+        try:
+            mark, before = self._manager.list_mark(), self._chats_mark
+            self._chats_mark = mark
+            if before and mark != before:
+                self._state.feed("chats")
+        except Exception:
+            log.debug("Codoh: couldn't look at the list of chats", exc_info=True)
 
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"

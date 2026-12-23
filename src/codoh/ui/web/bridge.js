@@ -319,7 +319,7 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.

@@ -427,6 +427,10 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-limit-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .cx-chat small.cx-goes-on { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--warn); }
 .cx-goes-on .cx-ico svg { width: 12px; height: 12px; }
+.cx-chat small.cx-chat-needs { flex: none; color: var(--warn); font-weight: 650; }
+.cx-chat small.cx-chat-done { flex: none; color: var(--good); font-weight: 650; }
+.cx-chat small.cx-chat-draft { flex: none; font-style: italic; }
+.cx-chat.done .cx-chat-title { font-weight: 650; }
 .cx-done { margin-left: 40px; display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; }
 .cx-done .cx-ico svg { width: 13px; height: 13px; }
 .cx-working { margin-left: 40px; display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }

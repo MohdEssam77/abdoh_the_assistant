@@ -250,6 +250,8 @@ window.openCodohSettings = openSettings;
 function onShellEvent([kind, value]) {
   if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
     window.Codoh.open(value || "");
+  } else if (kind === "chats" && window.Codoh && window.Codoh.chatsChanged) {
+    window.Codoh.chatsChanged();
   } else if (kind === "call" && window.CodohCall) {
     window.CodohCall.onEvent(value);
   } else if (kind === "voice") {

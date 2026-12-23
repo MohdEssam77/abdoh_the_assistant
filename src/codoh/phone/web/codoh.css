@@ -132,6 +132,9 @@
 .pc-live { width: 9px; height: 9px; border-radius: 50%; }
 .pc-live.running { background: #3b82f6; animation: pc-pulse 1.6s ease-in-out infinite; }
 .pc-live.needs { background: #f59e0b; }
+.pc-live.done { background: #10b981; }
+.pc-chat-side .pc-chat-done { color: #10b981; font-weight: 650; }
+.pc-chat-side .pc-chat-draft { font-style: italic; }
 .pc-avatar { width: 34px; height: 34px; display: grid; place-items: center; flex: none; color: var(--text, currentColor); }
 .pc-avatar svg { width: 26px; height: 26px; }
 .pc-project {

@@ -22,7 +22,8 @@ FOLDER = "codoh"
 MAX_FOLDERS = 20
 # What the chats list needs of each chat (the rest stays in its own file).
 SUMMARY = ("id", "title", "title_by", "folder", "agent", "account", "model", "mode", "effort",
-           "where", "cloud_running", "created", "updated", "theme", "goes_on_at")  # fmt: skip
+           "where", "cloud_running", "created", "updated", "theme", "goes_on_at",
+           "unread")  # fmt: skip
 
 
 def migrate(chat: dict) -> dict:

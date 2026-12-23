@@ -1722,6 +1722,15 @@ class Codoh:
             self._until(lambda: self._changes != known, min(seconds, NEWS_WAIT))
         return self._changes
 
+    def list_mark(self) -> str:
+        """Another one when the list of chats shows something else: a chat that works, waits for
+        the user, is done, or has another name."""
+        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread")
+        with self._lock:
+            live = [(i, c.status == "Waiting for you") for i, c in self._chats.items() if c.running]
+        rows = [[c.get(key) for key in keys] for c in self.store.chats()]
+        return repr((rows, sorted(live), [f["path"] for f in self.store.folders()]))
+
     def let_go(self) -> None:
         """Codoh closes: every call that waits ends."""
         self._closing = True
@@ -1740,6 +1749,10 @@ class Codoh:
                 return {"ok": False, "error": "That chat is gone."}
             if look:
                 self.viewing = chat_id  # the page asks for the chat it shows
+            if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
+                chat.data.pop("unread")  # read, here or on the phone
+                self._save(chat, touch=False)
+                self._chat_changed()
             rev = chat.rev
             found = self._chat_now(chat, since)
             left = end - time.monotonic()
@@ -5443,7 +5456,10 @@ class Codoh:
                  suggestions=[], state="waiting", by_text=True)  # fmt: skip
 
     def _settle(self, chat: Chat, event: dict) -> None:
-        """A reply ended: nothing of it runs or waits anymore."""
+        """A reply ended: nothing of it runs or waits anymore. Unless the user is looking at it
+        (or stopped it), the lists of chats mark it until they do."""
+        if not event.get("stopped") and not self.seen(chat.data.get("id", "")):
+            chat.data["unread"] = True
         chat.running = False
         chat.status = ""
         chat.writing = None

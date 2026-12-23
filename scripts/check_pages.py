@@ -999,7 +999,7 @@ async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, s
                 found.append(f"DayCard.tsx was clicked last, but this shows: {name}")
             await page.evaluate(SLOW_GIT, ["weather-app", 500])
             await page.locator("#cx-insp-refresh").click()
-            await page.evaluate("window.Codoh.open('demo-3')")
+            await page.locator("[data-chat=demo-3]").click()
             await page.wait_for_timeout(900)
             if "slow/branch" in await page.locator(".cx-head").inner_text():
                 found.append("another project's branch shows in the header")
@@ -1301,6 +1301,72 @@ async def check_quick_switch(browser, gate: asyncio.Semaphore, at: dict[str, str
             found.append(f"the page shows {shown[0]!r}, the list {shown[1]!r}, sent to {shown[2]}")
         await context.close()
     return [f"Another chat while one loads: {line}" for line in found]
+
+
+async def check_live_list(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat that works in the background: the list says so, that it needs you, and that it's
+    done, by itself; the search box keeps its words and nothing is drawn again for nothing."""
+    found: list[str] = []
+    change = """async (now) => {
+      if (!window.realState) window.realState = App.api.codoh_state;
+      const quiet = { running: false, waiting: false, unread: false };
+      App.api.codoh_state = async () => { const s = await window.realState();
+        s.chats.forEach((c) => Object.assign(c, quiet, now[c.id] || {})); return s; };
+      const before = document.querySelector(".cx-projects");
+      onShellEvent(["chats", null]);
+      await new Promise((r) => setTimeout(r, 200));
+      const row = document.querySelector('.cx-chat[data-chat="demo-2"]');
+      return { same: before === document.querySelector(".cx-projects"),
+        says: row ? row.querySelector("small").textContent : "",
+        dot: row ? row.firstChild.className : "",
+        plain: !row || getComputedStyle(row.querySelector("small")).backgroundImage === "none",
+        typed: document.querySelector(".cx-find input").value,
+        there: document.activeElement === document.querySelector(".cx-find input") };
+    }"""
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1280, "height": 820})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate("localStorage.removeItem('abdoh.codoh.drafts')")
+        title = await page.evaluate(
+            "document.querySelector('.cx-chat[data-chat=\"demo-2\"] .cx-chat-title').textContent"
+        )
+        await page.locator(".cx-find input").fill(title[:6])
+        seen = [
+            await page.evaluate(change, {"demo-2": now})
+            for now in (
+                {},
+                {"running": True},
+                {"running": True, "waiting": True},
+                {"unread": True},
+                {"unread": True},
+            )
+        ]
+        if "running" not in seen[1]["dot"]:
+            found.append(f"a chat that works: {seen[1]}")
+        if seen[2]["says"] != "Needs you" or "wait" not in seen[2]["dot"]:
+            found.append(f"a chat that waits for you: {seen[2]}")
+        if seen[3]["says"] != "Done" or "running" in seen[3]["dot"]:
+            found.append(f"a chat that's done: {seen[3]}")
+        if not all(s["plain"] for s in seen):
+            found.append("a mark looks like a button")
+        if not seen[4]["same"]:
+            found.append("the list is drawn again though nothing changed")
+        if any(s["typed"] != title[:6] or not s["there"] for s in seen):
+            found.append(f"the search box: {[(s['typed'], s['there']) for s in seen]}")
+        await page.locator(".cx-find input").fill("")
+        await page.locator('.cx-chat[data-chat="demo-2"]').click()
+        await page.wait_for_timeout(300)
+        await page.locator("#cx-input").fill("half a thought")
+        await page.wait_for_timeout(500)
+        await page.locator('.cx-chat[data-chat="demo-1"]').click()
+        await page.wait_for_timeout(300)
+        says = "document.querySelector('.cx-chat[data-chat=\"demo-2\"] small').textContent"
+        if await page.evaluate(says) != "Draft":
+            found.append(f"a chat with an unsent message says {await page.evaluate(says)!r}")
+        await context.close()
+    return [f"The live list of chats: {line}" for line in found]
 
 
 async def check_commit_place(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
@@ -1764,6 +1830,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_phone_storage,
             check_phone_quick_back,
             check_quick_switch,
+            check_live_list,
             check_commit_place,
             check_queue_edit,
             check_step_output,

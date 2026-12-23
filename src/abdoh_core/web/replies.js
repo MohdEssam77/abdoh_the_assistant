@@ -316,7 +316,7 @@ const CodohReplies = (() => {
       keep(id, before(message, had.text), [...files, ...had.files].slice(0, FILES));
     }
 
-    return { get, keep, add, back };
+    return { get, keep, add, back, chats: () => new Set(Object.keys(read())) };
   }
 
   /* A message that comes back, and what was typed since, as one. */

@@ -11,7 +11,7 @@
     { id: "c1", title: "Add a dark mode", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "opus", mode: "ask", updated: now - 40, running: true, waiting: true },
     { id: "c4", title: "Speed up the image loader", folder: PORTFOLIO, where: "portfolio", agent: "codex", account: "chatgpt", model: "gpt-5.5-codex", mode: "auto_edit", updated: now - 20, running: true },
     { id: "c3", title: "Write tests for the parser", folder: NOTES, where: "notes-app", agent: "claude", account: "claude", model: "sonnet", mode: "ask", updated: now - 300, running: true, waiting: true },
-    { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false },
+    { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false, unread: true },
   ];
 
   const resets = new Date(); resets.setHours(resets.getHours() + 2, 10, 0, 0);

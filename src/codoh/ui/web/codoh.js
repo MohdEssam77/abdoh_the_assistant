@@ -1678,7 +1678,34 @@
     window.CodohShell.refreshStatus();
   }
 
-  function side() {
+  /* The list's projects and chats, drawn again only when they'd look different: it stays where it
+     was scrolled to, and the search box above it keeps its words. */
+  function drawList() {
+    const list = $(".cx-projects");
+    if (!list) return;
+    const next = projects();
+    if (next.dataset.key === list.dataset.key) return;
+    const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
+    list.replaceWith(next);
+    next.scrollTop = top;
+    if (held) { const row = [...next.querySelectorAll(".cx-chat")].find((b) => b.dataset.chat === held); if (row) row.focus(); }
+  }
+
+  /* A chat began, waits for you, ended or got another name, in the background or from the phone. */
+  async function chatsChanged() {
+    const state = await call("codoh_state");
+    if (!state) return;
+    C.state = state;
+    noteModels(state.models_key);
+    drawList();
+    applySizes();
+  }
+
+  setInterval(() => {  // how long ago goes on
+    for (const node of document.querySelectorAll(".cx-chat small[data-at]")) node.textContent = ago(Number(node.dataset.at));
+  }, 30000);
+
+  function projects() {
     const state = C.state || { folders: [], chats: [] };
     const filter = C.filter.toLowerCase();
     const byFolder = new Map();
@@ -1690,8 +1717,25 @@
       byFolder.get(chat.folder).chats.push(chat);
     }
     const groups = [...byFolder.values()].filter((g) => g.chats.length || !filter);
+    C.unsent = drafts.chats();
+    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c)])]);
+    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
+      : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat."));
+  }
+
+  /* What a chat in the list says about itself: it needs you, works, is done since you looked, goes
+     on later, or has a message you didn't send. The open one shows all that itself. */
+  function chatMark(chat) {
+    if (chat.waiting) return "needs";
+    if (chat.running) return "running";
+    if (chat.unread && chat.id !== C.chatId) return "done";
+    if (goesOnAt(chat)) return `at ${goesOnAt(chat)}`;
+    return C.unsent.has(chat.id) && chat.id !== C.chatId ? "draft" : "";
+  }
+
+  function side() {
     const search = el("input", { placeholder: "Search chats", "aria-label": "Search chats", value: C.filter });
-    search.addEventListener("input", () => { C.filter = search.value; const list = $(".cx-projects"); if (list) list.replaceWith(side().querySelector(".cx-projects")); });
+    search.addEventListener("input", () => { C.filter = search.value; drawList(); });
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
@@ -1702,8 +1746,7 @@
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("label", { class: "cx-find" }, icon("search"), search),
-      el("div", { class: "cx-projects" }, groups.length ? groups.map(projectGroup)
-        : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat.")),
+      projects(),
       el("button", { class: "cx-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder…"));
   }
 
@@ -1725,14 +1768,19 @@
       chats.map((chat) => {
         const more = el("button", { class: "cx-icon-btn cx-chat-more", type: "button", title: "More", "aria-label": `More for ${chat.title}`,
           "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, chat) }, icon("dots"));
+        const mark = chatMark(chat);
         return el("div", { class: "cx-chat-row", oncontextmenu: (e) => { e.preventDefault(); chatMenu(more, chat); } },
           el("button", {
-            class: chat.id === C.chatId ? "cx-chat active" : "cx-chat", type: "button",
+            class: `cx-chat${chat.id === C.chatId ? " active" : ""}${mark === "done" ? " done" : ""}`, type: "button", "data-chat": chat.id,
             onclick: () => openChat(chat.id),
-          }, el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
+          }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
+            : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
-          goesOnAt(chat) ? el("small", { class: "cx-goes-on", title: `Goes on by itself when the limit resets: ${goesOnAt(chat)}` }, icon("clock", "small"), goesOnAt(chat))
-            : el("small", {}, ago(chat.updated))), more);
+          mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
+            : mark === "done" ? el("small", { class: "cx-chat-done", title: "It finished since you last looked" }, "Done")
+              : mark.startsWith("at ") ? el("small", { class: "cx-goes-on", title: `Goes on by itself when the limit resets: ${goesOnAt(chat)}` }, icon("clock", "small"), goesOnAt(chat))
+                : mark === "draft" ? el("small", { class: "cx-chat-draft", title: "A message you haven't sent yet" }, "Draft")
+                  : el("small", { "data-at": chat.updated }, ago(chat.updated))), more);
       }));
   }
 
@@ -5721,6 +5769,7 @@
     C.mark = "";
     C.asked++;  // an answer still on its way isn't for this one
     const opening = C.opening = { id };
+    for (const chat of (C.state || {}).chats || []) if (chat.id === id) chat.unread = false;  // read now
     C.items = new Map();
     C.nodes = new Map();
     C.queueTarget = null;
@@ -6454,6 +6503,7 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    chatsChanged,
     /* A newer Codoh is out (App.update): its name and its menu say so. */
     statusChanged,
     updateFound: () => {

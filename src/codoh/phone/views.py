@@ -132,6 +132,7 @@ def chats(state: dict) -> dict:
                 "updated": c.get("updated") or 0,
                 "running": bool(c.get("running")),
                 "waiting": bool(c.get("waiting")),
+                "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
                 "title_by": c.get("title_by", ""),
             }
@@ -175,7 +176,8 @@ def home(codoh) -> dict:
 def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
-        f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['goes_on_at']}:{c['title']}"
+        f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
+        f":{c['title']}"
         for c in home_data.get("chats") or []
     ]
     parts += [f"{x['id']}:{x['status']}:{len(x['needs'])}" for x in home_data.get("live") or []]
