@@ -183,12 +183,6 @@ VERBS = {"read": "read", "search": "searched", "list": "listed", "edit": "edited
          "write": "wrote", "command": "ran", "web": "looked up"}  # fmt: skip
 
 
-def clock(epoch: float) -> str:
-    from abdoh_core.ai.chain_util import clock as fmt
-
-    return fmt(epoch)
-
-
 USAGE_NAMES = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
                "openrouter": "OpenRouter"}  # fmt: skip
 USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this often
@@ -197,11 +191,13 @@ AGY_RETRY_SECONDS = 15.0  # ... and again this soon when it couldn't answer
 USAGE_KEEP_SECONDS = 300.0  # the free usages (Antigravity, OpenRouter) asked again this often
 
 
-def _until_text(limit: dict | None) -> str:
+def _until_text(limit: dict | None, now: float = 0.0) -> str:
     """ "until 8 PM" when the plan said when its limit resets, "for now" when not, "" (no limit)."""
+    from abdoh_core.ai.chain_util import when
+
     if not limit:
         return ""
-    return f"until {clock(limit['resets_at'])}" if limit["resets_at"] else "for now"
+    return f"until {when(limit['resets_at'], now)}" if limit["resets_at"] else "for now"
 
 
 def who(by: dict | None, plan: bool = True) -> str:
@@ -1148,7 +1144,7 @@ class Codoh:
             "accounts": accounts,
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
-            "limited_text": _until_text(limited),
+            "limited_text": _until_text(limited, self._now()),
             "steps_at_once": _cfg_steps_at_once(self.cfg),
             "usage_top": self._usage_top(),
         }

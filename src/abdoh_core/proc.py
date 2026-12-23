@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -138,15 +137,14 @@ def describe_status(info: dict | None) -> str:
     return "Claude Code"
 
 
-def _clock(epoch_seconds) -> str:
-    t = datetime.fromtimestamp(float(epoch_seconds))
-    minutes = f":{t.minute:02d}" if t.minute else ""
-    return f"{t.hour % 12 or 12}{minutes} {'AM' if t.hour < 12 else 'PM'}"
-
-
 def limit_message(resets_at=None) -> str:
+    from abdoh_core.ai.chain_util import clock, when
+
     try:
-        return f"{LIMIT} It resets at {_clock(resets_at)}." if resets_at else LIMIT
+        if not resets_at:
+            return LIMIT
+        at, day = clock(float(resets_at)), when(float(resets_at))
+        return f"{LIMIT} It resets {f'at {at}' if day == at else day}."
     except (TypeError, ValueError, OverflowError, OSError):
         return LIMIT
 

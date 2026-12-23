@@ -40,10 +40,12 @@
     signed_out: "Signed out", busy: "Busy right now", model: "Model not available",
   };
 
+  /* "8 PM"; with its day when that's far away (a weekly limit): "Sun 12 PM". */
   function clock(epochSeconds) {
     const t = new Date(epochSeconds * 1000);
     const minutes = t.getMinutes() ? `:${String(t.getMinutes()).padStart(2, "0")}` : "";
-    return `${t.getHours() % 12 || 12}${minutes} ${t.getHours() < 12 ? "AM" : "PM"}`;
+    const day = t - Date.now() < 20 * 3600e3 ? "" : `${t.toLocaleDateString("en-US", t - Date.now() < 6 * 86400e3 ? { weekday: "short" } : { month: "short", day: "numeric" })} `;
+    return `${day}${t.getHours() % 12 || 12}${minutes} ${t.getHours() < 12 ? "AM" : "PM"}`;
   }
 
   function chip(text, kind = "") {

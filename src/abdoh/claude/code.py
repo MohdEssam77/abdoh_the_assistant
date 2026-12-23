@@ -53,7 +53,6 @@ from abdoh_core.proc import (
     LIMIT,
     NO_WINDOW,
     NOT_SIGNED_IN,
-    _clock,  # noqa: F401
     _exe_name,  # noqa: F401
     _shell_folder,  # noqa: F401
     _version,  # noqa: F401

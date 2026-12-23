@@ -1,6 +1,7 @@
 """Automatic: the next AI account answers when one can't (claude/chain.py)."""
 
 import json
+import time
 
 import pytest
 
@@ -328,3 +329,23 @@ def test_the_order_setting_is_cleaned():
         "openrouter", "code", "chatgpt", "gemini", "api", "gemini_key"
     ]  # fmt: skip
     assert ai_order(None)[0] == "code"
+
+
+def test_a_limit_that_resets_on_another_day_says_which():
+    from datetime import datetime
+
+    from abdoh_core.ai.chain_util import when, why
+    from abdoh_core.proc import limit_message
+
+    def at(day: int, hour: int, minute: int = 0) -> float:
+        return datetime(2026, 12, day, hour, minute).timestamp()
+
+    now = at(8, 23, 30)  # a Tuesday night
+    assert when(at(9, 2, 10), now) == "2:10 AM"  # the next one: clear without a day
+    assert when(at(9, 23), now) == "tomorrow 11 PM"
+    assert when(at(13, 12), now) == "Sunday 12 PM"  # not just "12 PM", four days before it
+    assert when(at(27, 12), now) == "Dec 27, 12 PM"
+    assert why("code", "limit", at(13, 12), now) == "Claude's limit is used up until Sunday 12 PM"
+    soon, later = time.time() + 3600, time.time() + 40 * 3600
+    assert limit_message(soon).endswith(f"It resets at {when(soon)}.")
+    assert limit_message(later).endswith(f"It resets {when(later)}.")
