@@ -255,6 +255,39 @@ def test_the_reload_waits_while_something_plays():
     assert answers == [] and daemon._devices_stale is False
 
 
+def test_without_a_microphone_it_waits_for_one_to_be_plugged_in(monkeypatch, caplog):
+    """Every 5 seconds, all day long, it read Windows' devices again and wrote it in the log."""
+    monkeypatch.setattr("abdoh.daemon.MIC_TRIES", 3)
+    attempts, plugged_in = [], threading.Event()
+
+    def none_there():
+        attempts.append(1)
+        if not plugged_in.is_set():
+            raise MicrophoneError("no microphone")
+        return CountingMic([silent_block()] * 5)
+
+    class Watch:
+        def start(self, stop):
+            pass
+
+    daemon = make_daemon(none_there)
+    daemon.reload_devices, daemon.device_watch = lambda: True, Watch()
+    CountingMic.opened = 0
+
+    def then_plug_one_in():
+        if len(attempts) == 4 and not plugged_in.is_set():
+            threading.Event().wait(0.2)
+            assert len(attempts) == 4  # at rest now
+            plugged_in.set()
+            daemon.devices_changed(None, snap(CAMERA, CAMERA))
+        return CountingMic.opened
+
+    with caplog.at_level("INFO", logger="abdoh.daemon"):
+        run_until(daemon, then_plug_one_in)
+    assert CountingMic.opened == 1 and len(attempts) == 5
+    assert sum("no microphone" in r.message.lower() for r in caplog.records) == 2
+
+
 def test_an_error_that_keeps_coming_while_listening_waits_longer_each_time(monkeypatch, caplog):
     """A wake word model that couldn't run was tried, and logged in full, 12 times a second."""
 
