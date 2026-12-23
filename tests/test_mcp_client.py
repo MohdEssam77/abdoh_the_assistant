@@ -34,6 +34,7 @@ class Fake:
         self.token = token
         self.sessions = set()
         self.seen = []  # (method, headers)
+        self.called = []  # (tool, arguments)
         self.codes = {}  # code → the verifier it wants
         self.challenges = {}  # code → the PKCE challenge it was given (S256)
         self.expires = 1  # seconds the first token lasts
@@ -119,6 +120,7 @@ class Fake:
                     return self._reply(message, page)
                 if method == "tools/call":
                     params = message["params"]
+                    fake.called.append((params["name"], params.get("arguments")))
                     if params["name"] == "fail":
                         return self._reply(message, {"isError": True, "content": [
                             {"type": "text", "text": "Not found"}]})  # fmt: skip

@@ -11,7 +11,8 @@ Nobody is there to say yes. A change that would ask first is made only when the 
 that kind of thing without asking (`may`: mail, chat, connectors, calendar, as the user said
 when making it). Otherwise it is *held*: the report says so, the routine's card lists it, and
 "send them" (or the card's button) does it later. An email it may not send is saved as a draft
-instead, which the user reads and sends from their own mail, so nothing is lost on a restart.
+instead, which the user reads and sends from their own mail. What's held is kept in a file
+(`HeldBack`), so nothing is lost on a restart.
 What it read (web pages, emails, messages) never widens what it may do: Abdoh's own rules are
 the gate, not the AI's.
 
@@ -24,8 +25,10 @@ Nothing here touches Windows, the network or an AI: the daemon hands in `ask` an
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -103,15 +106,91 @@ GUIDE_NONE = "- (Nothing else is connected: use your own tools.)"
 
 @dataclass
 class Held:
-    """A change that waits for the user's OK. `run` makes it; what it says comes back."""
+    """A change that waits for the user's OK. `run` makes it; what it says comes back. `arg`
+    (its ACTION's words) and `more` say what it is without the run that wanted it."""
 
     question: str
     run: Callable[[], str]
     kind: str
     at: float = field(default_factory=time.time)
+    arg: str = ""
+    more: dict = field(default_factory=dict)
 
     def view(self) -> dict:
         return {"question": self.question, "kind": self.kind, "at": self.at}
+
+    def to_dict(self) -> dict:
+        return {**self.view(), "arg": self.arg, "more": self.more}
+
+
+class HeldBack:
+    """What the routines hold for the user's OK: the newest run's only, for each routine. Kept
+    in a file, so it still waits after a restart. `do(routine_id, held)` makes a change that was
+    read from the file: the run that wanted it is over by then."""
+
+    def __init__(self, path: Path, do: Callable[[str, Held], str]) -> None:
+        self._path = Path(path)
+        self._do = do
+        self._lock = threading.Lock()
+        self._items: dict[str, list[Held]] | None = None  # read when first needed
+
+    def _all(self) -> dict[str, list[Held]]:
+        if self._items is None:
+            try:
+                saved = json.loads(self._path.read_text("utf-8"))
+            except FileNotFoundError:
+                saved = {}
+            except (OSError, ValueError):
+                log.warning("Couldn't read what the routines hold for your OK", exc_info=True)
+                saved = {}
+            self._items = {}
+            for routine_id, items in (saved if isinstance(saved, dict) else {}).items():
+                read = [self._read(routine_id, i) for i in items or [] if isinstance(i, dict)]
+                if read:
+                    self._items[routine_id] = read
+        return self._items
+
+    def _read(self, routine_id: str, item: dict) -> Held:
+        held = Held(str(item.get("question") or ""), lambda: "", str(item.get("kind") or ""),
+                    float(item.get("at") or 0), str(item.get("arg") or ""),
+                    dict(item.get("more") or {}))  # fmt: skip
+        held.run = lambda: self._do(routine_id, held)
+        return held
+
+    def views(self, routine_id: str) -> list[dict]:
+        with self._lock:
+            return [h.view() for h in self._all().get(routine_id, [])]
+
+    def set(self, routine_id: str, held: list[Held]) -> None:
+        """A new run's (none: nothing waits any more)."""
+        with self._lock:
+            before = self._all().pop(routine_id, None)
+            if held:
+                self._all()[routine_id] = list(held)
+            if held or before:
+                self._save()
+
+    def take(self, routine_id: str, which: list[int] | None = None) -> list[Held]:
+        """All of a routine's, or `which` (numbers from 1): they don't wait any more."""
+        with self._lock:
+            items = self._all().get(routine_id, [])
+            picked = [h for i, h in enumerate(items, 1) if not which or i in which]
+            rest = [h for h in items if h not in picked]
+            if picked:
+                self._all().pop(routine_id, None)
+                if rest:
+                    self._all()[routine_id] = rest
+                self._save()
+            return picked
+
+    def _save(self) -> None:
+        from abdoh.config import write_atomic
+
+        data = {r: [h.to_dict() for h in items] for r, items in self._all().items()}
+        try:
+            write_atomic(self._path, json.dumps(data, indent=1, ensure_ascii=False))
+        except OSError:
+            log.warning("Couldn't keep what the routines hold for your OK", exc_info=True)
 
 
 @dataclass
@@ -301,18 +380,19 @@ class TaskRun:
         if handler is None:
             return f"{kind} isn't connected in Abdoh."
         if not self._is_change(kind, arg):
-            said = self._call(handler, kind, arg)
+            said = self.call(handler, kind, arg)
             return self._hold(said) if isinstance(said, Held) else said
         verb = str(arg or "").split("|", 1)[0].strip().lower()
         if kind == "mail" and verb == "draft":
-            return self._done(self._call(handler, kind, arg))
+            return self._done(self.call(handler, kind, arg))
         if CHANGES[kind] in self.may:
-            return self._done(self._call(handler, kind, arg))
+            return self._done(self.call(handler, kind, arg))
         if kind == "mail" and verb == "send" and "|" in arg:
-            said = self._call(handler, kind, "draft |" + arg.split("|", 1)[1])
+            said = self.call(handler, kind, "draft |" + arg.split("|", 1)[1])
             self._done(said)
             return f"{said} (this routine may not send emails: it's a draft in the user's mail)"
-        return self._hold(Held(describe(kind, arg), lambda: self._call(handler, kind, arg), kind))
+        return self._hold(Held(describe(kind, arg), lambda: self.call(handler, kind, arg), kind,
+                               arg=arg))  # fmt: skip
 
     def _hold(self, held: Held) -> str:
         self.held.append(held)
@@ -327,7 +407,7 @@ class TaskRun:
         return verb not in LOOKS.get(kind, set())
 
     @staticmethod
-    def _call(handler, kind: str, arg: str) -> str | Held:
+    def call(handler, kind: str, arg: str) -> str | Held:
         """The action, done now: what it would ask the user first is done at once (whether it
         may was decided before)."""
         said: list[str] = []

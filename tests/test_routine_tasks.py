@@ -215,14 +215,15 @@ def server():
     fake.close()
 
 
-def make(tmp_path, server):
+def make(tmp_path, server, connect=True):
     cfg = Config(app_dir=tmp_path)
     router = Router(cfg, CommandRegistry(tmp_path / "none.yaml"))
     daemon = Daemon(cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]),
                     bus=Bus())  # fmt: skip
     connectors = daemon.connectors()
     connectors.vault = Vault(tmp_path / "connectors", protect=bytes, unprotect=bytes)
-    assert connectors.add("custom", name="Repo", url=server.url)["ok"]
+    if connect:
+        assert connectors.add("custom", name="Repo", url=server.url)["ok"]
     daemon._reports_folder = lambda: tmp_path / "Routines"
     return daemon
 
@@ -286,11 +287,39 @@ def test_a_held_change_is_done_or_dropped_by_voice(tmp_path, server):
     assert "Waiting for your OK" in alert.details and "add the page Buyers" in alert.details
     assert [h["question"] for h in daemon.held_for(r.id)] == ["repo: add the page Buyers"]
     assert "waits for the user's OK on: 1) repo: add the page Buyers" in daemon._routines_note()
-    assert not any(m == "tools/call" and "create_page" in str(h) for m, h in server.seen)
-    said = daemon._routine_action("approve | Find buyers | all")
-    assert "create_page" in said or "Buyers" in said or said
+    assert server.called == []
+    assert daemon._routine_action("approve | Find buyers | all").startswith("Done in Repo")
+    assert server.called == [("create_page", {"title": "Buyers"})]
     assert daemon.held_for(r.id) == []
     assert daemon._routine_action("skip | Find buyers") == "Nothing of it waits for your OK."
+
+
+def test_what_waits_for_your_ok_is_there_after_a_restart(tmp_path, server):
+    daemon = make(tmp_path, server)
+    daemon.router.brain = FakeBrain([
+        'ACTION connector: repo | create_page | {"title": "Buyers"} | add the page Buyers\n'
+        'ACTION connector: repo | create_page | {"title": "Sellers"} | add the page Sellers',
+        "Made the list; the pages wait for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    (r,) = daemon.routines_store().list_routines()
+    daemon.routines_store().run_routine(r.id, daemon._check_routine, now=NOW)
+    waits = daemon.held_for(r.id)
+    assert [h["question"] for h in waits] == ["repo: add the page Buyers",
+                                              "repo: add the page Sellers"]  # fmt: skip
+
+    again = make(tmp_path, server, connect=False)  # Abdoh is started again
+    assert again.held_for(r.id) == waits
+    again.routines_store()
+    assert "waits for the user's OK on: 1) repo: add the page Buyers" in again._routines_note()
+    assert again._routine_action("skip | Find buyers | 1") == "Dropped."
+    assert again._routine_action("approve | Find buyers").startswith("Done in Repo")
+    assert server.called == [("create_page", {"title": "Sellers"})]
+    assert again.held_for(r.id) == []
+    assert make(tmp_path, server, connect=False).held_for(r.id) == []
+
+    again.held_back.set(r.id, [rt.Held("Send to Omar: hi", lambda: "Sent.", "chat")])
+    assert again.delete_routine(r.id) and again.held_for(r.id) == []
 
 
 def test_a_step_on_a_site_that_asks_first_waits_with_the_rest(tmp_path, server):
@@ -365,7 +394,8 @@ def test_the_page_lists_what_waits_and_decides_it(tmp_path, server):
     daemon._routine_action(TASK)
     (r,) = daemon.routines_store().list_routines()
     ran = []
-    daemon._hold(r, [rt.Held("Send to Omar: hi", lambda: ran.append(1) or "Sent.", "chat")])
+    held = [rt.Held("Send to Omar: hi", lambda: ran.append(1) or "Sent.", "chat")]
+    daemon.held_back.set(r.id, held)
     api = AppApi(daemon.bus, UiState(), daemon.cfg)
     api._daemon = daemon
     (row,) = api.routines_list()

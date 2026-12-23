@@ -362,8 +362,7 @@ class Daemon:
         self._routines = None  # routines (standing orders), read when first needed
         self._notifier = None
         self._routines_thread = None
-        self._held: dict = {}  # routine id -> what its last run holds for the user's OK
-        self._held_lock = threading.Lock()
+        self._held_back = None  # what the routines hold for the user's OK: `held_back`
         self._keep_alive_thread = None  # reading the sites that sign people out when unused
         router.on_routine = self._routine_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
@@ -3471,6 +3470,7 @@ class Daemon:
         routine = store.get(routine_id)
         if routine is None or not store.delete(routine_id):
             return False
+        self.held_back.set(routine_id, [])
         used = {src for r in store.list_routines() for src in r.sources}
         gone = [s.split(":", 1)[1] for s in routine.sources
                 if s.startswith("browser:") and s not in used]  # fmt: skip
@@ -3576,7 +3576,7 @@ class Daemon:
             state.memory = _keep_last(f"{state.memory}\n{stamp}: {result.memory}".strip(), 4000)
         state.reports = [*state.reports, {"at": time.time(), "file": str(path or ""),
                                           "summary": result.summary}][-REPORTS_KEPT:]  # fmt: skip
-        self._hold(routine, result.held)
+        self.held_back.set(routine.id, result.held)
         details = result.report
         if result.held:
             details += "\n\n**Waiting for your OK:**\n" + "\n".join(
@@ -3683,18 +3683,21 @@ class Daemon:
         """The step of a routine's browser task that waits for the user's OK."""
         from abdoh.routine_tasks import Held
 
-        granted = {**paused.action, "url": paused.url}
+        more = {"site": site.id, "granted": {**paused.action, "url": paused.url}}
+        held = Held(paused.summary[:1].upper() + paused.summary[1:], lambda: "", "browser",
+                    arg=task, more=more)  # fmt: skip
+        held.run = lambda: self._browse_granted(held)
+        return held
 
-        def go_on() -> str:
-            now = self.browser_manager().vault.get(site.id)
-            if now is None:
-                return f"{site.name} isn't in Abdoh's browser any more."
-            if self.router.brain is None or not self.cfg.claude.allow_browser:
-                return "Abdoh's browser is off, or no AI is connected to use it."
-            self._browse(now, task, granted)
-            return f"I'm doing it on {now.name} now, and I'll say how it went."
-
-        return Held(paused.summary[:1].upper() + paused.summary[1:], go_on, "browser")
+    def _browse_granted(self, held) -> str:
+        """The user said yes to a routine's step on a site: the task, done up to there and on."""
+        site = self.browser_manager().vault.get(str(held.more.get("site") or ""))
+        if site is None:
+            return "That site isn't in Abdoh's browser any more."
+        if self.router.brain is None or not self.cfg.claude.allow_browser:
+            return "Abdoh's browser is off, or no AI is connected to use it."
+        self._browse(site, held.arg, held.more.get("granted"))
+        return f"I'm doing it on {site.name} now, and I'll say how it went."
 
     def _task_work(self, brain, task: str, what: str) -> str:
         """A routine's task for the account's own agent (an AI without tools of its own)."""
@@ -3708,29 +3711,37 @@ class Daemon:
         except work.WorkError as e:
             return str(e)
 
-    def _hold(self, routine, held: list) -> None:
-        """What a run may not do by itself waits for the user (newest run's only)."""
-        with self._held_lock:
-            if held:
-                self._held[routine.id] = list(held)
-            else:
-                self._held.pop(routine.id, None)
+    @property
+    def held_back(self):
+        """What the routines' runs may not do by themselves and wait for the user with."""
+        if self._held_back is None:
+            from abdoh.routine_tasks import HeldBack
+
+            path = self.cfg.app_dir / "routines" / "held.json"
+            self._held_back = HeldBack(path, self._do_held)
+        return self._held_back
+
+    def _do_held(self, routine_id: str, held) -> str:
+        """The user said yes to what a routine held before Abdoh was restarted: it's made with
+        what is connected now."""
+        from abdoh.routine_tasks import TaskRun
+
+        if held.kind == "browser":
+            return self._browse_granted(held)
+        routine = self.routines_store().get(routine_id)
+        tools = self._task_tools(self.router.brain, routine)[0] if routine is not None else {}
+        handler = tools.get(held.kind)
+        if handler is None:
+            return f"It failed: {held.kind} isn't connected in Abdoh any more."
+        return TaskRun.call(handler, held.kind, held.arg)
 
     def held_for(self, routine_id: str) -> list[dict]:
-        with self._held_lock:
-            return [h.view() for h in self._held.get(routine_id, [])]
+        return self.held_back.views(routine_id)
 
     def decide_held(self, routine_id: str, approve: bool, which: list[int] | None = None) -> str:
         """Do (or drop) what a task routine holds for the user's OK: all of it, or `which`
         (numbers from 1). What to say."""
-        with self._held_lock:
-            items = self._held.get(routine_id, [])
-            picked = [h for i, h in enumerate(items, 1) if not which or i in which]
-            rest = [h for h in items if h not in picked]
-            if rest:
-                self._held[routine_id] = rest
-            else:
-                self._held.pop(routine_id, None)
+        picked = self.held_back.take(routine_id, which)
         if not picked:
             return "Nothing of it waits for your OK."
         if not approve:

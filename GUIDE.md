@@ -1562,7 +1562,8 @@ report** opens the latest.
 - Anything else it may not do **waits for your OK** (also a step that submits or sends
   something on a site set to **Ask first**): the routine's card lists it (**Do it**,
   **Skip**, **Do all**), or say "send the messages the buyers routine is holding" / "skip them".
-  What waits is kept until Abdoh closes; the report keeps the list.
+  What waits is kept, also when Abdoh is restarted, until you decide or the routine's next run
+  replaces it.
 - What it reads (web pages, emails, messages) never lets it do more than you allowed.
 - It remembers what earlier runs found and did ("wrote to Acme's CEO"), so it doesn't repeat
   itself. "What did the buyers routine find?" shows its last report.
