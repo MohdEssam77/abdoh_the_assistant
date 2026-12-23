@@ -187,10 +187,18 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
     return found
 
 
+def far(path: Path, root: Path) -> bool:
+    """Whether it's on another computer's share (\\\\pc\\share\\…) and not the project's own one.
+    Only looking there makes Windows sign in to that computer, and a text can name any."""
+    return path.drive.startswith("\\\\") and path.drive.lower() != root.drive.lower()
+
+
 def inside(folder: Path, path: str) -> Path | None:
     """`path` (relative to the folder, or absolute) when it's inside the folder, else None."""
     root = Path(folder).resolve()
     raw = Path(str(path or ".").strip() or ".")
+    if far(raw, root):
+        return None
     try:
         target = (raw if raw.is_absolute() else root / raw).resolve()
     except OSError:

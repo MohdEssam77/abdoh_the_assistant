@@ -126,7 +126,7 @@ def stamps(folder: Path, rels: list[str], file: str = "", outside: bool = False)
     if str(file or "").strip():
         target = codoh_git.inside(root_resolved, str(file))
         if target is None and outside:
-            target = outside_file(str(file))
+            target = outside_file(str(file), root_resolved)
         try:
             if target is not None and target.is_file():
                 st = target.stat()
@@ -326,13 +326,13 @@ def list_paths(folder: Path) -> dict:
             "truncated": truncated}  # fmt: skip
 
 
-def outside_file(path: str) -> Path | None:
+def outside_file(path: str, root: Path) -> Path | None:
     """A full path to a file outside the project (an agent wrote a note in its own folder):
     the computer's Preview may show it, marked as outside; the phone never asks for it."""
     raw = str(path or "").strip().strip('"').strip("'")
     if raw.lower().startswith("file:///"):
         raw = raw[8:]
-    if not raw or not Path(raw).is_absolute():
+    if not raw or not Path(raw).is_absolute() or codoh_git.far(Path(raw), root):
         return None
     try:
         target = Path(raw).resolve()
@@ -355,9 +355,9 @@ def read_file_preview(
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
     target = resolve_inside(root_resolved, path)
-    external = target is None and outside and outside_file(path) is not None
+    external = target is None and outside
     if external:
-        target = outside_file(path)
+        target = outside_file(path, root_resolved)
     if target is None:
         return {"ok": False, "error": "That file is outside this project folder."}
     if not target.is_file():
@@ -482,9 +482,9 @@ def read_document(folder: Path, path: str, outside: bool = False) -> dict:
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
     target = resolve_inside(root_resolved, path)
-    external = target is None and outside and outside_file(path) is not None
+    external = target is None and outside
     if external:
-        target = outside_file(path)
+        target = outside_file(path, root_resolved)
     if target is None:
         return {"ok": False, "error": "That file is outside this project folder."}
     if not target.is_file():
