@@ -1977,7 +1977,9 @@
       await finishDictation(false);
       return;
     }
-    const res = await call("codoh_dictate_start");
+    if (C.dictateOpens) return;  // the microphone is being opened: a second click changes nothing
+    C.dictateOpens = true;
+    const res = await call("codoh_dictate_start").finally(() => { C.dictateOpens = false; });
     if (!res || !res.ok) {
       toast((res && res.error) || "Couldn't start voice recording.", true);
       if (res && res.needs_download && window.openCodohSettings) window.openCodohSettings("voice");
@@ -2007,6 +2009,7 @@
     try {
       const res = await call("codoh_dictate_text");
       if (C.dictating && res && res.ok) putDictation(String(res.text || "").trim());
+      if (C.dictating && res && res.error) { toast(res.error, true); finishDictation(false); }  // the microphone stopped by itself
     } finally { C.dictatePeek = false; }
   }
 
