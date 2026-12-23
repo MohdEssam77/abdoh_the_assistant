@@ -2187,7 +2187,8 @@
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
     box.addEventListener("focus", () => loadPaths());
-    box.addEventListener("blur", () => setTimeout(() => closeMentions(), 120));
+    // the list closes when you leave the box, not when you're back in it (or in the next chat's)
+    box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== $("#cx-input")) closeMentions(); }, 120));
     box.addEventListener("paste", (e) => {
       const files = [...((e.clipboardData && e.clipboardData.items) || [])]
         .filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);

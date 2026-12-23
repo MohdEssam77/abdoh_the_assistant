@@ -359,6 +359,13 @@ async def check_slash_menu(browser, gate: asyncio.Semaphore, at: dict[str, str])
         await box.click()
         await box.press("/")
         await page.locator(".cx-slash").first.wait_for()
+        await page.evaluate(  # out of the box and back in it at once, and on with the /
+            "() => { const b = document.querySelector('#cx-input'); b.blur(); b.focus(); }"
+        )
+        await page.wait_for_timeout(250)
+        if not await page.locator(".cx-slash").count():
+            found.append("leaving the box for a moment closed the menu")
+            await box.press("/")
         titles = await page.locator("#cx-mentions .cx-menu-title").all_text_contents()
         if titles[:3] != ["Codoh", "Claude Code · Built in", "Claude Code · This project"]:
             found.append(f"the groups are {titles}")
