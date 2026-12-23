@@ -143,6 +143,8 @@ REACTIONS = {"deciding": "…", "pending": "👀", "on_card": "⏸", "delivered"
              "answering": "💬", "answered": "💬", "noted": "👍", "not_sent": "✖",
              "queued": "🕒"}  # fmt: skip
 LIVE_STATES = ("deciding", "pending", "on_card", "answering")
+# messages no agent got: still in the queue (or taken out of it), answered on the side, a 👍
+NOT_ASKED = ("queued", "not_sent", "noted", "deciding", "answering", "answered")
 STEER = ("(While you worked, the user added: {said}. Take it into account and carry on from "
          "where you stopped.)")  # fmt: skip
 QUEUE_PAUSED = "Stopped. {n} waiting."
@@ -233,7 +235,7 @@ def summary(
     lines = []
     for item in items:
         kind = item.get("kind")
-        if kind == "user":
+        if kind == "user" and item.get("state") not in NOT_ASKED:
             lines.append(f"User: {item.get('text', '')}")
         elif kind == "assistant" and item.get("text"):
             text = item["text"].strip()

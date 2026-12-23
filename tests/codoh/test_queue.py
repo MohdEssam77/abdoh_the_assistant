@@ -210,3 +210,24 @@ def test_the_word_stop_stops_it_and_isnt_a_message_for_the_agent(world, goal):
     page = codoh.chat(cid)
     assert len(agent.sent) == 1 and not page["running"] and page["queue_items"] == []
     assert said(world, cid) == [goal]
+
+
+def test_another_agent_isnt_told_what_was_never_asked(world):
+    codoh = world.codoh
+    codoh._background = lambda work: work()
+    codoh.ask_ai = lambda prompt, seconds=0: '{"route": "after"}'
+    world.chatgpt = True
+    cid = busy(world)
+    codoh.send(cid, "rewrite it in Rust")  # Codoh queues it, and you take it out again
+    codoh.queue_remove(cid, codoh.chat(cid)["queue_items"][0]["id"])
+    codoh.send(cid, "write the docs")
+    codoh.send(cid, "thanks!")
+    agent = world.engines[-1]
+    agent.on_event({"type": "text", "delta": "The parser is built."})
+    agent.on_event({"type": "done"})  # the docs go now
+    agent.on_event({"type": "done"})
+    assert codoh.configure(cid, {"model": "chatgpt:"})["ok"]
+    codoh.send(cid, "check it")
+    told = world.engines[-1].sent[-1]
+    assert world.engines[-1].agent == "codex" and told.count("User: write the docs") == 1
+    assert "Rust" not in told and "thanks" not in told and "User: build the parser" in told
