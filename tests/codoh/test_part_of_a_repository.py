@@ -45,7 +45,7 @@ def test_changes_show_and_can_be_staged_and_discarded(world, web):
     for name in ("top.txt", "web/a.txt", "web/new.txt"):
         assert "+two" in do("diff", path=name)["text"]
         assert "+two" in world.codoh.diff(str(web), name)["diff"]
-    panel = world.codoh.changes(str(web))["files"]
+    panel = git.changes(web)
     assert [(f["path"], f["added"]) for f in panel] == [
         ("top.txt", 1),
         ("web/a.txt", 1),

@@ -702,14 +702,7 @@ function demoRoute(chat, text, route) {
       return { ok: true, title: chat.title };
     },
     codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
-    codoh_changes: async (folder, repo = "") => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 },
-      repo_git: { branch: "fix/forecast-nan", changed: 2 },
-      repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 2 }],
-      active_repo: repo || "",
-      files: [
-        { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
-        { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
-      ] }),
+    codoh_changes: async (folder, repo = "") => ({ ok: true, repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 4 }], active_repo: repo || "" }),
     codoh_git: async (folder, repo, op, args = {}) => {
       // a little repository the operations change (story 238)
       const g = codoh.scm || (codoh.scm = {

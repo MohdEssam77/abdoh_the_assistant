@@ -17,12 +17,20 @@ import shutil
 import subprocess
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.text import utf8
-from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, new_file, quiet_env, top
+from codoh.engine.git import (
+    NAMES,
+    SETTINGS,
+    inside,
+    lines_in,
+    new_file,
+    quiet_env,
+    together,
+    top,
+)
 
 log = logging.getLogger(__name__)
 
@@ -256,18 +264,10 @@ def _in_progress(folder: Path) -> str:
     return ""
 
 
-def _together(*asks) -> list:
-    """What each of these gives, asked at the same time: a git that starts takes longer than its
-    answer. All of them only read."""
-    with ThreadPoolExecutor(len(asks)) as pool:
-        running = [pool.submit(ask, *args) for ask, *args in asks]
-        return [r.result() for r in running]
-
-
 def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
     """The repository now: branch, upstream, ahead/behind, and its files in four groups (at most
     `limit` of each, with how many there are; None: all of them)."""
-    text, staged_n, unstaged_n, state, stashes, remotes = _together(
+    text, staged_n, unstaged_n, state, stashes, remotes = together(
         (_out, folder, "status", "--porcelain=v2", "--branch", "-z", "-uall"),
         (_numstat, folder, True),
         (_numstat, folder, False),

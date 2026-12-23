@@ -66,6 +66,30 @@ def test_a_worktree_and_a_folder_of_repositories(repo, tmp_path):
     assert git.stamp(holder, [repo]) == git.stamp(repo)
 
 
+def test_each_look_asks_git_once(repo, tmp_path):
+    """Every git that starts takes 30 ms or more, however little it's asked."""
+    asked: list[tuple] = []
+
+    def ask(folder, *args):
+        asked.append(args)
+        return git._git(folder, *args)
+
+    (repo / "a.txt").write_text("two\n", encoding="utf-8")
+    (repo / "b.txt").write_text("b\n", encoding="utf-8")
+    assert git.info(repo, git=ask) == {"branch": "main", "changed": 2}
+    assert git.states(repo, git=ask) == {"a.txt": "changed", "b.txt": "new"}
+    assert len(asked) == 2
+
+    asked.clear()
+    assert [(r["rel"], r["changed"]) for r in git.find_repos(tmp_path, git=ask)] == [("app", 2)]
+    assert len(asked) == 2  # the folder itself and the one in it, at the same time
+
+    run(repo, "checkout", "-q", "--detach")
+    commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+                            capture_output=True, text=True).stdout.strip()  # fmt: skip
+    assert git.info(repo)["branch"] == commit
+
+
 def test_the_header_counts_the_files_changes_lists(repo, tmp_path):
     (repo / "new").mkdir()
     for name in ("new/a.txt", "new/b.txt"):  # git's short answer is only "new/"

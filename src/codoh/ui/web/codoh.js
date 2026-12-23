@@ -4664,18 +4664,19 @@
 
   async function loadChanges(repo = null) {
     if (!C.chat) return;
-    const list = $("#cx-changes-list");
-    if (C.changesFolder !== C.chat.folder) {
-      C.changesFolder = C.chat.folder;
+    const list = $("#cx-changes-list"), { folder } = C.chat;
+    if (C.changesFolder !== folder) {
+      C.changesFolder = folder;
       C.repos = [];
       C.activeRepo = "";
       C.repoTreeClosed.clear();
       C.reposCollapsed = false;
       C.scmSel = null;
     }
-    const targetRepo = repo === null ? C.activeRepo : String(repo || "");
-    const result = await call("codoh_changes", C.chat.folder, targetRepo);
-    if (!result || !list) return;
+    if (repo !== null) C.activeRepo = String(repo || "");
+    const asked = C.activeRepo, status = gitDo("status", {}, true);  // at the same time: it's most often this one
+    const result = await call("codoh_changes", folder, asked);
+    if (!result || !list || !C.chat || C.chat.folder !== folder) return;
     if (Array.isArray(result.repos)) C.repos = result.repos;
     if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
     drawRepoTree();
@@ -4685,7 +4686,7 @@
       $("#cx-changes-diff").replaceChildren();
       return;
     }
-    await loadScm();
+    await (C.activeRepo === asked ? loadScm(status) : loadScm());
   }
 
   async function gitDo(op, args = {}, quiet = false) {
@@ -4737,9 +4738,9 @@
     setTimeout(() => node.remove(), 9000);
   }
 
-  async function loadScm() {
+  async function loadScm(asked = gitDo("status", {}, true)) {
     const { folder } = C.chat || {}, repo = C.activeRepo;
-    const result = await gitDo("status", {}, true);
+    const result = await asked;
     if (!C.chat || C.chat.folder !== folder || C.activeRepo !== repo) return;  // you're elsewhere by now
     const box = $("#cx-scm");
     const list = $("#cx-changes-list");

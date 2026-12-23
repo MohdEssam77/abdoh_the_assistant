@@ -1373,72 +1373,28 @@ class Codoh:
         return {"ok": True, "message": message}
 
     def changes(self, path: str, repo: str = "") -> dict:
+        """Which repositories the folder holds and the one Changes shows: `repo`, else the folder
+        itself, or the first one inside it with changes. Its files: git_op's "status"."""
         root = Path(path)
+        none = {"ok": False, "repos": [], "active_repo": ""}
         if not root.is_dir():
-            return {
-                "ok": False,
-                "error": "That folder doesn't exist.",
-                "repos": [],
-                "active_repo": "",
-            }
+            return {**none, "error": "That folder doesn't exist."}
         finder = getattr(self._git, "find_repos", None)
         repos = finder(root) if callable(finder) else []
         rel = str(repo or "").strip().replace("\\", "/").strip("/")
         if rel:
             target = self._repo_dir(root, rel)
             if target is None:
-                return {
-                    "ok": False,
-                    "error": "That repository path is outside this project folder.",
-                    "repos": repos,
-                    "active_repo": "",
-                }
-            active_rel = target.relative_to(root.resolve()).as_posix()
-            if active_rel == ".":
-                active_rel = ""
-        else:
-            has_root = any(r["rel"] == "" for r in repos)
-            if has_root or not repos:
-                target = root
-                active_rel = ""
-            else:
-                picked = next((r for r in repos if r.get("changed", 0) > 0), repos[0])
-                active_rel = picked["rel"]
-                target = root / active_rel
-
-        found = self._git.changes(target)
-        if found is None:
-            return {
-                "ok": False,
-                "error": "No git repositories found in this folder (or git isn't installed).",
-                "repos": repos,
-                "active_repo": active_rel,
-            }
-        repo_git = self._git.info(target)
-        if repos:
-            if len(repos) == 1:
-                summary_git = {
-                    "branch": repos[0]["branch"],
-                    "changed": repos[0]["changed"],
-                    "repos": 1,
-                }
-            else:
-                has_root = any(r["rel"] == "" for r in repos)
-                summary_git = {
-                    "branch": repos[0]["branch"] if has_root else f"{len(repos)} repos",
-                    "changed": sum(int(r.get("changed", 0)) for r in repos),
-                    "repos": len(repos),
-                }
-        else:
-            summary_git = repo_git
-        return {
-            "ok": True,
-            "files": found,
-            "git": summary_git,
-            "repo_git": repo_git,
-            "repos": repos,
-            "active_repo": active_rel,
-        }
+                error = "That repository path is outside this project folder."
+                return {**none, "repos": repos, "error": error}
+            active = target.relative_to(root.resolve()).as_posix()
+            return {"ok": True, "repos": repos, "active_repo": "" if active == "." else active}
+        if not repos:
+            error = "No git repositories found in this folder (or git isn't installed)."
+            return {**none, "error": error}
+        own = next((r for r in repos if not r["rel"]), None)
+        shown = own or next((r for r in repos if r["changed"]), repos[0])
+        return {"ok": True, "repos": repos, "active_repo": shown["rel"]}
 
     def diff(self, path: str, file: str, repo: str = "") -> dict:
         root = Path(path)
@@ -1453,14 +1409,10 @@ class Codoh:
 
     def _git_statuses(self, folder: Path) -> dict[str, str]:
         """For the files tree: {path in this folder: what happened to it}."""
-        found = self._git.changes(folder) or []
+        found = self._git.states(folder) or {}
         here = folder.relative_to(git.top(folder)).as_posix()
         begins = "" if here == "." else f"{here}/"  # git names files from the repository's top
-        return {
-            entry["path"][len(begins) :]: entry["state"]
-            for entry in found
-            if entry["path"].startswith(begins)
-        }
+        return {p[len(begins) :]: state for p, state in found.items() if p.startswith(begins)}
 
     def tree(self, folder: str, rel: str = "") -> dict:
         from codoh.engine import workspace
