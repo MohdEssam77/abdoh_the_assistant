@@ -348,6 +348,7 @@ class Chat:
         self.user_stop = False
         self.side_lines: list[str] = []
         self.paused = bool(self.queue)
+        self.failed = False  # paused by a reply that didn't work, not by Stop
         self.helper = None
         self.held: dict[str, float] = {}  # queued messages being edited -> since when
         for item in self.items:  # cut by a restart: what was still on its way wasn't sent
@@ -3001,6 +3002,13 @@ class Codoh:
         else:
             chat.add("note", text=text, queue_paused=True)
 
+    def _queue_waits(self, chat: Chat) -> None:
+        """What was asked last didn't work: the queue waits, until you ask again (Try again,
+        another message: it follows that one) or press "Send next"."""
+        if chat.queue and not chat.paused:
+            chat.paused = chat.failed = True
+            self._queue_changed(chat)
+
     def _mention(self, chat: Chat, text: str) -> tuple[dict | None, str, dict | None]:
         """ "@sonnet add the tests": (that model, "add the tests", None). Without a mention:
         (None, the text, None). A name that isn't one model: (None, "", the answer saying so,
@@ -3058,6 +3066,8 @@ class Codoh:
         from codoh.engine import attachments as codoh_attachments
 
         chat.sent = (text, attachments)
+        if chat.failed:  # the queue waited since the last one didn't work: it follows this one
+            chat.failed = chat.paused = False
         place, told = where.LOCAL, ""
         if join:  # steps work in your folder, one after the other
             place, told = self._place(chat, text)
@@ -3110,6 +3120,7 @@ class Codoh:
                 self._step_failed(chat, chat.run, str(e))
                 return {"ok": False, "error": str(e)}
             chat.add("error", text=str(e))
+            self._queue_waits(chat)
             self._save(chat)
             return {"ok": False, "error": str(e)}
         return {"ok": True, "rev": chat.rev}
@@ -3822,6 +3833,7 @@ class Codoh:
 
     def _go(self, chat: Chat, run: dict, n: int) -> dict:
         """Step `n` (or its whole parallel stage) starts."""
+        chat.paused = False  # what waits in the queue goes to the steps
         indices = self._stage_indices(run, n)
         if len(indices) >= 2:
             return self._start_parallel_stage(chat, run, indices)
@@ -4163,6 +4175,7 @@ class Codoh:
                         run["current"] = failed_i
                         chat.running, chat.status, chat.section = False, "", ""
                         run["state"] = "failed"
+                        self._queue_waits(chat)
                         self._restore_mode(chat, run)
                         self._bump_card(chat)
                         self._save(chat)
@@ -4483,6 +4496,7 @@ class Codoh:
         if header is not None:
             header.update(state="failed", error=str(error))
         chat.running, chat.status, chat.section = False, "", ""
+        self._queue_waits(chat)
         self._restore_mode(chat, run)
         self._bump_card(chat, header)
         self._save(chat)
@@ -5126,6 +5140,8 @@ class Codoh:
                     elif stopped and chat.queue:  # Stop pauses the queue, it isn't dropped
                         self._pause_queue(chat)
                         self._save(chat)
+                    elif failed:  # a limit, no network: the next ones would only fail too
+                        self._queue_waits(chat)
                     elif chat.paused or not chat.queue or self._held(chat):
                         pass  # paused, empty, or one is being edited (sent when kept)
                     elif chat.queue[0].get("match") is None:

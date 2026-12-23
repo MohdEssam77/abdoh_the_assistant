@@ -143,3 +143,40 @@ def test_edit_from_here_keeps_what_waits_in_the_queue(world):
     assert codoh.rewind(cid, first)["ok"]
     page = codoh.chat(cid)
     assert [q["text"] for q in page["queue_items"]] == ["then the tests"] and page["paused"]
+
+
+@pytest.mark.parametrize("why", ["limit", "error"])
+@pytest.mark.parametrize("target", ["", "claude:sonnet"])
+def test_a_reply_that_fails_leaves_the_queue_waiting(world, why, target):
+    codoh = world.codoh
+    cid = busy(world)
+    agent = world.engines[-1]
+    codoh.send(cid, "write the docs", route="after", target=target)
+    codoh.send(cid, "then the tests", route="after", target=target)
+    failed = {"type": "done", "ok": False, "error": "It didn't work."}
+    agent.on_event({**failed, "limit": True} if why == "limit" else failed)
+    page = codoh.chat(cid)
+    assert said(world, cid) == ["build the parser"] and len(agent.sent) == 1
+    assert [q["text"] for q in page["queue_items"]] == ["write the docs", "then the tests"]
+    assert page["paused"] and not page["running"]  # "Stopped. 2 messages wait": Send next
+    assert codoh.send(cid, "build the parser")["ok"]  # Try again: they follow it
+    assert not codoh.chat(cid)["paused"]
+    agent.on_event(failed)
+    assert codoh.chat(cid)["paused"] and len(agent.sent) == 2
+    assert codoh.queue_resume(cid)["ok"]
+    assert "write the docs" in agent.sent[-1] and len(agent.sent) == 3
+
+
+def test_a_step_that_fails_leaves_what_you_wrote_for_it(world):
+    codoh = world.codoh
+    cid = world.new_chat()
+    assert codoh.send(cid, "Plan the fix with Opus, then implement it with Sonnet")["steps"]
+    assert codoh.steps_action(cid, "run")["ok"]
+    codoh.send(cid, "keep it short")
+    world.engines[-1].on_event({"type": "done", "ok": False, "error": "It didn't work."})
+    page = codoh.chat(cid)
+    assert page["paused"] and [q["text"] for q in page["queue_items"]] == ["keep it short"]
+    assert codoh.steps_action(cid, "retry")["ok"] and not codoh.chat(cid)["paused"]
+    agent = world.engines[-1]
+    agent.on_event({"type": "done", "ok": True})  # it goes to the same step
+    assert agent.sent[-1].startswith("keep it short") and codoh.chat(cid)["queue_items"] == []
