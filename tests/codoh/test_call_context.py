@@ -3,6 +3,7 @@ code changes and what runs, within a budget; a file read on the call stays in th
 
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -59,6 +60,27 @@ def test_reading_a_file_stays_in_the_folder_and_never_reads_keys(tmp_path):
     assert "print('hi')" in call_context.read(tmp_path, "app.py")
     assert "secret" not in call_context.read(tmp_path, ".env")
     assert "no file" in call_context.read(tmp_path, "../outside.txt")
+
+
+def test_a_call_reads_no_pictures_and_only_the_beginning_of_a_huge_file(tmp_path, monkeypatch):
+    from codoh.engine import workspace
+
+    monkeypatch.setattr(workspace, "MAX_PREVIEW_BYTES", 100_000)
+    (tmp_path / "shot.png").write_bytes(b"\x89PNG\0\0" + bytes(range(256)) * 40)
+    (tmp_path / "all.log").write_text("a line of the log\n" * 60_000, encoding="utf-8")
+    assert call_context.read(tmp_path, "shot.png") == "shot.png isn't a text."
+    said = call_context.read(tmp_path, "all.log")
+    assert said.startswith("all.log:\na line of the log\n") and said.endswith("[… cut …]")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows'")
+def test_a_call_reads_files_in_a_folder_behind_a_link(tmp_path):
+    import _winapi
+
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    _winapi.CreateJunction(str(tmp_path / "real"), str(tmp_path / "linked"))
+    assert "print('hi')" in call_context.read(tmp_path / "linked", "app.py")
 
 
 def test_the_call_answers_from_its_chat_and_follows_the_page(world):

@@ -177,23 +177,21 @@ def build(chat, by: str, now_seconds: float, budget: int = BUDGET) -> str:
 
 def read(folder: str | Path, path: str) -> str:
     """A file of the chat's folder for the call (`read | <file>`), or why not."""
-    from codoh.engine.cloud import SECRETS
-
-    base = Path(str(folder or ""))
-    name = str(path or "").strip().strip("\"'`")
-    target = git.inside(base, name)
-    if target is None or not target.is_file():  # git's names begin at the repository's top
-        base = git.top(base)
-        target = git.inside(base, name)
-    if target is None or not target.is_file():
-        return f"There's no file {path} in the chat's folder."
     from fnmatch import fnmatch
 
-    if any(fnmatch(target.name, pattern) for pattern in SECRETS):
-        return f"{target.name} holds keys: it isn't read on a call."
-    try:
-        text = target.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return f"{path} couldn't be read."
+    from codoh.engine import workspace
+    from codoh.engine.cloud import SECRETS
+
+    base, name = Path(str(folder or "")), str(path or "").strip().strip("\"'`")
+    found = workspace.read_file_preview(base, name)
+    if not found["ok"]:  # git's names begin at the repository's top
+        found = workspace.read_file_preview(git.top(base), name)
+    if not found["ok"]:
+        return f"There's no file {path} in the chat's folder."
+    if any(fnmatch(found["name"], pattern) for pattern in SECRETS):
+        return f"{found['name']} holds keys: it isn't read on a call."
+    if found["binary"]:
+        return f"{found['path']} isn't a text."
+    text = "\n".join(found["lines"])
     cut = "\n[… cut …]" if len(text) > READ_CHARS else ""
-    return f"{target.relative_to(base).as_posix()}:\n{text[:READ_CHARS]}{cut}"
+    return f"{found['path']}:\n{text[:READ_CHARS]}{cut}"
