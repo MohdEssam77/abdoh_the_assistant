@@ -255,6 +255,25 @@ def test_the_reload_waits_while_something_plays():
     assert answers == [] and daemon._devices_stale is False
 
 
+def test_an_error_that_keeps_coming_while_listening_waits_longer_each_time(monkeypatch, caplog):
+    """A wake word model that couldn't run was tried, and logged in full, 12 times a second."""
+
+    def broken(*args, **kw):
+        raise RuntimeError("the model can't run")
+
+    monkeypatch.setattr("abdoh.daemon.listen_for_request", broken)
+    daemon = make_daemon(lambda: CountingMic([]))
+    waits = []
+    monkeypatch.setattr(daemon._reopen_mic, "wait", lambda seconds: waits.append(seconds))
+    for _ in range(9):
+        daemon._listen_and_answer(None)
+    assert waits == [1, 2, 4, 8, 16, 30, 30, 30]  # the first time: again at once
+    assert len(caplog.records) == 2 and "Error while listening" in caplog.records[0].message
+    daemon._listen_failed_at -= 60  # it worked for a while in between
+    daemon._listen_and_answer(None)
+    assert len(waits) == 8 and len(caplog.records) == 3
+
+
 def test_a_lost_microphone_reads_the_devices_again_before_retrying():
     attempts, reloads = [], []
 

@@ -31,6 +31,9 @@ from abdoh_core.text import utf8
 log = logging.getLogger(__name__)
 
 MIC_RETRY_SECONDS = 5.0
+# An error while listening that comes back at once is tried again after a growing wait.
+LISTEN_AGAIN_SECONDS = 5.0
+LISTEN_WAIT_MOST = 30.0
 JUDGE_SECONDS = 6.0  # the loose yes: how long the quick AI may take to judge an answer
 # A device change waits this long for Abdoh's voice to finish before devices are read again.
 RELOAD_WAIT_SECONDS = 30.0
@@ -279,6 +282,8 @@ class Daemon:
         self.stop_event = threading.Event()
         self.mic = None  # the open microphone
         self._reopen_mic = threading.Event()  # a new microphone was chosen
+        self._listen_fails, self._listen_error = 0, ""  # the same one in a row
+        self._listen_failed_at = float("-inf")
         self.device_watch = None  # notices new microphones and speakers (audio/devices.py)
         # Reads Windows' devices again; False while a stream is open (reload_portaudio, set in
         # create(): tests never touch the real audio system).
@@ -4924,6 +4929,21 @@ class Daemon:
         self.bus.emit("status", "Error: microphone not available, retrying")
         self.stop_event.wait(self.mic_retry_seconds)
 
+    def _listening_failed(self, error: Exception) -> None:
+        """An unexpected error while listening: tried again at once, but one that keeps coming
+        (a wake word model that can't run) neither fills the log nor keeps a core busy."""
+        again = time.monotonic() - self._listen_failed_at < LISTEN_AGAIN_SECONDS
+        self._listen_fails = self._listen_fails + 1 if again else 1
+        if self._listen_fails == 1 or repr(error) != self._listen_error:
+            log.exception("Error while listening")
+        elif self._listen_fails == 2:
+            log.warning("The same error while listening again: trying less often")
+        self._listen_error = repr(error)
+        self._status_idle()
+        if self._listen_fails > 1:
+            self._reopen_mic.wait(min(LISTEN_WAIT_MOST, 0.25 * 2.0 ** min(self._listen_fails, 10)))
+        self._listen_failed_at = time.monotonic()
+
     # ----- keeps listening in a lesson: you just talk, no wake word -----
 
     def keeps_listening(self) -> bool:
@@ -5282,9 +5302,8 @@ class Daemon:
             )
         except MicrophoneError:
             raise
-        except Exception:
-            log.exception("Error while listening")
-            self._status_idle()
+        except Exception as e:
+            self._listening_failed(e)
             return
         finally:
             self._recording = False
