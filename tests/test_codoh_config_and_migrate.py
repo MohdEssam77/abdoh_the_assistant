@@ -19,7 +19,7 @@ from codoh.config import (
     load_config,
     save_config,
 )
-from codoh.logo import STATUS_COLORS, SVG, status_tile, tile
+from codoh.logo import OBSIDIAN, SVG, phone_tile, status_tile, tile
 from codoh.migrate import FLAG_FILE, migrate_from_abdoh
 
 
@@ -273,37 +273,41 @@ def test_migrate_skips_when_codoh_already_has_chats(tmp_path: Path):
 def test_logo_tile_and_svg():
     assert 'viewBox="0 0 24 24"' in SVG
     assert 'class="wave"' in SVG
+    assert "#7a66fa" in SVG and "#2ec7f5" in SVG
 
+    # Default desktop/tray tile floats transparently with no background box.
     img = tile(64)
     assert img.size == (64, 64) and img.mode == "RGBA"
-    # Rounded corners have transparent corners and opaque interior.
     assert img.getpixel((0, 0))[3] == 0
     assert img.getpixel((32, 32))[3] == 255
-    # Verify non-empty white glyph pixels exist near the center.
     pixels = list(img.get_flattened_data())
-    assert any(r > 240 and g > 240 and b > 240 and a == 255 for r, g, b, a in pixels)
-    assert any(b > r for r, g, b, a in pixels if a == 255)
+    assert any(b > 180 and a == 255 for r, g, b, a in pixels)
+    assert any(g > 160 and b > 180 and a == 255 for r, g, b, a in pixels)
 
-    sq = tile(32, color=STATUS_COLORS["waiting"], rounded=False)
-    assert sq.size == (32, 32)
-    assert sq.getpixel((0, 0))[:3] == STATUS_COLORS["waiting"]
+    # Phone PWA tile uses an opaque obsidian dark background.
+    ph = phone_tile(64)
+    assert ph.size == (64, 64) and ph.getpixel((0, 0))[3] == 255
+    assert ph.getpixel((0, 0))[:3] == OBSIDIAN[0]
 
     for name in ("idle", "working", "waiting", "error"):
         st = status_tile(name, size=24)
-        assert st.size == (24, 24)
-        assert st.mode == "RGBA"
+        assert st.size == (24, 24) and st.mode == "RGBA"
+        assert st.getpixel((0, 0))[3] == 0
 
 
 def test_codoh_web_pages_draw_the_same_logo():
     root = Path(__file__).resolve().parents[1]
-    paths = (
-        '<path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12'
-        'a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/>'
-        '<path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 '
-        '2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/>'
-        '<path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/>'
+    left_d = (
+        'd="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12'
+        'a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"'
     )
-    assert paths in SVG
+    right_d = (
+        'd="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 '
+        '2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"'
+    )
+    wave_d = 'd="M7.4 12q2.3-4.2 4.6 0t4.6 0"'
+    for part in (left_d, right_d, wave_d):
+        assert part in SVG
     for page in [
         "src/codoh/ui/web/codoh.js",
         "src/codoh/ui/web/call.js",
@@ -313,7 +317,8 @@ def test_codoh_web_pages_draw_the_same_logo():
         "docs/codoh/index.html",
     ]:
         text = (root / page).read_text(encoding="utf-8")
-        assert paths in text, page
+        for part in (left_d, right_d, wave_d, "#7a66fa", "#2ec7f5"):
+            assert part in text, (page, part)
         assert "M9 10.6v2.8" not in text, page
         assert "M6.4 7.2 2.4 12" not in text, page
 

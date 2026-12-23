@@ -11,7 +11,7 @@
     connecting: "Starting…",
   };
   /* Codoh's logo: the braces stay, the sound wave moves as it talks (codoh.css .call-logo) */
-  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" aria-hidden="true"><path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/></svg>';
+  const LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" aria-hidden="true"><defs><linearGradient id="callcb" x1="2" y1="3" x2="22" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#7a66fa"/><stop offset="52%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#246bf0"/></linearGradient><linearGradient id="callcw" x1="7" y1="12" x2="17" y2="12" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5c9eff"/><stop offset="50%" stop-color="#2ec7f5"/><stop offset="100%" stop-color="#1abdc7"/></linearGradient></defs><path stroke="url(#callcb)" d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path stroke="url(#callcb)" d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" stroke="url(#callcw)" stroke-width="2.7" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/></svg>';
   const S = { on: false, state: "connecting", muted: false, error: "", root: null };
 
   function draw() {

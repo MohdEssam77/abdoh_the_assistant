@@ -106,7 +106,12 @@
     expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
     shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
   };
-  const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
+  let logoSeq = 0;
+  const codohSvg = (w = 2.6) => {
+    const id = ++logoSeq;
+    return `<svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="${w}"><defs><linearGradient id="cb${id}" x1="2" y1="3" x2="22" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#7a66fa"/><stop offset="52%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#246bf0"/></linearGradient><linearGradient id="cw${id}" x1="7" y1="12" x2="17" y2="12" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5c9eff"/><stop offset="50%" stop-color="#2ec7f5"/><stop offset="100%" stop-color="#1abdc7"/></linearGradient></defs><path stroke="url(#cb${id})" d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path stroke="url(#cb${id})" d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" stroke="url(#cw${id})" stroke-width="2.7" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/></svg>`;
+  };
+  const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: name === "codoh" ? codohSvg() : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {

@@ -6,7 +6,7 @@ from Codoh's logo (codoh.logo). Full squares so iOS/Android mask and round the c
 
 from pathlib import Path
 
-from codoh.logo import tile
+from codoh.logo import phone_tile
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "codoh" / "phone" / "web"
 SIZES = {"icon-180.png": 180, "icon-192.png": 192, "icon-512.png": 512}
@@ -17,7 +17,7 @@ def generate(target: Path = WEB) -> list[Path]:
     written: list[Path] = []
     for name, size in SIZES.items():
         out = target / name
-        tile(size, rounded=False, glyph=0.78).convert("RGB").save(out, optimize=True)
+        phone_tile(size).convert("RGB").save(out, optimize=True)
         written.append(out)
     return written
 
