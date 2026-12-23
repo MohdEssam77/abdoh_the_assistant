@@ -1269,7 +1269,7 @@ class Codoh:
         if target is None:
             return {"ok": False, "error": "That repository path is outside this project folder."}
         args = dict(args or {})
-        if op in gitops.DESTRUCTIVE and not args.get("force_busy") and self._busy_in(root):
+        if op in gitops.DESTRUCTIVE and not args.get("force_busy") and self._busy_in(root, target):
             return {"ok": False, "busy": True,
                     "error": "Codoh is working in this folder: stop it first?"}  # fmt: skip
         if op == "ai_message":
@@ -1281,11 +1281,15 @@ class Codoh:
             log.info("Codoh: git %s in %s: %s", op, target.name, said)
         return done
 
-    def _busy_in(self, root: Path) -> bool:
+    def _busy_in(self, root: Path, repo: Path) -> bool:
+        """Whether a chat works in this folder, or anywhere in the repository git would change."""
         with self._lock:
-            chats = list(self._chats.values())
-        here = str(root)
-        return any(c.running and self._same_folder(c.data.get("folder", ""), here) for c in chats)
+            folders = [c.data.get("folder", "") for c in self._chats.values() if c.running]
+        top = str(git.top(repo))
+        return any(
+            self._same_folder(folder, str(root)) or self._same_folder(str(git.top(folder)), top)
+            for folder in folders
+        )
 
     def _commit_message(self, repo: Path) -> dict:
         """A commit message Codoh's AI writes from the staged diff, in the repo's style."""

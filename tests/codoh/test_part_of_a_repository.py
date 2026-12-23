@@ -89,3 +89,10 @@ def test_the_top_of_a_repository(web, tmp_path):
     assert git.top(web / "src") == git.top(web.parent) == web.parent
     assert git.top(tmp_path / "alone") == tmp_path / "alone"
     assert "top" not in gitops.do(web.parent, tmp_path, "status")
+
+
+def test_git_asks_first_while_a_chat_works_in_another_folder_of_it(world, web):
+    world.codoh.send(world.new_chat(), "change the texts")  # in the repository's top folder
+    said = world.codoh.git_op(str(web), "", "discard", {"all": True})
+    assert said.get("busy") and (web / "a.txt").read_text() == "two\n"
+    assert world.codoh.git_op(str(web), "", "discard", {"all": True, "force_busy": True})["ok"]
