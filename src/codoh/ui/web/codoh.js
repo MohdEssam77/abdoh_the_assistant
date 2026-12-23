@@ -4763,10 +4763,20 @@
       icon("warn", "small"), el("span", {}, `A ${st.state} is in progress${st.conflicts.length ? `: ${plural(st.conflicts.length, "file")} still in conflict` : ": ready to finish"}.`),
       el("button", { class: "btn small", type: "button", disabled: st.conflicts.length > 0, onclick: async () => { const r = await gitDo("continue"); if (r && r.ok) { toast("Done."); loadScm(); } } }, "Continue"),
       el("button", { class: "btn small", type: "button", onclick: async () => { if (await confirmBox(`Abort the ${st.state}? Your files go back to how they were before it.`, "Abort", true)) { const r = await gitDo("abort", { force_busy: false }); if (r && r.ok) loadScm(); } } }, "Abort")) : null;
-    const msg = el("textarea", { id: "cx-commit-msg", rows: 2, placeholder: `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
-    msg.value = commitDrafts.get(commitPlace()) || "";
-    msg.addEventListener("input", () => commitDrafts.set(commitPlace(), msg.value));
-    msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+    // the message box is never drawn again: you may be writing in it
+    const place = commitPlace(), draft = commitDrafts.get(place) || "";
+    let form = box.querySelector(".cx-commit");
+    if (!form || form.dataset.place !== place) {
+      const msg = el("textarea", { id: "cx-commit-msg", rows: 2, "aria-label": "Commit message" });
+      msg.addEventListener("input", () => commitDrafts.set(place, msg.value));
+      msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+      const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
+      form = el("div", { class: "cx-commit", "data-place": place }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }));
+      box.replaceChildren(form);
+    }
+    const msg = form.querySelector("textarea");
+    if (!form.querySelector(".busy")) msg.placeholder = `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`;
+    if (msg.value !== draft) { msg.value = draft; msg.style.height = ""; }
     const nothingStaged = !st.staged.length;
     const anything = st.staged.length || st.unstaged.length || st.untracked.length;
     const commitBtn = el("button", { class: "btn primary small cx-commit-btn", type: "button", disabled: !anything && !st.state,
@@ -4778,8 +4788,9 @@
       { label: "Amend the last commit", icon: "pencil", line: "Adds what's staged to it; an empty message keeps its message", run: () => commitNow({ amend: true }) },
       { label: "Stash all changes", icon: "box", run: stashNow },
     ] }], "down") }, icon("down", "small"));
-    const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
-    box.replaceChildren(head, banner, el("div", { class: "cx-commit" }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }, commitBtn, more)));
+    form.querySelector(".cx-commit-row").replaceChildren(commitBtn, more);
+    for (const old of [...box.children]) if (old !== form) old.remove();
+    form.before(head, ...(banner ? [banner] : []));
 
     // the files, in groups
     const groupsOut = [];
@@ -4930,8 +4941,9 @@
     button.classList.remove("busy");
     if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (asked) asked.placeholder = "Message"; return; }
     commitDrafts.set(place, r.message);
-    const box = $("#cx-commit-msg");  // the list may have been drawn again meanwhile
+    const box = $("#cx-commit-msg");
     if (box && place === commitPlace()) {
+      box.placeholder = "Message";
       box.value = r.message;
       box.style.height = `${Math.min(box.scrollHeight + 4, 160)}px`;
       box.focus(); box.classList.add("cx-name-in");

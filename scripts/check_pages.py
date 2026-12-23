@@ -923,7 +923,8 @@ SLOW_GIT = """([folder, ms]) => {
 
 
 async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
-    """Changes, read while you go on: what git says about one project never shows at another."""
+    """Changes, read while you go on: what git says about one project never shows at another,
+    and a commit message you're writing keeps the cursor."""
     found: list[str] = []
     async with gate:
         context = await browser.new_context(viewport={"width": 1700, "height": 860})
@@ -934,6 +935,14 @@ async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, s
             await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
             await page.locator("#cx-chip-changes").click()
             await page.locator(".cx-scm-file").first.wait_for()
+            box = page.locator("#cx-commit-msg")
+            await box.click()
+            await page.keyboard.type("fix: ")
+            await page.evaluate("codohDemoCommit(), window.dispatchEvent(new Event('focus'))")
+            await page.wait_for_timeout(400)  # a commit made in a terminal: Changes is read again
+            await page.keyboard.type("empty days")
+            if (text := await box.input_value()) != "fix: empty days":
+                found.append(f"the commit message says {text!r}")
             await page.evaluate(SLOW_GIT, ["weather-app", 500])
             await page.locator("#cx-insp-refresh").click()
             await page.evaluate("window.Codoh.open('demo-3')")
