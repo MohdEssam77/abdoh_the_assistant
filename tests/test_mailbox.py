@@ -324,6 +324,22 @@ def test_a_plain_server_gets_imaps_own_search_words():
     assert imap_search('subject:"the invoice" -is:read bank', when) == (
         ["SUBJECT", '"the invoice"', "NOT", "SEEN", "TEXT", '"bank"'], "")  # fmt: skip
     assert imap_search("") == (["ALL"], "")
+    # every word, wherever it is, not only the two next to each other
+    assert imap_search("invoice march") == (["TEXT", '"invoice"', "TEXT", '"march"'], "")
+    assert imap_search('"door code" -newsletter') == (
+        ["TEXT", '"door code"', "NOT", "TEXT", '"newsletter"'], "")  # fmt: skip
+    assert imap_search("from:anna OR from:sam is:unread") == (
+        ["OR", "FROM", '"anna"', "FROM", '"sam"', "UNSEEN"], "")  # fmt: skip
+    either = (["OR", "FROM", '"anna"', "FROM", '"sam"'], "")
+    assert imap_search("{from:anna from:sam}") == imap_search("from:(anna OR sam)") == either
+    assert imap_search('from:(anna berg) subject:("rent")') == (
+        ["FROM", '"anna berg"', "SUBJECT", '"rent"'], "")  # fmt: skip
+    assert imap_search("(rent OR lease OR flat)") == (
+        ["OR", "OR", "TEXT", '"rent"', "TEXT", '"lease"', "TEXT", '"flat"'], "")  # fmt: skip
+    # what only Gmail knows doesn't keep the rest from being found
+    assert imap_search("from:sam has:attachment label:work") == (["FROM", '"sam"'], "")
+    assert imap_search("filename:pdf at 10:30")[0] == (
+        ["TEXT", '"pdf"', "TEXT", '"at"', "TEXT", '"10:30"'])  # fmt: skip
     assert imap_search("in:inbox فاتورة after:2026/11/01", when) == (
         ["SINCE", "1-Nov-2026", "TEXT"], "فاتورة")  # fmt: skip
 
