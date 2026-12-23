@@ -2400,7 +2400,10 @@ class Daemon:
                 self._speak(sentence, prepared=prepared)
                 if pf_thread is not None:
                     pf_cancel.set()
-                    pf_thread.join(timeout=2.0)
+                    # It may have the next sentence already and still be making its sound (a
+                    # slower computer, a voice being loaded): it's said next, never dropped.
+                    while pf_thread.is_alive() and not self._interrupted.is_set():
+                        pf_thread.join(0.05)
                     if pf_result:
                         pending_item, pending_audio = pf_result[0]
                         asked_next = False

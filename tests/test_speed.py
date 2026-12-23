@@ -1,6 +1,7 @@
 """Staying fast: no background throttling, and Claude kept ready between requests."""
 
 import ctypes
+import time
 
 from fakes import FakeMic, FakeTranscriber, FakeWakeWord
 
@@ -110,6 +111,31 @@ def test_unrelated_settings_keep_the_open_conversation(tmp_path):
     daemon._use_brain(same)
     assert daemon.router.brain is old and old.closed == 0
     assert same.closed == 1 and same.warmed == 0  # the spare one is let go
+
+
+class SlowVoice(FakeSpeaker):
+    """A voice made on this computer, which needs `seconds` for the sound of a long sentence."""
+
+    def __init__(self, seconds):
+        super().__init__()
+        self.seconds = seconds
+
+    def prepare(self, text):
+        time.sleep(self.seconds if "long" in text else 0)
+        return ([0.0], text)
+
+    def play_prepared(self, prepared):
+        self.said.append(prepared[1])
+
+
+def test_a_slow_voice_says_every_sentence(tmp_path):
+    daemon, _ = make_daemon(tmp_path, None)
+    daemon.cfg.claude.background_after_seconds = 0.5
+    daemon.speaker = voice = SlowVoice(2.3)
+    reply = ["Sure.", "This is a long sentence.", "That's all."]
+    assert daemon._speak_stream(iter(reply), time.perf_counter()) == " ".join(reply)
+    assert voice.said == reply
+    assert daemon.jobs.items() == []  # nothing went to the background
 
 
 def test_changed_claude_settings_start_a_new_conversation(tmp_path):
