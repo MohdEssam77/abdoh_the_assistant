@@ -4735,8 +4735,7 @@
     C.scm = result;
     const git = C.git[C.chat.folder] || {};
     if (!C.activeRepo) {
-      const changed = result.staged_total + result.unstaged_total + result.untracked_total + result.conflicts_total;
-      C.git[C.chat.folder] = { ...git, branch: result.branch, changed, ahead: result.ahead, behind: result.behind };
+      C.git[C.chat.folder] = { ...git, branch: result.branch, changed: result.changed, ahead: result.ahead, behind: result.behind };
       const slot = $("#cx-git-chips");
       if (slot) slot.replaceWith(gitChips(C.git[C.chat.folder]));
     }

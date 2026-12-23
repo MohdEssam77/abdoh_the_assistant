@@ -74,13 +74,13 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
 
 
 def info(folder: Path, git=_git) -> dict | None:
-    """{branch, changed} for a repository, or None."""
+    """{branch, changed} for a repository, or None: how many files Changes lists."""
     branch = git(folder, "branch", "--show-current")  # works before the first commit too
     if branch is None:
         return None
     if not branch.strip():  # a detached HEAD: its commit
         branch = git(folder, "rev-parse", "--short", "HEAD") or "detached"
-    status = git(folder, "status", "--porcelain=v1") or ""
+    status = git(folder, "status", "--porcelain=v1", "-uall") or ""
     changed = len([line for line in status.splitlines() if line.strip()])
     return {"branch": branch.strip() or "HEAD", "changed": changed}
 

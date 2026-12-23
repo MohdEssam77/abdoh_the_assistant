@@ -307,7 +307,9 @@ def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
             )
     if out["detached"]:
         out["branch"] = _out(folder, "rev-parse", "--short", "HEAD", check=False).strip() or "HEAD"
-    for key in ("staged", "unstaged", "untracked", "conflicts"):
+    groups = ("staged", "unstaged", "untracked", "conflicts")
+    out["changed"] = len({f["path"] for key in groups for f in out[key]})
+    for key in groups:
         out[f"{key}_total"] = len(out[key])
         out[key] = out[key][:limit]
     if limit is not None:  # only for the ones that are shown: it reads the file
