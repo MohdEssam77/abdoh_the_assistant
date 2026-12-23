@@ -2546,6 +2546,16 @@ class Codoh:
             user_fields["mentions"] = codoh_mentions.for_item(pointed)
         return chat.add("user", **user_fields)
 
+    def _files_of(self, chat: Chat, item: dict) -> list[dict]:
+        """A message's files again, from what the chat keeps of them."""
+        from codoh.engine import attachments as codoh_attachments
+
+        kept = item.get("attachments")
+        root, data = self.store.root, chat.data
+        return codoh_attachments.normalize(
+            codoh_attachments.located(root, data["id"], data["folder"], kept)
+        )
+
     def _while_working(self, chat: Chat, text: str, attached: list[dict], by_voice: bool,
                        by_phone: bool, pick: str, by: str) -> dict:  # fmt: skip
         """A message written while the reply runs (the chat's lock is held): it takes its
@@ -2603,8 +2613,8 @@ class Codoh:
         if route in ("after", "stop"):
             self._mark(chat, item, "queued")
             entry = self._enqueue(chat, text, text, bool(item.get("by_voice")),
-                                  bool(item.get("by_phone")), None, [], route_by=by,
-                                  item_id=item_id)  # fmt: skip
+                                  bool(item.get("by_phone")), None, item.get("attachments"),
+                                  route_by=by, item_id=item_id)  # fmt: skip
             if route == "stop":
                 chat.queue.remove(entry)
                 entry["now"] = True
@@ -2635,9 +2645,10 @@ class Codoh:
             if chat.running:  # another reply started meanwhile: after it
                 self._mark(chat, item, "queued")
                 self._enqueue(chat, item["text"], item["text"], False,
-                              bool(item.get("by_phone")), None, [], item_id=item_id)  # fmt: skip
+                              bool(item.get("by_phone")), None, item.get("attachments"),
+                              item_id=item_id)  # fmt: skip
                 return
-            self._run(chat, item.get("text", ""))
+            self._run(chat, item.get("text", ""), attachments=self._files_of(chat, item))
 
     def _steer_now(self, chat: Chat, item_id: str) -> None:
         """Add a message to the running task: natively when the agent can (Codex's

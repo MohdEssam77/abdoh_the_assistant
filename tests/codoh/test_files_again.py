@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from codoh.engine import attachments
 from tests.codoh._helpers import codoh_world, items_of  # noqa: F401
 
@@ -91,3 +93,28 @@ def test_every_step_gets_the_files(world):
     text, images = got(second.sent[-1])
     assert second.agent == "codex" and "Two columns." in text
     assert images == ["screen.png"] and "notes.md" in text
+
+
+@pytest.mark.parametrize("ended_first", [False, True])
+def test_stop_and_send_brings_the_files(world, monkeypatch, ended_first):
+    codoh = world.codoh
+    cid = world.new_chat()
+    codoh.send(cid, "build the parser")
+    agent, work = world.engines[-1], []
+    files = with_files(world, cid)
+    monkeypatch.setattr(codoh, "_background", work.append)
+    if ended_first:  # the reply ends by itself just before
+        route = codoh._route
+
+        def late(chat, item, *how):
+            chat.running = False
+            return route(chat, item, *how)
+
+        monkeypatch.setattr(codoh, "_route", late)
+    assert codoh.send(cid, "do it like this", attachments=files, route="stop")["ok"]
+    work.pop()()
+    if not ended_first:
+        assert agent.interrupted
+        agent.on_event({"type": "done", "stopped": True})
+    text, images = got(agent.sent[-1])
+    assert text.startswith("do it like this") and "notes.md" in text and images == ["screen.png"]
