@@ -4585,14 +4585,14 @@ class Daemon:
     def serve_requests(self) -> None:
         """Process UI requests until stop().
 
-        Typed requests run on their own thread, so "stop speaking" and "pause" are handled
-        right away even while a reply is being spoken.
+        Typed requests and modes (their actions may wait, their question is said) run on their
+        own thread, so "stop speaking" and "pause" are handled right away meanwhile.
         """
         while not self.stop_event.is_set():
             message = self.bus.next_request(timeout=0.2)
             if not message:
                 continue
-            if message[0] in ("text", "phone", "phone_control"):
+            if message[0] in ("text", "phone", "phone_control", "mode"):
                 threading.Thread(
                     target=self._safe_request, args=message, name="abdoh-typed", daemon=True
                 ).start()

@@ -1,4 +1,5 @@
 import threading
+import time
 
 from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_block
 
@@ -118,6 +119,34 @@ def test_mic_failure_is_retried():
     run_until(daemon, lambda: daemon.speaker.said)
     assert len(attempts) >= 3
     assert daemon.speaker.said == ["ok"]
+
+
+def test_the_window_is_heard_while_a_mode_runs():
+    """A mode may wait a minute between its actions, or ask something aloud: Stop, Pause and
+    Quit waited for it."""
+    daemon = make_daemon(StubRouter([]))
+    running, go_on = threading.Event(), threading.Event()
+
+    class Modes:
+        def activate(self, name):
+            running.set()
+            go_on.wait(5)
+            return f"{name} mode."
+
+    daemon.modes = Modes()
+    thread = threading.Thread(target=daemon.serve_requests, daemon=True)
+    thread.start()
+    daemon.bus.request("mode", "Movie")
+    assert running.wait(5)
+    daemon.bus.request("pause")
+    for _ in range(300):
+        if daemon.paused:
+            break
+        time.sleep(0.01)
+    assert daemon.paused and not go_on.is_set()
+    go_on.set()
+    daemon.stop()
+    thread.join(5)
 
 
 def test_paused_ignores_voice_requests():
