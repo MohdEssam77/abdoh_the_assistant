@@ -195,3 +195,18 @@ def test_a_queue_emptied_by_hand_isnt_paused_the_next_time(world):
     assert not codoh.chat(cid)["paused"]
     agent.on_event({"type": "done"})
     assert agent.sent[-1].startswith("then the tests") and codoh.chat(cid)["running"]
+
+
+@pytest.mark.parametrize("goal", ["build the parser", "Plan it with Opus, then do it with Sonnet"])
+def test_the_word_stop_stops_it_and_isnt_a_message_for_the_agent(world, goal):
+    codoh = world.codoh
+    codoh._background = lambda work: work()
+    cid = world.new_chat()
+    if codoh.send(cid, goal).get("steps"):
+        assert codoh.steps_action(cid, "run")["ok"]
+    agent = world.engines[-1]
+    assert codoh.send(cid, "Stop!")["ok"] and agent.interrupted
+    agent.on_event({"type": "done", "stopped": True})
+    page = codoh.chat(cid)
+    assert len(agent.sent) == 1 and not page["running"] and page["queue_items"] == []
+    assert said(world, cid) == [goal]

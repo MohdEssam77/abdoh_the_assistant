@@ -2406,6 +2406,8 @@ class Codoh:
         if not text and attached:
             text = "Please inspect the attached file(s)."
         route = route if route in triage.ROUTES else ""
+        if chat.running and not route and not attached and triage.rules(text) == "stop":
+            return self.stop(chat_id)  # the word alone: there's nothing to tell the agent
         decided = ""  # Auto, decided before the lock (the voice waits for where it went)
         if chat.running and not route and not chat.section:
             decided = triage.rules(text) or ""
