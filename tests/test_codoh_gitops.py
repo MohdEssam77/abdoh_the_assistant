@@ -228,6 +228,40 @@ def test_hunks_are_staged_unstaged_and_discarded_one_at_a_time(repo, tmp_path):
     assert not do(repo, tmp_path, "hunk_stage", path="long.txt", index=9)["ok"]
 
 
+def shown_parts(diff: dict) -> list[str]:
+    """The parts of a diff as the page has them (codoh.js: showDiff)."""
+    parts = []
+    for line in diff["text"].split("\n"):
+        if line.startswith("@@"):
+            parts.append([line])
+        elif parts:
+            parts[-1].append(line)
+    return ["\n".join(p) for p in parts]
+
+
+def test_a_parts_button_takes_the_part_you_saw(repo, tmp_path):
+    lines = [f"line {n}" for n in range(60)]
+    (repo / "long.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    git(repo, "add", "long.txt")
+    git(repo, "commit", "-q", "-m", "long")
+    lines[30], lines[50] = "mine A", "mine B"
+    (repo / "long.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    parts = shown_parts(do(repo, tmp_path, "diff", path="long.txt"))
+    # an agent changes the file above it before you press Discard on "mine A"
+    lines[3:4] = ["the agent's", "and one more"]
+    (repo / "long.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert do(repo, tmp_path, "hunk_discard", path="long.txt", index=0, shown=parts[0])["ok"]
+    text = (repo / "long.txt").read_text(encoding="utf-8")
+    assert "the agent's" in text and "mine A" not in text and "mine B" in text
+    assert do(repo, tmp_path, "hunk_stage", path="long.txt", index=1, shown=parts[1])["ok"]
+    staged = git(repo, "diff", "--cached")
+    assert "mine B" in staged and "the agent's" not in staged
+    # it isn't there any more: said, and nothing else is touched
+    gone = do(repo, tmp_path, "hunk_discard", path="long.txt", index=0, shown=parts[0])
+    assert not gone["ok"] and "changed meanwhile" in gone["error"]
+    assert "the agent's" in (repo / "long.txt").read_text(encoding="utf-8")
+
+
 def test_publish_push_fetch_pull_and_ahead_behind(repo, remote, tmp_path):
     first = do(repo, tmp_path, "push")
     assert first["ok"] and first["published"]

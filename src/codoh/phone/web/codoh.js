@@ -1898,9 +1898,10 @@ window.PhoneCodoh = (() => {
       let d;
       try { d = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: cur.path, staged: staged ? 1 : "" })}`); } catch (e) { d = null; }
       const text = d && (d.text || d.diff) || "";
+      const parts = text.split(/^(?=@@)/m).filter((p) => p.startsWith("@@"));  // the computer changes the part you see, wherever it is by then
       const hunk = (n) => el("span", { class: "pc-hunk-act" },
-        el("button", { type: "button", onclick: async () => { await git(staged ? "hunk_unstage" : "hunk_stage", { path: cur.path, index: n }); draw(); } }, staged ? "Unstage" : "Stage"),
-        staged ? null : el("button", { type: "button", class: "danger", onclick: async () => { const r = await git("hunk_discard", { path: cur.path, index: n }); undoToast(r); draw(); } }, "Discard"));
+        el("button", { type: "button", onclick: async () => { await git(staged ? "hunk_unstage" : "hunk_stage", { path: cur.path, index: n, shown: parts[n] }); draw(); } }, staged ? "Unstage" : "Stage"),
+        staged ? null : el("button", { type: "button", class: "danger", onclick: async () => { const r = await git("hunk_discard", { path: cur.path, index: n, shown: parts[n] }); undoToast(r); draw(); } }, "Discard"));
       body.replaceChildren(
         el("div", { class: "pc-row pc-diff-actions" },
           el("button", { class: "pc-b small", type: "button", onclick: async () => { await stageFile(cur); pop(); } }, staged ? "Unstage file" : "Stage file"),

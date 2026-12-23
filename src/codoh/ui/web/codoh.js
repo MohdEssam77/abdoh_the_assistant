@@ -5231,11 +5231,17 @@
       if (line.startsWith("@@")) hunks.push([line]);
       else if (hunks.length) hunks[hunks.length - 1].push(line);
     }
+    if (!hunks.length) {
+      const words = /^Binary files /m.test(r.text) ? "This file isn't text, so its changes can't be shown." : "No difference to show.";
+      box.replaceChildren(headRow, el("p", { class: "cx-side-empty" }, words));
+      return;
+    }
     const parts = hunks.map((h, i) => {
       const btn = (label, op, danger = false) => el("button", { class: `cx-hunk-btn${danger ? " danger" : ""}`, type: "button", onclick: async () => {
         if (op === "hunk_discard" && !(await confirmBox("Discard this part of the file? You can undo it right after.", "Discard", true))) return;
-        const res = await gitDo(op, { path: f.path, index: i });
-        if (!res || !res.ok) return;
+        const res = await gitDo(op, { path: f.path, index: i, shown: h.join("\n") });
+        if (!res) return;
+        if (!res.ok) { showDiff(f, staged); return; }  // it changed meanwhile: as it is now
         await loadScm();
         if (op === "hunk_discard" && res.undo) actionToast("Discarded that part.", "Undo", async () => { const b = await gitDo("undo_discard", { key: res.undo }); if (b && b.ok) loadScm(); });
       } }, label);

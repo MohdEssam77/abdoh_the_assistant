@@ -470,17 +470,34 @@ def split_hunks(text: str) -> tuple[str, list[str]]:
     return "".join(head), ["".join(h) for h in hunks]
 
 
-def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str) -> dict:
-    """Stage, unstage or discard one hunk of a file's diff (`index` counts from 0 in the diff
-    the page showed: the unstaged one, or the staged one to unstage)."""
+def _same_hunk(hunks: list[str], index: int, shown: str) -> int | None:
+    """Where the part the page showed is now: the one with the same lines, the nearest to
+    `index` (an agent may have changed the file above it since, so its number and its line
+    numbers moved)."""
+    if not shown:  # an older page says only which one it was
+        return index if 0 <= index < len(hunks) else None
+
+    def body(text: str) -> str:
+        return text.partition("\n")[2].rstrip("\n")
+
+    same = [i for i, one in enumerate(hunks)
+            if body(_bytes(one).decode("utf-8", "replace")) == body(shown)]  # fmt: skip
+    return min(same, key=lambda i: abs(i - index)) if same else None
+
+
+def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str, shown: str = "") -> dict:
+    """Stage, unstage or discard one hunk of a file's diff: the one the page showed (`shown`:
+    its text; `index`: which one it was, from 0, in the unstaged diff, or the staged one to
+    unstage)."""
     if action not in ("stage", "unstage", "discard"):
         raise GitFailed("That isn't something to do with a hunk.")
     staged = action == "unstage"
     name = _rel(folder, path)
     head, hunks = split_hunks(_patch(folder, *(["--cached"] if staged else []), "--", name))
-    if not head or not 0 <= int(index) < len(hunks):
+    at = _same_hunk(hunks, int(index), str(shown or ""))
+    if not head or at is None:
         raise GitFailed("That part of the file changed meanwhile.", "Look at it again and retry.")
-    patch = head + hunks[int(index)]
+    patch = head + hunks[at]
     if not patch.endswith("\n"):
         patch += "\n"
     args = {"stage": ["--cached"], "unstage": ["--cached", "--reverse"], "discard": ["--reverse"]}[
@@ -752,7 +769,7 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
 
     a = dict(args or {})
     folder = Path(folder)
-    path, index = a.get("path", ""), a.get("index", -1)
+    path, index, shown = a.get("path", ""), a.get("index", -1), a.get("shown", "")
     ops = {
         "status": lambda: status(folder),
         "stage": lambda: stage(folder, a.get("paths"), bool(a.get("all"))),
@@ -760,9 +777,9 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
         "discard": lambda: discard(folder, app_dir, a.get("paths"), bool(a.get("all"))),
         "undo_discard": lambda: undo_discard(folder, app_dir, a.get("key", "")),
         "diff": lambda: file_diff(folder, a.get("path", ""), bool(a.get("staged"))),
-        "hunk_stage": lambda: hunk(folder, app_dir, path, index, "stage"),
-        "hunk_unstage": lambda: hunk(folder, app_dir, path, index, "unstage"),
-        "hunk_discard": lambda: hunk(folder, app_dir, path, index, "discard"),
+        "hunk_stage": lambda: hunk(folder, app_dir, path, index, "stage", shown),
+        "hunk_unstage": lambda: hunk(folder, app_dir, path, index, "unstage", shown),
+        "hunk_discard": lambda: hunk(folder, app_dir, path, index, "discard", shown),
         "commit": lambda: commit(
             folder, a.get("message", ""), bool(a.get("amend")), bool(a.get("all"))
         ),
