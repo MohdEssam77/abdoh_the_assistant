@@ -910,12 +910,12 @@ async def check_header_words(browser, gate: asyncio.Semaphore, at: dict[str, str
     return [f"Codoh, the header: {line}" for line in found]
 
 
-# git's answer about a folder takes a while, and names a branch of its own.
-SLOW_GIT = """([folder, ms]) => {
+# git's answer about a folder, or about one file in it, takes a while; it names its own branch.
+SLOW_GIT = """([folder, ms, file]) => {
   const api = window.pywebview.api, asked = api.codoh_git;
   api.codoh_git = async (of, repo, op, args) => {
     const r = await asked(of, repo, op, args);
-    if (op !== 'status' || !of.endsWith(folder)) return r;
+    if (file ? args.path !== file : op !== 'status' || !of.endsWith(folder)) return r;
     await new Promise((done) => setTimeout(done, ms));
     return { ...r, branch: 'slow/branch' };
   };
@@ -943,6 +943,12 @@ async def check_changes_steady(browser, gate: asyncio.Semaphore, at: dict[str, s
             await page.keyboard.type("empty days")
             if (text := await box.input_value()) != "fix: empty days":
                 found.append(f"the commit message says {text!r}")
+            await page.evaluate(SLOW_GIT, ["weather-app", 400, "src/forecast.ts"])
+            await page.locator(".cx-scm-file", has_text="forecast.ts").click()
+            await page.locator(".cx-scm-file", has_text="DayCard.tsx").click()
+            await page.wait_for_timeout(600)
+            if "DayCard" not in (name := await page.locator(".cx-diff-name").inner_text()):
+                found.append(f"DayCard.tsx was clicked last, but this shows: {name}")
             await page.evaluate(SLOW_GIT, ["weather-app", 500])
             await page.locator("#cx-insp-refresh").click()
             await page.evaluate("window.Codoh.open('demo-3')")

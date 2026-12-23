@@ -3056,7 +3056,7 @@
     const open = async (f, row) => {
       $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
       const d = await call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path });
-      slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r, "")) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      if (row.classList.contains("on")) slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r, "")) : el("p", { class: "cx-side-empty" }, "No difference to show."));
     };
     list.replaceChildren(...r.files.map((f) => {
       const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
@@ -5169,10 +5169,11 @@
     const [subject, ...body] = r.message.split("\n");
     const files = el("div", { class: "cx-hist-files" }, r.files.map((f) => el("div", { class: "cx-scm-file", role: "button", tabindex: "0",
       onclick: async (e) => {
-        $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === e.currentTarget));
+        const row = e.currentTarget;
+        $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
         const d = await gitDo("commit_diff", { ref: r.hash, path: f.path }, true);
         const slot = $("#cx-hist-diff");
-        if (slot && d && d.ok) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r)) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+        if (slot && d && d.ok && row.classList.contains("on")) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r)) : el("p", { class: "cx-side-empty" }, "No difference to show."));
       } },
     el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
     el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
@@ -5214,7 +5215,7 @@
     /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : "No difference to show.");
 
   async function showDiff(f, staged) {
-    C.scmSel = { path: f.path, staged };
+    const picked = C.scmSel = { path: f.path, staged };
     $$(".cx-scm-file").forEach((row) => row.classList.remove("on"));
     const rows = $$(".cx-scm-file");
     const idx = rows.findIndex((row) => row.querySelector(".cx-scm-name") && row.querySelector(".cx-scm-name").title === f.path
@@ -5229,11 +5230,13 @@
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
+      if (C.scmSel !== picked) return;  // another file was clicked meanwhile
       const text = (result && result.diff) || "";
       box.replaceChildren(headRow, text.includes("\n@@") ? diffView(text, 1200, full) : nothingToShow(text));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
+    if (C.scmSel !== picked) return;
     if (!r || !r.ok || !r.text.trim()) {
       box.replaceChildren(headRow, nothingToShow(""));
       return;
