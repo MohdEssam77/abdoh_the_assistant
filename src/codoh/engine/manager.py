@@ -3902,7 +3902,8 @@ class Codoh:
         run["current"], run["state"] = indices[0], "running"
         chat.section = ""
         chat.running = True
-        chat.started = now
+        if not chat.workers:  # else one of them starts again, on another plan
+            chat.started = now
         chat.status = f"{len(indices)} agents working"
 
         to_launch: list[tuple[str, dict, str, list[dict]]] = []
@@ -3988,7 +3989,7 @@ class Codoh:
         self._bump_card(chat)
         self._save(chat)
 
-        if not to_launch:
+        if not to_launch and not chat.workers:
             first_idx, first_err = errors[0] if errors else (indices[0], NOT_READY)
             run["current"] = first_idx
             self._step_failed(chat, run, first_err)
@@ -4178,9 +4179,20 @@ class Codoh:
                     ),
                     "",
                 )
+                moves = ""  # the account it goes on with, when its plan's limit ran out
+                if event.get("limit") and not event.get("stopped"):
+                    account = worker["model"]["account"]
+                    self._rest(account, event)
+                    moves = self._next_account(account) or ""
                 if event.get("stopped"):
                     step.update(state="stopped", answer=answer)
                     header.update(state="stopped", seconds=step["seconds"], worker_status="Stopped")
+                elif moves:
+                    chat.add("note", text=self._moved_text(account, moves))
+                    step.update(state="moved", model={
+                        "account": moves, "agent": agent_for(moves), "model": "",
+                        "name": ACCOUNTS.get(moves, moves)})  # fmt: skip
+                    header.update(state="moved", seconds=step["seconds"], worker_status="Moved on")
                 elif event.get("error") or event.get("limit"):
                     err = event.get("error") or LIMIT_STAYS
                     step.update(state="failed", error=err, answer=answer)
@@ -4188,6 +4200,9 @@ class Codoh:
                         state="failed", error=err, seconds=step["seconds"], worker_status="Failed"
                     )
                 else:
+                    from abdoh_core.ai import health
+
+                    health.worked(HEALTH.get(worker["model"]["account"], ""))
                     step.update(state="done", answer=answer)
                     header.update(
                         state="done",
@@ -4199,7 +4214,9 @@ class Codoh:
                 proc_to_close = worker.get("proc")
                 self._bump_card(chat, header)
 
-                if chat.workers:
+                if moves:  # the same step again, next to the others that still work
+                    self._start_parallel_stage(chat, run, [n])
+                elif chat.workers:
                     self._refresh_workers_status(chat)
                     self._save(chat)
                 else:

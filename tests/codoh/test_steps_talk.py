@@ -137,3 +137,37 @@ def test_skip_keeps_what_waits_for_the_next_step(world):
     assert waiting(world, cid) == ["write the docs too"] and world.codoh.chat(cid)["running"]
     ends(world.engines[-1])
     assert waiting(world, cid) == [] and world.engines[-1].sent[-1] == "write the docs too"
+
+
+def test_side_by_side_a_used_up_plan_hands_its_step_to_the_next_one(world):
+    world.chatgpt = True
+    cid = running(world, BOTH)
+    opus, sonnet = world.engines
+    limit = {"type": "done", "ok": False, "error": "limit", "limit": True,
+             "resets_at": world.clock.now + 3600}  # fmt: skip
+    opus.on_event({"type": "text", "delta": "The backend"})
+    opus.on_event(limit)
+    codex = world.engines[2]  # it starts that step again, while the other one works on
+    assert codex.agent == "codex" and "design the backend" in codex.sent[0]
+    page = world.codoh.chat(cid)
+    assert page["running"] and page["status"] == "2 agents working" and opus.closed
+    notes = [i["text"] for i in items_of(world.codoh, cid, "note")]
+    assert notes[-1].startswith("Claude's limit is used up until") and "ChatGPT" in notes[-1]
+    headers = items_of(world.codoh, cid, "step")
+    assert [h["state"] for h in headers] == ["moved", "running", "running"]
+    assert world.codoh.state()["limited_until"] == world.clock.now + 3600  # Claude rests
+    ends(codex, "A backend.")
+    ends(sonnet, "A frontend.")
+    run = items_of(world.codoh, cid, "steps")[-1]["run"]
+    assert run["state"] == "done" and [s["answer"] for s in run["steps"]] == [
+        "A backend.", "A frontend."]  # fmt: skip
+
+
+def test_side_by_side_without_another_plan_the_step_fails_and_says_so(world):
+    cid = running(world, BOTH)
+    opus, sonnet = world.engines
+    opus.on_event({"type": "done", "limit": True, "resets_at": world.clock.now + 3600})
+    ends(sonnet)
+    run = items_of(world.codoh, cid, "steps")[-1]["run"]
+    assert [s["state"] for s in run["steps"]] == ["failed", "done"] and run["state"] == "failed"
+    assert "limit is used up" in run["steps"][0]["error"] and len(world.engines) == 2
