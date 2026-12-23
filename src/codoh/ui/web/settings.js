@@ -1114,6 +1114,16 @@
         if (state.dialog && state.tab === "voice") renderTab();
       }
     },
+    /* One was changed by voice: the page shows it now, where it is. */
+    async onSettings() {
+      if (!state.dialog) return;
+      const at = state.content.scrollTop;
+      await refreshData();
+      if (!state.dialog || state.content.contains(document.activeElement)
+          && document.activeElement.matches("input[type=text], input[type=password], textarea")) return;
+      renderTab();
+      state.content.scrollTop = at;
+    },
     /* A microphone was plugged in or out. */
     async onDevices() {
       if (!state.dialog) return;

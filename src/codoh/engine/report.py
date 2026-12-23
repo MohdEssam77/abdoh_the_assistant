@@ -10,6 +10,8 @@ import json
 import time
 from pathlib import Path
 
+from codoh.engine import app_settings
+
 CHATS = 5  # the latest chats in the report (running or waiting ones always)
 STEPS = 8
 MESSAGES = (8, 3)  # the conversation's latest messages: the first chat, the others
@@ -240,4 +242,6 @@ def report(codoh, request: str, now: float | None = None) -> str:
     if not chats:
         return EMPTY.format(request=request)
     blocks = [chat_block(n, chat, codoh, now, n == 1) for n, chat in enumerate(chats, 1)]
+    if getattr(codoh, "cfg", None) is not None:
+        blocks.append(f"Codoh's own settings: {app_settings.words(codoh.cfg)}.")
     return FOLLOW_UP.format(now=clock(now), chats="\n\n".join(blocks), request=request)

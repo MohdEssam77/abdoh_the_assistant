@@ -30,7 +30,7 @@ from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, Ses
 from abdoh_core.away import Presence
 from abdoh_core.proc import child_env
 from abdoh_core.text import whole
-from codoh.config import AI_ORDER, CodohConfig, ai_order
+from codoh.config import AI_ORDER, CodohConfig, ai_order, save_config
 from codoh.engine import (
     DEFAULT_MODE,
     EFFORTS,
@@ -606,6 +606,8 @@ class Codoh:
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         self.asked_aloud = ""  # the chat whose question was said out loud last ("yes" is for it)
+        # Codoh's own settings changed by voice: the app shows and does them too (ui/api.py)
+        self.change_settings = self._save_settings
         self._repos_cache: dict[str, tuple[float, list]] = {}  # git_stamp's nested repositories
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
         # always; a chat typed on the page when the user isn't looking at it).
@@ -1129,6 +1131,10 @@ class Codoh:
                 job()
             except Exception:
                 log.debug("Codoh: couldn't tidy up", exc_info=True)
+
+    def _save_settings(self, patch: dict) -> dict:
+        save_config(self.cfg, patch)
+        return {"ok": True}
 
     def asking(self) -> dict[str, dict]:
         """The chats that wait for the user's OK or answer, and what for: the one that asked last

@@ -2,7 +2,9 @@
 
 import pytest
 
-from codoh.engine import voice
+from codoh.config import load_config
+from codoh.engine import app_settings, voice
+from codoh.engine.calls import CallBrain
 from tests.codoh._helpers import codoh_world  # noqa: F401  (the "world" fixture)
 
 
@@ -54,3 +56,81 @@ def test_a_name_that_fits_two_models_is_asked_about(world, chat):
     said = voice.act(world.codoh, "set | gpt 5.6").said
     assert said == "Which one: GPT-5.6 Luna or GPT-5.6 Astra?" and settings(chat) == before
     assert "no model" in voice.act(world.codoh, "set | faster").said and settings(chat) == before
+
+
+# ----- Codoh's own settings -----
+
+
+@pytest.mark.parametrize(
+    ("name", "words", "key", "value"),
+    [
+        ("mode of new chats", "full access", "default_mode", "full"),
+        ("mode of new chats", "ask first", "default_mode", "ask"),
+        ("effort of new chats", "extra high", "default_effort", "xhigh"),
+        ("effort of new chats", "back to default", "default_effort", ""),
+        ("where new chats run", "in the cloud", "run_where", "cloud"),
+        ("where new chats run", "auto", "run_where", "auto"),
+        ("spoken notices", "off", "voice_notify", False),
+        ("spoken notice", "don't", "voice_notify", False),  # nearly its name
+        ("voice", "Windows", "tts_engine", "windows"),
+        ("voice", "off", "tts_engine", "off"),
+        ("voice speed", "a bit faster", "tts_rate", 205),
+        ("voice speed", "150", "tts_rate", 150),
+        ("longest command", "2 hours", "command_limit_minutes", 120),
+        ("longest command", "no limit", "command_limit_minutes", 0),
+        ("go on when a limit resets", "no", "go_on_after_limit", False),
+        ("steps without asking first", "yes please", "steps_at_once", True),
+        ("theme", "the ocean one", "theme", "ocean"),
+        ("theme", "abdoh dark", "theme", "abdoh-dark"),
+    ],
+)
+def test_a_setting_said_is_saved(world, name, words, key, value):
+    done = voice.act(world.codoh, f"setting | {name} | {words}")
+    assert done.said == "" and done.done
+    assert getattr(world.cfg, key) == value
+    assert getattr(load_config(world.cfg.app_dir), key) == value
+
+
+def test_a_setting_it_does_not_have_or_understand_is_said_and_nothing_changes(world):
+    before = world.cfg.to_yaml_dict()
+    wishes = ("openrouter key | abc", "spoken notices | purple", "theme | the shiny one", "voice")
+    said = [voice.act(world.codoh, f"setting | {wish}").said for wish in wishes]
+    assert "no setting called openrouter key" in said[0]
+    assert said[1] == "I can set spoken notices to on or off."
+    assert "ocean" in said[2] and "Say which" in said[3]
+    assert world.cfg.to_yaml_dict() == before
+
+
+def test_the_ai_is_told_every_setting_and_what_it_is_now(world):
+    world.cfg.default_mode = "full"
+    text = voice.wishes(world.codoh)
+    assert "mode of new chats: full access now" in text and "ocean" in text
+    for setting in app_settings.SETTINGS:
+        assert setting.name in text and app_settings.find(setting.name) is setting
+
+
+# ----- other chats -----
+
+
+def test_another_chat_is_opened_by_its_name_and_the_page_shows_it(world):
+    login, colours = world.new_chat(), world.new_chat()
+    world.codoh.rename(login, "Fix the login page")
+    world.codoh.rename(colours, "New colours")
+    showing, shown = {"id": colours}, []
+    answers = iter(["Sure.\nACTION: chat | the login chat", "Hm.\nACTION: chat | payments"])
+    brain = CallBrain(
+        world.codoh, lambda p, seconds=0: next(answers), chat=lambda: showing["id"],
+        show=shown.append,
+    )  # fmt: skip
+    assert brain.respond("let's talk about the login chat").text == "Sure."
+    assert shown == [login] and world.codoh.viewing == login
+    assert "couldn't find a Codoh chat called payments" in brain.respond("and payments?").text
+    assert shown == [login]
+
+
+def test_the_open_chat_gets_a_new_name(world):
+    cid = world.new_chat()
+    done = voice.act(world.codoh, "rename | Pay by card", chat=cid)
+    assert done.done == 'It\'s called "Pay by card" now.'
+    assert world.codoh._chat(cid).data["title"] == "Pay by card"
+    assert voice.act(world.codoh, "rename | ", chat=cid).said

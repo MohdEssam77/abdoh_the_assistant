@@ -722,8 +722,21 @@ asks Claude Code once with the smallest model. The ⋯ button gets a dot when a 
 its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
 over it. Quick things are answered at once without asking an AI: "what is Codoh doing?", "stop",
 "yes" or "no" when it is waiting for an approval, "hang up". Anything else goes to Codoh's
-orchestrator AI, which answers in a sentence or two and can act ("tell it to add a test"). Mute
-and End are on the call window; **Esc** ends it. Talking over Codoh works as it does with Abdoh:
+orchestrator AI, which answers in a sentence or two and can act:
+- tell the agent something ("tell it to add a test"), stop it, skip a step, answer its question;
+- allow or deny what it waits for. That may be another chat than the one the call is about: Codoh
+  then says which ("Allowed in "Fix login"."). A bare "yes" only counts for the chat of the call,
+  or the one Codoh asked about out loud last;
+- change the chat's model, mode, effort or place ("give it full access", "switch it to Opus with
+  high effort", "run it in the cloud"). If a name fits two models it asks which;
+- open another chat ("let's talk about the login chat"), start a new one, or rename this one;
+- change Codoh's own settings ("use the ocean theme", "make new chats start in full access",
+  "turn off the spoken notices", "speak a bit faster"): the theme, the mode, effort and place of
+  new chats, steps without asking first, going on when a limit resets, the longest command, the
+  spoken notices, the voice and its speed, talking over it, tidy dictation, updates, the phone app
+  and starting with Windows. Keys, accounts and paired phones are only changed on the page.
+Abdoh can do all of this too ("Hey Abdoh, set Codoh's theme to ocean", "give Codoh full access").
+Mute and End are on the call window; **Esc** ends it. Talking over Codoh works as it does with Abdoh:
 what the speakers play is taken back out of the microphone (the same echo canceller), so an
 ordinary "okay, got it" stops it, even on a laptop's own speakers; without the echo canceller it
 goes by loudness. Settings → Voice → "Talk over Codoh on a call" turns talking-over off.

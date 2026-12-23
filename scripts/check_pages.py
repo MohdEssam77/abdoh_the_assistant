@@ -1702,6 +1702,35 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+async def check_voice_setting(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A setting changed by voice shows on Codoh's open Settings page, which stays where it is."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 500})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"Codoh settings: script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo", wait_until="networkidle")
+        await page.evaluate("window.openCodohSettings('voice')")
+        row = ".st-content .row:has-text('Talk over Codoh on a call')"
+        await page.wait_for_selector(row, timeout=8000)
+        seen = await page.evaluate("""async () => {
+          const box = document.querySelector(".st-content");
+          const on = () => [...document.querySelectorAll(".st-content .row")]
+            .find((r) => r.innerText.includes("Talk over Codoh")).querySelector("input").checked;
+          box.scrollTop = 120;
+          const before = [on(), box.scrollTop];
+          await App.api.save_settings({ call_barge_in: false });
+          await window.CodohSettings.onSettings();
+          return [before, [on(), box.scrollTop]];
+        }""")
+        if seen[0][0] is not True or seen[1][0] is not False:
+            found.append(f"Codoh: a setting changed by voice isn't shown on its page ({seen})")
+        if seen[0][1] != seen[1][1]:
+            found.append(f"Codoh: the settings page jumped when one changed by voice ({seen})")
+        await context.close()
+    return found
+
+
 ASKED = """() => {
   window.asked = 0;
   const real = App.api.phone_state;
@@ -2002,6 +2031,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_git_chip,
             check_update_bar,
             check_dialog_cursor,
+            check_voice_setting,
             check_menu_status,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time

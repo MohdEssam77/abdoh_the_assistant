@@ -26,8 +26,17 @@ log = logging.getLogger(__name__)
 
 
 class CodohCall:
-    def __init__(self, voice, manager, ask: Callable[..., str], cfg, emit: Callable[[dict], None]):
+    def __init__(
+        self,
+        voice,
+        manager,
+        ask: Callable[..., str],
+        cfg,
+        emit: Callable[[dict], None],
+        show: Callable[[str], None] = lambda chat: None,
+    ):
         self.voice = voice  # CodohVoiceService
+        self.show = show  # another chat was opened on the call: the page shows it
         self.manager = manager
         self.ask = ask
         self.cfg = cfg
@@ -77,7 +86,7 @@ class CodohCall:
                 log.warning("Couldn't open the microphone for a call: %s", e)
                 return {"ok": False, "error": f"Couldn't open the microphone: {e}"}
             speaker = self.voice._get_speaker()
-            brain = CallBrain(self.manager, self.ask, chat=self._about)
+            brain = CallBrain(self.manager, self.ask, chat=self._about, show=self.show)
             barge_in = bool(getattr(self.cfg, "call_barge_in", True))
             watch = self._hear_over(speaker) if barge_in else None
             self._stop = threading.Event()

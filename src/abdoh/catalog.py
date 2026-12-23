@@ -952,6 +952,8 @@ FEATURES: list[dict] = [
             "Make a new chat in my portfolio folder and tell Codoh to add a dark mode",
             "Tell Codoh to run the tests too",
             "Yes, allow it",
+            "Give Codoh full access and switch it to Opus with high effort",
+            "Turn off Codoh's spoken notices",
             "What is Codoh doing?",
         ],
         "steps": [
@@ -965,6 +967,8 @@ FEATURES: list[dict] = [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
             "Abdoh speaks Codoh's alerts by default (Settings → Codoh (Coding App)).",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
+            "Abdoh can change a chat's model, mode or effort, open or rename a chat, and change "
+            "Codoh's own settings: just say it.",
             "Removing a project deletes its chats after asking; the folder and its files stay.",
         ],
     },

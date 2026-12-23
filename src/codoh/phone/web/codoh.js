@@ -804,6 +804,7 @@ window.PhoneCodoh = (() => {
         call_.fresh = "0";
         if (over()) return;
         if (r && r.text) {
+          if (r.chat && r.chat !== P.chatId) openChat(r.chat);  // "open the login chat"
           if (r.reply) { call_.chunks = []; call_.over = 0; show("speaking"); await speak(r.reply); }
           if (over()) return;
           if (r.hang_up) return end();

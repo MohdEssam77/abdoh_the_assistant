@@ -427,6 +427,12 @@ when it resets, doesn't, or goes on at once)
 ACTION codoh: to | <one agent or model of the chat, as they named it> | <the message for it>
 ACTION codoh: set | in the cloud (or here, or auto): where the open chat's next task runs \
 (Claude Code and Codex can work in the cloud, on a branch, even with the computer off)
+ACTION codoh: chat | <a chat's name> (opens that chat in Codoh) or rename | <a new name for \
+the open one>
+ACTION codoh: setting | <which> | <its new value> (Codoh's own settings, not Abdoh's: theme, mode \
+of new chats, effort of new chats, where new chats run, steps without asking first, go on when a \
+limit resets, longest command, spoken notices, voice, voice speed, talking over it on a call, \
+tidy dictation, keep the agents up to date, look for updates, phone app, start with Windows)
 ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that works in the cloud)
 ACTION codoh: cloud | back (a finished cloud task's changes into the folder) or cloud | done \
 (they read its answer there). Stop also works for a cloud task when Codoh can stop it there; \

@@ -124,10 +124,11 @@ class CodohPhoneApp(PhoneHTTPBase):
         text = str(res.get("text") or "").strip()
         if not text:
             return answer({"ok": True, "text": ""})
+        opened: list[str] = []
+        brain.show = opened.append  # "open the login chat": the phone shows it
         reply = brain.respond(text)
-        return answer(
-            {"ok": True, "text": text, "reply": reply.text, "hang_up": bool(reply.hang_up)}
-        )
+        said = {"ok": True, "text": text, "reply": reply.text, "hang_up": bool(reply.hang_up)}
+        return answer({**said, "chat": opened[-1]} if opened else said)
 
     def _raw(self, query: dict) -> Response:
         """A project file as it is, every byte of it: the phone saves it."""

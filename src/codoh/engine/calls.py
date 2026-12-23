@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 
 ASK_SECONDS = 14.0
 HISTORY = 8  # turns kept for the AI
-VERBS = ("send", "allow", "always", "deny", "stop", "skip", "set", "answer", "to")
+VERBS = ("send", "allow", "always", "deny", "stop", "skip", "set", "answer", "to", "limit",
+         "chat", "new", "create", "open", "rename", "setting", "cloud", "customize")  # fmt: skip
 READ = "read"  # a file of the chat's folder, read and answered from (story 318B)
 SPOKEN_MAX = 320  # characters: a call answer is short
 
@@ -82,7 +83,8 @@ def sentences(text: str) -> Iterator[str]:
 class CallBrain:
     """`respond(text)` for a CallEngine. `chat()`: the chat the call is about now (the page's or
     the phone's open chat, else the one it started from). `by_phone`: the call is on the phone,
-    which then hears what the chat needs and when it's done."""
+    which then hears what the chat needs and when it's done. `show(chat)`: another chat was
+    opened on the call: the page shows it."""
 
     def __init__(
         self,
@@ -90,8 +92,10 @@ class CallBrain:
         ask: Callable[..., str],
         chat: Callable[[], str] | None = None,
         by_phone: bool = False,
+        show: Callable[[str], None] = lambda chat: None,
     ):
         self.manager = manager
+        self.show = show
         self.ask = ask
         self.chat = chat or (lambda: str(getattr(manager, "viewing", "") or ""))
         self.by_phone = by_phone
@@ -179,7 +183,11 @@ class CallBrain:
         return self.chat() in asking or self.manager.asked_aloud in asking
 
     def _act(self, arg: str) -> voice.Result:
-        return voice.act(self.manager, arg, by_phone=self.by_phone, chat=self.chat())
+        about = self.chat()
+        result = voice.act(self.manager, arg, by_phone=self.by_phone, chat=about)
+        if result.show and result.chat and result.chat != about and not result.said:
+            self.show(result.chat)
+        return result
 
     def _do(self, verb: str, said: str = "") -> Reply:
         result = self._act(verb)
@@ -214,12 +222,7 @@ class CallBrain:
             "file paths read out in full.\n"
             f"What Codoh is doing: {status_words(self._state())}\n\n"
             f"{about}{context}\n\n{read_note}"
-            "To make something happen in Codoh, add a last line `ACTION: <verb> | <details>` with "
-            "the verb send (details: what to tell the coding agent in the chat the user is looking "
-            "at), allow, deny, stop, skip, set (details: a model or mode) or answer (details: the "
-            "answer to its question). Only do what the user asked for, and say in your sentence "
-            "what you are doing. Otherwise write no ACTION line.\n\n"
-            f"{talk}\nYou: {text}\nCodoh:"
+            f"{voice.wishes(self.manager)}\n\n{talk}\nYou: {text}\nCodoh:"
         )
 
     def _ask_ai(self, text: str) -> Reply:

@@ -170,7 +170,9 @@ class CodohApi:
             lambda prompt, seconds=14.0: manager.ask_ai(prompt, seconds),
             cfg,
             lambda event: self._state.feed("call", event),
+            lambda chat: self._state.feed("codoh_open", chat),
         )
+        manager.change_settings = self._settings_by_voice
 
     def _autostart_cfg(self):
         return autostart_config(self._cfg.app_dir)
@@ -790,6 +792,16 @@ class CodohApi:
                 log.exception("Couldn't toggle Codoh phone server")
 
         return {"ok": True, "settings": self.get_settings()}
+
+    def _settings_by_voice(self, patch: dict) -> dict:
+        """A setting changed on a call or through Abdoh: done as the settings page does it, which
+        shows it when it's open."""
+        if "autostart" in patch:
+            done = self.autostart_set(bool(patch["autostart"]))
+        else:
+            done = self.save_settings(patch)
+        self._state.feed("settings")
+        return done
 
     # ----- Themes the user makes (codoh/custom_themes.py) -----
 

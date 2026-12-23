@@ -262,6 +262,8 @@ function onShellEvent([kind, value]) {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
     applyTheme(value.value);
+  } else if (kind === "settings" && window.CodohSettings) {
+    window.CodohSettings.onSettings();
   } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {
     window.CodohSettings.onDownload(value);
   } else if (kind === "update" && window.CodohSettings && window.CodohSettings.onUpdate) {
