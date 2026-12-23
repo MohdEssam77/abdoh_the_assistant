@@ -1427,13 +1427,7 @@ class Daemon:
                 paused.cancel()
             return
         if paused is not None:
-            old, self._browser_paused, self._browser_job = self._browser_paused, paused, job
-            if old is not None and old is not paused:
-                old.cancel()
-            self.jobs.step(job, "Waiting for your OK")
-            self.bus.emit("browser_approval", paused.view())
-            text = (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on "
-                    "the Browser page.")  # fmt: skip
+            text = self._browser_asks(job, paused)
             self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
                                            "note": False})  # fmt: skip
             self.say_later(text, sound="notice")
@@ -1457,6 +1451,28 @@ class Daemon:
                 answer = f"{answer} Saved in {place}: {', '.join(unsaid)}.".strip()
         self.jobs.finish(job, "done" if ok else "failed")
         self._job_done(job, answer, not ok)
+
+    def _browser_asks(self, job, paused) -> str:
+        """A browser task needs the user's OK to go on: the Browser page shows for what. One
+        question at a time: an earlier one goes, and its job ends. What to say."""
+        old, old_job = self._browser_paused, self._browser_job
+        self._browser_paused, self._browser_job = paused, job
+        if old is not None and old is not paused:
+            old.cancel()
+        if old_job is not None and old_job is not job:
+            self.jobs.finish(old_job, "stopped")
+
+        def withdraw() -> None:  # the job was stopped: nothing to say yes to any more
+            if self._browser_paused is paused:
+                self._browser_paused = self._browser_job = None
+                self.bus.emit("browser_approval", None)
+                paused.cancel()
+
+        job.stops.append(withdraw)
+        self.jobs.step(job, "Waiting for your OK")
+        self.bus.emit("browser_approval", paused.view())
+        return (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on the "
+                "Browser page.")  # fmt: skip
 
     def approve_browser_action(self, approve: bool) -> dict:
         """The user's yes (or no) to what a browser task waits for: it goes on."""

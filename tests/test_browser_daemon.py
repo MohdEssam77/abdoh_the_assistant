@@ -83,6 +83,33 @@ def test_a_task_runs_in_the_background_and_waits_for_the_ok(tmp_path):
     assert backend.acts[0]["approved"] is True and daemon.browser_waiting() is None
 
 
+def test_a_stopped_task_asks_nothing_any_more(tmp_path):
+    submit = {"id": 1, "tag": "button", "label": "Submit solution"}
+    pages = {CMS: PageSnapshot(url=CMS, title="CMS", elements=[submit])}
+    daemon, backend, site, events, said, done = make(tmp_path, pages)
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    click = '{"action": "click", "id": 1}'
+    daemon.router.brain = FakeBrain([click])
+    daemon._browser_action("submit my ML solution on the CMS")
+    assert until(lambda: daemon.browser_waiting() is not None)
+    assert "Stopped" in daemon.stop_jobs("ML solution")
+    assert daemon.browser_waiting() is None
+    assert [value for kind, value in events if kind == "browser_approval"][-1] is None
+    assert backend.sessions == {} and "Nothing" in daemon._browser_action("yes")
+    assert backend.acts == []
+
+    # another task's question takes the place of the first one's, whose job ends
+    daemon.router.brain = FakeBrain([click, click])
+    daemon._browser_action("submit my ML solution on the CMS")
+    assert until(lambda: daemon.browser_waiting() is not None)
+    first = daemon.browser_waiting()
+    daemon._browser_action("submit my algebra solution on the CMS")
+    assert until(lambda: len(said) == 3 and len(daemon.jobs.running()) == 1)
+    assert [j.title for j in daemon.jobs.running()] == ["submit my algebra solution on the CMS"]
+    assert daemon.browser_waiting() == first  # the same button, for the other task
+    assert len(backend.sessions) == 1
+
+
 def test_no_task_while_the_browser_is_off(tmp_path):
     daemon, *_ = make(tmp_path, allow=False)
     daemon.router.brain = FakeBrain([])
