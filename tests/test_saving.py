@@ -4,6 +4,7 @@ one takes the old one's place, so a power cut or a full disk never costs the use
 import os
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 import yaml
@@ -12,10 +13,13 @@ from abdoh.brief import Brief
 from abdoh.browser.vault import SiteVault
 from abdoh.chat_apps import ChatApps
 from abdoh.chat_apps.away import Away, Period
+from abdoh.claude.chatgpt import Account as ChatGPTAccount
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import load_config
 from abdoh.desk import Notes, Reminders
 from abdoh.displays import Displays
+from abdoh.google.auth import Account as GoogleAccount
+from abdoh.google.mailbox import MailAccount
 from abdoh.lights import Lamp, Lamps
 from abdoh.memory import Memory
 from abdoh.modes.store import ModesStore
@@ -246,6 +250,54 @@ def test_an_app_starts_with_a_damaged_settings_file(tmp_path, load, left):
     assert kept.read_bytes() == left
     assert replace(load(tmp_path), app_dir=standard.app_dir) == standard
     assert not files.renew_settings(path, [])
+
+
+def _same(data):
+    return data
+
+
+def google(folder):
+    account = GoogleAccount(folder, _same, _same)
+    account.save_tokens({"access": "a", "scopes": ["mail"]})
+    account.update(email="you")
+    return lambda: (account.tokens()["access"], account.info()["email"], account.can("mail"))
+
+
+def chatgpt(folder):
+    account = ChatGPTAccount(folder, _same, _same)
+    account.save_tokens({"access": "a"})
+    return lambda: (account.tokens()["access"], account.host_id(), account.connected)
+
+
+def mailbox(folder):
+    account = MailAccount(folder, _same, _same)
+    account.save({"address": "you"}, "secret")
+    return lambda: (account.password(), account.info()["address"], account.connected)
+
+
+def connector(folder):
+    vault = Vault(folder, _same, _same)
+    vault.put("notion", {"token": "t"})
+    return lambda: vault.get("notion")
+
+
+@pytest.mark.parametrize("kind", [google, chatgpt, mailbox, connector])
+def test_a_sign_in_another_program_holds_is_waited_for(tmp_path, monkeypatch, kind):
+    """A backup had the file open for a moment: "connect again", or the next change wrote over
+    what was in it."""
+    read = kind(tmp_path)
+    before, times = read(), {}
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        times[self] = times.get(self, 0) + 1
+        if times[self] <= 2:
+            raise PermissionError("in use")
+        return real(self)
+
+    monkeypatch.setattr(files.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    assert read() == before and times
 
 
 def test_every_damaged_file_is_kept(tmp_path):

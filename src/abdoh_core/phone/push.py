@@ -26,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import keep_aside, read_text, write_atomic
 from abdoh_core.text import utf8
 from abdoh_core.updates import REPO
 
@@ -156,17 +156,22 @@ class PushKeys:
             if self._private is not None:
                 return self._private
             try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                if "private_dpapi" in data:
+                text = read_text(self.path)  # (held by another program: an error, not new keys)
+            except FileNotFoundError:
+                text = ""
+            try:
+                data = json.loads(text or "{}")
+                if not data:
+                    raw = b""
+                elif "private_dpapi" in data:
                     raw = _unprotect(unb64(data["private_dpapi"]))
                 else:
                     raw = unb64(data["private"])
-                self._private = _private_from(raw)
-                if "private_dpapi" not in data and sys.platform == "win32":
+                self._private = _private_from(raw) if raw else None
+                if raw and "private_dpapi" not in data and sys.platform == "win32":
                     self._save(raw)  # migrate legacy plaintext key to DPAPI
-            except FileNotFoundError:
-                self._private = None
             except (OSError, ValueError, KeyError, TypeError):
+                keep_aside(self.path)
                 log.warning(
                     "The notification keys were unreadable: made new ones (phones turn "
                     "notifications on again)",

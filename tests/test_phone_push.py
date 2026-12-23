@@ -119,6 +119,25 @@ def test_the_keys_are_made_once_and_kept(tmp_path):
         assert "private_dpapi" in json.loads(legacy.read_text())
     (tmp_path / "push_keys.json").write_text("{broken")
     assert PushKeys(tmp_path / "push_keys.json").public != public  # unreadable: new ones
+    assert list(tmp_path.glob("push_keys.json.damaged-*"))
+
+
+def test_keys_another_program_holds_are_never_replaced(tmp_path, monkeypatch):
+    """New keys would end the notifications of every phone, without a word."""
+    path = tmp_path / "push_keys.json"
+    public = PushKeys(path).public
+
+    def held(self):
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as during:
+        during.setattr("abdoh_core.files.READ_WAITS", ())
+        during.setattr(type(path), "read_bytes", held)
+        during.setattr(type(path), "read_text", lambda self, **kw: held(self))
+        keys = PushKeys(path)
+        with pytest.raises(OSError):
+            _ = keys.public
+    assert keys.public == public
 
 
 def test_the_vapid_header_is_signed_by_abdohs_key(tmp_path):

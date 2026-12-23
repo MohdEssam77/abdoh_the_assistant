@@ -40,7 +40,7 @@ from abdoh.claude.brain import (
     system_prompt,
 )
 from abdoh.config import Config
-from abdoh_core.files import write_atomic, write_bytes
+from abdoh_core.files import read_bytes, read_text, write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +152,7 @@ class Account:
 
     def info(self) -> dict:
         try:
-            return json.loads(self._info_path.read_text(encoding="utf-8"))
+            return json.loads(read_text(self._info_path))
         except (OSError, ValueError):
             return {}
 
@@ -171,7 +171,7 @@ class Account:
 
     def tokens(self) -> dict | None:
         try:
-            return json.loads(self._unprotect(self._tokens_path.read_bytes()))
+            return json.loads(self._unprotect(read_bytes(self._tokens_path)))
         except FileNotFoundError:
             return None
         except (OSError, ValueError):

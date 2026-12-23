@@ -45,7 +45,7 @@ from abdoh.google.gmail import (
     without_quotes,
 )
 from abdoh.google.mailview import _head
-from abdoh_core.files import write_atomic, write_bytes
+from abdoh_core.files import read_bytes, read_text, write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -113,14 +113,14 @@ class MailAccount:
 
     def info(self) -> dict:
         try:
-            found = json.loads(self._info_path.read_text(encoding="utf-8"))
+            found = json.loads(read_text(self._info_path))
         except (OSError, ValueError):
             return {}
         return found if isinstance(found, dict) else {}
 
     def password(self) -> str:
         try:
-            return self._unprotect(self._password_path.read_bytes()).decode("utf-8")
+            return self._unprotect(read_bytes(self._password_path)).decode("utf-8")
         except FileNotFoundError:
             return ""
         except (OSError, ValueError):

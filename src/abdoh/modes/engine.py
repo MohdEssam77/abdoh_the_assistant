@@ -22,7 +22,7 @@ from pathlib import Path
 from abdoh.commands.actions import ActionError
 from abdoh.modes.model import SETTINGS, Mode, ModesFileError, parse_schedule
 from abdoh.system_skills import CONFIRM_SECONDS, Done, Question, answer_to
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -321,11 +321,8 @@ class ModeEngine:
         return spoken
 
     def _load(self) -> dict:
-        try:
-            state = json.loads(self.path.read_text(encoding="utf-8"))
-            return state if isinstance(state, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        state = read_saved(self.path, {})
+        return state if isinstance(state, dict) else {}
 
     def _save(self) -> None:
         state = {"current": self.current, "remembered": self.remembered}

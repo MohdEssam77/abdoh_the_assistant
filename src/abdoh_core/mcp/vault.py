@@ -9,7 +9,7 @@ import logging
 import re
 from pathlib import Path
 
-from abdoh_core.files import write_bytes
+from abdoh_core.files import read_bytes, write_bytes
 from abdoh_core.phone.push import _protect, _unprotect  # one DPAPI helper for the suite
 
 log = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class Vault:
         if not path.exists():
             return {}
         try:
-            found = json.loads(self._unprotect(path.read_bytes()).decode("utf-8"))
+            found = json.loads(self._unprotect(read_bytes(path)).decode("utf-8"))
         except (OSError, ValueError):
             log.warning("Couldn't read the secrets of the connector %s", cid)
             return {}

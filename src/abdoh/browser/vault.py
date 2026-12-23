@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 import yaml
 
 from abdoh.browser.policy import normalize_origin
-from abdoh_core.files import read_saved, write_atomic, write_bytes
+from abdoh_core.files import read_bytes, read_saved, write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -440,7 +440,7 @@ class SiteVault:
         if not target.is_file():
             return None
         try:
-            raw = _decrypt_bytes(target.read_bytes(), self._key_path)
+            raw = _decrypt_bytes(read_bytes(target), self._key_path)
             data = json.loads(raw.decode("utf-8"))
             return data if isinstance(data, dict) else None
         except Exception:
