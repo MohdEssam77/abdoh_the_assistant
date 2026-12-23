@@ -21,7 +21,7 @@ from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.text import utf8
-from codoh.engine.git import AS_NAMED, inside
+from codoh.engine.git import SETTINGS, inside, quiet_env
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +108,7 @@ def _explain(text: str) -> tuple[str, str]:
 
 
 def _env() -> dict:
-    env = dict(os.environ)
+    env = quiet_env()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_EDITOR"] = "true"  # continue a merge/cherry-pick without an editor
     env["GIT_MERGE_AUTOEDIT"] = "no"
@@ -132,7 +132,7 @@ def _run(
     try:
         # bytes in and out: text mode would turn a patch's \n into \r\n on Windows
         raw = subprocess.run(
-            [exe, *AS_NAMED, "-C", str(folder), *args],
+            [exe, *SETTINGS, "-C", str(folder), *args],
             input=utf8(stdin) if isinstance(stdin, str) else stdin,
             capture_output=True,
             timeout=seconds,

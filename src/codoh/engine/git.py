@@ -14,8 +14,10 @@ from abdoh_core.proc import NO_WINDOW
 log = logging.getLogger(__name__)
 
 SECONDS = 8
-# File names as they are: git writes "\303\274bung.py" for "übung.py" otherwise.
-AS_NAMED = ("-c", "core.quotePath=off")
+SETTINGS = (  # for every git command of ours
+    "-c", "core.quotePath=off",  # names as they are: "übung.py", not "\303\274bung.py"
+    "-c", "diff.autoRefreshIndex=off",  # a diff saves nothing either (see quiet_env)
+)  # fmt: skip
 MAX_FILES = 300
 MAX_REPOS = 30
 MAX_SCAN_DIRS = 400
@@ -42,6 +44,12 @@ _SKIP_DIRS = frozenset(
 )
 
 
+def quiet_env() -> dict:
+    """For a look at a repository: git doesn't take its lock to save what it noticed on the way.
+    An agent's own `git commit` at that moment would fail ("index.lock: File exists")."""
+    return {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+
+
 def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
     """git's output, or None when git isn't there, the folder isn't a repository, or it
     failed."""
@@ -50,12 +58,13 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
         return None
     try:
         done = run(
-            [exe, *AS_NAMED, "-C", str(folder), *args],
+            [exe, *SETTINGS, "-C", str(folder), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=SECONDS,
+            env=quiet_env(),
             creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):

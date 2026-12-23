@@ -3839,7 +3839,7 @@
     const moved = before !== res.stamp || count !== (C.git[folder] || {}).changed;
     if (moved && C.changesOpen && C.inspectorTab === "changes") await loadScm();
     if (moved && C.changesOpen && C.inspectorTab === "history") await loadHistory(true);
-    const after = await call("codoh_git_stamp", folder);  // our own `git status` may touch the index
+    const after = await call("codoh_git_stamp", folder);  // it may have moved again while we looked
     if (after && after.ok) C.gitStamps[folder] = after.stamp;
   }
 

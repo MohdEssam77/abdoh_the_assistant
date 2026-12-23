@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -57,6 +58,28 @@ def test_gitgraph_lanes_and_ref_parsing():
         {"name": "v1.0", "kind": "tag"},
         {"name": "feat/x", "kind": "branch"},
     ]
+
+
+@needs_git
+def test_a_look_never_takes_gits_lock(tmp_path: Path):
+    """An agent's own `git commit` at that moment would fail: "index.lock: File exists"."""
+    repo = _make_repo(tmp_path / "work")
+    index = repo / ".git" / "index"
+    before = index.read_bytes()
+    looks = (
+        lambda: git.info(repo),
+        lambda: git.changes(repo),
+        lambda: git.diff(repo, "README.md"),
+        lambda: gitops.status(repo),
+        lambda: gitops.file_diff(repo, "README.md"),
+        lambda: gitgraph.history(repo),
+    )
+    for n, look in enumerate(looks):
+        # the same words, a new time: git would note it in the index, under its lock
+        os.utime(repo / "README.md", (1_700_000_000 + n, 1_700_000_000 + n))
+        look()
+        assert index.read_bytes() == before
+    assert git.info(repo)["changed"] == 0
 
 
 @needs_git
