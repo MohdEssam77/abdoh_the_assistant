@@ -31,7 +31,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 
-from abdoh.claude.chatgpt import _protect, _unprotect, _write
+from abdoh.claude.chatgpt import _protect, _unprotect
 from abdoh.config import Config
 from abdoh.google.auth import GoogleError
 from abdoh.google.gmail import (
@@ -45,6 +45,7 @@ from abdoh.google.gmail import (
     without_quotes,
 )
 from abdoh.google.mailview import _head
+from abdoh_core.files import write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -127,8 +128,8 @@ class MailAccount:
             return ""
 
     def save(self, info: dict, password: str) -> None:
-        _write(self._password_path, self._protect(password.encode("utf-8")))
-        _write(self._info_path, json.dumps(info, indent=2).encode("utf-8"))
+        write_bytes(self._password_path, self._protect(password.encode("utf-8")))
+        write_atomic(self._info_path, json.dumps(info, indent=2))
 
     def clear(self) -> None:
         self._password_path.unlink(missing_ok=True)

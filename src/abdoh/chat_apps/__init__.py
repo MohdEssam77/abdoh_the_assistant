@@ -26,6 +26,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from abdoh_core.files import write_atomic
+
 log = logging.getLogger(__name__)
 
 APPS = {"whatsapp": "WhatsApp", "telegram": "Telegram"}
@@ -310,9 +312,8 @@ class ChatApps:
 
     def _save(self) -> None:
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
             data = {k: asdict(v) for k, v in self._settings.items()}
-            self._path.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
+            write_atomic(self._path, json.dumps(data, indent=1, ensure_ascii=False))
         except OSError:
             log.warning("Couldn't keep the chat apps' settings", exc_info=True)
 

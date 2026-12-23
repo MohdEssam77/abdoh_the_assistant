@@ -21,6 +21,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from abdoh_core.files import write_atomic
+
 log = logging.getLogger(__name__)
 
 FILE = "watching.json"
@@ -169,9 +171,7 @@ class Watching:
     def _save(self) -> None:
         """Called with the lock held."""
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            data = json.dumps([asdict(w) for w in self._items], indent=1)
-            self._path.write_text(data, "utf-8")
+            write_atomic(self._path, json.dumps([asdict(w) for w in self._items], indent=1))
         except OSError:
             log.warning("Couldn't keep what Abdoh watches", exc_info=True)
         items = [self._view(w) for w in self._items]

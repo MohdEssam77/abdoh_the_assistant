@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh_core.files import write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -72,10 +73,7 @@ class Displays:
             return []
 
     def _save(self, entries: list[dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(entries, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        write_atomic(self.path, json.dumps(entries, indent=2))
 
     def all(self) -> list[Display]:
         """Every connected monitor, on or off, in number order. New ones get a number."""

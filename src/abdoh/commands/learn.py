@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from abdoh.commands.registry import parse_commands
+from abdoh_core.files import write_atomic
 
 # A file holding no commands written as an empty list: the new one replaces it.
 _EMPTY_LIST = re.compile(r"^\[\s*\]\s*(?:#.*)?$", re.M)
@@ -54,5 +55,5 @@ def append_command(
     text = command_text(name, trigger, actions, said.replace("\n", " "))
     updated = current + blank_line + text
     parse_commands(yaml.safe_load(updated))  # raises if the result wouldn't load
-    path.write_text(updated, encoding="utf-8")
+    write_atomic(path, updated)
     return name

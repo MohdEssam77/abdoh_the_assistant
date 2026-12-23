@@ -26,8 +26,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from abdoh.claude.chatgpt import _b64url, _escape, _protect, _unprotect, _write
+from abdoh.claude.chatgpt import _b64url, _escape, _protect, _unprotect
 from abdoh.config import Config
+from abdoh_core.files import write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ class Account:
 
     def update(self, **changes) -> dict:
         info = {**self.info(), **changes}
-        _write(self._info_path, json.dumps(info, indent=2).encode("utf-8"))
+        write_atomic(self._info_path, json.dumps(info, indent=2))
         return info
 
     def tokens(self) -> dict | None:
@@ -142,7 +143,7 @@ class Account:
             return None
 
     def save_tokens(self, tokens: dict) -> None:
-        _write(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
+        write_bytes(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
         self.update(connected=True, scopes=tokens.get("scopes", []))
 
     def clear_tokens(self) -> None:

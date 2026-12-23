@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 import yaml
 
 from abdoh.browser.policy import normalize_origin
+from abdoh_core.files import write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -199,12 +200,7 @@ class SiteVault:
     def _save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         payload = {"sites": [s.to_dict() for s in self._sites.values()]}
-        tmp = self.sites_path.with_suffix(".yaml.tmp")
-        tmp.write_text(
-            yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
-        )
-        tmp.replace(self.sites_path)
+        write_atomic(self.sites_path, yaml.safe_dump(payload, sort_keys=False, allow_unicode=True))
 
     def profile_dir(self, profile: str = "general") -> Path:
         """Isolated Chromium user-data-dir strictly inside `<app_dir>/browser/profiles/`."""
@@ -441,9 +437,7 @@ class SiteVault:
         raw = json.dumps(state, separators=(",", ":")).encode("utf-8")
         blob = _encrypt_bytes(raw, self._key_path)
         target = self.states_root / f"{safe}.bin"
-        tmp = target.with_suffix(".bin.tmp")
-        tmp.write_bytes(blob)
-        tmp.replace(target)
+        write_bytes(target, blob)
         return target
 
     def load_encrypted_state(self, profile: str) -> dict | None:

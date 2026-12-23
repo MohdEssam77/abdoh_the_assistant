@@ -9,6 +9,7 @@ import logging
 import re
 from pathlib import Path
 
+from abdoh_core.files import write_bytes
 from abdoh_core.phone.push import _protect, _unprotect  # one DPAPI helper for the suite
 
 log = logging.getLogger(__name__)
@@ -38,11 +39,7 @@ class Vault:
         return found if isinstance(found, dict) else {}
 
     def put(self, cid: str, secrets: dict) -> None:
-        path = self._path(cid)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(".part")
-        part.write_bytes(self._protect(json.dumps(secrets).encode("utf-8")))
-        part.replace(path)  # never half-written
+        write_bytes(self._path(cid), self._protect(json.dumps(secrets).encode("utf-8")))
 
     def drop(self, cid: str) -> None:
         self._path(cid).unlink(missing_ok=True)

@@ -13,6 +13,8 @@ import re
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+from abdoh_core.files import write_atomic
+
 log = logging.getLogger(__name__)
 
 FILE = "brief.json"
@@ -71,8 +73,7 @@ class Brief:
     def given(self, now: datetime) -> None:
         self._given = now.date()
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps({"given": self._given.isoformat()}), "utf-8")
+            write_atomic(self._path, json.dumps({"given": self._given.isoformat()}))
         except OSError:
             log.warning("Couldn't keep the day of the morning brief", exc_info=True)
 

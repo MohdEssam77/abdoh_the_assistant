@@ -22,6 +22,7 @@ from pathlib import Path
 from abdoh.commands.actions import ActionError
 from abdoh.modes.model import SETTINGS, Mode, ModesFileError, parse_schedule
 from abdoh.system_skills import CONFIRM_SECONDS, Done, Question, answer_to
+from abdoh_core.files import write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -327,11 +328,8 @@ class ModeEngine:
             return {}
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
         state = {"current": self.current, "remembered": self.remembered}
-        tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        write_atomic(self.path, json.dumps(state, indent=2))
 
 
 def _not_connected(missing: list[str]) -> str:

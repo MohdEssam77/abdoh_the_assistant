@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh_core.files import write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -284,8 +285,7 @@ class Reminders:
         data = [{"at": i["at"].isoformat(), "text": i["text"], **({"for": i["phone"]} if i["phone"]
                  else {})} for i in self._items]  # fmt: skip
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
+            write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1))
         except OSError:
             log.warning("Couldn't save the reminders", exc_info=True)
 

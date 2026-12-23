@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh_core.files import write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -424,8 +425,7 @@ class Lamps:
         return [Lamp(**{k: str(e.get(k) or "") for k in keys}) for e in entries]
 
     def _save(self, lamps: list[Lamp]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps([asdict(lamp) for lamp in lamps], indent=2), "utf-8")
+        write_atomic(self.path, json.dumps([asdict(lamp) for lamp in lamps], indent=2))
 
     def find_new(self) -> list[Lamp]:
         """Look for lamps on the network: new ones are added (named "Lamp 2" and so on), known

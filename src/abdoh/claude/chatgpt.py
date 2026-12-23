@@ -17,7 +17,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
 import sys
 import threading
@@ -41,6 +40,7 @@ from abdoh.claude.brain import (
     system_prompt,
 )
 from abdoh.config import Config
+from abdoh_core.files import write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -129,16 +129,6 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
         kernel32.LocalFree(ctypes.cast(out.data, ctypes.c_void_p))
 
 
-def _write(path: Path, data: bytes) -> None:
-    """All at once (a half-written file is never read back)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
-    part.write_bytes(data)
-    if sys.platform != "win32":
-        os.chmod(part, 0o600)
-    part.replace(path)
-
-
 class Account:
     """The connection's files in <app_dir>/chatgpt: account.json (this installation's id, the
     client id OpenAI issued, the email, whether the plan may be used: no secrets) and tokens.bin
@@ -168,7 +158,7 @@ class Account:
 
     def update(self, **changes) -> dict:
         info = {**self.info(), **changes}
-        _write(self._info_path, json.dumps(info, indent=2).encode("utf-8"))
+        write_atomic(self._info_path, json.dumps(info, indent=2))
         return info
 
     def host_id(self) -> str:
@@ -189,7 +179,7 @@ class Account:
             return None
 
     def save_tokens(self, tokens: dict) -> None:
-        _write(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
+        write_bytes(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
         self.update(connected=True, plan_usage=PLAN_SCOPE in tokens.get("scopes", []))
 
     def clear_tokens(self) -> None:
