@@ -34,7 +34,7 @@ from codoh import __version__, custom_themes
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
-from codoh.engine.manager import CodohManager
+from codoh.engine.manager import CodohManager, lean
 from codoh.ui import autostart_config
 from codoh.voice_service import CodohVoiceService
 
@@ -314,7 +314,10 @@ class CodohApi:
         )
         if self._state.closed:
             raise SystemExit  # ends this call's thread: the window is gone
-        return found
+        return {**found, "items": [lean(i) for i in found["items"]]} if found["ok"] else found
+
+    def codoh_output(self, chat_id: str, item_id: str) -> str:
+        return self._manager.output(str(chat_id), str(item_id))
 
     def codoh_send(
         self,

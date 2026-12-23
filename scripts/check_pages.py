@@ -1370,6 +1370,32 @@ async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return [] if text == want else [f"Codoh: an edited queued message became {text!r}"]
 
 
+async def check_step_output(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A step's long output doesn't come with the chat: opening the step brings it."""
+    found: list[str] = []
+    command = "[data-kind=command]"
+    pages = (
+        ("codoh", "demo-1", 1280, ".cx-output pre", "passed",
+         (f".cx-steps:has({command}) .cx-steps-head", f".cx-tool{command} .cx-tool-head")),
+        ("codoh_phone", "c1", 390, ".pc-output", "no problems",
+         (".pc-tools summary", ".pc-tool:has-text('lint')")),
+    )  # fmt: skip
+    async with gate:
+        for app, chat, wide, output, words, clicks in pages:
+            context = await browser.new_context(viewport={"width": wide, "height": 844})
+            page = await context.new_page()
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(f"{at[app]}?demo&chat={chat}", wait_until="networkidle")
+            for sel in clicks:
+                await page.locator(sel).first.click()
+            await page.wait_for_timeout(300)
+            shown = await page.locator(output).first.inner_text()
+            if words not in shown:
+                found.append(f"{app} shows {shown[:80]!r}")
+            await context.close()
+    return [f"A step's output: {line}" for line in found]
+
+
 async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
     found: list[str] = []
@@ -1666,6 +1692,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_quick_switch,
             check_commit_place,
             check_queue_edit,
+            check_step_output,
             check_cloud_stop,
             check_git_chip,
             check_update_bar,

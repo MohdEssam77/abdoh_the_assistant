@@ -1055,7 +1055,7 @@ window.PhoneCodoh = (() => {
     let wait = 0;
     while (P.open && gen === P.chatGen && id === P.chatId) {
       try {
-        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
+        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000 });
         if (gen !== P.chatGen || id !== P.chatId) return;
         if (!data.ok) { document.getElementById("pc-thread").replaceChildren(empty(data.error || "That chat is gone.")); return; }
         apply(data);
@@ -1253,11 +1253,15 @@ window.PhoneCodoh = (() => {
   }
 
   function toolSheet(t) {
+    const output = t.output || t.output_size ? el("pre", { class: "pc-output" }, t.output || "…") : null;
+    if (output && !t.output) {  // a long one doesn't come with the chat: it's asked for now
+      tryCall("GET", `/api/codoh/output?${q({ id: P.chatId, item: t.id })}`).then((r) => { t.output = (r && r.output) || ""; output.textContent = t.output; });
+    }
     const body = el("div", { class: "pc-tool-detail" },
       t.detail ? el("p", { class: "pc-muted" }, t.detail) : null,
       t.diff ? diffBlock(t.diff) : null,
-      t.output ? el("pre", { class: "pc-output" }, t.output) : null,
-      !t.diff && !t.output ? el("p", { class: "pc-muted" }, t.status === "running" ? "Still working…" : "Nothing more to show.") : null);
+      output,
+      !t.diff && !output ? el("p", { class: "pc-muted" }, t.status === "running" ? "Still working…" : "Nothing more to show.") : null);
     sheet(`${(DID[t.kind_of] || DID.other)[0]} ${t.title || ""}`, body, { tall: true });
   }
 

@@ -133,6 +133,7 @@ ONE_STEP = "Steps need two at least: send it as a message instead."
 EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
 LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 # OpenRouter's models (agents/opencode.py): paid from the user's credit
+OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
 NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
 NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
 NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
@@ -463,6 +464,15 @@ def _copied(item: dict) -> dict:
     if "run" in out:
         out["run"] = copy.deepcopy(out["run"])
     return out
+
+
+def lean(item: dict) -> dict:
+    """An item without its step's long output: three quarters of a long chat, and only shown
+    when the step is opened (Codoh.output gives it then)."""
+    output = item.get("output")
+    if item.get("kind") != "tool" or not output or len(output) <= OUTPUT_ALONG:
+        return item
+    return {**item, "output": "", "output_size": len(output)}
 
 
 _ACTIVE = None  # the app's Codoh (the latest made)
@@ -1773,6 +1783,12 @@ class Codoh:
             if news or left <= 0 or self._closing:
                 return found
             self._until(lambda: chat.rev != rev, min(left, NEWS_LOOK))  # noqa: B023
+
+    def output(self, chat_id: str, item_id: str) -> str:
+        """What a step of the chat gave back, whole: the page asks when the step is opened."""
+        chat = self._chat(chat_id)
+        item = chat.by_id.get(item_id) if chat is not None else None
+        return str((item or {}).get("output") or "")
 
     def glance(self, chat_id: str) -> dict | None:
         """What a chat does now, without its items: its status, for how long, and what it

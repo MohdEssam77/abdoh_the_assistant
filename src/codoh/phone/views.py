@@ -10,7 +10,10 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from codoh.engine.manager import lean
+
 OUTPUT = 4000  # the end of a command's output
+OPENED = 40000  # ... of one the phone asked for by opening its step
 DIFF = 12000  # the start of a change
 TEXT = 30000  # an answer or a message
 CHATS = 30
@@ -27,7 +30,7 @@ KEEP = {
     "user": ("text", "route", "route_by", "state", "reaction", "why", "mentions", "attachments"),
     "side": ("parent", "text", "state", "tier", "sent"),
     "assistant": ("text", "by"),
-    "tool": ("kind_of", "title", "detail", "diff", "output", "ok", "status"),
+    "tool": ("kind_of", "title", "detail", "diff", "output", "output_size", "ok", "status"),
     "approval": (
         "tool",
         "kind_of",
@@ -190,14 +193,18 @@ def home_wait(codoh, seen: str, seconds: float, sleep=time.sleep, clock=time.mon
         sleep(max(0.0, HOME_STEP - (clock() - began)))
 
 
-def chat(codoh, chat_id: str, since: int, wait: float = 0.0, seen: str = "") -> dict:
+def chat(
+    codoh, chat_id: str, since: int, wait: float = 0.0, seen: str = "", outputs: bool = True
+) -> dict:
     """A chat's slimmed items since ``since``. With ``wait`` it answers once anything about the
-    chat changed since the answer with the mark ``seen``, or after ``WAIT_MAX``."""
+    chat changed since the answer with the mark ``seen``, or after ``WAIT_MAX``. ``outputs``:
+    the steps' too (a page from before doesn't ask for them later)."""
     wait = min(float(wait or 0), WAIT_MAX)
     found = codoh.chat(chat_id, since, look=False, wait=wait, seen=seen)
     if not found.get("ok"):
         return found
-    return {**found, "items": [slim(i) for i in found.get("items") or []]}
+    items = found.get("items") or []
+    return {**found, "items": [slim(i if outputs else lean(i)) for i in items]}
 
 
 def known_folder(codoh, folder: str) -> str:
@@ -258,6 +265,7 @@ def new_chat(
 GETS = (
     "/api/codoh",
     "/api/codoh/chat",
+    "/api/codoh/output",
     "/api/codoh/models",
     "/api/codoh/usage",
     "/api/codoh/commands",
@@ -305,7 +313,10 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return {"ok": True, **home(codoh)}
     if route == "/api/codoh/chat":
         return chat(codoh, str(q("id") or ""), _int(q("since")), _float(q("wait")),
-                    str(q("seen") or ""))  # fmt: skip
+                    str(q("seen") or ""), outputs=not q("lean"))  # fmt: skip
+    if route == "/api/codoh/output":  # a step was opened
+        output = codoh.output(str(q("id") or ""), str(q("item") or ""))
+        return {"ok": True, "output": _cut(output, OPENED, end=True)}
     if route == "/api/codoh/models":
         return models(codoh)
     if route == "/api/codoh/usage":  # the menu's Usage (story 293)

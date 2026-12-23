@@ -1,4 +1,5 @@
-"""The open chat's call waits in Codoh until something changes, on the computer and the phone."""
+"""What the open chat's page gets, on the computer and the phone: its call waits in Codoh until
+something changes, and long outputs come when a step is opened."""
 
 import threading
 import time
@@ -6,6 +7,7 @@ import time
 import pytest
 
 from codoh.phone import views
+from codoh.ui.api import CodohApi, CodohUiState
 from tests.codoh._helpers import codoh_world  # noqa: F401
 
 
@@ -70,6 +72,32 @@ def test_a_phone_page_from_before_waits_too(world, chat):
     changes(world, chat, "text")
     thread.join(5)
     assert got[0]["items"][-1]["text"] == "On it."
+
+
+def test_a_long_output_comes_when_its_step_is_opened(world, chat):
+    """They're three quarters of a long chat, and stay folded nearly always."""
+    long = "line\n" * 20_000
+    for tool, output in (("t1", "ok"), ("t2", long)):
+        world.engines[-1].on_event({"type": "tool", "id": tool, "name": "Bash",
+                                    "input": {"command": f"run {tool}"}})  # fmt: skip
+        world.engines[-1].on_event({"type": "tool_result", "id": tool, "output": output})
+    api = CodohApi.__new__(CodohApi)
+    api._manager, api._state = world.codoh, CodohUiState()
+    short, big = (i for i in api.codoh_chat(chat)["items"] if i["kind"] == "tool")
+    assert short["output"] == "ok" and "output_size" not in short
+    whole = world.codoh.output(chat, big["id"])
+    assert big["output"] == "" and big["output_size"] == len(whole) > 10_000
+    assert api.codoh_output(chat, big["id"]) == whole
+
+    phone = {"id": chat, "lean": "1"}
+    listed = views.get(world.codoh, "/api/codoh/chat", phone, False)["items"]
+    assert [i.get("output") for i in listed if i["kind"] == "tool"] == ["ok", ""]
+    opened = {"id": chat, "item": big["id"]}
+    end = views.get(world.codoh, "/api/codoh/output", opened, False)["output"]
+    assert end.startswith("…") and whole.endswith(end[1:]) and len(end) > 10_000
+    # a page kept from before the update doesn't ask for them later: it gets their end at once
+    listed = views.get(world.codoh, "/api/codoh/chat", {"id": chat}, False)["items"]
+    assert len([i for i in listed if i["kind"] == "tool"][1]["output"]) > 1000
 
 
 def test_the_phones_list_shows_what_needs_you_at_once(world, chat):

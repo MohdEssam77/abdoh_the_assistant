@@ -109,7 +109,7 @@
       tool("read", "src/forecast.test.ts"),
       item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
       tool("edit", "src/forecast.ts", { diff: PATCH }),
-      tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
+      tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output_size: TEST_OUT.length }),  // asked for when it's opened
       item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```\n\nRun them with `npx vitest run src/forecast.test.ts`; the readings are explained at https://open-meteo.com/en/docs/index.html." }),
       item("done", { seconds: 48 }),
       item("changes", { files: 2, added: 8, removed: 3, checkpoint: "c0ffee1" }),  // what that reply changed (story 309)
@@ -888,6 +888,7 @@ function demoRoute(chat, text, route) {
       const c = codoh.chats[id]; const q = c.queue.find((x) => x.id === entry);
       c.queue = c.queue.filter((x) => x !== q); return demoRoute(c, q.text, "steer");
     },
+    codoh_output: async () => TEST_OUT,
     codoh_queue_resume: async (id) => {
       const c = codoh.chats[id]; c.paused = false;
       if (!c.queue.length) return { ok: true };

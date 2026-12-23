@@ -342,7 +342,7 @@
     const mark = state === "running" ? el("span", { class: "cx-spin" })
       : state === "waiting" ? el("span", { class: "cx-wait-dot", title: "Waiting for you" })
         : state === "failed" ? icon("x", "bad") : state === "stopped" ? icon("stop", "faint") : icon("check", "good");
-    const hasMore = !!(item.diff || item.output || (kind === "todo" && item.detail));
+    const hasMore = !!(item.diff || item.output || item.output_size || (kind === "todo" && item.detail));
     const fileTarget = ["read", "edit", "write"].includes(kind) ? (item.path || item.title || "") : "";
     const diffLine = item.line || Number((String(item.diff || "").match(/^@@ -\d+(?:,\d+)? \+(\d+)/m) || [])[1] || 0);
     const titleNode = fileTarget
@@ -506,10 +506,13 @@
       return;
     }
     if (item.diff) body.append(diffView(item.diff, 400, item.path || item.title || ""));
-    if (item.output && !(item.diff && item.kind_of !== "command")) {
+    if ((item.output || item.output_size) && !(item.diff && item.kind_of !== "command")) {
+      const pre = el("pre", {}, item.output || "…");
       body.append(el("div", { class: "cx-output" },
-        el("button", { class: "cx-icon-btn", title: "Copy", onclick: () => copy(item.output) }, icon("copy")),
-        el("pre", {}, item.output)));
+        el("button", { class: "cx-icon-btn", title: "Copy", onclick: () => copy(item.output) }, icon("copy")), pre));
+      if (!item.output) {  // a long one doesn't come with the chat: it's asked for now
+        call("codoh_output", C.chatId, item.id).then((text) => { item.output = text || ""; pre.textContent = item.output; });
+      }
     }
   }
 
