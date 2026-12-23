@@ -10,7 +10,7 @@
 .ct-hero-glow {
   position: absolute; inset: -40% -10% auto auto; width: 520px; height: 520px; border-radius: 50%;
   background: radial-gradient(circle, rgba(45, 212, 191, 0.28), transparent 65%); filter: blur(10px); pointer-events: none;
-  animation: ct-drift 14s ease-in-out infinite alternate;
+  animation: ct-drift 14s ease-in-out 2 alternate; /* there and back, then the window rests */
 }
 @keyframes ct-drift { to { transform: translate(-120px, 60px) scale(1.1); } }
 .ct-hero-inner { position: relative; max-width: 900px; margin: 0 auto; }

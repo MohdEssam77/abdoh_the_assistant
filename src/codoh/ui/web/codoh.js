@@ -6143,6 +6143,18 @@
 
   /* How long the reply runs, counted here. */
   const runs = () => elapsed(Math.max(0, Math.round(performance.now() / 1000 - C.began)));
+
+  /* The dots of what works, or waits for you: a soft blink, a few times a second. */
+  const BLINK = [1, 0.72, 0.42, 0.72];
+  let beat = 0;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setInterval(() => {
+      if (document.hidden) return;
+      beat = (beat + 1) % BLINK.length;
+      for (const dot of document.querySelectorAll(".cx-dot.running, .cx-wait-dot")) dot.style.opacity = BLINK[beat];
+    }, 350);
+  }
+
   setInterval(() => {
     const time = C.running && !document.hidden && $("#cx-working small");
     if (time) time.firstChild.data = runs();
