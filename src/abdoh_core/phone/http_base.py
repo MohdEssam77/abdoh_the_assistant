@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
 import sys
 import threading
 from collections.abc import Callable
@@ -400,6 +401,26 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     logger = log
 
+    def __init__(self, *args, **kwargs):
+        self._lines: set[socket.socket] = set()  # the connections that are open now
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address) -> None:
+        self._lines.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request) -> None:
+        self._lines.discard(request)
+        super().shutdown_request(request)
+
+    def hang_up(self) -> None:
+        """End the connections that are still open: a phone keeps one between its requests."""
+        for line in list(self._lines):
+            try:
+                line.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # it ended by itself
+
     def handle_error(self, request, client_address) -> None:
         err = sys.exc_info()[1]
         if isinstance(err, ConnectionError | TimeoutError):
@@ -446,6 +467,7 @@ class PhoneHTTPServer:
         if server is not None:
             server.shutdown()
             server.server_close()
+            server.hang_up()
             log.info("The phone page stopped")
 
     def __enter__(self) -> PhoneHTTPServer:
