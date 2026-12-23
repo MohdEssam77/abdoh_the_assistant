@@ -381,10 +381,12 @@ def test_the_window_installs_and_abdoh_closes(app_dir, monkeypatch):
     api = AppApi(bus, UiState(), load_config(app_dir), check_for_update=lambda force: latest)
     job = api._update_job()
     job.frozen = True
-    job._fetch = lambda url, target, **kw: target
+    asked = threading.Event()  # a real download is never done before the answer
+    job._fetch = lambda url, target, **kw: asked.wait(5) and target
     job._start = lambda script: None
     job.folder = app_dir / "update"
     assert api.install_update()["state"] == "downloading"
+    asked.set()
     job._thread.join(5)
     for _ in range(100):
         request = bus.next_request(timeout=0.05)
