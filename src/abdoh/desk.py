@@ -20,6 +20,7 @@ from pathlib import Path
 
 from abdoh.commands.actions import ActionError
 from abdoh_core.files import read_saved, read_text, write_atomic
+from abdoh_core.text import whole
 
 log = logging.getLogger(__name__)
 
@@ -225,7 +226,7 @@ class Notes:
         self._now = now
 
     def add(self, text: str) -> None:
-        text = " ".join(text.split())
+        text = whole(" ".join(text.split()))
         if not text:
             raise ActionError("What should I note?")
         try:

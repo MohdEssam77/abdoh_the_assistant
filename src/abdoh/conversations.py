@@ -16,6 +16,9 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from abdoh_core.files import read_text
+from abdoh_core.text import utf8
+
 log = logging.getLogger(__name__)
 
 FOLDER = "conversations"
@@ -129,8 +132,8 @@ class Conversations:
             path = self._path(now.date())
             first_today = not path.exists()
             self.folder.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8", newline="\n") as f:
-                f.write(exchange.line() + "\n")
+            with path.open("ab") as f:
+                f.write(utf8(exchange.line() + "\n"))
         if first_today:  # a new day: the oldest one may go
             self.clean()
         return exchange
@@ -140,7 +143,7 @@ class Conversations:
         path = self._path(day)
         with _LOCK:
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = read_text(path).split("\n")  # (a line may have U+2028 in it)
             except FileNotFoundError:
                 return []
             except OSError:

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from abdoh_core.files import read_saved
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -204,7 +204,6 @@ class HeldBack:
                 self._save()
 
     def _save(self) -> None:
-        from abdoh.config import write_atomic
 
         data = {r: [h.to_dict() for h in items] for r, items in self._all().items()}
         try:
@@ -497,6 +496,5 @@ def write_report(path: Path, title: str, result: TaskResult, ref: datetime | Non
     if result.held:
         lines += ["", "## Waiting for your OK", ""]
         lines += [f"{i}. {h.question}" for i, h in enumerate(result.held, 1)]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    write_atomic(path, "\n".join(lines).strip() + "\n")
     return path

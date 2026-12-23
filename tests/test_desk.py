@@ -46,6 +46,12 @@ def test_notes_you_wrote_by_hand_are_read_too(tmp_path):
     assert Notes(path).recent() == ["first idea", "second idea"]
 
 
+def test_a_note_with_half_an_emoji_is_kept(tmp_path):
+    notes = Notes(tmp_path / "notes.txt")
+    notes.add("buy milk \ud83d")
+    assert notes.recent() == ["buy milk \ufffd"]
+
+
 def test_empty_notes(tmp_path):
     notes = Notes(tmp_path / "notes.txt")
     assert notes.recent() == []

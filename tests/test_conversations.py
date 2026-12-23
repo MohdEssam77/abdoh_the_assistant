@@ -100,6 +100,19 @@ def test_a_broken_line_is_skipped(tmp_path):
     assert Exchange.read("not json") is None
 
 
+def test_odd_letters_cost_no_exchange(tmp_path):
+    """Half an emoji (an AI's page cut its text there), a line separator from a web page, and a
+    line that ended in the middle of a letter when the power went."""
+    kept = Conversations(tmp_path)
+    kept.add("how did it go?", "Great \ud83d!")
+    kept.add("سؤال", "one\u2028two\x85three")
+    (path,) = tmp_path.iterdir()
+    path.write_bytes(path.read_bytes() + '{"at": "2026-12-23T09:00:00", "you": "نعم'.encode()[:-1])
+    assert [(e.you, e.abdoh) for e in kept.day(kept.today())] == [
+        ("how did it go?", "Great \ufffd!"), ("سؤال", "one\u2028two\x85three")]  # fmt: skip
+    assert kept.days_kept() == [(kept.today(), 2)]
+
+
 def test_other_files_in_the_folder_are_left_alone(tmp_path):
     (tmp_path / "notes.txt").write_text("mine")
     (tmp_path / "2020-01-01.jsonl.bak").write_text("mine")
