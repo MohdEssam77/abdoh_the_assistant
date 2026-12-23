@@ -345,9 +345,10 @@ def _api():
                 return MODIFIERS[lower], False
             if len(name) == 1:
                 found = user32.VkKeyScanW(lower if name.isalpha() else name)
-                if found != -1:
+                if found != -1 and not found & 0x600:  # with AltGr (@ on a German keyboard):
                     return found & 0xFF, bool(found & 0x100)
-                # Non-Latin layout (e.g. Arabic): ASCII letters and digits still have fixed VKs.
+                # ... typed as a character. A layout without Latin letters (Arabic): ASCII
+                # letters and digits still have fixed VKs.
                 if name.isascii() and name.isalnum():
                     return ord(name.upper()), False
                 return None, False

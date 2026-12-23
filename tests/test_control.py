@@ -2,6 +2,7 @@
 before anything that sends or deletes, the rounds of pictures and steps, and your mouse winning.
 No real mouse or keyboard: FakeHands keeps what was done."""
 
+import sys
 import time
 
 import pytest
@@ -831,6 +832,19 @@ def test_control_mode_compound_fast_path_and_exact_uia_click(tmp_path):
     assert router.handle("yes") == ""
     assert hooks.steps[-1] == ("click #4 | Send", True)
     router.end_control_mode()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own keyboard")
+def test_a_character_that_needs_altgr_is_typed_as_it_is(monkeypatch):
+    import ctypes
+
+    from abdoh.control import hands
+
+    german = {"@": 0x0651, "s": 0x53, "?": 0x01DB}  # what Windows says for a German keyboard
+    monkeypatch.setattr(ctypes.windll.user32, "VkKeyScanW", lambda ch: german[ch])
+    vk = hands._api().vk
+    assert vk("@") == (None, False)  # not the Q its key would write without AltGr
+    assert vk("s") == (0x53, False) and vk("?") == (0xDB, True)
 
 
 def test_fast_batched_typing_for_browsers_and_safe_per_char_for_notepad(monkeypatch):
