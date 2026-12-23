@@ -180,6 +180,13 @@ def _checked(r) -> dict:
         return {}
 
 
+def moved_time(when_: datetime | date) -> dict:
+    """`google_time` for a change that turns a timed event into a whole-day one, or back: Google
+    keeps the field it isn't told to clear, and refuses an event with both."""
+    timed = isinstance(when_, datetime)
+    return {**google_time(when_), **({"date": None} if timed else {"dateTime": None})}
+
+
 def google_time(when_: datetime | date) -> dict:
     if isinstance(when_, datetime):
         return {"dateTime": when_.isoformat()}

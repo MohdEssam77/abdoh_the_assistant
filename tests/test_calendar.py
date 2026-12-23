@@ -327,6 +327,27 @@ def test_moving_to_a_time_alone_keeps_the_day(tmp_path):
     assert reply == "Dentist is Thursday 3 to 4 PM. Should I move it to Thursday 5 to 6 PM?"
 
 
+def test_an_event_becomes_a_whole_day_and_back(tmp_path):
+    router, google, _, _ = calendar_router(
+        tmp_path,
+        ["ACTION calendar: change | e1 | | 2026-12-10\n"],
+        ["ACTION calendar: change | e1 | | 2026-12-10 09:00\n"],
+    )
+    google.answer(f"{EVENTS}/e1", Response(200, event()), Response(200, event()))
+    assert "Thursday, all day" in said(router, "make the dentist the whole day")
+    assert router.handle("yes") == "Changed it."
+    # Google merges the change into the event: what isn't cleared stays, and it refuses both
+    assert google.sent[-1][3] == {"start": {"date": "2026-12-10", "dateTime": None},
+                                  "end": {"date": "2026-12-11", "dateTime": None}}  # fmt: skip
+    whole = event("e1", "Dentist", "2026-12-10", "2026-12-11")
+    google.answer(f"{EVENTS}/e1", Response(200, whole), Response(200, whole))
+    assert "Thursday 9 to 10 AM" in said(router, "no, at 9")
+    assert router.handle("yes") == "Changed it."
+    body = google.sent[-1][3]
+    assert body["start"] == {"dateTime": "2026-12-10T09:00:00+01:00", "date": None}
+    assert body["end"] == {"dateTime": "2026-12-10T10:00:00+01:00", "date": None}
+
+
 def test_deleting_asks_first_and_tells_the_guests(tmp_path):
     router, google, _, _ = calendar_router(tmp_path, ["ACTION calendar: delete | e1\n"],
                                            ["ACTION calendar: delete | e1\n"])  # fmt: skip

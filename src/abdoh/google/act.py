@@ -25,6 +25,7 @@ from abdoh.google.calendar import (
     free_lines,
     google_time,
     local,
+    moved_time,
     span,
     spoken,
     when,
@@ -367,9 +368,11 @@ class CalendarChange:
             start_text = start_text or old["start"].isoformat()
             day = old["start"].date() if old["timed"] else old["start"]
             start, end = span(start_text, end_text, zone, base=day)  # "16:00": the same day
-            if not end_text and isinstance(start, datetime) == old["timed"]:
+            same_kind = isinstance(start, datetime) == old["timed"]
+            if not end_text and same_kind:
                 end = start + (old["end"] - old["start"])  # it keeps its length
-            changes["start"], changes["end"] = google_time(start), google_time(end)
+            as_google = google_time if same_kind else moved_time
+            changes["start"], changes["end"] = as_google(start), as_google(end)
             said.append(f"move it to {spoken(start, end, now)}")
         if title:
             changes["summary"] = title
