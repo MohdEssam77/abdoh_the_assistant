@@ -596,8 +596,12 @@ def push(folder: Path, force: bool = False) -> dict:
 
 
 def pull(folder: Path) -> dict:
-    """git pull as the repository says (merge or rebase). Conflicts: reported, not undone."""
+    """git pull as the repository says (merge or rebase; it says nothing: a merge). Conflicts:
+    reported, not undone."""
     done = _run(folder, "pull", seconds=LONG_SECONDS, check=False)
+    if done.returncode != 0 and "reconcile divergent" in done.stderr:
+        # new commits on both sides, and no setting how to bring them together: git only asks
+        done = _run(folder, "pull", "--no-rebase", seconds=LONG_SECONDS, check=False)
     words = (done.stderr + "\n" + done.stdout).strip()
     if done.returncode != 0:
         hint, code = _explain(words)

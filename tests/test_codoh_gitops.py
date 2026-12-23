@@ -358,6 +358,39 @@ def test_a_pull_refused_for_local_changes_can_stash_and_put_them_back(repo, remo
     assert do(repo, tmp_path, "stash_list")["stashes"] == []
 
 
+@pytest.fixture
+def other(repo, remote, tmp_path, monkeypatch):
+    """Someone else's copy of the repository; and git has no settings of whoever runs this."""
+    empty = tmp_path / "gitconfig"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    do(repo, tmp_path, "push")
+    place = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(remote), str(place)], check=True)
+    git(place, "config", "user.name", "Other")
+    git(place, "config", "user.email", "o@example.com")
+    return place
+
+
+def commit(folder, name, text, push=False):
+    (folder / name).write_text(text, encoding="utf-8")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", f"feat: {name}")
+    if push:
+        git(folder, "push", "-q")
+
+
+def test_a_pull_brings_both_sides_together(repo, other, tmp_path):
+    commit(other, "theirs.txt", "theirs", push=True)
+    commit(repo, "mine.txt", "mine")
+    pulled = do(repo, tmp_path, "pull")
+    assert pulled["ok"], pulled
+    assert (repo / "theirs.txt").exists() and (repo / "mine.txt").exists()
+    now = do(repo, tmp_path, "status")
+    assert now["behind"] == 0 and now["ahead"] == 2 and now["state"] == ""
+
+
 def test_branches_switch_create_delete_and_bad_names(repo, remote, tmp_path):
     assert do(repo, tmp_path, "create_branch", name="feature/x")["ok"]
     (repo / "x.txt").write_text("x\n", encoding="utf-8")
