@@ -174,6 +174,9 @@ def _safe_join(root: Path, parts: list[str]) -> Path | None:
 
 
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    # Connections that may wait while the app is busy (it's starting). A page opens 6 at once, and
+    # Python's own 5 would refuse one: a script missing, and so a window that stays empty.
+    request_queue_size = 128
     daemon_threads = True
 
     def handle_error(self, request, client_address) -> None:
