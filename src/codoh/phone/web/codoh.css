@@ -631,3 +631,7 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-tick span { min-width: 0; overflow-wrap: anywhere; }
 .pc-tick b { display: block; font-weight: 600; font-size: 15.5px; }
 .pc-tick small { color: var(--muted); font-size: 13px; }
+
+/* ----- your layout ----- */
+.pc-row [data-away]:not(.rec) { display: none !important; }
+.pc-sheet .arr-bar { position: static; box-shadow: none; }

@@ -63,7 +63,7 @@ APPS = {
     "Codoh": {
         "web": "codoh/phone/web", "key": "codoh.phone.key", "script": "app.js", "shown": ".pc-chat",
         "shared": ("markdown.js", "mentions.js", "replies.js", "graph.js", "logos.js",
-                   "themes.js", "spending.js", "kept_page.js", "back.js"),
+                   "themes.js", "spending.js", "kept_page.js", "back.js", "arrange.js"),
         "extra": (), "box": "#pc-input",
     },
 }  # fmt: skip

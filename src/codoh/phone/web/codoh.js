@@ -1125,6 +1125,7 @@ window.PhoneCodoh = (() => {
       { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
       { label: "Run", line: "The project's scripts", icon: "term", run: runSheet },
       ...moveItems(c),
+      { label: "Customize the message row", line: "Move and hide its buttons", icon: "dots", run: customizeRow },
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
@@ -1723,7 +1724,7 @@ window.PhoneCodoh = (() => {
       const list = document.getElementById("pc-mentions");
       if (list) list.hidden = true;
     } });
-    return el("footer", { class: "pc-composer" },
+    const footer = el("footer", { class: "pc-composer" },
       el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
       el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
@@ -1732,17 +1733,63 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-atts", id: "pc-atts", hidden: true }),
       el("div", { class: "pc-box" }, el("div", { class: "pc-parts" }, above, box, below),
         el("div", { class: "pc-row" },
-          el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
+          el("button", { class: "pc-btn", "data-part": "attach", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
           P.mic = dictateButton(box, P.reply),
-          el("button", { class: "pc-btn", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
-          el("button", { class: "pc-btn", type: "button", "aria-label": "Mention a file", onclick: () => {
+          el("button", { class: "pc-btn", "data-part": "call", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
+          el("button", { class: "pc-btn", "data-part": "mention", type: "button", "aria-label": "Mention a file", onclick: () => {
             box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
           } }, icon("at")),
-          el("button", { class: "pc-chip small", id: "pc-model-chip", type: "button", onclick: chatMenu }, icon("sparkle"), el("span", { id: "pc-model-name" }, "")),
+          el("button", { class: "pc-chip small", id: "pc-model-chip", "data-part": "model", type: "button", onclick: chatMenu }, icon("sparkle"), el("span", { id: "pc-model-name" }, "")),
+          el("button", { class: "pc-btn", id: "pc-row-more", type: "button", hidden: true, "aria-label": "More", onclick: rowMenu }, icon("dots")),
           el("span", { class: "pc-spacer" }),
           el("button", { class: "pc-send", id: "pc-send", type: "button", "aria-label": "Send", onclick: () => {
             if (document.getElementById("pc-send").matches(".stop, .stop-there")) stop(); else sendTyped();
           } }, icon("send")))));
+    P.mic.dataset.part = "mic";
+    arrangeRow(footer);
+    return footer;
+  }
+
+  /* ---------- the message row in your order, on this phone (ABDOH_EPIC_26.md, story 342A) ---------- */
+
+  const ROW = [["attach", "Photo or file", "clip"], ["mic", "Dictate", "mic"], ["call", "Talk with Codoh", "call"], ["mention", "Mention a file", "at"], ["model", "Model", "sparkle"]];
+  const rowNames = () => Arrange.arranged(Arrange.value("row").order, ROW.map(([n]) => n));
+  {
+    let places = store.get("layout", {}) || {};
+    Arrange.setup({ view: { places }, save: async (place, value) => {
+      places = { ...places, [place]: value || undefined };
+      store.set("layout", places);
+    } });
+  }
+
+  function arrangeRow(footer = document.querySelector(".pc-composer")) {
+    if (!footer) return;
+    const away = Arrange.hidden("row"), more = footer.querySelector("#pc-row-more");
+    for (const name of rowNames()) {
+      const node = footer.querySelector(`[data-part="${name}"]`);
+      more.before(node);
+      node.toggleAttribute("data-away", away.has(name));
+    }
+    more.hidden = !away.size;
+  }
+
+  /* The row's ⋯: what you hid from it. */
+  function rowMenu() {
+    const away = Arrange.hidden("row");
+    choose("More", [
+      ...rowNames().filter((n) => away.has(n)).map((n) => {
+        const [, label, ic] = ROW.find((x) => x[0] === n);
+        return { label: n === "model" ? `Model: ${modelName(P.chat || {})}` : label, icon: ic, run: () => document.querySelector(`.pc-composer [data-part="${n}"]`).click() };
+      }),
+      { label: "Customize this row", icon: "dots", line: "Move its buttons, or hide them in here", run: customizeRow },
+    ]);
+  }
+
+  function customizeRow() {
+    const box = el("div", {});
+    const s = sheet("", box, { tall: true, gone: () => Arrange.stop() });
+    Arrange.start({ title: "The message row", lead: "What you hide goes into its ⋯.", into: box, changed: () => arrangeRow(), done: () => { if (s.box.parentElement.shut) s.shut(); },
+      lists: [{ place: "row", hide: true, items: ROW.map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML })) }] });
   }
 
   const typedWords = () => (P.reply ? P.reply.words().join("\n").trim() : "");

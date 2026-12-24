@@ -265,4 +265,227 @@ async def check_controls(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
-CHECKS = [check_sidebar, check_cards, check_words, check_controls]
+MENU = "[...document.querySelectorAll('.cx-menu .cx-menu-item b')].map((b) => b.textContent)"
+HEAD = """[...document.querySelectorAll('.cx-head [data-part]')].filter((n) => n.offsetParent)
+  .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+  .map((n) => n.dataset.part)"""
+TABS = """[...document.querySelectorAll('.cx-insp-tab')].filter((n) => n.offsetParent)
+  .map((n) => n.dataset.tab)"""
+CHAT = "?demo&chat=demo-4&steps=done"
+
+
+async def check_codoh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's header, right panel, menu and Settings tabs."""
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Codoh's layout: {what}: {got}")
+
+    async with gate:
+        context, page = await fresh(browser, at["codoh"] + CHAT, found, "Codoh", (1400, 860))
+        usual = ["files", "terminal", "run", "branch", "changes"]
+        if (head := await page.evaluate(HEAD)) != usual:
+            wrong("the usual header", head)
+        await page.fill("#cx-input", "typed before")
+        await page.locator(".cx-app-menu").first.click()
+        await page.get_by_role("menuitem", name="Customize the window").click()
+        await drag(page, "run", "files")
+        for name in ("terminal", "branch"):
+            await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
+        await page.get_by_role("tab", name="Right panel").click()
+        await page.click('.arr-row[data-name="changes"] [data-arr="up"]')
+        await page.click('.arr-row[data-name="changes"] [data-arr="up"]')
+        for name in ("files", "preview", "history"):
+            await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
+        if await page.locator('.arr-row[data-name="changes"] [data-arr="eye"]').is_enabled():
+            wrong("the last tab", "it can be hidden")
+        await page.click('.arr-row[data-name="history"] [data-arr="eye"]')
+        await page.get_by_role("tab", name="Settings tabs").click()
+        await page.click('.arr-row[data-name="themes"] [data-arr="up"]')
+        await page.keyboard.press("Escape")
+        if await page.locator(".modal").count():
+            wrong("Escape", "the dialog stays open")
+        if (head := await page.evaluate(HEAD)) != ["run", "files", "changes"]:
+            wrong("the header", head)
+        if await page.input_value("#cx-input") != "typed before":
+            wrong("what was typed", await page.input_value("#cx-input"))
+        await page.keyboard.press("Control+Alt+b")
+        if (tabs := await page.evaluate(TABS)) != ["changes", "history"]:
+            wrong("the panel's tabs", tabs)
+        if not await page.locator("#cx-pane-changes").is_visible():
+            wrong("the panel", "it didn't open on the first tab")
+        await page.click("#cx-chip-files")  # a hidden tab that's asked for shows while it's open
+        if (tabs := await page.evaluate(TABS)) != ["changes", "files", "history"]:
+            wrong("a hidden tab that's open", tabs)
+        await page.click("#cx-chat-more")
+        if (menu := await page.evaluate(MENU))[:2] != ["Terminal", "Branch · fix/forecast-nan"]:
+            wrong("the chat's menu", menu)
+        await page.get_by_role("menuitem", name="Terminal").click()
+        if not await page.locator("#cx-term-in").is_visible():
+            wrong("Terminal, from the menu", "it didn't open")
+        await page.evaluate("openCodohSettings('customize')")
+        await page.wait_for_selector("#st-arrange")
+        tabs = await page.locator(".st-tabs .st-tab").all_inner_texts()
+        if tabs[3:5] != ["Themes", "Computers"]:
+            wrong("the Settings tabs", tabs)
+        await context.close()
+    return found
+
+
+BAR = """[...document.querySelectorAll('#cx-bar button')].filter((b) => b.offsetParent)
+  .map((b) => b.id.slice(3))"""
+EMPTY = '{"box":{"zones":{"left":[],"right":[],"menu":["model","access","where","effort","attach",\
+"context","call","mic","usage","spending","compact","skills","commands","afresh"]}}}'
+MIXED = '{"box":{"zones":{"left":["attach","effort","usage","model","skills","commands","access"],\
+"right":["where","context","call","spending","mic"],"menu":["compact","afresh"]}}}'
+
+
+async def check_bar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's message box with its buttons moved and hidden: nothing is lost, it's always one row,
+    Full access and a recording always show, and the commands and shortcuts still work."""
+    from check_pages import BOX
+
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Codoh's bar: {what}: {got}")
+
+    async def with_all_hidden() -> None:
+        url = f"{at['codoh']}{CHAT}&layout={EMPTY}"
+        context, page = await fresh(browser, url, found, "Codoh", (1400, 860))
+        if (bar := await page.evaluate(BAR)) != ["box-more", "send"]:
+            wrong("all hidden", bar)
+        await page.click("#cx-box-more")
+        menu = await page.evaluate(MENU)
+        want = ("Model · ", "Access · ", "Where · ", "Effort · ", "Attach", "Context", "Voice call")
+        if not all(line.startswith(w) for line, w in zip(menu, want, strict=False)):
+            wrong("the menu", menu)
+        if menu[-1] != "Customize this bar" or len(menu) != 15:
+            wrong("the menu's end", menu)
+        await page.get_by_role("menuitem", name="Access").click()
+        await page.get_by_role("menuitem", name="Full access").click()
+        await page.wait_for_timeout(100)
+        title = await page.get_attribute("#cx-box-more", "title")
+        if "Full access" not in title or not await page.locator(".cx-box-more.mode-full").count():
+            wrong("Full access", title)
+        for command in ("model", "mode", "effort", "context", "usage"):
+            await page.fill("#cx-input", f"/{command}")
+            await page.keyboard.press("Enter")
+            await page.wait_for_selector(".cx-menu:not([role=listbox])")
+            box = await page.locator(".cx-menu").last.bounding_box()
+            if box["x"] < 100 or box["y"] < 1:
+                wrong(f"/{command}", box)
+            await page.keyboard.press("Escape")
+        await page.evaluate("""() => {  // as while it records (no microphone here)
+          const mic = document.querySelector('#cx-mic');
+          mic.classList.add('shown', 'recording');
+          document.querySelector('#cx-mic-cancel').hidden = false;
+        }""")
+        if (bar := await page.evaluate(BAR)) != ["box-more", "mic-cancel", "mic", "send"]:
+            wrong("while it records", bar)
+        await context.close()
+
+    async def arranged() -> None:
+        context, page = await fresh(browser, at["codoh"] + CHAT, found, "Codoh", (1400, 860))
+        usual = await page.evaluate(BAR)
+        await page.fill("#cx-input", "stays")
+        await page.click("#cx-box-more")
+        await page.get_by_role("menuitem", name="Customize this bar").click()
+        await page.click('.arr-row[data-name="effort"] [data-arr="eye"]')
+        await page.click('.arr-row[data-name="skills"] [data-arr="eye"]')
+        await drag(page, "mic", "model")
+        rows = await page.evaluate(ROWS)
+        if rows[:2] != ["mic", "model"] or rows.index("effort") > rows.index("usage"):
+            wrong("the rows", rows)
+        await page.click('[data-arr="done"]')
+        want = ["mic", "model-pill", "mode-pill", "where-pill", "attach", "do-skills", "box-more"]
+        bar = [b for b in await page.evaluate(BAR) if b != "tune-pill"]
+        if bar[:7] != want and sorted(bar[:7]) != sorted(want):
+            wrong("after arranging", bar)
+        if await page.input_value("#cx-input") != "stays":
+            wrong("what was typed", await page.input_value("#cx-input"))
+        await page.click("#cx-box-more")
+        if not (menu := await page.evaluate(MENU))[0].startswith("Effort"):
+            wrong("a hidden one in the menu", menu)
+        await page.keyboard.press("Escape")
+        await page.evaluate("Arrange.set('box', { zones: undefined }); layoutChanged()")
+        if (bar := await page.evaluate(BAR)) != usual:
+            wrong("as usual again", bar)
+        await context.close()
+
+    async def narrow(width: int) -> None:
+        for layout in (EMPTY, MIXED):
+            url = f"{at['codoh']}?demo&chat=demo-busy&layout={layout}"
+            context, page = await fresh(browser, url, found, "Codoh", (width, 800))
+            await page.wait_for_timeout(150)
+            if (problem := await page.evaluate(BOX)) and "isn't as wide" not in problem:
+                wrong(f"at {width} px", problem)
+            if not await page.locator("#cx-box-more").is_visible():
+                wrong(f"at {width} px", "no ⋯")
+            shown = set(await page.evaluate(BAR))
+            await page.click("#cx-box-more")
+            menu = " ".join(await page.evaluate(MENU))
+            tuned = "tune-pill" in shown
+            for ident, words in (("model-pill", "Model ·"), ("mode-pill", "Access ·"),
+                                 ("effort-pill", "Effort ·"), ("mic", "Voice input"),
+                                 ("do-skills", "Skills")):  # fmt: skip
+                there = ident in shown or (tuned and ident in ("mode-pill", "effort-pill"))
+                if not there and words not in menu:
+                    wrong(f"at {width} px", f"{ident} is nowhere: {sorted(shown)}, {menu}")
+            await context.close()
+
+    async with gate:
+        await asyncio.gather(with_all_hidden(), arranged(), narrow(1500), narrow(760), narrow(520))
+    return found
+
+
+ROW = """[...document.querySelectorAll('.pc-composer [data-part], #pc-row-more')]
+  .filter((n) => n.offsetParent).map((n) => n.dataset.part || 'more')"""
+
+
+async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The message row of Codoh's phone app: what's hidden is in its ⋯, and it's kept."""
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Codoh's phone, the message row: {what}: {got}")
+
+    async with gate:
+        url = f"{at['codoh_phone']}?demo&chat=c1"
+        context, page = await fresh(browser, url, found, "Codoh's phone", (390, 844))
+        usual = ["attach", "mic", "call", "mention", "model"]
+        if (row := await page.evaluate(ROW)) != usual:
+            wrong("the usual one", row)
+        await page.click("#pc-model-chip")
+        await page.locator(".pc-choice", has_text="Customize the message row").click()
+        await page.wait_for_timeout(350)
+        await drag(page, "model", "attach")
+        for name in ("mic", "mention"):
+            await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
+        await page.click('[data-arr="done"]')
+        await page.wait_for_timeout(350)
+        want = ["model", "attach", "call", "more"]
+        if (row := await page.evaluate(ROW)) != want:
+            wrong("after arranging", row)
+        if await page.locator(".pc-sheet").count():
+            wrong("Done", "the sheet stays open")
+        await page.click("#pc-row-more")
+        await page.locator(".pc-choice", has_text="Mention a file").click()
+        if await page.input_value("#pc-input") != "@":
+            wrong("a hidden one, from the menu", await page.input_value("#pc-input"))
+        await page.goto(url, wait_until="networkidle")
+        if (row := await page.evaluate(ROW)) != want:
+            wrong("opened again", row)
+        await context.close()
+    return found
+
+
+CHECKS = [
+    check_sidebar,
+    check_cards,
+    check_words,
+    check_controls,
+    check_codoh,
+    check_bar,
+    check_row,
+]

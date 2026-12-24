@@ -863,7 +863,14 @@ button.cx-chip.quiet { cursor: pointer; }
 /* a narrow card says less in its bar */
 .cx-term { container: cxterm / inline-size; }
 @container cxterm (max-width: 460px) { .cx-term-cwd { display: none; } .cx-term-tabs { max-width: 40%; } }
-.cx-git-chips { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* the header's chips in your order (arrangeHead): each has its own order, 1 to 5 */
+.cx-git-chips { display: contents; }
+.cx-head > * { order: 10; }
+.cx-head > :is(.cx-side-toggle, .cx-app-menu, .cx-chip:not([data-part])) { order: 0; }
+[data-part][data-away], .cx-insp-tab[data-away], .cx-bar [data-away]:not(.shown), .cx-bar .cx-over { display: none !important; }
+.cx-box-more.mode-full { color: var(--warn); background: var(--warn-soft); }
+.cz { display: flex; flex-direction: column; gap: 12px; }
+.cz-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .cx-repo-tree {
   flex: none; border-bottom: 1px solid var(--border); background: var(--panel-2);
@@ -1769,3 +1776,6 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-project-head:has(.cx-on) .cx-icon-btn { width: 0; min-width: 0; padding: 0; margin: 0 -3px; overflow: hidden; }
 .cx-project:hover .cx-project-head:has(.cx-on) .cx-icon-btn, .cx-project-head:has(.cx-on):focus-within .cx-icon-btn { width: 24px; margin: 0; }
 .cx-project:hover .cx-on, .cx-project-head:focus-within .cx-on { display: none; }
+/* arranging: the window behind stays clear, every change shows there at once */
+.modal-back:has(.cz) { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(0, 0, 0, .32); }
+.modal:has(.cz) { width: 460px; max-height: 74vh; }

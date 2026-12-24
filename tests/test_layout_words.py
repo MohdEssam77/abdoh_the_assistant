@@ -77,7 +77,7 @@ def test_a_bar_with_two_sides(tmp_path):
     words.do("hide | box | Model")
     words.do("move | box | Access | right")
     assert store.place("box")["zones"] == {"left": [], "right": ["mic", "access"],
-                                           "menu": ["usage", "model"]}  # fmt: skip
+                                           "menu": ["model", "usage"]}  # fmt: skip
     assert words.do("hidden") == "Hidden: Model in the message box."  # Usage is there by itself
     words.do("move | box | access | before mic")
     words.do("show | box | model")

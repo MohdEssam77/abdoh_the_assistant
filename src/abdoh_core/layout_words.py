@@ -204,7 +204,12 @@ class LayoutWords:
     def _to_zone(self, place: Place, name: str, zone: str, at: int | None = None) -> str:
         now = self._zones(place)
         new = {z: [n for n in names if n != name] for z, names in now.items()}
-        new[zone].insert(len(new[zone]) if at is None else at, name)
+        if at is None:
+            at = len(new[zone])
+            if zone == place.menu:  # at the top of the menu, after what was hidden before
+                usual = place.zones[zone]
+                at = next((i for i, n in enumerate(new[zone]) if n in usual), at)
+        new[zone].insert(at, name)
         if new == now:
             raise LayoutError(f"{place.label(name)} is there already.")
         self.store.save(place.id, {**self.store.place(place.id), "zones": new})

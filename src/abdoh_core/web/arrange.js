@@ -273,7 +273,9 @@ const Arrange = (() => {
         const menu = l.zones.find((z) => z.menu);
         const home = isAway(l, r) ? l.zones.find((z) => !z.menu && z.names.includes(r.name)) || l.zones.find((z) => !z.menu) : menu;
         const at = rows.findIndex((x) => x.name === undefined && x.zone.id === home.id);
-        const next = rows.findIndex((x, i) => i > at && x.name === undefined);
+        // hidden: at the top of the menu, after what you hid before; shown: at the end of its side
+        const next = home.menu ? rows.findIndex((x, i) => i > at && (x.name === undefined || menu.names.includes(x.name)))
+          : rows.findIndex((x, i) => i > at && x.name === undefined);
         rows.splice(next < 0 ? rows.length : next, 0, { name: r.name });
         change([l.place], () => store(l, rows));
         say(`${label}: ${home.label}`);
