@@ -270,7 +270,7 @@ window.PhoneCodoh = (() => {
 
   /* What each plan's tokens are worth (spending.js, shared with the computer's window). */
   function openSpending() {
-    const page = window.CodohSpending.panel({ load: () => call("GET", "/api/codoh/spending") });
+    const page = window.CodohSpending.panel({ load: (days) => call("GET", `/api/codoh/spending${days ? `?start=${days[0]}&end=${days[1]}` : ""}`) });
     push({ node: el("section", { class: "pc-spending" }, header({ title: "Spending" }), el("div", { class: "pc-scroll" }, page.node)), gone: page.stop });
   }
   window.openPhoneSpending = openSpending;

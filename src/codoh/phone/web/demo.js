@@ -188,7 +188,7 @@ export function useTheme() {
         { name: "review", about: "Review a pull request", group: "Built in", insert: "/review " },
         { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", group: "Your skills", insert: "/commit-tidy " }] };
     }
-    if (p === "/api/codoh/spending") return { ok: true, ...window.CodohSpending.demo() };
+    if (p === "/api/codoh/spending") return { ok: true, ...window.CodohSpending.demo(false, url.searchParams.get("start"), url.searchParams.get("end")) };
     if (p === "/api/codoh/usage") {
       const t = Date.now() / 1000;
       return { ok: true, checking: false, top: { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, plans: [

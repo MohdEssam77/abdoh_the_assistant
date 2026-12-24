@@ -262,9 +262,10 @@ class CodohApi:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
         return self._manager.usage(bool(refresh))
 
-    def codoh_spending(self) -> dict:
-        """What the tokens of each plan are worth (the Spending page)."""
-        return self._manager.spending_report()
+    def codoh_spending(self, start: str = "", end: str = "") -> dict:
+        """What the tokens of each plan are worth (the Spending page); `start` and `end`: also
+        for these days ("2026-12-01")."""
+        return self._manager.spending_report(str(start or ""), str(end or ""))
 
     def codoh_plan_price(self, account: str, price) -> dict:
         """What you pay a month for a plan (0 or nothing: not said)."""

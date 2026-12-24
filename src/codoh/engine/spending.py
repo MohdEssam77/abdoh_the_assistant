@@ -1,4 +1,5 @@
-"""What the AIs' tokens are worth: the Spending page (the last 24 hours, 7 days and 30 days).
+"""What the AIs' tokens are worth: the Spending page (the last 24 hours, 7 days and 30 days, or
+the days you pick).
 
 Where the numbers come from:
 - Claude Code and Codex write every reply's tokens in their own logs on this computer
@@ -21,7 +22,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh_core.files import read_saved, write_atomic
@@ -29,8 +30,9 @@ from codoh.engine.prices import Prices, cost
 
 log = logging.getLogger(__name__)
 
-VERSION = 1
-KEEP_HOURS = 90 * 24
+VERSION = 2
+KEEP_HOURS = 366 * 24
+DAY_BARS = 62  # days you pick: a bar per day up to here, then per week
 LOOK_SECONDS = 20.0  # the page is open: how often the logs are looked at again
 SIZES = (0, 100_000, 200_000, 272_000)  # a long prompt can cost more: from these on
 ACCOUNTS = ("claude", "chatgpt", "gemini", "openrouter")
@@ -74,6 +76,32 @@ def of_acp(usage: dict) -> dict | None:
     else:
         fresh = given
     return {"input": max(0, fresh), "cached": cached, "written": written, "output": output}
+
+
+def picked_days(start: str, end: str, today: date) -> tuple[date, date] | None:
+    """The days picked on the page ("2026-12-01", "2026-12-24"), in order, none after today or
+    before what is kept. None: not two days."""
+    try:
+        first, last = sorted((date.fromisoformat(start), date.fromisoformat(end)))
+    except (TypeError, ValueError):
+        return None
+    oldest = today - timedelta(hours=KEEP_HOURS)
+    return max(oldest, min(first, today)), max(oldest, min(last, today))
+
+
+def _picked_slots(first: date, last: date) -> tuple[str, dict]:
+    """The bars of the days picked: (hour, day or week, {slot: when it starts})."""
+    if first == last:
+        begins, ends = (
+            int(datetime(d.year, d.month, d.day).timestamp() // 3600)
+            for d in (first, first + timedelta(days=1))
+        )
+        return "hour", {h: datetime.fromtimestamp(h * 3600).isoformat()
+                        for h in range(begins, ends)}  # fmt: skip
+    count = (last - first).days + 1
+    step = 1 if count <= DAY_BARS else 7
+    starts = [first + timedelta(days=n) for n in range(0, count, step)]
+    return "day" if step == 1 else "week", {d: d.isoformat() for d in starts}
 
 
 class Spending:
@@ -309,9 +337,15 @@ class Spending:
 
     # ----- the page -----
 
-    def report(self, name_of: Callable[[str], str] = lambda folder: Path(folder).name) -> dict:
+    def report(
+        self,
+        name_of: Callable[[str], str] = lambda folder: Path(folder).name,
+        start: str = "",
+        end: str = "",
+    ) -> dict:
         """{"day", "week", "month"}: each with its bars, and per plan, model and project what the
-        tokens are worth ("usd") and how many there were."""
+        tokens are worth ("usd") and how many there were. With `start` and `end` (days) also
+        "custom": the same for those days, with what a bar is ("unit") and what was asked."""
         with self._lock:
             rows = [(k, list(v)) for k, v in self._rows.items()]
         now = datetime.fromtimestamp(self._now())
@@ -323,6 +357,19 @@ class Spending:
             "week": {d: d.isoformat() for d in days[-7:]},
             "month": {d: d.isoformat() for d in days},
         }
+        picked, unit = picked_days(start, end, now.date()), ""
+        if picked:
+            unit, spans["custom"] = _picked_slots(*picked)
+
+        def slot_of(span: str, at: int):
+            if span == "day" or (span == "custom" and unit == "hour"):
+                return at
+            day = day_of[at]
+            if span == "custom" and unit == "week":
+                first, last = picked
+                return day - timedelta(days=(day - first).days % 7) if day <= last else None
+            return day
+
         day_of: dict[int, object] = {}
         known: dict[str, dict | None] = {}
         named: dict[str, str] = {}
@@ -343,7 +390,7 @@ class Spending:
             plans: dict[str, dict] = {}
             projects: dict[str, dict] = {}
             for at, account, model, project, usd, v in priced:
-                bar = bars.get(at if span == "day" else day_of[at])
+                bar = bars.get(slot_of(span, at))
                 if bar is None:
                     continue
                 tokens = sum(v[:5])
@@ -372,4 +419,9 @@ class Spending:
                 plan["models"] = most(plan["models"])
             out[span] = {"bars": list(bars.values()), "plans": most(plans),
                          "projects": most(projects)}  # fmt: skip
+        if picked:
+            out["custom"].update(asked=[start, end], unit=unit, first=picked[0].isoformat(),
+                                 last=picked[1].isoformat())  # fmt: skip
+        if rows:
+            out["since"] = min(day_of.values()).isoformat()
         return out

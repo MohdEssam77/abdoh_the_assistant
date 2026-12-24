@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -154,6 +154,46 @@ def test_the_three_spans(desk):
         bars = sum(b["by"].get("claude", {}).get("usd", 0) for b in got[span]["bars"])
         assert bars == pytest.approx(plan(got, "claude", span)["usd"])
     assert got["day"]["bars"][-1]["by"] and got["month"]["bars"][-1]["at"] == "2026-12-24"
+
+
+def test_the_days_you_pick(desk):
+    ages = {"now": 0.1, "week": 24 * 4, "month": 24 * 20, "old": 24 * 100, "gone": 24 * 400}
+    put(desk.logs / "a.jsonl", *(claude_line(name, ago) for name, ago in ages.items()))
+    one = desk.make()
+    assert "custom" not in desk.read(one)
+
+    def custom(start, end):
+        got = one.report(start=start, end=end)
+        assert got["since"] == "2026-09-15"
+        return got["custom"]
+
+    today = datetime.fromtimestamp(NOW).date()
+
+    def ago(days):
+        return (today - timedelta(days=days)).isoformat()
+
+    def replies(got):
+        return sum(p["replies"] for p in got["plans"])
+
+    week = custom(ago(6), ago(0))
+    assert (week["unit"], len(week["bars"]), replies(week)) == ("day", 7, 2)
+    assert week["bars"] == one.report()["week"]["bars"]
+    hours = custom(ago(4), ago(4))
+    assert (hours["unit"], len(hours["bars"]), replies(hours)) == ("hour", 24, 1)
+    assert sum(1 for b in hours["bars"] if b["by"]) == 1
+    between = custom(ago(19), ago(5))  # neither end's neighbour is in it
+    assert replies(between) == 0 and between["plans"] == []
+    weeks = custom(ago(120), ago(3))
+    assert (weeks["unit"], len(weeks["bars"]), replies(weeks)) == ("week", 17, 3)
+    assert sum(b["by"].get("claude", {}).get("tokens", 0) for b in weeks["bars"]) == sum(
+        p["tokens"] for p in weeks["plans"]
+    )
+    turned = custom(ago(0), ago(6))  # the wrong way round, as it was asked
+    assert turned["asked"] == [ago(0), ago(6)] and turned["bars"] == week["bars"]
+    far = custom("2001-01-01", "2090-01-01")  # only what is kept, up to today
+    assert far["last"] == today.isoformat() and replies(far) == 4 and len(far["bars"]) == 53
+    for start, end in (("", ago(0)), ("soon", ago(0)), (None, None), ("2026-02-30", ago(0))):
+        assert "custom" not in one.report(start=start, end=end)
 
 
 def test_codex_counts_a_message_once_with_the_cached_part_cheaper(desk):

@@ -1739,7 +1739,7 @@
   /* Spending: what each plan's tokens are worth (spending.js, shared with the phone app). */
   function openSpending() {
     closeMenu();
-    const page = window.CodohSpending.panel({ load: () => call("codoh_spending"), pay: async (account, price) => {
+    const page = window.CodohSpending.panel({ load: (days) => call("codoh_spending", ...(days || [])), pay: async (account, price) => {
       const r = await call("codoh_plan_price", account, price);
       if (r && r.ok === false) toast(r.error, true);
       return r;
