@@ -964,6 +964,7 @@ window.PhoneCodoh = (() => {
   const CLOUD_STATE = {
     running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
     stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+    asked: "It asks you something",
   };
   function cloudCard(item) {
     const act = (action, said) => async () => {
@@ -972,13 +973,17 @@ window.PhoneCodoh = (() => {
     };
     const link = (href, text) => el("a", { class: "pc-route", href, target: "_blank", rel: "noopener" }, text);
     const button = (text, run) => el("button", { class: "pc-route on", type: "button", onclick: run }, text);
-    return el("div", { class: "pc-card pc-cloud" },
-      el("b", {}, CLOUD_STATE[item.state] || "In the cloud"),
+    const needs = item.state === "running" && item.needs;  // it waits there for something Codoh can't show
+    const back = ["ready", "stopped"].includes(item.state) || (item.state === "asked" && (item.commits || []).length);
+    return el("div", { class: `pc-card pc-cloud${needs || item.state === "asked" ? " needs" : ""}` },
+      el("b", {}, needs ? "It waits for you" : CLOUD_STATE[item.state] || "In the cloud"),
+      needs || (item.state === "running" && item.quiet) ? el("p", {}, needs || item.quiet) : null,
       item.stat ? el("small", {}, item.stat) : null,
       el("div", { class: "pc-cloud-row" },
-        ["ready", "stopped"].includes(item.state) ? button("Bring back", act("bring_back", "The changes are in your folder")) : null,
+        needs && item.url ? link(item.url, "Open") : null,
+        back ? button("Bring back", act("bring_back", "The changes are in your folder")) : null,
         item.state === "running" ? button("Mark done", act("done")) : null,
-        item.url ? link(item.url, "Open") : null,
+        !needs && item.url ? link(item.url, "Open") : null,
         item.web && (item.commits || []).length ? link(`${item.web}/compare/${item.branch}?expand=1`, "Pull request") : null));
   }
 
@@ -1326,6 +1331,7 @@ window.PhoneCodoh = (() => {
       }
       body.append(box);
     }
+    if (waiting && /^https?:\/\//i.test(item.page || "")) body.append(el("a", { class: "pc-route", href: item.page, target: "_blank", rel: "noopener" }, "Open the page"));
     if (waiting) {
       body.append(el("div", { class: "pc-ask-actions" },
         el("button", { class: "pc-b primary big", type: "button", onclick: async () => {
