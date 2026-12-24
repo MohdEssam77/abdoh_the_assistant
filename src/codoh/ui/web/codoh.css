@@ -648,6 +648,18 @@ button.cx-chip.quiet { cursor: pointer; }
   background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
 }
 .cx-menu-search:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.cx-menu.cx-models-menu { width: 340px; max-width: calc(100vw - 16px); }
+.cx-fold-logo { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; }
+.cx-fold-logo svg, .cx-fold-logo img { width: 18px; height: 18px; }
+.cx-menu-fold {
+  width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.cx-menu-fold:hover, .cx-menu-fold:focus-visible { background: var(--hover); outline: none; }
+.cx-menu-fold > .cx-ico svg { transition: transform 0.12s; }
+.cx-menu-fold.open > .cx-ico svg { transform: rotate(90deg); }
+.cx-fold-now { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--accent-text); }
+.cx-fold-body { margin: 0 0 6px 16px; padding-left: 6px; border-left: 1px solid var(--border); }
 .cx-menu-item {
   width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 9px;
   background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
