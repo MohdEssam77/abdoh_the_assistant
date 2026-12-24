@@ -103,6 +103,26 @@ def test_it_starts_in_the_folder_as_plain_claude_code(tmp_path):
     chat.close()
 
 
+def test_a_closed_claude_code_doesnt_end_the_next_reply(tmp_path):
+    """Another effort closes Claude Code, and a message right after starts a new one: the old
+    one's reader, a moment late, ended the new reply with "stopped unexpectedly"."""
+    chat, events, popen = make(tmp_path)
+    chat.send("hi")
+    old = popen.procs[0]
+    old.kill = lambda: None  # its reader hears late that it's gone
+    old.say({"type": "result", "subtype": "success", "session_id": "s-1"})
+    wait_for(events, "done")
+    chat.set_effort("high")
+    chat.send("and now?")
+    old.lines.put(None)
+    time.sleep(0.1)
+    assert len(popen.procs) == 2 and chat.busy
+    assert len([e for e in events if e["type"] == "done"]) == 1
+    popen.procs[1].say({"type": "result", "subtype": "success", "session_id": "s-1"})
+    assert wait_for(events, "done", 2)["ok"]
+    chat.close()
+
+
 def test_a_saved_chat_comes_back(tmp_path):
     chat, _, popen = make(tmp_path, session_id="abc-123")
     chat.send("go on")
@@ -216,6 +236,29 @@ def test_approvals_ask_codoh_and_wait(tmp_path):
     chat.close()
 
 
+def test_whatever_claude_code_asks_gets_an_answer(tmp_path):
+    chat, events, popen = make(tmp_path)
+    chat.send("deploy it")
+    proc = popen.procs[0]
+    form = {"subtype": "elicitation", "mcp_server_name": "Cloud", "message": "Which region?",
+            "requested_schema": {"properties": {"Region": {"enum": ["eu", "us"]}}}}  # fmt: skip
+    proc.say({"type": "control_request", "request_id": "r-1", "request": form})
+    ask = wait_for(events, "approval")
+    assert ask["tool"] == "AskUserQuestion" and ask["description"] == "Cloud asks"
+    chat.answer("r-1", True, data={**ask["input"], "answers": {"Region": "eu"}})
+    assert proc.written[-1]["response"]["response"] == {
+        "action": "accept", "content": {"Region": "eu"}}  # fmt: skip
+    # one that's not needed any more
+    proc.say({"type": "control_cancel_request", "request_id": "r-2"})
+    assert wait_for(events, "withdrawn")["id"] == "r-2"
+    # something new: refused at once, so that it doesn't wait forever
+    proc.say({"type": "control_request", "request_id": "r-3", "request": {"subtype": "new_thing"}})
+    assert "new_thing" in wait_for(events, "note")["text"]
+    refused = proc.written[-1]["response"]
+    assert refused["subtype"] == "error" and refused["request_id"] == "r-3"
+    chat.close()
+
+
 def test_stop_interrupts_and_the_chat_goes_on(tmp_path):
     chat, events, popen = make(tmp_path)
     chat.send("refactor everything")
@@ -313,7 +356,6 @@ def test_cards_for_claude_code_tools(tmp_path):
     )
     assert "-x = 1" in edit["diff"] and "+x = 2" in edit["diff"]
     assert "@@ … @@" in edit["diff"]  # where in the file isn't known before it runs
-    assert cards.counts(edit["diff"]) == (1, 1)
     command = cards.card("PowerShell", {"command": "npm test", "description": "Run the tests"})
     assert (command["kind"], command["title"], command["detail"]) == (
         "command",

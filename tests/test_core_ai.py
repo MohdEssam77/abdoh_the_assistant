@@ -233,6 +233,64 @@ def test_oneshot_respects_fallback_disabled(tmp_path):
     assert tried == ["code"]
 
 
+@pytest.fixture
+def agy(tmp_path, monkeypatch):
+    """A fake `agy acp` behind the real AcpAgent, as the Gemini plan of an app folder."""
+    from abdoh_core.ai.agents import acp, agy_setup
+    from tests.test_codoh_antigravity import FakeAgy
+
+    fake = FakeAgy(lambda server, params: server.say("Fix the login"))
+    real = acp.AcpAgent
+    monkeypatch.setattr(
+        acp, "AcpAgent", lambda *args, **kwargs: real(*args, popen=fake.popen, **kwargs)
+    )
+    exe = tmp_path / "agy.exe"
+    exe.write_bytes(b"")
+    setup = agy_setup.AgySetup(tmp_path, find=lambda: exe)
+    monkeypatch.setattr(agy_setup, "shared", lambda app_dir: setup)
+    return fake
+
+
+def test_the_gemini_plan_answers_a_helper_prompt(tmp_path, agy):
+    """It called AcpAgent in a way AcpAgent doesn't have, so it never answered: only a fake
+    of the whole provider was tested."""
+    cfg = SimpleNamespace(app_dir=tmp_path, gemini_model="")
+    assert oneshot._ask_gemini(cfg, "Name this chat", "gemini-3.8-flash-high", 5.0) == (
+        "Fix the login"
+    )
+    assert agy.asked("session/prompt")[0]["prompt"] == [{"type": "text", "text": "Name this chat"}]
+    assert agy.asked("session/set_model")[0]["modelId"] == "gemini-3.8-flash-high"
+    assert Path(agy.proc.kwargs["cwd"]).is_relative_to(tmp_path)  # an empty folder of the app's
+    assert agy.proc.returncode is not None  # and it's closed again
+
+
+def test_a_helper_prompt_may_not_use_tools(tmp_path, agy):
+    outcomes = []
+
+    def prompt(server, params):
+        outcomes.append(server.ask(3, {"toolCallId": "t1", "kind": "execute", "title": "dir"}))
+        server.say("Done")
+
+    agy.on_prompt = prompt
+    cfg = SimpleNamespace(app_dir=tmp_path)
+    assert oneshot._ask_gemini(cfg, "Name this chat", "", 5.0) == "Done"
+    assert outcomes == [{"outcome": "cancelled"}]
+
+
+def test_a_used_up_gemini_plan_rests_and_the_next_ai_answers(tmp_path, agy):
+    from tests.test_codoh_antigravity import USED_UP
+
+    agy.on_prompt = lambda server, params: server.say(USED_UP)
+    cfg = SimpleNamespace(app_dir=tmp_path, ai_order=["gemini", "api"], fallback=True)
+    providers = {health.GEMINI: oneshot._ask_gemini, health.API: lambda *a: "Fix the login"}
+    assert oneshot.ask_once(cfg, "Name this chat", 5.0, providers=providers) == "Fix the login"
+    problem = health.resting(health.GEMINI)
+    assert problem["kind"] == "limit" and problem["resets_at"] > 0
+    asked = len(agy.asked("session/prompt"))
+    assert oneshot.ask_once(cfg, "And this one", 5.0, providers=providers) == "Fix the login"
+    assert len(agy.asked("session/prompt")) == asked  # it isn't asked again until it resets
+
+
 # ----- accounts.py & openrouter_api.py & chain_util.py -----
 
 

@@ -86,6 +86,15 @@ def test_the_times_the_ai_writes():
     assert span("2026-12-24", "", ZONE) == (date(2026, 12, 24), date(2026, 12, 25))
 
 
+def test_midnight_and_times_that_cant_be():
+    ten = "2026-12-10 22:00"
+    assert span(ten, "24:00", ZONE)[1] == datetime(2026, 12, 11, tzinfo=ZONE)
+    assert span("2026-12-10 24:00", "", ZONE)[0] == datetime(2026, 12, 11, tzinfo=ZONE)
+    for start, end in (("2026-12-10 25:00", ""), (ten, "23:75"), (ten, "14 PM pm")):
+        with pytest.raises(ValueError, match="I didn't understand the time"):
+            span(start, end, ZONE)
+
+
 def test_when_said_out_loud():
     def at(day, hour, minute=0):
         return datetime(2026, 12, day, hour, minute, tzinfo=ZONE)
@@ -152,6 +161,24 @@ def test_free_times_skip_what_doesnt_fill_the_day(tmp_path):
     assert "free 10:15 to 20:00" in calendar_lookup(calendar, "free", now=NOW)[1]  # from now
 
 
+def test_an_evening_event_leaves_the_time_before_it_free(tmp_path):
+    calendar, google = calendar_at(tmp_path)
+    cinema = event("a", "Cinema", "2026-12-10T21:00:00+01:00", "2026-12-10T23:00:00+01:00")
+    google.answer(EVENTS, Response(200, {"items": [cinema]}))
+    text = calendar_lookup(calendar, "free | 2026-12-10", now=NOW)[1]
+    assert "between 08:00 and 20:00: free 08:00 to 20:00." in text  # was "no free time"
+    assert "Busy: 21:00 to 23:00 Cinema." in text
+
+
+def test_free_time_asked_for_in_the_evening_goes_to_midnight(tmp_path):
+    calendar, google = calendar_at(tmp_path)
+    call = event("a", "Call", "2026-12-07T21:00:00+01:00", "2026-12-07T21:30:00+01:00")
+    google.answer(EVENTS, Response(200, {"items": [call]}))
+    tonight = NOW.replace(hour=20, minute=5)
+    text = calendar_lookup(calendar, "free", now=tonight)[1]
+    assert "and midnight: free 20:15 to 21:00, 21:30 to midnight." in text
+
+
 def test_lines_say_whose_event_it_is():
     simple = Calendar(None, zone=ZONE).simple
     theirs = simple(event(organizer={"email": "boss@work.com", "displayName": "The Boss"},
@@ -175,6 +202,72 @@ def calendar_router(tmp_path, *answers):
 
 def said(router, text):
     return " ".join(router.handle(text))
+
+
+def test_a_reminder_after_a_look_in_the_calendar_is_really_set(tmp_path):
+    """It said "I'll remind you at half past two" and set nothing (2026-12-23)."""
+    router, google, brain, _ = calendar_router(
+        tmp_path,
+        ["ACTION calendar: find | dentist\n"],
+        ["ACTION remind: 2026-12-10 14:30 | Dentist\n", "I'll remind you at half past two."],
+    )
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    done = []
+    router._act = lambda kind, arg, *a, **k: done.append((kind, arg))
+    asked = "remind me half an hour before the dentist"
+    assert said(router, asked) == "I'll remind you at half past two."
+    assert done == [("remind", "2026-12-10 14:30 | Dentist")]
+    assert "do that now with its ACTION line" in brain.asked[1]
+
+
+def looking(router):
+    from abdoh.claude.screen import FrontWindow
+
+    router._capture = lambda: b"PNG"
+    router._window = lambda: FrontWindow("Your appointment", "msedge", (0, 0, 10, 10))
+    pictures = []
+    stream = router.brain.stream
+    router.brain.stream = lambda prompt, image=None: (
+        pictures.append(image) or stream(prompt, image))  # fmt: skip
+    return pictures
+
+
+def test_whats_on_the_screen_really_goes_into_the_calendar(tmp_path):
+    """After a look it said "I've put the dentist in your calendar" and did nothing."""
+    router, google, brain, _ = calendar_router(
+        tmp_path, ["ACTION look: the page\n"],
+        ["ACTION calendar: add | Dentist | 2026-12-10 15:00 | 1h\nACTION remember: The dentist is "
+         "Dr. Berg\n", "I've put it in."])  # fmt: skip
+    google.answer(EVENTS, Response(200, event()))
+    looking(router)
+    assert said(router, "put this in my calendar") == (
+        "Added Dentist, Thursday 3 to 4 PM. I've put it in.")  # fmt: skip
+    assert [m for m, *_ in google.sent] == ["POST"]
+    assert "Dr. Berg" in (tmp_path / "memory.yaml").read_text(encoding="utf-8")
+
+
+def test_a_look_and_a_look_up_go_together(tmp_path):
+    """Asked for at once (one more round for both) or one after the other: the calendar was
+    never looked at after the screen."""
+    router, google, brain, _ = calendar_router(
+        tmp_path, ["ACTION look: the invitation\nACTION calendar: list | 2026-12-10\n"],
+        ["You're at the dentist then."])  # fmt: skip
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    pictures = looking(router)
+    assert said(router, "do I have time for this?") == "You're at the dentist then."
+    assert pictures == [None, b"PNG"] and "Dentist" in brain.asked[1]
+    assert "the screenshot you asked for" in brain.asked[1]
+    brain.answers = [
+        ["ACTION look: the invitation\n"],
+        ["ACTION calendar: list | 2026-12-10\n"],
+        ["ACTION open_url: https://x.example/?dentist\n", "You're at the dentist."],
+    ]
+    del pictures[:], brain.asked[:]
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    assert said(router, "do I have time for this?") == (
+        "You're at the dentist. Should I open x.example?")  # fmt: skip
+    # An AI that keeps nothing sees the picture again (Claude Code still has it).
+    assert pictures == [None, b"PNG", b"PNG"] and "Dentist" in brain.asked[2]
 
 
 def test_adding_without_guests_just_happens(tmp_path):
@@ -225,6 +318,34 @@ def test_changing_asks_first_and_keeps_the_length(tmp_path):
     assert method == "PATCH" and params == {"sendUpdates": "none"}
     assert body == {"start": {"dateTime": "2026-12-09T15:30:00+01:00"},
                     "end": {"dateTime": "2026-12-09T16:30:00+01:00"}}  # fmt: skip
+
+
+def test_moving_to_a_time_alone_keeps_the_day(tmp_path):
+    router, google, _, _ = calendar_router(tmp_path, ["ACTION calendar: change | e1 | | 17:00\n"])
+    google.answer(f"{EVENTS}/e1", Response(200, event()))
+    reply = said(router, "move the dentist to 5 PM")
+    assert reply == "Dentist is Thursday 3 to 4 PM. Should I move it to Thursday 5 to 6 PM?"
+
+
+def test_an_event_becomes_a_whole_day_and_back(tmp_path):
+    router, google, _, _ = calendar_router(
+        tmp_path,
+        ["ACTION calendar: change | e1 | | 2026-12-10\n"],
+        ["ACTION calendar: change | e1 | | 2026-12-10 09:00\n"],
+    )
+    google.answer(f"{EVENTS}/e1", Response(200, event()), Response(200, event()))
+    assert "Thursday, all day" in said(router, "make the dentist the whole day")
+    assert router.handle("yes") == "Changed it."
+    # Google merges the change into the event: what isn't cleared stays, and it refuses both
+    assert google.sent[-1][3] == {"start": {"date": "2026-12-10", "dateTime": None},
+                                  "end": {"date": "2026-12-11", "dateTime": None}}  # fmt: skip
+    whole = event("e1", "Dentist", "2026-12-10", "2026-12-11")
+    google.answer(f"{EVENTS}/e1", Response(200, whole), Response(200, whole))
+    assert "Thursday 9 to 10 AM" in said(router, "no, at 9")
+    assert router.handle("yes") == "Changed it."
+    body = google.sent[-1][3]
+    assert body["start"] == {"dateTime": "2026-12-10T09:00:00+01:00", "date": None}
+    assert body["end"] == {"dateTime": "2026-12-10T10:00:00+01:00", "date": None}
 
 
 def test_deleting_asks_first_and_tells_the_guests(tmp_path):
@@ -432,3 +553,29 @@ def test_today_schedule_prefetches_calendar_for_single_llm_round(tmp_path):
     assert reply == "You have Dentist at 3 PM."
     assert len(brain.asked) == 1  # answered in 1 LLM round instead of 2
     assert "<found>" in brain.asked[0] and "Dentist" in brain.asked[0]
+
+
+@pytest.mark.parametrize("words", [
+    "what's the weather today", "what day is it today", "what should I cook today",
+    "what happened in the news today", "what's on TV tomorrow night", "what did we do today",
+])  # fmt: skip
+def test_today_alone_doesnt_open_the_calendar(tmp_path, words):
+    """Any question with "what" and "today" fetched your events first, and gave them to the AI."""
+    router, google, brain, _ = calendar_router(tmp_path, ["Sunny."])
+    activity = []
+    router.on_activity = activity.append
+    assert said(router, words) == "Sunny."
+    assert google.sent == [] and activity == [] and "<found>" not in brain.asked[0]
+
+
+@pytest.mark.parametrize("words", [
+    "what's on today?", "what am I doing tomorrow", "what does my schedule look like tomorrow",
+    "what time is my dentist appointment tomorrow", "do I have anything today",
+    "any plans for tomorrow?", "is there anything planned for today", "What’s planned for today?",
+    "whats on my calendar tomorrow",
+])  # fmt: skip
+def test_the_days_plans_come_along_at_once(tmp_path, words):
+    router, google, brain, _ = calendar_router(tmp_path, ["The dentist."])
+    google.answer(EVENTS, Response(200, {"items": [event()]}))
+    assert said(router, words) == "The dentist."
+    assert len(brain.asked) == 1 and "Dentist" in brain.asked[0]

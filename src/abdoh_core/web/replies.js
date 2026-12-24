@@ -19,6 +19,7 @@
 
 const CodohReplies = (() => {
   const CHARS = 1500;  // of a part; a longer one ends with …
+  const FILES = 8;  // on one message, at most
 
   function clip(text) {
     const t = String(text || "").replace(/\r\n?/g, "\n").trim();
@@ -282,7 +283,46 @@ const CodohReplies = (() => {
     };
   }
 
-  return { CHARS, clip, quoted, join, split, brief, attach };
+  /* What each chat's box has that isn't sent yet, its words and its files, kept on this device
+     under `key`: there again when the chat is opened, also after the app was closed. */
+  function drafts(key, most = 40) {
+    const read = () => { try { return JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch { return {}; } };
+
+    function get(id) {
+      const kept = read()[id];
+      return typeof kept === "string" ? { text: kept, files: [] } : { text: "", files: [], ...kept };
+    }
+
+    function keep(id, text = "", files = []) {
+      if (!id) return;
+      const all = read();
+      const now = String(text).trim() || files.length ? { text: String(text), files } : null;
+      if (JSON.stringify(now) === JSON.stringify(all[id] || null)) return;
+      delete all[id];
+      if (now) all[id] = now;  // the newest is last
+      try { localStorage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-most)))); } catch { /* full: not kept */ }
+    }
+
+    /* Words said, or files read, for a chat that was left meanwhile: after what it has. */
+    function add(id, words, files = []) {
+      const had = get(id), parts = split(had.text), last = parts[parts.length - 1];
+      last.text = [last.text.trimEnd(), words].filter(Boolean).join(" ");
+      keep(id, join(parts), [...had.files, ...files].slice(0, FILES));
+    }
+
+    /* A message that couldn't be sent, before what was typed since. */
+    function back(id, message, files = []) {
+      const had = get(id);
+      keep(id, before(message, had.text), [...files, ...had.files].slice(0, FILES));
+    }
+
+    return { get, keep, add, back };
+  }
+
+  /* A message that comes back, and what was typed since, as one. */
+  const before = (message, since) => (String(since || "").trim() ? `${message}\n\n${since}` : message);
+
+  return { CHARS, FILES, clip, quoted, join, split, brief, attach, drafts, before };
 })();
 
 if (typeof window !== "undefined") window.CodohReplies = CodohReplies;

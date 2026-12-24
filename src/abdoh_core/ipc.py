@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from abdoh_core.files import write_atomic
 from abdoh_core.paths import ipc_dir
+from abdoh_core.text import utf8
 
 log = logging.getLogger(__name__)
 
@@ -281,7 +282,7 @@ class LocalBridgeServer:
                 log.debug("IPC(%s): " + fmt, bridge.app, *args)
 
             def _send_json(self, status: int, data: dict) -> None:
-                raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                raw = utf8(json.dumps(data, ensure_ascii=False))
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
@@ -463,9 +464,7 @@ class LocalBridgeClient:
         }
         body: bytes | None = None
         if method.upper() == "POST":
-            body = json.dumps({} if payload is None else payload, ensure_ascii=False).encode(
-                "utf-8"
-            )
+            body = utf8(json.dumps({} if payload is None else payload, ensure_ascii=False))
             if len(body) > MAX_BODY:
                 raise BridgeError("Payload exceeds 256 KB IPC limit.", status=413)
             headers["Content-Type"] = "application/json; charset=utf-8"

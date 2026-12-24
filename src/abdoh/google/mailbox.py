@@ -31,7 +31,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
 
-from abdoh.claude.chatgpt import _protect, _unprotect, _write
+from abdoh.claude.chatgpt import _protect, _unprotect
 from abdoh.config import Config
 from abdoh.google.auth import GoogleError
 from abdoh.google.gmail import (
@@ -45,6 +45,7 @@ from abdoh.google.gmail import (
     without_quotes,
 )
 from abdoh.google.mailview import _head
+from abdoh_core.files import read_bytes, read_text, write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -112,14 +113,14 @@ class MailAccount:
 
     def info(self) -> dict:
         try:
-            found = json.loads(self._info_path.read_text(encoding="utf-8"))
+            found = json.loads(read_text(self._info_path))
         except (OSError, ValueError):
             return {}
         return found if isinstance(found, dict) else {}
 
     def password(self) -> str:
         try:
-            return self._unprotect(self._password_path.read_bytes()).decode("utf-8")
+            return self._unprotect(read_bytes(self._password_path)).decode("utf-8")
         except FileNotFoundError:
             return ""
         except (OSError, ValueError):
@@ -127,8 +128,8 @@ class MailAccount:
             return ""
 
     def save(self, info: dict, password: str) -> None:
-        _write(self._password_path, self._protect(password.encode("utf-8")))
-        _write(self._info_path, json.dumps(info, indent=2).encode("utf-8"))
+        write_bytes(self._password_path, self._protect(password.encode("utf-8")))
+        write_atomic(self._info_path, json.dumps(info, indent=2))
 
     def clear(self) -> None:
         self._password_path.unlink(missing_ok=True)
@@ -583,14 +584,16 @@ class Session:
     # ----- changing -----
 
     def change(self, message_id: str, add: list[str], remove: list[str]) -> None:
-        if "INBOX" in remove:
-            if self.gmail:
-                uid = self._writable(message_id)
-                _ok(self.imap.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)"))
-            else:
-                self.move(message_id, "\\Archive")
+        if "INBOX" in remove and not self.gmail:
+            self.move(message_id, "\\Archive")
             return
-        uid = self._writable(message_id)
+        # archived or read: the whole conversation, as Gmail does it (one message still in the
+        # inbox keeps all of it there)
+        whole = self.gmail and ("INBOX" in remove or "UNREAD" in remove)
+        uid = self._writable(message_id, whole)
+        if "INBOX" in remove:
+            _ok(self.imap.uid("STORE", uid, "-X-GM-LABELS", "(\\Inbox)"))
+            return
         for name, sign in [(n, "+") for n in add] + [(n, "-") for n in remove]:
             if name == "UNREAD":  # unread: not \Seen
                 seen = "-" if sign == "+" else "+"
@@ -615,10 +618,11 @@ class Session:
         else:
             _ok(self.imap.expunge())
 
-    def _writable(self, message_id: str) -> str:
-        uid = self.find(message_id)
+    def _writable(self, message_id: str, conversation: bool = False) -> str:
+        """Its UID, or its whole conversation's ("4,7,9"), with the folder open to change it."""
+        uids = self.conversation(message_id) if conversation else [self.find(message_id)]
         self.select(self.home(), readonly=False)
-        return uid.decode()
+        return b",".join(uids).decode()
 
     def keep(self, mail: EmailMessage, flag: str, flags: str) -> None:
         """A copy in Drafts or Sent."""
@@ -776,7 +780,7 @@ def summary(fetched: dict, chars: int = 0, gmail: bool = False,
     """A message as the AI gets it; `chars`: with its text (quotes removed, shortened);
     `files`: its attachments' names."""
     mail = fetched["mail"]
-    text = without_quotes(text_of(mail))
+    text = without_quotes(text_of(mail), _head(mail, "subject"))
     out = {
         "id": fetched["id"],
         "thread": fetched["thread"],
@@ -836,21 +840,52 @@ _WORD = re.compile(r'(-?)(\w+):("[^"]*"|\S+)|"([^"]*)"|(\S+)')
 _SPANS = {"d": 1, "w": 7, "m": 30, "y": 365}
 
 
+# Gmail's words that other servers know nothing of: left out, so the rest still finds something.
+_ONLY_GMAIL = ("in", "has", "label", "category", "larger", "smaller", "size", "list",
+               "deliveredto")  # fmt: skip
+
+
+def _plainly(query: str) -> str:
+    """Gmail's brackets written out: from:(anna OR sam) -> from:"anna" OR from:"sam";
+    {from:anna from:sam} -> from:anna OR from:sam."""
+
+    def each(m) -> str:
+        names = [n.replace('"', "").strip() for n in re.split(r"\s+OR\s+", m[2])]
+        return " OR ".join(f'{m[1]}:"{n}"' for n in names if n)
+
+    query = re.sub(r"(\w+):\(([^()]*)\)", each, query)
+    either = re.compile(r"\{([^{}]*)\}")
+    query = either.sub(lambda m: " OR ".join(w[0] for w in _WORD.finditer(m[1])), query)
+    return re.sub(r"[(){}]", " ", query)
+
+
 def imap_search(query: str, today: datetime | None = None) -> tuple[list[str], str]:
     """Gmail's common search words as IMAP's: (keys, one text for a literal, or ""). from:,
     to:, cc:, subject:, is:unread, is:read, is:starred, newer_than:7d, older_than:, after:,
-    before:, in:inbox (always), and plain words (in the text)."""
+    before:, plain words (each of them in the text), OR between two, - for not."""
     today = today or datetime.now()
-    keys: list[str] = []
-    texts: list[str] = []
-    for found in _WORD.finditer(str(query or "")):
+    terms: list[list[str]] = []  # one IMAP key each
+    texts: list[str] = []  # with letters that aren't ASCII: sent as one literal
+    either = False  # "OR" was just read
+    for found in _WORD.finditer(_plainly(str(query or ""))):
         minus, name, value, phrase, word = found.groups()
-        if name is None:
-            texts.append(phrase if phrase is not None else word)
-            continue
-        name, value = name.lower(), value.strip('"')
         key: list[str] = []
-        if name in ("from", "to", "cc", "subject"):
+        if name is None:
+            text = phrase if phrase is not None else word
+            if phrase is None and text in ("OR", "|", "AND"):
+                either = text != "AND" and bool(terms)
+                continue
+            if phrase is None and text.startswith("-") and len(text) > 1:
+                minus, text = "-", text[1:]
+            if text.isascii():
+                key = ["TEXT", _quote(text)] if text.strip() else []
+            elif not minus:
+                texts.append(text)
+            name = ""
+        name, value = name.lower(), (value or "").strip('"')
+        if not name:
+            pass
+        elif name in ("from", "to", "cc", "subject"):
             key = [name.upper(), _quote(value)] if value.isascii() else []
             if not value.isascii():
                 texts.append(value)
@@ -869,16 +904,19 @@ def imap_search(query: str, today: datetime | None = None) -> tuple[list[str], s
                 day = None
             if day:
                 key = ["SINCE" if name == "after" else "BEFORE", _imap_date(day)]
-        elif name != "in":
-            texts.append(f"{name}:{value}")
+        elif name == "filename":
+            key = ["TEXT", _quote(value)] if value.isascii() else []
+        elif name not in _ONLY_GMAIL:
+            key = ["TEXT", _quote(f"{name}:{value}")] if value.isascii() else []
         if key and minus:
             key = ["NOT", *key]
-        keys += key
-    words = " ".join(t for t in texts if t).strip()
-    if words and words.isascii():
-        keys += ["TEXT", _quote(words)]
-        words = ""
-    elif words:
+        if key and either:
+            key = ["OR", *terms.pop(), *key]
+        if key:
+            terms.append(key)
+            either = False
+    keys = [part for term in terms for part in term]
+    if words := " ".join(t for t in texts if t).strip():
         keys.append("TEXT")  # the words follow as a literal
     return keys or ["ALL"], words
 

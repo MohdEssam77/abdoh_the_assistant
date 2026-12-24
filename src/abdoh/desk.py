@@ -15,10 +15,14 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh.commands.matcher import normalize
+from abdoh_core.files import read_saved, read_text, write_atomic
+from abdoh_core.text import whole
 
 log = logging.getLogger(__name__)
 
@@ -143,7 +147,7 @@ def _send_keys(keys: list[tuple[int, int, int]]) -> None:
 def key_events(text: str) -> list[tuple[int, int, int]]:
     """The key presses that type `text`: letters as Unicode, new lines as Enter."""
     keys = []
-    for char in text:
+    for char in whole(text):
         if char == "\n":
             keys += [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
             continue
@@ -224,7 +228,7 @@ class Notes:
         self._now = now
 
     def add(self, text: str) -> None:
-        text = " ".join(text.split())
+        text = whole(" ".join(text.split()))
         if not text:
             raise ActionError("What should I note?")
         try:
@@ -237,7 +241,7 @@ class Notes:
     def recent(self, count: int = 5) -> list[str]:
         """The latest notes, oldest first, without their dates."""
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            lines = read_text(self.path).splitlines()
         except OSError:
             return []
         notes = [re.sub(r"^- (?:\[[^\]]*\] )?", "", ln).strip() for ln in lines if ln.strip()]
@@ -245,6 +249,8 @@ class Notes:
 
 
 # ----- reminders -----
+
+LONGEST_WAIT = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
 
 
 class Reminders:
@@ -270,35 +276,44 @@ class Reminders:
             self._schedule(when, text, phone)
 
     def _read(self) -> list[tuple[datetime, str, str]]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+        def parse(text: str) -> list[tuple[datetime, str, str]]:
             return [(datetime.fromisoformat(d["at"]), str(d["text"]), str(d.get("for") or ""))
-                    for d in data]  # fmt: skip
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            log.warning("Couldn't read the reminders file %s", self.path, exc_info=True)
-            return []
+                    for d in json.loads(text)]  # fmt: skip
+
+        return read_saved(self.path, [], parse)
 
     def _write(self) -> None:
         data = [{"at": i["at"].isoformat(), "text": i["text"], **({"for": i["phone"]} if i["phone"]
                  else {})} for i in self._items]  # fmt: skip
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), "utf-8")
+            write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1))
         except OSError:
             log.warning("Couldn't save the reminders", exc_info=True)
 
     def _schedule(self, when: datetime, text: str, phone: str = "") -> None:
-        seconds = max(1.0, (when - self._now()).total_seconds())  # one you missed: right away
         key = secrets.token_hex(4)
-        timer = self._start_timer(seconds, self._due, args=(key,))
-        timer.daemon = True
+        timer = self._waiting(when, key)
         with self._lock:
             self._items.append({"id": key, "at": when, "text": text, "phone": phone,
                                 "timer": timer})  # fmt: skip
             self._items.sort(key=lambda item: item["at"])
         timer.start()
+
+    def _waiting(self, when: datetime, key: str):
+        """The timer for a reminder (not started yet). One that is months away waits in steps."""
+        seconds = max(1.0, (when - self._now()).total_seconds())  # one you missed: right away
+        far = seconds > LONGEST_WAIT
+        wait, then = (LONGEST_WAIT, self._wait_on) if far else (seconds, self._due)
+        timer = self._start_timer(wait, then, args=(key,))
+        timer.daemon = True
+        return timer
+
+    def _wait_on(self, key: str) -> None:
+        with self._lock:
+            item = next((i for i in self._items if i["id"] == key), None)
+            if item is not None:
+                item["timer"] = self._waiting(item["at"], key)
+                item["timer"].start()
 
     def add(self, when: datetime, text: str, phone: str | None = None) -> None:
         """`phone`: the phone it rings on (None: the one asking now, if any)."""
@@ -317,7 +332,7 @@ class Reminders:
             self._items = [i for i in self._items if i["id"] != key]
             self._write()
         for item in found:
-            text = f"Reminder: {item['text']}."
+            text = f"Reminder: {item['text']}" + "." * (item["text"][-1:] not in ".!?…")
             if item["phone"]:
                 self._announce(text, item["phone"])
             else:
@@ -356,6 +371,15 @@ class Reminders:
         found[0]["timer"].cancel()
         return True
 
+    def matching(self, words: set[str], at: datetime | None = None) -> list[dict]:
+        """The reminders (items()) with all these words in them, and at this time if given."""
+        return [
+            item
+            for item in self.items()
+            if words <= set(normalize(item["text"]).split())
+            and at in (None, datetime.fromtimestamp(item["at"]))
+        ]
+
     def cancel_all(self) -> int:
         with self._lock:
             items, self._items = self._items, []
@@ -365,46 +389,140 @@ class Reminders:
         return len(items)
 
 
-_CLOCK = re.compile(
-    r"(?:at\s+)?(?P<hour>\d{1,2})(?:\s*[:.]\s*(?P<minute>\d{2})|\s+(?P<minute2>[0-5]\d))?"
-    r"\s*(?P<half>a\.?\s?m\.?|p\.?\s?m\.?)?(?:\s+o'?clock)?"
+# ----- clock times: "at 5", "5:30 pm", "half past five", "tomorrow at 8 in the evening" -----
+
+_HOUR_WORDS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+               "eleven", "twelve")  # fmt: skip
+_MINUTE_WORDS = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "twenty five": 25,
+                 "thirty": 30, "thirty five": 35, "forty": 40, "forty five": 45, "fifty": 50,
+                 "fifty five": 55}  # fmt: skip
+_H = rf"(?:\d{{1,2}}|{'|'.join(_HOUR_WORDS)})"
+_M = rf"(?:{'|'.join(sorted(_MINUTE_WORDS, key=len, reverse=True)).replace(' ', '[ -]')})"
+_HALF = r"[ap]\.?\s?m\b\.?"
+_CLOCKS = [
+    re.compile(pattern)
+    for pattern in (
+        rf"(?:at )?(?P<share>half|(?:a )?quarter|(?:\d{{1,2}}|{_M})(?: minutes)?) (?P<way>past|to)"
+        rf" (?P<h>{_H})(?: ?(?P<half>{_HALF}))?(?: o'?clock)?",
+        rf"(?:at )?(?P<h>\d{{1,2}}) ?: ?(?P<m>[0-5]\d)(?: ?(?P<half>{_HALF}))?(?: o'?clock)?",
+        rf"at (?P<h>\d{{1,2}})\. ?(?P<m>[0-5]\d)(?: ?(?P<half>{_HALF}))?(?: o'?clock)?",
+        rf"(?P<h>\d{{1,2}})\.(?P<m>[0-5]\d) ?(?P<half>{_HALF})",
+        rf"(?:at )?(?P<h>{_H})(?: (?P<m>[0-5]\d|{_M}))? ?(?P<half>{_HALF})(?: o'?clock)?",
+        rf"(?:at )?(?P<h>{_H}) o'?clock(?: ?(?P<half>{_HALF}))?",
+        rf"at (?P<h>{_H})(?: (?P<m>[0-5]\d|{_M}))?",
+        r"(?:at )?(?P<word>noon|midday|midnight)",
+    )
+]
+
+
+def _unnamed(pattern: re.Pattern) -> str:
+    return re.sub(r"\(\?P<\w+>", "(?:", pattern.pattern)
+
+
+CLOCK = rf"(?<![\w:.])(?:{'|'.join(_unnamed(p) for p in _CLOCKS)})(?![\w:]|\.\d)"
+_CLOCK = re.compile(CLOCK)
+_DAY_PART = re.compile(
+    r"\b(?:(?P<day>today|tomorrow)(?: (?P<part>morning|afternoon|evening|night))?"
+    r"|(?P<tonight>tonight)|(?:in the|(?P<this>this)) (?P<part2>morning|afternoon|evening)"
+    r"|at (?P<part3>night))\b(?!['’])"
 )
+_TIMES = rf"(?:{CLOCK}|{_unnamed(_DAY_PART)})"
+TIMES = rf"{_TIMES}(?:,? (?:at )?{_TIMES})*"  # "tomorrow at 8 in the evening", without groups
+_PART_HOURS = {"morning": 9, "afternoon": 15, "evening": 18, "night": 20}
+
+
+@dataclass(frozen=True)
+class _Clock:
+    hour: int
+    minute: int = 0
+    half: str = ""  # "am", "pm"
+    sure: bool = False  # as written: "17:30", "05:00", "noon"
+
+    def on(self, part: str) -> int | None:
+        """The hour of the day (24 and more: in the night after it) for a part of the day;
+        None: it could be the morning or the evening."""
+        hour = self.hour
+        if self.half:
+            late = part == "night" and self.half == "am"
+            return hour % 12 + (12 if self.half == "pm" else 24 if late else 0)
+        if self.sure:
+            return hour
+        if part == "morning":
+            return hour % 12
+        if part == "afternoon":
+            return hour % 12 + 12
+        if part in ("evening", "night"):
+            early = 1 <= hour <= 4 and part == "night"
+            return hour + (24 if early else 12)
+        return None
+
+
+def read_clock(text: str) -> _Clock | None:
+    """'at 5', '5:30 pm', 'half past five', 'ten to 6', "7 o'clock", 'noon', and nothing else."""
+    for pattern in _CLOCKS:
+        found = pattern.fullmatch(text)
+        if found:
+            break
+    else:
+        return None
+    got = found.groupdict()
+    if got.get("word"):
+        return _Clock(0 if got["word"] == "midnight" else 12, sure=True)
+    raw = got["h"]
+    hour = int(raw) if raw.isdigit() else _HOUR_WORDS.index(raw) + 1
+    half = re.sub(r"[.\s]", "", got.get("half") or "")
+    if hour > 23 or (half and not 1 <= hour <= 12 and (hour, half) != (0, "am")):
+        return None
+    said = (got.get("m") or got.get("share") or "0").replace("-", " ")
+    said = said.removesuffix(" minutes").split("a ")[-1]
+    minute = {"half": 30, "quarter": 15, **_MINUTE_WORDS}.get(said)
+    minute = int(said) if minute is None else minute
+    if minute > 59:
+        return None
+    if got.get("way") == "to":  # "ten to six" is 5:50
+        if half and hour == 12:
+            half = "am" if half == "pm" else "pm"
+        hour, minute = (hour - 1) % 24 or (12 if raw != "0" else 0), 60 - minute
+    return _Clock(hour, minute, half, sure=not half and (hour > 12 or raw.startswith("0")))
 
 
 def parse_clock(text: str, now: datetime | None = None) -> datetime | None:
-    """'at 5:30 pm', '17:30', 'tomorrow at 9', 'noon' -> the next time the clock says that."""
+    """'at 5:30 pm', '17:30', 'tomorrow at 9', 'at 8 in the morning', 'tonight', 'noon' -> when
+    that is next. None: it isn't a time, or one of today that has passed."""
     now = now or datetime.now()
     text = " ".join(text.lower().replace(",", " ").split())
-    tomorrow = bool(re.search(r"\btomorrow\b", text))
-    text = re.sub(
-        r"\b(?:tomorrow|today|tonight|this evening|in the (?:morning|evening))\b", " ", text
-    )
-    text = " ".join(text.split())
-    if text in ("at noon", "noon", "at midday", "midday"):
-        hour, minute, half = 12, 0, "pm"
-    elif text in ("at midnight", "midnight"):
-        hour, minute, half = 0, 0, "am"
-    else:
-        found = _CLOCK.fullmatch(text)
-        if not found:
+    day = part = ""
+    for found in _DAY_PART.finditer(text):
+        today = found["tonight"] or found["this"]
+        day = found["day"] or ("today" if today else day)
+        part = found["part"] or found["part2"] or found["part3"] or part
+        part = "night" if found["tonight"] else part
+    left = " ".join(_DAY_PART.sub(" ", text).split())
+    if left not in ("", "at"):
+        clock = read_clock(left) or read_clock(f"at {left}")
+        if clock is None:
             return None
-        hour = int(found["hour"])
-        minute = int(found["minute"] or found["minute2"] or 0)
-        half = (found["half"] or "").replace(".", "").replace(" ", "")
-    if hour > 23 or minute > 59 or (half and not 1 <= hour <= 12 and (hour, half) != (0, "am")):
+    elif part or day == "tomorrow":
+        clock = _Clock(_PART_HOURS[part or "morning"], sure=True)
+    else:
         return None
-    if half == "pm" and hour < 12:
-        hour += 12
-    elif half == "am" and hour == 12:
-        hour = 0
-    day = now.replace(second=0, microsecond=0)
-    candidates = [day.replace(hour=hour, minute=minute)]
-    if not half and 1 <= hour <= 11:  # "at 5": the next 5 o'clock, morning or evening
-        candidates.append(day.replace(hour=hour + 12, minute=minute))
-    if tomorrow:
-        return candidates[0] + timedelta(days=1)
-    upcoming = [c for c in candidates if c > now]
-    return min(upcoming) if upcoming else candidates[0] + timedelta(days=1)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    hour = clock.on(part)
+    if day == "tomorrow":
+        if hour is None:  # "tomorrow at 5" is 5 PM, "tomorrow at 8" 8 AM
+            hour = clock.hour + 12 * (clock.hour <= 6)
+        return midnight + timedelta(days=1, hours=hour, minutes=clock.minute)
+    hours = [hour] if hour is not None else [clock.hour, clock.hour % 12 + 12]
+    hours += [h - 24 for h in hours if h >= 24]  # "tonight at 1", asked after midnight
+    ahead = [t for h in hours if (t := midnight + timedelta(hours=h, minutes=clock.minute)) > now]
+    if ahead:
+        return min(ahead)
+    if day and hours[0]:  # over for today (midnight is the next one)
+        return None
+    return midnight + timedelta(days=1, hours=hours[0], minutes=clock.minute)
+
+
+NIGHT_ENDS = 5  # o'clock: until then you may still be up from the day before
 
 
 def clock_text(when: datetime, now: datetime | None = None) -> str:
@@ -416,8 +534,8 @@ def clock_text(when: datetime, now: datetime | None = None) -> str:
     days = (when.date() - now.date()).days
     if days == 0:
         return text
-    if days == 1:
-        return f"tomorrow at {text}"
+    if days == 1:  # at 2 in the night, "tomorrow" could be either day: the day's name says which
+        return f"tomorrow, {when:%A}, at {text}" if now.hour < NIGHT_ENDS else f"tomorrow at {text}"
     if 1 < days < 7:
         return f"{when:%A} at {text}"
     year = f", {when.year}" if when.year != now.year else ""
@@ -447,7 +565,7 @@ _MONTHS = {
     )
     for name in names
 }
-_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _ORDINAL_UNITS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
                   "ninth"]  # fmt: skip
 _ORDINALS = {word: n for n, word in enumerate(_ORDINAL_UNITS, start=1)}
@@ -471,7 +589,7 @@ _DAYNUM = (
 )
 _YEAR = r"(?:,?\s+(?P<y>\d{4}))?"
 _ON = r"(?:(?:on|at|for)\s+)?"
-_WEEKDAY = "|".join(_WEEKDAYS)
+_WEEKDAY = "|".join(WEEKDAYS)
 _COUNT = r"\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten"
 _DAY_PATTERNS = [
     ("iso", re.compile(rf"\b{_ON}(?P<y>\d{{4}})-(?P<m>\d{{1,2}})-(?P<d>\d{{1,2}})\b")),
@@ -482,7 +600,10 @@ _DAY_PATTERNS = [
     ("month_day", re.compile(rf"\b{_ON}(?P<mon>{_MONTH})\.?\s+(?:the\s+)?{_DAYNUM}\b{_YEAR}")),
     ("slash", re.compile(rf"\b{_ON}(?P<d>\d{{1,2}})/(?P<m>\d{{1,2}})(?:/(?P<y>\d{{2,4}}))?\b")),
     ("after_tomorrow", re.compile(rf"\b{_ON}(?:the\s+)?day after tomorrow\b")),
-    ("weekday", re.compile(rf"\b{_ON}(?:(?P<next>next|this|coming)\s+)?(?P<wd>{_WEEKDAY})\b")),
+    (
+        "weekday",  # not "Friday's"
+        re.compile(rf"\b{_ON}(?:(?P<next>next|this|coming)\s+)?(?P<wd>{_WEEKDAY})\b(?!['’])"),
+    ),
     ("in_days", re.compile(rf"\bin\s+(?P<n>{_COUNT})\s+(?P<unit>days?|weeks?)\b")),
     ("next_week", re.compile(r"\bnext week\b")),
     ("the_day", re.compile(rf"\bon\s+the\s+{_DAYNUM}\b")),
@@ -519,7 +640,7 @@ def _day_from(kind: str, found: re.Match, today: date) -> date | None:
             count = int(count) if count.isdigit() else _NUMBER_WORDS[count]
             return today + timedelta(days=count * (7 if found["unit"].startswith("week") else 1))
         if kind == "weekday":
-            ahead = (_WEEKDAYS.index(found["wd"]) - today.weekday()) % 7 or 7
+            ahead = (WEEKDAYS.index(found["wd"]) - today.weekday()) % 7 or 7
             return today + timedelta(days=ahead)
         if kind == "the_day":  # "on the 17th": this month, or next month's if it's past
             number = _day_number(found)
@@ -545,47 +666,28 @@ def _day_from(kind: str, found: re.Match, today: date) -> date | None:
         return None
 
 
-_TIME_PATTERN = re.compile(
-    r"\b(?:at\s+)?(?P<h>\d{1,2})[:.](?P<m>\d{2})\s*(?P<half>a\.?\s?m\.?|p\.?\s?m\.?)?(?:\s+o'?clock)?"
-    r"|\b(?:at\s+)?(?P<h2>\d{1,2})\s*(?P<half2>a\.?\s?m\.?|p\.?\s?m\.?)(?:\s+o'?clock)?"
-    r"|\bat\s+(?P<h3>\d{1,2})(?:\s+(?P<m3>[0-5]\d))?(?:\s+o'?clock)?\b"
-    r"|\b(?:at\s+)?(?P<word>noon|midday|midnight)\b"
-)
-_PART_OF_DAY = re.compile(
-    r"\b(?:in the (?P<part>morning|afternoon|evening)|(?P<night>tonight|at night|this evening))\b"
-)
-_PART_HOURS = {"morning": 9, "afternoon": 15, "evening": 18, "night": 20}
-
-
-def time_on(day: date, text: str) -> tuple[datetime, list[tuple[int, int]]]:
+def time_on(day: date, text: str, part: str = "") -> tuple[datetime, list[tuple[int, int]]]:
     """The time on `day` that `text` names ("at 10", "5:30 pm", "in the evening"; none: 9 AM)
     and where those words are. "at 5" on a day is 5 PM, "at 10" 10 AM; "17:30" and "05:00"
-    are as written."""
+    are as written. `part`: the part of the day named with it ("Friday morning")."""
     spans = []
-    part = _PART_OF_DAY.search(text)
-    part_name = (part["part"] or "night") if part else ""
-    if part:
-        spans.append(part.span())
-    found = _TIME_PATTERN.search(text)
-    hour, minute = _PART_HOURS.get(part_name, 9), 0
+    for found in _DAY_PART.finditer(text):
+        named = found["part"] or found["part2"] or found["part3"]
+        if named or found["tonight"]:
+            part = named or "night"
+            spans.append(found.span())
+            break
+    found = _CLOCK.search(text)
+    clock = read_clock(" ".join(found[0].split())) if found else None
     if found:
         spans.append(found.span())
-        if found["word"]:
-            hour = 0 if found["word"] == "midnight" else 12
-        else:
-            raw = found["h"] or found["h2"] or found["h3"]
-            hour, minute = int(raw), int(found["m"] or found["m3"] or 0)
-            half = (found["half"] or found["half2"] or "").replace(".", "").replace(" ", "")
-            if half == "pm" and hour < 12:
-                hour += 12
-            elif half == "am" and hour == 12:
-                hour = 0
-            elif not half and not raw.startswith("0") and 1 <= hour <= 11:
-                if part_name in ("afternoon", "evening", "night") or (not part_name and hour <= 6):
-                    hour += 12
-        if hour > 23 or minute > 59:
-            hour, minute = 9, 0
-    return datetime(day.year, day.month, day.day, hour, minute), spans
+    if clock is None:
+        clock = _Clock(_PART_HOURS.get(part, 9), sure=True)
+    hour = clock.on(part)
+    if hour is None:
+        hour = clock.hour + 12 * (clock.hour <= 6)
+    start = datetime(day.year, day.month, day.day)
+    return start + timedelta(hours=hour, minutes=clock.minute), spans
 
 
 # ----- quick maths -----

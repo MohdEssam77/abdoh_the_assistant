@@ -35,6 +35,7 @@ from abdoh.claude.brain import (
     UNREACHABLE,
     Brain,
     BrainError,
+    added_since,
     connection_error,
     image_type,
     stamped_user,
@@ -285,6 +286,14 @@ AS_AGENT = (
 )
 
 
+class _UsedUp:
+    """Antigravity's notice that the plan is used up, which it says as if it answered."""
+
+    def __init__(self, text: str, resets_at: float):
+        self.text = text
+        self.resets_at = resets_at
+
+
 class GeminiPlanBrain(Brain):
     """Gemini through `agy acp` as an agent, keeping a persistent session between requests
     (and a dedicated session inside `apart()`)."""
@@ -311,6 +320,7 @@ class GeminiPlanBrain(Brain):
         self._main_turns = 0
         self._main_model = ""
         self._main_folder = None
+        self._main_told = ""  # the instructions the main conversation has
         self._main_last_at = 0.0
         self._main_active = False
         self._raw_sessions: set[str] = set()  # tool-free apart(raw=True) sessions
@@ -374,7 +384,7 @@ class GeminiPlanBrain(Brain):
         self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
 
     def _on_update(self, session_id: str, update: dict) -> None:
-        from abdoh_core.ai.agents.acp import text_of
+        from abdoh_core.ai.agents.acp import said_used_up, text_of
 
         with self._lock:
             pieces = self._pieces_by_session.get(session_id)
@@ -383,7 +393,10 @@ class GeminiPlanBrain(Brain):
         kind = update.get("sessionUpdate")
         if kind == "agent_message_chunk":
             text = text_of(update.get("content"))
-            if text:
+            resets = said_used_up(text)
+            if resets is not None:  # "quota reached", said as if it were the answer
+                pieces.put(_UsedUp(text, resets))
+            elif text:
                 pieces.put(text)
         elif kind == "tool_call":
             self._shown(session_id, update)
@@ -492,18 +505,27 @@ class GeminiPlanBrain(Brain):
                 log.info("Gemini plan: no model %s (%s)", self.model, e)
         return sid
 
-    def _acquire_main_session(self, agent) -> tuple[str, bool]:
-        """Return (session_id, is_first_turn) for the persistent main conversation."""
-        folder = self.folder()
-        now = time.monotonic()
-        stale = (
+    def _stale(self, folder, now: float) -> bool:
+        """The next request starts a new conversation (none yet, it went quiet, it's full, or
+        the model or the folder changed)."""
+        return bool(
             not self._main_sid
             or self._main_turns >= self.MAX_TURNS
             or (self._main_last_at and now - self._main_last_at > self.IDLE_SECONDS)
             or self._main_model != self.model
             or self._main_folder != folder
         )
-        if stale:
+
+    @property
+    def fresh(self) -> bool:
+        """... then it's told today's conversation, as Claude Code is (story 209)."""
+        return self._main_turns == 0 or self._stale(self.folder(), time.monotonic())
+
+    def _acquire_main_session(self, agent) -> tuple[str, bool]:
+        """Return (session_id, is_first_turn) for the persistent main conversation."""
+        folder = self.folder()
+        now = time.monotonic()
+        if self._stale(folder, now):
             sid = self._new_session(agent, folder, raw=False)
             self._main_sid = sid
             self._main_turns = 0
@@ -514,6 +536,9 @@ class GeminiPlanBrain(Brain):
             return sid, True
         self._session = self._main_sid
         return self._main_sid, self._main_turns == 0
+
+    def forget(self) -> None:
+        self._main_turns = self.MAX_TURNS  # as if full: the next request starts a new one
 
     def _reset_main_session(self) -> None:
         self._main_sid = ""
@@ -555,6 +580,10 @@ class GeminiPlanBrain(Brain):
                 else:
                     sid, first_turn = self._acquire_main_session(agent)
                     self._main_active = True
+                    rules = self.instructions()
+                    if not first_turn:  # connected or changed since it began: it's told now
+                        prompt = added_since(self._main_told, rules) + prompt
+                    self._main_told = rules
                 blocks = self.blocks(prompt, image_png, agent.takes_images(), first_turn=first_turn)
             except AppServerError as e:
                 errored = True
@@ -580,11 +609,18 @@ class GeminiPlanBrain(Brain):
 
             turn_started = True
             threading.Thread(target=turn, name="abdoh-gemini-plan", daemon=True).start()
+            used: _UsedUp | None = None
             try:
                 while True:
                     piece = pieces.get(timeout=limit + 5)
+                    if isinstance(piece, _UsedUp):
+                        used = piece
+                        continue
                     if piece is None:
                         break
+                    if used is not None:  # it went on after it: that was its text
+                        yield used.text
+                        used = None
                     yield piece
             except queue.Empty:
                 timed_out = True
@@ -597,6 +633,10 @@ class GeminiPlanBrain(Brain):
             if "error" in done:
                 errored = True
                 raise self._problem(done["error"])
+            if used is not None:
+                errored = True
+                log.info("Gemini plan: %s", used.text.strip())
+                raise BrainError(PLAN_LIMIT, kind=LIMIT, resets_at=used.resets_at or None)
             if done.get("reason") == "refusal":
                 raise BrainError("Gemini wouldn't answer that.")
             if done.get("reason") == "cancelled":
@@ -677,14 +717,14 @@ class GeminiPlanBrain(Brain):
         threading.Thread(target=boot, name="abdoh-gemini-warmup", daemon=True).start()
 
     def _problem(self, e) -> BrainError:
-        from abdoh_core.ai.agents.acp import needs_sign_in, used_up
+        from abdoh_core.ai.agents.acp import needs_sign_in, resets_at, used_up
 
         log.info("Gemini plan: %s", e)
         if needs_sign_in(e):
             self.setup.refresh()
             return BrainError(PLAN_SIGNED_OUT, kind=SIGNED_OUT)
         if used_up(e):
-            return BrainError(PLAN_LIMIT, kind=LIMIT)
+            return BrainError(PLAN_LIMIT, kind=LIMIT, resets_at=resets_at(e) or None)
         if getattr(e, "gone", False):
             self.close()
             return BrainError(PLAN_DIED, kind=UNREACHABLE)

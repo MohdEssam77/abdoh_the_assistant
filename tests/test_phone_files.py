@@ -1,6 +1,8 @@
 """Files between the computer and the phone, and the clipboard (ABDOH_EPIC_11.md, story 149)."""
 
 import io
+import sys
+from pathlib import Path
 
 import pytest
 from test_daemon import StubRouter, make_daemon
@@ -76,6 +78,20 @@ def test_what_never_goes(tmp_path, home, what, problem):
     with pytest.raises(FileProblem) as found:
         file_to_send(path, config(tmp_path), home, folders(home))
     assert str(found.value) == problem
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' network paths")
+def test_a_file_on_another_computer_isnt_even_looked_at(tmp_path, home, monkeypatch):
+    """An email can talk the AI into naming one: only looking there makes Windows sign in to
+    that computer with your account."""
+    looked = []
+    resolve = Path.resolve
+    monkeypatch.setattr(
+        Path, "resolve", lambda self, strict=False: (looked.append(self), resolve(self, strict))[1]
+    )
+    with pytest.raises(FileProblem, match="folders I may use"):
+        file_to_send(r"\\some-pc\share\photo.png", config(tmp_path), home, folders(home))
+    assert not any(str(p).startswith(r"\\some-pc") for p in looked)
 
 
 def test_only_the_chosen_folders_when_there_are_some(tmp_path, home):

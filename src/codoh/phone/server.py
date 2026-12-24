@@ -6,12 +6,14 @@ import logging
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from abdoh_core.phone.devices import CODE_SECONDS, FILE, Phones
 from abdoh_core.phone.http_base import (
     HOST,
     MAX_JSON,
     MAX_VOICE,
+    MEDIA_SECURITY,
     BadRequestError,
     PhoneHTTPBase,
     PhoneHTTPServer,
@@ -104,10 +106,14 @@ class CodohPhoneApp(PhoneHTTPBase):
         if self.manager is None:
             return error(400, desk.NO_CODOH)
         brain = self._brains.get(phone_id)
-        self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
+        about = self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
+        self.hub.codoh_sent(about, phone_id)  # what that chat needs is told to this phone
         if str(query.get("new") or "") == "1" or brain is None:
             brain = self._brains[phone_id] = CallBrain(
-                self.manager, self.manager.ask_ai, chat=lambda: self._call_chats.get(phone_id, "")
+                self.manager,
+                self.manager.ask_ai,
+                chat=lambda: self._call_chats.get(phone_id, ""),
+                by_phone=True,
             )
         if len(body) > MAX_VOICE:
             return error(400, "That was too long: a minute at most.")
@@ -122,12 +128,24 @@ class CodohPhoneApp(PhoneHTTPBase):
             {"ok": True, "text": text, "reply": reply.text, "hang_up": bool(reply.hang_up)}
         )
 
+    def _raw(self, query: dict) -> Response:
+        """A project file as it is, every byte of it: the phone saves it."""
+        folder = desk.known_folder(self.manager, str(query.get("folder") or ""))
+        got = self.manager.whole_file(folder, str(query.get("path") or ""))
+        if not got["ok"]:
+            return error(404, got["error"])
+        how = f"attachment; filename*=UTF-8''{quote(got['name'])}"
+        extra = {**MEDIA_SECURITY, "Content-Disposition": how, "Cache-Control": "no-store"}
+        return Response(200, b"", got["type"], extra, path=got["file"], size=got["size"])
+
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         if self.manager is None:
             return error(400, desk.NO_CODOH)
         terminal_allowed = bool(getattr(self.cfg, "phone_terminal", False))
         try:
             if method == "GET":
+                if route == "/api/codoh/raw":
+                    return self._raw(query)
                 if route not in desk.GETS and not route.startswith("/api/codoh/term/"):
                     return error(404, "Not found.")
                 return answer(desk.get(self.manager, route, query, terminal_allowed))

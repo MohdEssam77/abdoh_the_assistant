@@ -24,7 +24,7 @@ import threading
 import time
 from pathlib import Path
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -95,13 +95,7 @@ class Phones:
         self._written_seen: dict[str, float] = {}
 
     def _read(self) -> list[dict]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError):
-            log.warning("Couldn't read %s; no phones are paired", self.path, exc_info=True)
-            return []
+        data = read_saved(self.path)
         phones = data.get("phones") if isinstance(data, dict) else None
         if not isinstance(phones, list):
             return []

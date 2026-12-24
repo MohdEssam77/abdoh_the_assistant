@@ -1,4 +1,5 @@
 import threading
+import time
 
 from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_block
 
@@ -118,6 +119,34 @@ def test_mic_failure_is_retried():
     run_until(daemon, lambda: daemon.speaker.said)
     assert len(attempts) >= 3
     assert daemon.speaker.said == ["ok"]
+
+
+def test_the_window_is_heard_while_a_mode_runs():
+    """A mode may wait a minute between its actions, or ask something aloud: Stop, Pause and
+    Quit waited for it."""
+    daemon = make_daemon(StubRouter([]))
+    running, go_on = threading.Event(), threading.Event()
+
+    class Modes:
+        def activate(self, name):
+            running.set()
+            go_on.wait(5)
+            return f"{name} mode."
+
+    daemon.modes = Modes()
+    thread = threading.Thread(target=daemon.serve_requests, daemon=True)
+    thread.start()
+    daemon.bus.request("mode", "Movie")
+    assert running.wait(5)
+    daemon.bus.request("pause")
+    for _ in range(300):
+        if daemon.paused:
+            break
+        time.sleep(0.01)
+    assert daemon.paused and not go_on.is_set()
+    go_on.set()
+    daemon.stop()
+    thread.join(5)
 
 
 def test_paused_ignores_voice_requests():
@@ -453,12 +482,29 @@ def test_automatic_going_back_is_shown_and_a_kept_chain_adopts_new_settings():
     history = [e for e in bus.pending_events() if e[0] == "history"]
     assert history == [("history", "Abdoh: Claude answers again.")]
 
+    asked = []  # housekeeping looks whether the first one is back, more so while you use Abdoh
+    router.brain = type("Chain", (), {"look_again": lambda self, used: asked.append(used)})()
+    daemon._housekeeping_tick()
+    daemon._last_exchange = time.monotonic() - 60
+    daemon._housekeeping_tick()
+    assert asked == [False, True]
+
     old = ChainBrain(["code", "chatgpt"], lambda a: None)
     new = ChainBrain(["code", "chatgpt"], lambda a: None)
     router.brain = old
     daemon._use_brain(new)
     assert router.brain is old and old._make is new._make
     assert old.on_switch is None  # not connected again: it was already
+
+
+def test_housekeeping_rings_what_slept_with_the_computer():
+    rang = []
+    router = StubRouter([])
+    late = [type(name, (), {"ring_overdue": lambda self: rang.append(type(self).__name__)})()
+            for name in ("Timers", "Reminders")]  # fmt: skip
+    router.computer = type("Computer", (), {"timers": late[0], "_reminders": late[1]})()
+    make_daemon(router)._housekeeping_tick()
+    assert rang == ["Timers", "Reminders"]
 
 
 def test_no_claude_is_reported():

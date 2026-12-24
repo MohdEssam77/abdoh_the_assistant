@@ -385,6 +385,69 @@ def test_stopped_while_opening_closes_the_page(tmp_path):
     assert made[0].closed and app._tab is None
 
 
+def test_a_linked_apps_page_is_opened_again(tmp_path, monkeypatch):
+    """No internet yet when the computer started: WhatsApp stayed "Couldn't open" until Abdoh
+    was restarted. The same when its page died."""
+    from abdoh.chat_apps import web
+
+    monkeypatch.setattr(web, "REOPEN_SECONDS", (0.01,))
+    monkeypatch.setattr(web, "LOOK_SECONDS", 0.01)
+    monkeypatch.setattr(web, "LOOKS_FAILED", 2)
+    online, tabs, refused = {"now": False}, [], []
+
+    def state(arg):
+        if not online["now"]:
+            raise RuntimeError("Target crashed")
+        return "linked"
+
+    def opener(*args):
+        if not online["now"]:
+            refused.append(1)
+            raise RuntimeError("net::ERR_INTERNET_DISCONNECTED")
+        tabs.append(FakeTab(FakePage({"state": state, "chats": [], "watch": True})))
+        return tabs[-1]
+
+    def wait_for(done):
+        end = time.monotonic() + 5
+        while not done() and time.monotonic() < end:
+            time.sleep(0.005)
+        assert done()
+
+    app = WebChatApp(WHATSAPP, opener, tmp_path)
+    hub = ChatApps(tmp_path, {"whatsapp": lambda: app})
+    hub._settings["whatsapp"].linked = True
+    hub.start()
+    wait_for(lambda: len(refused) >= 2)
+    assert "trying again" in hub.view()[0]["words"]
+    with pytest.raises(ChatAppError, match="keep trying"):
+        hub.ready("whatsapp")
+    online["now"] = True
+    wait_for(lambda: app.status() == LINKED)
+    online["now"] = False  # its page dies
+    wait_for(lambda: tabs[0].closed)
+    online["now"] = True
+    wait_for(lambda: app.status() == LINKED and len(tabs) == 2)
+    hub.close()
+    app._thread.join(5)
+    assert not app._thread.is_alive() and tabs[1].closed
+
+
+def test_a_page_that_couldnt_open_to_link_waits_for_the_button(tmp_path):
+    asked = []
+
+    def opener(*args):
+        asked.append(1)
+        raise RuntimeError("net::ERR_INTERNET_DISCONNECTED")
+
+    app = WebChatApp(WHATSAPP, opener, tmp_path)
+    hub = ChatApps(tmp_path, {"whatsapp": lambda: app})
+    hub.understood("whatsapp")
+    for times in (1, 2):
+        hub.link("whatsapp")
+        app._thread.join(5)
+        assert len(asked) == times and hub.view()[0]["words"] == "Couldn't open"
+
+
 def test_reading_tells_a_group_from_a_person(tmp_path):
     app, _ = web_app(tmp_path, {
         "current": {"name": "Football Group", "kind": "group", "composer": True},

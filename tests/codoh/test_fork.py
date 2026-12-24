@@ -156,3 +156,38 @@ def test_each_agent_asks_for_its_own_fork(tmp_path):
     agy._prepare(Acp())
     assert Acp.forked == ["g-1"] and agy.session_id == "g-2" and not agy.fork
     assert {"type": "session", "id": "g-2"} in events
+
+
+def test_going_back_to_before_a_clear_the_agent_knows_the_past_again(world):
+    world.gemini = True
+    cid = world.new_chat(account="gemini")  # it can't cut its session: it gets a summary
+    reply(world, cid, "make it blue")
+    reply(world, cid, "add a footer")
+    assert world.codoh.clear(cid)["ok"]
+    assert "Did:" not in reply(world, cid, "now the header").sent[-1]  # /clear: nothing before
+    footer = items_of(world.codoh, cid, "user")[1]["id"]
+    back = world.codoh.rewind(cid, footer)
+    assert back["ok"]
+    assert world.codoh.rewind_undo(cid, back["undo"])["ok"]
+    assert world.codoh._chat(cid).data["fresh_at"] > 0  # cleared again, as it was
+    assert world.codoh.rewind(cid, footer)["ok"]
+    told = reply(world, cid, "add a menu").sent[-1]
+    assert "Did: make it blue" in told and "footer" not in told
+
+
+def test_a_fork_starts_after_the_last_clear_in_it(world):
+    world.gemini = True
+    cid = world.new_chat(account="gemini")
+    reply(world, cid, "make it blue")
+    world.codoh.clear(cid)
+    reply(world, cid, "add a footer")
+    world.codoh.clear(cid)
+    reply(world, cid, "now the header")
+    footer = items_of(world.codoh, cid, "user")[1]["id"]
+    fid = world.codoh.fork(cid, footer)["chat"]["id"]
+    fork = world.codoh._chat(fid)
+    assert fork.items[fork.data["fresh_at"]].get("cleared")
+    world.codoh._chat(fid).data["sessions"] = {}
+    fork.data.pop("handoff", None)
+    told = reply(world, fid, "add a menu").sent[-1]
+    assert "Did: add a footer" in told and "make it blue" not in told

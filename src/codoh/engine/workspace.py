@@ -6,11 +6,14 @@ a link or tree request can never read files outside the workspace.
 
 from __future__ import annotations
 
+import codecs
+import mimetypes
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
+from abdoh_core.files import decode
 from codoh.engine import git as codoh_git
 
 IGNORE_DIRS = frozenset(
@@ -125,7 +128,7 @@ def stamps(folder: Path, rels: list[str], file: str = "", outside: bool = False)
     if str(file or "").strip():
         target = codoh_git.inside(root_resolved, str(file))
         if target is None and outside:
-            target = outside_file(str(file))
+            target = outside_file(str(file), root_resolved)
         try:
             if target is not None and target.is_file():
                 st = target.stat()
@@ -325,19 +328,28 @@ def list_paths(folder: Path) -> dict:
             "truncated": truncated}  # fmt: skip
 
 
-def outside_file(path: str) -> Path | None:
+def outside_file(path: str, root: Path) -> Path | None:
     """A full path to a file outside the project (an agent wrote a note in its own folder):
     the computer's Preview may show it, marked as outside; the phone never asks for it."""
     raw = str(path or "").strip().strip('"').strip("'")
     if raw.lower().startswith("file:///"):
         raw = raw[8:]
-    if not raw or not Path(raw).is_absolute():
+    if not raw or not Path(raw).is_absolute() or codoh_git.far(Path(raw), root):
         return None
     try:
         target = Path(raw).resolve()
     except OSError:
         return None
     return target if target.is_file() else None
+
+
+def _text(raw: bytes) -> str | None:
+    """What a file says, whatever wrote it (UTF-8, PowerShell's UTF-16, an old editor's own
+    letters), or None when it isn't text."""
+    utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    if b"\0" in raw[:4096] and not utf16:
+        return None
+    return decode(raw).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def read_file_preview(
@@ -354,9 +366,9 @@ def read_file_preview(
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
     target = resolve_inside(root_resolved, path)
-    external = target is None and outside and outside_file(path) is not None
+    external = target is None and outside
     if external:
-        target = outside_file(path)
+        target = outside_file(path, root_resolved)
     if target is None:
         return {"ok": False, "error": "That file is outside this project folder."}
     if not target.is_file():
@@ -370,7 +382,8 @@ def read_file_preview(
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
 
-    if b"\x00" in raw[:4096]:
+    text = _text(raw[:MAX_PREVIEW_BYTES])
+    if text is None:
         return {
             "ok": True,
             "path": rel_posix,
@@ -387,11 +400,9 @@ def read_file_preview(
             "lines": [],
         }
 
-    byte_truncated = len(raw) > MAX_PREVIEW_BYTES
-    if byte_truncated:
-        raw = raw[:MAX_PREVIEW_BYTES]
-    text = raw.decode("utf-8", errors="replace")
-    all_lines = text.splitlines()
+    all_lines = text.split("\n")  # not splitlines: it ends a line at a form feed too, git doesn't
+    if not all_lines[-1]:
+        all_lines.pop()
     total = len(all_lines)
     focus = max(1, min(int(line or 1), total)) if total else 0
     return {
@@ -402,7 +413,7 @@ def read_file_preview(
         "external": external,
         "binary": False,
         "size": size,
-        "truncated": byte_truncated,
+        "truncated": len(raw) > MAX_PREVIEW_BYTES,
         "start": 1,
         "end": total,
         "total": total,
@@ -411,14 +422,23 @@ def read_file_preview(
     }
 
 
+def _command(exe: str, args: list[str]) -> list[str] | str:
+    """How to start a program. VS Code's `code` is a batch file: cmd reads its line, and takes
+    an & in a name ("R&D") as the end of the command unless the name is in quotes."""
+    if not exe.lower().endswith((".cmd", ".bat")):
+        return [exe, *args]
+    return " ".join(f'"{part}"' for part in [exe, *args])  # a Windows name has no " in it
+
+
 def open_in_editor(
     folder: Path,
     path: str = "",
     line: int = 0,
     open_path=None,
+    outside: bool = False,
 ) -> dict:
     """Open `folder` (or a specific `path` inside it, optionally at `line`) in VS Code / Cursor,
-    falling back to the OS file explorer."""
+    falling back to the OS file explorer. With `outside`, a full path elsewhere too."""
     root = Path(folder)
     if not root.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
@@ -427,6 +447,8 @@ def open_in_editor(
     is_file = False
     if str(path or "").strip():
         resolved = resolve_inside(root_resolved, path)
+        if resolved is None and outside:
+            resolved = outside_file(path, root_resolved)
         if resolved is None or not resolved.exists():
             return {"ok": False, "error": "That file wasn't found in this project."}
         target = resolved
@@ -437,14 +459,10 @@ def open_in_editor(
         exe = shutil.which(name)
         if not exe:
             continue
-        cmd = [exe]
-        if is_file and line_no > 0:
-            cmd.extend(["--goto", f"{target}:{line_no}"])
-        else:
-            cmd.append(str(target))
+        args = ["--goto", f"{target}:{line_no}"] if is_file and line_no > 0 else [str(target)]
         try:
             subprocess.Popen(  # noqa: S603 - the user's own editor, their own workspace
-                cmd,
+                _command(exe, args),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             return {"ok": True, "editor": "VS Code" if name == "code" else "Cursor"}
@@ -471,6 +489,7 @@ IMAGE_TYPES = {
     ".ico": "image/x-icon",
     ".avif": "image/avif",
 }
+MAX_WHOLE_BYTES = 200 * 1024 * 1024  # a file saved to the phone
 
 
 def read_document(folder: Path, path: str, outside: bool = False) -> dict:
@@ -480,9 +499,9 @@ def read_document(folder: Path, path: str, outside: bool = False) -> dict:
         return {"ok": False, "error": "That folder doesn't exist."}
     root_resolved = root.resolve()
     target = resolve_inside(root_resolved, path)
-    external = target is None and outside and outside_file(path) is not None
+    external = target is None and outside
     if external:
-        target = outside_file(path)
+        target = outside_file(path, root_resolved)
     if target is None:
         return {"ok": False, "error": "That file is outside this project folder."}
     if not target.is_file():
@@ -492,10 +511,10 @@ def read_document(folder: Path, path: str, outside: bool = False) -> dict:
             raw = fh.read(MAX_DOC_BYTES + 1)
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
-    if b"\x00" in raw[:4096]:
+    text = _text(raw[:MAX_DOC_BYTES])
+    if text is None:
         return {"ok": False, "error": "That isn't a text file."}
     cut = len(raw) > MAX_DOC_BYTES
-    text = raw[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
     where = str(target) if external else target.relative_to(root_resolved).as_posix()
     return {"ok": True, "path": where, "text": text, "truncated": cut, "external": external}
 
@@ -522,3 +541,20 @@ def read_image(folder: Path, path: str) -> dict:
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that picture: {e.strerror or e}"}
     return {"ok": True, "url": f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"}
+
+
+def whole_file(folder: Path, path: str) -> dict:
+    """A project file as it is, for the phone to save: {ok, file, name, type, size}."""
+    root = Path(folder).resolve()
+    target = resolve_inside(root, path)
+    if target is None or not target.is_file():
+        return {"ok": False, "error": "That file wasn't found in this project."}
+    try:
+        size = target.stat().st_size
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't read that file: {e.strerror or e}"}
+    if size > MAX_WHOLE_BYTES:
+        return {"ok": False, "error": f"That file is too big for the phone ({size >> 20} MB)."}
+    kind = IMAGE_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0]
+    kind = kind or "application/octet-stream"
+    return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}

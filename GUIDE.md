@@ -260,8 +260,9 @@ back to its old, simple window.
   check on?", "what commands do I have?". Claude is told Abdoh's version, models, voices and
   settings, your modes, commands and lamps, and with every message the mode that's on. It
   can't change settings itself, but says where they are.
-- **Only today's conversation**: the chat in the window starts empty every day. The log file
-  (which also has what you said) keeps today's and yesterday's only.
+- **Only today's conversation**: the chat in the window starts empty every day, at 4 in the
+  morning (so a talk that goes past midnight isn't cut in two). The log file (which also has what
+  you said) keeps today's and yesterday's only.
 - **It keeps you posted**: before slow work Claude says so ("Let me look that up"), the window
   shows what it's doing ("Searching the web…"), and after a few quiet seconds Abdoh says it's
   still on it.
@@ -399,6 +400,15 @@ needs to. Before it deletes or overwrites anything, it says what it will do and 
 answer "yes" (no wake word needed). Deleted files go to the Recycle Bin. Abdoh can mishear you,
 so listen to what Claude says it's about to do. `claude.allow_files: false` turns this off.
 
+**One request, several steps.** "Remind me half an hour before the dentist", "put this in my
+calendar", "is there time for this on Thursday?": Abdoh looks in your mail, calendar or chats, or
+at your screen, and then does what you asked for. After it has read someone else's words, the
+everyday things (a reminder, a timer, music, the lamps) are simply done; opening a link,
+remembering something, sending a file to your phone, watching for something, Codoh and its browser
+wait for your yes ("Should I open dhl.de?"), and settings, commands and your mouse are left alone
+until you ask once more: a text in an email could be asking for them. When something you asked for
+wasn't done, Abdoh says so.
+
 **Gmail, Google Calendar and your other connectors.** Connect them to your Claude account at
 claude.ai → Settings → Connectors (each person connects their own). Abdoh lets Claude use the
 ones switched on under **Permissions → Your connected services** (Gmail and Google Calendar by
@@ -432,9 +442,10 @@ conversation: Abdoh keeps a short list of those requests in `repeats.json` in it
 **Abdoh remembers the day.** Whichever AI answers, it knows today's conversation: "and what
 about tomorrow?", or ten minutes later "what did the SSD analysis say?". Abdoh gives the AI the
 day's exchanges (the newest that fit), also after a restart when conversations are kept, and a
-new day starts afresh. Claude Code keeps the conversation itself and gets the day when it starts
-a new one. With memory off, only a follow-up within `claude.followup_seconds` of an answer gets
-the previous question and answer.
+new day starts afresh. Claude Code and the Gemini plan keep the conversation themselves and get the
+day when they start a new one, when they take over for another AI in the middle of a request, and
+when another one answered meanwhile. With memory off, only a follow-up within
+`claude.followup_seconds` of an answer gets the previous question and answer.
 
 **When Claude asks you something** ("Which city?"), just answer: after a question Abdoh plays
 the listening chime and listens for about 5 seconds, no wake word needed. If you say nothing, it
@@ -461,7 +472,7 @@ answers** starts with the plans you already pay for (Claude account, ChatGPT pla
 then the pay-per-use keys (Claude API key, OpenRouter, Gemini API key); the arrows change it (`claude.order`), and an
 account that isn't connected is greyed and skipped. The first one that can answer does. When it
 can't, before it said anything, the next one answers the same request and Abdoh says so once:
-"Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers for now". The one that
+"Claude's limit is used up until 8:50 PM, so your ChatGPT plan answers until then". The one that
 failed rests, then it's asked first again:
 
 | What went wrong | It rests |
@@ -477,8 +488,13 @@ failed rests, then it's asked first again:
 Other problems (a reply cut off in the middle, say) don't switch: nothing switches in the middle
 of an answer. When every account rests, they're all tried anyway, in order. **Only <one>**
 never switches. **Go on to the next one** off (`claude.fallback: false`) makes Automatic use
-only the first connected account. The side line and the phone say who answers now, and when
-the first one is back the chat shows "Claude answers again".
+only the first connected account. The side line and the phone say who answers now.
+
+**It goes back by itself**, also while nobody asks anything: at the minute its limit resets, the
+chat shows "Claude answers again". An account that didn't say when it works again is tried with a
+tiny question after its rest (at most every 10 minutes, while you used Abdoh in the last two
+hours), and one whose limit lasts for days is tried each hour, in case it's lifted early. So
+"answers again" is only said when it's true.
 
 A pasted key is checked before it's saved: a key with a space or a character keys don't have is
 refused, and a key the service rejects isn't kept. When the service can't be reached to check it,
@@ -492,9 +508,10 @@ always use the key.
 **Or OpenRouter**: one key from https://openrouter.ai/keys for Claude, GPT, Gemini, Llama and
 hundreds more, paid from your OpenRouter credits. Paste it in the AI card (Settings) and pick
 the model there (searchable, with prices and which ones see images; **Auto** lets OpenRouter
-choose). Like an API key, Abdoh's actions (lamps, apps, modes...) and looking at the screen work,
-Gmail and Calendar don't, your files and the web go through the model's agent (see **Tools
-for every account** below), and only the last exchange is remembered. Smaller models may follow Abdoh's actions less reliably than Claude. In
+choose). Like an API key, Abdoh's actions (lamps, apps, modes, the mail and calendar you connect to
+Abdoh...) and looking at the screen work, your files and the web go through the model's agent (see
+**Tools for every account** below), and it's told today's conversation with each request. Smaller
+models may follow Abdoh's actions less reliably than Claude. In
 `.env`: `OPENROUTER_API_KEY=...`; `claude.backend: openrouter` always uses it.
 
 **Pictures made by AI** (with an OpenRouter key, whichever AI answers): "make me a picture of
@@ -517,11 +534,11 @@ computer); choose your account and allow Abdoh to use your plan. The card then s
 account, a **ChatGPT model** to pick (the ones your plan allows here), **Test**, **Reconnect**,
 **Disconnect** and **Manage usage** (your ChatGPT settings). Choose **Only my ChatGPT plan**
 under **Which one answers** to use it instead of Claude (`claude.backend: chatgpt`); Automatic uses it
-in its place in your order. Like an API key, Abdoh's actions and looking
-at the screen (with a model that sees images) work; Gmail and Calendar don't, your files and the
-web go through Codex (see **Tools for every account** below), and only the last exchange is
-remembered. For coding in
-Codoh, your plan works through Codex, which signs in on its own (see Codoh below).
+in its place in your order. Like an API key, Abdoh's actions (also the mail and calendar you
+connect to Abdoh) and looking at the screen (with a model that sees images) work, your files and the
+web go through Codex (see **Tools for every account** below), and it's told today's conversation
+with each request. For coding in Codoh, your plan works through Codex, which signs in on its own
+(see Codoh below).
 - **When Claude's limit runs out**, your ChatGPT plan takes over by itself in Automatic (the
   next one in your order, see above), and Claude answers again once its limit resets.
 - Your plan's limits apply: for ChatGPT Plus the five-hour limit is shared with ChatGPT itself
@@ -542,8 +559,9 @@ Codoh, your plan works through Codex, which signs in on its own (see Codoh below
   rights; it puts `agy` in `%LOCALAPPDATA%\agy`), then **Sign in with Google** opens Google's page
   in your browser (if Antigravity can't do that by itself, it opens in a window of its own: sign
   in there). Antigravity keeps the sign-in itself (Windows' Credential Manager); Abdoh never sees
-  it. Each request is a new Antigravity session, and Antigravity does it as the agent it is:
-  it searches the web or works with your files when the request needs it (in your home folder,
+  it. One Antigravity session keeps your conversation (a new one after 25 quiet minutes or 20
+  requests, which is told what you talked about today), and Antigravity does each request as the
+  agent it is: it searches the web or works with your files when it needs to (in your home folder,
   or only in the folders under Settings → AI), its approvals answered by Abdoh's switches (the
   web, your files), and it answers with Abdoh's instructions, Abdoh's actions included. Google's
   terms allow running its own CLI from another app this way, but not using it as a bare model
@@ -724,7 +742,16 @@ In the cloud the chat's agent works on its maker's computers, with your own plan
    public repository that copy is public too.**
 2. The agent starts there and works on. Close Codoh or turn the computer off if you like: Codoh
    picks the task up again when it's opened.
-3. When its work is back, the card offers **Bring back** (the changes go into your folder,
+3. **What it asks comes to you.** While it waits the chat says **Needs you**, and your phone and
+   Abdoh say so too, like for a chat on your computer. Antigravity's questions are cards you answer
+   in the chat, also from the phone (the chat's mode answers them where it can). Where Claude's
+   cloud waits for something only claude.ai can show, the card says what and opens it. When
+   nothing was heard for half an hour, the card says that too.
+4. The agent ends every turn with an answer, which shows in the chat, also when it changed no
+   files. It travels as the message of a last commit on the temporary branch, so whoever sees the
+   project on GitHub can read it there. A question in it becomes a card: your answer goes on in
+   the same task.
+5. When its work is back, the card offers **Bring back** (the changes go into your folder,
    uncommitted: look them over in Changes), **Open a pull request**, and the task's own page. If
    you changed the same lines meanwhile, nothing is put in and the card names the branch.
 
@@ -732,9 +759,11 @@ More messages go on in the same task until you bring its work back. The temporar
 GitHub until you delete it. Steps with several models always run on your computer.
 
 A new cloud task takes the chat's choices that its agent has there: Claude Code its model, effort
-and mode (Full access isn't allowed in Claude's cloud, so it starts as Auto-edit, which runs
-commands too), Codex its model, Antigravity its model and effort. Follow-ups in the same task keep
-the settings it started with. **Stop** stops an Antigravity task. Claude Code's and Codex's cloud
+and mode, Codex its model, Antigravity its model, effort and mode. The agent works on a copy there,
+and nothing reaches your folder before **Bring back**: so Claude Code works without asking in every
+mode (as Auto-edit, which runs commands too), and with **Plan** all of them only make a plan. What
+Antigravity asks for is allowed by itself with Full access, and changes to files with Auto-edit too.
+Follow-ups in the same task keep the model and effort it started with. **Stop** stops an Antigravity task. Claude Code's and Codex's cloud
 tasks can't be stopped from Codoh: the Stop button becomes **Stop on claude.ai** (or ChatGPT),
 which opens the task's page. Abdoh can
 do all of it too: "run this Codoh chat in the cloud", "bring back the cloud's changes", "make a
@@ -747,9 +776,9 @@ when all is well on this PC but Codoh can't see whether GitHub is connected ther
 
 | Agent | Set up | Good to know |
 |---|---|---|
-| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
-| Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | its answer shows in the chat |
-| Antigravity | finish its first questions and sign in, in the window Codoh opens | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
+| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | stop it on claude.ai |
+| Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | it also streams what it does |
+| Antigravity | finish its first questions and sign in, in the window Codoh opens | its terminal runs hidden while Codoh waits. Its own rules decide what it asks: to be asked less, see Settings → Permissions → **Remote** in Antigravity (a rule under *Ask* there wins over its Turbo mode). It allows a few running cloud tasks at once |
 
 The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
 cloud runs here, and the chat says why.
@@ -1002,7 +1031,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   after); **Change** under a message moves it, **Stop & send** stops and sends it. A message
   written while an approval waits goes with your Allow or Deny. Queued messages are numbered:
   edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Stop**
-  keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**). By voice it's the same
+  keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**), and so does closing or
+  updating Codoh. By voice it's the same
   ("tell Codoh to also run the linter"), and Abdoh says where it went.
 - **Tell Abdoh what Codoh should do**: "make a new chat in my portfolio folder and tell it to
   add a dark mode", "open the weather app folder in Codoh", "make a folder called space game in
@@ -1042,6 +1072,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   offers **Pull, then push**, a pull blocked by your changes offers **Stash, pull, put back**.
   The branch button switches or creates branches. Codoh never force-pushes or hard-resets, and
   pull follows your repo's own setting.
+- **A chat in one folder of a repository** (`web/` of a project) shows and commits the whole
+  repository, as git does; a file above that folder opens marked as outside the project.
 - **History** shows the commit graph: lanes and colours per branch, branch and tag labels,
   search by message, author or hash, and more as you scroll. Click a commit for its message,
   files and each file's diff.
@@ -1438,8 +1470,8 @@ keys, card numbers or health details unless you explicitly ask.
 - **Remember things about me** (`memory`) on that page: off, nothing new is kept and nothing is
   sent to Claude; what's there stays until you delete it.
 - It lives in `memory.yaml` in Abdoh's data folder, on this computer, and goes to Claude with
-  your requests like everything else. A new memory reaches Claude's next conversation (the one
-  that's open already knows, it just saved it).
+  your requests like everything else. What you add on the page counts from your next words on
+  (the same goes for a service you connect, a chat app you link, or a new role or mode).
 - "Remember that" is Claude's to understand: after it **did** something, the steps become a
   command; after you told it something, it's remembered; when it could be either, it asks.
 - While memory is on, requests that took several actions are noted in `repeats.json`, so Abdoh
@@ -1526,7 +1558,9 @@ the routines found comes as one summary. When a site wants you to sign in again,
 pauses and tells you once: press **Sign in again**, sign in, close the window, and it goes on.
 While the window is open on a site's profile, its checks wait. Routines are listed on the Browser
 page (**Check now**, **Pause**, **Delete**), or say "what are my routines?", "pause the CMS
-routine". "What are my deadlines?" is answered from what they last saw. Kept in
+routine". A daily or weekly routine that couldn't run (no internet, your AI's limit used up) is
+tried again when the limit resets, or half an hour, two and six hours later, instead of a day or a
+week later; if that doesn't help either, Abdoh tells you why. "What are my deadlines?" is answered from what they last saw. Kept in
 `routines.yaml` and `routines/state/`; "tell me when..." watches stay as they were.
 
 **Add a routine.** On the Browser page, **Add a routine** opens the same dialog as **Edit**: what
@@ -1558,12 +1592,15 @@ report. The report is said in a sentence, shown whole in the chat, and saved in
 report** opens the latest.
 
 - An email it may not send becomes a **draft** in your mail, to read and send yourself.
-- Anything else it may not do **waits for your OK**: the routine's card lists it (**Do it**,
+- Anything else it may not do **waits for your OK** (also a step that submits or sends
+  something on a site set to **Ask first**): the routine's card lists it (**Do it**,
   **Skip**, **Do all**), or say "send the messages the buyers routine is holding" / "skip them".
-  What waits is kept until Abdoh closes; the report keeps the list.
+  What waits is kept, also when Abdoh is restarted, until you decide or the routine's next run
+  replaces it.
 - What it reads (web pages, emails, messages) never lets it do more than you allowed.
 - It remembers what earlier runs found and did ("wrote to Acme's CEO"), so it doesn't repeat
-  itself. "What did the buyers routine find?" shows its last report.
+  itself. When the AI's limit runs out halfway, you hear what was done and what waits, and it goes
+  on from there when the limit resets. "What did the buyers routine find?" shows its last report.
 - A task runs at most hourly, each on its own (the routines that only watch don't wait for it);
   **Run now** tries one before its first time comes. With an AI that has no tools of its own
   (ChatGPT plan, API keys), its account's agent does the web part.
@@ -1651,7 +1688,8 @@ device.
   back**. When it ends (at the time you gave, or "I'm back"), Abdoh tells you who got it. It works
   only while Abdoh runs.
 - A linked app that needs you (its phone offline, signed out, a page Abdoh no longer knows after
-  an update by WhatsApp) says so on its card, and Abdoh tells you.
+  an update by WhatsApp) says so on its card, and Abdoh tells you. When there's no internet (just
+  after the computer started, say), Abdoh keeps trying by itself.
 - Signal, Messenger and Discord aren't offered: none has a web app Abdoh could use safely.
 - **Unlink** signs Abdoh's browser out and deletes its profile; also remove it from your phone's
   linked devices.
@@ -2133,6 +2171,10 @@ the size and SHA-256 GitHub lists for it. Then Abdoh closes, a small helper inst
 (no windows, nothing to click, your choices like starting at sign-in kept) and opens the new
 Abdoh. If the download fails, **Try again**. Run from source, update with `git pull`.
 
+Codoh does the same: when a newer version is out, **Update to …** shows under its name and in its
+menu, and **Settings → General** installs it (**Look for updates** there switches the checking
+off). Both apps go on checking while they stay open.
+
 ### The download pages
 
 `docs/index.html` is Abdoh's download page: a **Download for Windows** button that always gets
@@ -2323,6 +2365,11 @@ hear me?" or "check your logs, did anything go wrong today?", and Claude reads t
 time, with how Abdoh is meant to work, and explains it (Permissions → **Read its own log**,
 `claude.allow_logs`). **Ask Abdoh what happened** under the log asks it for you.
 
+**"My settings file was damaged", or a list is empty.** Abdoh and Codoh start without a file they
+can't use, and keep it beside the new one: look for `config.yaml.damaged-<date>`,
+`routines.yaml.damaged-<date>`, ... in `%APPDATA%\Abdoh` (Codoh: `%APPDATA%\Codoh`). To use it
+again, quit the app, repair it and give it its old name back.
+
 **Abdoh doesn't wake up.** The window's `Wake word:` line shows which engine is used. With your
 openWakeWord model, lower `wake_word_threshold`. If it says **Hotkey only**, the model couldn't
 start: the log says why. `python -m abdoh listen-once` should print your request.
@@ -2426,9 +2473,10 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
   is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
   speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
   speed comes from short answers and the instant ones above.
-- **Cloud tasks are tried for real only with Claude Code, and only once.** On 2026-12-20 a small
-  task went all the way: the copy, the work, its push, and **Bring back** into another checkout.
-  Follow-ups in the same task, Codex and Antigravity are tested only with stand-ins.
+- **Codex's cloud isn't tried for real yet**, only with stand-ins. Claude Code's and Antigravity's
+  are (2026-12-24, Claude Code 2.1.358, Antigravity CLI 1.6.4): a task, its answer, a question
+  answered from Codoh, and a follow-up in the same task; Antigravity also with a question that
+  waited while Codoh was closed.
 - **Claude may say its GitHub app isn't installed although GitHub lists it.** Earlier tries stopped
   there. On claude.ai open Settings → Connectors → GitHub and choose the repository under **Check
   repository status**, then try again. The next try after that worked; whether the check itself

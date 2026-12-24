@@ -487,9 +487,48 @@ def test_the_whole_day_is_context_and_a_new_day_starts_afresh(learning):
     prompt = router.brain.asked[2][0]
     assert "[09:00] User: what's the weather in Cairo?" in prompt
     assert "Abdoh: It's sunny in Cairo." in prompt and "[09:30] User: tell me a joke" in prompt
-    now[0] += timedelta(days=1)
+    now[0] = datetime(2026, 12, 9, 1, 0)  # after midnight, still the same evening
+    text_of(router.handle("and one more joke"))
+    assert "[09:30] User: tell me a joke" in router.brain.asked[-1][0]
+    now[0] = datetime(2026, 12, 9, 4, 0)
     text_of(router.handle("tell me about Paris"))
-    assert router.brain.asked[3][0] == "tell me about Paris"  # a new day
+    assert router.brain.asked[-1][0] == "tell me about Paris"  # a new day
+
+
+def test_a_deleted_conversation_isnt_told_to_the_ai(learning):
+    router, _, _ = learning
+    forgot = []
+    router.brain = FakeBrain(["Okay."])
+    router.brain.forget = lambda: forgot.append(True)
+    text_of(router.handle("my code is 1234"))
+    router.forget_today()
+    text_of(router.handle("what's my code?"))
+    assert router.brain.asked[1][0] == "what's my code?" and forgot == [True]
+
+
+def test_the_next_ai_is_told_the_day_in_the_middle_of_a_request(learning):
+    from abdoh.claude.chain import ChainBrain
+    from abdoh.claude.code import limit_error
+
+    class Keeps(FakeBrain):
+        remembers = True
+
+    router, _, _ = learning
+    claude, gemini = Keeps(["It's sunny in Cairo."]), FakeBrain(["Rain tomorrow."])
+    router.brain = ChainBrain(["code", "gemini"], {"code": claude, "gemini": gemini}.get)
+    router.brain.catch_up = router.today_note
+    text_of(router.handle("what's the weather in Cairo?"))
+
+    def used_up(prompt, image_png=None):
+        raise limit_error(None)
+        yield
+
+    claude.stream = used_up
+    said = text_of(router.handle("and what about tomorrow?"))
+    assert said.endswith("Rain tomorrow.")
+    prompt = gemini.asked[0][0]
+    assert "User: what's the weather in Cairo?\nAbdoh: It's sunny in Cairo." in prompt
+    assert prompt.endswith("and what about tomorrow?")
 
 
 # ----- Claude asks to look at the screen -----
@@ -557,6 +596,27 @@ def test_only_one_look_per_request(tmp_path):
     router, seen = looking_router(tmp_path, brain)
     assert list(router.handle("what's this")) == ["Let me look.", "Still can't tell."]
     assert len(brain.asked) == 2 and seen == ["Looking at your screen"]
+
+
+def test_what_it_may_not_do_isnt_left_as_done(tmp_path):
+    """ "Opening Spotify." with that switched off in the permissions: it isn't opened."""
+    from abdoh.router import REFUSED_SAID
+
+    brain = LookingBrain(first=("ACTION open_app: Spotify\n", "Opening Spotify."))
+    router, _ = looking_router(tmp_path, brain, actions=["timer"])
+    assert list(router.handle("play my music")) == ["Opening Spotify.", REFUSED_SAID]
+
+
+def test_an_earlier_talk_and_the_screen_in_one_request(tmp_path):
+    """It asked for both: only the first was given, the other was dropped without a word."""
+    asks = ("ACTION look: the error\n", "ACTION recall: the error | yesterday\n")
+    brain = LookingBrain(first=asks, second=("One moment.",))
+    brain.replies.append(("It's the same one.",))
+    router, seen = looking_router(tmp_path, brain)
+    said = list(router.handle("is this the error from yesterday?"))
+    assert said == ["One moment.", "It's the same one."]
+    assert seen == ["Remembering", "Looking at your screen"]
+    assert [image for _, image in brain.asked] == [None, None, b"PNG"]
 
 
 def test_no_look_when_the_screen_is_off(tmp_path):

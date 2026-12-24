@@ -9,6 +9,7 @@ import logging
 import re
 from pathlib import Path
 
+from abdoh_core.files import read_bytes, write_bytes
 from abdoh_core.phone.push import _protect, _unprotect  # one DPAPI helper for the suite
 
 log = logging.getLogger(__name__)
@@ -31,18 +32,14 @@ class Vault:
         if not path.exists():
             return {}
         try:
-            found = json.loads(self._unprotect(path.read_bytes()).decode("utf-8"))
+            found = json.loads(self._unprotect(read_bytes(path)).decode("utf-8"))
         except (OSError, ValueError):
             log.warning("Couldn't read the secrets of the connector %s", cid)
             return {}
         return found if isinstance(found, dict) else {}
 
     def put(self, cid: str, secrets: dict) -> None:
-        path = self._path(cid)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(".part")
-        part.write_bytes(self._protect(json.dumps(secrets).encode("utf-8")))
-        part.replace(path)  # never half-written
+        write_bytes(self._path(cid), self._protect(json.dumps(secrets).encode("utf-8")))
 
     def drop(self, cid: str) -> None:
         self._path(cid).unlink(missing_ok=True)

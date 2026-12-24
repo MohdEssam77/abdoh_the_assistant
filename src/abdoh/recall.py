@@ -12,7 +12,7 @@ work out dates: when it did, it said its sums aloud.
 import re
 from datetime import date, timedelta
 
-from abdoh.conversations import WEEKDAYS, Conversations, Exchange, day_label
+from abdoh.conversations import DAY_STARTS, WEEKDAYS, Conversations, Exchange, day_label, day_of
 
 MAX_CHARS = 4_000
 # Per exchange, what Claude gets of each part (the files keep more).
@@ -121,7 +121,9 @@ def _short(text: str, limit: int) -> str:
 
 
 def line(exchange: Exchange, today: date) -> str:
-    when = f"{day_label(exchange.at.date(), today)}, {exchange.at:%H:%M}"
+    when = f"{day_label(day_of(exchange.at), today)}, {exchange.at:%H:%M}"
+    if exchange.at.hour < DAY_STARTS:
+        when += " at night"
     if exchange.role:
         when += f", acting as {exchange.role}"
     you, abdoh = _short(exchange.you, CUT_YOU), _short(exchange.abdoh, CUT_ABDOH)

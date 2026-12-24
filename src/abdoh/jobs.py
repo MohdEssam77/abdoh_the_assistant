@@ -195,6 +195,7 @@ class Pump:
         self._sentences = iter(sentences)
         self._want: queue.Queue = queue.Queue()
         self._got: queue.Queue = queue.Queue()
+        self._back: list = []  # read already, but not used: get() gives it again
         self._local = local  # a threading.local whose `job` is set when it's a job's
         self.job: Job | None = None
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
@@ -234,10 +235,16 @@ class Pump:
         `timeout` seconds."""
         import queue
 
+        if self._back:
+            return self._back.pop(0)
         try:
             return self._got.get(timeout=timeout)
         except queue.Empty:
             return NOTHING
+
+    def give_back(self, item) -> None:
+        """`item` was read ahead and nobody used it: the next get() gives it again."""
+        self._back.append(item)
 
     def close(self, wait: float = 0.0) -> None:
         """Nobody wants the rest: closed once the sentence being read is there; waits up to

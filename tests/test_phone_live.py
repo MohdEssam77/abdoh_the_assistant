@@ -1,7 +1,9 @@
 """The computer's screens on the phone, live, and pictures of the right one (story 155)."""
 
+import sys
 import threading
 import time
+import types
 
 import pytest
 from PIL import Image
@@ -97,9 +99,15 @@ def test_the_grabber_reads_screens_per_monitor_dpi_aware(monkeypatch):
             seen.append("grab")
             return type("Shot", (), {"size": (2, 2), "bgra": bytes(16)})()
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
     monkeypatch.setattr(screen, "per_monitor_dpi", Aware)
+    monkeypatch.setitem(sys.modules, "mss", types.SimpleNamespace(MSS=Sct))
     grabber = live_module.Grabber()
-    grabber._local.sct = Sct()
     assert grabber.monitors() == [MID]
     grabber.grab(MID)
     assert seen == ["in", "out", "in", "grab", "out"]

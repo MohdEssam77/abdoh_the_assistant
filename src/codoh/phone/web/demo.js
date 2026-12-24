@@ -170,6 +170,7 @@
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
+    if (p === "/api/codoh/raw") return new Blob([DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {
       const file = arg("path");
       if (arg("as") === "doc") return { ok: true, text: "# Portfolio\n\nStandalone Codoh Phone PWA demo." };
@@ -208,6 +209,10 @@
       d.running = false;
       return { ok: true };
     }
+    if (p === "/api/codoh/attach") {
+      return { ok: true, attachment: { id: `att${Date.now()}`, name: body.name, rel: "", path: body.name, mime: body.mime, kind: /^image/.test(body.mime || "") ? "image" : "file", size: Math.round((body.data || "").length * 0.75) } };
+    }
+    if (p === "/api/codoh/git" && body.op === "ai_message") return { ok: true, message: "feat: dark mode toggle in Settings" };
     if (p === "/api/codoh/new") {
       const id = `c${CHATS.length + 10}`;
       CHATS.unshift({ id, title: body.text ? body.text.slice(0, 40) : "New chat", folder: body.folder, where: body.folder.split("/").pop(), agent: "claude", account: body.account || "claude", model: body.model || "opus", mode: body.mode || "ask", updated: Date.now() / 1000, running: Boolean(body.text) });

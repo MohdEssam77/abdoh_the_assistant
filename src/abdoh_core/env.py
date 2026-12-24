@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 from pathlib import Path
 
 from dotenv import dotenv_values
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_text, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -21,8 +22,8 @@ MUNSIT_KEY = "MUNSIT_API_KEY"
 def _env_file(app_dir: Path) -> dict:
     path = Path(app_dir) / ".env"
     try:
-        return dotenv_values(path) if path.exists() else {}
-    except (OSError, UnicodeDecodeError) as e:
+        return dotenv_values(stream=io.StringIO(read_text(path))) if path.exists() else {}
+    except OSError as e:
         log.warning("Couldn't read %s: %s", path, e)
         return {}
 
@@ -52,7 +53,7 @@ def save_api_key(env_path: Path, key: str, name: str = ANTHROPIC_KEY) -> None:
     Raises OSError when the file can't be written.
     """
     env_path = Path(env_path)
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    lines = read_text(env_path).splitlines() if env_path.exists() else []
     lines = [ln for ln in lines if ln.split("=", 1)[0].strip() != name]
     lines.append(f"{name}={key.strip()}")
     write_atomic(env_path, "\n".join(lines) + "\n")

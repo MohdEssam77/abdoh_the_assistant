@@ -22,12 +22,13 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from abdoh.claude.chatgpt import _b64url, _escape, _protect, _unprotect, _write
+from abdoh.claude.chatgpt import _b64url, _protect, _unprotect
 from abdoh.config import Config
+from abdoh_core.files import read_bytes, read_text, write_atomic, write_bytes
+from abdoh_core.signin import callback_server
 
 log = logging.getLogger(__name__)
 
@@ -123,18 +124,18 @@ class Account:
 
     def info(self) -> dict:
         try:
-            return json.loads(self._info_path.read_text(encoding="utf-8"))
+            return json.loads(read_text(self._info_path))
         except (OSError, ValueError):
             return {}
 
     def update(self, **changes) -> dict:
         info = {**self.info(), **changes}
-        _write(self._info_path, json.dumps(info, indent=2).encode("utf-8"))
+        write_atomic(self._info_path, json.dumps(info, indent=2))
         return info
 
     def tokens(self) -> dict | None:
         try:
-            return json.loads(self._unprotect(self._tokens_path.read_bytes()))
+            return json.loads(self._unprotect(read_bytes(self._tokens_path)))
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
@@ -142,7 +143,7 @@ class Account:
             return None
 
     def save_tokens(self, tokens: dict) -> None:
-        _write(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
+        write_bytes(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
         self.update(connected=True, scopes=tokens.get("scopes", []))
 
     def clear_tokens(self) -> None:
@@ -240,7 +241,7 @@ class SignIn:
     def start(self) -> str:
         if not set_up():
             raise GoogleError(NOT_SET_UP)
-        self._server = _callback_server(self)
+        self._server = callback_server(self.callback)  # a Desktop client takes any port
         port = self._server.server_address[1]
         self.url = self.authorize_url(port)
         threading.Thread(target=self._server.serve_forever, name="abdoh-google",
@@ -339,27 +340,6 @@ class SignIn:
         except Exception:
             log.info("Couldn't read the Google account's email", exc_info=True)
             return ""
-
-
-def _callback_server(sign_in: SignIn) -> HTTPServer:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - the standard library's name
-            status, words = sign_in.callback(self.path)
-            page = (
-                "<!doctype html><meta charset='utf-8'><title>Abdoh</title>"
-                "<body style='font-family:system-ui;margin:3em'>"
-                f"<h2>Abdoh</h2><p>{_escape(words)}</p></body>"
-            ).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.end_headers()
-            self.wfile.write(page)
-
-        def log_message(self, format, *args) -> None:  # noqa: A002
-            pass  # the request line has the sign-in code in it: never logged
-
-    return HTTPServer(("127.0.0.1", 0), Handler)  # a Desktop client takes any loopback port
 
 
 # ----- the session: fresh tokens, calls, signing out -----

@@ -11,7 +11,7 @@ import logging
 from datetime import date
 from pathlib import Path
 
-from abdoh.config import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -25,13 +25,7 @@ Steps = list[tuple[str, str]]
 
 
 def _load(path: Path) -> list[dict]:
-    try:
-        entries = json.loads(Path(path).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (OSError, ValueError) as e:
-        log.warning("Couldn't read %s (%s): starting it again", path, e)
-        return []
+    entries = read_saved(path)
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
 

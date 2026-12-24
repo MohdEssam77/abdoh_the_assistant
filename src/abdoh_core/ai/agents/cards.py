@@ -207,14 +207,3 @@ def text_of(content) -> str:
             if isinstance(c, dict) and c.get("type") == "text"
         )
     return ""
-
-
-def counts(diff: str) -> tuple[int, int]:
-    """(lines added, lines removed) in a unified diff."""
-    added = removed = 0
-    for line in (diff or "").splitlines():
-        if line.startswith("+") and not line.startswith("+++"):
-            added += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            removed += 1
-    return added, removed

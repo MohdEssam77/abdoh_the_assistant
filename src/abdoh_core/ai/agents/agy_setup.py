@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 INSTALL_URL = "https://antigravity.google/cli/install.ps1"  # Google's official installer
 FOLDER = "agents/agy"
 CHECK_SECONDS = 600.0  # the account and its models are asked again after this
+RETRY_SECONDS = 60.0  # ... and after a check that got no answer
 SIGN_IN_SECONDS = 600.0
 INSTALL_SECONDS = 900.0
 POLL_SECONDS = 5.0
@@ -242,7 +243,11 @@ class AgySetup:
             found = {"signed_in": False, "models": [], "model": "", "error": str(e)}
         number = self._get_version(exe) if not self._version else self._version
         with self._lock:
-            self._account, self._checked_at, self._version = found, self._clock(), number
+            self._checked_at, self._version = self._clock(), number
+            if found.get("error"):  # no answer: ask again soon, and what it said last stays
+                self._checked_at -= CHECK_SECONDS - RETRY_SECONDS
+            if not (found.get("error") and (self._account or {}).get("signed_in")):
+                self._account = found
             if found.get("signed_in"):
                 self._error = ""
         return found

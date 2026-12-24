@@ -147,11 +147,11 @@ class FakeImap:
                 out.append(f" FLAGS ({flags}))".encode())
             return "OK", out
         if command == "STORE":
-            m = here[int(args[0])]
             sign, what, names = args[1][0], args[1][1:], args[2].strip("()").split()
-            target = m["flags"] if what == "FLAGS" else m["labels"]
-            for name in names:
-                (target.add if sign == "+" else target.discard)(name)
+            for m in (here[int(uid)] for uid in args[0].split(",")):
+                target = m["flags"] if what == "FLAGS" else m["labels"]
+                for name in names:
+                    (target.add if sign == "+" else target.discard)(name)
             return "OK", [b""]
         if command in ("MOVE", "COPY"):
             m = here[int(args[0])]
@@ -255,6 +255,27 @@ def test_a_search_in_arabic_goes_as_a_literal():
     assert ("SEARCH", "CHARSET", "UTF-8", "X-GM-RAW", "عشاء") in server.commands
 
 
+def test_a_conversation_is_archived_and_read_whole_in_gmail():
+    mb, server, _, _ = box()
+    for thread in (7, 7, 8):
+        server.add(raw(), thread=thread)
+    everything = server.folders["[Gmail]/All Mail"]
+    mb.modify("1002", [], ["UNREAD"])
+    assert [("\\Seen" in m["flags"]) for m in everything.values()] == [True, True, False]
+    mb.modify("1002", [], ["INBOX"])
+    assert [("\\Inbox" in m["labels"]) for m in everything.values()] == [False, False, True]
+    mb.modify("1001", ["STARRED"], [])  # a star is for one message
+    assert [("\\Flagged" in m["flags"]) for m in everything.values()] == [True, False, False]
+
+
+def test_a_forwarded_email_is_read_whole():
+    mb, server, _, _ = box()
+    text = "See below.\n\n---------- Forwarded message ---------\nFrom: Sam\n\nCode 4471."
+    server.add(raw(subject="Fwd: The door", text=text), thread=7)
+    assert mb.thread("1001")[0]["text"].endswith("Code 4471.")
+    assert "Code 4471." in mb.search("door")[0]["snippet"]
+
+
 def test_html_mail_quotes_and_a_thread():
     mb, server, _, _ = box()
     server.add(raw(text="<p>Hello <b>there</b></p><script>x()</script>", html=True), thread=7)
@@ -316,6 +337,22 @@ def test_a_plain_server_gets_imaps_own_search_words():
     assert imap_search('subject:"the invoice" -is:read bank', when) == (
         ["SUBJECT", '"the invoice"', "NOT", "SEEN", "TEXT", '"bank"'], "")  # fmt: skip
     assert imap_search("") == (["ALL"], "")
+    # every word, wherever it is, not only the two next to each other
+    assert imap_search("invoice march") == (["TEXT", '"invoice"', "TEXT", '"march"'], "")
+    assert imap_search('"door code" -newsletter') == (
+        ["TEXT", '"door code"', "NOT", "TEXT", '"newsletter"'], "")  # fmt: skip
+    assert imap_search("from:anna OR from:sam is:unread") == (
+        ["OR", "FROM", '"anna"', "FROM", '"sam"', "UNSEEN"], "")  # fmt: skip
+    either = (["OR", "FROM", '"anna"', "FROM", '"sam"'], "")
+    assert imap_search("{from:anna from:sam}") == imap_search("from:(anna OR sam)") == either
+    assert imap_search('from:(anna berg) subject:("rent")') == (
+        ["FROM", '"anna berg"', "SUBJECT", '"rent"'], "")  # fmt: skip
+    assert imap_search("(rent OR lease OR flat)") == (
+        ["OR", "OR", "TEXT", '"rent"', "TEXT", '"lease"', "TEXT", '"flat"'], "")  # fmt: skip
+    # what only Gmail knows doesn't keep the rest from being found
+    assert imap_search("from:sam has:attachment label:work") == (["FROM", '"sam"'], "")
+    assert imap_search("filename:pdf at 10:30")[0] == (
+        ["TEXT", '"pdf"', "TEXT", '"at"', "TEXT", '"10:30"'])  # fmt: skip
     assert imap_search("in:inbox فاتورة after:2026/11/01", when) == (
         ["SINCE", "1-Nov-2026", "TEXT"], "فاتورة")  # fmt: skip
 

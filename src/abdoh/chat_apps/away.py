@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from abdoh.chat_apps import APPS, Chat, ChatAppError, ChatApps, Message
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -112,19 +113,16 @@ class Away:
     # ----- kept -----
 
     def _load(self) -> Period | None:
-        try:
-            data = json.loads(self._path.read_text("utf-8"))
+        def parse(text: str) -> Period | None:
+            data = json.loads(text)
             return Period(**data) if data else None
-        except FileNotFoundError:
-            return None
-        except (OSError, ValueError, TypeError):
-            log.warning("Couldn't read %s: no away period", self._path)
-            return None
+
+        return read_saved(self._path, None, parse)
 
     def _save(self) -> None:
         try:
             data = asdict(self.period) if self.period else {}
-            self._path.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
+            write_atomic(self._path, json.dumps(data, indent=1, ensure_ascii=False))
         except OSError:
             log.warning("Couldn't keep the away period", exc_info=True)
         self._on_change(self.view())

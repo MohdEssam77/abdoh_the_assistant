@@ -40,6 +40,7 @@ from abdoh.claude.brain import (
     UNREACHABLE,
     Brain,
     BrainError,
+    added_since,
     image_type,
     stamp,
     system_prompt,
@@ -53,7 +54,6 @@ from abdoh_core.proc import (
     LIMIT,
     NO_WINDOW,
     NOT_SIGNED_IN,
-    _clock,  # noqa: F401
     _exe_name,  # noqa: F401
     _shell_folder,  # noqa: F401
     _version,  # noqa: F401
@@ -229,6 +229,7 @@ class _Session:
     def __init__(self, proc, stderr):
         self.proc = proc
         self.stderr = stderr  # a temporary file with what it printed about errors
+        self.told = ""  # the instructions it has (Abdoh's), as they were when it started
         self.turns = 0
         self.busy = False
         # The request being read from it (see ClaudeCodeBrain._ask and detach):
@@ -461,9 +462,11 @@ class ClaudeCodeBrain(Brain):
             log.error("Couldn't start Claude Code (%s): %s", self.exe, e)
             raise BrainError(START_FAILED, kind=UNREACHABLE) from e
         log.debug("Claude Code started%s", " (raw)" if raw else "")
+        session = _Session(proc, stderr)
         if not raw:
             self._started_with = self._setup()
-        return _Session(proc, stderr)
+            session.told = self._started_with[1]
+        return session
 
     def _take_session(self) -> _Session:
         """The open conversation, or a new one. Marks it busy. While it's busy (work that went
@@ -520,6 +523,11 @@ class ClaudeCodeBrain(Brain):
         if self._keep_warm:
             self.warm_up()  # a fresh, empty one, ready for the next question
 
+    def forget(self) -> None:
+        with self._lock:
+            if self._session is not None:
+                self._session.turns = self.MAX_TURNS  # as if full: the next request starts anew
+
     def warm_up(self) -> None:
         """Start Claude Code now, in the background, so the next question doesn't wait for it."""
 
@@ -545,9 +553,22 @@ class ClaudeCodeBrain(Brain):
 
     # ----- asking -----
 
+    def _added(self, session: _Session) -> str:
+        """What the user connected or changed since this conversation began: it's told now."""
+        if not session.told:
+            return ""
+        now = self.instructions()
+        news, session.told = added_since(session.told, now), now
+        if news:
+            log.info("Told Claude what was added to its instructions")
+        if session is self._session and self._started_with is not None:
+            command, _, seconds = self._started_with
+            self._started_with = (command, now, seconds)  # it knows them: see same_setup
+        return news
+
     def _send(self, session: _Session, prompt: str, image: bytes | None = None) -> None:
         raw = bool(getattr(self._apart, "raw", False))
-        content = prompt if raw else stamp(prompt, state=self.state_now())
+        content = prompt if raw else stamp(self._added(session) + prompt, state=self.state_now())
         if image:  # inline (story 265): no Read tool, no round trip for Claude to see it
             data = base64.standard_b64encode(image).decode("ascii")
             source = {"type": "base64", "media_type": image_type(image), "data": data}

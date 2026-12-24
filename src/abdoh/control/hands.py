@@ -19,6 +19,8 @@ import logging
 import sys
 import time
 
+from abdoh_core.text import whole
+
 log = logging.getLogger(__name__)
 
 # Keys by name, as the AI writes them (key ctrl+s, key tab tab enter), and their virtual codes.
@@ -173,7 +175,7 @@ class Win32Hands:
     # ----- the keyboard -----
 
     def type(self, text: str, stop=None, *, fast: bool = False) -> None:
-        chars = [ch for ch in text if ch != "\r"]
+        chars = [ch for ch in whole(text) if ch != "\r"]
         if fast and len(chars) > 1:
             # Browsers, terminals, and code editors handle small SendInput batches cleanly,
             # cutting long typing bursts (e.g. 240 chars) from ~2.2 s down to <0.1 s while still
@@ -345,9 +347,10 @@ def _api():
                 return MODIFIERS[lower], False
             if len(name) == 1:
                 found = user32.VkKeyScanW(lower if name.isalpha() else name)
-                if found != -1:
+                if found != -1 and not found & 0x600:  # with AltGr (@ on a German keyboard):
                     return found & 0xFF, bool(found & 0x100)
-                # Non-Latin layout (e.g. Arabic): ASCII letters and digits still have fixed VKs.
+                # ... typed as a character. A layout without Latin letters (Arabic): ASCII
+                # letters and digits still have fixed VKs.
                 if name.isascii() and name.isalnum():
                     return ord(name.upper()), False
                 return None, False

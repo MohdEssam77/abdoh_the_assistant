@@ -129,7 +129,18 @@ def appendix(folder: str | Path, text: str) -> str:
     return "\n".join(out)
 
 
-def for_item(found: list[dict]) -> list[dict]:
-    """What the thread keeps of them (to draw them as file chips)."""
-    keys = ("path", "kind", "start", "end", "at", "length")
-    return [{k: m[k] for k in keys} for m in found]
+def for_item(found: list[dict], text: str) -> list[dict]:
+    """What the thread keeps of them (to draw them as file chips), with their places in `text` as
+    the page counts them: there, an emoji is two characters."""
+
+    def units(piece: str) -> int:
+        return len(piece.encode("utf-16-le", "surrogatepass")) // 2
+
+    return [
+        {
+            **{k: m[k] for k in ("path", "kind", "start", "end")},
+            "at": units(text[: m["at"]]),
+            "length": units(text[m["at"] : m["at"] + m["length"]]),
+        }
+        for m in found
+    ]

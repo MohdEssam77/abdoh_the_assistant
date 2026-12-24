@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from codoh.engine import git
+from codoh.engine import git, gitops
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git isn't installed")
 
@@ -64,3 +64,15 @@ def test_a_worktree_and_a_folder_of_repositories(repo, tmp_path):
     holder.mkdir()
     assert git.stamp(holder) == ""  # not a repository
     assert git.stamp(holder, [repo]) == git.stamp(repo)
+
+
+def test_the_header_counts_the_files_changes_lists(repo, tmp_path):
+    (repo / "new").mkdir()
+    for name in ("new/a.txt", "new/b.txt"):  # git's short answer is only "new/"
+        (repo / name).write_text("x\n", encoding="utf-8")
+    (repo / "a.txt").write_text("two\n", encoding="utf-8")
+    run(repo, "add", "a.txt")
+    (repo / "a.txt").write_text("three\n", encoding="utf-8")  # staged, and changed again
+    status = gitops.do(repo, tmp_path, "status")
+    assert len(status["staged"]) == len(status["unstaged"]) == 1 and len(status["untracked"]) == 2
+    assert git.info(repo)["changed"] == status["changed"] == 3

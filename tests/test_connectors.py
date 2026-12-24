@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from abdoh import connectors as cn
+from abdoh_core.mcp.client import McpError
 from abdoh_core.mcp.vault import Vault
 from tests.test_mcp_client import Fake
 
@@ -107,6 +108,54 @@ def test_oauth_sign_in_then_checked_then_refreshed_on_a_401(tmp_path, fake):
     assert c.vault.get("notes")["oauth"]["access_token"] == "tok-2"
 
 
+def signed_in(tmp_path, server, **record):
+    """A connector whose sign-in is kept, as after a sign-in in the browser."""
+    c = make(tmp_path)
+    c.open_browser = browser_for(server)
+    server.expires = 3600
+    c.add("custom", name="Notes", url=server.url, sign_in="oauth")
+    assert wait_for(lambda: (c.get("notes") or {}).get("status") == "connected")
+    c._forget_client("notes")
+    c.vault.put("notes", {"oauth": {**c.vault.get("notes")["oauth"], **record}})
+    return c
+
+
+def test_no_internet_for_a_moment_isnt_the_end_of_a_sign_in(tmp_path, fake):
+    """Before: "Sign in again", and the AI didn't use it for up to six hours."""
+    server = fake(token="tok-1")
+    c = signed_in(tmp_path, server, expires_at=1.0)  # it ran out over night
+    server.token, server.refresh_answer = "tok-2", (503, b"")
+    with pytest.raises(cn.ConnectorError, match="can't be reached now"):
+        c.call("notes", "search")
+    assert c.get("notes")["status"] == "unreachable"
+
+    server.refresh_answer = None  # it's back
+    assert c.call("notes", "search")["text"].startswith("ran search")
+    assert c.get("notes")["status"] == "connected"
+
+    server.token, server.refresh_answer = "tok-3", (400, b'{"error":"invalid_grant"}')
+    with pytest.raises(cn.ConnectorError, match="sign in again"):
+        c.call("notes", "search")
+    assert c.get("notes")["status"] == "sign in"
+
+
+@pytest.mark.parametrize("ran_out", [True, False])
+def test_two_questions_at_once_renew_a_sign_in_once(tmp_path, fake, ran_out):
+    """Most servers take a refresh token once: the second one with it ends the sign-in."""
+    server = fake(token="tok-1")
+    c = signed_in(tmp_path, server, **({"expires_at": 1.0} if ran_out else {}))
+    server.token, server.slow = "tok-2", 0.2
+    said = []
+    asks = [threading.Thread(target=lambda: said.append(c.call("notes", "search")["text"]))
+            for _ in range(3)]  # fmt: skip
+    for ask in asks:
+        ask.start()
+    for ask in asks:
+        ask.join(10)
+    assert len(said) == 3 and all(text.startswith("ran search") for text in said)
+    assert server.refreshed == 1 and c.get("notes")["status"] == "connected"
+
+
 def test_status_follows_what_happens(tmp_path, fake):
     server = fake()
     c = make(tmp_path)
@@ -140,6 +189,33 @@ def test_rechecks_at_start_and_every_few_hours(tmp_path, fake):
     assert not c.recheck_due(background=False)
     clock[0] += cn.RECHECK_SECONDS
     assert c.recheck_due(background=False)
+
+
+def test_one_that_could_not_be_reached_is_tried_again_soon(tmp_path, fake):
+    """The computer started before its network did: "Can't reach" must not stay for hours."""
+    here, away = fake(), fake()
+    clock = [1000.0]
+    c = make(tmp_path, clock=lambda: clock[0])
+    c.add("custom", name="Here", url=here.url)
+    c.add("custom", name="Away", url=away.url)
+    reach, c._client = c._client, lambda item: (_ for _ in ()).throw(McpError("No network."))
+    assert c.recheck_due(background=False)  # at start, with no network yet
+    assert {i["status"] for i in c.load()} == {"unreachable"}
+    said = []
+    c.changed = lambda: said.append(1)
+    clock[0] += cn.RETRY_SECONDS
+    assert c.recheck_due(background=False)
+    assert not said  # nothing new: the page isn't drawn again
+    c._client = reach
+    clock[0] += 60
+    assert not c.recheck_due(background=False)
+    clock[0] += cn.RETRY_SECONDS
+    assert c.recheck_due(background=False)
+    assert {i["status"] for i in c.load()} == {"connected"}
+    clock[0] += cn.RETRY_SECONDS
+    seen = len(here.seen)
+    assert not c.recheck_due(background=False)  # all reached: every few hours again
+    assert len(here.seen) == seen
 
 
 def test_addresses_and_the_catalog():

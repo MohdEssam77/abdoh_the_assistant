@@ -135,7 +135,8 @@ function openModal({ title, body, actions = [], wide = false, onClose }) {
   document.addEventListener("keydown", onKey);
   document.body.append(back);
   const first = modal.querySelector("input, select, textarea");
-  if (first) setTimeout(() => first.focus(), 30);
+  // not when you clicked into another box meanwhile: the cursor stays where you put it
+  if (first) setTimeout(() => { if (!modal.contains(document.activeElement)) first.focus(); }, 30);
   return { close, modal };
 }
 
@@ -1486,6 +1487,10 @@ async function start() {
   reportFocus();
   poll();
   setTimeout(() => checkUpdate(false), 5000);
+  setInterval(async () => {  // Abdoh runs for weeks; one it told you about doesn't come back by itself
+    const update = await call("check_update", false);
+    if (update && update.available && !(App.update && App.update.version === update.version)) showUpdate(update);
+  }, 6 * 3600 * 1000);
   setTimeout(() => { if ($("#banner").hidden) checkMicVolume(); }, 2500);
 }
 

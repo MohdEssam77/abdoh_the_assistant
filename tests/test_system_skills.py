@@ -1,11 +1,14 @@
 """Controlling the computer by voice, and the system actions (fakes; nothing on this PC changes)."""
 
+import sys
 import time
+import types
 
 import pytest
 import yaml
 from test_displays import FakeBackend
 
+from abdoh import system
 from abdoh.commands.actions import (
     ActionError,
     parse_window,
@@ -230,12 +233,39 @@ def test_a_shutdown_later_needs_no_yes(abdoh):
         "Shutting down in 30 minutes. Say cancel the shutdown to stop it."
     )
     assert abdoh.computer.done == [("shutdown", 1800)]
+    assert "in 1 hour 15 minutes. " in abdoh("shut down in an hour and a quarter")
+    assert abdoh.computer.done[-1] == ("shutdown", 4500)
 
 
 def test_power_can_be_turned_off(abdoh):
     abdoh.power["allowed"] = False
     assert abdoh("shut down the computer") == NO_POWER
     assert abdoh("go to sleep") == NO_POWER
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own shutdown")
+def test_a_new_shutdown_time_replaces_the_one_that_waits(monkeypatch):
+    waiting, asked = [], []
+
+    def run(command, **kwargs):  # as Windows' shutdown.exe answers
+        asked.append(command)
+        if command[1] == "/a":
+            code = 0 if waiting else 1116
+            waiting.clear()
+        else:
+            code = 1190 if waiting else 0
+            waiting.append(command)
+        return types.SimpleNamespace(returncode=code, stderr=b"")
+
+    monkeypatch.setattr(system.subprocess, "run", run)
+    system.shutdown(1800)
+    system.shutdown(3600)
+    assert waiting == [["shutdown", "/s", "/t", "3600"]]
+    monkeypatch.setattr(
+        system.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=5, stderr=b"No")
+    )
+    with pytest.raises(ActionError, match="didn't let me restart"):
+        system.shutdown(20, restart=True)
 
 
 def test_sleep_after_yes(abdoh):
@@ -245,6 +275,23 @@ def test_sleep_after_yes(abdoh):
 
 
 # ----- windows, folders, clipboard -----
+
+
+@pytest.mark.parametrize("asked", ["put it on my calendar", "send it to sara", "move it to friday",
+                                   "send this to my phone", "put it on the list",
+                                   "put spotify on repeat", "move this to the trash"])  # fmt: skip
+def test_only_a_screen_is_a_place_for_a_window(abdoh, asked):
+    assert abdoh(asked) is None  # the AI knows what was meant
+    assert abdoh.computer.done == []
+
+
+@pytest.mark.parametrize("asked", ["move this to 1", "put it on the laptop", "move it to the tv",
+                                   "move this to the next screen", "put it on the other monitor",
+                                   "send it to the second screen left"])  # fmt: skip
+def test_a_window_goes_to_a_screen_by_any_name(abdoh, asked):
+    displays = abdoh.computer.displays
+    displays.rename(displays.all()[2].id, "TV")
+    assert abdoh(asked).startswith("On screen")
 
 
 def test_programs_and_windows(abdoh):

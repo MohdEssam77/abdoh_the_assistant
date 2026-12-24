@@ -23,10 +23,16 @@ ROUTES = ("steer", "side", "after", "noted", "stop")
 AUTO_ROUTES = ("steer", "side", "after", "noted")  # what the AI may pick
 AI_SECONDS = 6.0
 
+_ACK_WORD = (
+    r"(?:ok(?:ay)?|kk?|thanks?(?: you)?(?: so much| a lot)?|thx|ty|cool|nice(?: one| work)?|"
+    r"great(?: work| job)?|good(?: work| job)?|perfect|awesome|got it|sounds good|looks good|"
+    r"lgtm|sure|yes|yep|yeah|all ?right|fine|well done)"
+)
+_ACK_SIGN = r"(?:👍|🙏|👌|🔥|❤️|✅|💯)"
+# one or more of them: "ok, thanks!", "great, thank you 👍" (never two ways to read the same
+# letters, so a long "kkkkkk" can't hold it up)
 _ACK = re.compile(
-    r"^(ok(ay)?|k|kk|thanks?( you)?|thx|ty|cool|nice|great|good|perfect|awesome|got it|"
-    r"sounds good|looks good|lgtm|sure|yes|yep|yeah|alright|all right|fine|nice one|"
-    r"great work|good job|well done|👍|🙏|👌|🔥|❤️|✅|💯)+[\s!.]*$",
+    rf"^(?:{_ACK_WORD}|{_ACK_SIGN})(?:[\s,!.]+{_ACK_WORD}|[\s,!.]*{_ACK_SIGN})*[\s!.]*$",
     re.IGNORECASE,
 )
 _EMOJI_ONLY = re.compile(r"^[\W_]+$")

@@ -8,8 +8,17 @@ from datetime import datetime, timedelta
 
 from abdoh.commands.actions import ActionError
 from abdoh.commands.matcher import normalize, strip_leading_fillers, strip_leading_fillers_raw
-from abdoh.computer import _NUMBERS, parse_duration
-from abdoh.desk import calculate, clock_text, find_day, parse_clock, time_on
+from abdoh.computer import _NUMBERS, NO_TIMER, parse_duration, spoken_length
+from abdoh.desk import (
+    CLOCK,
+    TIMES,
+    WEEKDAYS,
+    calculate,
+    clock_text,
+    find_day,
+    parse_clock,
+    time_on,
+)
 from abdoh.system_skills import Done
 
 log = logging.getLogger(__name__)
@@ -58,6 +67,10 @@ _DATE = re.compile(
     r"|what is today|(?:whats|what is) the day(?: today)?"
 )
 _CANCEL_TIMER = re.compile(r"\b(?:cancel|stop|delete|clear|remove)\b.*\btimers?\b")
+_CANCEL_ONE_TIMER = re.compile(
+    r"(?:cancel|stop|delete|clear|remove) (?:the |my )?(?P<which>.+) timer(?: please)?"
+)
+_AND_A_NEW_ONE = re.compile(r"\b(?:and|then) (?:set|start|make|put)\b(?P<new>.+)")
 _TIMER = re.compile(r"\btimers?\b")
 # "remind me ..." as a request: at the start, after a few filler or polite words. A question
 # about a reminder ("why will you remind me at 10?") is for the AI, never a new reminder.
@@ -70,7 +83,14 @@ _REMIND = re.compile(
 _LIST_REMINDERS = re.compile(
     r"(?:what are|whats|show|list|read)(?: me)? my reminders|do i have (?:any )?reminders"
 )
-_CANCEL_REMINDERS = re.compile(r"(?:cancel|delete|clear|remove) (?:all )?(?:my |the )?reminders?")
+_CANCEL_REMINDERS = re.compile(
+    r"(?:cancel|delete|clear|remove) (?P<all>all )?(?:of )?(?:my |the )?reminder(?P<many>s)?"
+)
+_CANCEL_ONE_REMINDER = re.compile(
+    r"(?:cancel|delete|clear|remove|forget) (?:the |my )?(?P<before>.*?) ?\breminder\b(?P<after>.*)"
+)
+_SMALL_WORDS = {"a", "an", "the", "my", "your", "to", "about", "for", "that", "at", "on", "in",
+                "of", "me", "and", "please", "one"}  # fmt: skip
 _NOTE = re.compile(
     r"^(?:(?:take|make|add|write|save)(?: down)? a (?:quick )?note|note to self|note down"
     r"|note that|make a note of)[\s,:.-]*(?:that |saying |to say |to )?(?P<text>.+)$",
@@ -398,78 +418,171 @@ def spoken_number(text: str) -> int | None:
     return total if text.strip() else None
 
 
+_YOURS = {"i am": "you are", "i was": "you were", "i'm": "you're", "im": "you're", "i": "you",
+          "i've": "you've", "i'll": "you'll", "i'd": "you'd", "my": "your", "mine": "yours",
+          "myself": "yourself", "me": "you"}  # fmt: skip
+_MINE = re.compile(rf"(?<![\w'’])(?:{'|'.join(sorted(_YOURS, key=len, reverse=True))})(?![\w'’])")
+
+
 def _yours(text: str) -> str:
     """'call my mother' -> 'call your mother' (for saying a reminder back)."""
-    swaps = {"my": "your", "me": "you", "i": "you", "im": "you're", "i'm": "you're", "am": "are"}
-    return " ".join(swaps.get(w.lower(), w) for w in text.split())
+    low = text.lower().replace("’", "'")
+    if len(low) != len(text):
+        return text
+    parts, at = [], 0
+    for found in _MINE.finditer(low):
+        parts += [text[at : found.start()], _YOURS[found[0]]]
+        at = found.end()
+    return "".join([*parts, text[at:]])
+
+
+_DAY = r"(?:day|morning|afternoon|evening|night|week|weekday|weekend|month|year)"
+REPEATED = re.compile(  # more than once: a routine's work
+    r"\b(?:every|each) (?:(?:other|second|single|few|\d+|two|three|four|five|ten|half(?: an)?) )?"
+    rf"(?:{_DAY}|hour|minute|second|{'|'.join(WEEKDAYS)})s?\b"
+    r"|\b(?:daily|weekly|monthly|hourly|nightly|yearly|weekdays|weekends)\b"
+    rf"|\b(?:{'|'.join(WEEKDAYS)})s\b"
+)
+_PLEASE = re.compile(r"[\s,]+(?:please|thanks|thank you|okay|ok)$|^(?:please|also)[\s,]+", re.I)
+_AT_START = re.compile(rf"(?:(?:at|on|around|about|by) )?({TIMES})(?=,| |$)")
+_AT_END = re.compile(rf"(?:^|(?<=[ ,]))({TIMES})$")
+_LOOSE_DAY = re.compile(
+    r"\b(?:tomorrow|tonight|today|this (?:morning|afternoon|evening))\b(?!['’])"
+)
+_OF_THE_TASK = re.compile(  # "food for tomorrow", "the news of today": not the reminder's day
+    r"\b(?:for|about|until|till|by|of|from|before|after|since|than|and|or|with)$"
+)
+_ROUGHLY = re.compile(r"\s(?:around|about|approximately|exactly|like)$")  # "around 5 pm"
+_MORE_TIME = re.compile(  # "tomorrow after lunch", "at 5 or 6": more than the clock says
+    r"[\s,]*(?:after|before|when|while|around|during|until|till|by|between|once|if|from|first"
+    r"|early|late|sometime|or|and|at|on|in|as|right)\b"
+)
+_JOINT = re.compile(r"^[\s,]*(?:(?P<joint>to|that|about)\b)?[\s,]*", re.I)
+_NO_TASK = re.compile(  # it needs what was said before
+    r"(?:again|this|that|it|them|(?:to )?do (?:it|this|that)|later|then|something|of it)?", re.I
+)
+_ITS_TIME = re.compile(  # "that the meeting is at 5": its time, not when to say it
+    r"\b(?:is|are|was|starts?|begins?|ends?|opens?|closes?|leaves?|arrives?|lands?)$", re.I
+)
+
+
+def _length_at(low: str) -> tuple[int, int, tuple[float, str]] | None:
+    """A length the reminder starts or ends with ("in 20 minutes to ...", "... an hour from
+    now"): (start, end, the length)."""
+    for stop in sorted({m.start() for m in re.finditer(r",| (?:to|that|about) |$", low)}):
+        said = low[:stop]
+        if not said.endswith(" from now") and not said.startswith(("in ", "after ")):
+            continue
+        if length := parse_duration(said, only=True):
+            return 0, stop, length
+    begin = r"\b(?:in|after) " if not low.endswith(" from now") else r"(?<!\S)(?=\S)"
+    for found in re.finditer(begin, low):
+        if length := parse_duration(low[found.start() :], only=True):
+            return found.start(), len(low), length
+    return None
+
+
+def _times_in(rest: str, low: str, now: datetime) -> tuple[datetime, str] | None:
+    """(when, what is left) for a reminder that starts or ends with a time of the day: "at 5 to
+    call Bob about the meeting at 6", "tomorrow to take out the bins at 8"."""
+    head = _AT_START.match(low)
+    tail = _AT_END.search(low, head.end() if head else 0)
+    said = tail[1] if tail else ""
+    clock, day = bool(re.search(CLOCK, said)), bool(_LOOSE_DAY.search(said))
+    end = tail.start() if tail else 0  # where the task ends when the time is at the end
+    roughly = _ROUGHLY.search(low[:end].rstrip()) if re.match(CLOCK, said) else None
+    if roughly:
+        end = roughly.start()
+    elif tail and _OF_THE_TASK.search(low[:end].rstrip(" ,")):
+        tail = None
+    if head is None:
+        if tail is None:
+            return None
+        left = rest[:end]
+        loose = None if day else _LOOSE_DAY.search(low[:end])
+        if loose and not _OF_THE_TASK.search(low[: loose.start()].rstrip(" ,")):
+            said = f"{loose[0]} {said}"
+            left = f"{left[: loose.start()]} {left[loose.end() :]}"
+    else:
+        left, first = rest[head.end() :], head[1]
+        if _MORE_TIME.match(left.lower()):
+            return None
+        if tail and clock and not day and not re.search(CLOCK, first):  # "tomorrow to ... at 8"
+            said, left = f"{first} {said}", rest[head.end() : end]
+        elif tail and day and not clock and not _LOOSE_DAY.search(first):  # "at 8 to ... tomorrow"
+            said, left = f"{said} {first}", rest[head.end() : end]
+        else:
+            said = first
+    when = parse_clock(said, now)
+    return (when, left) if when else None
+
+
+def _reminder(rest: str, now: datetime) -> tuple[datetime, str, str, str] | None:
+    """parse_reminder, and the word in front of what it's for: to, that or about."""
+    rest = " ".join(rest.strip().strip(".!?").split())
+    rest = _PLEASE.sub("", _PLEASE.sub("", rest))
+    low = rest.lower()
+    if len(low) != len(rest) or REPEATED.search(low):
+        return None
+    length = _length_at(low)
+    if length:
+        start, end, (seconds, label) = length
+        when, said = now + timedelta(seconds=seconds), f"in {spoken_length(label)}"
+        left = rest[end:] if start == 0 else rest[:start]
+    else:
+        head, day = _AT_START.match(low), find_day(low, now)
+        if head and day:  # "at 5 to call Bob": a day right after the time, or at the end, is its
+            follows = not low[head.end() : day[1]].strip(" ,")
+            if _LOOSE_DAY.search(head[1]):
+                if follows:  # "tomorrow, December 24"
+                    return None
+                day = None
+            elif not follows and day[2] < len(low):
+                day = None
+        found = _on_a_day(rest, low, now) if day else _times_in(rest, low, now)
+        if found is None:
+            return None
+        when, left = found
+        said = _at(when, now)
+    what = _JOINT.sub("", re.sub(r"\b(?:uh|um|erm|er)\b,?", " ", left, flags=re.I))
+    joint = (_JOINT.match(" ".join(left.split()))["joint"] or "to").lower()
+    what = " ".join(what.split()).strip(" ,")
+    if _NO_TASK.fullmatch(what) or (joint != "to" and _ITS_TIME.search(what)):
+        return None
+    return when, what, said, joint
 
 
 def parse_reminder(rest: str, now: datetime | None = None) -> tuple[datetime, str, str] | None:
     """What follows "remind me": (when, what, how to say when), or None if it can't be read.
 
     'to call mom in 20 minutes', 'in an hour to stretch', 'at 5:30 pm to leave',
-    'to take out the bins tomorrow at 8'.
+    'to take out the bins tomorrow at 8', 'this evening to water the plants'.
     """
-    now = now or datetime.now()
-    rest = " ".join(rest.strip().strip(".!?").split())
-    low = rest.lower()
-    on_day = _on_a_day(rest, low, now)
-    if on_day is not None:
-        return on_day
-    starts = sorted({m.start() for m in re.finditer(r"\b(?:in|at|tomorrow|tonight)\b", low)})
-    ends = sorted({len(low), *(m.start() for m in re.finditer(r",| to | that ", low))})
-    for start in [*reversed(starts), *starts]:  # the time is usually at the end, or the start
-        for end in ends:
-            if end <= start:
-                continue
-            when_text = low[start:end].strip()
-            what = f"{rest[:start]} {rest[end:]}".strip(" ,")
-            what = re.sub(r"^(?:to|that|about)\s+", "", what, flags=re.I).strip(" ,")
-            if not what:
-                continue
-            if when_text.startswith("in "):
-                duration = parse_duration(when_text)
-                if duration and re.fullmatch(r"in [\w .]+", when_text):
-                    return now + timedelta(seconds=duration[0]), what, f"in {_plural(duration)}"
-            else:
-                day = re.search(r"\b(?:tomorrow|tonight)\b", what, flags=re.I)
-                if day:  # "... tomorrow at 8": the day belongs to the time, not the task
-                    when_text = f"{day[0].lower()} {when_text}"
-                    what = f"{what[: day.start()]} {what[day.end() :]}".strip(" ,")
-                    what = re.sub(r"^(?:to|that|about)\s+", "", " ".join(what.split()), flags=re.I)
-                when = parse_clock(when_text, now) if what else None
-                if when:
-                    return when, what, _at(when, now)
-    return None
+    found = _reminder(rest, now or datetime.now())
+    return found[:3] if found else None
 
 
-def _on_a_day(rest: str, low: str, now: datetime) -> tuple[datetime, str, str] | None:
+def _on_a_day(rest: str, low: str, now: datetime) -> tuple[datetime, str] | None:
     """A reminder for a day ("on December 17 at 10 to call my sister", "to pay rent on the
-    first of January", "2026-12-17 10:00, to call"): (when, what, how to say when), or None."""
+    first of January", "2026-12-17 10:00, to call"): (when, what is left), or None."""
     found = find_day(low, now)
     if found is None:
         return None
     day, start, end = found
+    part = re.match(r" (morning|afternoon|evening|night)\b", low[end:])  # "Friday evening"
+    end += part.end() if part else 0
     left = f"{low[:start]} {' ' * (end - start)} {low[end:]}"  # same places, the day blanked
-    when, spans = time_on(day, left)
+    when, spans = time_on(day, left, part[1] if part else "")
     keep = [True] * len(left)
     for a, b in [(start + 1, end + 1), *spans]:  # +1: the space put in front above
         for i in range(a, b):
             keep[i] = False
     original = f"{rest[:start]} {' ' * (end - start)} {rest[end:]}"
     what = "".join(c if k else " " for c, k in zip(original, keep, strict=True))
-    what = re.sub(r"\b(?:uh|um|erm|er)\b,?", " ", what, flags=re.I)  # speech fillers
     what = " ".join(what.split()).strip(" ,")
-    what = re.sub(r"^(?:(?:to|that|about|on|at)\s+)+", "", what, flags=re.I)
+    what = re.sub(r"^(?:(?:on|at)\s+)+", "", what, flags=re.I)
     what = re.sub(r"(?:\s+(?:on|at|,))+$", "", what, flags=re.I).strip(" ,")
-    if not what or when <= now:
-        return None
-    return when, what, _at(when, now)
-
-
-def _plural(duration: tuple[float, str]) -> str:
-    _, label = duration
-    return label if label.startswith("1 ") and "half" not in label else f"{label}s"
+    return (when, what) if when > now else None
 
 
 def _at(when: datetime, now: datetime) -> str:
@@ -662,29 +775,67 @@ class LocalSkills:
         if _DATE.fullmatch(request):
             return f"It's {now:%A}, {now:%B} {now.day}."
         if _CANCEL_TIMER.search(request):
-            reply = computer.timers.cancel_all()
-            return Done(reply) if reply.startswith("Timer cancelled") else reply
+            return self._cancel_timers(request)
         if _TIMER.search(request) and parse_duration(request):
             reply = computer.timer(request)
             return Done(reply) if reply.startswith("Okay,") else reply
-        if _CANCEL_REMINDERS.fullmatch(request):
+        found = _CANCEL_REMINDERS.fullmatch(request)
+        if found:
+            pending = computer.reminders.pending()
+            if len(pending) > 1 and not (found["all"] or found["many"]):
+                return f"{self._listed(pending, now)} Which one? Or cancel all my reminders."
             count = computer.reminders.cancel_all()
             return Done("Your reminders are cancelled.") if count else "You have no reminders."
         if _LIST_REMINDERS.fullmatch(request):
             pending = computer.reminders.pending()
-            if not pending:
-                return "You have no reminders."
-            said = [f"{text}, {_at(when, now)}" for when, text in pending[:5]]
-            return f"You have {len(pending)}: " + "; ".join(said) + "."
+            return self._listed(pending, now) if pending else "You have no reminders."
+        found = _CANCEL_ONE_REMINDER.fullmatch(request)
+        if found:
+            return self._cancel_reminder(f"{found['before']} {found['after']}", now)
         found = _REMIND.search(original)
         if found:
-            parsed = parse_reminder(found["rest"], now)
+            parsed = _reminder(found["rest"], now)
             if parsed is None:
                 return None  # Claude can work out what was meant (and use its remind action)
-            when, what, said = parsed
+            when, what, said, joint = parsed
             computer.reminders.add(when, _yours(what))
-            return Done(f"Okay, I'll remind you to {_yours(what)} {said}.")
+            return Done(f"Okay, I'll remind you {joint} {_yours(what)} {said}.")
         return None
+
+    @staticmethod
+    def _listed(pending: list[tuple[datetime, str]], now: datetime) -> str:
+        said = [f"{text}, {_at(when, now)}" for when, text in pending[:5]]
+        return f"You have {len(pending)}: " + "; ".join(said) + "."
+
+    def _cancel_timers(self, request: str) -> str | None:
+        """Every timer, or the one that was named ("the 10 minute timer")."""
+        timers = self.computer.timers
+        one = _CANCEL_ONE_TIMER.fullmatch(request)
+        length = parse_duration(one["which"], only=True) if one else None
+        if length:
+            return Done(timers.cancel_one(length[1]))
+        new = _AND_A_NEW_ONE.search(request)
+        if new and not parse_duration(new["new"]):
+            return None  # "cancel the timer and start the music"
+        reply = timers.cancel_all()
+        if new:
+            return Done(self.computer.timer(new["new"].strip()))
+        return Done(reply) if reply != NO_TIMER else reply
+
+    def _cancel_reminder(self, words: str, now: datetime) -> str | None:
+        """The one reminder these words fit: "the dentist reminder", "the reminder to call mom",
+        "the reminder at 5". None: none, or more than one (the AI asks)."""
+        said = " ".join(words.split())
+        time = _AT_END.search(said)
+        at = parse_clock(time[1], now) if time else None
+        wanted = set((said[: time.start()] if at else said).split()) - _SMALL_WORDS
+        reminders = self.computer.reminders
+        found = reminders.matching(wanted, at) if wanted or at else []
+        if len(found) != 1:
+            return None
+        reminders.cancel(found[0]["id"])
+        when = datetime.fromtimestamp(found[0]["at"])
+        return Done(f"The reminder {_at(when, now)} is cancelled: {found[0]['text']}.")
 
     def _writing(self, request: str, original: str) -> str | None:
         computer = self.computer

@@ -10,9 +10,11 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core import proc
 from abdoh_core.audio.devices import DeviceWatch
 from abdoh_core.away import Presence
 from abdoh_core.events import Bus
+from abdoh_core.files import renew_settings
 from abdoh_core.instance import InstanceLock, ask_running_instance_to_show
 from codoh import __version__
 from codoh.config import CodohConfig, load_config, setup_logging
@@ -24,6 +26,10 @@ from codoh.voice_service import CodohVoiceService
 log = logging.getLogger(__name__)
 
 LOCK_DIR = Path.home() / ".codoh"
+SETTINGS_RENEWED = (
+    "Codoh's settings file was damaged, so it started with the standard settings. "
+    "The old one is still in its folder."
+)
 
 
 def _default_phone_server(cfg: CodohConfig, manager: CodohManager, voice: CodohVoiceService):
@@ -70,6 +76,7 @@ def run_codoh(
     phone_factory: Callable | None = None,
     ipc_factory: Callable | None = None,
     keep_agents_new: bool = True,
+    broken: list | None = None,
 ) -> int:
     """Start standalone Codoh: single-instance lock, first-run migration, manager, voice,
     optional phone/IPC servers, tray, and desktop window."""
@@ -83,6 +90,7 @@ def run_codoh(
         return 0
 
     try:
+        renewed = renew_settings(cfg.config_path, broken or [])
         migrated = migrate_from_abdoh(cfg.app_dir)
         if migrated.get("migrated"):
             log.info(
@@ -156,6 +164,9 @@ def run_codoh(
                 ipc_server.start()
             elif not enabled and hasattr(ipc_server, "stop"):
                 ipc_server.stop()
+
+        if renewed:
+            on_notice(SETTINGS_RENEWED)
 
         tray = None
         window = None
@@ -238,6 +249,7 @@ def cmd_run(cfg: CodohConfig, args: argparse.Namespace) -> int:
         minimized=bool(args.minimized),
         headless=bool(args.headless),
         app_dir_arg=args.app_dir,
+        broken=args.broken,
     )
 
 
@@ -289,13 +301,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    proc.keep_libraries_private()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
         parser.print_help()
         return 0
-    cfg = load_config(args.app_dir)
+    args.broken = []
+    cfg = load_config(args.app_dir, broken=args.broken)
     setup_logging(cfg, console=True, level=logging.DEBUG if args.verbose else logging.INFO)
+    for error in args.broken:
+        log.warning("%s can't be used: %s", cfg.config_path, error)
     return int(args.func(cfg, args))
 
 

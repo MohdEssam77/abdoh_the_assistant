@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
 import sys
 import threading
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from abdoh_core.phone.devices import Phones, phone_name
 from abdoh_core.phone.push import PushProblem
+from abdoh_core.text import utf8
 from abdoh_core.web import SHARED_SCRIPTS, SHARED_WEB_DIR
 
 log = logging.getLogger(__name__)
@@ -85,7 +87,7 @@ class Response:
 
 
 def answer(data, status: int = 200) -> Response:
-    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    body = utf8(json.dumps(data, ensure_ascii=False))
     return Response(status, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
 
 
@@ -400,6 +402,26 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     logger = log
 
+    def __init__(self, *args, **kwargs):
+        self._lines: set[socket.socket] = set()  # the connections that are open now
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address) -> None:
+        self._lines.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request) -> None:
+        self._lines.discard(request)
+        super().shutdown_request(request)
+
+    def hang_up(self) -> None:
+        """End the connections that are still open: a phone keeps one between its requests."""
+        for line in list(self._lines):
+            try:
+                line.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # it ended by itself
+
     def handle_error(self, request, client_address) -> None:
         err = sys.exc_info()[1]
         if isinstance(err, ConnectionError | TimeoutError):
@@ -446,6 +468,7 @@ class PhoneHTTPServer:
         if server is not None:
             server.shutdown()
             server.server_close()
+            server.hang_up()
             log.info("The phone page stopped")
 
     def __enter__(self) -> PhoneHTTPServer:

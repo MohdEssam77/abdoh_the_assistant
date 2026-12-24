@@ -70,7 +70,8 @@ function online(ok) {
   if (lbl) lbl.textContent = ok ? "Connected to your computer" : "Offline — trying again…";
 }
 
-async function api(method, path, body, { timeout = 20000, keepalive = false } = {}) {
+/* `raw`: the answer as a Blob (a file), not as data. */
+async function api(method, path, body, { timeout = 20000, keepalive = false, raw = false } = {}) {
   if (DEMO) return window.CodohDemo.api(method, path, body);
   const headers = {};
   if (S.key) headers.Authorization = `Bearer ${S.key}`;
@@ -82,14 +83,15 @@ async function api(method, path, body, { timeout = 20000, keepalive = false } = 
   }
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
-  let response;
+  let response, blob;
   try {
     response = await fetch(path, { method, headers, body: payload, cache: "no-store", signal: abort.signal, keepalive });
+    if (raw && response.ok) blob = await response.blob();
   } finally {
     clearTimeout(timer);
   }
   if (response.status === 401 && path !== "/api/pair") throw new Unpaired();
-  const data = await response.json().catch(() => ({}));
+  const data = blob || await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.error || `Your computer answered ${response.status}.`);
     error.shown = true;
@@ -255,7 +257,7 @@ function unpaired(message = "This phone isn't paired any more. Pair it again to 
   S.polling = false;
   if (!DEMO) localStorage.removeItem(KEY);
   $("#menu").hidden = true;
-  if (window.PhoneCodoh) window.PhoneCodoh.close();
+  if (window.PhoneCodoh) window.PhoneCodoh.forget();
   pairScreen(message);
 }
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from codoh.engine.gitops import GitFailed, _out, _rel, _run
+from codoh.engine.gitops import LONG_SECONDS, GitFailed, _out, _rel, _run
 
 PAGE = 200
 MAX_ROWS = 5000
@@ -252,12 +252,13 @@ def checkout(folder: Path, ref: str) -> dict:
 def revert(folder: Path, ref: str) -> dict:
     h = _hash(folder, ref)
     parents = _out(folder, "show", "-s", "--format=%P", h).split()
-    _run(folder, "revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), h)
+    main = ["-m", "1"] if len(parents) > 1 else []
+    _run(folder, "revert", "--no-edit", *main, h, seconds=LONG_SECONDS)
     return {"ok": True}
 
 
 def cherry_pick(folder: Path, ref: str) -> dict:
-    _run(folder, "cherry-pick", _hash(folder, ref))
+    _run(folder, "cherry-pick", _hash(folder, ref), seconds=LONG_SECONDS)
     return {"ok": True}
 
 
@@ -265,5 +266,5 @@ def merge(folder: Path, name: str) -> dict:
     from codoh.engine.gitops import check_branch
 
     name = check_branch(folder, name)
-    _run(folder, "merge", "--no-edit", name)
+    _run(folder, "merge", "--no-edit", name, seconds=LONG_SECONDS)
     return {"ok": True}

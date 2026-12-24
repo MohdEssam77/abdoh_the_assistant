@@ -15,7 +15,9 @@ Used by Codoh's Antigravity chats (agents/antigravity.py) and by Abdoh's Gemini 
 
 import base64
 import logging
+import re
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -42,6 +44,36 @@ def used_up(error: Exception | str) -> bool:
     """The agent said the plan's limit (its quota) is used up."""
     text = str(error).lower()
     return any(w in text for w in _LIMIT)
+
+
+# "⚠ Individual quota reached. Please upgrade your subscription ... Resets in 2h11m57s."
+_NOTICE = re.compile(
+    r"^\s*⚠\ufe0f?\s*[^.\n]{0,60}\b(quota|limit|credits?)\b[^.\n]{0,20}"
+    r"\b(reached|exhausted|exceeded|used up)\b",
+    re.I,
+)
+_RESETS = re.compile(r"\bresets? in\s+((?:\d+\s*[dhms]\s*)+)", re.I)
+_UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+NOTICE_CHARS = 500
+
+
+def resets_at(text, now=time.time) -> float:
+    """When a limit resets, from "Resets in 2h11m57s" (epoch seconds; 0: it doesn't say)."""
+    found = _RESETS.search(str(text or ""))
+    if not found:
+        return 0.0
+    parts = re.findall(r"(\d+)\s*([dhms])", found.group(1).lower())
+    return now() + sum(int(n) * _UNITS[unit] for n, unit in parts)
+
+
+def said_used_up(text, now=time.time) -> float | None:
+    """Antigravity answers a used-up plan with a notice, as if it were its reply (no error, the
+    turn ends like any other): when the limit resets then (0: it doesn't say), or None for an
+    ordinary message."""
+    text = str(text or "")
+    if len(text) > NOTICE_CHARS or not _NOTICE.match(text):
+        return None
+    return resets_at(text, now)
 
 
 def text_of(content) -> str:

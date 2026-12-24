@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -9,7 +10,7 @@ import yaml
 from abdoh.claude.reply import ACTION_HELP
 from abdoh.commands.actions import ActionError, claude_action, percent, run_action
 from abdoh.commands.registry import CommandsFileError, parse_commands
-from abdoh.computer import Computer
+from abdoh.computer import Computer, Timers
 from abdoh.config import CLAUDE_ACTIONS, load_config
 from abdoh.desk import (
     KEYEVENTF_KEYUP,
@@ -44,6 +45,12 @@ def test_notes_you_wrote_by_hand_are_read_too(tmp_path):
     path = tmp_path / "notes.txt"
     path.write_text("first idea\n\n- second idea\n", encoding="utf-8")
     assert Notes(path).recent() == ["first idea", "second idea"]
+
+
+def test_a_note_with_half_an_emoji_is_kept(tmp_path):
+    notes = Notes(tmp_path / "notes.txt")
+    notes.add("buy milk \ud83d")
+    assert notes.recent() == ["buy milk \ufffd"]
 
 
 def test_empty_notes(tmp_path):
@@ -131,20 +138,45 @@ def test_a_damaged_reminders_file_is_ignored(tmp_path):
         ("tomorrow at 9", NOW.replace(day=17, hour=9)),
         ("noon", NOW.replace(day=17, hour=12)),
         ("at 5 30 PM", NOW.replace(hour=17, minute=30)),
+        ("at 8 in the morning", NOW.replace(day=17, hour=8)),  # not 8 PM today
+        ("tomorrow at 8 in the evening", NOW.replace(day=17, hour=20)),
+        ("tomorrow at 5", NOW.replace(day=17, hour=17)),  # nobody means 5 AM
+        ("tonight at 12", NOW.replace(day=17, hour=0)),
+        ("tonight at 1", NOW.replace(day=17, hour=1)),
+        ("at 9 at night", NOW.replace(hour=21)),
+        ("this evening", NOW.replace(hour=18)),
+        ("tomorrow morning", NOW.replace(day=17, hour=9)),
+        ("half past five", NOW.replace(hour=17, minute=30)),
+        ("at a quarter to six", NOW.replace(hour=17, minute=45)),
+        ("at 10 to 5", NOW.replace(hour=16, minute=50)),
+        ("at five thirty", NOW.replace(hour=17, minute=30)),
+        ("at midnight", NOW.replace(day=17, hour=0)),
     ],
 )
 def test_clock_times(said, expected):
     assert parse_clock(said, NOW) == expected
 
 
-@pytest.mark.parametrize("said", ["soon", "at 25", "at 13 pm", "at 5:75", "later today"])
-def test_things_that_are_not_times(said):
+def test_a_time_in_the_early_morning():
+    early = NOW.replace(hour=0, minute=30)
+    assert parse_clock("tonight at 1", early) == NOW.replace(hour=1)  # in half an hour
+    assert parse_clock("at 7 in the evening", early) == NOW.replace(hour=19)
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["soon", "at 25", "at 13 pm", "at 5:75", "later today", "today", "this morning at 9"],
+)
+def test_things_that_are_not_times_or_have_passed(said):
     assert parse_clock(said, NOW) is None
 
 
 def test_saying_a_time():
     assert clock_text(NOW.replace(hour=17, minute=30), NOW) == "5:30 PM"
     assert clock_text(NOW.replace(day=17, hour=9), NOW) == "tomorrow at 9 AM"
+    # still up at 3 in the night, "tomorrow" could be the day that has just begun
+    late = NOW.replace(hour=3)
+    assert clock_text(NOW.replace(day=17, hour=9), late) == "tomorrow, Tuesday, at 9 AM"
     assert clock_text(NOW.replace(day=19, hour=0, minute=5), NOW) == "Thursday at 12:05 AM"
 
 
@@ -196,6 +228,18 @@ def test_typing_is_unicode_key_presses():
     assert key_events("\n") == [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
     assert len(key_events("😀")) == 4  # two UTF-16 halves, each pressed and released
     assert len(key_events("عبده")) == 8
+
+
+def test_text_with_half_an_emoji_is_typed_too():
+    """A page or an AI that cuts a text can leave half an emoji: it stopped with an error."""
+    from abdoh.control.hands import Win32Hands
+
+    assert key_events("ok \ud83d") == key_events("ok \ufffd")
+    hands, sent = object.__new__(Win32Hands), []
+    hands._api = SimpleNamespace(unicode=lambda ch: [ch.encode("utf-16-le")], send=sent.extend)
+    hands._mark = lambda **kw: None
+    hands.type("ok \ud83d", fast=True)
+    assert b"".join(sent).decode("utf-16-le") == "ok \ufffd"
 
 
 def test_screenshots_are_saved_with_the_time(tmp_path):
@@ -392,6 +436,22 @@ def test_a_reminder_the_computer_slept_through_rings_once(tmp_path):
     assert said == ["Reminder: stretch."] and reminders.pending() == []
 
 
+def test_a_reminder_months_ahead_waits_in_steps(tmp_path):
+    """Python can't wait for more than 49 days at once: its timer died with an error."""
+    FakeTimer.made.clear()
+    said, clock = [], [NOW]
+    reminders = Reminders(tmp_path / "r.json", said.append, FakeTimer, now=lambda: clock[0])
+    reminders.add(NOW + timedelta(days=70), "renew the passport")
+    waited = 0
+    while not said:
+        timer = FakeTimer.made[-1]
+        assert timer.seconds <= 40 * 24 * 3600
+        clock[0] += timedelta(seconds=timer.seconds)
+        waited += timer.seconds
+        timer.fire()
+    assert waited == 70 * 24 * 3600 and said == ["Reminder: renew the passport."]
+
+
 def test_claude_sets_reminders_for_any_day(tmp_path):
     FakeTimer.made.clear()
     reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
@@ -400,3 +460,37 @@ def test_claude_sets_reminders_for_any_day(tmp_path):
     assert said == "on Thursday, December 17 at 10 AM"
     assert computer.remind("December 17 at 10:00 | call your sister") == said
     assert reminders.pending()[0] == (datetime(2026, 12, 17, 10), "call your sister")
+
+
+def test_claude_cancels_one_reminder_or_timer(tmp_path):
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    timers = Timers(announce=print, start_timer=FakeTimer)
+    computer = Computer(reminders=reminders, timers=timers, now=lambda: NOW)
+    for what in ("call your mother", "call the bank", "water the plants"):
+        reminders.add(NOW + timedelta(hours=1), what)
+    computer.remind("cancel | call the bank")
+    assert [text for _, text in reminders.pending()] == ["call your mother", "water the plants"]
+    with pytest.raises(ActionError, match="no reminder about the car"):
+        computer.remind("cancel | the car")
+    reminders.add(NOW + timedelta(hours=2), "call the bank")
+    with pytest.raises(ActionError, match="call the bank; call your mother"):
+        computer.remind("cancel | call")
+    computer.remind("cancel | all")
+    assert reminders.pending() == []
+    for length in ("5 minutes", "10 minutes"):
+        computer.timer(length)
+    assert computer.timer("cancel 5 minutes") == "The 5 minute timer is cancelled."
+    assert computer.timer("cancel all") == "Timer cancelled." and timers.items() == []
+
+
+def test_only_the_time_of_claudes_reminder_is_read(tmp_path):
+    FakeTimer.made.clear()
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    computer = Computer(reminders=reminders, now=lambda: NOW)
+    assert computer.remind("20 minutes | leave for the train at 5") == "in 20 minutes"
+    soon = NOW + timedelta(minutes=20)
+    assert reminders.pending() == [(soon, "leave for the train at 5")]
+    with pytest.raises(ActionError, match="routine"):
+        computer.remind("every day at 8 | stretch")
+    with pytest.raises(ActionError, match="when"):
+        computer.remind("after the film | call mom at 5")

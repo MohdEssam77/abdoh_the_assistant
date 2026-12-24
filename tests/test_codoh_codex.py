@@ -634,18 +634,53 @@ def test_codex_asks_a_question(folder):
     assert answers[1] == {"answers": {"db": {"answers": []}}}
 
 
-def test_what_codoh_doesnt_give_is_declined(folder):
+def test_more_access_and_a_connectors_question_are_cards(folder):
+    got = []
+    wanted = {"network": {"enabled": True}, "fileSystem": None}
+    form = {"serverName": "Cloud", "mode": "form", "message": "Which region?",
+            "requestedSchema": {"properties": {"Region": {"enum": ["eu", "us"]}}}}  # fmt: skip
+
+    def turn(server, params):
+        asks = {"itemId": "x", "reason": "To install", "permissions": wanted}
+        got.append(server.ask(3, "item/permissions/requestApproval", asks))
+        got.append(server.ask(4, "mcpServer/elicitation/request", form))
+        server.finish()
+
+    run = Run(folder, FakeCodex(turn))
+    run.chat.send("Deploy it")
+    access = run.approval()
+    assert access["tool"] == "more access" and access["description"] == "To install"
+    run.chat.answer(access["id"], True, rules=access["suggestions"])
+    asked = run.approval(1)
+    assert asked["tool"] == "AskUserQuestion" and asked["description"] == "Cloud asks"
+    run.chat.answer(asked["id"], True, data={"answers": {"Region": "eu"}})
+    wait_for(lambda: run.of("done"))
+    assert got == [{"permissions": {"network": {"enabled": True}}, "scope": "session"},
+                   {"action": "accept", "content": {"Region": "eu"}}]  # fmt: skip
+
+
+def test_a_question_codex_no_longer_asks_leaves_the_chat(folder):
+    def turn(server, params):
+        server.send("serverRequest/resolved", {"threadId": server.thread, "requestId": 3})
+        server.finish()
+
+    run = Run(folder, FakeCodex(turn))
+    run.chat._requests["3"] = {"id": 3, "kind": "command"}
+    run.turn()
+    assert [e["id"] for e in run.of("withdrawn")] == ["3"]
+
+
+def test_what_codoh_doesnt_know_is_declined_and_said(folder):
     got = []
 
     def turn(server, params):
-        got.append(server.ask(3, "item/permissions/requestApproval", {"itemId": "x"}))
         got.append(server.ask(4, "something/new", {}))
         server.finish()
 
     run = Run(folder, FakeCodex(turn))
     run.turn()
-    assert got == [{"permissions": {}, "scope": "turn"}, {"decision": "decline"}]
-    assert run.of("approval") == []
+    assert got == [{"decision": "decline"}] and run.of("approval") == []
+    assert any("something/new" in n["text"] for n in run.of("note"))
 
 
 def test_a_used_up_limit(folder):
@@ -781,6 +816,25 @@ def test_codex_stops_in_the_middle(folder):
     assert not done["ok"] and done["error"] == DIED and not run.chat.alive()
     fake.on_turn = lambda server, params: server.finish()
     assert run.turn()["ok"] and len(fake.procs) == 2  # started again for the next message
+
+
+def test_an_earlier_codex_that_ends_late_doesnt_end_the_new_reply(folder):
+    """It died between two messages, and the next message was told "stopped unexpectedly"."""
+    ended = threading.Event()
+
+    def on_turn(server, params):
+        if len(server.procs) == 2:  # only now the first one's end is noticed
+            server.procs[0].stdout.close()
+            assert ended.wait(WAIT)
+        server.finish()
+
+    fake = FakeCodex(on_turn)
+    run = Run(folder, fake)
+    assert run.turn()["ok"]
+    first = run.chat._server
+    first._on_exit = lambda detail, real=first._on_exit: (real(detail), ended.set())
+    fake.proc.returncode = 1
+    assert run.turn()["ok"] and len(fake.procs) == 2 and ended.is_set()
 
 
 def test_codex_that_wont_start(folder):
@@ -1100,3 +1154,27 @@ def test_the_account_is_asked_now_and_then(tmp_path):
     assert len(asked) == 2
     setup.refresh()
     assert len(asked) == 3
+
+
+def test_a_check_that_gets_no_answer_doesnt_sign_you_out(tmp_path):
+    """Codex busy or updating for a moment: the chat said "sign in" and lost its models for ten
+    minutes."""
+    exe = tmp_path / "agents" / "codex" / "0.174.0" / "bin" / "codex.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    setup, _ = _setup(tmp_path, FakeCodex())
+    known = {"signed_in": True, "plan": "pro", "models": [{"id": "gpt-6.2"}], "error": ""}
+    silent = {"signed_in": False, "plan": "", "models": [], "error": "it didn't answer"}
+    answers = [known, silent, {**known, "plan": "plus"}, {**silent, "error": ""}]
+    asked = []
+    setup._ask = lambda found: asked.append(found) or answers[len(asked) - 1]
+    assert setup.status()["state"] == "ready"
+    setup.refresh()
+    status = setup.status()
+    assert status["state"] == "ready" and status["plan"] == "pro" and len(asked) == 2
+    assert setup.models() == [{"id": "gpt-6.2"}]
+    setup._clock.now += codex_setup.RETRY_SECONDS + 1  # asked again in a minute, not in ten
+    setup.status()
+    assert setup.status()["plan"] == "plus" and len(asked) == 3
+    setup.refresh()  # it answered that nobody is signed in
+    assert setup.status()["state"] == "signed_out" and setup.models() == []

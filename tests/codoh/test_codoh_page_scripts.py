@@ -231,3 +231,27 @@ def test_the_model_menu_shows_a_new_model_without_a_restart():
     phone = (PHONE_WEB_DIR / "codoh.js").read_text(encoding="utf-8")
     loaded = phone[phone.index("async function loadModels(") :][:300]
     assert "Date.now() - P.modelsAt < 60000" in loaded  # asked again after a minute
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
+@pytest.mark.parametrize("page", ["ui/web/codoh.js", "phone/web/codoh.js"])
+def test_try_again_sends_the_message_that_failed(page):
+    """With another message waiting in the queue, Try again sent that one, a second time."""
+    source = (WEB_DIR.parents[1] / page).read_text(encoding="utf-8")
+    names = re.search(r"const NOT_ASKED = .*?;", source).group()
+    retry = re.search(r"function retry\(\) \{.*?\n  \}", source, re.S).group()
+    script = (
+        names
+        + retry
+        + """
+      const items = new Map([
+        ["1", { kind: "user", text: "Fix the login", attachments: ["a.png"] }],
+        ["2", { kind: "error", text: "The connection broke" }],
+        ["3", { kind: "user", text: "then run the tests", state: "queued" }],
+        ["4", { kind: "user", text: "ok, thanks", state: "noted" }]]);
+      const C = { items }, P = { items, order: [...items.keys()] };
+      const send = (text, target, quiet, files) => console.log(text, files.join());
+      retry();"""
+    )
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == "Fix the login a.png", done.stderr

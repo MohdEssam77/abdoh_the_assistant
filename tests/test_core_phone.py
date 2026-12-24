@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 import urllib.error
 import urllib.request
+
+import pytest
 
 from abdoh_core.phone.devices import Phones
 from abdoh_core.phone.http_base import (
@@ -235,3 +238,23 @@ def test_phone_http_server_live_round_trip(tmp_path):
             raise AssertionError("Expected 401")
         except urllib.error.HTTPError as e:
             assert e.code == 401
+
+
+def test_turning_the_phone_off_ends_a_connection_thats_open(tmp_path):
+    """A phone keeps its connection between requests: it went on being answered on it."""
+    phones = Phones(tmp_path / "phones.json")
+    key = phones.pair(phones.new_code(), "Phone")
+    server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, tmp_path, app_name="Codoh"), port=0)
+    server.start()
+    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    line.auto_open = 0  # stay on this one connection
+    line.connect()
+    try:
+        line.request("GET", "/api/ping", headers={"Authorization": f"Bearer {key}"})
+        assert line.getresponse().read()
+        server.stop()
+        with pytest.raises((OSError, http.client.HTTPException)):
+            line.request("GET", "/api/ping", headers={"Authorization": f"Bearer {key}"})
+            line.getresponse()
+    finally:
+        line.close()

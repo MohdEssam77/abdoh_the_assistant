@@ -83,43 +83,122 @@ _NUMBERS = {
     "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
     "ninety": 90, "hundred": 100,
 }  # fmt: skip
-_UNITS = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600}
-_UNIT_NAMES = {"sec": "second", "min": "minute", "hr": "hour"}
-_PART = re.compile(r"(\d+(?:\.\d+)?|[a-z]+(?: [a-z]+)?) (second|sec|minute|min|hour|hr)s?\b")
+_UNITS = {"second": 1, "sec": 1, "s": 1, "minute": 60, "min": 60, "m": 60, "hour": 3600,
+          "hr": 3600, "h": 3600}  # fmt: skip
+_UNIT_NAMES = {1: "second", 60: "minute", 3600: "hour"}
+_ONES = "one|two|three|four|five|six|seven|eight|nine"
+_TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+_TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+_SMALL = rf"(?:(?:{_TENS})(?: (?:{_ONES}))?|{_TEENS}|{_ONES})"
+_COUNT = rf"(?:\d+(?:\.\d+)?|(?:(?:an?|{_ONES}) )?hundred(?:(?: and)? {_SMALL})?|{_SMALL})"
+_SHARE = r"(?:(?:an? |one )?(?:half|quarter)|(?:three|3) quarters)"
+_SHARES = {"half": 0.5, "quarter": 0.25, "quarters": 0.75}
+_UNIT = r"(?:hour|hr|h|minute|min|m|second|sec|s)s?"
+_PART = re.compile(  # "5 minutes", "half an hour", "one and a half hours", "an hour and a quarter"
+    rf"(?<!\S)(?:(?P<share>{_SHARE})(?: of)?(?: an?)?"
+    rf"|(?P<count>{_COUNT})(?: and (?P<plus>{_SHARE}))?"
+    rf"|(?P<pair>(?:a )?couple(?: of)?)|an?) (?P<unit>{_UNIT})"
+    rf"(?: and (?P<more>{_SHARE})(?! (?:of|an?|{_UNIT})\b))?(?!\S)"
+)
+_REST = re.compile(rf"(?: and)? (?P<count>{_COUNT})(?= timer\b| please\b|$)")  # "an hour thirty"
+_ONLY = re.compile(r"(?:in |after )?(?:about|around|exactly|the next)?(?:in|after)?\|(?:from now)?")
+_FRACTIONS = {"½": " 1/2", "¼": " 1/4", "¾": " 3/4"}
 
 
-def _number(text: str) -> float | None:
-    if re.fullmatch(r"\d+(?:\.\d+)?", text):
+def _number(text: str) -> float:
+    """'25', 'twenty five', 'one hundred and twenty' -> the number (the text matches _COUNT)."""
+    if text[0].isdigit():
         return float(text)
     total = 0
     for word in text.split():
-        if word not in _NUMBERS:
-            return None
-        total += _NUMBERS[word]
+        if word == "hundred":
+            total = (total or 1) * 100
+        elif word != "and":
+            total += _NUMBERS[word]
     return float(total)
 
 
-def parse_duration(text: str) -> tuple[float, str] | None:
-    """'5 minutes' -> (300, '5 minute'); 'an hour and a half' -> (5400, '1 and a half hour')."""
-    text = " ".join(re.sub(r"[^\w\s.]|(?<!\d)\.|\.(?!\d)", " ", text.lower()).split())
-    text = text.replace("half an hour", "30 minutes").replace("a half", "half")
-    seconds, labels = 0.0, []
-    for amount, unit in _PART.findall(text):
-        number = _number(amount.removeprefix("and ").strip())
-        if number is None:
-            words = amount.split()  # "for five" -> "five"
-            number = _number(words[-1]) if words else None
-        if number is None:
+def _duration_words(text: str) -> str:
+    """The text as single words: "1h30m" -> "1 h 30 m", "1½ hours" -> "1.5 hours"."""
+    text = text.lower()
+    for sign, words in _FRACTIONS.items():
+        text = text.replace(sign, words)
+    text = re.sub(
+        r"(?:(\d+)\s+)?\b([1-9])/([2-9])(?![\d/])",
+        lambda m: f"{int(m[1] or 0) + int(m[2]) / int(m[3]):g}",
+        text,
+    )
+    text = re.sub(r"'s\b|(?<=\d)(?=[a-z])|(?<=[a-z])(?=\d)", " ", text)
+    return " ".join(re.sub(r"[^\w\s.]|(?<!\d)\.|\.(?!\d)", " ", text).split())
+
+
+def _length_words(number: float, unit: int) -> str:
+    """How a length is said: '5 minute', '1 and a half hour', '45 minute' for 0.75 hours."""
+    if number < 1 and unit > 1:
+        number, unit = number * 60, unit // 60
+    whole, part = divmod(number, 1)
+    if whole and part in (0.25, 0.75) and unit > 1:
+        return f"{whole:g} {_UNIT_NAMES[unit]} {part * 60:g} {_UNIT_NAMES[unit // 60]}"
+    return f"{number:g} {_UNIT_NAMES[unit]}"
+
+
+def parse_duration(text: str, only: bool = False) -> tuple[float, str] | None:
+    """'5 minutes' -> (300, '5 minute'); 'an hour and a half' -> (5400, '1 and a half hour').
+    None: there's no length in it, or it isn't clear which ("5 minutes and another of 10").
+    `only`: the text must be a length and nothing else ("in about 5 minutes")."""
+    text = _duration_words(text)
+    seconds, labels, start, end, last = 0.0, [], 0, None, 0
+    for found in _PART.finditer(text):
+        name = found["unit"]
+        name = name if name in _UNITS else name[:-1]
+        if name in ("h", "m", "s") and not (found["count"] or "")[:1].isdigit():
             continue
-        seconds += number * _UNITS[unit]
-        labels.append(f"{number:g} {_UNIT_NAMES.get(unit, unit)}")
-    if "and half" in text and labels:  # "an hour and a half"
-        unit = labels[-1].split()[-1]
-        seconds += _UNITS[unit] / 2
-        labels[-1] = f"{labels[-1].split()[0]} and a half {unit}"
-    if seconds <= 0:
+        if found[0] == "a second" and re.match(r" (?:timer|one)\b", text[found.end() :]):
+            continue  # "a second timer for 10 minutes": one more
+        between = text[end or 0 : found.start()].split()
+        unit = _UNITS[name]
+        if end is None:
+            if between and (between[-1].isdigit() or _NUMBERS.get(between[-1], 1) > 1):
+                return None  # "two 5 minute timers"
+            start = found.start()
+        elif between not in ([], ["and"]) or unit >= last:
+            return None
+        share = sum(_SHARES[s.split()[-1]] for s in (found["plus"], found["more"]) if s)
+        if found["share"]:
+            number = _SHARES[found["share"].split()[-1]]
+        elif found["count"]:
+            number = _number(found["count"])
+        else:
+            number = 2.0 if found["pair"] else 1.0
+        said = _length_words(number + share, unit)
+        if share == 0.5 and number >= 1:
+            said = f"{number:g} and a half {_UNIT_NAMES[unit]}"
+        seconds += (number + share) * unit
+        labels.append(said)
+        end, last = found.end(), unit
+    rest = _REST.match(text, end) if end is not None and last > 1 else None
+    if rest and (number := _number(rest["count"])) < 60:  # "1 hour 30"
+        seconds += number * last / 60
+        labels.append(f"{number:g} {_UNIT_NAMES[last // 60]}")
+        end = rest.end()
+    elif end is not None and re.match(rf"(?: and)? {_COUNT}(?!\S)", text[end:]):
         return None
-    return seconds, " ".join(labels)
+    if only and seconds and not _ONLY.fullmatch(f"{text[:start].strip()}|{text[end:].strip()}"):
+        return None
+    return (seconds, " ".join(labels)) if seconds > 0 else None
+
+
+def spoken_length(label: str) -> str:
+    """'1 hour 15 minute' (parse_duration's words) -> '1 hour 15 minutes'."""
+    return re.sub(
+        r"([\d.]+)( and a half)? (?:hour|minute|second)\b",
+        lambda m: m[0] if m[1] == "1" and not m[2] else f"{m[0]}s",
+        label,
+    )
+
+
+NO_TIMER = "There's no timer running."
+LONGEST_TIMER = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
 
 
 class Timers:
@@ -146,6 +225,8 @@ class Timers:
         if parsed is None:
             raise ActionError("I didn't catch how long the timer should be.")
         seconds, label = parsed
+        if seconds > LONGEST_TIMER:
+            raise ActionError("That's too long for a timer. Ask me to remind you on that day.")
         phone = self._phone_now() if phone is None else phone
         key = secrets.token_hex(4)
         timer = self._start_timer(seconds, self._finished, args=(key, label, phone))
@@ -159,12 +240,27 @@ class Timers:
 
     def _finished(self, key: str, label: str, phone: str = "") -> None:
         with self._lock:
-            self._running = [t for t in self._running if t["id"] != key]
+            left = [t for t in self._running if t["id"] != key]
+            if len(left) == len(self._running):
+                return  # cancelled, or ring_overdue was first
+            self._running = left
         text = f"Your {label} timer is done."
         if phone:
             self._announce(text, phone)
         else:
             self._announce(text)
+
+    def ring_overdue(self, late_seconds: float = 5.0) -> int:
+        """Ring the timers that should have ended more than `late_seconds` ago: their countdown
+        stands still while the computer sleeps. Called every half a minute."""
+        now = self._clock()
+        with self._lock:
+            late = [t for t in self._running if now - t["at"] > late_seconds]
+        for item in late:
+            item["timer"].cancel()
+            log.info("A timer ended while the computer slept: %s", item["label"])
+            self._finished(item["id"], item["label"], item["phone"])
+        return len(late)
 
     def items(self) -> list[dict]:
         """The running timers: {id, kind, text, at (epoch seconds), phone}, soonest first."""
@@ -181,12 +277,21 @@ class Timers:
             item["timer"].cancel()
         return bool(found)
 
+    def cancel_one(self, label: str) -> str:
+        """Cancel the timer of this length ("10 minute"); of several, the one that ends first."""
+        found = [t for t in self.items() if t["text"] == f"{label} timer"]
+        if not found or not self.cancel(found[0]["id"]):
+            raise ActionError(f"There's no {label} timer running.")
+        return f"The {label} timer is cancelled."
+
     def cancel_all(self) -> str:
         with self._lock:
             running, self._running = self._running, []
         for item in running:
             item["timer"].cancel()
-        return "Timer cancelled." if running else "There's no timer running."
+        if len(running) > 1:
+            return f"{len(running)} timers cancelled."
+        return "Timer cancelled." if running else NO_TIMER
 
 
 # ----- installed apps -----
@@ -409,7 +514,12 @@ class Computer:
         self._lock()
 
     def timer(self, duration_text: str) -> str:
-        return self.timers.start(duration_text)
+        """Start a timer; "cancel 10 minutes" cancels that one, "cancel all" every one."""
+        cancel = re.match(r"\s*(?:cancel|stop)\b(.*)", duration_text, re.I | re.S)
+        if cancel is None:
+            return self.timers.start(duration_text)
+        length = parse_duration(cancel[1])
+        return self.timers.cancel_one(length[1]) if length else self.timers.cancel_all()
 
     # ----- volume -----
 
@@ -889,21 +999,38 @@ class Computer:
         open_in_editor(path)
 
     def remind(self, when_and_what: str) -> str:
-        """For Claude: "20 minutes | call mom" or "17:30 | leave". Returns how to say when."""
-        from abdoh.local_skills import parse_reminder
+        """For Claude: "20 minutes | call mom" or "17:30 | leave". Returns how to say when.
+        "cancel | call mom" cancels that reminder, "cancel | all" every one."""
+        from abdoh.local_skills import REPEATED, parse_reminder
 
         when_text, _, what = when_and_what.partition("|")
-        when_text, what = when_text.strip().lower(), what.strip()
+        when_text, what = when_text.strip(" .,").lower(), what.strip(" .,")
         if not what:
             raise ActionError("What should I remind you of?")
-        if not when_text.startswith(("in ", "at ", "tomorrow", "tonight")):
-            when_text = ("in " if parse_duration(when_text) else "at ") + when_text
-        parsed = parse_reminder(f"{when_text}, to {what}", self.now())
+        if when_text in ("cancel", "delete", "stop"):
+            return self._cancel_reminder(what)
+        if REPEATED.search(when_text):
+            raise ActionError("A reminder rings once. Ask me for a routine if it should repeat.")
+        if not re.match(r"(?:in|at|on|after|today|tomorrow|tonight|this|next)\b", when_text):
+            when_text = ("in " if parse_duration(when_text, only=True) else "at ") + when_text
+        parsed = parse_reminder(f"{when_text}, to ring", self.now())  # only the time is read
         if parsed is None:
             raise ActionError("I didn't catch when to remind you.")
-        when, what, said = parsed
+        when, _, said = parsed
         self.reminders.add(when, what)
         return said
+
+    def _cancel_reminder(self, what: str) -> str:
+        if what.lower() in ("all", "all of them", "every one"):
+            return f"{self.reminders.cancel_all()} reminders cancelled"
+        found = self.reminders.matching(set(normalize(what).split()))
+        if not found:
+            raise ActionError(f"There's no reminder about {what}.")
+        texts = sorted({item["text"] for item in found})
+        if len(texts) > 1:
+            raise ActionError(f"More than one reminder fits: {'; '.join(texts)}.")
+        self.reminders.cancel(found[0]["id"])
+        return f"{texts[0]}: cancelled"
 
 
 # ----- naming the apps in the volume mixer -----

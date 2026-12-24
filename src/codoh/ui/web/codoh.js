@@ -194,6 +194,10 @@
     return p;
   }
 
+  /* A file as git names it, for the chat's folder: the repository may begin above it (`top`, in
+     git's answer) or in a folder in it. */
+  const repoPath = (path, { top = "" } = {}, repo = C.activeRepo) => (repo ? `${repo}/${path}` : MN.fromTop(path, top, C.chat.folder));
+
   function parseFileRef(raw) {
     let s = String(raw || "").trim().replace(/^['"`(]|['"`.,;)]$/g, "");
     if (!s || /^https?:\/\//i.test(s)) return null;
@@ -223,61 +227,61 @@
     return { display, rel, line: Number(line || 0) };
   }
 
-  function fileLink(path, line = 0, labelOverride = "", end = 0) {
+  /* `exact`: the label is all there is to show (in the terminal, a text stays as it was written). */
+  function fileLink(path, line = 0, labelOverride = "", end = 0, exact = false) {
     const info = shortFileLabel(path, line);
     const lines = info.line ? `${info.line}${end > info.line ? `–${end}` : ""}` : "";
     const tip = lines ? `${info.rel}:${lines}` : info.rel;
     const text = labelOverride || info.display;
-    const showLine = info.line && !labelOverride.includes(`:${info.line}`);
-    return el("button", {
-      class: "cx-file-link", type: "button", title: `Open ${tip}`,
-      onclick: (e) => { e.stopPropagation(); openFilePreview(info.rel, info.line || 1, 300, end); },
+    const showLine = info.line && !exact && !labelOverride.includes(`:${info.line}`);
+    return el(exact ? "a" : "button", {  // (a button's text can't go on in the next line)
+      class: "cx-file-link", title: `Open ${tip}`, ...(exact ? { href: "#" } : { type: "button" }),
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); openFilePreview(info.rel, info.line || 1, 300, end); },
     }, text, showLine ? el("span", { class: "cx-line-no" }, `:${lines}`) : null);
   }
 
-  function linkifyPlain(text) {
+  /* `code` that names a file. A text with spaces is a command (`python src/app.py`) unless its
+     first word goes into a folder (`docs/My notes.md`), and then nothing of it is left out. */
+  function codeRef(text) {
+    const t = String(text || "").trim(), spaced = /\s/.test(t);
+    if (spaced && (!/^\S*[\\/]/.test(t) || /^\.{1,2}[\\/]/.test(t))) return null;
+    const ref = parseFileRef(t);
+    return ref && { ...ref, label: spaced ? ref.path : "" };
+  }
+
+  const codeText = (text) => {
+    const ref = codeRef(text);
+    return ref ? fileLink(ref.path, ref.line, ref.label, ref.end) : el("code", { class: "cx-inline" }, text);
+  };
+
+  const webLink = (url, label = url) => el("a", { href: "#", title: url, onclick: (e) => { e.preventDefault(); e.stopPropagation(); call("open_link", url); } }, label);
+
+  function linkifyPlain(text, exact = false) {
     const out = document.createDocumentFragment();
-    const re = /(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?(?:[-–]\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?(?:[-–]\d+)?)/g;
+    const re = /https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]|(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?(?:[-–]\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?(?:[-–]\d+)?)/g;
     let at = 0;
     for (const m of text.matchAll(re)) {
-      const ref = parseFileRef(m[0]);
-      if (!ref) continue;
+      const web = /^https?:/.test(m[0]), ref = web ? null : parseFileRef(m[0]);
+      if (!web && !ref) continue;
       if (m.index > at) out.append(text.slice(at, m.index));
-      out.append(fileLink(ref.path, ref.line, "", ref.end));
+      out.append(web ? webLink(m[0]) : fileLink(ref.path, ref.line, exact ? m[0] : "", ref.end, exact));
       at = m.index + m[0].length;
     }
     if (at < text.length) out.append(text.slice(at));
     return out;
   }
 
-  function inline(text) {
-    const out = document.createDocumentFragment();
-    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
-    let at = 0;
-    for (const m of text.matchAll(re)) {
-      if (m.index > at) out.append(linkifyPlain(text.slice(at, m.index)));
-      const t = m[0];
-      if (t.startsWith("`")) {
-        const inner = t.slice(1, -1);
-        const ref = parseFileRef(inner);
-        out.append(ref ? fileLink(ref.path, ref.line, "", ref.end) : el("code", { class: "cx-inline" }, inner));
-      } else if (t.startsWith("**") || t.startsWith("__")) out.append(el("strong", {}, inline(t.slice(2, -2))));
-      else if (t.startsWith("*")) out.append(el("em", {}, t.slice(1, -1)));
-      else {
-        const label = t.slice(1, t.indexOf("]"));
-        const target = m[2] || "";
-        if (/^https?:\/\//i.test(target)) {
-          out.append(el("a", { href: "#", title: target, onclick: (e) => { e.preventDefault(); call("open_link", target); } }, label));
-        } else {
-          const ref = parseFileRef(target);
-          out.append(ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "", ref.end) : el("span", {}, label));
-        }
-      }
-      at = m.index + t.length;
-    }
-    if (at < text.length) out.append(linkifyPlain(text.slice(at)));
-    return out;
-  }
+  /* An answer's words: the shared inline Markdown (as on the phone), with links to files. */
+  const inline = (text) => MD.inline(text, {
+    plain: linkifyPlain,
+    code: codeText,
+    image: (to, alt) => { const ref = parseFileRef(to); return ref ? fileLink(ref.path, ref.line, alt, ref.end) : alt; },
+    link: (to, label) => {
+      if (/^https?:\/\//i.test(to)) return webLink(to, label);
+      const ref = parseFileRef(to);
+      return ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "", ref.end) : el("span", {}, label);
+    },
+  });
 
   /* A model's Markdown (markdown.js parses it; lists nest and keep their numbers). */
   function markdown(text) {
@@ -304,8 +308,7 @@
   function diffView(text, max = 400, filePath = "") {
     const box = el("div", { class: "cx-diff" });
     let oldNo = 0, newNo = 0, shown = 0;
-    for (const line of String(text || "").split("\n")) {
-      if (line.startsWith("---") || line.startsWith("+++") || line.startsWith("diff ") || line.startsWith("index ")) continue;
+    for (const line of MN.diffLines(text)) {
       if (shown++ > max) { box.append(el("div", { class: "cx-dl more" }, el("span"), el("span"), el("span", {}, "…"))); break; }
       const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/);
       if (hunk) {
@@ -314,6 +317,7 @@
         continue;
       }
       if (line.startsWith("@@")) { box.append(el("div", { class: "cx-dl hunk" }, el("span"), el("span"), el("span", {}, line))); continue; }
+      if (line[0] === "\\") { box.append(el("div", { class: "cx-dl more" }, el("span"), el("span"), el("span", {}, line.slice(2)))); continue; }  // No newline at end of file
       const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
       const a = kind === "add" ? "" : oldNo ? oldNo++ : "";
       const b = kind === "del" ? "" : newNo ? newNo++ : "";
@@ -326,15 +330,6 @@
     return box;
   }
 
-  function counts(diff) {
-    let added = 0, removed = 0;
-    for (const line of String(diff || "").split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++")) added++;
-      else if (line.startsWith("-") && !line.startsWith("---")) removed++;
-    }
-    return [added, removed];
-  }
-
   const plusMinus = (added, removed) => el("span", { class: "cx-pm" },
     added ? el("b", { class: "plus" }, `+${added}`) : null, removed ? el("b", { class: "minus" }, `−${removed}`) : null);
 
@@ -342,7 +337,7 @@
 
   function toolNode(item) {
     const kind = item.kind_of || "other";
-    const [added, removed] = item.diff ? counts(item.diff) : [0, 0];
+    const [added, removed] = MN.diffCounts(item.diff);
     const state = item.status || "done";
     const mark = state === "running" ? el("span", { class: "cx-spin" })
       : state === "waiting" ? el("span", { class: "cx-wait-dot", title: "Waiting for you" })
@@ -576,6 +571,8 @@
       block.append(opts, other);
       node.append(block);
     }
+    const page = (item.input || {}).url || "";  // a connector's page to open first
+    if (waiting && /^https?:\/\//i.test(page)) node.append(el("div", {}, el("button", { class: "btn small", type: "button", title: page, onclick: () => call("open_link", page) }, "Open the page")));
     if (waiting) {
       const reply = async (decision, button) => {
         const answers = {};
@@ -631,14 +628,20 @@
   const CLOUD_STATE = {
     running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
     stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+    asked: "It asks you something",
   };
-  const CLOUD_PAGE = { claude: "Open on claude.ai" };
-  // What Codoh's modes are in Claude's cloud (engine/cloud.py CLAUDE_MODES): it refuses bypassing permissions.
-  const CLAUDE_CLOUD_MODE = {
-    ask: "in Claude's cloud, its own default: it asks on claude.ai",
-    auto_edit: "in Claude's cloud, Accept edits",
-    plan: "in Claude's cloud, Plan: it plans and waits for you on claude.ai",
-    full: "in Claude's cloud, Accept edits (the cloud doesn't allow skipping every permission)",
+  const CLOUD_PAGE = { claude: "Open on claude.ai", codex: "Open ChatGPT", antigravity: "Open Antigravity" };
+  // What Codoh's modes are in an agent's cloud (engine/cloud.py): it works on a copy there.
+  const CLOUD_PLAN = "it only makes a plan there, and the plan comes to this chat";
+  const CLOUD_COPY = "it works on a copy there without asking. Nothing reaches your folder before Bring back";
+  const CLOUD_MODE = {
+    claude: { ask: CLOUD_COPY, auto_edit: CLOUD_COPY, plan: CLOUD_PLAN, full: CLOUD_COPY },
+    antigravity: {
+      ask: "what it asks there comes to this chat",
+      auto_edit: "changes to files there are allowed by themselves, anything else it asks comes to this chat",
+      plan: CLOUD_PLAN,
+      full: "everything it asks for there is allowed by itself",
+    },
   };
   const CLOUD_SITE = { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" };
 
@@ -656,12 +659,15 @@
     };
     const open = (url) => () => call("open_link", url);
     const buttons = [];
-    if (state === "ready" || state === "stopped") buttons.push(el("button", { class: "btn small primary", type: "button", title: "Put its changes in your folder, uncommitted", onclick: act("bring_back") }, icon("monitor"), "Bring back"));
-    if (item.url) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(item.url) }, CLOUD_PAGE[item.agent] || "Open"));
+    const needs = state === "running" && item.needs;  // it waits there for something Codoh can't show
+    if (["ready", "stopped"].includes(state) || (state === "asked" && commits.length)) buttons.push(el("button", { class: "btn small primary", type: "button", title: "Put its changes in your folder, uncommitted", onclick: act("bring_back") }, icon("monitor"), "Bring back"));
+    if (item.url) buttons.push(el("button", { class: `btn small${needs ? " primary" : ""}`, type: "button", onclick: open(item.url) }, CLOUD_PAGE[item.agent] || "Open"));
     if (item.web && commits.length) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(`${item.web}/compare/${item.branch}?expand=1`) }, "Open a pull request"));
     if (state === "running") buttons.push(el("button", { class: "btn small", type: "button", title: "You read its answer there and it has nothing to push", onclick: act("done") }, "Mark done"));
-    return el("div", { class: `cx-cloud ${state}` },
-      el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || "")),
+    return el("div", { class: `cx-cloud ${needs ? "needs" : state}` },
+      el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, needs ? "It waits for you" : CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || ""),
+        needs ? el("span", { class: "cx-tag warn" }, "Needs you") : null),
+      needs || (state === "running" && item.quiet) ? el("p", { class: "cx-cloud-say" }, needs || item.quiet) : null,
       commits.length ? el("ul", {}, commits.slice(0, 5).map((c) => el("li", {}, c.title)), commits.length > 5 ? el("li", {}, `and ${commits.length - 5} more`) : null) : null,
       state === "running" ? el("p", {}, "You can close Codoh: it goes on there, and Codoh picks it up again.",
         item.agent && item.agent !== "antigravity" ? ` To stop it, open it on ${CLOUD_SITE[item.agent] || "its page"}: Codoh can't stop it from here.` : "") : null,
@@ -1004,9 +1010,11 @@
     return !before || key(before.by) !== key(item.by);
   }
 
+  /* The message that didn't work: not one that still waits in the queue, or was only noted. */
+  const NOT_ASKED = ["queued", "not_sent", "noted", "deciding", "answering", "answered"];
   function retry() {
-    const users = [...C.items.values()].filter((i) => i.kind === "user");
-    if (users.length) send(users[users.length - 1].text);
+    const last = [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && !NOT_ASKED.includes(i.state)).pop();
+    if (last) send(last.text, "", false, last.attachments || []);
   }
 
   /* ---------- one task, several agents: the plan card and each step ---------- */
@@ -1467,7 +1475,7 @@
   /* The app's own menu: the phone app, Abdoh, spoken alerts, themes, settings. It's next to the
      name, and above the chat while the chats list is hidden. */
   function appMenuButton(cls = "") {
-    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}`, type: "button", title: "Codoh menu",
+    return el("button", { class: `cx-icon-btn cx-app-menu ${cls}${App.update ? " has-update" : ""}`, type: "button", title: "Codoh menu",
       "aria-label": "Codoh menu", "aria-haspopup": "menu", onclick: appMenu }, icon("dots"));
   }
 
@@ -1616,6 +1624,7 @@
     const settings = (tab) => () => window.openCodohSettings(tab);
     popover(e.currentTarget, [
       { options: [
+        App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
         { label: "Phone app", icon: "phone", run: settings("phone"),
           line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
         link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"),
@@ -1646,7 +1655,9 @@
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
-        el("div", { class: "cx-brand-name" }, el("b", {}, "Codoh"), el("small", {}, "Your coding assistant")),
+        el("div", { class: "cx-brand-name" }, el("b", {}, "Codoh"),
+          App.update ? el("button", { class: "cx-update", type: "button", title: `Codoh ${App.update.version} is out (you have ${App.version})`, onclick: () => window.openCodohSettings("general") }, `Update to ${App.update.version}`)
+            : el("small", {}, "Your coding assistant")),
         appMenuButton(),
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
@@ -1801,7 +1812,7 @@
   function gitChips(git) {
     return el("span", { class: "cx-git-chips", id: "cx-git-chips" },
       git ? el("button", { class: "cx-chip quiet", id: "cx-chip-branch", type: "button", title: "Branches and history", onclick: (e) => branchChip(e) },
-        icon("branch"), git.branch,
+        icon("branch"), el("span", { class: "cx-chip-name" }, git.branch),
         git.ahead ? el("span", { class: "cx-ab up", title: `${git.ahead} to push` }, `↑${git.ahead}`) : null,
         git.behind ? el("span", { class: "cx-ab down", title: `${git.behind} to pull` }, `↓${git.behind}`) : null) : null,
       git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen && C.inspectorTab === "changes" ? " on" : ""}`,
@@ -1825,7 +1836,7 @@
         ? el("button", { class: "cx-chip", type: "button", title: "Back to your themes (Settings → Themes)", onclick: () => window.openCodohSettings("themes") },
           icon("palette"), "Themes")
         : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
-          icon("folder"), chat.folder.split(/[\\/]/).pop()),
+          icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
@@ -1883,6 +1894,7 @@
   function renderAttachments() {
     const strip = $("#cx-attachments");
     if (!strip) return;
+    draftSoon();
     const pointed = C.pointed || [];
     strip.hidden = !C.attachments.length && !pointed.length;
     const stop = (run) => (e) => { e.stopPropagation(); run(); };
@@ -1932,22 +1944,29 @@
         el("div", { class: "spacer" }), openApp, el("button", { class: "btn primary", type: "button", onclick: () => dialog.close() }, "Close")] });
   }
 
-  async function pickAttachments() {
-    if (!C.chatId) return;
-    const res = await call("codoh_pick_files", C.chatId);
-    if (!res || res.cancelled) return;
-    if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return; }
-    for (const att of res.attachments || []) {
-      if (C.attachments.length < 8) C.attachments.push(att);
-    }
+  /* Files for the chat they were picked in: its box, or its draft when another chat was opened
+     while they were read. */
+  function addFiles(chatId, files) {
+    if (C.chatId !== chatId) { drafts.add(chatId, "", files); return; }
+    C.attachments = [...C.attachments, ...files].slice(0, RP.FILES);
     renderAttachments();
     updateSend();
   }
 
+  async function pickAttachments() {
+    const chatId = C.chatId;
+    if (!chatId) return;
+    const res = await call("codoh_pick_files", chatId);
+    if (!res || res.cancelled) return;
+    if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return; }
+    addFiles(chatId, res.attachments || []);
+  }
+
   async function uploadBrowserFiles(fileList) {
-    if (!C.chatId || !fileList || !fileList.length) return;
+    const chatId = C.chatId;
+    if (!chatId || !fileList || !fileList.length) return;
     for (const file of [...fileList]) {
-      if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); break; }
+      if (C.chatId === chatId && C.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} attachments per message.`, true); break; }
       const dataUrl = await new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ""));
@@ -1955,12 +1974,10 @@
         reader.readAsDataURL(file);
       });
       if (!dataUrl) continue;
-      const res = await call("codoh_attach_data", C.chatId, file.name || "pasted", dataUrl, file.type || "");
-      if (res && res.ok && res.attachment) C.attachments.push(res.attachment);
+      const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
+      if (res && res.ok && res.attachment) addFiles(chatId, [res.attachment]);
       else if (res && res.error) toast(res.error, true);
     }
-    renderAttachments();
-    updateSend();
   }
 
   async function toggleDictation() {
@@ -1968,7 +1985,9 @@
       await finishDictation(false);
       return;
     }
-    const res = await call("codoh_dictate_start");
+    if (C.dictateOpens) return;  // the microphone is being opened: a second click changes nothing
+    C.dictateOpens = true;
+    const res = await call("codoh_dictate_start").finally(() => { C.dictateOpens = false; });
     if (!res || !res.ok) {
       toast((res && res.error) || "Couldn't start voice recording.", true);
       if (res && res.needs_download && window.openCodohSettings) window.openCodohSettings("voice");
@@ -1998,6 +2017,7 @@
     try {
       const res = await call("codoh_dictate_text");
       if (C.dictating && res && res.ok) putDictation(String(res.text || "").trim());
+      if (C.dictating && res && res.error) { toast(res.error, true); finishDictation(false); }  // the microphone stopped by itself
     } finally { C.dictatePeek = false; }
   }
 
@@ -2069,6 +2089,16 @@
     sendTyped(C.running ? C.route : "");
   }
 
+  /* Words are still coming in: said now, being written, or tidied. */
+  const wordsComing = () => Boolean(C.dictateAround || C.tidies.size);
+
+  /* Enter or Send meanwhile: the recording ends, and the message goes once they're all in. */
+  function sendWhenIn() {
+    C.sendWhenTidy = true;
+    updateSend();
+    if (C.dictating) finishDictation(false);
+  }
+
   /* Another part of the reply is written from here on: a tidy-up that runs goes on in its place. */
   function leavePart() {
     const job = tidyHere();
@@ -2086,22 +2116,37 @@
     closeMentions();
   }
 
+  /* Another chat is opened while you dictate, or while the last words are written: they go to the
+     chat they were said in (finishDictation), and none into this one. */
+  function leaveDictation() {
+    const box = $("#cx-input");
+    if (box) box.value = C.dictateAround.typed;  // its draft, without the words so far: they come again
+    C.dictateAround = null;
+    C.pending = null;
+    if (C.dictating) finishDictation(false);
+  }
+
   async function finishDictation(cancel = false) {
     if (!C.dictating) return;
     C.dictating = false;
     clearInterval(C.dictateTimer);
     updateDictateButton();
-    const box = $("#cx-input");
+    const chat = C.chat, box = $("#cx-input");
     if (box) box.classList.add("finishing");  // the last words are still being written
     const res = await call("codoh_dictate_stop", cancel);
+    if (chat && (C.chatId !== chat.id || !box || !box.isConnected)) {
+      const words = !cancel && res && res.ok ? String(res.text || "").trim() : "";
+      if (words) lateWords(chat, words);
+      return;
+    }
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
-    const restore = () => { C.pending = null; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
+    const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
-    if (!res || !res.ok) { restore(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
+    if (!res || !res.ok) { restore(); updateSend(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
     const text = String(res.text || "").trim();
-    if (!text) { restore(); toast("Didn't catch any speech."); return; }
+    if (!text) { restore(); updateSend(); toast("Didn't catch any speech."); return; }
     if (!box) return;
     C.dictateAround = around || { before: box.value, after: "", typed: box.value };
     putDictation(text);
@@ -2109,6 +2154,17 @@
     box.focus();
     updateSend();
     tidyDictation(text);
+  }
+
+  /* What was said in a chat that was left before the words were written. */
+  function lateWords(chat, words) {
+    const box = $("#cx-input");
+    if (box && box.dataset.chat === chat.id && C.chatId === chat.id) {  // back in it by now
+      C.reply.put(C.reply.current(), (text) => [text.trimEnd(), words].filter(Boolean).join(" "));
+      return;
+    }
+    drafts.add(chat.id, words);
+    toast(`What you said waits in “${chat.title}”.`);
   }
 
   function updateDictateButton() {
@@ -2131,13 +2187,14 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, "data-chat": chat.id, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
     box.addEventListener("focus", () => loadPaths());
-    box.addEventListener("blur", () => setTimeout(() => closeMentions(), 120));
+    // the list closes when you leave the box, not when you're back in it (or in the next chat's)
+    box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== $("#cx-input")) closeMentions(); }, 120));
     box.addEventListener("paste", (e) => {
       const files = [...((e.clipboardData && e.clipboardData.items) || [])]
         .filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);
@@ -2148,10 +2205,9 @@
       if (C.mention && mentionKey(e, box)) return;
       if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && C.tidies.size) {  // sent when the tidy-up is in
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
         e.preventDefault();
-        C.sendWhenTidy = true;
-        updateSend();
+        sendWhenIn();
         return;
       }
       if (e.key === "Escape" && tidyHere()) { e.preventDefault(); dropTidy(); return; }
@@ -2190,7 +2246,7 @@
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
-          if (C.tidies.size) { C.sendWhenTidy = true; updateSend(); return; }
+          if (wordsComing()) { sendWhenIn(); return; }
           if (C.running && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
         } }, icon("send"))));
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
@@ -2320,7 +2376,7 @@
     if (modePill) {
       modePill.className = `cx-pill cx-tunable mode-${chat.mode}${decides("mode") ? " cloud-decides" : ""}`;
       modePill.title = decides("mode") ? `Set by ${cloudName}: it works on a copy with its own permissions`
-        : cloudTakes && chat.agent === "claude" ? `${mode[1]}: ${CLAUDE_CLOUD_MODE[chat.mode] || mode[2]}`
+        : cloudTakes && CLOUD_MODE[chat.agent] ? `${mode[1]}: in ${cloudName}, ${CLOUD_MODE[chat.agent][chat.mode] || mode[2]}`
         : `${mode[1]}: ${mode[2]}`;
       modePill.setAttribute("aria-label", `Mode: ${mode[1]}`);
       modePill.replaceChildren(icon(mode[3]), label(mode[1], MODE_SHORT[mode[0]]), icon("down", "small"));
@@ -2378,13 +2434,13 @@
     const button = $("#cx-send");
     const box = $("#cx-input");
     if (!button || !box) return;
-    const typed = Boolean(typedWords() || C.attachments.length);
+    const typed = Boolean(typedWords() || C.attachments.length || wordsComing());
     const stopping = C.running && !typed;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop
     button.classList.toggle("stop", stopping && !there);
     button.classList.toggle("stop-there", Boolean(there));
-    button.title = C.sendWhenTidy ? "Sends when the tidy-up is in"
+    button.title = C.sendWhenTidy ? "Sends when your words are in"
       : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
       : stopping ? "Stop (Esc)"
       : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
@@ -2451,6 +2507,7 @@
   /* The box changed: its mentions are highlighted (a layer behind it) and listed as chips. */
   function typedChanged(box) {
     updateSend();
+    draftSoon();
     cloudHint(typedWords());
     drawMirror(box);
     const found = C.reply ? C.reply.words().flatMap((text) => MN.spans(text, knownPath)) : [];
@@ -3010,7 +3067,7 @@
     const open = async (f, row) => {
       $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
       const d = await call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path });
-      slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      if (row.classList.contains("on")) slot.replaceChildren(d && d.ok && d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r, "")) : el("p", { class: "cx-side-empty" }, "No difference to show."));
     };
     list.replaceChildren(...r.files.map((f) => {
       const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
@@ -3033,17 +3090,25 @@
     if (!peek || !peek.ok) { toast((peek && peek.error) || "Couldn't look at the files.", true); return; }
     const files = peek.files || [];
     const hand = new Set(peek.by_hand || []);
+    const fill = (text, attachments) => {
+      if (C.reply) C.reply.set(text, true);
+      C.attachments = attachments;
+      renderAttachments();
+      updateSend();
+    };
     const go = async (withFiles) => {
       dialog.close();
+      const had = [typedMessage(), C.attachments];
       const res = await call("codoh_rewind", chatId, item.id, withFiles);
       if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
       await openChat(chatId, { force: true });
-      if (C.reply) C.reply.set(res.text || "", true);
+      fill(res.text || "", res.attachments || []);  // its files too
       undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
         async () => {
           const back = await call("codoh_rewind_undo", chatId, res.undo);
           if (!back || !back.ok) { toast((back && back.error) || "Couldn't undo it.", true); return; }
           await openChat(chatId, { force: true });
+          fill(...had);  // what you were writing before
           toast("Undone.");
         });
     };
@@ -3781,7 +3846,7 @@
     const moved = before !== res.stamp || count !== (C.git[folder] || {}).changed;
     if (moved && C.changesOpen && C.inspectorTab === "changes") await loadScm();
     if (moved && C.changesOpen && C.inspectorTab === "history") await loadHistory(true);
-    const after = await call("codoh_git_stamp", folder);  // our own `git status` may touch the index
+    const after = await call("codoh_git_stamp", folder);  // it may have moved again while we looked
     if (after && after.ok) C.gitStamps[folder] = after.stamp;
   }
 
@@ -3874,13 +3939,12 @@
   }
 
   async function attachProjectFile(relPath) {
-    if (!C.chatId) return;
-    if (C.attachments.length >= 8) { toast("At most 8 attachments per message.", true); return; }
-    const res = await call("codoh_attach_project_file", C.chatId, relPath);
+    const chatId = C.chatId;
+    if (!chatId) return;
+    if (C.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} attachments per message.`, true); return; }
+    const res = await call("codoh_attach_project_file", chatId, relPath);
     if (!res || !res.ok || !res.attachment) { toast((res && res.error) || "Couldn't attach file.", true); return; }
-    if (!C.attachments.some((a) => a.path === res.attachment.path)) C.attachments.push(res.attachment);
-    renderAttachments();
-    updateSend();
+    if (C.chatId !== chatId || !C.attachments.some((a) => a.path === res.attachment.path)) addFiles(chatId, [res.attachment]);
     toast(`Attached ${res.attachment.name}`);
   }
 
@@ -4210,10 +4274,7 @@
 
   /* ```mermaid in a document: the board's drawing code (vendored Mermaid) draws it. */
   function docCode(text, lang) {
-    if (lang === undefined) {  // `inline code`
-      const ref = parseFileRef(text);
-      return ref ? fileLink(ref.path, ref.line) : el("code", { class: "cx-inline" }, text);
-    }
+    if (lang === undefined) return codeText(text);  // `inline code`
     if (String(lang).toLowerCase() === "mermaid" && typeof Board !== "undefined" && Board.draw) {
       const paper = el("div", { class: "cx-doc-drawing" }, el("span", { class: "cx-muted" }, "Drawing…"));
       Board.draw("mermaid", text).then((svg) => paper.replaceChildren(svg))
@@ -4668,7 +4729,9 @@
   }
 
   async function loadScm() {
+    const { folder } = C.chat || {}, repo = C.activeRepo;
     const result = await gitDo("status", {}, true);
+    if (!C.chat || C.chat.folder !== folder || C.activeRepo !== repo) return;  // you're elsewhere by now
     const box = $("#cx-scm");
     const list = $("#cx-changes-list");
     if (!box || !list) return;
@@ -4680,8 +4743,7 @@
     C.scm = result;
     const git = C.git[C.chat.folder] || {};
     if (!C.activeRepo) {
-      const changed = result.staged_total + result.unstaged_total + result.untracked_total + result.conflicts_total;
-      C.git[C.chat.folder] = { ...git, branch: result.branch, changed, ahead: result.ahead, behind: result.behind };
+      C.git[C.chat.folder] = { ...git, branch: result.branch, changed: result.changed, ahead: result.ahead, behind: result.behind };
       const slot = $("#cx-git-chips");
       if (slot) slot.replaceWith(gitChips(C.git[C.chat.folder]));
     }
@@ -4709,10 +4771,20 @@
       icon("warn", "small"), el("span", {}, `A ${st.state} is in progress${st.conflicts.length ? `: ${plural(st.conflicts.length, "file")} still in conflict` : ": ready to finish"}.`),
       el("button", { class: "btn small", type: "button", disabled: st.conflicts.length > 0, onclick: async () => { const r = await gitDo("continue"); if (r && r.ok) { toast("Done."); loadScm(); } } }, "Continue"),
       el("button", { class: "btn small", type: "button", onclick: async () => { if (await confirmBox(`Abort the ${st.state}? Your files go back to how they were before it.`, "Abort", true)) { const r = await gitDo("abort", { force_busy: false }); if (r && r.ok) loadScm(); } } }, "Abort")) : null;
-    const msg = el("textarea", { id: "cx-commit-msg", rows: 2, placeholder: `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`, "aria-label": "Commit message" });
-    msg.value = C.commitDraft || "";
-    msg.addEventListener("input", () => { C.commitDraft = msg.value; });
-    msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+    // the message box is never drawn again: you may be writing in it
+    const place = commitPlace(), draft = commitDrafts.get(place) || "";
+    let form = box.querySelector(".cx-commit");
+    if (!form || form.dataset.place !== place) {
+      const msg = el("textarea", { id: "cx-commit-msg", rows: 2, "aria-label": "Commit message" });
+      msg.addEventListener("input", () => commitDrafts.set(place, msg.value));
+      msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+      const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
+      form = el("div", { class: "cx-commit", "data-place": place }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }));
+      box.replaceChildren(form);
+    }
+    const msg = form.querySelector("textarea");
+    if (!form.querySelector(".busy")) msg.placeholder = `Message (Ctrl+Enter to commit on ${st.branch || "this branch"})`;
+    if (msg.value !== draft) { msg.value = draft; msg.style.height = ""; }
     const nothingStaged = !st.staged.length;
     const anything = st.staged.length || st.unstaged.length || st.untracked.length;
     const commitBtn = el("button", { class: "btn primary small cx-commit-btn", type: "button", disabled: !anything && !st.state,
@@ -4724,8 +4796,9 @@
       { label: "Amend the last commit", icon: "pencil", line: "Adds what's staged to it; an empty message keeps its message", run: () => commitNow({ amend: true }) },
       { label: "Stash all changes", icon: "box", run: stashNow },
     ] }], "down") }, icon("down", "small"));
-    const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
-    box.replaceChildren(head, banner, el("div", { class: "cx-commit" }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }, commitBtn, more)));
+    form.querySelector(".cx-commit-row").replaceChildren(commitBtn, more);
+    for (const old of [...box.children]) if (old !== form) old.remove();
+    form.before(head, ...(banner ? [banner] : []));
 
     // the files, in groups
     const groupsOut = [];
@@ -4774,7 +4847,7 @@
     const name = f.path.slice(cut + 1);
     const dir = cut > 0 ? f.path.slice(0, cut) : "";
     const on = C.scmSel && C.scmSel.path === f.path && C.scmSel.staged === staged;
-    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const full = repoPath(f.path, C.scm);
     const acts = [el("button", { class: "cx-icon-btn", type: "button", title: "Open the file", onclick: (e) => { e.stopPropagation(); openFilePreview(full, 1); } }, icon("file", "small"))];
     if (group === "conflicts") {
       acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code", onclick: (e) => { e.stopPropagation(); openEditor(C.chat.folder, full, 1); } }, icon("code", "small")),
@@ -4847,13 +4920,17 @@
     }
   }
 
+  /* The commit message being written, for each project (and each repository in it). */
+  const commitDrafts = new Map();
+  const commitPlace = () => `${(C.chat || {}).folder || ""}|${C.activeRepo || ""}`;
+
   async function commitNow({ all = false, amend = false, push = false }) {
-    const box = $("#cx-commit-msg");
+    const box = $("#cx-commit-msg"), place = commitPlace();
     const message = box ? box.value.trim() : "";
     if (!message && !amend) { toast("Write a commit message first (or ✨ to generate one).", true); if (box) box.focus(); return; }
     const r = await gitDo("commit", { message, all, amend });
     if (!r || !r.ok) return;
-    C.commitDraft = "";
+    commitDrafts.delete(place);
     toast(`Committed ${r.commit}: ${r.subject}`);
     if (push) {
       const p = await gitDo("push");
@@ -4865,14 +4942,17 @@
   async function aiMessage(button) {
     button.disabled = true;
     button.classList.add("busy");
-    const box = $("#cx-commit-msg");
-    if (box) box.placeholder = "Codoh is writing the message…";
+    const place = commitPlace(), asked = $("#cx-commit-msg");
+    if (asked) asked.placeholder = "Codoh is writing the message…";
     const r = await call("codoh_git", C.chat.folder, C.activeRepo || "", "ai_message", {});
     button.disabled = false;
     button.classList.remove("busy");
-    if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (box) box.placeholder = "Message"; return; }
-    if (box) {
-      box.value = r.message; C.commitDraft = r.message;
+    if (!r || !r.ok) { toast((r && r.error) || "Couldn't write it.", true); if (asked) asked.placeholder = "Message"; return; }
+    commitDrafts.set(place, r.message);
+    const box = $("#cx-commit-msg");
+    if (box && place === commitPlace()) {
+      box.placeholder = "Message";
+      box.value = r.message;
       box.style.height = `${Math.min(box.scrollHeight + 4, 160)}px`;
       box.focus(); box.classList.add("cx-name-in");
     }
@@ -5097,10 +5177,11 @@
     const [subject, ...body] = r.message.split("\n");
     const files = el("div", { class: "cx-hist-files" }, r.files.map((f) => el("div", { class: "cx-scm-file", role: "button", tabindex: "0",
       onclick: async (e) => {
-        $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === e.currentTarget));
+        const row = e.currentTarget;
+        $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
         const d = await gitDo("commit_diff", { ref: r.hash, path: f.path }, true);
         const slot = $("#cx-hist-diff");
-        if (slot && d && d.ok) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, f.path) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+        if (slot && d && d.ok && row.classList.contains("on")) slot.replaceChildren(d.text.trim() ? diffView(d.text, 1200, repoPath(f.path, r)) : el("p", { class: "cx-side-empty" }, "No difference to show."));
       } },
     el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
     el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
@@ -5138,8 +5219,11 @@
   }
 
   /* A file's diff, each hunk with its buttons (Stage / Unstage / Discard). */
+  const nothingToShow = (text) => el("p", { class: "cx-side-empty" },
+    /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : "No difference to show.");
+
   async function showDiff(f, staged) {
-    C.scmSel = { path: f.path, staged };
+    const picked = C.scmSel = { path: f.path, staged };
     $$(".cx-scm-file").forEach((row) => row.classList.remove("on"));
     const rows = $$(".cx-scm-file");
     const idx = rows.findIndex((row) => row.querySelector(".cx-scm-name") && row.querySelector(".cx-scm-name").title === f.path
@@ -5147,19 +5231,22 @@
     if (idx >= 0) rows[idx].classList.add("on");
     const box = $("#cx-changes-diff");
     if (!box) return;
-    const full = C.activeRepo ? `${C.activeRepo}/${f.path}` : f.path;
+    const full = repoPath(f.path, C.scm);
     const fileActs = el("span", { class: "cx-diff-acts" },
       staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
         : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
-      box.replaceChildren(headRow, result && result.diff ? diffView(result.diff, 1200, full) : el("p", { class: "cx-side-empty" }, "No difference to show."));
+      if (C.scmSel !== picked) return;  // another file was clicked meanwhile
+      const text = (result && result.diff) || "";
+      box.replaceChildren(headRow, text.includes("\n@@") ? diffView(text, 1200, full) : nothingToShow(text));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
+    if (C.scmSel !== picked) return;
     if (!r || !r.ok || !r.text.trim()) {
-      box.replaceChildren(headRow, el("p", { class: "cx-side-empty" }, "No difference to show."));
+      box.replaceChildren(headRow, nothingToShow(""));
       return;
     }
     const lines = r.text.split("\n");
@@ -5168,11 +5255,16 @@
       if (line.startsWith("@@")) hunks.push([line]);
       else if (hunks.length) hunks[hunks.length - 1].push(line);
     }
+    if (!hunks.length) {
+      box.replaceChildren(headRow, nothingToShow(r.text));
+      return;
+    }
     const parts = hunks.map((h, i) => {
       const btn = (label, op, danger = false) => el("button", { class: `cx-hunk-btn${danger ? " danger" : ""}`, type: "button", onclick: async () => {
         if (op === "hunk_discard" && !(await confirmBox("Discard this part of the file? You can undo it right after.", "Discard", true))) return;
-        const res = await gitDo(op, { path: f.path, index: i });
-        if (!res || !res.ok) return;
+        const res = await gitDo(op, { path: f.path, index: i, shown: h.join("\n") });
+        if (!res) return;
+        if (!res.ok) { showDiff(f, staged); return; }  // it changed meanwhile: as it is now
         await loadScm();
         if (op === "hunk_discard" && res.undo) actionToast("Discarded that part.", "Undo", async () => { const b = await gitDo("undo_discard", { key: res.undo }); if (b && b.ok) loadScm(); });
       } }, label);
@@ -5365,9 +5457,9 @@
     const frag = document.createDocumentFragment();
     const py = line.text.match(/^(.*File\s+")([^"]+)("\s*,\s*line\s+(\d+))(.*)$/);
     if (py) {
-      frag.append(py[1], fileLink(py[2], Number(py[4])), py[3].slice(1), py[5]);
+      frag.append(py[1], fileLink(py[2], Number(py[4]), py[2], 0, true), py[3], py[5]);
     } else {
-      frag.append(linkifyPlain(line.text));
+      frag.append(linkifyPlain(line.text, true));
     }
     return el("div", { class: `cx-term-line ${line.kind || "out"}` }, frag);
   }
@@ -5459,11 +5551,6 @@
       const out = $("#cx-term-out");
       if (out) out.replaceChildren();
     }
-    if (result && result.demoCommand) {
-      const out = $("#cx-term-out");
-      if (out) out.append(renderTerminalLine({ kind: "cmd", text: `$ ${result.demoCommand}` }), renderTerminalLine({ kind: "meta", text: "(Demo mode terminal)" }));
-      return;
-    }
     syncTerminal(false);
   }
 
@@ -5538,7 +5625,8 @@
 
   async function openEditor(folder, path = "", line = 0) {
     const result = await call("codoh_open_editor", folder, path, line);
-    if (result && result.ok) toast(result.editor === "Explorer" ? "VS Code isn't installed: opened the folder." : `Opened in ${result.editor}.`);
+    if (result && !result.ok) toast(result.error, true);
+    else if (result) toast(result.editor === "Explorer" ? "VS Code isn't installed: opened the folder." : `Opened in ${result.editor}.`);
   }
 
   function saveScroll() {
@@ -5575,31 +5663,39 @@
       poll(true);
       return;
     }
-    const leaving = $("#cx-input");
-    if (C.chatId && leaving) keepDraft(C.chatId, typedMessage());  // its draft waits for it (story 313)
+    if (C.dictateAround) leaveDictation();
+    else if (C.sendWhenTidy) {  // sent already, only the tidy-up was still to come: it goes as heard
+      C.sendWhenTidy = false;
+      sendTyped(C.running ? C.route : "");
+    }
+    keepDraft();  // it waits for this chat (story 313)
     C.recall = null;
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
     store("abdoh.codoh.chat", id);
     C.rev = 0;
+    const opening = C.opening = { id };
     C.items = new Map();
     C.nodes = new Map();
-    C.attachments = [];
     C.queueTarget = null;
     C.sideOpen = false;
     const result = await call("codoh_chat", id, 0);
+    if (C.opening !== opening) return;  // another chat was clicked while this one loaded
+    C.opening = null;
+    if (C.chatId !== id) return;  // or it was deleted
     if (!result || !result.ok) { C.chat = null; C.chatId = ""; render(); return; }
     C.chat = result.chat;
     if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
+    const draft = drafts.get(id);
+    C.attachments = draft.files;
     render();
     apply(result, true);
     restoreScroll();
     folderGit(C.chat.folder);
     const input = $("#cx-input");
-    const draft = takeDraft(id);
-    if (input && draft && !typedMessage()) C.reply.set(draft);
+    if (input && draft.text) C.reply.set(draft.text);
     if (input) input.focus();
     schedule();
     window.dispatchEvent(new CustomEvent("codoh:chat-opened", { detail: { id, folder: C.chat.folder } }));  // mods (story 325)
@@ -5607,25 +5703,19 @@
 
   /* ---------- Earlier prompts with ↑, and a draft per chat (story 313) ---------- */
 
-  const DRAFTS_KEY = "abdoh.codoh.drafts";
-  const DRAFTS_MOST = 40;
+  const drafts = RP.drafts("abdoh.codoh.drafts");
 
-  function drafts() {
-    try { return JSON.parse(localStorage.getItem(DRAFTS_KEY) || "{}") || {}; } catch { return {}; }
+  /* What the box has, kept for its chat: a moment after each change, so it's there too when
+     Codoh was closed. Not while dictating: those words aren't final. */
+  function keepDraft() {
+    clearTimeout(C.draftTimer);
+    C.draftTimer = 0;
+    const box = $("#cx-input");
+    if (box && C.reply && !C.dictating && box.dataset.chat === C.chatId) drafts.keep(C.chatId, typedMessage(), C.attachments);
   }
 
-  function keepDraft(chatId, text) {
-    const all = drafts();
-    delete all[chatId];
-    if (String(text || "").trim()) all[chatId] = String(text);
-    const kept = Object.entries(all).slice(-DRAFTS_MOST);  // the latest kept
-    try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: not kept */ }
-  }
-
-  function takeDraft(chatId) {
-    const text = drafts()[chatId] || "";
-    if (text) keepDraft(chatId, "");
-    return text;
+  function draftSoon() {
+    if (!C.draftTimer) C.draftTimer = setTimeout(keepDraft, 400);
   }
 
   /* This chat's earlier messages, newest first (the same one twice in a row once). */
@@ -5974,10 +6064,13 @@
   }
 
   /* While it's edited the message waits: the reply ending doesn't send the queue until the
-     edit is kept (Enter, or clicking away) or dropped (Esc). */
+     edit is kept (Enter, or clicking away) or dropped (Esc). Its lines stay lines. */
   function editQueued(span, q) {
     if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
-    const input = el("input", { class: "input cx-queue-edit", value: q.text, "aria-label": "Edit the queued message" });
+    const input = el("textarea", { class: "input cx-queue-edit", rows: 1, "aria-label": "Edit the queued message" });
+    const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight + 2, 180)}px`; };
+    input.value = q.text;
+    input.addEventListener("input", fit);
     const chatId = C.chatId;
     let finished = false;
     call("codoh_queue_hold", chatId, q.id, true);
@@ -5996,11 +6089,12 @@
       poll(true);
     };
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); done(true); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(true); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
     });
     input.addEventListener("blur", () => { if (input.isConnected) done(true); });
     span.replaceWith(input);
+    fit();
     input.focus();
     input.select();
   }
@@ -6028,7 +6122,7 @@
 
   async function poll(now = false) {
     if (now) clearTimeout(C.timer);
-    if (!C.chatId || !C.visible) return;
+    if (!C.chatId || !C.visible || C.opening) return;
     const id = C.chatId;
     try {
       const result = await App.api.codoh_chat(id, C.rev);
@@ -6046,13 +6140,14 @@
   }
 
   /* A message to the agent. `typed`: it's what the box has, which goes empty (and gets it back
-     when it can't be sent). */
-  async function send(text, route = "", typed = true) {
+     when it can't be sent); another one (Try again, a suggestion) leaves the box as it is, and
+     has its own `files`. */
+  async function send(text, route = "", typed = false, files = []) {
     const raw = String(text || "").trim();
     if (!C.chatId || (!raw && !typed)) return;
     const chatId = C.chatId;
     const input = $("#cx-input");
-    const attachments = typed ? [...C.attachments] : [];
+    const attachments = typed ? [...C.attachments] : files;
     const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
     const how = C.running && !target && route && route !== "auto" ? route : "";
 
@@ -6063,6 +6158,7 @@
       C.attachments = [];
       renderAttachments();
       updateSend();
+      keepDraft();
     }
 
     const bareMention = !attachments.length && /^@\S+$/.test(raw);
@@ -6073,9 +6169,12 @@
       entry.node.remove();
     };
     const restoreComposer = () => {
-      if (C.chatId !== chatId) return;
-      if (typed && C.reply && !typedMessage()) C.reply.set(raw);
-      if (typed && !C.attachments.length && attachments.length) { C.attachments = attachments; renderAttachments(); }
+      if (C.chatId !== chatId) {  // another chat is open by now: it waits in its own
+        if (typed) drafts.back(chatId, raw, attachments);
+        return;
+      }
+      if (typed && C.reply) C.reply.set(RP.before(raw, typedMessage()), document.activeElement === $("#cx-input"));
+      if (typed && attachments.length) { C.attachments = [...attachments, ...C.attachments].slice(0, RP.FILES); renderAttachments(); }
       const thread = $("#cx-thread");
       if (thread && !C.items.size && !C.sending.some((s) => s.chatId === chatId) && !$("#cx-start")) {
         thread.append(emptyThread());
@@ -6096,7 +6195,7 @@
     if (!result.ok && (result.choices || []).length) {
       removeEntry();
       restoreComposer();
-      whichModel(result, raw, typed);
+      whichModel(result, raw, typed, files);
       return;
     }
     if (!result.ok) {
@@ -6126,11 +6225,11 @@
 
   /* "@gpt fix it" and it's not clear which: the models it may be, and the message goes to the
      one picked. */
-  function whichModel(result, text, typed) {
+  function whichModel(result, text, typed, files) {
     const anchor = $("#cx-send") || $("#cx-input");
     popover(anchor, [{ title: "Which one?", options: result.choices.map((m) => ({
       label: m.name, line: paidBy(m), dot: m.agent,
-      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`), "", typed),
+      run: () => send(text.replace(`@${result.typed}`, `@${m.name}`), "", typed, files),
     })) }]);
   }
 
@@ -6172,6 +6271,7 @@
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async () => {
           await call("codoh_delete", chat.id);
+          drafts.keep(chat.id);
           dialog.close();
           if (C.chatId !== chat.id) { refreshState(); return; }  // another one: the open chat stays
           C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", "");
@@ -6271,6 +6371,12 @@
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
+    /* A newer Codoh is out (App.update): its name and its menu say so. */
+    updateFound: () => {
+      const brand = $(".cx-brand");
+      if (brand) brand.replaceWith(side().querySelector(".cx-brand"));
+      for (const button of document.querySelectorAll(".cx-app-menu")) button.classList.add("has-update");
+    },
     /* The open chat (a call is about it: call.js, story 318B). */
     chatId: () => C.chatId || "",
     /* A file in Preview (the demo's ?file=path:line, scripts/check_pages.py). */

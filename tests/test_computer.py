@@ -1,7 +1,15 @@
 import pytest
 
 from abdoh.commands.actions import ActionError
-from abdoh.computer import App, AppIndex, Computer, Timers, parse_duration, press_media_key
+from abdoh.computer import (
+    App,
+    AppIndex,
+    Computer,
+    Timers,
+    parse_duration,
+    press_media_key,
+    spoken_length,
+)
 
 
 @pytest.mark.parametrize(
@@ -18,15 +26,47 @@ from abdoh.computer import App, AppIndex, Computer, Timers, parse_duration, pres
         ("2.5 minutes", 150, "2.5 minute"),
         ("10 secs", 10, "10 second"),
         ("Set a timer for 3 minutes.", 180, "3 minute"),
+        ("a quarter of an hour", 900, "15 minute"),
+        ("three quarters of an hour", 2700, "45 minute"),
+        ("half a minute", 30, "30 second"),
+        ("one and a half hours", 5400, "1 and a half hour"),
+        ("two and a half minutes", 150, "2 and a half minute"),
+        ("an hour and a quarter", 4500, "1 hour 15 minute"),
+        ("one hundred and twenty minutes", 7200, "120 minute"),
+        ("a couple of minutes", 120, "2 minute"),
+        ("5min", 300, "5 minute"),
+        ("1h30m", 5400, "1 hour 30 minute"),
+        ("an hour thirty", 5400, "1 hour 30 minute"),
+        ("1½ hours", 5400, "1.5 hour"),
+        ("set a second timer for 10 minutes", 600, "10 minute"),
     ],
 )
 def test_parse_duration(text, seconds, label):
     assert parse_duration(text) == (seconds, label)
 
 
-def test_parse_duration_without_a_duration():
-    assert parse_duration("banana") is None
-    assert parse_duration("set a timer") is None
+@pytest.mark.parametrize(
+    "text",
+    [
+        "banana",
+        "set a timer",
+        "a few minutes",
+        # more than one timer, or not clear which: the AI's work
+        "set a timer for 5 minutes and another for 10 minutes",
+        "set two 5 minute timers",
+        "five ten minutes",
+    ],
+)
+def test_parse_duration_without_a_clear_duration(text):
+    assert parse_duration(text) is None
+
+
+def test_only_a_length_and_how_it_is_said():
+    assert parse_duration("in about 20 minutes", only=True) == (1200, "20 minute")
+    assert parse_duration("in 20 minutes at the gym", only=True) is None
+    assert spoken_length("1 minute") == "1 minute"
+    assert spoken_length("1 hour 15 minute") == "1 hour 15 minutes"
+    assert spoken_length("1 and a half hour") == "1 and a half hours"
 
 
 class FakeTimer:
@@ -59,6 +99,25 @@ def test_timer_starts_and_announces_when_done():
     assert timer.seconds == 300 and timer.daemon
     timer.fire()
     assert said == ["Your 5 minute timer is done."]
+
+
+def test_a_timer_that_ended_while_the_computer_slept_rings_once():
+    said, now = [], [1000.0]
+    FakeTimer.started = []
+    timers = Timers(announce=said.append, start_timer=FakeTimer, clock=lambda: now[0])
+    timers.start("5 minutes")
+    timers.start("2 hours")
+    assert timers.ring_overdue() == 0
+    now[0] += 3600  # it slept for an hour: the countdowns stood still
+    assert timers.ring_overdue() == 1
+    assert said == ["Your 5 minute timer is done."] and FakeTimer.started[0].cancelled
+    FakeTimer.started[0].fire()  # its own countdown comes too late
+    assert len(said) == 1 and [t["text"] for t in timers.items()] == ["2 hour timer"]
+
+
+def test_a_timer_of_months_says_what_to_do_instead():
+    with pytest.raises(ActionError, match="remind you on that day"):
+        Timers(announce=print, start_timer=FakeTimer).start("2000 hours")
 
 
 def test_cancel_timers():

@@ -15,12 +15,14 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
 CHECK_SECONDS = 2.0  # how often Windows is asked
+NAME_SECONDS = 60.0  # how long a microphone's name is kept before it's read again
 
 _open_streams = 0
 _lock = threading.Lock()
@@ -166,11 +168,45 @@ def _device_id(device) -> str:
         ctypes.windll.ole32.CoTaskMemFree(ctypes.c_void_p(pointer))
 
 
-def _friendly_name(device, name_key) -> str:
+def property_text(device, key) -> str:
+    """A device's text property (its name). Windows gives a copy of the text that is the
+    caller's to free: Abdoh looks every two seconds, day and night, so it has to."""
     try:
-        return device.OpenPropertyStore(0).GetValue(name_key).text or ""
+        value = device.OpenPropertyStore(0).GetValue(key)
     except Exception:
         return ""
+    try:
+        return value.text or ""
+    finally:
+        _free(value)
+
+
+def _free(value) -> None:
+    import ctypes
+
+    ctypes.windll.ole32.PropVariantClear(ctypes.byref(value))
+
+
+class Names:
+    """The microphones' names, read once each and again every NAME_SECONDS (a device renamed in
+    Windows): opening each device for its name is most of the work of a look."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic):
+        self._clock = clock
+        self._kept: dict[str, tuple[str, float]] = {}
+
+    def of(self, ident: str, read: Callable[[], str]) -> str:
+        now = self._clock()
+        kept = self._kept.get(ident)
+        if ident and kept is not None and now - kept[1] < NAME_SECONDS:
+            return kept[0]
+        name = read()
+        if ident and name:
+            self._kept[ident] = (name, now)
+        return name
+
+
+_names = Names()
 
 
 def _default_id(devices, flow: int) -> str:
@@ -200,7 +236,9 @@ def windows_snapshot() -> Snapshot | None:
         found = devices.EnumAudioEndpoints(capture, active)
         for i in range(found.GetCount()):
             dev = found.Item(i)
-            mics_list.append((_device_id(dev), _friendly_name(dev, com["name_key"])))
+            ident = _device_id(dev)
+            read = lambda dev=dev: property_text(dev, com["name_key"])  # noqa: E731
+            mics_list.append((ident, _names.of(ident, read)))
     except Exception:
         log.debug("Couldn't list connected microphones", exc_info=True)
     return Snapshot(microphone, speakers, tuple(sorted(mics_list)))

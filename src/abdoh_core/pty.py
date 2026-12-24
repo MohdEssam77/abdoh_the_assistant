@@ -17,6 +17,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh_core.screen import Screen
+from abdoh_core.text import utf8
+
 log = logging.getLogger(__name__)
 
 COLUMNS, ROWS = 200, 50  # wide: an address isn't broken over two lines
@@ -46,13 +49,17 @@ def run_in_terminal(
     enough: Callable[[str], bool] | None = None,
     stop: threading.Event | None = None,
     keys: Callable[[str], str | bytes | None] | None = None,
+    screen: Screen | None = None,
 ) -> str:
     """What `command` printed (plain text), until it ended, `enough(text)` is true, `stop` is set
     or the time is up; a program still running then is ended. `keys(text)`: what to type when it
-    printed something new (a key, "\x1b" for Esc), or None. Raises TerminalError."""
+    printed something new (a key, "\x1b" for Esc), or None. `screen`: keeps up with what it shows,
+    and the terminal has its size. Raises TerminalError."""
     opener = _WindowsTerminal if sys.platform == "win32" else _UnixTerminal
-    terminal = opener([str(c) for c in command], str(cwd), env)
+    size = (screen.columns, screen.rows) if screen is not None else (COLUMNS, ROWS)
+    terminal = opener([str(c) for c in command], str(cwd), env, size)
     kept = bytearray()
+    drawing = threading.Lock()  # what's looked at isn't half drawn
     over = threading.Event()
 
     def read() -> None:
@@ -60,6 +67,9 @@ def run_in_terminal(
             data = terminal.read()
             if not data:
                 break
+            if screen is not None:
+                with drawing:
+                    screen.feed(data)
             kept.extend(data)
             if len(kept) > KEPT_BYTES * 2:
                 del kept[:-KEPT_BYTES]
@@ -78,11 +88,12 @@ def run_in_terminal(
                 fresh = now != raw
                 if fresh:
                     raw, text = now, _text(now)
-                if enough is not None and enough(text):
-                    break
-                typed = keys(text) if keys is not None else None  # also with nothing new
+                with drawing:
+                    if enough is not None and enough(text):
+                        break
+                    typed = keys(text) if keys is not None else None  # also with nothing new
                 if typed:
-                    terminal.write(typed.encode("utf-8") if isinstance(typed, str) else typed)
+                    terminal.write(utf8(typed) if isinstance(typed, str) else typed)
             time.sleep(0.2)
     finally:
         terminal.close()  # its output ends: the reader gets the last of it, then nothing
@@ -96,7 +107,9 @@ def _text(data: bytes) -> str:
 
 
 class _WindowsTerminal:
-    def __init__(self, command: list[str], cwd: str, env: dict[str, str] | None):
+    def __init__(
+        self, command: list[str], cwd: str, env: dict[str, str] | None, size=(COLUMNS, ROWS)
+    ):
         import ctypes
         from ctypes import wintypes as w
 
@@ -164,7 +177,7 @@ class _WindowsTerminal:
         self._in, self._out = in_write, out_read
         self._console = ctypes.c_void_p()
         failed = k.CreatePseudoConsole(
-            Coord(COLUMNS, ROWS), in_read, out_write, 0, ctypes.byref(self._console)
+            Coord(*size), in_read, out_write, 0, ctypes.byref(self._console)
         )
         k.CloseHandle(in_read)  # the console has its own copies
         k.CloseHandle(out_write)
@@ -237,7 +250,9 @@ class _WindowsTerminal:
 
 
 class _UnixTerminal:
-    def __init__(self, command: list[str], cwd: str, env: dict[str, str] | None):
+    def __init__(
+        self, command: list[str], cwd: str, env: dict[str, str] | None, size=(COLUMNS, ROWS)
+    ):
         import pty
 
         self._fd, child = pty.openpty()

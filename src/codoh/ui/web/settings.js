@@ -962,6 +962,16 @@
           await refreshData();
         })
       ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Look for updates"),
+          el("small", {}, "Codoh says when a newer version is out. It's only installed when you say so.")
+        ),
+        switchControl(settings.check_updates !== false, async (on) => {
+          await call("save_settings", { check_updates: on });
+          await refreshData();
+        })
+      ),
       updateRow(info, settings, upd)
     );
 
@@ -1108,6 +1118,11 @@
         const form = state.content && state.content.querySelector(".st-theme-form");
         if (!form || !form.contains(document.activeElement)) renderTab();  // never while they type
       }
+    },
+    /* A newer Codoh was found meanwhile: General offers it. */
+    setUpdate(found) {
+      state.updateInfo = found;
+      redrawUpdate();
     },
     onUpdate(up) {
       if (!up) return;

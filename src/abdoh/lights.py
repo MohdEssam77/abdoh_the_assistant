@@ -21,10 +21,13 @@ import logging
 import re
 import socket
 import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -416,16 +419,14 @@ class Lamps:
         self._before_preview: dict | None = None
 
     def all(self) -> list[Lamp]:
-        try:
-            entries = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
+        entries = read_saved(self.path)
         keys = ("name", "mac", "ip", "kind")
-        return [Lamp(**{k: str(e.get(k) or "") for k in keys}) for e in entries]
+        return [Lamp(**{k: str(e.get(k) or "") for k in keys})
+                for e in (entries if isinstance(entries, list) else [])
+                if isinstance(e, dict)]  # fmt: skip
 
     def _save(self, lamps: list[Lamp]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps([asdict(lamp) for lamp in lamps], indent=2), "utf-8")
+        write_atomic(self.path, json.dumps([asdict(lamp) for lamp in lamps], indent=2))
 
     def find_new(self) -> list[Lamp]:
         """Look for lamps on the network: new ones are added (named "Lamp 2" and so on), known
@@ -500,57 +501,74 @@ class Lamps:
         the names of the lamps changed."""
         params = setting(how)
         lamps = self.pick(which)
-        done, cant = [], []
-        for lamp in lamps:
+
+        def change(lamp: Lamp) -> str:
             fitted = fit(self._kind(lamp), params)
             if fitted is None:
-                cant.append(lamp)
-                continue
+                raise ActionError(f"{lamp.name} doesn't have that scene ({KIND_NAMES[lamp.kind]}).")
             self._send(lamp, "setPilot", fitted)
-            done.append(lamp.name)
-        if cant:
-            log.info("Left alone (they don't have that scene): %s", [lamp.name for lamp in cant])
-        if not done:
-            what = KIND_NAMES.get(cant[0].kind, "")
-            raise ActionError(f"{cant[0].name} doesn't have that scene ({what}).")
-        return done
+            return lamp.name
+
+        answers = self._each(lamps, change)
+        problems = [a for a in answers if isinstance(a, ActionError)]
+        if len(problems) == len(lamps):
+            raise problems[0]
+        if problems:  # one that's switched off at the wall doesn't keep the others from changing
+            log.info("Left alone: %s", "; ".join(map(str, problems)))
+        return [a for a in answers if not isinstance(a, ActionError)]
+
+    @staticmethod
+    def _each(lamps: list[Lamp], do: Callable[[Lamp], object]) -> list:
+        """What `do` gives for each lamp, all asked at the same time; its ActionError where it
+        raised one."""
+
+        def one(lamp: Lamp):
+            try:
+                return do(lamp)
+            except ActionError as e:
+                return e
+
+        if len(lamps) < 2:
+            return [one(lamp) for lamp in lamps]
+        with ThreadPoolExecutor(min(len(lamps), 16), thread_name_prefix="abdoh-lamps") as pool:
+            return list(pool.map(one, lamps))
 
     def states(self) -> list[dict]:
         """Each lamp and how it is now ("how", in setting()'s words), for the Lamps page.
         A lamp that doesn't answer (switched off at the wall) has "answers": False; nobody
         waits for a search on the network here."""
-        found = []
-        for lamp in self.all():
-            try:
-                how = describe(self.wiz.send(lamp.ip, "getPilot"))
-            except ActionError:
-                found.append({**asdict(lamp), "how": None, "answers": False})
-                continue
-            found.append({**asdict(lamp), "kind": self._kind(lamp), "how": how, "answers": True})
-        return found
+
+        def state(lamp: Lamp) -> dict:
+            how = describe(self.wiz.send(lamp.ip, "getPilot"))
+            return {**asdict(lamp), "kind": self._kind(lamp), "how": how, "answers": True}
+
+        lamps = self.all()
+        return [{**asdict(lamp), "how": None, "answers": False} if isinstance(a, ActionError) else a
+                for lamp, a in zip(lamps, self._each(lamps, state), strict=True)]  # fmt: skip
 
     # ----- before and after: a role or a mode puts the lamps back as they were -----
 
     def snapshot(self) -> dict[str, dict]:
         """How each lamp that answers is now, by MAC address (plain JSON)."""
-        states = {}
-        for lamp in self.all():
-            try:
-                states[lamp.mac] = self._send(lamp, "getPilot")
-            except ActionError:
+        lamps, states = self.all(), {}
+        answers = self._each(lamps, lambda lamp: self._send(lamp, "getPilot"))
+        for lamp, a in zip(lamps, answers, strict=True):
+            if isinstance(a, ActionError):
                 log.info("%s didn't say how it is", lamp.name)
+            else:
+                states[lamp.mac] = a
         return states
 
     def restore(self, states: dict) -> None:
         """Put the lamps back as a snapshot found them."""
-        for lamp in self.all():
-            before = (states or {}).get(lamp.mac)
-            if not before:
-                continue
-            try:
-                self._send(lamp, "setPilot", _as_it_was(before))
-            except ActionError as e:
-                log.info("Couldn't put %s back: %s", lamp.name, e)
+        lamps = [lamp for lamp in self.all() if (states or {}).get(lamp.mac)]
+
+        def back(lamp: Lamp) -> dict:
+            return self._send(lamp, "setPilot", _as_it_was(states[lamp.mac]))
+
+        for lamp, a in zip(lamps, self._each(lamps, back), strict=True):
+            if isinstance(a, ActionError):
+                log.info("Couldn't put %s back: %s", lamp.name, a)
 
     def preview(self, which: str, how: str, seconds: float = PREVIEW_SECONDS) -> list[str]:
         """Show a setting for a few seconds ("Try"), then put the lamps back as they were.
@@ -619,5 +637,6 @@ class Lamps:
             if lamp.mac not in moved or moved[lamp.mac] == lamp.ip:
                 raise ActionError(f"{lamp.name} didn't answer. Is it switched on?") from None
             lamp.ip = moved[lamp.mac]
-            self._save([lamp if lamp.mac == other.mac else other for other in self.all()])
+            with self._lock:
+                self._save([lamp if lamp.mac == other.mac else other for other in self.all()])
             return self.wiz.send(lamp.ip, method, params)

@@ -21,6 +21,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from abdoh_core.files import read_saved, write_atomic
+
 log = logging.getLogger(__name__)
 
 FILE = "watching.json"
@@ -157,21 +159,15 @@ class Watching:
     # ----- kept -----
 
     def _load(self) -> list[Watch]:
-        try:
-            data = json.loads(self._path.read_text("utf-8"))
-            return [Watch(**item) for item in data][:MAX]
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError, TypeError):
-            log.warning("Couldn't read %s: starting with nothing watched", self._path)
-            return []
+        def parse(text: str) -> list[Watch]:
+            return [Watch(**item) for item in json.loads(text)][:MAX]
+
+        return read_saved(self._path, [], parse)
 
     def _save(self) -> None:
         """Called with the lock held."""
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            data = json.dumps([asdict(w) for w in self._items], indent=1)
-            self._path.write_text(data, "utf-8")
+            write_atomic(self._path, json.dumps([asdict(w) for w in self._items], indent=1))
         except OSError:
             log.warning("Couldn't keep what Abdoh watches", exc_info=True)
         items = [self._view(w) for w in self._items]

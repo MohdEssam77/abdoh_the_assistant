@@ -26,6 +26,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from abdoh_core.text import utf8
+
 log = logging.getLogger(__name__)
 
 WEB = Path(__file__).resolve().parent / "ui" / "web"
@@ -293,7 +295,7 @@ def save(cards: list[str], title: str, folder: Path | None = None, edge: Path | 
     # Edge's helpers may still hold files in its profile for a moment: never fail on cleanup.
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX, ignore_cleanup_errors=True) as work:
         html = Path(work) / "board.html"
-        html.write_text(page(cards, title, when, kind=kind), encoding="utf-8")
+        html.write_bytes(utf8(page(cards, title, when, kind=kind)))
         for attempt in range(1, TRIES + 1):
             profile = Path(work) / f"edge-profile-{attempt}"  # its own: never the user's Edge
             args = [

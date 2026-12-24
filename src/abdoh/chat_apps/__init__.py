@@ -26,6 +26,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from abdoh_core.files import read_saved, write_atomic
+
 log = logging.getLogger(__name__)
 
 APPS = {"whatsapp": "WhatsApp", "telegram": "Telegram"}
@@ -46,6 +48,7 @@ STATUS_WORDS = {
     CHANGED: "{name} Web changed: Abdoh needs an update",
     FAILED: "Couldn't open",
 }
+REOPENING = "Can't reach {name} Web, trying again"  # a linked app: it's opened again by itself
 # Said once, before the first link (decision 1 of the epic).
 RISK = (
     "Abdoh reads and types in {name} Web for you, in its own browser. {name} doesn't allow "
@@ -103,6 +106,10 @@ class ChatApp:
 
     id = ""
     name = ""
+
+    def is_linked(self) -> bool:
+        """The user linked it (the hub sets this): its page is kept open."""
+        return False
 
     def status(self) -> str:
         return OFF
@@ -286,13 +293,7 @@ class ChatApps:
     # ----- kept -----
 
     def _load(self) -> dict[str, _Settings]:
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-        except FileNotFoundError:
-            raw = {}
-        except (OSError, ValueError):
-            log.warning("Couldn't read %s: chat apps start unlinked", self._path)
-            raw = {}
+        raw = read_saved(self._path)
         found = {}
         for app_id in APPS:
             item = raw.get(app_id) if isinstance(raw, dict) else None
@@ -305,9 +306,8 @@ class ChatApps:
 
     def _save(self) -> None:
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
             data = {k: asdict(v) for k, v in self._settings.items()}
-            self._path.write_text(json.dumps(data, indent=1, ensure_ascii=False), "utf-8")
+            write_atomic(self._path, json.dumps(data, indent=1, ensure_ascii=False))
         except OSError:
             log.warning("Couldn't keep the chat apps' settings", exc_info=True)
 
@@ -323,6 +323,7 @@ class ChatApps:
                 found = self._apps[app_id] = self._make[app_id]()
                 found.on_news(self._news)
                 found.on_status = lambda app, a=app_id: self._status_of(a, app)
+                found.is_linked = lambda a=app_id: self._settings[a].linked
             return found
 
     def _status_of(self, app_id: str, app: ChatApp) -> None:
@@ -378,9 +379,10 @@ class ChatApps:
             s = self._settings[app_id]
             app = self._apps.get(app_id)
             status = app.status() if app is not None else (STARTING if s.linked else OFF)
+            words = REOPENING if status == FAILED and s.linked else STATUS_WORDS.get(status, status)
             rows.append({
                 "id": app_id, "name": name, "status": status,
-                "words": STATUS_WORDS.get(status, status).format(name=name),
+                "words": words.format(name=name),
                 "linked": s.linked, "permission": s.permission,
                 "permissions": PERMISSIONS, "understood": s.understood,
                 "risk": RISK.format(name=name),
@@ -450,7 +452,7 @@ class ChatApps:
         if status == CHANGED:
             raise ChatAppError(STATUS_WORDS[CHANGED].format(name=name) + ".")
         if status == FAILED:
-            raise ChatAppError(f"{name} couldn't open just now.")
+            raise ChatAppError(f"I can't reach {name} just now: I keep trying.")
         return app
 
     def find(self, app_id: str, spoken: str) -> tuple[ChatApp, Chat]:

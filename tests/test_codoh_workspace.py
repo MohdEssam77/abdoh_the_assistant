@@ -1,7 +1,12 @@
 """Tests for Codoh project file tree, file preview, short hyperlinks, and scroll fix
 (Stories 220 & 221)."""
 
+import locale
+import sys
+import time
 from pathlib import Path
+
+import pytest
 
 from abdoh_core.ai.agents import cards
 from codoh.engine import workspace
@@ -41,6 +46,52 @@ def test_workspace_rejects_path_traversal(tmp_path):
     assert workspace.read_file_preview(proj, "../secret.txt")["ok"] is False
     assert workspace.read_file_preview(proj, str(outside))["ok"] is False
     assert workspace.open_in_editor(proj, "../secret.txt")["ok"] is False
+
+
+def test_preview_counts_lines_as_git_does_and_reads_every_texts_letters(tmp_path):
+    """file.c:3 in an answer opened line 2 of a file with a form feed (old C code has them)."""
+    (tmp_path / "old.c").write_bytes(b"int a;\r\n\x0c\r\nint b;\r\n")
+    page = workspace.read_file_preview(tmp_path, "old.c", line=3)
+    assert page["lines"] == ["int a;", "\x0c", "int b;"] and page["focus"] == page["total"] == 3
+
+    (tmp_path / "out.txt").write_bytes("Größe\r\n".encode("utf-16"))  # PowerShell's > file
+    (tmp_path / "alt.md").write_bytes("Größe: 3 Räder".encode("cp1252"))
+    assert workspace.read_file_preview(tmp_path, "out.txt")["lines"] == ["Größe"]
+    assert workspace.read_document(tmp_path, "out.txt")["text"] == "Größe\n"
+    if locale.getencoding() == "cp1252":
+        assert workspace.read_file_preview(tmp_path, "alt.md")["lines"] == ["Größe: 3 Räder"]
+
+    (tmp_path / "app.bin").write_bytes(b"MZ\0\0")
+    (tmp_path / "empty.txt").write_bytes(b"")
+    assert workspace.read_file_preview(tmp_path, "app.bin")["binary"]
+    assert workspace.read_file_preview(tmp_path, "empty.txt")["total"] == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="VS Code's `code` is a batch file there")
+def test_the_editor_opens_a_file_whatever_its_folder_is_called(tmp_path, monkeypatch):
+    """cmd ends a command at an &: "C:\\R&D\\plan.txt" opened "C:\\R", and ran "D"."""
+    apps, project, notes = (tmp_path / n for n in ("my apps", "R&D", "notes & more"))
+    for folder in (apps, project, notes):
+        folder.mkdir()
+    (apps / "code.cmd").write_text('@>>"%~dp0said.txt" echo %*\n', encoding="ascii")
+    monkeypatch.setenv("PATH", str(apps), prepend=";")
+    (project / "plan.txt").write_text("x\n", encoding="utf-8")
+    (notes / "idea.txt").write_text("x\n", encoding="utf-8")
+
+    def said(*args, **kw) -> str:
+        (apps / "said.txt").unlink(missing_ok=True)
+        assert workspace.open_in_editor(project, *args, **kw) == {"ok": True, "editor": "VS Code"}
+        for _ in range(200):
+            if (apps / "said.txt").exists() and (text := (apps / "said.txt").read_text().strip()):
+                return text
+            time.sleep(0.05)
+        return ""
+
+    assert said("plan.txt", 3) == f'"--goto" "{project / "plan.txt"}:3"'
+    assert said() == f'"{project}"'
+    other = str(notes / "idea.txt")  # Preview shows it too (an agent's note in its own folder)
+    assert said(other, outside=True) == f'"{other}"'
+    assert not workspace.open_in_editor(project, other)["ok"]
 
 
 def test_find_files_matches_case_insensitively_and_skips_ignored(tmp_path):

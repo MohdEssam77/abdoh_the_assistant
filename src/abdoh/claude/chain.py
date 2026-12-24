@@ -6,8 +6,11 @@ goes to the first account that isn't resting. When that one fails before saying 
 a problem another account doesn't share (a used-up limit, no credit, a rejected key, it can't
 be reached, it's signed out, busy, or its model can't answer), the next one answers the same
 request after one sentence about it ("Claude's limit is used up until 8 PM, so your ChatGPT
-plan answers for now"), and the failed one rests (abdoh.claude.health.REST_SECONDS). After its
-rest it's asked first again. Nothing switches in the middle of an answer.
+plan answers until then"), and the failed one rests (abdoh.claude.health.REST_SECONDS). After
+its rest it's asked first again, and Abdoh goes back to it by itself (`look_again`, every half
+minute): at the time its limit resets, or once a tiny question shows that it works again.
+Nothing switches in the middle of an answer. A question asked apart (a routine's check, a
+browser step) gets the answer alone: its reader isn't the user.
 
 The problems are kept in abdoh.claude.health, which the AI card shows too.
 """
@@ -27,6 +30,14 @@ from abdoh_core.ai import health
 from abdoh_core.ai.chain_util import ALL_FAILED, KEY_NAME, SERVICE, WHO, clock, why  # noqa: F401
 
 log = logging.getLogger(__name__)
+
+# An account that didn't say when it works again is tried after its rest with a tiny question,
+# at most this often; one whose limit lasts longer than an hour, each hour (it may be lifted
+# early: a bigger plan). A refusal costs nothing.
+TRY_SECONDS = 10 * 60.0
+TRY_LONG_SECONDS = 60 * 60.0
+TRY_WAIT = 60.0  # how long the tiny question may take
+TINY = "Reply with just the word OK."
 
 
 def _sentence(reasons: list[str]) -> str:
@@ -54,6 +65,15 @@ class ChainBrain(Brain):
         self._on_step = None
         self._state = None
         self._answering = self.accounts[0]
+        # Accounts with a conversation of their own that another one's answer isn't in: they're
+        # told today's conversation when they answer again (`fresh`).
+        self._missed: set[str] = set()
+        self._unsure: set[str] = set()  # failed, and didn't say when they work again
+        self._tried: dict[str, float] = {}  # when one was last tried (look_again)
+        self._trying = False
+        # Today's conversation, for an AI that takes over in the middle of a request (the
+        # router's: it left it out of the prompt when the one before knew it).
+        self.catch_up: Callable[[], str] | None = None
         # (account, back): another account answers now; back: one before it in the order
         self.on_switch: Callable[[str, bool], None] | None = None
         self._apart_tls = threading.local()
@@ -127,7 +147,8 @@ class ChainBrain(Brain):
     def _current(self) -> str:
         for account in self._order():
             if self.link(account) is not None:
-                self._settle(account)
+                if account not in self._unsure and not health.resting(account, self._now):
+                    self._settle(account)  # else its next answer shows whether it's back
                 return account
         return self.accounts[0]
 
@@ -165,11 +186,61 @@ class ChainBrain(Brain):
 
     @property
     def fresh(self) -> bool:
-        return getattr(self.current, "fresh", False)
+        """It needs to be told today's conversation: it starts a new one of its own, or another
+        account answered since."""
+        account = self._current()
+        return account in self._missed or getattr(self.link(account), "fresh", False)
+
+    # ----- back to the first one -----
+
+    def look_again(self, used: bool = True) -> None:
+        """Back to an account before the one answering now, as soon as it can answer again
+        (called every half minute). Until 2026-12-23 only the next question found out: the
+        window went on showing the second AI hours after the first one's limit had reset.
+        `used`: Abdoh was used lately, so finding out before the next question is worth it."""
+        with self._lock:
+            before = self.accounts[: self.accounts.index(self._answering)]
+        for account in before:
+            if self.link(account) is None:
+                continue
+            problem = health.resting(account, self._now)
+            if problem is None and account not in self._unsure:
+                self._settle(account)  # its limit reset: the window hears who answers now
+                return
+            if used and not self._trying and self._worth_a_try(account, problem):
+                self._tried[account], self._trying = self._now(), True
+                threading.Thread(target=self._try, args=(account,), name="abdoh-ai-back",
+                                 daemon=True).start()  # fmt: skip
+
+    def _worth_a_try(self, account: str, problem: dict | None) -> bool:
+        now, tried = self._now(), self._tried.get(account, 0.0)
+        if problem is None:  # its rest is over
+            return now - tried >= TRY_SECONDS
+        long = problem["kind"] == "limit" and problem["resets_at"] - now > TRY_LONG_SECONDS
+        return long and now - max(tried, problem["at"]) >= TRY_LONG_SECONDS
+
+    def _try(self, account: str) -> None:
+        """Does it answer again? A tiny question, apart from every conversation."""
+        try:
+            brain = self.link(account)
+            with enter_apart(brain, TRY_WAIT, raw=True):
+                for _ in brain.stream(TINY):
+                    pass
+            log.info("%s was tried: it answers again", WHO.get(account, account))
+            self._works(account)
+        except BrainError as e:
+            if e.kind == "limit" or not health.resting(account, self._now):
+                self._rest(account, e)  # (offline for a moment doesn't end a limit of days)
+        except Exception:
+            log.debug("Couldn't try %s", account, exc_info=True)
+        finally:
+            self._trying = False
 
     def _rest(self, account: str, error: BrainError) -> None:
         until = health.rest_until(error.kind, error.resets_at, self._now)
         health.failed(account, error.kind, str(error), until, self._now, error.resets_at)
+        known = error.kind == "limit" and (error.resets_at or 0.0) > self._now()
+        (self._unsure.discard if known else self._unsure.add)(account)
         if error.kind in health.REST_SECONDS:
             log.info("%s rests: %s", WHO.get(account, account), error.kind)
 
@@ -187,25 +258,30 @@ class ChainBrain(Brain):
 
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
         failed: list[tuple[str, BrainError]] = []
+        apart = getattr(self._apart_tls, "active", None) is not None
         for account in self._order():
             brain = self.link(account)
             if brain is None:
                 continue
             self._ensure_apart(brain)
+            if not apart and (failed or account in self._missed):
+                prompt = self._caught_up(prompt)
             said = False
             inner = brain.stream(prompt, image_png)
             try:
                 for chunk in inner:
                     if not said:
                         said = True
-                        health.worked(account)
-                        self._settle(account)
+                        self._works(account)
+                        if not apart:
+                            self._told(account)
                         if failed:
-                            yield self._switched(failed, account) + "\n"
+                            sentence = self._switched(failed, account)
+                            if not apart:
+                                yield sentence + "\n"
                     yield chunk
                 if not said:
-                    health.worked(account)
-                    self._settle(account)
+                    self._works(account)
                 return
             except BrainError as e:
                 self._rest(account, e)
@@ -223,10 +299,33 @@ class ChainBrain(Brain):
             f"{first} {ALL_FAILED}", limit=first.limit, resets_at=first.resets_at, kind=first.kind
         )
 
+    def _works(self, account: str) -> None:
+        health.worked(account)
+        self._unsure.discard(account)
+        self._settle(account)
+
+    def _caught_up(self, prompt: str) -> str:
+        """The request for the account that takes over: it doesn't know the conversation the one
+        before kept itself, so today's goes along (once)."""
+        try:
+            note = self.catch_up() if self.catch_up is not None else ""
+        except Exception:
+            log.exception("Couldn't tell the next AI today's conversation")
+            note = ""
+        return prompt if not note or note in prompt else note + prompt
+
+    def _told(self, account: str) -> None:
+        """`account` answers the user: the others that keep a conversation miss this part."""
+        with self._lock:
+            self._missed = {a for a, b in self._links.items()
+                            if a != account and b is not None and b.remembers}  # fmt: skip
+
     def _switched(self, failed: list[tuple[str, BrainError]], account: str) -> str:
         now = self._now()
         reasons = [why(a, e.kind, e.resets_at or 0.0, now) for a, e in failed]
-        sentence = f"{_sentence(reasons)}, so {WHO.get(account, account)} answers for now."
+        known = len(failed) == 1 and (failed[0][1].resets_at or 0.0) > now  # it goes back then
+        until = "until then" if known else "for now"
+        sentence = f"{_sentence(reasons)}, so {WHO.get(account, account)} answers {until}."
         log.info("Switched: %s", sentence)
         return sentence
 
@@ -310,6 +409,10 @@ class ChainBrain(Brain):
             if stop is not None:
                 return stop
         return None
+
+    def forget(self) -> None:
+        for brain in self._each():
+            brain.forget()
 
     def warm_up(self) -> None:
         warm = getattr(self.current, "warm_up", None)

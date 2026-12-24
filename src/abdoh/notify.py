@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from abdoh.routines import RoutineAlert, digest, in_quiet_hours
+from abdoh_core.files import read_saved
 
 log = logging.getLogger(__name__)
 
@@ -63,13 +64,11 @@ class Notifier:
     def _load(self) -> list[RoutineAlert]:
         if self._path is None:
             return []
-        try:
-            return [RoutineAlert.from_dict(x) for x in json.loads(self._path.read_text("utf-8"))]
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError, TypeError):
-            log.warning("Couldn't read the alerts kept for after quiet hours")
-            return []
+
+        def parse(text: str) -> list[RoutineAlert]:
+            return [RoutineAlert.from_dict(x) for x in json.loads(text)]
+
+        return read_saved(self._path, [], parse)
 
     def _save(self) -> None:
         if self._path is None:

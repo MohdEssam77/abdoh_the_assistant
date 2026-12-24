@@ -189,10 +189,9 @@ def _com():
 
 
 def _friendly_name(device) -> str:
-    try:
-        return device.OpenPropertyStore(0).GetValue(_com()["name_key"]).text or ""
-    except Exception:
-        return ""
+    from abdoh_core.audio.devices import property_text
+
+    return property_text(device, _com()["name_key"])
 
 
 def device_id(device) -> str:

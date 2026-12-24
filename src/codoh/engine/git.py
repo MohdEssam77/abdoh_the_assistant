@@ -8,12 +8,17 @@ import subprocess
 from collections import deque
 from pathlib import Path
 
-from abdoh_core.ai.agents.cards import DIFF_LINES, counts, unified
+from abdoh_core.ai.agents.cards import DIFF_LINES, unified
 from abdoh_core.proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
 
 SECONDS = 8
+SETTINGS = (  # for every git command of ours
+    "-c", "core.quotePath=off",  # names as they are: "übung.py", not "\303\274bung.py"
+    "-c", "diff.autoRefreshIndex=off",  # a diff saves nothing either (see quiet_env)
+)  # fmt: skip
+NAMES = "--literal-pathspecs"  # "app/[id]/page.tsx" is that file, not app/i/page.tsx as well
 MAX_FILES = 300
 MAX_REPOS = 30
 MAX_SCAN_DIRS = 400
@@ -40,6 +45,12 @@ _SKIP_DIRS = frozenset(
 )
 
 
+def quiet_env() -> dict:
+    """For a look at a repository: git doesn't take its lock to save what it noticed on the way.
+    An agent's own `git commit` at that moment would fail ("index.lock: File exists")."""
+    return {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+
+
 def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
     """git's output, or None when git isn't there, the folder isn't a repository, or it
     failed."""
@@ -48,12 +59,13 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
         return None
     try:
         done = run(
-            [exe, "-C", str(folder), *args],
+            [exe, *SETTINGS, *([NAMES] if "--" in args else []), "-C", str(folder), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=SECONDS,
+            env=quiet_env(),
             creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
@@ -62,15 +74,22 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
 
 
 def info(folder: Path, git=_git) -> dict | None:
-    """{branch, changed} for a repository, or None."""
+    """{branch, changed} for a repository, or None: how many files Changes lists."""
     branch = git(folder, "branch", "--show-current")  # works before the first commit too
     if branch is None:
         return None
     if not branch.strip():  # a detached HEAD: its commit
         branch = git(folder, "rev-parse", "--short", "HEAD") or "detached"
-    status = git(folder, "status", "--porcelain=v1") or ""
+    status = git(folder, "status", "--porcelain=v1", "-uall") or ""
     changed = len([line for line in status.splitlines() if line.strip()])
     return {"branch": branch.strip() or "HEAD", "changed": changed}
+
+
+def top(folder: Path) -> Path:
+    """The repository's top folder when `folder` is somewhere inside one (git names the files
+    from there), else `folder` itself."""
+    folder = Path(folder)
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), folder)
 
 
 def git_dir(folder: Path) -> Path | None:
@@ -96,7 +115,7 @@ def stamp(folder: Path, repos=()) -> str:
     repositories, for a folder that holds several. "" when none is a repository."""
     parts = []
     for root in [Path(folder), *[Path(r) for r in repos]]:
-        found = git_dir(root)
+        found = git_dir(top(root))
         if found is None:
             continue
         common = found
@@ -132,8 +151,16 @@ _STATUS = {
 }
 
 
+def named(text: str) -> str:
+    """The file a `git status --porcelain=v1` line is about (a rename: its new name), without
+    the quotes git puts around a name with spaces."""
+    return text.split(" -> ", 1)[-1].strip().strip('"')
+
+
 def changes(folder: Path, git=_git) -> list[dict] | None:
-    """Each changed file: {path, state, added, removed}, or None outside a repository."""
+    """Each changed file: {path, state, added, removed}, or None outside a repository. The
+    paths begin at the repository's top, wherever in it `folder` is."""
+    folder = top(folder)
     status = git(folder, "status", "--porcelain=v1", "-uall")
     if status is None:
         return None
@@ -150,17 +177,11 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
     for line in status.splitlines()[:MAX_FILES]:
         if len(line) < 4:
             continue
-        code, path = line[:2], line[3:].strip().strip('"')
-        if " -> " in path:
-            path = path.split(" -> ", 1)[1]
+        code, path = line[:2], named(line[3:])
         mark = (code.strip() or "M")[0]
         added, removed = numbers.get(path, (0, 0))
         if mark == "?":
-            try:
-                text = (Path(folder) / path).read_text(encoding="utf-8", errors="replace")
-                added = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-            except OSError:
-                added = 0
+            added = lines_in(Path(folder) / path)
         found.append(
             {
                 "path": path,
@@ -172,10 +193,33 @@ def changes(folder: Path, git=_git) -> list[dict] | None:
     return found
 
 
+def beginning(path: Path) -> bytes:
+    """A new file's first 2 MB (nobody reads on from there), or nothing when it isn't text."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(2_000_000)
+    except OSError:
+        return b""
+    return b"" if b"\0" in data[:4096] else data
+
+
+def lines_in(path: Path) -> int:
+    data = beginning(path)
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+def far(path: Path, root: Path) -> bool:
+    """Whether it's on another computer's share (\\\\pc\\share\\…) and not the project's own one.
+    Only looking there makes Windows sign in to that computer, and a text can name any."""
+    return path.drive.startswith("\\\\") and path.drive.lower() != root.drive.lower()
+
+
 def inside(folder: Path, path: str) -> Path | None:
     """`path` (relative to the folder, or absolute) when it's inside the folder, else None."""
     root = Path(folder).resolve()
     raw = Path(str(path or ".").strip() or ".")
+    if far(raw, root):
+        return None
     try:
         target = (raw if raw.is_absolute() else root / raw).resolve()
     except OSError:
@@ -184,7 +228,8 @@ def inside(folder: Path, path: str) -> Path | None:
 
 
 def diff(folder: Path, path: str, git=_git) -> str:
-    """One file's changes as a unified diff (a new file: all of it)."""
+    """One file's changes as a unified diff (a new file: all of it); `path` as `changes` says."""
+    folder = top(folder)
     target = inside(folder, path)
     if target is None:
         return ""
@@ -192,13 +237,19 @@ def diff(folder: Path, path: str, git=_git) -> str:
     text = (git(folder, "diff", "HEAD", "--", name) or "").strip()
     if not text:
         text = (git(folder, "diff", "--", name) or "").strip()
-    if not text and target.is_file():  # untracked: all of it is new
-        try:
-            text = unified("", target.read_text(encoding="utf-8", errors="replace"), name)
-        except OSError:
-            text = ""
-    lines = text.splitlines()
+    lines = (text or new_file(folder, name, git)).splitlines()
     return "\n".join(lines[:DIFF_LINES]) + ("\n…" if len(lines) > DIFF_LINES else "")
+
+
+def new_file(folder: Path, name: str, git=_git) -> str:
+    """A file git doesn't have yet, as a diff (all of it is new); "" for one it has."""
+    path = Path(folder) / name
+    if not path.is_file() or (git(folder, "ls-files", "--", name) or "").strip():
+        return ""
+    text = unified("", beginning(path).decode("utf-8", errors="replace"), name)
+    if not text and path.stat().st_size:  # not text: as git says it
+        return f"Binary files /dev/null and b/{name} differ"
+    return text
 
 
 def find_repos(
@@ -222,7 +273,7 @@ def find_repos(
         found.append(
             {
                 "rel": "",
-                "name": root.name or str(root),
+                "name": top(root).name or str(root),
                 "branch": root_info["branch"],
                 "changed": root_info["changed"],
             }
@@ -267,4 +318,4 @@ def find_repos(
     return found + sub_found
 
 
-__all__ = ["changes", "counts", "diff", "find_repos", "git_dir", "info", "inside", "stamp"]
+__all__ = ["changes", "diff", "find_repos", "git_dir", "info", "inside", "stamp", "top"]

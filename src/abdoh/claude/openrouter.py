@@ -2,9 +2,10 @@
 one key, many models, paid from your OpenRouter credits (openrouter.ai).
 
 It works like an Anthropic API key: Abdoh's actions (lamps, apps, modes, ...) and looking at the
-screen (with a model that sees images) work; Claude Code's own tools (your files, web search,
-Gmail and Calendar) don't, and only the last exchange is remembered. OpenRouter speaks the
-OpenAI chat format: https://openrouter.ai/api/v1/chat/completions, streamed as server-sent events.
+screen (with a model that sees images) work; Claude Code's own tools (your files, web search, its
+connectors) don't, and it keeps nothing: the router gives it today's conversation with each request.
+OpenRouter speaks the OpenAI chat format: https://openrouter.ai/api/v1/chat/completions, streamed
+as server-sent events.
 """
 
 import base64

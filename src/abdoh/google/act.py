@@ -25,6 +25,7 @@ from abdoh.google.calendar import (
     free_lines,
     google_time,
     local,
+    moved_time,
     span,
     spoken,
     when,
@@ -256,8 +257,8 @@ def calendar_lookup(calendar: Calendar, arg: str, now: datetime | None = None) -
         if verb == "free":
             day = when(parts[1], zone) or now.date()
             day = day.date() if isinstance(day, datetime) else day
-            gaps, busy = calendar.free(day, now)
-            return f"free times on {day:%A %Y-%m-%d}", free_lines(day, gaps, busy)
+            gaps, busy, end = calendar.free(day, now)
+            return f"free times on {day:%A %Y-%m-%d}", free_lines(day, gaps, busy, end)
         start, end = _range(parts[1], parts[2], zone, now)
         what = f"your calendar from {start:%a %Y-%m-%d %H:%M} to {end:%a %Y-%m-%d %H:%M}"
         return what, calendar_lines(calendar.events(start, end))
@@ -365,10 +366,13 @@ class CalendarChange:
         changes, said = {}, []
         if start_text or end_text:
             start_text = start_text or old["start"].isoformat()
-            start, end = span(start_text, end_text, zone)
-            if not end_text and isinstance(start, datetime) == old["timed"]:
+            day = old["start"].date() if old["timed"] else old["start"]
+            start, end = span(start_text, end_text, zone, base=day)  # "16:00": the same day
+            same_kind = isinstance(start, datetime) == old["timed"]
+            if not end_text and same_kind:
                 end = start + (old["end"] - old["start"])  # it keeps its length
-            changes["start"], changes["end"] = google_time(start), google_time(end)
+            as_google = google_time if same_kind else moved_time
+            changes["start"], changes["end"] = as_google(start), as_google(end)
             said.append(f"move it to {spoken(start, end, now)}")
         if title:
             changes["summary"] = title

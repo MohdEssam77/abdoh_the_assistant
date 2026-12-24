@@ -437,8 +437,13 @@ def test_codoh_window_closes_to_tray_and_serves_shared_assets(tmp_path: Path):
         events = win.api.poll()
         assert ["codoh_open", "chat-42"] in events
 
+        # pywebview's entry for each answer is let go of (it was 30 to 60 MB a day)
+        win.window._callbacks = {"waits": print, **{f"answered{n}": None for n in range(500)}}
+
         # restart sets restart_requested and destroys window
-        win.route("restart", None)
+        bus.emit("restart")
+        win._pump()
+        assert win.window._callbacks == {"waits": print}
         assert win.restart_requested is True
         assert win.window.destroyed is True
     finally:
@@ -469,3 +474,23 @@ def test_microphones_are_what_is_plugged_in_now(tmp_path: Path):
     mics = api.microphones()
     assert [d["name"] for d in mics["devices"]] == [laptop]
     assert mics["connected"] is False and mics["current"] == webcam[:31]
+
+
+def test_codoh_only_looks_for_updates_by_itself_while_thats_on(tmp_path):
+    asked = []
+
+    def newer(force=False):
+        asked.append(force)
+        return {"version": "99.0.0", "url": "https://github.com/x"}
+
+    _, _, voice, _, api = _make_api(tmp_path, check_for_update=newer)
+    try:
+        assert api.get_settings()["check_updates"] is True
+        assert api.check_update(False)["version"] == "99.0.0"
+        assert api.save_settings({"check_updates": False})["ok"]
+        assert api.get_settings()["check_updates"] is False
+        assert not api.check_update(False)["available"]  # it doesn't even ask
+        assert api.check_update(True)["available"]  # Check updates, pressed
+        assert asked == [False, True]
+    finally:
+        voice.close()

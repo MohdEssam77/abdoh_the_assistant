@@ -146,3 +146,53 @@ def test_steps_edit_skip_and_cancel_validation(world):
 def test_parse_ai_plan_handles_single_and_invalid_json():
     assert steps.parse_planner_json('{"mode": "single"}', []) == ("single", None)
     assert steps.parse_planner_json("not json", []) == ("error", None)
+
+
+CLAUDE = {"account": "claude", "agent": "claude", "model": "opus"}
+CODEX = {"account": "chatgpt", "agent": "codex", "model": "gpt-6.2-codex"}
+
+
+def planned(world, steps_: list[dict]) -> str:
+    """A chat whose request was planned as these steps, running."""
+    world.chatgpt = True
+    world.cfg.steps_at_once = True
+    world.codoh.plan_with_ai = lambda prompt: json.dumps({"mode": "steps", "steps": steps_})
+    cid = world.new_chat()
+    assert world.codoh.send(cid, "Have Opus and Codex review it, then Opus fix it.")["ok"]
+    world.codoh.plan_with_ai = None
+    return cid
+
+
+def test_skip_on_steps_side_by_side_goes_on_with_the_next(world):
+    cid = planned(world, [
+        {**CLAUDE, "kind": "review", "task": "Review the design", "stage": 1},
+        {**CODEX, "kind": "review", "task": "Review the tests", "stage": 1},
+        {**CLAUDE, "kind": "build", "task": "Fix what they found", "stage": 2},
+    ])  # fmt: skip
+    first, second = world.engines
+    first.on_event({"type": "text", "delta": "The design is fine."})
+    first.on_event({"type": "done"})
+    assert world.codoh.steps_action(cid, "skip")["ok"] and second.interrupted
+    second.on_event({"type": "done", "stopped": True})
+
+    run = world.codoh._chat(cid).run
+    assert [s["state"] for s in run["steps"]] == ["done", "skipped", "running"]
+    assert "Skipped step 2." in [i["text"] for i in items_of(world.codoh, cid, "note")]
+    assert "The design is fine." in world.engines[2].sent[-1]
+    # a Stop after it stops: the Skip before it doesn't count again
+    assert world.codoh.steps_action(cid, "stop")["ok"]
+    world.engines[2].on_event({"type": "done", "stopped": True})
+    assert (run["state"], run["steps"][2]["state"]) == ("stopped", "stopped")
+
+
+def test_steps_side_by_side_start_together_after_a_skipped_one(world):
+    cid = planned(world, [
+        {**CLAUDE, "kind": "plan", "task": "Plan the work", "stage": 1},
+        {**CLAUDE, "kind": "review", "task": "Review the design", "stage": 2},
+        {**CODEX, "kind": "review", "task": "Review the tests", "stage": 2},
+    ])  # fmt: skip
+    assert world.codoh.steps_action(cid, "skip")["ok"]
+    world.engines[0].on_event({"type": "done", "stopped": True})
+    run = world.codoh._chat(cid).run
+    assert [s["state"] for s in run["steps"]] == ["skipped", "running", "running"]
+    assert {e.agent for e in world.engines[1:]} == {"claude", "codex"}

@@ -39,6 +39,16 @@
 .codoh.side-hidden .cx-side { display: none; }
 .cx-brand-name { flex: 1; min-width: 0; }
 .cx-brand-name small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-update {
+  display: block; max-width: 100%; height: 16px; margin: 0 0 0 -7px; padding: 0 8px; line-height: 16px; border: 0; border-radius: 999px; background: var(--accent-soft);
+  color: var(--accent-text); font: inherit; font-size: 11.5px; font-weight: 650; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cx-update:hover { filter: brightness(1.06); text-decoration: underline; }
+.cx-app-menu.has-update { position: relative; }
+.cx-app-menu.has-update::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel);
+}
 .cx-brand .cx-icon-btn { width: 26px; margin-left: -6px; }
 /* the Codoh menu moves above the chat while the chats list is hidden */
 .cx-icon-btn.cx-app-menu-head { display: none; }
@@ -156,10 +166,14 @@
 }
 .cx-chip.quiet { cursor: default; color: var(--muted); background: transparent; }
 button.cx-chip.quiet { cursor: pointer; }
+/* in a narrow header the chat's name gives way first, then the folder's and the branch's; a word like "Terminal" is never cut */
+.cx-head .cx-chip { flex: none; }
+.cx-head .cx-chip:has(> .cx-chip-name) { flex: 0 1 auto; }
+.cx-chip-name { min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
 .cx-chip.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .cx-chip.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .cx-title {
-  max-width: 34%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
+  flex: 0 999 auto; min-width: 70px; max-width: 34%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; padding: 4px 8px; border-radius: 8px;
 }
 .cx-title:hover { background: var(--hover); color: var(--text); }
@@ -751,6 +765,12 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-term-line.cmd { color: #93c5fd; font-weight: 600; margin-top: 4px; }
 .cx-term-line.err { color: #f87171; }
 .cx-term-line.meta { color: #64748b; font-style: italic; }
+/* in the terminal a name or an address stays as it was written, in the line's own colour */
+.cx-term-line a {
+  display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: inherit;
+  overflow: visible; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.cx-term-line a:hover { color: #93c5fd; text-decoration-style: solid; filter: none; }
 .cx-term-form {
   display: flex; align-items: center; gap: 8px; padding: 6px 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.02);
@@ -1023,8 +1043,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-muted { color: var(--muted); }
 .cx-remove-body p { margin: 0 0 8px; line-height: 1.5; }
 
-/* a narrow header (a wide panel beside it): the chips keep their icons, their names go to the tooltip */
+/* a narrow header (a wide panel beside it): the chips keep their icons, their names go to the
+   tooltip; first the ones whose icon says it all */
 .cx-main { container-type: inline-size; container-name: cxmain; }
+@container cxmain (max-width: 900px) {
+  .cx-head :is(#cx-chip-files, #cx-chip-term, #cx-chip-run) { font-size: 0; gap: 0; padding: 0 8px; }
+  .cx-head :is(#cx-chip-files, #cx-chip-term, #cx-chip-run) .cx-ico { font-size: 13px; }
+}
 @container cxmain (max-width: 720px) {
   .cx-head .cx-chip { font-size: 0; gap: 0; padding: 0 8px; }
   .cx-head .cx-chip .cx-ico { font-size: 13px; }
@@ -1340,7 +1365,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-queue-item.dragging { opacity: 0.45; }
 .cx-queue-item.drop-over { box-shadow: 0 -2px 0 var(--accent); }
 .cx-queue-text { cursor: text; }
-.cx-queue-edit { flex: 1; min-width: 0; height: 26px; font-size: 13.5px; }
+.cx-queue-edit { flex: 1; min-width: 0; min-height: 28px; padding: 4px 8px; font-size: 13.5px; line-height: 1.4; resize: none; }
 .cx-queue-quotes { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; color: var(--accent-text); font-size: 11.5px; font-weight: 650; vertical-align: -2px; }
 
 /* ----- Story 249: the steps, folded ----- */
@@ -1530,6 +1555,9 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-cloud-head { display: flex; align-items: center; gap: 8px; }
 .cx-cloud-head .cx-ico { color: var(--accent-text); }
 .cx-cloud.running .cx-cloud-head .cx-ico { animation: cx-orb 1.6s ease-in-out infinite; }
+.cx-cloud.needs, .cx-cloud.asked { border-color: var(--warn); }
+.cx-cloud.needs .cx-cloud-head .cx-ico, .cx-cloud.asked .cx-cloud-head .cx-ico { color: var(--warn); }
+.cx-cloud p.cx-cloud-say { color: var(--text); overflow-wrap: anywhere; }
 .cx-cloud.failed .cx-cloud-head .cx-ico { color: var(--danger); }
 .cx-cloud small { color: var(--muted); }
 .cx-cloud p { margin: 6px 0 0; color: var(--muted); }

@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from abdoh.computer import parse_duration
+from abdoh.computer import parse_duration, spoken_length
 from abdoh.system import POWER_NAMES
 
 CONFIRM_SECONDS = 60
@@ -183,6 +183,7 @@ _READ_CLIPBOARD = re.compile(
 )
 CLIPBOARD_LIMIT = 300
 _SCREEN_WORDS = ("screen", "monitor", "display")
+_SOME_SCREEN = ("current", "this", "other", "next")  # as Computer.move_window takes them
 
 
 @dataclass
@@ -334,7 +335,7 @@ class SystemSkills:
                 return "In how long should I shut down? For example: in 30 minutes."
             seconds = round(delay[0])
             if seconds >= 60:  # a timer for later (after a film): no need to ask
-                return self._shutdown(seconds, False, f"in {delay[1]}s".replace("1 s", "1 "))
+                return self._shutdown(seconds, False, f"in {spoken_length(delay[1])}")
         return self._ask("Shut down the computer?", lambda: self._shutdown(SHUTDOWN_DELAY, False))
 
     def _sleep(self) -> str:
@@ -357,7 +358,7 @@ class SystemSkills:
             computer.move_window(None, "current", found["how"])
             return ""
         found = _MOVE.fullmatch(request)
-        if found and getattr(computer, "displays", None) is not None:
+        if found and self._is_screen(found["screen"]):
             app = found["app"]
             app = None if app in ("this", "it", "this window", "the window", "window") else app
             if app is None or computer.is_open(app):
@@ -377,6 +378,16 @@ class SystemSkills:
             computer.focus_app(found["app"])
             return ""
         return None
+
+    def _is_screen(self, place: str) -> bool:
+        """Whether a place you named is one of your screens: "put it on my calendar" and "send
+        it to Sara" move no window."""
+        displays = getattr(self.computer, "displays", None)
+        if displays is None:
+            return False
+        if place in _SOME_SCREEN or any(word in place for word in _SCREEN_WORDS):
+            return True
+        return bool(displays.find(place))
 
     # ----- folders and the clipboard -----
 

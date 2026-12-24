@@ -2,8 +2,11 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from test_computer import FakeTimer
 
 from abdoh.commands.actions import ActionError
+from abdoh.computer import Timers
+from abdoh.desk import Reminders
 from abdoh.local_skills import HELP, LocalSkills, parse_reminder, spoken_number
 
 NOW = datetime(2026, 11, 16, 14, 0)  # a Monday afternoon
@@ -150,6 +153,39 @@ def test_timer(skills):
 def test_cancel_timer(skills):
     assert skills.handle("cancel the timer") == "Timer cancelled."
     assert skills.computer.timers.cancelled == 1
+
+
+def test_cancelling_one_timer_leaves_the_others(skills):
+    said = []
+    timers = skills.computer.timers = Timers(announce=said.append, start_timer=FakeTimer)
+    skills.computer.timer = timers.start
+    for length in ("5 minutes", "10 minutes", "an hour"):
+        timers.start(length)
+    assert skills.handle("cancel the 10 minute timer") == "The 10 minute timer is cancelled."
+    assert [t["text"] for t in timers.items()] == ["5 minute timer", "1 hour timer"]
+    assert skills.handle("cancel the 10 minute timer") == "There's no 10 minute timer running."
+    assert skills.handle("stop my timers") == "2 timers cancelled."
+    timers.start("5 minutes")
+    reply = skills.handle("cancel the timer and set a new one for 20 minutes")
+    assert reply == "Okay, 20 minute timer starting now."
+    assert [t["text"] for t in timers.items()] == ["20 minute timer"]
+
+
+def test_cancelling_one_reminder_leaves_the_others(skills, tmp_path):
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: NOW)
+    skills.computer.reminders = reminders
+    reminders.add(NOW.replace(hour=17), "call your mother")
+    reminders.add(NOW.replace(hour=18), "book the dentist")
+    reminders.add(NOW.replace(day=17, hour=9), "water the plants")
+    asked = skills.handle("cancel the reminder")
+    assert asked.startswith("You have 3: call your mother, at 5 PM;") and "Which one?" in asked
+    reply = skills.handle("cancel the reminder to call my mother")
+    assert reply == "The reminder at 5 PM is cancelled: call your mother."
+    reply = skills.handle("cancel the dentist reminder")
+    assert reply == "The reminder at 6 PM is cancelled: book the dentist."
+    reply = skills.handle("delete the reminder for tomorrow at 9")
+    assert reply == "The reminder tomorrow at 9 AM is cancelled: water the plants."
+    assert skills.handle("cancel the reminder about the car") is None  # the AI says there's none
 
 
 def test_timer_without_a_duration_is_not_mine(skills):
@@ -322,6 +358,63 @@ def test_time_and_date(skills):
 )
 def test_reminders_are_understood(said, when, what, spoken):
     assert parse_reminder(said, NOW) == (when, what, spoken)
+
+
+@pytest.mark.parametrize(
+    "said, when, what",
+    [
+        # the part of the day belongs to the time
+        ("at 8 in the morning to call mom", NOW.replace(day=17, hour=8), "call mom"),
+        ("tomorrow at 8 in the evening to call mom", NOW.replace(day=17, hour=20), "call mom"),
+        ("this evening at 7 to call mom", NOW.replace(hour=19), "call mom"),
+        ("on Friday evening to call mom", NOW.replace(day=20, hour=18), "call mom"),
+        ("to water the plants this evening", NOW.replace(hour=18), "water the plants"),
+        ("tomorrow to call the bank", NOW.replace(day=17, hour=9), "call the bank"),
+        # times as they are spoken
+        ("at half past five to leave", NOW.replace(hour=17, minute=30), "leave"),
+        ("at 10 to 5 to go home", NOW.replace(hour=16, minute=50), "go home"),
+        ("an hour from now to call mom", NOW.replace(hour=15), "call mom"),
+        # the first time is when, the second one is part of the task
+        ("at 5 to call Bob about the meeting at 6", NOW.replace(hour=17),
+         "call Bob about the meeting at 6"),
+        ("in 5 minutes that the train leaves in 20 minutes", NOW.replace(minute=5),
+         "the train leaves in 20 minutes"),
+        ("tomorrow to call Bob about the meeting on Friday", NOW.replace(day=17, hour=9),
+         "call Bob about the meeting on Friday"),
+        ("at 6 to buy food for tomorrow", NOW.replace(hour=18), "buy food for tomorrow"),
+        ("to call Bob about Friday's meeting at 5", NOW.replace(hour=17),
+         "call Bob about Friday's meeting"),
+    ],
+)  # fmt: skip
+def test_reminders_as_people_say_them(said, when, what):
+    assert parse_reminder(said, NOW)[:2] == (when, what)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "every day at 8 to stretch",  # a routine
+        "to take my pills daily at 8",
+        "each morning at 7 to run",
+        "at 5 or 6 to call mom",
+        "tomorrow after lunch to call mom",
+        "to buy food for tomorrow",
+        "that the meeting is at 5",  # when it is, not when to say it
+        "about that in 10 minutes",
+        "this morning at 9 to call mom",  # over
+    ],
+)
+def test_what_a_reminder_leaves_to_the_ai(said):
+    assert parse_reminder(said, NOW) is None
+
+
+def test_a_reminder_is_said_back_as_it_was_asked(skills):
+    for said, back in (
+        ("that I am on call at 9 PM", "that you are on call at 9 PM"),
+        ("about the 9 AM meeting at 5", "about the 9 AM meeting at 5 PM"),
+    ):
+        reply = skills.handle(f"remind me {said}".lower(), f"Remind me {said}.")
+        assert reply == f"Okay, I'll remind you {back}."
 
 
 def test_a_reminder_without_a_time_is_for_claude(skills):

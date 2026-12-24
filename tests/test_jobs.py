@@ -182,6 +182,38 @@ def test_the_ai_can_ask_for_the_background_up_front():
     assert later[0][0] == "Done with the SSD analysis. Docker uses 91 GB."
 
 
+def test_what_was_read_ahead_goes_along_to_the_background():
+    from abdoh.speech.tts import FakeSpeaker
+
+    class Voice(FakeSpeaker):  # makes the next sentence's sound while it says one
+        def prepare(self, text):
+            return ([0.0], text)
+
+        def play_prepared(self, prepared):
+            self.say(prepared[1])
+
+        def say(self, text):
+            time.sleep(0.2)
+            super().say(text)
+
+    for rest in ([], ["The rest is fine."]):
+        daemon, router, gate, later = slow_daemon()
+        daemon.speaker = Voice()
+
+        def reply(rest=rest, daemon=daemon):
+            yield "Let me look."
+            daemon._background_asked("the SSD analysis")  # ACTION background
+            yield "Docker uses 91 GB."  # there before "Let me look." is said
+            yield from rest
+
+        daemon._speak_stream(reply(), time.perf_counter())
+        assert daemon.speaker.said == ["Let me look."]
+        assert wait_for(lambda later=later: later)
+        answer = " ".join(["Docker uses 91 GB.", *rest])
+        assert later[0][0] == f"Done with the SSD analysis. {answer}"
+        assert daemon.jobs.items()[0]["status"] == "done"
+
+
 def test_background_work_the_ai_couldnt_answer_isnt_done():
     from abdoh.system_skills import Failed
 

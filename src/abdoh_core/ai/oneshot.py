@@ -233,6 +233,7 @@ def _ask_chatgpt(cfg: Any, prompt: str, model: str, timeout: float) -> str:
     proc = subprocess.run(
         args,
         input=prompt,
+        cwd=tempfile.gettempdir(),  # not the app's own folder: Codex reads its AGENTS.md
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -247,36 +248,64 @@ def _ask_chatgpt(cfg: Any, prompt: str, model: str, timeout: float) -> str:
 
 
 def _ask_gemini(cfg: Any, prompt: str, model: str, timeout: float) -> str:
+    """The Gemini plan, through Antigravity (ACP): a session of its own in an empty folder,
+    where nothing it asks to use is allowed."""
     app_dir = getattr(cfg, "app_dir", None)
     if app_dir is None:
         return ""
     from abdoh_core.ai.agents import agy_setup
-    from abdoh_core.ai.agents.acp import AcpAgent
+    from abdoh_core.ai.agents.acp import (
+        AcpAgent,
+        config_option,
+        current_model,
+        said_used_up,
+        text_of,
+    )
 
-    exe = agy_setup.shared(Path(app_dir)).exe()
+    setup = agy_setup.shared(Path(app_dir))
+    exe = setup.exe()
     if exe is None:
         return ""
+    deadline = time.monotonic() + timeout
+    left = lambda: max(0.1, deadline - time.monotonic())  # noqa: E731
+    folder = setup.folder / "chat"
+    folder.mkdir(parents=True, exist_ok=True)
     chunks: list[str] = []
+    holder: list[AcpAgent] = []
 
-    def on_update(update: dict) -> None:
+    def on_update(session_id: str, update: dict) -> None:
         if update.get("sessionUpdate") == "agent_message_chunk":
-            content = update.get("content")
-            if isinstance(content, dict) and content.get("type") == "text":
-                chunks.append(str(content.get("text") or ""))
+            chunks.append(text_of(update.get("content")))
+
+    def refuse(request_id, params) -> None:  # a one-shot answer needs no tools
+        if holder:
+            holder[0].choose(request_id, None)
 
     agent = AcpAgent(
-        exe,
-        Path(app_dir),
-        on_update=on_update,
-        env=agy_setup.plan_env(),
+        [str(exe), "acp"], folder, agy_setup.plan_env(), on_update, refuse, name="agy-oneshot"
     )
+    holder.append(agent)
     try:
+        agent.hello(left())
+        session = agent.new_session(folder, left())
+        session_id = str(session.get("sessionId") or "")
         chosen = model or _cfg_model(cfg, health.GEMINI)
-        session = agent.new_session(model=chosen)
-        agent.prompt(session, [{"type": "text", "text": prompt}], timeout=timeout)
+        if chosen and chosen != current_model(session):
+            option = config_option(session, "model")
+            if session.get("models") or option is None:
+                agent.set_model(session_id, chosen)
+            else:
+                agent.set_option(session_id, option["id"], chosen)
+        agent.prompt(session_id, [{"type": "text", "text": prompt}], left())
     finally:
         agent.close()
-    return "".join(chunks).strip()
+    text = "".join(chunks).strip()
+    resets = said_used_up(text)
+    if resets is not None:  # not an answer: the plan rests, and the next AI is asked
+        until = health.rest_until("limit", resets)
+        health.failed(health.GEMINI, "limit", text, until, resets_at=resets)
+        return ""
+    return text
 
 
 _PROVIDERS: dict[str, Callable[[Any, str, str, float], str]] = {

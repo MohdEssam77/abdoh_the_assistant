@@ -110,7 +110,7 @@
       item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
       tool("edit", "src/forecast.ts", { diff: PATCH }),
       tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
-      item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
+      item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```\n\nRun them with `npx vitest run src/forecast.test.ts`; the readings are explained at https://open-meteo.com/en/docs/index.html." }),
       item("done", { seconds: 48 }),
       item("changes", { files: 2, added: 8, removed: 3, checkpoint: "c0ffee1" }),  // what that reply changed (story 309)
       item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
@@ -149,17 +149,23 @@
       items: busyItems, running: true, status: "Waiting for you", started: now - 96, ask: card,
       queue: [{ id: "q1", text: "after that, add the 7-day view to the README screenshots", route_by: "auto" }, { id: "q2", text: "bump the version to 2.4.0", route_by: "user" }] };
   }
-  // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought)
+  // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought|asks|needs|asked): "asks" is
+  // Antigravity's question as a card here, "needs" what only its page can show, "asked" an answer with a question
   if (params.get("chat") === "demo-cloud") {
-    const cloudState = params.get("cloud") || "ready";
+    const cloudView = params.get("cloud") || "ready";
+    const waits = ["asks", "needs"].includes(cloudView);
+    const cloudState = waits ? "running" : cloudView;
     const ended = cloudState !== "running";
     codoh.chats["demo-cloud"] = { id: "demo-cloud", title: "Move every page to the new router", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", where: "cloud", created: now - 2400, updated: now - 5,
-      running: !ended, status: ended ? "" : "Claude Code is working in the cloud", started: ended ? 0 : now - 640,
+      ...(cloudView === "asks" ? { agent: "antigravity", account: "gemini", model: "gemini-4-pro" } : {}),
+      running: !ended, status: ended ? "" : waits ? "Waiting for you" : "Claude Code is working in the cloud", started: ended ? 0 : now - 640,
       items: [
         item("user", { text: "Move every page to the new router, and keep the old links working." }),
-        item("cloud", { agent: "claude", state: cloudState, url: "https://claude.ai/code", web: "https://github.com/you/weather", branch: "claude/codoh-3fa1c0-9be21", started: now - 640,
+        item("cloud", { agent: cloudView === "asks" ? "antigravity" : "claude", state: cloudState, url: "https://claude.ai/code", needs: cloudView === "needs" ? "Claude Code waits for you on claude.ai. Choose which router version to use" : "", web: "https://github.com/you/weather", branch: "claude/codoh-3fa1c0-9be21", started: now - 640,
           commits: ended ? [{ sha: "a1b2c3d", title: "Redirect the old links" }, { sha: "b2c3d4e", title: "Move the pages to the new router" }] : [], stat: ended ? "14 files changed, 212 insertions(+), 180 deletions(-)" : "" }),
-        ...(ended ? [item("assistant", { by: BY.opus, text: "Back from the cloud: 14 files changed, 212 insertions(+), 180 deletions(-).\n\n- Redirect the old links\n- Move the pages to the new router" }), item("done", { seconds: 1260 })] : []),
+        ...(cloudView === "asks" ? [item("approval", { by: { agent: "antigravity", account: "gemini", model: "gemini-4-pro" }, tool: "Bash", kind_of: "command", title: "npm install react-router@7", detail: "", diff: "", description: "", input: {}, suggestions: [{ label: "Allow everything it asks for in this chat" }], state: "waiting" })] : []),
+        ...(cloudView === "asked" ? [item("assistant", { by: BY.opus, text: "The new router is in. One thing is yours to decide before I go on." }), item("approval", { by: BY.opus, tool: "AskUserQuestion", kind_of: "question", title: "", by_text: true, state: "waiting", input: { questions: [{ question: "How long should the old links keep working?", header: "", multiSelect: false, options: [{ label: "For good (Recommended)", description: "They redirect" }, { label: "Until the next release", description: "" }] }] } })] : []),
+        ...(ended && cloudView !== "asked" ? [item("assistant", { by: BY.opus, text: "Back from the cloud: 14 files changed, 212 insertions(+), 180 deletions(-).\n\n- Redirect the old links\n- Move the pages to the new router" }), item("done", { seconds: 1260 })] : []),
       ] };
   }
   // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
@@ -294,7 +300,7 @@
   };
   const lastOf = (c) => ([...(c.items || [])].reverse().find((i) => i.kind === "assistant" && i.text) || {}).text || "";
   // A cloud chat's task, as manager.summary() gives it (story 316): ?agent=codex|antigravity picks whose
-  const CLOUD_TAKES = { claude: ["model", "effort", "mode"], codex: ["model"], antigravity: ["model", "effort"] };
+  const CLOUD_TAKES = { claude: ["model", "effort", "mode"], codex: ["model"], antigravity: ["model", "effort", "mode"] };
   const cloudOf = (c) => {
     const card = (c.items || []).find((i) => i.kind === "cloud");
     if (c.where !== "cloud") return {};
@@ -717,7 +723,7 @@ function demoRoute(chat, text, route) {
         stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
         branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
       });
-      const out = () => ({ ok: true, ...g, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length });
+      const out = () => ({ ok: true, ...g, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
       const take = (list, paths) => { const keep = []; const took = []; for (const f of list) (paths.includes(f.path) ? took : keep).push(f); list.splice(0, list.length, ...keep); return took; };
       const paths = args.all ? null : (args.paths || []);
       const pick = (list) => take(list, paths || list.map((f) => f.path));
@@ -819,12 +825,17 @@ function demoRoute(chat, text, route) {
       codoh.terms = (codoh.terms || []).filter((t) => t.id !== termId);
       return { ok: true, closed: true, terminals: codoh.terms, active_id: codoh.terms[0] ? codoh.terms[0].id : "" };
     },
-    codoh_term_run: async (chatId, command, termId) => ({ ok: true, running: false, term_id: termId || "t1", demoCommand: command }),
+    codoh_term_run: async (chatId, command, termId) => {
+      const t = (codoh.terms || []).find((x) => x.id === termId) || (codoh.terms || [])[0];
+      const said = [["cmd", `$ ${command}`], ["out", "Done. More at http://localhost:5173/docs/index.html"]];
+      if (t) t.lines = [...(t.lines || []), ...said.map(([kind, text], i) => ({ n: (t.lines || []).length + i + 1, kind, text }))];
+      return { ok: true, running: false, term_id: termId || "t1" };
+    },
     codoh_term_poll: async (chatId, since, termId) => {
       codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
       const active = codoh.terms.find((t) => t.id === termId) || codoh.terms[0];
       const lines = (active.lines || []).filter((l) => l.n > (since || 0));
-      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: (active.lines || []).length || 1, cwd: active.cwd, cwd_full: active.cwd_full,
+      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: (active.lines || []).length, cwd: active.cwd, cwd_full: active.cwd_full,
         running: !!active.running, command: active.command || "", exit_code: 0, address: active.address || "", lines, terminals: codoh.terms };
     },
     codoh_term_stop: async (chatId, termId) => {

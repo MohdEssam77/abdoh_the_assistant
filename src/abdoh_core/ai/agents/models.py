@@ -72,6 +72,51 @@ def find(query: str, groups: list[dict]) -> list[dict]:
     return matches
 
 
+# Words around a model's name in a sentence, never a name by themselves ("openrouter/auto" is
+# a model, but "switch it to auto" isn't about it).
+_AROUND = frozenset(
+    "a about access agent ai and any auto automatic be by can change chat codoh do edit edits "
+    "effort first for from full give go here in is it its let make me mode model models my new "
+    "now of on one only other please plan put run same set some switch that the then this to try "
+    "turn use using want with work you your".split()
+)
+_MAKERS = frozenset("anthropic antigravity chat chatgpt claude codex gemini google gpt openai "
+                    "openrouter".split())  # fmt: skip
+_WORD = re.compile(r"[a-z0-9]+(?:\.[0-9]+)*")
+
+
+def _names_one(word: str) -> bool:
+    """A word that can tell one model from another: "luna", "5.6", not "gpt" or "please"."""
+    if word in _AROUND or word in _MAKERS:
+        return False
+    return len(word) >= 4 or any(c.isdigit() for c in word)
+
+
+def named(text: str, groups: list[dict]) -> list[dict]:
+    """The models a sentence names ("switch it to GPT 5.6 Luna, please"), as find() gives them:
+    the longest run of its words that is a model's name, else a word that is in a model's name
+    ("Luna"). [] when it names none, or only a maker ("ChatGPT")."""
+    words = _WORD.findall(str(text or "").lower())
+    for size in range(min(MAX_WORDS + 1, len(words)), 0, -1):
+        for at in range(len(words) - size + 1):
+            part = words[at : at + size]
+            if not any(_names_one(w) for w in part):
+                continue
+            found = find(" ".join(part), groups)
+            if found:
+                return found
+    for word in filter(_names_one, words):
+        having = [
+            {**g, "models": [m for m in g.get("models") or []
+                             if word in _WORD.findall(str(m.get("name") or "").lower())]}
+            for g in groups
+        ]  # fmt: skip
+        found = [m for g in having for m in g["models"][:1] for m in find(m["id"], [g])]
+        if found:
+            return found[:1]
+    return []
+
+
 def mention(text: str, groups: list[dict]) -> tuple[list[dict] | None, str, str]:
     """A message that starts with "@<model>": (the models it names, the message without the
     mention, the name as typed). (None, text, "") when it doesn't start with @; ([], text,

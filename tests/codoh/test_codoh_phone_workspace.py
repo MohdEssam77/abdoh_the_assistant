@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import quote
 
 from abdoh_core.phone.tailscale import Tailscale
 from codoh.config import CodohConfig
+from codoh.engine import workspace
 from codoh.phone.server import CodohPhoneServer
 
 
@@ -62,6 +64,9 @@ class WorkspaceFakeManager:
 
     def read_image(self, folder: str, path: str) -> dict:
         return {"ok": True, "url": "data:image/png;base64,iVBORw0KGgo="}
+
+    def whole_file(self, folder: str, path: str) -> dict:
+        return workspace.whole_file(Path(folder), path)
 
     def git_op(self, folder: str, repo: str, op: str, args: dict) -> dict:
         self.git_calls.append((folder, repo, op, args))
@@ -238,3 +243,26 @@ def test_terminal_guard_respects_phone_terminal_setting(tmp_path):
     )
     assert r_run2.status == 200
     assert ("run", "c1", "pytest -q", "t1") in mgr.term_calls
+
+
+def test_a_saved_file_is_the_whole_file_whatever_it_is(tmp_path):
+    srv, _, project, auth = _setup(tmp_path)
+    app_data = bytes(range(256)) * 2400  # 600 KB, not text
+    (project / "app ü.zip").write_bytes(app_data)
+    long = "line\n" * 200_000  # 1 MB of text: a document is shown to 512 KB only
+    (project / "log.txt").write_text(long, encoding="utf-8", newline="")
+    (tmp_path / "secret.txt").write_text("no", encoding="utf-8")
+
+    def ask(path, folder=project):
+        where = f"/api/codoh/raw?folder={quote(str(folder))}&path={quote(path)}"
+        return srv.app.handle("GET", where, auth)
+
+    got = ask("app ü.zip")
+    assert got.status == 200 and got.path.read_bytes() == app_data and got.size == len(app_data)
+    assert got.headers["Content-Disposition"] == "attachment; filename*=UTF-8''app%20%C3%BC.zip"
+    assert "sandbox" in got.headers["Content-Security-Policy"]
+    text = ask("log.txt")
+    assert text.type == "text/plain" and text.size == len(long)
+    assert ask("../secret.txt").status == 404 and ask("gone.txt").status == 404
+    assert ask("secret.txt", tmp_path).status == 403  # not a folder Codoh works in
+    assert srv.app.handle("GET", "/api/codoh/raw?path=log.txt", {}).status == 401

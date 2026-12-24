@@ -2,6 +2,7 @@
 before anything that sends or deletes, the rounds of pictures and steps, and your mouse winning.
 No real mouse or keyboard: FakeHands keeps what was done."""
 
+import sys
 import time
 
 import pytest
@@ -113,6 +114,24 @@ def test_sending_deleting_paying_installing_is_asked_first():
     assert not risky(step("click #12 | Save"))
     assert not risky(step("key enter"), program="notepad")
     assert not risky(step("type #7 | send me the file"))  # typing the word isn't sending
+
+
+@pytest.mark.parametrize("command", ["rm -rf build", "cd app && del /s *.log", "git push -f",
+                                     "Remove-Item C:/old -Recurse", "npm install left-pad",
+                                     "sudo shutdown now", "pip uninstall x",
+                                     "winget install y"])  # fmt: skip
+def test_a_command_that_deletes_or_installs_is_asked_first(command):
+    asked = risky(step(f"type | {command}\\n"), program="WindowsTerminal")
+    assert asked == f'run "{command}" in the terminal'
+    assert risky(step(f"type | {command}"), program="cmd")  # enter may come in the next step
+    assert not risky(step(f"type | {command}"), program="notepad")
+
+
+@pytest.mark.parametrize("command", ["git status", "dir", "cd documents", "python app.py --rm",
+                                     "echo format", "npm run build", "ls -la",
+                                     "git log"])  # fmt: skip
+def test_an_ordinary_command_is_just_typed(command):
+    assert not risky(step(f"type | {command}\\n"), program="WindowsTerminal")
 
 
 # ----- doing them -----
@@ -235,7 +254,7 @@ def test_no_steps_without_the_permission(tmp_path):
     router, _, _, _ = make_router(tmp_path, "ACTION look: x", "ACTION do: click 1,1\nOkay.")
     hooks = Hooks(router)
     router.cfg.claude.allow_control = False
-    assert " ".join(router.handle("click it")) == "Okay."
+    assert " ".join(router.handle("click it")) == "Okay. Sorry, I couldn't do that."
     assert hooks.steps == []
 
 
@@ -813,6 +832,19 @@ def test_control_mode_compound_fast_path_and_exact_uia_click(tmp_path):
     assert router.handle("yes") == ""
     assert hooks.steps[-1] == ("click #4 | Send", True)
     router.end_control_mode()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own keyboard")
+def test_a_character_that_needs_altgr_is_typed_as_it_is(monkeypatch):
+    import ctypes
+
+    from abdoh.control import hands
+
+    german = {"@": 0x0651, "s": 0x53, "?": 0x01DB}  # what Windows says for a German keyboard
+    monkeypatch.setattr(ctypes.windll.user32, "VkKeyScanW", lambda ch: german[ch])
+    vk = hands._api().vk
+    assert vk("@") == (None, False)  # not the Q its key would write without AltGr
+    assert vk("s") == (0x53, False) and vk("?") == (0xDB, True)
 
 
 def test_fast_batched_typing_for_browsers_and_safe_per_char_for_notepad(monkeypatch):

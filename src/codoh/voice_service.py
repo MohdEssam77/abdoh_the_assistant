@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from abdoh_core import download as core_download
 from abdoh_core.audio import devices as audio_devices
 from abdoh_core.audio import models as speech_models
 from abdoh_core.audio.live_text import LiveText
-from abdoh_core.audio.mic import BYTES_PER_SECOND, Microphone
+from abdoh_core.audio.mic import BYTES_PER_SECOND, Microphone, MicrophoneError
 from abdoh_core.audio.stt import (
     ENGLISH_FALLBACK,
     download_model_path,
@@ -59,6 +60,8 @@ HANDOFF_TIMEOUT = 1.5
 ABDOH_WAIT_SECONDS = 20.0  # Codoh waits at most this long for Abdoh to stop talking
 ABDOH_WAIT_STEP = 0.5
 DICTATION_TICK = 0.25
+MIC_STARTS = 8.0  # seconds until a microphone is heard: a Bluetooth headset switches over first
+MIC_GONE = 2.5  # ... and between two blocks of sound: then it was unplugged, or switched off
 MIC_LEASE_RENEW = 60.0  # seconds; well within Abdoh's MIC_LEASE_TTL (abdoh/ipc_server.py)
 _SENTINEL = object()
 # Settings that decide which speech model listens: a change loads it again.
@@ -71,6 +74,8 @@ _STT_SETTINGS = (
     "arabic_speech",
     "munsit_api_key",
 )
+MIC_SILENT = "No sound comes from the microphone. Check that it's switched on, or pick another one."
+MIC_STOPPED = "The microphone stopped. What it heard until then is kept."
 _NO_STT_MODEL_ERROR = (
     "No speech-to-text model is downloaded yet. Download one in Settings → Voice & Dictation."
 )
@@ -356,6 +361,11 @@ class CodohVoiceService:
                 return True
         return False
 
+    def _can_transcribe(self) -> bool:
+        """Is there a speech model (loaded, or on this computer to load)?"""
+        ready = self._transcriber is not None or self._transcriber_factory is not None
+        return ready or self._has_local_stt_model()
+
     def _ensure_transcriber(self):
         """Return the loaded transcriber, or None if no local STT model exists yet."""
         with self._transcriber_lock:
@@ -396,13 +406,9 @@ class CodohVoiceService:
             if self._dictation is not None:
                 return {"ok": False, "error": "The microphone is already busy."}
 
-        try:
-            transcriber = self._ensure_transcriber()
-        except Exception as e:
-            log.exception("Couldn't load speech-to-text model for dictation")
-            return {"ok": False, "error": f"Couldn't load the speech model: {e}"}
-
-        if transcriber is None:
+        # The microphone opens first, so the first words are heard: the speech model, seconds to
+        # load the first time, comes while the user talks.
+        if not self._can_transcribe():
             return {"ok": False, "needs_download": True, "error": _NO_STT_MODEL_ERROR}
 
         lease_notified = bool(getattr(self.cfg, "abdoh_bridge", True))
@@ -438,7 +444,7 @@ class CodohVoiceService:
             "live": "",
             "text": None,
             "mic": mic,
-            "transcriber": transcriber,
+            "error": "",
             "lease_notified": lease_notified,
             "worker": None,
             "capture": None,
@@ -491,18 +497,25 @@ class CodohVoiceService:
     def _capture_loop(self, req: dict) -> None:
         mic = req["mic"]
         chunks = req["chunks"]
+        heard = time.monotonic()
         try:
             while not req["stop"].is_set():
                 try:
                     block = mic.read(timeout=0.5)
-                except TimeoutError:
-                    continue
+                except (TimeoutError, MicrophoneError):  # nothing yet
+                    if time.monotonic() - heard < (MIC_GONE if chunks else MIC_STARTS):
+                        continue
+                    log.warning("The microphone gives no sound (%d blocks before)", len(chunks))
+                    req["error"] = MIC_STOPPED if chunks else MIC_SILENT
+                    break
                 except Exception:
                     if not req["stop"].is_set():
-                        log.warning("Microphone stopped delivering audio during dictation")
+                        log.warning("The microphone stopped while dictating", exc_info=True)
+                        req["error"] = MIC_STOPPED
                     break
                 if block:
                     chunks.append(block)
+                    heard = time.monotonic()
         finally:
             try:
                 mic.stop()
@@ -512,7 +525,11 @@ class CodohVoiceService:
             req["done"].set()
 
     def _dictation_text_loop(self, req: dict) -> None:
-        transcriber = req["transcriber"]
+        try:
+            transcriber = self._ensure_transcriber()
+        except Exception:
+            log.exception("Couldn't load the speech model for dictation")
+            return  # dictate_stop tries again, and says why
         partials = getattr(transcriber, "arabic", None) is None
         live = req["text"] = LiveText(transcriber.transcribe, partials=partials)
         while not req["stop"].wait(DICTATION_TICK) and not req["done"].is_set():
@@ -524,12 +541,12 @@ class CodohVoiceService:
                 return
 
     def dictate_text(self) -> dict:
-        """Return what live dictation has heard so far."""
+        """What dictation has heard so far, and `error` once the microphone stopped by itself."""
         with self._dictation_lock:
             req = self._dictation
         if req is None:
             return {"ok": False, "text": ""}
-        return {"ok": True, "text": str(req.get("live", ""))}
+        return {"ok": True, "text": str(req.get("live", "")), "error": req["error"]}
 
     def dictate_stop(self, cancel: bool = False) -> dict:
         """Stop an active dictation recording, release Abdoh's mic lease, and return final text."""
@@ -564,7 +581,11 @@ class CodohVoiceService:
                 return {"ok": True, "text": ""}
 
             live = req.get("text")
-            transcriber = req["transcriber"]
+            try:
+                transcriber = self._ensure_transcriber()  # waits for one that's still loading
+            except Exception as e:
+                log.exception("Couldn't load the speech model for dictation")
+                return {"ok": False, "error": f"Couldn't load the speech model: {e}"}
             try:
                 if live is not None and not (worker is not None and worker.is_alive()):
                     return {"ok": True, "text": live.finish(audio)}

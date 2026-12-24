@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from abdoh.commands.registry import Command, CommandsFileError, parse_commands
-from abdoh.config import write_atomic
+from abdoh_core.files import read_text, write_atomic
 
 HEADER = """\
 # Your commands: edit them in the Abdoh app (Commands), or here by hand.
@@ -194,8 +194,8 @@ class CommandsStore:
         if not self.path.exists():
             return []
         try:
-            data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as e:
+            data = yaml.safe_load(read_text(self.path))
+        except (OSError, yaml.YAMLError) as e:
             raise CommandsFileError(f"Your commands file isn't valid: {e}") from e
         return parse_commands(data)
 

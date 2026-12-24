@@ -8,7 +8,8 @@ data) with its links, buttons and fields numbered, and answers with one JSON act
 
 Nothing that would change something on the site happens by itself: on a read-only site it's
 refused, on an ask-first site the agent stops with a picture of the page and what it wants to
-do, and goes on (same tab, same conversation) only when the user says yes (`resume`).
+do, and goes on (same tab, same conversation) only when the user says yes (`resume`). A yes
+that comes after the tab was closed (15 minutes unused) starts the task over, up to there.
 """
 
 from __future__ import annotations
@@ -22,7 +23,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from abdoh.browser.engine import BrowserManager, BrowserSession, PageSnapshot, ProfileBusy
+from abdoh.browser.engine import (
+    BrowserManager,
+    BrowserSession,
+    PageSnapshot,
+    ProfileBusy,
+    SessionEnded,
+)
 from abdoh.browser.policy import action_verdict, fence_untrusted, origin_allowed
 from abdoh.browser.recipes import SiteRecipe
 from abdoh.browser.vault import Site
@@ -82,6 +89,16 @@ def parse_action(raw: str) -> dict | None:
     except ValueError:
         return None
     return data if isinstance(data, dict) and data.get("action") else None
+
+
+def said_yes_to(granted: dict | None, kind: str, label: str, snap: PageSnapshot) -> bool:
+    """Whether the user's earlier yes (`granted`) is about this action: the same one, on the same
+    page, where only one thing has that name (never another row's Delete)."""
+    if not granted or not label:
+        return False
+    named = [e for e in snap.elements if e.get("label") == label]
+    same = (granted.get("action"), granted.get("label"), granted.get("url"))
+    return same == (kind, label, snap.url) and len(named) == 1
 
 
 def format_elements(elements: list[dict], limit: int = 80) -> str:
@@ -153,10 +170,14 @@ class BrowserAgent:
                 intro += "\n- Known pages on this site: " + ", ".join(known)
         return intro
 
-    def run(self, site: Site, task: str, *, use_interactive: bool = True) -> dict:
+    def run(self, site: Site, task: str, *, use_interactive: bool = True, read_only: bool = False,
+            granted: dict | None = None) -> dict:  # fmt: skip
         """Do `task` on `site`. {"ok", "summary"} | {"needs_login"} | {"paused": Paused} |
         {"ok": False, "error"}. The tab may be one in the user's open window (it's their
-        request); a background check never does that."""
+        request); a background check never does that. `read_only`: nothing on the site may be
+        changed, whatever its trust setting allows (a check). `granted`: an action the user said
+        yes to already (its "action", "label" and the page's "url"), done once without asking
+        again."""
         if site.trust == "blocked":
             return {"ok": False, "error": f"{site.name} is blocked in Abdoh's browser."}
         tab = ExitStack()
@@ -164,7 +185,7 @@ class BrowserAgent:
             session = tab.enter_context(
                 self.manager.session(
                     site,
-                    read_only=site.trust != "ask_first",
+                    read_only=read_only or site.trust != "ask_first",
                     use_interactive=use_interactive,
                     task=task[:80],
                 )  # fmt: skip
@@ -173,7 +194,7 @@ class BrowserAgent:
             intro = self._intro_for(site, task, rule)
             with self._apart():
                 snap = session.goto(site.url)
-                result = self._loop(site, task, session, snap, intro, MAX_STEPS)
+                result = self._loop(site, task, session, snap, intro, MAX_STEPS, granted=granted)
         except ProfileBusy as e:
             tab.close()
             return {"ok": False, "deferred": True, "error": str(e)}
@@ -193,12 +214,22 @@ class BrowserAgent:
         if not approved:
             paused.cancel()
             return {"ok": True, "summary": "OK, I didn't do it."}
+        session = paused.session
         try:
-            session = paused.session
             if session is None:
-                raise RuntimeError("That browser task has ended.")
+                raise SessionEnded("That browser task has ended.")
+            snap = session.act({**paused.action, "approved": True})
+        except SessionEnded:
+            log.info("The page is closed by now: doing “%s” again up to there", paused.task[:80])
+            paused.cancel()
+            site = self.manager.vault.get(paused.site.id) or paused.site
+            return self.run(site, paused.task, granted={**paused.action, "url": paused.url})
+        except Exception as e:
+            log.warning("Abdoh's browser couldn't go on: %s", e)
+            paused.cancel()
+            return {"ok": False, "error": str(e)}
+        try:
             with self._apart():
-                snap = session.act({**paused.action, "approved": True})
                 note = f"Done, the user approved it: {paused.summary}."
                 result = self._loop(paused.site, paused.task, session, snap, paused.intro,
                                     paused.steps_left, note=note)  # fmt: skip
@@ -212,7 +243,8 @@ class BrowserAgent:
         return result
 
     def _loop(self, site: Site, task: str, session: BrowserSession, snap: PageSnapshot,
-              intro: str, steps: int, note: str = "") -> dict:  # fmt: skip
+              intro: str, steps: int, note: str = "",
+              granted: dict | None = None) -> dict:  # fmt: skip
         saved: list[str] = []  # every file this run downloaded
         history: list[str] = []  # compact action trail for stateless / fallback brains
         full_intro = intro
@@ -294,8 +326,16 @@ class BrowserAgent:
                 note = f"Not allowed: {why}"
                 history.append(f"Step {n}: {kind} blocked ({why})")
                 continue
+            if kind in ("type", "fill", "select"):
+                granted = None  # the user hasn't seen what's filled in now: ask again
             if verdict == "approval":
                 label = (element or {}).get("label") or command.get("label") or ""
+                if said_yes_to(granted, kind, label, snap):
+                    granted = None  # once
+                    snap = session.act({**command, "label": label, "approved": True})
+                    note = f"Done, the user approved it: {kind} “{label}”."
+                    history.append(f"Step {n}: {kind} “{label}”, approved by the user")
+                    continue
                 shot = session.snapshot(screenshot=True)
                 action = {k: command[k] for k in ("action", "id", "text", "key") if k in command}
                 action["label"] = label

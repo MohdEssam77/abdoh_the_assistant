@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from abdoh_core.ai import health, openrouter_api
 from codoh.engine.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, summary
 from tests.codoh._helpers import codoh_world, items_of  # noqa: F401
@@ -161,3 +163,45 @@ def test_brief_describes_active_chat(world):
     assert "audit authentication" in brief
     assert "Checking tokens." in brief
     assert "Abdoh's coding page" not in brief
+
+
+def test_a_reply_from_before_the_limit_doesnt_wake_the_used_up_plan(world):
+    world.chatgpt = True
+    chats = [world.new_chat(), world.new_chat()]
+    for cid in chats:
+        assert world.codoh.send(cid, "build it")["ok"]
+    first, second = world.engines
+    world.clock.now += 60
+    resets = world.clock.now + 7200
+    first.on_event({"type": "done", "limit": True, "error": "limit", "resets_at": resets})
+    world.clock.now += 5
+    second.on_event({"type": "done"})  # its last answer was already on its way
+    assert world.codoh.state()["limited_until"] == resets
+    world.codoh.send(world.new_chat(), "fix the typo")
+    assert world.engines[-1].agent == "codex"
+
+    codex = world.engines[-1]
+    codex.on_event({"type": "done"})
+    chat = world.new_chat(account="claude")
+    world.clock.now = resets + 1  # and a reply that began later does
+    world.codoh.send(chat, "again")
+    world.engines[-1].on_event({"type": "done"})
+    assert world.codoh.state()["limited_until"] == 0
+
+
+def test_half_an_emoji_never_loses_a_reply(world):
+    """A tool's long output, cut in the middle of an emoji: the chat is saved all the same, and
+    a message the page cut so is sent."""
+    half = json.loads('"All tests pass \\ud83d"')
+    cid = world.new_chat()
+    assert world.codoh.send(cid, f"run the tests {half}")["ok"]
+    agent = world.engines[-1]
+    assert agent.sent == ["run the tests All tests pass \ufffd"]
+    card = {"kind": "command", "title": "npm test"}
+    agent.on_event({"type": "tool", "id": "t1", "card": card})
+    agent.on_event({"type": "tool_result", "id": "t1", "output": half, "ok": True})
+    agent.on_event({"type": "text", "delta": f"Done. {half}"})
+    agent.on_event({"type": "done"})
+    saved = world.codoh.store.load(cid)["items"]
+    assert [i["kind"] for i in saved] == ["user", "tool", "assistant", "done"]
+    assert saved[2]["text"] == "Done. All tests pass \ufffd"

@@ -11,7 +11,8 @@ Nobody is there to say yes. A change that would ask first is made only when the 
 that kind of thing without asking (`may`: mail, chat, connectors, calendar, as the user said
 when making it). Otherwise it is *held*: the report says so, the routine's card lists it, and
 "send them" (or the card's button) does it later. An email it may not send is saved as a draft
-instead, which the user reads and sends from their own mail, so nothing is lost on a restart.
+instead, which the user reads and sends from their own mail. What's held is kept in a file
+(`HeldBack`), so nothing is lost on a restart.
 What it read (web pages, emails, messages) never widens what it may do: Abdoh's own rules are
 the gate, not the AI's.
 
@@ -24,13 +25,17 @@ Nothing here touches Windows, the network or an AI: the daemon hands in `ask` an
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -103,15 +108,108 @@ GUIDE_NONE = "- (Nothing else is connected: use your own tools.)"
 
 @dataclass
 class Held:
-    """A change that waits for the user's OK. `run` makes it; what it says comes back."""
+    """A change that waits for the user's OK. `run` makes it; what it says comes back. `arg`
+    (its ACTION's words) and `more` say what it is without the run that wanted it."""
 
     question: str
     run: Callable[[], str]
     kind: str
     at: float = field(default_factory=time.time)
+    arg: str = ""
+    more: dict = field(default_factory=dict)
 
     def view(self) -> dict:
         return {"question": self.question, "kind": self.kind, "at": self.at}
+
+    def to_dict(self) -> dict:
+        return {**self.view(), "arg": self.arg, "more": self.more}
+
+
+_FAILED = re.compile(
+    r"^(it failed|i need|i couldn't|i can't|i didn't|link |which app)|"
+    r"didn't send|didn't work|didn't change|isn't connected|isn't linked|said no|read only for me",
+    re.I,
+)
+
+
+def worked(said: str) -> bool:
+    """Whether what a change's action answered means it was made ("Sent to Omar."), not why it
+    wasn't ("WhatsApp didn't send it just now.")."""
+    return _FAILED.search(str(said or "")) is None
+
+
+class HeldBack:
+    """What the routines hold for the user's OK: the newest run's only, for each routine. Kept
+    in a file, so it still waits after a restart. `do(routine_id, held)` makes a change that was
+    read from the file: the run that wanted it is over by then."""
+
+    def __init__(self, path: Path, do: Callable[[str, Held], str]) -> None:
+        self._path = Path(path)
+        self._do = do
+        self._lock = threading.Lock()
+        self._items: dict[str, list[Held]] | None = None  # read when first needed
+
+    def _all(self) -> dict[str, list[Held]]:
+        if self._items is None:
+            saved = read_saved(self._path)
+            self._items = {}
+            for routine_id, items in (saved if isinstance(saved, dict) else {}).items():
+                read = [self._read(routine_id, i) for i in items or [] if isinstance(i, dict)]
+                if read:
+                    self._items[routine_id] = read
+        return self._items
+
+    def _read(self, routine_id: str, item: dict) -> Held:
+        held = Held(str(item.get("question") or ""), lambda: "", str(item.get("kind") or ""),
+                    float(item.get("at") or 0), str(item.get("arg") or ""),
+                    dict(item.get("more") or {}))  # fmt: skip
+        held.run = lambda: self._do(routine_id, held)
+        return held
+
+    def views(self, routine_id: str) -> list[dict]:
+        with self._lock:
+            return [h.view() for h in self._all().get(routine_id, [])]
+
+    def set(self, routine_id: str, held: list[Held], keep: bool = False) -> None:
+        """A new run's (none: nothing waits any more). `keep`: that run went on where the last
+        one stopped, so what that one holds still waits too."""
+        with self._lock:
+            before = self._all().pop(routine_id, None) or []
+            if keep:
+                new = {(h.kind, h.arg) for h in held}
+                held = [*(h for h in before if (h.kind, h.arg) not in new), *held]
+            if held:
+                self._all()[routine_id] = list(held)
+            if held or before:
+                self._save()
+
+    def take(self, routine_id: str, which: list[int] | None = None) -> list[Held]:
+        """All of a routine's, or `which` (numbers from 1): they don't wait any more."""
+        with self._lock:
+            items = self._all().get(routine_id, [])
+            picked = [h for i, h in enumerate(items, 1) if not which or i in which]
+            rest = [h for h in items if h not in picked]
+            if picked:
+                self._all().pop(routine_id, None)
+                if rest:
+                    self._all()[routine_id] = rest
+                self._save()
+            return picked
+
+    def give_back(self, routine_id: str, held: list[Held]) -> None:
+        """Taken, but it couldn't be done now: it waits on, before the others."""
+        with self._lock:
+            if held:
+                self._all()[routine_id] = [*held, *self._all().get(routine_id, [])]
+                self._save()
+
+    def _save(self) -> None:
+
+        data = {r: [h.to_dict() for h in items] for r, items in self._all().items()}
+        try:
+            write_atomic(self._path, json.dumps(data, indent=1, ensure_ascii=False))
+        except OSError:
+            log.warning("Couldn't keep what the routines hold for your OK", exc_info=True)
 
 
 @dataclass
@@ -124,6 +222,8 @@ class TaskResult:
     drafts: int = 0
     ok: bool = True
     error: str = ""
+    halfway: bool = False  # the AI couldn't go on (its limit): `resets_at`, when it can again
+    resets_at: float = 0.0
 
 
 def may_words(may: list[str]) -> str:
@@ -247,7 +347,8 @@ class TaskRun:
     `handlers`: kind → (arg, ask_first) → what came back. A change (not a look-up: `LOOKS`,
     `is_lookup` for the connectors) is made only when the routine may make that kind of change,
     and then without asking (its handler's `ask_first` runs at once); otherwise it's held, and
-    `Held.run` makes it when the user says yes. An email the routine may not send becomes a
+    `Held.run` makes it when the user says yes. A handler may answer with a `Held` of its own (a
+    step on a site Abdoh asks first about). An email the routine may not send becomes a
     draft (`mail` handler, `draft | ...`): drafts are always allowed."""
 
     def __init__(self, ask: Callable[[str], str],
@@ -273,7 +374,13 @@ class TaskRun:
                 task=prompt, transcript=self._recent(transcript))  # fmt: skip
             if round_ == ROUNDS:
                 text += LAST_ROUND
-            answer = self.ask(text)
+            try:
+                answer = self.ask(text)
+            except Exception as e:  # its limit is used up, the internet is gone
+                if not self.done and not self.held:
+                    raise  # nothing happened yet: nothing to tell or to remember
+                log.warning("A routine's AI stopped halfway: %s", e)
+                return self._halfway(str(e), getattr(e, "resets_at", None) or 0.0)
             wanted = actions_in(answer)
             if not wanted or round_ == ROUNDS:
                 break
@@ -284,11 +391,29 @@ class TaskRun:
                 transcript.append(f"(Only the first {ACTIONS_PER_ROUND} actions of that round "
                                   "were done: write the others again.)")  # fmt: skip
         report, memory = split_report(answer)
+        if not report and (self.done or self.held):
+            return self._halfway("the AI didn't write its report.")
         if not report:
             return TaskResult("", "", memory, self.held, self.done, self.drafts, ok=False,
                               error="The AI didn't write a report.")  # fmt: skip
         return TaskResult(report, summary_of(report, self.done, self.held, self.drafts), memory,
                           self.held, self.done, self.drafts)  # fmt: skip
+
+    def _halfway(self, why: str, resets_at: float = 0.0) -> TaskResult:
+        """It couldn't go on, but it did (or holds) something already: that's told, and the next
+        run knows it, so it isn't done a second time."""
+        report = f"I had to stop halfway: {why}"
+        if self.done:
+            report += "\n\nDone before that:\n\n" + "\n".join(f"- {d}" for d in self.done)
+        memory = "It had to stop halfway."
+        if self.done:
+            memory += " Done already: " + "; ".join(self.done) + "."
+        if self.held:
+            waits = "; ".join(h.question for h in self.held)
+            memory += f" Waits for the user's OK already: {waits}."
+        return TaskResult(report, summary_of(report, self.done, self.held, self.drafts),
+                          memory[:MEMORY_CHARS], self.held, self.done, self.drafts,
+                          halfway=True, resets_at=resets_at)  # fmt: skip
 
     @staticmethod
     def _recent(transcript: list[str]) -> str:
@@ -300,17 +425,21 @@ class TaskRun:
         if handler is None:
             return f"{kind} isn't connected in Abdoh."
         if not self._is_change(kind, arg):
-            return self._call(handler, kind, arg)
+            said = self.call(handler, kind, arg)
+            return self._hold(said) if isinstance(said, Held) else said
         verb = str(arg or "").split("|", 1)[0].strip().lower()
         if kind == "mail" and verb == "draft":
-            return self._done(self._call(handler, kind, arg))
+            return self._done(self.call(handler, kind, arg))
         if CHANGES[kind] in self.may:
-            return self._done(self._call(handler, kind, arg))
+            return self._done(self.call(handler, kind, arg))
         if kind == "mail" and verb == "send" and "|" in arg:
-            said = self._call(handler, kind, "draft |" + arg.split("|", 1)[1])
+            said = self.call(handler, kind, "draft |" + arg.split("|", 1)[1])
             self._done(said)
             return f"{said} (this routine may not send emails: it's a draft in the user's mail)"
-        held = Held(describe(kind, arg), lambda: self._call(handler, kind, arg), kind)
+        return self._hold(Held(describe(kind, arg), lambda: self.call(handler, kind, arg), kind,
+                               arg=arg))  # fmt: skip
+
+    def _hold(self, held: Held) -> str:
         self.held.append(held)
         return f"Held for the user's OK, not done: {held.question}"
 
@@ -323,7 +452,7 @@ class TaskRun:
         return verb not in LOOKS.get(kind, set())
 
     @staticmethod
-    def _call(handler, kind: str, arg: str) -> str:
+    def call(handler, kind: str, arg: str) -> str | Held:
         """The action, done now: what it would ask the user first is done at once (whether it
         may was decided before)."""
         said: list[str] = []
@@ -332,16 +461,18 @@ class TaskRun:
             said.append(str(on_yes() or ""))
 
         try:
-            first = str(handler(arg, at_once) or "")
+            first = handler(arg, at_once)
         except Exception as e:  # one action failing never ends the run
             log.exception("A routine's %s action failed", kind)
             return f"It failed: {e}"
-        return " ".join(said) if said else (first or "Done.")
+        if isinstance(first, Held):
+            return first
+        return " ".join(said) if said else (str(first or "") or "Done.")
 
     def _done(self, said: str) -> str:
         if said.startswith("Saved a draft"):
             self.drafts += 1
-        if not said.startswith(("It failed", "I need", "I couldn't")):
+        if worked(said):
             self.done.append(said)
         return said
 
@@ -365,6 +496,5 @@ def write_report(path: Path, title: str, result: TaskResult, ref: datetime | Non
     if result.held:
         lines += ["", "## Waiting for your OK", ""]
         lines += [f"{i}. {h.question}" for i, h in enumerate(result.held, 1)]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    write_atomic(path, "\n".join(lines).strip() + "\n")
     return path

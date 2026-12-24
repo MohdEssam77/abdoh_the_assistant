@@ -8,6 +8,13 @@ import threading
 
 from abdoh import __version__
 from abdoh.config import Config, load_config, setup_logging
+from abdoh_core import proc
+from abdoh_core.files import renew_settings
+
+SETTINGS_RENEWED = (
+    "My settings file was damaged, so I started with the standard settings. "
+    "The old one is still in my folder."
+)
 
 
 def cmd_say(cfg: Config, args: argparse.Namespace) -> int:
@@ -86,6 +93,9 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
         shown = ask_running_instance_to_show()
         print("Abdoh is already running." + (" Showing its window." if shown else ""))
         return 0
+    renewed = renew_settings(cfg.app_dir / "config.yaml", args.broken)
+    if renewed:
+        cfg = load_config(cfg.app_dir, broken=[])  # the standard one, there again
     window = tray = None
     if not args.headless:
         window, tray = _make_ui(cfg, args)
@@ -114,6 +124,8 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
                 api._attach(daemon)  # the app window's microphone level meter
             _start_hotkey(cfg, daemon)
             threading.Thread(target=daemon.serve_requests, daemon=True).start()
+            if renewed:
+                daemon.say_later(SETTINGS_RENEWED, sound="notice")
             daemon.run()
 
         threading.Thread(target=background, name="abdoh-daemon", daemon=True).start()
@@ -320,6 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    proc.keep_libraries_private()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None and getattr(sys, "frozen", False):
@@ -330,7 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     from abdoh.rename import move_old_folders
 
     moved = move_old_folders()  # Xanthos's and Abdoh's folders, the first time Abdoh starts
-    cfg = load_config()
+    args.broken = []
+    cfg = load_config(broken=args.broken)
     # pythonw (used for autostart) has no console: sys.stdout/stderr are None there, which
     # crashes libraries that print progress bars (e.g. the first Whisper model download).
     console = sys.stderr is not None
@@ -341,4 +355,6 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(cfg, console=console, level=logging.DEBUG if args.verbose else logging.INFO)
     for line in moved:
         logging.getLogger(__name__).info(line)
+    for error in args.broken:
+        logging.getLogger(__name__).warning("config.yaml can't be used: %s", error)
     return args.func(cfg, args)

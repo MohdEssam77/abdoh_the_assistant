@@ -168,6 +168,39 @@ def test_it_always_ends_with_a_report():
     assert not result.ok or "ACTION" not in result.report  # never the action lines themselves
 
 
+def test_what_was_done_isnt_forgotten_when_the_ai_stops_halfway():
+    """Its limit was used up after it wrote to Acme: the next run must know, or it writes to
+    them again."""
+
+    class Limited:
+        def __init__(self, answers, then):
+            self.answers, self.then = answers, then
+
+        def __call__(self, prompt):
+            if self.answers:
+                return self.answers.pop(0)
+            raise self.then
+
+    used_up = RuntimeError("Claude's limit is used up. It resets at 14:10.")
+    send = (
+        "ACTION mail: send | ceo@acme.test | Hi | Hello\nACTION chat: send | whatsapp | Omar | Hi"
+    )
+    handlers = {"mail": Mail(), "chat": Chat()}
+    result = rt.TaskRun(Limited([send], used_up), handlers, ["mail"]).run("the task")
+    assert result.ok and result.done == ["Sent to ceo@acme.test."]
+    assert result.report.startswith("I had to stop halfway: Claude's limit is used up.")
+    assert "- Sent to ceo@acme.test." in result.report
+    assert "Done already: Sent to ceo@acme.test." in result.memory
+    assert [h.kind for h in result.held] == ["chat"]  # still waits for the OK
+    assert "I did 1 thing you allowed. 1 thing waits for your OK." in result.summary
+    # an answer with nothing in it, after something was done: the same
+    result = rt.TaskRun(Limited([send, ""], used_up), handlers, ["mail"]).run("the task")
+    assert result.ok and "Done already: Sent to ceo@acme.test." in result.memory
+    # nothing done yet: an error, as before
+    with pytest.raises(RuntimeError):
+        rt.TaskRun(Limited(["ACTION mail: search | list"], used_up), handlers, []).run("the task")
+
+
 def test_no_report_is_a_failure():
     run, _ = runner(["   "])
     result = run.run("the task")
@@ -215,14 +248,15 @@ def server():
     fake.close()
 
 
-def make(tmp_path, server):
+def make(tmp_path, server, connect=True):
     cfg = Config(app_dir=tmp_path)
     router = Router(cfg, CommandRegistry(tmp_path / "none.yaml"))
     daemon = Daemon(cfg, router, FakeSpeaker(), None, FakeWakeWord(10_000), FakeTranscriber([]),
                     bus=Bus())  # fmt: skip
     connectors = daemon.connectors()
     connectors.vault = Vault(tmp_path / "connectors", protect=bytes, unprotect=bytes)
-    assert connectors.add("custom", name="Repo", url=server.url)["ok"]
+    if connect:
+        assert connectors.add("custom", name="Repo", url=server.url)["ok"]
     daemon._reports_folder = lambda: tmp_path / "Routines"
     return daemon
 
@@ -242,6 +276,13 @@ def test_a_task_routine_by_voice(tmp_path, server):
     assert "a task that may mail" in daemon._routine_action("list")
     assert daemon._routine_action("edit | Find buyers | may | nothing") == ""
     assert daemon.routines_store().get(r.id).may == []
+    # at most hourly: the page shows what really happens, not what was asked for
+    assert daemon._routine_action("edit | Find buyers | schedule | every 20 minutes") == ""
+    changed = daemon.routines_store().get(r.id)
+    assert changed.schedule == "every 1h"
+    watch = daemon.routines_store().add("the CMS", schedule="every 15m")
+    assert daemon.routines_store().update(watch.id, name="CMS").schedule == "every 15m"
+    assert daemon.routines_store().update(watch.id, kind="task").schedule == "every 1h"
 
 
 def test_a_run_uses_the_connector_saves_a_report_and_remembers(tmp_path, server):
@@ -286,11 +327,190 @@ def test_a_held_change_is_done_or_dropped_by_voice(tmp_path, server):
     assert "Waiting for your OK" in alert.details and "add the page Buyers" in alert.details
     assert [h["question"] for h in daemon.held_for(r.id)] == ["repo: add the page Buyers"]
     assert "waits for the user's OK on: 1) repo: add the page Buyers" in daemon._routines_note()
-    assert not any(m == "tools/call" and "create_page" in str(h) for m, h in server.seen)
-    said = daemon._routine_action("approve | Find buyers | all")
-    assert "create_page" in said or "Buyers" in said or said
+    assert server.called == []
+    assert daemon._routine_action("approve | Find buyers | all").startswith("Done in Repo")
+    assert server.called == [("create_page", {"title": "Buyers"})]
     assert daemon.held_for(r.id) == []
     assert daemon._routine_action("skip | Find buyers") == "Nothing of it waits for your OK."
+
+
+def test_what_waits_for_your_ok_is_there_after_a_restart(tmp_path, server):
+    daemon = make(tmp_path, server)
+    daemon.router.brain = FakeBrain([
+        'ACTION connector: repo | create_page | {"title": "Buyers"} | add the page Buyers\n'
+        'ACTION connector: repo | create_page | {"title": "Sellers"} | add the page Sellers',
+        "Made the list; the pages wait for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    (r,) = daemon.routines_store().list_routines()
+    daemon.routines_store().run_routine(r.id, daemon._check_routine, now=NOW)
+    waits = daemon.held_for(r.id)
+    assert [h["question"] for h in waits] == ["repo: add the page Buyers",
+                                              "repo: add the page Sellers"]  # fmt: skip
+
+    again = make(tmp_path, server, connect=False)  # Abdoh is started again
+    assert again.held_for(r.id) == waits
+    again.routines_store()
+    assert "waits for the user's OK on: 1) repo: add the page Buyers" in again._routines_note()
+    assert again._routine_action("skip | Find buyers | 1") == "Dropped."
+    assert again._routine_action("approve | Find buyers").startswith("Done in Repo")
+    assert server.called == [("create_page", {"title": "Sellers"})]
+    assert again.held_for(r.id) == []
+    assert make(tmp_path, server, connect=False).held_for(r.id) == []
+
+    again.held_back.set(r.id, [rt.Held("Send to Omar: hi", lambda: "Sent.", "chat")])
+    assert again.delete_routine(r.id) and again.held_for(r.id) == []
+
+
+def test_what_couldnt_be_done_waits_on(tmp_path, server):
+    """The internet was gone, WhatsApp was still opening: "Do it" can be pressed again."""
+    daemon = make(tmp_path, server)
+    daemon._routine_action(TASK)
+    (r,) = daemon.routines_store().list_routines()
+    answers = ["WhatsApp didn't send it just now.", "Sent to Omar."]
+    boom = [OSError("no route to host")]
+
+    def page():
+        if boom:
+            raise boom.pop()
+        return "Done in Notion."
+
+    daemon.held_back.set(r.id, [rt.Held("Send to Omar: hi", lambda: answers.pop(0), "chat"),
+                                rt.Held("Notion: the page", page, "connector")])  # fmt: skip
+    said = daemon.decide_held(r.id, True)
+    assert said == ("WhatsApp didn't send it just now. It failed: no route to host "
+                    "2 of them still wait for your OK.")  # fmt: skip
+    assert [h["question"] for h in daemon.held_for(r.id)] == ["Send to Omar: hi",
+                                                              "Notion: the page"]  # fmt: skip
+    assert daemon.decide_held(r.id, True) == "Sent to Omar. Done in Notion."
+    assert daemon.held_for(r.id) == []
+
+
+def test_what_didnt_work_isnt_told_as_done():
+    def chat(arg, ask_first):
+        return "WhatsApp didn't send it just now."
+
+    run, _ = runner(["ACTION chat: send | whatsapp | Omar | The list is ready",
+                     "I wanted to tell Omar that the list of companies is ready."],
+                    may=["chat"], handlers={"chat": chat})  # fmt: skip
+    result = run.run("the task")
+    assert result.done == [] and "you allowed" not in result.summary
+    for said in ("Sent to Omar.", "Done in Repo. ran create_page", "Added Lunch, Friday at 12:00.",
+                 "Saved a draft to Anna.", "", "Moved it to the trash."):  # fmt: skip
+        assert rt.worked(said)
+    for said in ("It failed: x", "I need who it's for and what it says.", "Repo said no: 403",
+                 "Repo is read only for me, so I didn't change anything.",
+                 "It failed: chat isn't connected in Abdoh any more."):  # fmt: skip
+        assert not rt.worked(said)
+
+
+def test_a_step_on_a_site_that_asks_first_waits_with_the_rest(tmp_path, server):
+    from browser_fakes import FakeBackend
+    from test_browser_daemon import until
+
+    from abdoh.browser.engine import BrowserManager, PageSnapshot
+
+    cms = "https://cms.example.org/"
+    button = {"id": 1, "tag": "button", "label": "Submit solution"}
+    daemon = make(tmp_path, server)
+    daemon.cfg.claude.allow_browser = True
+    backend = FakeBackend({cms: PageSnapshot(url=cms, title="CMS", elements=[button])})
+    daemon._browser = mgr = BrowserManager(tmp_path, backend=backend)
+    mgr.vault.set_trust(mgr.vault.register(cms, name="CMS").id, "ask_first")
+    click = '{"action": "click", "id": 1}'
+    brain = daemon.router.brain = FakeBrain([
+        "ACTION browser: submit my solution on the CMS",
+        click,
+        "The solution is ready; submitting it waits for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK)
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert "Held for the user's OK, not done: Click “Submit solution” on CMS" in brain.prompts[2]
+    assert "1. Click “Submit solution” on CMS" in alert.details
+    assert "1 thing waits for your OK" in alert.message
+    assert [h["question"] for h in daemon.held_for(r.id)] == ["Click “Submit solution” on CMS"]
+    assert backend.acts == [] and backend.sessions == {}  # nothing done, no page kept open
+
+    said = []
+    daemon.say_later = lambda text, still=None, sound="": said.append(text)
+    brain.replies = [click, '{"action": "done", "summary": "Submitted."}']
+    assert "I'm doing it on CMS now" in daemon._routine_action("approve | Find buyers")
+    assert until(lambda: said)
+    assert said == ["Submitted."] and [a["approved"] for a in backend.acts] == [True]
+    assert daemon.held_for(r.id) == [] and daemon.browser_waiting() is None
+
+
+def test_a_task_goes_on_when_the_ais_limit_resets(tmp_path, server):
+    from abdoh.claude.brain import BrainError
+    from abdoh_core.ai.chain_util import clock
+
+    class Limited(FakeBrain):
+        used_up = True
+
+        def stream(self, prompt, image=None):
+            if self.used_up and not self.replies:
+                raise BrainError("Claude's limit is used up.", limit=True, resets_at=reset)
+            yield from super().stream(prompt, image)
+
+    reset = NOW.timestamp() + 3 * 3600
+    daemon = make(tmp_path, server)
+    brain = daemon.router.brain = Limited([])
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert alert.message == (
+        "I couldn't do “Find buyers”: Claude's limit is used up. "
+        f"I'll try again at {clock(reset + 60)}."
+    )
+    assert store.get(r.id).next_at == reset + 60  # not next Monday
+
+    # it had begun: what it holds waits, and it goes on from there
+    page = 'ACTION connector: repo | create_page | {"title": "%s"} | add the page %s'
+    brain.replies = [page % ("Buyers", "Buyers")]
+    (alert,) = store.run_routine(r.id, daemon._check_routine, now=NOW)
+    assert alert.message.startswith("I had to stop halfway: Claude's limit is used up.")
+    assert alert.message.endswith(f"1 thing waits for your OK. I'll go on at {clock(reset + 60)}.")
+    assert store.get(r.id).next_at == reset + 60 and store.get(r.id).status == "active"
+    brain.used_up = False
+    brain.replies = [page % ("Sellers", "Sellers"), "Both pages are ready and wait for your OK."]
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=4))
+    assert "Waits for the user's OK already: repo: add the page Buyers" in brain.prompts[-2]
+    both = ["repo: add the page Buyers", "repo: add the page Sellers"]
+    assert [h["question"] for h in daemon.held_for(r.id)] == both
+    assert datetime.fromtimestamp(store.get(r.id).next_at).weekday() == 0  # next Monday
+    brain.replies = ["Nothing new this week, so there is nothing for you to do."]
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(days=7))
+    assert daemon.held_for(r.id) == []  # a new run's only
+
+
+def test_what_waits_for_your_ok_and_codohs_notices_dont_mix(tmp_path, server):
+    """They shared one variable: a notice of Codoh's threw away what waited, and what waited kept
+    the music paused and Abdoh's own notices unsaid."""
+    from test_ducking import FakeDucker
+
+    daemon = make(tmp_path, server)
+    daemon.ducker = FakeDucker(order := [])
+    daemon.router.brain = FakeBrain([
+        'ACTION connector: repo | create_page | {"title": "Buyers"} | add the page Buyers',
+        "Made the list; the Buyers page waits for your OK.",
+    ])  # fmt: skip
+    daemon._routine_action(TASK.replace("send emails", "nothing"))
+    store = daemon.routines_store()
+    (r,) = store.list_routines()
+    free = daemon._free_to_talk()
+    store.run_routine(r.id, daemon._check_routine, now=NOW)
+    waits = daemon.held_for(r.id)
+    assert len(waits) == 1
+    assert daemon._free_to_talk() == free  # something waits: Abdoh still says its notices
+    daemon.hold_others(True)  # Codoh says a notice
+    assert not daemon._free_to_talk()
+    daemon.hold_others(False)
+    assert order[-1] == ("release",)  # the music goes on
+    assert daemon.held_for(r.id) == waits  # and it still waits for you
+    daemon.stop_event.set()
 
 
 def test_the_page_lists_what_waits_and_decides_it(tmp_path, server):
@@ -300,7 +520,8 @@ def test_the_page_lists_what_waits_and_decides_it(tmp_path, server):
     daemon._routine_action(TASK)
     (r,) = daemon.routines_store().list_routines()
     ran = []
-    daemon._hold(r, [rt.Held("Send to Omar: hi", lambda: ran.append(1) or "Sent.", "chat")])
+    held = [rt.Held("Send to Omar: hi", lambda: ran.append(1) or "Sent.", "chat")]
+    daemon.held_back.set(r.id, held)
     api = AppApi(daemon.bus, UiState(), daemon.cfg)
     api._daemon = daemon
     (row,) = api.routines_list()

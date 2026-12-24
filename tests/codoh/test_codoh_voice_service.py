@@ -7,8 +7,9 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-from abdoh_core.audio.mic import BYTES_PER_SECOND
+from abdoh_core.audio.mic import BYTES_PER_SECOND, MicrophoneError
 from abdoh_core.audio.stt import PARAKEET_FILES
 from codoh.config import CodohConfig
 from codoh.voice_service import CodohVoiceService
@@ -64,10 +65,11 @@ class FakeMic:
         self.started = True
 
     def read(self, timeout: float = 0.5) -> bytes:
-        if self._blocks:
-            return self._blocks.pop(0)
+        block = self._blocks.pop(0) if self._blocks else b""
+        if block:
+            return block
         time.sleep(0.02)
-        raise TimeoutError()
+        raise MicrophoneError("Microphone stopped delivering audio")  # as the real one says it
 
     def stop(self) -> None:
         self.stopped = True
@@ -264,6 +266,84 @@ def test_dictate_acquires_and_releases_abdoh_mic_lease_on_stop_and_cancel(tmp_pa
             ("/ipc/mic", {"busy": True, "owner": "codoh"}),
             ("/ipc/mic", {"busy": False, "owner": "codoh"}),
         ]
+    finally:
+        svc.close()
+
+
+def _dictation(tmp_path, mic, **parts):
+    parts.setdefault("transcriber_factory", lambda _c: FakeTranscriber("fix the login page"))
+    cfg = CodohConfig(app_dir=tmp_path)
+    return CodohVoiceService(cfg, ipc_client=FakeIpcClient({}), mic_factory=lambda _c: mic, **parts)
+
+
+def _wait_for(what, seconds=5.0):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(0.01)
+    return what()
+
+
+def test_the_first_words_are_heard_while_the_speech_model_loads(tmp_path: Path):
+    loaded = threading.Event()
+
+    def slow_model(_cfg):
+        assert loaded.wait(10)
+        return FakeTranscriber("fix the login page")
+
+    mic = FakeMic([_speech_block() for _ in range(6)])
+    svc = _dictation(tmp_path, mic, transcriber_factory=slow_model)
+    try:
+        assert svc.dictate_start() == {"ok": True}  # it doesn't wait for the model
+        assert mic.started and _wait_for(lambda: not mic._blocks)  # what's said is recorded
+        assert svc.dictate_text() == {"ok": True, "text": "", "error": ""}
+        threading.Timer(0.1, loaded.set).start()
+        assert svc.dictate_stop() == {"ok": True, "text": "fix the login page"}
+    finally:
+        loaded.set()
+        svc.close()
+
+
+def test_a_model_that_doesnt_load_says_so_at_the_end(tmp_path: Path):
+    def broken(_cfg):
+        raise RuntimeError("the file is damaged")
+
+    svc = _dictation(tmp_path, FakeMic([_speech_block()] * 4), transcriber_factory=broken)
+    try:
+        assert svc.dictate_start()["ok"]
+        time.sleep(0.05)
+        found = svc.dictate_stop()
+        assert not found["ok"] and "the file is damaged" in found["error"]
+    finally:
+        svc.close()
+
+
+def test_a_microphone_that_needs_a_moment_is_waited_for(tmp_path: Path):
+    """A Bluetooth headset gives nothing for a second or two: that isn't the end."""
+    mic = FakeMic([b"", b"", b"", *[_speech_block() for _ in range(6)]])
+    svc = _dictation(tmp_path, mic)
+    try:
+        assert svc.dictate_start()["ok"]
+        assert _wait_for(lambda: not mic._blocks)
+        assert svc.dictate_stop() == {"ok": True, "text": "fix the login page"}
+    finally:
+        svc.close()
+
+
+@pytest.mark.parametrize("heard", [6, 0])
+def test_a_microphone_that_stops_says_so_and_keeps_what_it_heard(tmp_path, monkeypatch, heard):
+    import codoh.voice_service as vs
+
+    monkeypatch.setattr(vs, "MIC_GONE", 0.05)
+    monkeypatch.setattr(vs, "MIC_STARTS", 0.05)
+    mic = FakeMic([_speech_block() for _ in range(heard)])
+    svc = _dictation(tmp_path, mic)
+    try:
+        assert svc.dictate_start()["ok"]
+        said = vs.MIC_STOPPED if heard else vs.MIC_SILENT
+        assert _wait_for(lambda: svc.dictate_text()["error"] == said)
+        assert mic.stopped
+        words = "fix the login page" if heard else ""
+        assert svc.dictate_stop() == {"ok": True, "text": words}
     finally:
         svc.close()
 

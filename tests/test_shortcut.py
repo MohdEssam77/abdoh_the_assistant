@@ -113,7 +113,7 @@ def test_double_clicking_the_built_app_runs_it(monkeypatch):
     parser._subparsers._group_actions[0].choices["run"].set_defaults(
         func=lambda cfg, args: seen.append((args.command, args.show)) or 0
     )
-    monkeypatch.setattr("abdoh.cli.load_config", lambda: config.Config())
+    monkeypatch.setattr("abdoh.cli.load_config", lambda **kw: config.Config())
     monkeypatch.setattr("abdoh.cli.setup_logging", lambda *a, **k: None)
     assert main([]) == 0
     assert seen == [("run", True)]

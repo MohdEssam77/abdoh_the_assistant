@@ -20,14 +20,22 @@ import uuid
 from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
-from codoh.engine.git import inside
+from abdoh_core.text import utf8
+from codoh.engine.git import NAMES, SETTINGS, inside, lines_in, new_file, quiet_env, top
 
 log = logging.getLogger(__name__)
 
 SECONDS = 20  # local operations
-NETWORK_SECONDS = 120  # push, pull, fetch
+# Push, pull, fetch, and what runs the project's own hooks (a commit that first checks and tests
+# everything): minutes are normal, and so is a sign-in window waiting for you.
+LONG_SECONDS = 900
 KEEP_DISCARDS = 20
 MAX_LISTED = 500
+ARGS_CHARS = 24_000  # file names in one command: Windows takes a line of 32,767 characters
+# A diff that can be put back exactly, whatever the user's git says about showing one: no
+# colours, a/ and b/ before the names, and a Word file or a PDF as itself, not as its text (Git
+# for Windows shows those that way).
+EXACT = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
 
 
 class GitFailed(Exception):
@@ -49,7 +57,7 @@ _HINTS = [
         "dirty",
     ),
     (
-        r"authentication failed|could not read username|permission denied \(publickey\)|403",
+        r"authentication failed|could not read username|permission denied \(publickey\)|\b403\b",
         "Sign in to the remote (Git Credential Manager asks), then try again.",
         "auth",
     ),
@@ -100,7 +108,7 @@ def _explain(text: str) -> tuple[str, str]:
 
 
 def _env() -> dict:
-    env = dict(os.environ)
+    env = quiet_env()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_EDITOR"] = "true"  # continue a merge/cherry-pick without an editor
     env["GIT_MERGE_AUTOEDIT"] = "no"
@@ -109,16 +117,23 @@ def _env() -> dict:
 
 
 def _run(
-    folder: Path, *args: str, stdin: str | None = None, seconds: float = SECONDS, check=True
+    folder: Path,
+    *args: str,
+    stdin: str | bytes | None = None,
+    seconds: float = SECONDS,
+    check=True,
+    exact=False,
 ) -> subprocess.CompletedProcess:
+    """git with these arguments. `exact`: what it says keeps bytes that aren't UTF-8 (`_bytes`
+    gives them back), for a patch."""
     exe = shutil.which("git")
     if exe is None:
         raise GitFailed("git isn't installed.", "Install Git for Windows, then open Codoh again.")
     try:
         # bytes in and out: text mode would turn a patch's \n into \r\n on Windows
         raw = subprocess.run(
-            [exe, "-C", str(folder), *args],
-            input=stdin.encode("utf-8") if stdin is not None else None,
+            [exe, *SETTINGS, *([NAMES] if "--" in args else []), "-C", str(folder), *args],
+            input=utf8(stdin) if isinstance(stdin, str) else stdin,
             capture_output=True,
             timeout=seconds,
             env=_env(),
@@ -127,7 +142,7 @@ def _run(
         done = subprocess.CompletedProcess(
             raw.args,
             raw.returncode,
-            raw.stdout.decode("utf-8", errors="replace"),
+            raw.stdout.decode("utf-8", errors="surrogateescape" if exact else "replace"),
             raw.stderr.decode("utf-8", errors="replace"),
         )
     except subprocess.TimeoutExpired as e:
@@ -147,6 +162,16 @@ def _out(folder: Path, *args: str, **kw) -> str:
     return _run(folder, *args, **kw).stdout
 
 
+def _patch(folder: Path, *args: str) -> str:
+    """A diff to keep or to apply, with every byte of the files as it is (an old file is often in
+    Latin-1, not UTF-8)."""
+    return _run(folder, "diff", *EXACT, *args, exact=True).stdout
+
+
+def _bytes(patch: str) -> bytes:
+    return patch.encode("utf-8", "surrogateescape")
+
+
 def _rel(folder: Path, path: str) -> str:
     """A path inside the repository, as git wants it (relative, with /), or GitFailed."""
     target = inside(folder, str(path or "").replace("\\", "/"))
@@ -163,6 +188,19 @@ def _rels(folder: Path, paths) -> list[str]:
     if not found:
         raise GitFailed("No files were named.")
     return found
+
+
+def _batches(names: list[str]):
+    """These file names in groups that each fit in one command."""
+    some, size = [], 0
+    for name in names:
+        if some and size + len(name) + 3 > ARGS_CHARS:
+            yield some
+            some, size = [], 0
+        some.append(name)
+        size += len(name) + 3
+    if some:
+        yield some
 
 
 def check_branch(folder: Path, name: str) -> str:
@@ -216,8 +254,9 @@ def _in_progress(folder: Path) -> str:
     return ""
 
 
-def status(folder: Path) -> dict:
-    """The repository now: branch, upstream, ahead/behind, and its files in four groups."""
+def status(folder: Path, limit: int | None = MAX_LISTED) -> dict:
+    """The repository now: branch, upstream, ahead/behind, and its files in four groups (at most
+    `limit` of each, with how many there are; None: all of them)."""
     text = _out(folder, "status", "--porcelain=v2", "--branch", "-z", "-uall")
     out = {"ok": True, "branch": "", "detached": False, "upstream": "", "ahead": 0, "behind": 0,
            "staged": [], "unstaged": [], "untracked": [], "conflicts": [],
@@ -263,31 +302,23 @@ def status(folder: Path) -> dict:
             out["conflicts"].append({"path": path, "state": "conflict", "code": "U",
                                      "added": 0, "removed": 0})  # fmt: skip
         elif line.startswith("? "):
-            path = line[2:]
-            added = _lines(Path(folder) / path)
             out["untracked"].append(
-                {"path": path, "state": "new", "code": "U", "added": added, "removed": 0}
+                {"path": line[2:], "state": "new", "code": "U", "added": 0, "removed": 0}
             )
     if out["detached"]:
         out["branch"] = _out(folder, "rev-parse", "--short", "HEAD", check=False).strip() or "HEAD"
-    for key in ("staged", "unstaged", "untracked", "conflicts"):
+    groups = ("staged", "unstaged", "untracked", "conflicts")
+    out["changed"] = len({f["path"] for key in groups for f in out[key]})
+    for key in groups:
         out[f"{key}_total"] = len(out[key])
-        out[key] = out[key][:MAX_LISTED]
+        out[key] = out[key][:limit]
+    if limit is not None:  # only for the ones that are shown: it reads the file
+        for f in out["untracked"]:
+            f["added"] = lines_in(Path(folder) / f["path"])
     out["state"] = _in_progress(folder)
     out["stashes"] = stash_list(folder)["stashes"]
     out["remotes"] = [r for r in _out(folder, "remote", check=False).split() if r]
     return out
-
-
-def _lines(path: Path) -> int:
-    try:
-        with open(path, "rb") as fh:
-            data = fh.read(2_000_000)
-    except OSError:
-        return 0
-    if b"\0" in data[:4096]:
-        return 0
-    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
 # ----- stage, unstage -----
@@ -297,16 +328,18 @@ def stage(folder: Path, paths=None, all: bool = False) -> dict:
     if all:
         _run(folder, "add", "-A")
     else:
-        _run(folder, "add", "-A", "--", *_rels(folder, paths))
+        for some in _batches(_rels(folder, paths)):
+            _run(folder, "add", "-A", "--", *some)
     return {"ok": True}
 
 
 def unstage(folder: Path, paths=None, all: bool = False) -> dict:
-    names = None if all else _rels(folder, paths)
-    if _has_head(folder):
-        _run(folder, "reset", "-q", "HEAD", "--", *(names or ["."]))
-    else:  # before the first commit there's no HEAD to go back to
-        _run(folder, "rm", "--cached", "-r", "-q", "--", *(names or ["."]))
+    has_head = _has_head(folder)
+    for some in _batches(["."] if all else _rels(folder, paths)):
+        if has_head:
+            _run(folder, "reset", "-q", "HEAD", "--", *some)
+        else:  # before the first commit there's no HEAD to go back to
+            _run(folder, "rm", "--cached", "-r", "-q", "--", *some)
     return {"ok": True}
 
 
@@ -328,7 +361,7 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     are deleted. What was thrown away is kept first (a patch and copies of the new files) so
     `undo_discard` can put it back."""
     folder = Path(folder).resolve()
-    now = status(folder)
+    now = status(folder, limit=None)
     states: dict[str, str] = {}
     for f in now["unstaged"] + now["staged"]:
         states.setdefault(f["path"], "tracked")
@@ -354,10 +387,10 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     key = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
     keep = _discard_root(app_dir) / key
     (keep / "files").mkdir(parents=True, exist_ok=True)
-    patch = ""
-    if tracked and _has_head(folder):
-        patch = _out(folder, "diff", "HEAD", "--binary", "--", *tracked)
-    (keep / "patch.diff").write_text(patch, encoding="utf-8", newline="\n")
+    has_head = _has_head(folder)
+    with open(keep / "patch.diff", "wb") as patch:
+        for some in _batches(tracked) if has_head else ():
+            patch.write(_bytes(_patch(folder, "HEAD", "--binary", "--", *some)))
     for name in fresh:
         src = folder / name
         if src.is_file():
@@ -367,14 +400,10 @@ def discard(folder: Path, app_dir: Path, paths=None, all: bool = False) -> dict:
     (keep / "meta.json").write_text(json.dumps({"folder": str(folder), "tracked": tracked,
                                                 "new": fresh, "time": time.time()}),
                                     encoding="utf-8")  # fmt: skip
-    if tracked:
-        if _has_head(folder):
-            _run(folder, "checkout", "-q", "HEAD", "--", *tracked)
-        else:
-            _run(folder, "checkout", "-q", "--", *tracked)
-    added = [n for n in fresh if states[n] == "added"]
-    if added:
-        _run(folder, "rm", "--cached", "-q", "-f", "--", *added)
+    for some in _batches(tracked):
+        _run(folder, "checkout", "-q", *(["HEAD"] if has_head else []), "--", *some)
+    for some in _batches([n for n in fresh if states[n] == "added"]):
+        _run(folder, "rm", "--cached", "-q", "-f", "--", *some)
     for name in fresh:
         try:
             (folder / name).unlink()
@@ -413,10 +442,12 @@ def undo_discard(folder: Path, app_dir: Path, key: str) -> dict:
 
 
 def file_diff(folder: Path, path: str, staged: bool = False) -> dict:
-    """One file's staged or unstaged diff, with its hunks numbered (for the hunk buttons)."""
+    """One file's staged or unstaged diff (a new file: all of it), with its hunks numbered (for
+    the hunk buttons)."""
     name = _rel(folder, path)
-    args = ["diff", "--no-color", "--no-ext-diff"] + (["--cached"] if staged else []) + ["--", name]
-    text = _out(folder, *args)
+    text = _out(folder, "diff", *EXACT, *(["--cached"] if staged else []), "--", name)
+    if not text and not staged:
+        text = new_file(folder, name)
     head, hunks = split_hunks(text)
     return {"ok": True, "path": name, "staged": staged, "text": text, "hunks": len(hunks)}
 
@@ -435,19 +466,34 @@ def split_hunks(text: str) -> tuple[str, list[str]]:
     return "".join(head), ["".join(h) for h in hunks]
 
 
-def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str) -> dict:
-    """Stage, unstage or discard one hunk of a file's diff (`index` counts from 0 in the diff
-    the page showed: the unstaged one, or the staged one to unstage)."""
+def _same_hunk(hunks: list[str], index: int, shown: str) -> int | None:
+    """Where the part the page showed is now: the one with the same lines, the nearest to
+    `index` (an agent may have changed the file above it since, so its number and its line
+    numbers moved)."""
+    if not shown:  # an older page says only which one it was
+        return index if 0 <= index < len(hunks) else None
+
+    def body(text: str) -> str:
+        return text.partition("\n")[2].rstrip("\n")
+
+    same = [i for i, one in enumerate(hunks)
+            if body(_bytes(one).decode("utf-8", "replace")) == body(shown)]  # fmt: skip
+    return min(same, key=lambda i: abs(i - index)) if same else None
+
+
+def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str, shown: str = "") -> dict:
+    """Stage, unstage or discard one hunk of a file's diff: the one the page showed (`shown`:
+    its text; `index`: which one it was, from 0, in the unstaged diff, or the staged one to
+    unstage)."""
     if action not in ("stage", "unstage", "discard"):
         raise GitFailed("That isn't something to do with a hunk.")
     staged = action == "unstage"
     name = _rel(folder, path)
-    text = _out(folder, "diff", "--no-color", "--no-ext-diff", *(["--cached"] if staged else []),
-                "--", name)  # fmt: skip
-    head, hunks = split_hunks(text)
-    if not head or not 0 <= int(index) < len(hunks):
+    head, hunks = split_hunks(_patch(folder, *(["--cached"] if staged else []), "--", name))
+    at = _same_hunk(hunks, int(index), str(shown or ""))
+    if not head or at is None:
         raise GitFailed("That part of the file changed meanwhile.", "Look at it again and retry.")
-    patch = head + hunks[int(index)]
+    patch = head + hunks[at]
     if not patch.endswith("\n"):
         patch += "\n"
     args = {"stage": ["--cached"], "unstage": ["--cached", "--reverse"], "discard": ["--reverse"]}[
@@ -458,12 +504,12 @@ def hunk(folder: Path, app_dir: Path, path: str, index: int, action: str) -> dic
         undo = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         keep = _discard_root(app_dir) / undo
         keep.mkdir(parents=True, exist_ok=True)
-        (keep / "patch.diff").write_text(patch, encoding="utf-8", newline="\n")
+        (keep / "patch.diff").write_bytes(_bytes(patch))
         meta = {"folder": str(Path(folder).resolve()), "tracked": [name], "new": []}
         meta["time"] = time.time()
         (keep / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         _keep_last(_discard_root(app_dir))
-    _run(folder, "apply", *args, "--whitespace=nowarn", "--recount", "-", stdin=patch)
+    _run(folder, "apply", *args, "--whitespace=nowarn", "--recount", "-", stdin=_bytes(patch))
     return {"ok": True, "undo": undo}
 
 
@@ -483,7 +529,7 @@ def commit(folder: Path, message: str, amend: bool = False, all: bool = False) -
         args += ["-F", "-"]
     else:
         args.append("--no-edit")
-    _run(folder, *args, stdin=message or None)
+    _run(folder, *args, stdin=message or None, seconds=LONG_SECONDS)
     done = _out(folder, "log", "-1", "--format=%h%x00%s").strip().split("\0")
     return {"ok": True, "commit": done[0], "subject": done[1] if len(done) > 1 else ""}
 
@@ -547,13 +593,17 @@ def push(folder: Path, force: bool = False) -> dict:
     if not now["upstream"]:
         args += ["-u", _remote(folder), now["branch"]]
         published = True
-    _run(folder, *args, seconds=NETWORK_SECONDS)
+    _run(folder, *args, seconds=LONG_SECONDS)
     return {"ok": True, "published": published, "branch": now["branch"]}
 
 
 def pull(folder: Path) -> dict:
-    """git pull as the repository says (merge or rebase). Conflicts: reported, not undone."""
-    done = _run(folder, "pull", seconds=NETWORK_SECONDS, check=False)
+    """git pull as the repository says (merge or rebase; it says nothing: a merge). Conflicts:
+    reported, not undone."""
+    done = _run(folder, "pull", seconds=LONG_SECONDS, check=False)
+    if done.returncode != 0 and "reconcile divergent" in done.stderr:
+        # new commits on both sides, and no setting how to bring them together: git only asks
+        done = _run(folder, "pull", "--no-rebase", seconds=LONG_SECONDS, check=False)
     words = (done.stderr + "\n" + done.stdout).strip()
     if done.returncode != 0:
         hint, code = _explain(words)
@@ -568,8 +618,9 @@ def stash_pull_pop(folder: Path) -> dict:
     stash_push(folder, "Codoh: before pulling")
     try:
         pulled = pull(folder)
-    except GitFailed:
-        _run(folder, "stash", "pop", check=False)
+    except GitFailed as e:
+        if _run(folder, "stash", "pop", check=False).returncode != 0:  # not in a conflict
+            e.hint += " Your own changes wait in the stash: put them back after that."
         raise
     popped = _run(folder, "stash", "pop", check=False)
     if popped.returncode != 0:
@@ -582,7 +633,7 @@ def stash_pull_pop(folder: Path) -> dict:
 
 
 def fetch(folder: Path) -> dict:
-    _run(folder, "fetch", "--all", "--prune", seconds=NETWORK_SECONDS)
+    _run(folder, "fetch", "--all", "--prune", seconds=LONG_SECONDS)
     return {"ok": True}
 
 
@@ -689,9 +740,9 @@ def stash_drop(folder: Path, index) -> dict:
 def go_on(folder: Path) -> dict:
     what = _in_progress(folder)
     if what == "merge":
-        _run(folder, "commit", "-q", "--no-edit")
+        _run(folder, "commit", "-q", "--no-edit", seconds=LONG_SECONDS)
     elif what in ("cherry-pick", "revert", "rebase"):
-        _run(folder, what, "--continue")
+        _run(folder, what, "--continue", seconds=LONG_SECONDS)
     else:
         raise GitFailed("Nothing is in progress.")
     return {"ok": True}
@@ -714,12 +765,15 @@ DESTRUCTIVE = {
 
 
 def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
-    """One operation the page asked for (an allowlist), its result or git's error."""
+    """One operation the page asked for (an allowlist), its result or git's error. A folder
+    inside a repository: the whole repository is meant, and `top` says where its files' names
+    begin."""
     from codoh.engine import gitgraph
 
     a = dict(args or {})
-    folder = Path(folder)
-    path, index = a.get("path", ""), a.get("index", -1)
+    asked = Path(folder)
+    folder = top(asked)
+    path, index, shown = a.get("path", ""), a.get("index", -1), a.get("shown", "")
     ops = {
         "status": lambda: status(folder),
         "stage": lambda: stage(folder, a.get("paths"), bool(a.get("all"))),
@@ -727,9 +781,9 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
         "discard": lambda: discard(folder, app_dir, a.get("paths"), bool(a.get("all"))),
         "undo_discard": lambda: undo_discard(folder, app_dir, a.get("key", "")),
         "diff": lambda: file_diff(folder, a.get("path", ""), bool(a.get("staged"))),
-        "hunk_stage": lambda: hunk(folder, app_dir, path, index, "stage"),
-        "hunk_unstage": lambda: hunk(folder, app_dir, path, index, "unstage"),
-        "hunk_discard": lambda: hunk(folder, app_dir, path, index, "discard"),
+        "hunk_stage": lambda: hunk(folder, app_dir, path, index, "stage", shown),
+        "hunk_unstage": lambda: hunk(folder, app_dir, path, index, "unstage", shown),
+        "hunk_discard": lambda: hunk(folder, app_dir, path, index, "discard", shown),
         "commit": lambda: commit(
             folder, a.get("message", ""), bool(a.get("amend")), bool(a.get("all"))
         ),
@@ -763,9 +817,14 @@ def do(folder: Path, app_dir: Path, op: str, args: dict | None = None) -> dict:
     }  # fmt: skip
     if op not in ops:
         return {"ok": False, "error": f"Codoh doesn't do “{op}” with git."}
-    if not folder.is_dir():
+    if not asked.is_dir():
         return {"ok": False, "error": "That folder doesn't exist."}
     try:
-        return ops[op]()
+        done = ops[op]()
+        return done if folder == asked else {**done, "top": folder.as_posix()}
     except GitFailed as e:
         return {"ok": False, "error": e.error, "hint": e.hint, "code": e.code}
+    except OSError as e:  # a full disk, or a file another program holds
+        log.warning("Codoh: git %s in %s didn't work: %s", op, folder.name, e)
+        why = f"{e.strerror or e}{f': {e.filename}' if e.filename else ''}"
+        return {"ok": False, "error": f"That didn't work: {why}", "hint": "", "code": ""}

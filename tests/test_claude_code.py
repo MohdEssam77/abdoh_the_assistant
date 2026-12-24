@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from abdoh.claude.brain import BrainError
+from abdoh.claude.chain import ChainBrain
 from abdoh.claude.code import (
     FAILED,
     FILE_TOOLS,
@@ -536,6 +537,35 @@ def test_same_setup_keeps_the_conversation_only_if_nothing_changed(tmp_path):
     brain.close()
 
 
+def test_what_you_connect_while_it_runs_is_told_with_your_next_words(tmp_path):
+    """The conversation is started ahead of time: right after linking WhatsApp, Claude said it
+    couldn't read it."""
+    from abdoh import chat_apps
+    from abdoh.chat_apps import ChatApps, FakeChatApp
+
+    phone = FakeChatApp("whatsapp", linked=False)
+    hub = ChatApps(tmp_path, {"whatsapp": lambda: phone})
+    chat_apps.set_current(hub, None)
+    popen = FakePopen(turn("Hi."), turn("Two."), turn("Done."))
+    brain = make_brain(tmp_path, popen)
+    try:
+        "".join(brain.stream("hello"))
+        hub.understood("whatsapp")
+        hub.link("whatsapp")
+        phone.link()
+        "".join(brain.stream("any new WhatsApps?"))
+        "".join(brain.stream("thanks"))
+        first, second, third = popen.procs[0].stdin.prompts
+        assert first == "hello" and third == "thanks"  # said once, and only when there's news
+        assert "ACTION chat: read" in second and second.endswith("any new WhatsApps?")
+        assert len(second) < 3500  # what's new, not the whole instructions again
+        assert len(popen.procs) == 1  # the same conversation goes on
+        assert brain.same_setup(make_brain(tmp_path, popen))  # also when a setting is saved
+    finally:
+        chat_apps.set_current(None, None)
+        brain.close()
+
+
 def test_tools_are_reported_as_activity(tmp_path):
     tool = json.dumps(
         {
@@ -828,6 +858,22 @@ def test_claude_codes_commands_may_run_long(monkeypatch):
     assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "600000"
     monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", "5000")  # the user's own choice stays
     assert child_env()["BASH_DEFAULT_TIMEOUT_MS"] == "5000"
+
+
+def test_a_deleted_conversation_starts_over(tmp_path):
+    popen = FakePopen(turn("One."), turn("Two."))
+    brain = make_brain(tmp_path, popen)
+    brain.forget()  # none yet
+    "".join(brain.stream("my code is 1234"))
+    ChainBrain(["code"], lambda account: brain).forget()  # (its account wasn't asked yet)
+    assert not brain.fresh
+    chain = ChainBrain(["code"], lambda account: brain)
+    chain.link("code")
+    chain.forget()
+    assert brain.fresh
+    "".join(brain.stream("what's my code?"))
+    assert len(popen.calls) == 2  # a new Claude Code
+    brain.close()
 
 
 def test_it_says_when_the_next_request_starts_a_new_conversation(tmp_path):

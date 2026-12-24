@@ -130,13 +130,15 @@
   }
 
   async function deleteDay(day) {
-    if (!(await confirmBox(`Delete the conversations of ${day.label === "Today" || day.label === "Yesterday" ? day.label.toLowerCase() : day.label}?`, "Delete", true))) return;
+    const ask = day.label === "Today" ? "Delete today's conversation? The chat on the home page is emptied too."
+      : `Delete the conversations of ${day.label === "Yesterday" ? "yesterday" : day.label}?`;
+    if (!(await confirmBox(ask, "Delete", true))) return;
     const result = await call("delete_conversation_day", day.date);
     if (result && result.ok) { toast("Deleted."); loadConversations(); }
   }
 
   async function forgetAll() {
-    if (!(await confirmBox("Delete every conversation kept? What's in your memory above stays.", "Delete all", true))) return;
+    if (!(await confirmBox("Delete every conversation kept, and today's chat on the home page? What's in your memory above stays.", "Delete all", true))) return;
     const result = await call("forget_conversations");
     if (result && result.ok) { toast("All conversations deleted."); loadConversations(); }
   }

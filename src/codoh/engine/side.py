@@ -116,8 +116,17 @@ def next_turn_note(lines: list[str]) -> str:
 
 # What the read-only helper may do when its agent asks (Antigravity asks even to list files,
 # story 240): read and search, and shell commands that only look. Anything else is refused.
-CHANGES = re.compile(r"edit|write|delete|remove|move|rename|create|replace|patch|notebook", re.I)
-SHELLS = ("bash", "shell", "command", "terminal", "powershell", "run")
+# A tool's name says which it is, by its words ("mcp__mail__send_email", "NotebookEdit").
+CHANGES = re.compile(
+    r"\b(?:(?:edit|writ|delet|remov|mov|renam|creat|replac|patch|send|updat|insert|upload|submit|"
+    r"repl[iy]|forward|publish|push|merg|commit|deploy|execut|start|stop|cancel|approv|invit|shar|"
+    r"install|kill)\w*|(?:add|set|put|post|run|pay|buy|book|exec|mark|do|save))\b"
+)
+READS = re.compile(
+    r"\b(?:(?:read|list|search|find|fetch|view|show|glob|grep|quer|look|status|describ|brows)\w*|"
+    r"gets?|ls)\b"
+)
+SHELLS = ("bash", "shell", "command", "terminal", "power shell", "run", "execute")
 LOOKERS = {
     "get-childitem", "gci", "ls", "dir", "get-content", "gc", "cat", "type", "select-string",
     "sls", "rg", "grep", "findstr", "head", "tail", "wc", "pwd", "get-location", "tree",
@@ -125,6 +134,7 @@ LOOKERS = {
     "format-table", "format-list", "out-string", "test-path", "resolve-path", "get-item", "gi",
 }  # fmt: skip
 GIT_LOOKS = {"status", "log", "show", "diff", "ls-files", "rev-parse", "blame", "grep"}
+WRITERS = {"--output", "-o", "--pre", "--hostname-bin", "--ext-diff", "--textconv"}
 UNSAFE = re.compile(r">|`|\$\(|::|\.\w+\(|\binvoke-|\biex\b|-delete\b|-exec\b", re.I)
 
 
@@ -135,8 +145,14 @@ def looks_only(command: str) -> bool:
         return False
     for piece in re.split(r"[;|&\n{}]+", text):
         words = piece.split()
-        if not words or words[0].startswith("$"):
+        if not words:
+            continue
+        if words[0].startswith("$_") and not re.search(r"[^=!<>]=[^=]", piece):
             continue  # a filter's "$_.Name -like ..." inside { }
+        if set(words) & WRITERS:  # "git diff --output=x", "rg --pre cmd" write or run something
+            return False
+        if any(w.startswith(tuple(f"{flag}=" for flag in WRITERS)) for w in words):
+            return False
         first = words[0].lower().strip("'\"")
         if first == "git":
             if len(words) < 2 or words[1].lower() not in GIT_LOOKS:
@@ -147,9 +163,11 @@ def looks_only(command: str) -> bool:
 
 
 def may_do(tool: str, data: dict | None) -> bool:
-    """Whether the read-only helper says yes to what its agent asks."""
-    name = str(tool or "").lower()
+    """Whether the read-only helper says yes to what its agent asks: only to what reads. A
+    connector's tool goes by its own name ("mcp__mail__send_email" is send_email)."""
+    own = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(tool or "").rsplit("__", 1)[-1])
+    name = re.sub(r"[^a-z]+", " ", own.lower())
     data = data if isinstance(data, dict) else {}
     if any(s in name for s in SHELLS):
         return looks_only(data.get("command") or data.get("cmd") or "")
-    return not CHANGES.search(name)
+    return bool(READS.search(name)) and not CHANGES.search(name)

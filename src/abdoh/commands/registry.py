@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from abdoh_core.files import read_text
+
 log = logging.getLogger(__name__)
 
 ACTION_TYPES = (
@@ -228,10 +230,14 @@ class CommandRegistry:
             return None
         if not force and mtime == self._mtime:
             return None
+        try:
+            text = read_text(self.path)
+        except OSError as e:  # another program has it: looked at again the next time
+            log.warning("Couldn't read the commands file (they stay as they were): %s", e)
+            return None
         self._mtime = mtime
         try:
-            data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
-            self.commands = parse_commands(data)
+            self.commands = parse_commands(yaml.safe_load(text))
         except (yaml.YAMLError, CommandsFileError) as e:
             self.error = str(e)
             log.error("Commands file has an error (keeping last valid version): %s", e)

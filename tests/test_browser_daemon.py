@@ -83,6 +83,33 @@ def test_a_task_runs_in_the_background_and_waits_for_the_ok(tmp_path):
     assert backend.acts[0]["approved"] is True and daemon.browser_waiting() is None
 
 
+def test_a_stopped_task_asks_nothing_any_more(tmp_path):
+    submit = {"id": 1, "tag": "button", "label": "Submit solution"}
+    pages = {CMS: PageSnapshot(url=CMS, title="CMS", elements=[submit])}
+    daemon, backend, site, events, said, done = make(tmp_path, pages)
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    click = '{"action": "click", "id": 1}'
+    daemon.router.brain = FakeBrain([click])
+    daemon._browser_action("submit my ML solution on the CMS")
+    assert until(lambda: daemon.browser_waiting() is not None)
+    assert "Stopped" in daemon.stop_jobs("ML solution")
+    assert daemon.browser_waiting() is None
+    assert [value for kind, value in events if kind == "browser_approval"][-1] is None
+    assert backend.sessions == {} and "Nothing" in daemon._browser_action("yes")
+    assert backend.acts == []
+
+    # another task's question takes the place of the first one's, whose job ends
+    daemon.router.brain = FakeBrain([click, click])
+    daemon._browser_action("submit my ML solution on the CMS")
+    assert until(lambda: daemon.browser_waiting() is not None)
+    first = daemon.browser_waiting()
+    daemon._browser_action("submit my algebra solution on the CMS")
+    assert until(lambda: len(said) == 3 and len(daemon.jobs.running()) == 1)
+    assert [j.title for j in daemon.jobs.running()] == ["submit my algebra solution on the CMS"]
+    assert daemon.browser_waiting() == first  # the same button, for the other task
+    assert len(backend.sessions) == 1
+
+
 def test_no_task_while_the_browser_is_off(tmp_path):
     daemon, *_ = make(tmp_path, allow=False)
     daemon.router.brain = FakeBrain([])
@@ -122,6 +149,23 @@ def test_a_site_routine_asks_the_ai_only_when_the_page_changed(tmp_path):
     alerts = store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=4))
     assert [a.title for a in alerts] == ["New: ML: Sheet 2"] and len(brain.prompts) == 2
     assert "- ML: Sheet 1" in brain.prompts[1]  # it knows what it knows
+
+
+def test_looking_for_a_sites_pages_again_only_reads(tmp_path):
+    """A check whose pages can't be read any more has the AI find them again: never more than
+    reading, also on a site set to ask first."""
+    button = {"id": 1, "tag": "button", "label": "Submit solution"}
+    daemon, backend, site, *_ = make(tmp_path, {CMS: PageSnapshot(url=CMS, error="Not found")})
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    store = daemon.routines_store()
+    r = store.add("submit what's due", sources=[f"browser:{site.id}"])
+    store.run_routine(r.id, daemon._check_routine, now=NOW)
+    backend.pages[CMS] = PageSnapshot(url=CMS, error="Not found", elements=[button])
+    brain = daemon.router.brain = FakeBrain(['{"action": "click", "id": 1}'])
+    store.run_routine(r.id, daemon._check_routine, now=NOW + timedelta(hours=2))
+    assert "Not allowed" in brain.prompts[1]  # refused, not asked about
+    assert backend.acts == [] and backend.sessions == {} and daemon.browser_waiting() is None
+    assert not daemon._browser.status()["busy"]
 
 
 def test_signing_in_and_closing_the_window_wakes_the_routine(tmp_path):
@@ -327,6 +371,26 @@ def test_a_routines_notes_download_whats_new_into_its_folder(tmp_path):
     assert "- Theory: Sheet 9" in brain.prompts[0] and "download it" in brain.prompts[0]
     store.update(r.id, notes="Tell me the deadlines too.")  # nothing to do: no agent
     assert daemon._routine_follow_up(store.get(r.id), [new]) == ""
+
+
+def test_what_a_routines_notes_ask_for_waits_for_the_ok(tmp_path):
+    from abdoh.routines import RoutineAlert
+
+    button = {"id": 1, "tag": "button", "label": "Submit"}
+    page = PageSnapshot(url=CMS, text="Sheet 9", elements=[button])
+    daemon, backend, site, _events, _said, done = make(tmp_path, {CMS: page})
+    daemon._browser.vault.set_trust(site.id, "ask_first")
+    daemon.router.brain = FakeBrain(['{"action": "click", "id": 1}'])
+    store = daemon.routines_store()
+    r = store.add("anything new", sources=[f"browser:{site.id}"], name="Watch CMS")
+    store.update(r.id, notes="If there's a new sheet, download it and submit an empty solution.")
+    new = RoutineAlert(r.id, r.name, "new", "New: Sheet 9", "New in Watch CMS: Sheet 9.")
+    said = daemon._routine_follow_up(store.get(r.id), [new])
+    assert said.startswith("Before I click “Submit” on CMS, I need your OK.")  # with the news
+    assert daemon.browser_waiting()["summary"] == "click “Submit” on CMS"
+    assert daemon.approve_browser_action(True)["ok"]
+    assert until(lambda: done)
+    assert done == [("ok", False)] and [a["approved"] for a in backend.acts] == [True]
 
 
 def test_a_routine_is_added_from_the_page_with_everything_the_dialog_asks(tmp_path):

@@ -4,6 +4,7 @@ A reply is a string, or (for Claude) an iterator of sentences that arrive while 
 answering; the daemon speaks each one as soon as it comes.
 """
 
+import functools
 import itertools
 import logging
 import re
@@ -13,10 +14,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from abdoh.claude import skills
 from abdoh.claude.brain import NOT_CONNECTED, BrainError
 from abdoh.claude.reply import (
+    ACTION_HELP,
     ALREADY_OPEN,
     ANSWER,
     ASK_AGAIN,
@@ -43,6 +46,7 @@ from abdoh.claude.reply import (
     MAIL,
     MEMORY_ACTIONS,
     RECALL,
+    REMEMBER,
     ROLE,
     ROUTINE,
     SAVE_ITEM,
@@ -173,11 +177,17 @@ _CONTROL_BARE_DONE = re.compile(
     r"[.,! ]*$",
     re.IGNORECASE,
 )
+# "What's on my calendar today": the events go along at once, one round less. Only when it's
+# clearly about the day's plans ("what's the weather today" isn't); the AI looks for the rest.
 _TODAY_CALENDAR = re.compile(
-    r"\b(?:what(?:'s| is| do i have)?(?: to do| going on| on my (?:calendar|schedule)| planned)?"
-    r".*\b(?:today|tomorrow)|(?:my )?(?:schedule|calendar|plans|events|meetings|appointments)"
-    r"(?: for)? (?:today|tomorrow)|(?:anything|any (?:meetings|events|appointments|plans))"
-    r"(?: on my calendar)? (?:today|tomorrow))\b",
+    r"\b(?:whats?\b.*\b(?:calendar|schedule|agenda|plans|events?|meetings?|appointments?)\b.*"
+    r"|what(?:'?s| s| is)(?: going on| on| planned| coming up| next)(?: for me)?"
+    r"|what (?:do i have|have i got|am i doing)(?: to do| going on| on| planned| coming up)?"
+    r"|(?:schedule|calendar|agenda|plans|events|meetings|appointments)"
+    r"|(?:do i have|have i got|is there) (?:anything|something)"
+    r"(?: to do| going on| on my calendar| on| planned| coming up)?"
+    r"|any (?:meetings|events|appointments|plans)(?: on my calendar)?)"
+    r"(?: for)? (?:today|tomorrow)\b",
     re.IGNORECASE,
 )
 _VISUAL_ACTIONS = {
@@ -340,7 +350,8 @@ TODAY = """For context, today's conversation so far, oldest first (the user may 
 something else now):
 {rows}
 
-The user now says: {text}"""
+"""
+SAYS_NOW = "The user now says: "
 DAY_CHARS = 16_000  # of today's conversation in one prompt: the newest exchanges that fit
 DAY_YOU_CHARS, DAY_ABDOH_CHARS = 800, 1_500  # of one exchange
 # Modes: "movie mode", "switch to work mode", "back to normal", "which mode am I in".
@@ -1199,16 +1210,16 @@ class Router:
         problems: list[str] = []
         spoken: list[str] = []
 
-        looks: list[str] = []  # Claude asked to see the screen
-        recalls: list[str] = []  # ... or what was said in an earlier conversation
-        logs: list[str] = []  # ... or Abdoh's own log
-        states: list[str] = []  # ... or what Codoh is doing
-        works: list[str] = []  # ... or has its account's agent do a task
+        # What it asks to be told first (once each): the screen, an earlier conversation, Abdoh's
+        # log, what Codoh is doing, or its account's agent does a task.
+        wants: dict[str, str] = {}
         lookups: list[tuple[str, str]] = []  # ... or looks in the user's mail
         mail_read = [False]  # mail was read in this request: sending always asks first
         mine = self._requests
         runs: list[_ControlRun] = []  # the mouse and keyboard, once the AI uses them
         refused: list[str] = []  # actions the AI wasn't allowed here (said, never silent)
+        reading = [safe_only]  # other people's words (mail, events, chats) are in its prompt
+        waits: list[_Asked] = []  # what it wants to do after reading them: your yes first
         blind = [False]  # control is allowed once it looks: a step first takes the look
 
         def refuse(kind: str, arg: str) -> None:
@@ -1232,20 +1243,33 @@ class Router:
             if not asked.question and problems:
                 asked.question = problems[-1]  # "Should I delete suii, today 10:15 ...?"
             asks.append(asked)
+            asks.extend(waits)
+            waits.clear()
             if len(asks) < 2:
                 return
-            # Several changes wait for a yes: one question for all of them, and the yes does
-            # them all. A new ask used to replace the last, so the yes to the first question
-            # deleted the thirtieth event (2026-12-17).
             for one in [*asks, before]:  # each question, and the last one for them all
                 if one is not None and one.question in problems:
                     problems.remove(one.question)
-            together = _all_of(asks)
-            problems.append(together.question)
-            self._yes_asked = together
+            problems.append(ask_all(asks))
+
+        def ask_all(asked: list[_Asked]) -> str:
+            """Several changes wait for a yes: one question for all of them, and the yes does
+            them all. A new ask used to replace the last, so the yes to the first question
+            deleted the thirtieth event (2026-12-17)."""
+            together = _all_of(asked) if len(asked) > 1 else asked[0]
+            self._yes_asked = _Asked(time.monotonic(), together.on_yes, together.question)
             show = self._board()
-            if show is not None and len(asks) > ASKS_SAID:
-                show("\n".join(f"- {_what_asked(a.question)}" for a in asks))
+            if show is not None and len(asked) > ASKS_SAID:
+                show("\n".join(f"- {_what_asked(a.question)}" for a in asked))
+            return together.question
+
+        def after_yes(kind: str, arg: str) -> str:
+            """Your yes to something that waited because the AI had just read (ask_all)."""
+            nonlocal mine
+            mine, reading[0] = self._requests, False
+            problems.clear()
+            act_one(kind, arg)
+            return " ".join(problems) or Done("Done.")
 
         def act_one(kind: str, arg: str) -> None:
             if self._requests != mine and not turn.background:
@@ -1253,8 +1277,17 @@ class Router:
                 # isn't done (it once sent a second email, story 205).
                 log.info("A reply that was cut off asked for %s: not done", kind)
                 return
-            if kind == LOOK:
-                looks.append(arg)
+            if reading[0] and (kind in ASK_AFTER_READING or _cancels(kind, arg)):
+                question = _should_i(kind, arg)
+                if not question:
+                    refuse(kind, arg)
+                elif question not in [w.question for w in waits]:
+                    # asked at the end, after what it says
+                    yes = functools.partial(after_yes, kind, arg)
+                    waits.append(_Asked(time.monotonic(), yes, question))
+                return
+            if kind in ASKED_FOR:
+                wants.setdefault(kind, arg)
                 return
             if kind == DRAW:
                 self._draw(arg, turn)
@@ -1263,26 +1296,13 @@ class Router:
                 if blind[0]:
                     # A step before any look (it once pressed "0" unseen and the step was
                     # dropped in silence, 2026-12-20): take the look, the AI does it then.
-                    if not looks:
-                        looks.append(f"to do: {arg}")
+                    wants.setdefault(LOOK, f"to do: {arg}")
                     return
                 control(arg)
                 return
             if kind == CONTROL_MODE:
                 if self._control_mode_action(arg):
                     turn.actions.append((CONTROL_MODE, arg))
-                return
-            if kind == RECALL:
-                recalls.append(arg)
-                return
-            if kind == LOGS:
-                logs.append(arg)
-                return
-            if kind == CODOH_STATE:
-                states.append(arg)
-                return
-            if kind == WORK:
-                works.append(arg)
                 return
             if kind == BACKGROUND:
                 head, _, rest = arg.partition("|")
@@ -1571,18 +1591,11 @@ class Router:
             if self.acting.current is not None and self.cfg.lesson_listen_seconds > 0:
                 allowed.append(LISTEN)
         if safe_only:
-            safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNORE,
-                                 ANSWER, ASK_AGAIN)  # fmt: skip
-            allowed = [a for a in allowed if a in safe_after_lookup]
-        chunks = None
-        failed = ""  # why the AI couldn't answer, if it couldn't
-        try:
-            image = self._capture() if screen else self._camera_image()
-            if screen:
-                prompt += self._looked()
-            chunks = brain.stream(prompt, image)
-            board = self._board()
-            for sentence in speakable(chunks, act, allowed=allowed, on_board=board,
+            allowed = _after_reading(allowed)
+
+        def heard(chunks) -> Iterator[str]:
+            """One answer of the AI: its sentences, each after what its actions had to say."""
+            for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board(),
                                       on_refused=refuse):  # fmt: skip
                 if turn.ignored:
                     break  # not for Abdoh: nothing is said
@@ -1594,87 +1607,83 @@ class Router:
                 spoken.append(sentence)
                 yield sentence
             yield from _drain(problems)
-            if (recalls or logs or states or works) and not turn.ignored:
-                chunks.close()
-                if recalls:
-                    chunks = self._recall(brain, recalls[0], request)
-                elif logs:
-                    chunks = self._read_log(brain, logs[0], request)
-                elif states:
-                    chunks = self._codoh_state(brain, states[0], request)
-                else:
-                    chunks = self._work(brain, works[0], request)
-                once = (RECALL, LOOK, LOGS, CODOH_STATE, WORK)
-                allowed = [a for a in allowed if a not in once]
-                for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board()):
-                    yield from _drain(problems)
-                    if runs and runs[0].new:
-                        runs[0].spoke_after = True
-                        if _quiet_control_reply(sentence, self.control_mode):
-                            continue
-                    spoken.append(sentence)
-                    yield sentence
-                yield from _drain(problems)
-            elif lookups and not turn.ignored:
-                # Untrusted mail/calendar/chat content is about to enter the prompt: only keep
-                # those actions (writes still confirm), board PDF export, and turn-flow
-                # markers so injected content cannot trigger Codoh, self-edits, settings, or
-                # desktop/file actions in the same turn.
-                safe_after_lookup = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF,
-                                     IGNORE, ANSWER, ASK_AGAIN)  # fmt: skip
-                allowed = [a for a in allowed if a in safe_after_lookup]
-                for n in range(1, LOOKUPS + 1):
+
+        keeps = getattr(brain, "remembers", False)  # it knows what it said and found before
+        known: list[tuple[str, str]] = []  # what its look-ups found
+        looked = 0  # rounds of look-ups
+        chunks = None
+        failed = ""  # why the AI couldn't answer, if it couldn't
+        try:
+            image = self._capture() if screen else self._camera_image()
+            if screen:
+                prompt += self._looked()
+            chunks = brain.stream(prompt, image)
+            yield from heard(chunks)
+            while not turn.ignored:  # it's asked again with what it wanted to know
+                before = "" if keeps else _so_far(turn, spoken)
+                told = next((k for k in ASKED_FOR if k in wants and k != LOOK), "")
+                if told:
                     chunks.close()
-                    asked, lookups[:] = lookups[:LOOKUPS], []
-                    follow_up = self._lookups(asked, request, n < LOOKUPS, mail_read)
-                    chunks = brain.stream(follow_up, None)
-                    for sentence in speakable(chunks, act, allowed=allowed,
-                                              on_board=self._board()):  # fmt: skip
-                        yield from _drain(problems)
-                        spoken.append(sentence)
-                        yield sentence
-                    yield from _drain(problems)
-                    if not lookups or turn.ignored:
-                        break
-                if lookups:
-                    log.info("Claude wanted more than %d look-ups: not done", LOOKUPS)
-            elif looks and not turn.ignored:
-                log.info("Claude asked to look at the screen: %s", looks[0])
-                chunks.close()
-                self.on_activity(LOOKING)
-                if any(kind in _VISUAL_ACTIONS for kind, _ in turn.actions):
-                    self.on_control_settle()  # e.g. open_app + look: let the window show first
-                window = self._window()
-                image = self._capture()
-                follow_up = skills.look_follow_up(request, window.title, window.program)
-                follow_up += self._looked()
-                chunks = brain.stream(follow_up, image)
-                phone = [a for a in (SHOW_SCREEN, SEND_FILE) if a in allowed]
-                allowed = [*self.cfg.claude.actions, *phone]
-                if self._can_draw(True):
-                    allowed.append(DRAW)
-                if self._can_control(True):
-                    allowed.append(CONTROL)
-                blind[0] = False  # it sees the screen now: its steps are done
-                for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board(),
-                                          on_refused=refuse):  # fmt: skip
-                    yield from _drain(problems)
-                    if runs and runs[0].new:
-                        runs[0].spoke_after = True
-                        if _quiet_control_reply(sentence, self.control_mode):
-                            continue
-                    spoken.append(sentence)
-                    yield sentence
-                yield from _drain(problems)
+                    allowed = [a for a in allowed if a != told]  # once
+                    ask = {RECALL: self._recall, LOGS: self._read_log, WORK: self._work,
+                           CODOH_STATE: self._codoh_state}[told]  # fmt: skip
+                    chunks = ask(brain, wants.pop(told), request, before)
+                elif LOOK in wants or (lookups and looked < LOOKUPS):
+                    chunks.close()
+                    follow_up, picture = before, None if keeps else image
+                    if LOOK in wants:
+                        log.info("Claude asked to look at the screen: %s", wants.pop(LOOK))
+                        self.on_activity(LOOKING)
+                        if any(kind in _VISUAL_ACTIONS for kind, _ in turn.actions):
+                            self.on_control_settle()  # open_app + look: let the window show first
+                        window = self._window()
+                        image = picture = self._capture()
+                        follow_up += skills.look_follow_up(request, window.title, window.program)
+                        follow_up += self._looked()
+                        # What it could do with the picture from the start ("put this in my
+                        # calendar"), but nothing on the screen makes it send something unasked.
+                        mail_read[0] = True
+                        blind[0] = False  # it sees the screen now: its steps are done
+                        allowed = [a for a in allowed if a not in (LOOK, DRAW, CONTROL)]
+                        if self._can_draw(True):
+                            allowed.append(DRAW)
+                        if self._can_control(True):
+                            allowed.append(CONTROL)
+                        if reading[0]:
+                            allowed = _after_reading(allowed)
+                    if lookups:
+                        # Untrusted mail, events and messages are about to enter the prompt:
+                        # nothing in them can make it use Codoh or the mouse, open a link or
+                        # change a setting without your yes.
+                        looked += 1
+                        reading[0], allowed = True, _after_reading(allowed)
+                        asked, lookups[:] = lookups[:LOOKUPS], []
+                        if keeps:
+                            known.clear()
+                        follow_up += self._lookups(asked, request, looked < LOOKUPS, mail_read,
+                                                   known)  # fmt: skip
+                    chunks = brain.stream(follow_up, picture)
+                else:
+                    break
+                yield from heard(chunks)
+            if lookups:
+                log.info("Claude wanted more than %d look-ups: not done", LOOKUPS)
             if runs and not turn.ignored:  # it used the mouse and keyboard: on until it's done
                 chunks.close()
                 for sentence in runs[0].rounds():
                     spoken.append(sentence)
                     yield sentence
-            if refused and not spoken and not turn.actions and not turn.ignored and not runs:
-                said = REFUSED_SAID
+            nothing = refused and not spoken and not turn.actions and not waits
+            missed = _not_done(refused, turn)
+            if (nothing or missed) and not turn.ignored and not runs:
+                said = _why_not(missed) if reading[0] else REFUSED_SAID
                 spoken.append(said)
                 yield said
+            if waits and not turn.ignored:
+                said = ask_all(waits)
+                spoken.append(said)
+                yield said
+                return
             if not turn.ignored and not self._in_steps:
                 offer = self._offer_after(turn, spoken)
                 if offer:
@@ -1704,7 +1713,7 @@ class Router:
                 if not turn.ignored:
                     self.note_exchange(turn.request, turn.answer)
 
-    def _recall(self, brain, arg: str, request: str):
+    def _recall(self, brain, arg: str, request: str, before: str = ""):
         """Claude asked what was said before (ACTION recall: what | when): it's asked again,
         with the exchanges kept that match."""
         from abdoh.conversations import FOLDER, Conversations
@@ -1714,7 +1723,7 @@ class Router:
         log.info("Claude asked to recall %r (%s)", what, when or "the whole week")
         self.on_activity(REMEMBERING)
         kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
-        return brain.stream(follow_up(kept, what, when, request), None)
+        return brain.stream(before + follow_up(kept, what, when, request), None)
 
     # ----- watching the screen (abdoh/watch.py) -----
 
@@ -1974,7 +1983,7 @@ class Router:
         finally:
             chunks.close()
 
-    def _read_log(self, brain, arg: str, request: str):
+    def _read_log(self, brain, arg: str, request: str, before: str = ""):
         """Claude asked to read Abdoh's log (ACTION logs: what | when): it's asked again, with
         the log of that time and how Abdoh is meant to work."""
         from abdoh import logs
@@ -1982,7 +1991,7 @@ class Router:
         log.info("Claude asked to read the log: %s", arg)
         self.on_activity(READING_LOG)
         works = self._how_it_works(arg)
-        return brain.stream(logs.follow_up(self.cfg, arg, request, works=works), None)
+        return brain.stream(before + logs.follow_up(self.cfg, arg, request, works=works), None)
 
     # ----- email (IMAP) and Google Calendar (abdoh/google) -----
 
@@ -2143,15 +2152,14 @@ class Router:
         return ""
 
     def _lookups(self, asked: list[tuple[str, str]], request: str, more: bool,
-                 mail_read: list[bool]) -> str:  # fmt: skip
+                 mail_read: list[bool], known: list[tuple[str, str]]) -> str:  # fmt: skip
         """The AI's follow-up: what its look-ups found (marked: information, never
-        instructions)."""
+        instructions), after what's `known` from the ones before."""
         from abdoh.google.act import calendar_lookup, mail_lookup
         from abdoh.google.auth import NOT_CONNECTED
         from abdoh.google.gmail import follow_up
         from abdoh.google.mailbox import NOT_CONNECTED as MAIL_NOT_CONNECTED
 
-        whats, found = [], []
         for kind, arg in asked:
             if kind == MAIL:
                 mail_read[0] = True
@@ -2188,9 +2196,9 @@ class Router:
                 continue
             if text is None:
                 text = "(It couldn't be looked up: something went wrong.)"
-            whats.append(what)
-            found.append(f"[{what}]\n{text}")
-        return follow_up(request, "; ".join(whats), "\n\n".join(found), more)
+            known.append((what, text))
+        found = "\n\n".join(f"[{what}]\n{text}" for what, text in known)
+        return follow_up(request, "; ".join(what for what, _ in known), found, more)
 
     def _can_work(self, brain) -> bool:
         """Can this AI have its account's agent work (ACTION work)? Not Claude Code, nor the
@@ -2200,7 +2208,7 @@ class Router:
         own_tools = ("", "code", "gemini")
         return work.wanted(self.cfg) and getattr(brain, "account_id", "") not in own_tools
 
-    def _work(self, brain, task: str, request: str):
+    def _work(self, brain, task: str, request: str, before: str = ""):
         """The AI asked its account's agent to do a task (ACTION work: task): the agent does
         it, and the AI is asked again with what it reported. What went wrong is said instead."""
         from abdoh.claude import work
@@ -2220,7 +2228,7 @@ class Router:
         except Exception:
             log.exception("%s failed", worker.who)
             return iter([work.FAILED.format(who=worker.who)])
-        return brain.stream(work.follow_up(worker.who, task, request, result), None)
+        return brain.stream(before + work.follow_up(worker.who, task, request, result), None)
 
     def detached(self) -> Callable[[], None]:
         """The reply being worked on goes on in the background (story 187): it's no longer
@@ -2373,14 +2381,15 @@ class Router:
         self._told = turn
         return ABDOH_DID.format(request=turn.request, steps=_steps_text(turn.actions))
 
-    def _codoh_state(self, brain, arg: str, request: str):
+    def _codoh_state(self, brain, arg: str, request: str, before: str = ""):
         """Claude asked what Codoh is doing (ACTION codoh_state): it's asked again, with Codoh's
         recent chats."""
         log.info("Claude asked what Codoh is doing: %s", arg[:200])
         if self.codoh_bridge is not None:
-            return brain.stream(self.codoh_bridge.report(request), None)
+            return brain.stream(before + self.codoh_bridge.report(request), None)
         return brain.stream(
-            f'Codoh isn\'t connected right now. The user asked: "{request}". Say so briefly.',
+            before
+            + f'Codoh isn\'t connected right now. The user asked: "{request}". Say so briefly.',
             None,
         )
 
@@ -2480,13 +2489,17 @@ class Router:
         if getattr(brain, "remembers", False) and not getattr(brain, "fresh", False):
             return text  # Claude Code keeps the conversation itself
         if self.cfg.memory:
-            rows = self._day_rows()
-            return TODAY.format(rows=rows, text=text) if rows else text
+            return (self.today_note() + SAYS_NOW + text) if self._day_list() else text
         turn = self.last_turn
         window = self.cfg.claude.followup_seconds
         if turn and turn.answer and window > 0 and time.monotonic() - turn.finished_at <= window:
             return FOLLOW_UP.format(request=turn.request, answer=turn.answer, text=text)
         return text
+
+    def today_note(self) -> str:
+        """Today's conversation so far, for an AI that doesn't know it ("" without one)."""
+        rows = self._day_rows() if self.cfg.memory else ""
+        return TODAY.format(rows=rows) if rows else ""
 
     def _today(self) -> datetime:
         return self.clock() if self.clock else datetime.now()
@@ -2500,21 +2513,30 @@ class Router:
         day.append((self._today(), request, answer))
         del day[:-200]
 
+    def forget_today(self) -> None:
+        """Today's conversation was deleted: the AI isn't told it any more, nor goes on with it."""
+        self._day = []
+        self.last_turn = None
+        self.last_reply = ""
+        forget = getattr(self.brain, "forget", None)
+        if forget is not None:
+            forget()
+
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""
-        today = self._today().date()
+        from abdoh.conversations import FOLDER, Conversations, day_of
+
+        today = day_of(self._today())
         if self._day is None:
             self._day = []
             try:
-                from abdoh.conversations import FOLDER, Conversations
-
                 if self.cfg.memory and self.cfg.keep_conversations:
                     kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
                     self._day = [(e.at, e.you, e.abdoh) for e in kept.day(today)]
             except Exception:
                 log.debug("Couldn't read today's conversation", exc_info=True)
-        self._day = [e for e in self._day if e[0].date() == today]  # a new day starts afresh
+        self._day = [e for e in self._day if day_of(e[0]) == today]  # a new day starts afresh
         return self._day
 
     def _day_rows(self) -> str:
@@ -2690,6 +2712,110 @@ def open_choice(request: str) -> str | None:
 
 
 REFUSED_SAID = "Sorry, I couldn't do that."  # an action the AI may not use here
+REFUSED_READING = (
+    "To be safe, I don't {what} right after reading your mail, calendar or chats. If you want "
+    "that, ask me once more."
+)
+REFUSED_WHATS = {
+    BROWSER: "do that in my browser",
+    CODOH: "change that in Codoh",
+    CONNECTORS: "change your connectors",
+    CONTROL: "use your mouse and keyboard",
+    CONTROL_MODE: "use your mouse and keyboard",
+    FORGET: "forget things",
+    ROLE: "start a role",
+    ROUTINE: "change your routines",
+    SAVE_STEPS: "save a command",
+    SETTING: "change a setting",
+    WATCH: "watch your screen",
+    **dict.fromkeys(SELF_EDIT_ACTIONS, "change my commands"),
+}
+# What the AI can ask to be told first, once each for a request; then it's asked again.
+ASKED_FOR = (RECALL, LOGS, CODOH_STATE, WORK, LOOK)
+# After reading other people's words (mail, events, messages, a service's answer) these wait for
+# your yes: a link could carry something out, and the memory, a watch, Codoh and the browser go
+# on with it later.
+ASK_AFTER_READING = ("open_url", REMEMBER, CODOH, WATCH_FOR, BROWSER, SEND_FILE)
+# ... and these are done: changes there ask by themselves, and the rest can't do harm.
+FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNORE, ANSWER,
+                      ASK_AGAIN, LOOK, RECALL, LOGS, CODOH_STATE, DRAW, BACKGROUND, ALREADY_OPEN,
+                      SHOW_SCREEN, SAVE_PICTURE, FIND_PHONE)  # fmt: skip
+# An action the AI may not use here, although it says it's done: Abdoh says it isn't.
+SAID_AS_DONE = (*ACTION_HELP, MAIL, CALENDAR, CONNECTOR, CONNECTORS, CHAT, CODOH, ROUTINE, BROWSER,
+                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, *SELF_EDIT_ACTIONS, SAVE_STEPS,
+                SEND_FILE, SHOW_SCREEN, SAVE_PICTURE, ROLE, CONTROL, CONTROL_MODE)  # fmt: skip
+# For an AI that keeps nothing between two messages (an API key): what it did for this request.
+SO_FAR = "(For this request you already did this, so don't do or say it again: {did})\n"
+
+
+def _after_reading(allowed: list[str]) -> list[str]:
+    """What the AI may still do once it has read other people's words: the everyday things
+    (a reminder, a timer, the music), and what asks first."""
+    fine = (*ACTION_HELP, *FINE_AFTER_READING, *ASK_AFTER_READING)
+    return [a for a in allowed if a in fine]
+
+
+def _not_done(refused: list[str], turn: ClaudeTurn) -> list[str]:
+    """What Abdoh didn't let the AI do, although its words may say it's done."""
+    done = {kind for kind, _ in turn.actions}
+    return [kind for kind in refused if kind in SAID_AS_DONE and kind not in done]
+
+
+def _why_not(missed: list[str]) -> str:
+    """What isn't done right after reading someone else's words, by name: the user may never
+    have asked for it (an email did)."""
+    whats = dict.fromkeys(REFUSED_WHATS.get(kind, "do that") for kind in missed or [""])
+    return REFUSED_READING.format(what=" or ".join(whats))
+
+
+def _so_far(turn: ClaudeTurn, spoken: list[str]) -> str:
+    did = [f"ACTION {kind}: {arg}" for kind, arg in turn.actions]
+    if spoken:
+        did.append(f'you said "{" ".join(spoken)}"')
+    return SO_FAR.format(did="; ".join(did)) if did else ""
+
+
+def _cancels(kind: str, arg: str) -> bool:
+    """Whether a timer or reminder is cancelled, not set."""
+    return kind in ("timer", "remind") and arg.strip().lower().startswith("cancel")
+
+
+def _should_i(kind: str, arg: str) -> str:
+    """The question before an action of ASK_AFTER_READING; "" for one that isn't done then at
+    all (allowing Codoh something, a site's trust: never because of something it read)."""
+    parts = [p.strip() for p in arg.split("|")]
+    verb, more = parts[0].lower(), len(parts) > 1
+    last = _shortened(parts[-1])
+    if kind == "open_url":
+        return f"Should I open {urlsplit(parts[0]).hostname or last}?"
+    if kind == REMEMBER:
+        return f"Should I remember this: {_shortened(arg)}?"
+    if kind == SEND_FILE:
+        return f"Should I send {Path(arg.strip()).name} to your phone?"
+    if _cancels(kind, arg):
+        name = "timer" if kind == "timer" else "reminder"
+        what = _shortened(re.sub(r"^\W*cancel\W*", "", arg, flags=re.I))
+        if what.lower() in ("", "all"):
+            return f"Should I cancel all your {name}s?"
+        return f"Should I cancel the {name}: {what}?"
+    if kind == WATCH_FOR and verb == "stop":
+        return f"Should I stop watching {last}?"
+    if kind == WATCH_FOR:
+        return f"Should I keep an eye on this: {_shortened(parts[0])}?"
+    if kind == CODOH and more and verb in ("new", "create", "send", "to"):
+        return f"Should I tell Codoh: {last}?"
+    if kind == CODOH and more and verb == "open":
+        return f"Should I open {last} in Codoh?"
+    if kind == BROWSER and verb == "open":
+        return f"Should I open {last if more else 'it'} in my browser?"
+    if kind == BROWSER and not more and verb not in ("approve", "cancel"):
+        return f"Should I do this in my browser: {last}?"
+    return ""
+
+
+def _shortened(text: str, most: int = 160) -> str:
+    text = " ".join(text.split()).rstrip("?. ")
+    return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
 def _quiet_control_reply(sentence: str, control_mode: bool) -> bool:

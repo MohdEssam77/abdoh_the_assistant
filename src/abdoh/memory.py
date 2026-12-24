@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 from rapidfuzz import fuzz
 
-from abdoh.config import write_atomic
+from abdoh_core.files import read_text, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ class Memory:
         if not self.path.exists():
             return []
         try:
-            data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+            data = yaml.safe_load(read_text(self.path))
         except (OSError, yaml.YAMLError) as e:
             raise MemoryFileError(f"Your memory file can't be read: {e}") from e
         return parse(data)

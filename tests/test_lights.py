@@ -1,6 +1,7 @@
 """Smart lamps (WiZ) over a fake network: no lamps, sockets or Wi-Fi needed."""
 
 import json
+import threading
 
 import pytest
 from test_local_skills import FakeComputer
@@ -509,6 +510,43 @@ def test_claude_is_told_how_the_lamps_are_when_asked_about_them(tmp_path):
     assert "Desk lamp: warm white 60%" in brain.asked[-1]
     "".join(router.handle("what's the weather tomorrow?"))
     assert "lamps right now" not in brain.asked[-1]  # only when they're talked about
+
+
+def three_lamps(tmp_path, network=None):
+    network = network or Network({"aa": "10.0.0.1", "bb": "10.0.0.2", "cc": "10.0.0.3"})
+    lamps = lamps_on(tmp_path, network)
+    lamps.find_new()
+    return lamps, network
+
+
+def test_a_lamp_that_is_off_at_the_wall_keeps_no_other_from_changing(tmp_path):
+    lamps, network = three_lamps(tmp_path)
+    network.silent.add("10.0.0.1")
+    assert lamps.set("all", "off") == ["Lamp 2", "Lamp 3"]
+    assert network.state["bb"]["state"] is False and network.state["cc"]["state"] is False
+    with pytest.raises(ActionError, match="Lamp didn't answer"):
+        lamps.set("lamp", "off")  # only that one
+    network.silent.update({"10.0.0.2", "10.0.0.3"})
+    with pytest.raises(ActionError, match="didn't answer"):
+        lamps.set("all", "off")
+
+
+def test_all_lamps_are_asked_at_the_same_time(tmp_path):
+    lamps, _ = three_lamps(tmp_path)
+    together = threading.Barrier(3, timeout=10)
+    send = lamps.wiz.send
+
+    def slow(ip, method, params=None):
+        together.wait()  # breaks when they come one after the other
+        return send(ip, method, params)
+
+    lamps.wiz.send = slow
+    assert len(lamps.set("all", "warm white 40%")) == 3
+    assert [s["how"] for s in lamps.states()] == ["warm white 40%"] * 3
+    before = lamps.snapshot()
+    lamps.set("all", "off")
+    lamps.restore(before)
+    assert [s["how"] for s in lamps.states()] == ["warm white 40%"] * 3
 
 
 def test_without_lamps_lights_are_left_for_claude():

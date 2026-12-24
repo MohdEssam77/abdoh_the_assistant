@@ -533,19 +533,6 @@ def sketch(
         return None
 
 
-_mss_tls = threading.local()
-
-
-def _sct():
-    """Thread-local mss handle reused across captures (avoids GDI setup/teardown per frame)."""
-    sct = getattr(_mss_tls, "sct", None)
-    if sct is None:
-        import mss
-
-        sct = _mss_tls.sct = mss.MSS()
-    return sct
-
-
 def grab_place(which: str = "active") -> tuple[int, int, int, int] | None:
     """The screen you're using (`grab`'s "active" or "window"): left, top, width, height."""
     try:
@@ -573,8 +560,11 @@ def grab(
     switches across monitors; "window": prefers the current foreground window), or of all of
     them ("all"), or the monitor holding `point`. Its info says where it is ("monitor": left,
     top, width, height) and where the pointer is in it ("pointer")."""
-    with per_monitor_dpi():  # real pixels: window places match the screens
-        sct = _sct()
+    import mss
+
+    # Made anew and closed each time (1 ms): one that's kept holds the screen's picture (20 MB)
+    # after its thread has ended, and never hears of a screen that's plugged in or turned.
+    with per_monitor_dpi(), mss.MSS() as sct:  # real pixels: window places match the screens
         mouse = mouse_point()
         if which == "all":
             monitor = sct.monitors[0]

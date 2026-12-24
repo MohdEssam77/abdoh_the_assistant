@@ -30,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
-from abdoh_core.ai.agents import commands, context
+from abdoh_core.ai.agents import commands, context, forms
 from abdoh_core.ai.agents.appserver import AppServer, AppServerError
 from abdoh_core.proc import child_env
 
@@ -42,6 +42,7 @@ DIED = "Codex stopped unexpectedly."
 NOT_SIGNED_IN = (
     "Codex isn't signed in to your ChatGPT plan: sign in under Settings → AI → ChatGPT plan."
 )
+UNKNOWN_ASK = "Codex asked for something Codoh can't show ({what}). It was told no and goes on."
 NO_SANDBOX = (
     "Codex's sandbox couldn't be set up on this computer ({error}), so every command and "
     "change asks you first."
@@ -148,6 +149,7 @@ class CodexChat:
         self._popen = popen
         self._windows_sandbox = windows_sandbox
         self._server: AppServer | None = None
+        self._run: object = None  # which process this is: an earlier one may end late
         self._lock = threading.Lock()
         self._setup = threading.Lock()  # one handshake at a time
         self._ready = False  # initialized, with a thread
@@ -190,10 +192,11 @@ class CodexChat:
         return self._server is not None and self._server.alive()
 
     def _spawn(self) -> None:
+        run = self._run = object()
         try:
             self._server = AppServer(
-                self.command(), self.folder, self.env(), self._on_message, self._on_exit,
-                popen=self._popen, name="codex",
+                self.command(), self.folder, self.env(), self._on_message,
+                lambda detail: self._on_exit(run, detail), popen=self._popen, name="codex",
             )  # fmt: skip
         except OSError as e:
             log.error("Codoh couldn't start Codex (%s): %s", self.exe, e)
@@ -401,6 +404,11 @@ class CodexChat:
             answers = {qid: {"answers": [given[q]] if given.get(q) else []}
                        for q, qid in asked["ids"].items()}  # fmt: skip
             result = {"answers": answers}
+        elif asked["kind"] == "form":
+            result = forms.reply(asked["form"], allow, (data or {}).get("answers"))
+        elif asked["kind"] == "access":
+            result = {"permissions": asked["access"] if allow else {},
+                      "scope": "session" if allow and rules else "turn"}  # fmt: skip
         else:
             decision = ("acceptForSession" if rules else "accept") if allow else "decline"
             result = {"decision": decision}
@@ -433,9 +441,9 @@ class CodexChat:
         except Exception:
             log.exception("Codoh: couldn't handle %s", event.get("type"))
 
-    def _on_exit(self, detail: str) -> None:
-        if not self.busy or self._server is None:
-            return  # closed by Codoh, or between replies
+    def _on_exit(self, run: object, detail: str) -> None:
+        if not self.busy or self._server is None or run is not self._run:
+            return  # closed by Codoh, or between replies (another one answers by now)
         if detail:
             log.warning("Codoh: Codex ended: %s", detail[-300:])
         self._finish({"status": "interrupted" if self._stopping else "failed",
@@ -473,6 +481,9 @@ class CodexChat:
             self._limits.update({k: v for k, v in (params.get("rateLimits") or {}).items()
                                  if v is not None})  # fmt: skip
             usage.note_codex(params.get("rateLimits") or {})  # Codoh's Usage panel (story 293)
+        elif method == "serverRequest/resolved":  # answered elsewhere, or not needed any more
+            if self._requests.pop(str(params.get("requestId")), None) is not None:
+                self._emit({"type": "withdrawn", "id": str(params.get("requestId"))})
         elif method == "windowsSandbox/setupCompleted":
             self._sandbox_result = params
             self._sandbox_done.set()
@@ -558,8 +569,8 @@ class CodexChat:
         self._result(tool_id, True)
 
     def _request(self, request_id, method: str, params: dict) -> None:
-        """Codex asks something: an approval card, a question card; anything else is declined
-        (Codoh doesn't give Codex more than its mode allows)."""
+        """Codex asks something: an approval card or a question card. What Codoh doesn't know is
+        refused at once, and the chat says so."""
         server = self._server
         key = str(request_id)
         item_id = str(params.get("itemId") or "")
@@ -610,16 +621,27 @@ class CodexChat:
             self._emit({"type": "approval", "id": key, "tool": "AskUserQuestion",
                         "input": {"questions": shown}, "description": "", "suggestions": [],
                         "tool_use_id": ""})  # fmt: skip
+        elif method == "item/permissions/requestApproval":
+            wanted = params.get("permissions")
+            wanted = wanted if isinstance(wanted, dict) else {}
+            self._ask(key, request_id, "access", "more access", wanted,
+                      str(params.get("reason") or ""), item_id,
+                      "Allow it for the rest of the chat")  # fmt: skip
+            self._requests[key]["access"] = {k: v for k, v in wanted.items() if v is not None}
+        elif method == "mcpServer/elicitation/request":
+            who = str(params.get("serverName") or "")
+            self._requests[key] = {"id": request_id, "kind": "form", "form": params}
+            self._last = "tool"
+            self._emit({"type": "approval", "id": key, "tool": "AskUserQuestion",
+                        "input": forms.ask(who, params), "suggestions": [], "tool_use_id": "",
+                        "description": f"{who} asks" if who else ""})  # fmt: skip
         elif server is not None:
-            log.info("Codoh: declined Codex's %s", method)
-            declined = {
-                "item/permissions/requestApproval": {"permissions": {}, "scope": "turn"},
-                "mcpServer/elicitation/request": {"action": "decline", "content": None},
-            }.get(method, {"decision": "decline"})
+            log.warning("Codoh: declined Codex's %s", method)
             try:
-                server.respond(request_id, declined)
+                server.respond(request_id, {"decision": "decline"})
             except AppServerError:
-                pass
+                return
+            self._emit({"type": "note", "text": UNKNOWN_ASK.format(what=method)})
 
     def _ask(self, key, request_id, kind, tool, data, why, card, always) -> None:
         self._requests[key] = {"id": request_id, "kind": kind}

@@ -35,6 +35,9 @@ from typing import Any
 
 import yaml
 
+from abdoh_core.files import read_saved
+from abdoh_core.text import utf8
+
 log = logging.getLogger(__name__)
 
 ROUTINES_FILE = "routines.yaml"
@@ -51,6 +54,10 @@ MODES = ("once", "ongoing", "digest")
 KINDS = ("watch", "task")  # keeps an eye on something | does work on its schedule (story 331)
 REPORTS_KEPT = 12  # a task routine's latest reports, in its state
 TASK_SHORTEST_SECONDS = 60 * 60  # a task runs at most hourly: each run is real work for the AI
+# A run that couldn't work (no internet, the AI's limit) is tried again after these, or when the
+# limit resets, if the routine's next time is FAR_SECONDS off or more (daily, every Monday).
+AGAIN_SECONDS = (30 * 60, 2 * 3600, 6 * 3600)
+FAR_SECONDS = 12 * 3600
 
 _UNITS = {"m": 60, "min": 60, "minute": 60, "h": 3600, "hour": 3600, "d": 86400, "day": 86400}
 _CLOCK_RE = re.compile(
@@ -123,7 +130,7 @@ def normalize_due(text: str, now: datetime | None = None) -> str:
 def item_key(course: str, title: str) -> str:
     """The same item gets the same id on every check, however the AI words its due date."""
     words = " ".join(re.findall(r"\w+", f"{course}|{title}".lower()))
-    return hashlib.sha1(words.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(utf8(words)).hexdigest()[:12]
 
 
 def _minutes(hhmm: str) -> int | None:
@@ -396,6 +403,7 @@ class RoutineState:
     # ({"at", "file", "summary"}), newest last
     memory: str = ""
     reports: list[dict] = field(default_factory=list)
+    halfway: bool = False  # its last run had to stop halfway: the next one goes on from there
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -437,9 +445,14 @@ class Routine:
     # (mail, chat, connectors, calendar: routine_tasks.MAY)
     kind: str = "watch"
     may: list[str] = field(default_factory=list)
+    tries: int = 0  # how often a run that couldn't work was put off already (AGAIN_SECONDS)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    @property
+    def verb(self) -> str:
+        return "do" if self.kind == "task" else "check"
 
     @property
     def shortest(self) -> float:
@@ -513,6 +526,8 @@ class RoutineCheckResult:
     details: str = ""  # with `news`: the whole report (a task routine)
     file: str = ""
     tell_failure: bool = False  # a failure is said once, when it starts (a connector watch)
+    halfway: bool = False  # it worked, but had to stop: it goes on soon (a task routine)
+    resets_at: float = 0.0  # ... when the AI's limit resets, if that's why (epoch seconds)
 
 
 def _due(item: TrackedItem, ref: datetime) -> datetime | None:
@@ -708,14 +723,8 @@ class RoutinesStore:
     # ----- kept -----
 
     def _load(self) -> list[Routine]:
-        try:
-            raw = yaml.safe_load(self.routines_path.read_text("utf-8")) or {}
-        except FileNotFoundError:
-            return []
-        except (OSError, yaml.YAMLError):
-            log.warning("Couldn't read %s: starting with no routines", self.routines_path)
-            return []
-        items = raw.get("routines", []) if isinstance(raw, dict) else []
+        raw = read_saved(self.routines_path, parse=yaml.safe_load)
+        items = (raw.get("routines") if isinstance(raw, dict) else None) or []
         return [Routine.from_dict(x) for x in items if isinstance(x, dict)][:MAX_ROUTINES]
 
     def _save(self) -> None:
@@ -729,14 +738,10 @@ class RoutinesStore:
             log.warning("Couldn't keep the routines", exc_info=True)
 
     def load_state(self, routine_id: str) -> RoutineState:
-        path = self.state_dir / f"{routine_id}.json"
-        try:
-            return RoutineState.from_dict(json.loads(path.read_text("utf-8")))
-        except FileNotFoundError:
-            return RoutineState()
-        except (OSError, ValueError, TypeError):
-            log.warning("Couldn't read what routine %s saw: starting afresh", routine_id)
-            return RoutineState()
+        def parse(text: str) -> RoutineState:
+            return RoutineState.from_dict(json.loads(text))
+
+        return read_saved(self.state_dir / f"{routine_id}.json", RoutineState(), parse)
 
     def save_state(self, routine_id: str, state: RoutineState) -> None:
         from abdoh.config import write_atomic
@@ -843,12 +848,14 @@ class RoutinesStore:
                 r.watch = clean_watch(changes["watch"])
             if changes.get("may") is not None:
                 r.may = _may(changes["may"])
-            if changes.get("kind") in KINDS and changes["kind"] != r.kind:
+            new_kind = changes.get("kind") in KINDS and changes["kind"] != r.kind
+            if new_kind:
                 r.kind = changes["kind"]
-                r.next_at = compute_next_at(r.schedule, self._now(), r.shortest)
-            schedule = changes.get("schedule")
-            if schedule is not None and str(schedule).strip() and schedule != r.schedule:
-                r.schedule = str(schedule).strip()
+            schedule = str(changes.get("schedule") or "").strip() or r.schedule
+            # as often as this kind of routine may run, so the page shows what really happens
+            schedule = normalize_schedule(schedule, r.shortest) or schedule
+            if new_kind or schedule != r.schedule:
+                r.schedule = schedule
                 r.next_at = compute_next_at(r.schedule, self._now(), r.shortest)
             self._save()
             return r
@@ -916,11 +923,10 @@ class RoutinesStore:
             res = check_fn(routine, state)
         except Exception as e:
             log.warning("Routine %r failed: %s", routine.name, e)
-            with self._lock:
-                routine.status, routine.last_run = "error", ts
-                routine.last_summary = f"Couldn't check: {e}"[:300]
-                self._save()
-            return []
+            with self._lock:  # a task's report is waited for: why there's none is said at once
+                return self._failed(routine, ts, str(e), getattr(e, "resets_at", None) or 0.0,
+                                    tell=routine.kind == "task",
+                                    summary=f"Couldn't {routine.verb}: {e}")  # fmt: skip
         with self._lock:
             if self.get(routine.id) is None:
                 return []  # deleted while it was being checked
@@ -947,16 +953,14 @@ class RoutinesStore:
                     )
                 ]
             if not res.ok:
-                started = routine.status != "error"  # it worked last time
-                routine.status = "error"
-                routine.last_summary = (res.summary or "The check didn't work")[:300]
-                self._save()
-                if res.tell_failure and started:  # once, not at every check
-                    return [RoutineAlert(routine.id, routine.name, "error",
-                                         f"Can't check: {routine.name}",
-                                         f"I couldn't check “{routine.name}”: "
-                                         f"{routine.last_summary}")]  # fmt: skip
-                return []
+                return self._failed(routine, ts, res.summary or "The check didn't work",
+                                    res.resets_at, tell=res.tell_failure)  # fmt: skip
+            if res.halfway:
+                goes_on = self._try_again(routine, ts, res.resets_at)
+                if goes_on:
+                    res.news = f"{res.news} I'll go on {goes_on}.".strip()
+            else:
+                routine.tries = 0
             first = state.last_ok == 0
             routine.status = "active"
             routine.last_ok = state.last_ok = ts
@@ -1002,6 +1006,41 @@ class RoutinesStore:
         if done and alerts:
             alerts[0].message = f"{alerts[0].message} {done}".strip()
         return alerts
+
+    def _failed(self, routine: Routine, ts: float, reason: str, resets_at: float = 0.0,
+                tell: bool = False, summary: str = "") -> list[RoutineAlert]:  # fmt: skip
+        """A run couldn't work. It's tried again before its next time when that's far off. The
+        user hears why once: when it starts (`tell`), or when trying again didn't help."""
+        started = routine.status != "error"  # it worked last time
+        tried = routine.tries
+        again = self._try_again(routine, ts, resets_at)
+        routine.status, routine.last_run = "error", ts
+        routine.last_summary = (summary or reason)[:300]
+        self._save()
+        gave_up = tried and not again
+        if not (tell and started) and not gave_up:
+            return []
+        text = f"I couldn't {routine.verb} “{routine.name}”: {reason[:300]}"
+        if again:
+            text = f"{text.rstrip('. ')}. I'll try again {again}."
+        return [RoutineAlert(routine.id, routine.name, "error",
+                             f"Can't {routine.verb}: {routine.name}", text)]  # fmt: skip
+
+    def _try_again(self, routine: Routine, ts: float, resets_at: float = 0.0) -> str:
+        """Put a run that couldn't work (or end) off a little instead of waiting for its next
+        time, a few times. When ("at 2:10 PM"), or "" when its next time comes soon anyway, or
+        it was tried often enough."""
+        from abdoh_core.ai.chain_util import when
+
+        tries, at = routine.tries, routine.next_at
+        if tries < len(AGAIN_SECONDS) and routine.next_at - ts >= FAR_SECONDS:
+            at = resets_at + 60 if resets_at > ts else ts + AGAIN_SECONDS[tries]
+        if at >= routine.next_at:
+            routine.tries = 0  # from its next time on, it's tried a few times again
+            return ""
+        routine.tries, routine.next_at = tries + 1, at
+        words = when(at, ts)
+        return f"at {words}" if words[0].isdigit() else words
 
     def run_due(self, check_fn: Callable[[Routine, RoutineState], RoutineCheckResult],
                 notify_fn: Callable[[RoutineAlert], None], now: datetime | None = None,

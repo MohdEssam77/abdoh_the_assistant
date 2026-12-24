@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
+from abdoh_core.files import read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
@@ -65,17 +66,12 @@ class Displays:
     # ----- the registry -----
 
     def _load(self) -> list[dict]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return [d for d in data if isinstance(d, dict) and d.get("id")]
-        except (OSError, ValueError):
-            return []
+        data = read_saved(self.path)
+        entries = data if isinstance(data, list) else []
+        return [d for d in entries if isinstance(d, dict) and d.get("id")]
 
     def _save(self, entries: list[dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(entries, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        write_atomic(self.path, json.dumps(entries, indent=2))
 
     def all(self) -> list[Display]:
         """Every connected monitor, on or off, in number order. New ones get a number."""

@@ -27,6 +27,7 @@ REPO = "MohdEssam77/abdoh_the_assistant"
 LATEST = "https://api.github.com/repos/{repo}/releases/latest"
 ASSET = "Abdoh-Setup.exe"
 DAY = 24 * 60 * 60
+RETRY = 60 * 60  # a check that got no answer (offline) is made again after this
 
 ALLOWED_DOWNLOAD_HOSTS = (
     "github.com",
@@ -152,16 +153,21 @@ def check_for_update(
     repo: str = REPO,
     asset: str = ASSET,
 ) -> dict | None:
-    """The newer release, if there is one. Asks GitHub at most once a day unless ``force``."""
+    """The newer release, if there is one. Asks GitHub at most once a day unless ``force``. A
+    check that got no answer (offline) forgets nothing, and is made again an hour later."""
     state_path = Path(state_path or (Path.home() / ".abdoh" / "update.json"))
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
     checked_at = state.get("checked_at")
-    if force or not isinstance(checked_at, int | float) or now() - checked_at >= DAY:
+    asked_today = isinstance(checked_at, int | float) and 0 <= now() - checked_at < DAY
+    if force or not asked_today:
         latest = latest_release(fetch, repo=repo, asset=asset)
-        state = {"checked_at": now(), "latest": latest}
+        if latest is None:
+            state = {"checked_at": now() - DAY + RETRY, "latest": state.get("latest")}
+        else:
+            state = {"checked_at": now(), "latest": latest}
         try:
             state_path.parent.mkdir(parents=True, exist_ok=True)
             state_path.write_text(json.dumps(state), encoding="utf-8")

@@ -3,6 +3,7 @@ a fake network) and the Gemini plan through Antigravity (a fake `agy acp`). Noth
 or runs agy."""
 
 import json
+import time
 
 import httpx
 import pytest
@@ -310,6 +311,18 @@ def test_the_plans_problems_have_kinds(tmp_path):
         list(plan.brain.stream("hi"))
 
 
+def test_a_used_up_plan_isnt_spoken_as_the_answer(tmp_path):
+    """Antigravity says it like an answer: Abdoh said "Individual quota reached..." and never
+    went on to the next AI."""
+    from tests.test_codoh_antigravity import USED_UP
+
+    plan = Plan(tmp_path, FakeAgy(lambda server, params: server.say(USED_UP)))
+    with pytest.raises(BrainError) as error:
+        list(plan.brain.stream("Hi"))
+    assert error.value.kind == "limit" and error.value.limit
+    assert 2 * 3600 < error.value.resets_at - time.time() < 2 * 3600 + 12 * 60
+
+
 def test_the_plan_joins_automatic_once_signed_in(app_dir, monkeypatch):
     fake = FakeAgy()
     plan = Plan(app_dir, fake)
@@ -374,6 +387,55 @@ def test_the_plan_reuses_apart_session_and_rotates_on_model_change(tmp_path):
     assert "".join(plan.brain.stream("turn 4")) == "ok"
     assert len(fake.asked("session/new")) == 3
     assert asked[5][0] != main_sid
+    plan.brain.close()
+
+
+def test_the_plan_says_when_it_starts_a_new_conversation(tmp_path):
+    """It started over after 25 quiet minutes or 20 requests without saying so, so nobody told
+    it what you had talked about today."""
+    fake = FakeAgy(lambda server, params: server.say("ok"))
+    brain = Plan(tmp_path, fake).brain
+    assert brain.remembers and brain.fresh
+    ask = lambda: "".join(brain.stream("hi"))  # noqa: E731
+    ask()
+    assert not brain.fresh
+    brain._main_last_at -= brain.IDLE_SECONDS + 1
+    assert brain.fresh
+    ask()
+    assert not brain.fresh and len(fake.asked("session/new")) == 2
+    brain._main_turns = brain.MAX_TURNS
+    assert brain.fresh
+    ask()
+    assert not brain.fresh and len(fake.asked("session/new")) == 3
+    brain.forget()  # today's conversation was deleted
+    assert brain.fresh
+    ask()
+    assert not brain.fresh and len(fake.asked("session/new")) == 4
+    brain.close()
+
+
+def test_the_plan_is_told_what_you_connect_while_it_runs(tmp_path):
+    from abdoh.roles.store import RoleStore
+
+    asked = []
+
+    def prompt(server, params):
+        asked.append(params["prompt"][0]["text"])
+        server.update(
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ok"}},
+            session=params["sessionId"],
+        )
+
+    fake = FakeAgy(prompt)
+    plan = Plan(tmp_path, fake)
+    "".join(plan.brain.stream("hello"))
+    roles = RoleStore(plan.cfg.app_dir / "roles.yaml")
+    roles.save_item({"name": "Pirate", "instructions": "Talk like a pirate."})
+    "".join(plan.brain.stream("be my pirate"))
+    "".join(plan.brain.stream("thanks"))
+    assert "<abdoh_instructions>" in asked[0] and "Pirate" not in asked[0]
+    assert "Pirate" in asked[1] and "<abdoh_instructions>" not in asked[1]
+    assert asked[1].endswith("be my pirate") and "Pirate" not in asked[2]
     plan.brain.close()
 
 

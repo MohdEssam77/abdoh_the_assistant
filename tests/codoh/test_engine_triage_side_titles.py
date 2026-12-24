@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from codoh.engine import side, titles, triage
 from tests.codoh._helpers import codoh_world, items_of  # noqa: F401
 
@@ -99,3 +101,26 @@ def test_titles_quick_vague_clean_and_background_ai_naming(world):
     for t in list(world.codoh._namers):
         t.join(timeout=3.0)
     assert world.codoh._chat(cid).data["title"] == "Fix login form validation"
+
+
+@pytest.mark.parametrize("text", [
+    "ok, thanks", "ok thanks", "Great, thank you!", "perfect. thanks a lot", "cool 👍", "👍👍",
+    "thanks👍", "yes, sounds good!", "nice one", "kk",
+])  # fmt: skip
+def test_a_thank_you_in_a_few_words_is_only_noted(text):
+    assert triage.rules(text) == "noted"
+
+
+@pytest.mark.parametrize("text", [
+    "ok now add the tests", "thanks, also fix the header", "nice, but use blue", "k8s please",
+    "great idea: use redis", "good morning", "yes, delete it",
+])  # fmt: skip
+def test_a_request_after_a_thank_you_isnt_dropped(text):
+    assert triage.rules(text) != "noted"
+
+
+def test_a_long_row_of_letters_doesnt_hold_it_up():
+    started = time.monotonic()
+    assert triage.rules("k" * 400 + "?") is None
+    assert triage.rules("👍" * 200 + " no") is None
+    assert time.monotonic() - started < 1

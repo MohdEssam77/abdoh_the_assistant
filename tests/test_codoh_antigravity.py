@@ -314,7 +314,54 @@ def test_acp_helpers(folder):
     assert acp.used_up("RESOURCE_EXHAUSTED: quota") and not acp.used_up("file not found")
 
 
+# What Antigravity 1.6.2 really sent when the plan was used up (2026-12-22): no error, a
+# message like any other, and "end_turn".
+USED_UP = (
+    "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. "
+    "Resets in 2h11m57s.\n"
+)
+
+
+def test_a_used_up_plan_is_told_from_an_answer():
+    now = lambda: 1000.0  # noqa: E731
+    assert acp.said_used_up(USED_UP, now) == 1000 + 2 * 3600 + 11 * 60 + 57
+    assert acp.said_used_up("⚠ Model quota reached.", now) == 0.0
+    assert acp.said_used_up("⚠️ 5-hour usage limit reached. Resets in 45m.", now) == 1000 + 45 * 60
+    for answer in (
+        "Your code shows «⚠ Individual quota reached» when the plan is used up.",
+        "⚠ This deletes the folder. Go on?",
+        "The rate limit was reached, so I added a retry.",
+        USED_UP + "x" * 500,
+        "",
+    ):
+        assert acp.said_used_up(answer, now) is None
+    assert acp.resets_at("Resets in 1d 3h", now) == 1000 + 27 * 3600
+    assert acp.resets_at("no time in it", now) == 0.0
+
+
 # ----- a chat with Antigravity -----
+
+
+def test_a_used_up_plan_ends_the_turn_as_a_limit(folder):
+    fake = FakeAgy(lambda server, params: server.say(USED_UP))
+    run = Run(folder, fake)
+    done = run.turn()
+    assert done["limit"] and not done["ok"] and not done["stopped"]
+    assert done["error"].startswith("Gemini's limit is used up until")
+    assert 2 * 3600 < done["resets_at"] - time.time() < 2 * 3600 + 12 * 60
+    assert run.of("text") == []  # it isn't shown as the reply
+
+
+def test_a_notice_in_the_middle_of_a_reply_is_its_text(folder):
+    def prompt(server, params):
+        server.say(USED_UP)
+        server.say("That's what it says when the plan is used up.")
+
+    run = Run(folder, FakeAgy(prompt))
+    done = run.turn()
+    assert done["ok"] and not done["limit"]
+    assert [e["delta"] for e in run.of("text")] == [
+        USED_UP, "That's what it says when the plan is used up."]  # fmt: skip
 
 
 def test_a_reply_becomes_codohs_events(folder, monkeypatch):
@@ -493,6 +540,24 @@ def test_it_starts_again_after_it_stopped(folder):
     assert run.turn()["ok"] and len(fake.procs) == 2
 
 
+def test_an_earlier_process_that_ends_late_doesnt_end_the_new_reply(folder):
+    """It died between two messages, and the next message was told "stopped unexpectedly"."""
+    ended = threading.Event()
+
+    def on_prompt(server, params):
+        if len(server.procs) == 2:  # only now the first one's end is noticed
+            server.procs[0].stdout.close()
+            assert ended.wait(WAIT)
+
+    fake = FakeAgy(on_prompt)
+    run = Run(folder, fake)
+    assert run.turn()["ok"]
+    first = run.chat._agent.server
+    first._on_exit = lambda detail, real=first._on_exit: (real(detail), ended.set())
+    fake.proc.returncode = 1
+    assert run.turn()["ok"] and len(fake.procs) == 2 and ended.is_set()
+
+
 def test_it_cant_start(folder):
     def broken(command, **kwargs):
         raise OSError("not there")
@@ -551,6 +616,28 @@ def test_ready_when_installed_and_signed_in(tmp_path):
     status = setup.status()
     assert status["state"] == "ready" and status["version"] == "1.5.2"
     assert setup.ready() and setup.models()[0]["id"] == "gemini-4-neon-high"
+
+
+def test_a_check_that_gets_no_answer_doesnt_sign_you_out(tmp_path):
+    clock = [1000.0]
+    exe = tmp_path / "agy.exe"
+    exe.write_text("agy")
+    known = {"signed_in": True, "models": [{"id": "neon"}], "plan": "Google AI Pro", "error": ""}
+    silent = {"signed_in": False, "models": [], "model": "", "error": "it didn't answer"}
+    answers = [known, silent, {**known, "plan": "Ultra"}, {**silent, "error": ""}]
+    asked = []
+    setup = agy_setup.AgySetup(tmp_path / "app", find=lambda: exe, run_later=now,
+                               ask=lambda e, folder: asked.append(e) or answers[len(asked) - 1],
+                               clock=lambda: clock[0], get_version=lambda e: "1.5.2")  # fmt: skip
+    assert setup.status()["state"] == "ready"
+    setup.refresh()
+    assert setup.status()["state"] == "ready" and setup.plan() == "Google AI Pro"
+    assert setup.models() == [{"id": "neon"}] and len(asked) == 2
+    clock[0] += agy_setup.RETRY_SECONDS + 1  # asked again in a minute, not in ten
+    setup.status()
+    assert setup.plan() == "Ultra" and len(asked) == 3
+    setup.refresh()  # it answered that nobody is signed in
+    assert setup.status()["state"] == "signed_out" and setup.models() == []
 
 
 def test_missing_then_installed_then_signed_in(tmp_path):

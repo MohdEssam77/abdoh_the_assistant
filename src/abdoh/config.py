@@ -9,8 +9,6 @@ import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-import yaml
-
 from abdoh_core.env import (
     ANTHROPIC_KEY,  # noqa: F401
     GEMINI_KEY,
@@ -20,7 +18,7 @@ from abdoh_core.env import (
     read_api_key,
     save_api_key,  # noqa: F401
 )
-from abdoh_core.files import write_atomic  # noqa: F401
+from abdoh_core.files import read_settings, read_text, write_atomic  # noqa: F401
 from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
 
 log = logging.getLogger(__name__)
@@ -370,18 +368,14 @@ def _rename(raw: dict) -> None:
         raw["log_file"] = LOG_FILE
 
 
-def load_config(app_dir: Path | None = None) -> Config:
-    """Load config.yaml from app_dir; create it and commands.yaml from the examples if missing."""
+def load_config(app_dir: Path | None = None, broken: list | None = None) -> Config:
+    """Load config.yaml from app_dir; create it and commands.yaml from the examples if missing.
+    `broken`: as Abdoh starts (abdoh_core.files.read_settings)."""
     app_dir = Path(app_dir or DEFAULT_APP_DIR)
     _ensure_copy(app_dir / "config.yaml", "config.example.yaml")
     _ensure_copy(app_dir / "commands.yaml", "commands.example.yaml")
 
-    raw: dict = {}
-    config_path = app_dir / "config.yaml"
-    if config_path.exists():
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-
-    raw = upgrade(raw)
+    raw = upgrade(read_settings(app_dir / "config.yaml", broken))
     known = {f.name for f in fields(Config)} - {
         "app_dir", "anthropic_api_key", "openrouter_api_key", "gemini_api_key", "munsit_api_key",
         "claude",

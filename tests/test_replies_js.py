@@ -187,6 +187,38 @@ def test_a_draft_comes_back_as_its_parts_and_goes():
     assert got[1] == [["[box] "], "", False]
 
 
+def test_each_chats_draft_is_kept_with_its_files():
+    got = run(
+        "const kept = {}; let writes = 0;\n"
+        "global.localStorage = { getItem: (k) => kept[k] ?? null,\n"
+        "  setItem: (k, v) => { writes += 1; kept[k] = v; } };\n"
+        "kept.d = JSON.stringify({ old: 'from before' });  // as it was kept until 0.24\n"
+        "const d = R.drafts('d', 3), file = { id: 'f1', name: 'a.png' };\n"
+        "const before = d.get('old');\n"
+        "d.keep('one', '> A\\n\\nwhy', [file]); d.keep('one', '> A\\n\\nwhy', [file]);\n"
+        "const once = writes;\n"
+        "d.add('one', 'like this', [{ id: 'f2' }]);  // said or read after it was left\n"
+        "d.keep('two', 'later'); d.back('two', 'the first', [file]);  // it couldn't be sent\n"
+        "d.add('three', '', [file]); d.keep('four', '  ');\n"
+        "const all = ['old', 'one', 'two', 'three', 'four'].map((id) => d.get(id));\n"
+        "d.keep('two'); d.keep('three');\n"
+        "global.localStorage.setItem = () => { throw new Error('full'); }; d.keep('one', 'x');\n"
+        "console.log(JSON.stringify([before, once, all, Object.keys(JSON.parse(kept.d))]))"
+    )
+    before, once, all_, left = got
+    assert before == {"text": "from before", "files": []}
+    assert once == 1  # nothing new: not written again
+    f1 = {"id": "f1", "name": "a.png"}
+    assert all_ == [
+        {"text": "", "files": []},  # the oldest went: 3 at most
+        {"text": "> A\n\nwhy like this", "files": [f1, {"id": "f2"}]},
+        {"text": "the first\n\nlater", "files": [f1]},
+        {"text": "", "files": [f1]},
+        {"text": "", "files": []},
+    ]
+    assert left == ["one"]
+
+
 def test_words_that_come_later_go_to_their_part():
     got = run(
         "r.add('A'); type('um one'); const part = r.current(); r.add('B'); type('two');\n"

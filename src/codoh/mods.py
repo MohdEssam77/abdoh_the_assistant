@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
+from abdoh_core.files import read_text, write_atomic
 from abdoh_core.proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
@@ -92,7 +94,7 @@ class Mods:
 
     def _info(self, path: Path) -> dict | None:
         try:
-            data = json.loads((path / "mod.json").read_text("utf-8"))
+            data = json.loads(read_text(path / "mod.json"))
         except (OSError, ValueError):
             return None
         if not isinstance(data, dict):
@@ -100,7 +102,14 @@ class Mods:
         css, js = (path / "mod.css").is_file(), (path / "mod.js").is_file()
         if not css and not js:
             return None
-        stamp = max((f.stat().st_mtime_ns for f in path.iterdir() if f.is_file()), default=0)
+        stamp = 0
+        try:
+            with os.scandir(path) as files:
+                for f in files:
+                    if f.is_file():  # its time comes with the list: it may be gone by now
+                        stamp = max(stamp, f.stat().st_mtime_ns)
+        except OSError:
+            pass
         return {"id": path.name, "name": str(data.get("name") or path.name),
                 "about": str(data.get("about") or ""), "on": data.get("on", True) is not False,
                 "css": css, "js": js, "made": data.get("made") or "",
@@ -122,9 +131,9 @@ class Mods:
         if path is None:
             return False
         try:
-            data = json.loads((path / "mod.json").read_text("utf-8"))
+            data = json.loads(read_text(path / "mod.json"))
             data.update(change)
-            (path / "mod.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), "utf-8")
+            write_atomic(path / "mod.json", json.dumps(data, indent=2, ensure_ascii=False))
             return True
         except (OSError, ValueError):
             log.warning("Couldn't change the mod %s", mod_id, exc_info=True)

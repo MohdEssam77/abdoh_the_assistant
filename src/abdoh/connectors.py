@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from abdoh_core.files import write_atomic
+from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.mcp.auth import McpAuthError, SignIn, fresh
 from abdoh_core.mcp.client import McpClient, McpError
 from abdoh_core.mcp.vault import Vault
@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 FILE = "connectors.json"
 FOLDER = "connectors"
 RECHECK_SECONDS = 6 * 3600.0  # connected ones are checked again this often (and at start)
+RETRY_SECONDS = 10 * 60.0  # one that couldn't be reached, this often
 TOOL_WORDS = 240  # the most of a tool's description kept
 ARGS_WORDS = 400  # the most of a tool's arguments kept (names, types, which are needed)
 FIELDS = 12  # the most of a tool's arguments shown as fields when watching it
@@ -307,7 +308,8 @@ class Connectors:
         self._clients: dict[str, McpClient] = {}
         self._logins: dict[str, str] = {}  # GitHub: whose repositories to offer
         self._sign_ins: dict[str, SignIn] = {}
-        self._rechecked = 0.0
+        self._changing: dict[str, threading.Lock] = {}
+        self._rechecked = self._retried = 0.0
         self._checking = False
         self.changed = None  # called with no arguments when something changed (the page)
 
@@ -322,13 +324,7 @@ class Connectors:
     # ----- the file -----
 
     def load(self) -> list[dict]:
-        try:
-            found = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError):
-            log.warning("Couldn't read %s", self.path, exc_info=True)
-            return []
+        found = read_saved(self.path)
         items = found.get("connectors") if isinstance(found, dict) else None
         return [i for i in items or [] if isinstance(i, dict) and i.get("id")]
 
@@ -358,8 +354,9 @@ class Connectors:
             items = self.load()
             for item in items:
                 if item["id"] == cid:
-                    item.update(changes)
-                    self._save(items)
+                    if any(item.get(k) != v for k, v in changes.items()):
+                        item.update(changes)
+                        self._save(items)
                     return item
         return None
 
@@ -447,7 +444,8 @@ class Connectors:
             probe.close()
 
         def done(record: dict) -> None:
-            self.vault.put(cid, {"oauth": record})
+            with self._sign_in_of(cid):
+                self.vault.put(cid, {"oauth": record})
             self._forget_client(cid)
             with self._lock:
                 items = [i for i in self.load() if i["id"] != cid] + [item]
@@ -515,7 +513,8 @@ class Connectors:
             if len(kept) == len(items):
                 return False
             self._save(kept)
-        self.vault.drop(cid)
+        with self._sign_in_of(cid):
+            self.vault.drop(cid)
         log.info("Disconnected the connector %s", cid)
         return True
 
@@ -539,16 +538,25 @@ class Connectors:
             headers[kind.readonly_header] = "true"
         if item.get("sign_in") == "token":
             headers["Authorization"] = f"Bearer {secrets.get('token', '')}"
-        record = secrets.get("oauth") or {} if item.get("sign_in") == "oauth" else None
-
-        def save(r, cid=item["id"]):
-            self.vault.put(cid, {"oauth": r})
-
-        def bearer():  # a fresh OAuth token for each request
-            return "Bearer " + fresh(record, save, http=self._http)
-
+        signed_in = item.get("sign_in") == "oauth" and secrets.get("oauth")
         return McpClient(item["url"], name=item["name"], headers=headers,
-                         auth=bearer if record else None, http=self._http)  # fmt: skip
+                         auth=(lambda: self._bearer(item["id"])) if signed_in else None,
+                         http=self._http)  # fmt: skip
+
+    def _sign_in_of(self, cid: str) -> threading.Lock:
+        """Held while a connector's sign-in changes: two questions at once renew it once (most
+        servers take a refresh token only once, and end the sign-in when it comes again)."""
+        with self._lock:
+            return self._changing.setdefault(cid, threading.Lock())
+
+    def _bearer(self, cid: str, refused: str = "") -> str:
+        """The "Authorization" for a request now: the token, renewed when it's about to expire,
+        or when it's the one the server just `refused`."""
+        with self._sign_in_of(cid):
+            record = self.vault.get(cid).get("oauth") or {}
+            again = bool(refused) and refused == f"Bearer {record.get('access_token')}"
+            return "Bearer " + fresh(record, lambda r: self.vault.put(cid, {"oauth": r}),
+                                     http=self._http, force=again)  # fmt: skip
 
     def _client(self, item: dict) -> McpClient:
         with self._lock:
@@ -573,19 +581,24 @@ class Connectors:
             except McpError as e:
                 if not (e.auth and item.get("sign_in") == "oauth"):
                     raise
-                cid = item["id"]  # the server refused the token early: refresh it
-                fresh(self.vault.get(cid).get("oauth") or {},
-                      lambda r: self.vault.put(cid, {"oauth": r}), http=self._http,
-                      force=True)  # fmt: skip
+                self._bearer(item["id"], refused=e.used)  # refused early: renewed
                 self._forget_client(item["id"])
                 return work(self._client(item))
-        except (McpAuthError, McpError) as e:
-            if isinstance(e, McpAuthError) or e.auth:
-                self._update(item["id"], status="sign in", error="Sign in again.")
-                raise ConnectorError(f"{name} needs you to sign in again: open Connectors.") from e
+        except McpAuthError as e:
+            if e.later:
+                self._update(item["id"], status="unreachable", error=str(e))
+                raise ConnectorError(f"{name} can't be reached now.") from e
+            raise self._signed_out(item) from e
+        except McpError as e:
+            if e.auth:
+                raise self._signed_out(item) from e
             if not e.status or e.status >= 500:
                 self._update(item["id"], status="unreachable", error=str(e))
             raise ConnectorError(str(e)) from e
+
+    def _signed_out(self, item: dict) -> ConnectorError:
+        self._update(item["id"], status="sign in", error="Sign in again.")
+        return ConnectorError(f"{item['name']} needs you to sign in again: open Connectors.")
 
     def check(self, cid: str) -> dict:
         """Ask it for its tools again: is it working? {"ok", "error"}."""
@@ -600,25 +613,27 @@ class Connectors:
                      checked_at=self._clock())  # fmt: skip
         return {"ok": True}
 
-    def check_all(self) -> None:
-        for item in self.load():
-            if item.get("on", True):
-                self.check(item["id"])
-
     def recheck_due(self, now: float | None = None, background: bool = True) -> bool:
         """At start and every few hours: check the connected ones again (in the background,
-        never blocking Abdoh). True when a check started."""
+        never blocking Abdoh). One that couldn't be reached sooner: the computer often starts
+        before its network does. True when a check started."""
         now = self._clock() if now is None else now
-        if self._checking or (self._rechecked and now - self._rechecked < RECHECK_SECONDS):
+        every = not self._rechecked or now - self._rechecked >= RECHECK_SECONDS
+        if self._checking or not (every or now - self._retried >= RETRY_SECONDS):
             return False
-        if not any(i.get("on", True) for i in self.load()):
+        self._retried = now
+        due = [i["id"] for i in self.load() if i.get("on", True)
+               and (every or i.get("status") == "unreachable")]  # fmt: skip
+        if not due:
             return False
-        self._rechecked = now
+        if every:
+            self._rechecked = now
         self._checking = True
 
         def run():
             try:
-                self.check_all()
+                for cid in due:
+                    self.check(cid)
             except Exception:
                 log.exception("Couldn't check the connectors")
             finally:

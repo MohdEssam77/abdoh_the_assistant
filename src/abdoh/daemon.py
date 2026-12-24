@@ -26,16 +26,22 @@ from abdoh.router import CLEAR_WAKE, OVER_REPLY, Router
 from abdoh.speech.earcons import Earcons
 from abdoh.speech.tts import Speaker
 from abdoh.system_skills import Done, Failed, Question
+from abdoh_core.text import utf8
 
 log = logging.getLogger(__name__)
 
 MIC_RETRY_SECONDS = 5.0
+# An error while listening that comes back at once is tried again after a growing wait.
+LISTEN_AGAIN_SECONDS = 5.0
+LISTEN_WAIT_MOST = 30.0
 JUDGE_SECONDS = 6.0  # the loose yes: how long the quick AI may take to judge an answer
 # A device change waits this long for Abdoh's voice to finish before devices are read again.
 RELOAD_WAIT_SECONDS = 30.0
 # Housekeeping (see _housekeeping_tick): how often it looks, how often the speech model is
 # warmed while idle, and how often old unclear clips are deleted.
 HOUSEKEEPING_SECONDS = 30.0
+# Used this lately, Abdoh tries now and then whether your first AI's limit was lifted early.
+AI_BACK_USED_SECONDS = 2 * 3600.0
 WARM_EVERY_SECONDS = 240.0
 PRUNE_EVERY_SECONDS = 3600.0
 SORRY = "Sorry, something went wrong."
@@ -259,7 +265,7 @@ class Daemon:
         # You talked over Abdoh and your request comes next: paused music stays paused until it
         # is answered (it played for the moment between, 2026-12-21)
         self._your_turn = False
-        self._held = False  # Codoh is saying a notice with its own voice (hold_others)
+        self._codoh_talks = False  # Codoh is saying a notice with its own voice (hold_others)
         self._media_touched = False  # user asked Abdoh to control media: don't auto-resume it
         self._via_voice = False  # this request interrupted a reply
         self._via_speech = False  # ... was heard while Abdoh keeps listening (no wake word)
@@ -278,6 +284,8 @@ class Daemon:
         self.stop_event = threading.Event()
         self.mic = None  # the open microphone
         self._reopen_mic = threading.Event()  # a new microphone was chosen
+        self._listen_fails, self._listen_error = 0, ""  # the same one in a row
+        self._listen_failed_at = float("-inf")
         self.device_watch = None  # notices new microphones and speakers (audio/devices.py)
         # Reads Windows' devices again; False while a stream is open (reload_portaudio, set in
         # create(): tests never touch the real audio system).
@@ -362,8 +370,7 @@ class Daemon:
         self._routines = None  # routines (standing orders), read when first needed
         self._notifier = None
         self._routines_thread = None
-        self._held: dict = {}  # routine id -> what its last run holds for the user's OK
-        self._held_lock = threading.Lock()
+        self._held_back = None  # what the routines hold for the user's OK: `held_back`
         self._keep_alive_thread = None  # reading the sites that sign people out when unused
         router.on_routine = self._routine_action
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
@@ -1394,15 +1401,23 @@ class Daemon:
             site = sites[0]
         if site.trust == "blocked":
             return f"{site.name} is blocked in Abdoh's browser."
+        self._browse(site, raw)
+        return ""
+
+    def _browse(self, site, task: str, granted: dict | None = None) -> None:
+        """Do `task` on one of the user's sites, in the background; Abdoh says how it went.
+        `granted`: the step of it the user said yes to already (BrowserAgent.run)."""
         from abdoh.browser.agent import BrowserAgent
 
-        agent = BrowserAgent(mgr, brain)
-        job = self.jobs.add(raw, self.phone_now(), [agent.stop])  # it names the site
+        agent = BrowserAgent(self.browser_manager(), self.router.brain)
+        job = self.jobs.add(task, self.phone_now(), [agent.stop])  # it names the site
         job.named = True
         job.answer_only = True  # its title is the AI's own instruction: the answer says it all
-        threading.Thread(target=lambda: self._browser_task_ended(job, site, agent.run(site, raw)),
-                         daemon=True, name="abdoh-browser-task").start()  # fmt: skip
-        return ""
+
+        def work() -> None:
+            self._browser_task_ended(job, site, agent.run(site, task, granted=granted))
+
+        threading.Thread(target=work, daemon=True, name="abdoh-browser-task").start()
 
     TRUST_WORDS = {"read only": "read_only", "readonly": "read_only", "read": "read_only",
                    "ask first": "ask_first", "ask": "ask_first", "blocked": "blocked",
@@ -1427,13 +1442,7 @@ class Daemon:
                 paused.cancel()
             return
         if paused is not None:
-            old, self._browser_paused, self._browser_job = self._browser_paused, paused, job
-            if old is not None and old is not paused:
-                old.cancel()
-            self.jobs.step(job, "Waiting for your OK")
-            self.bus.emit("browser_approval", paused.view())
-            text = (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on "
-                    "the Browser page.")  # fmt: skip
+            text = self._browser_asks(job, paused)
             self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
                                            "note": False})  # fmt: skip
             self.say_later(text, sound="notice")
@@ -1457,6 +1466,28 @@ class Daemon:
                 answer = f"{answer} Saved in {place}: {', '.join(unsaid)}.".strip()
         self.jobs.finish(job, "done" if ok else "failed")
         self._job_done(job, answer, not ok)
+
+    def _browser_asks(self, job, paused) -> str:
+        """A browser task needs the user's OK to go on: the Browser page shows for what. One
+        question at a time: an earlier one goes, and its job ends. What to say."""
+        old, old_job = self._browser_paused, self._browser_job
+        self._browser_paused, self._browser_job = paused, job
+        if old is not None and old is not paused:
+            old.cancel()
+        if old_job is not None and old_job is not job:
+            self.jobs.finish(old_job, "stopped")
+
+        def withdraw() -> None:  # the job was stopped: nothing to say yes to any more
+            if self._browser_paused is paused:
+                self._browser_paused = self._browser_job = None
+                self.bus.emit("browser_approval", None)
+                paused.cancel()
+
+        job.stops.append(withdraw)
+        self.jobs.step(job, "Waiting for your OK")
+        self.bus.emit("browser_approval", paused.view())
+        return (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on the "
+                "Browser page.")  # fmt: skip
 
     def approve_browser_action(self, approve: bool) -> dict:
         """The user's yes (or no) to what a browser task waits for: it goes on."""
@@ -1505,6 +1536,7 @@ class Daemon:
         brain.state = self._state_line  # the mode that's on, with every message
         if hasattr(brain, "on_switch"):  # Automatic: another account answers now
             brain.on_switch = self._claude_switched
+            brain.catch_up = self.router.today_note
         if self.cfg.openrouter_api_key:  # AI pictures: the state line says the credit left
             threading.Thread(target=self._read_credit, name="abdoh-credit", daemon=True).start()
         warm_up = getattr(brain, "warm_up", None)
@@ -1898,7 +1930,7 @@ class Daemon:
             self._handle_lock.locked()
             or self._recording
             or self._your_turn
-            or self._held
+            or self._codoh_talks
             or self._heard_for > 0
             or self._awaiting_answer
             or self._answer_window
@@ -2400,7 +2432,10 @@ class Daemon:
                 self._speak(sentence, prepared=prepared)
                 if pf_thread is not None:
                     pf_cancel.set()
-                    pf_thread.join(timeout=2.0)
+                    # It may have the next sentence already and still be making its sound (a
+                    # slower computer, a voice being loaded): it's said next, never dropped.
+                    while pf_thread.is_alive() and not self._interrupted.is_set():
+                        pf_thread.join(0.05)
                     if pf_result:
                         pending_item, pending_audio = pf_result[0]
                         asked_next = False
@@ -2408,7 +2443,7 @@ class Daemon:
                 if self._interrupted.is_set():
                     break
                 if self._detach_asked:
-                    detached = self._detach(pump, spoken)
+                    detached = self._detach(pump, spoken, ahead=pending_item)
                     if detached:
                         break
         except Exception:
@@ -2442,9 +2477,12 @@ class Daemon:
         """The AI asked for the reply to go on in the background (ACTION background)."""
         self._detach_asked = " ".join(str(title or "").split()) or self._request or "that"
 
-    def _detach(self, pump, spoken: list[str]) -> bool:
+    def _detach(self, pump, spoken: list[str], ahead=None) -> bool:
         """The reply goes on in the background: its AI's conversation leaves with it, Abdoh
-        listens again. False when it can't (too many jobs already)."""
+        listens again. False when it can't (too many jobs already). `ahead`: what was read of
+        it already but not said (a sentence, its end): that goes along."""
+        from abdoh.jobs import NOTHING
+
         asked, self._detach_asked = self._detach_asked, ""
         if self._hands.active:
             log.info("Abdoh is using the mouse and keyboard: keeping this reply in the foreground")
@@ -2470,6 +2508,8 @@ class Daemon:
         job = self.jobs.add(asked or self._request, self.phone_now(), stops)
         job.named = bool(asked)
         pump.job = job
+        if ahead is not None and ahead is not NOTHING:
+            pump.give_back(ahead)
         threading.Thread(target=self._finish_in_background, args=(job, pump),
                          name="abdoh-job", daemon=True).start()  # fmt: skip
         if (not asked or not spoken) and job.status == "running":  # not when it's done already
@@ -2683,16 +2723,17 @@ class Daemon:
         """The others get their volume back, unless a spoken conversation is still going on
         (the main loop gives it back when that ends): Abdoh hears you, waits for your answer,
         or is about to answer what you said over it."""
-        if not (self._recording or self._awaiting_answer or self._your_turn or self._held):
+        talking = self._recording or self._awaiting_answer or self._your_turn
+        if not (talking or self._codoh_talks):
             self._unduck()
 
     def hold_others(self, on: bool) -> None:
         """Codoh says a notice with its own voice (ipc_server's /ipc/hold): the other apps pause
         or go quieter for it as for Abdoh's own words, and come back after it, unless you're
         talking with Abdoh by then (that conversation gives them back when it ends)."""
-        if bool(on) == self._held:
+        if bool(on) == self._codoh_talks:
             return
-        self._held = bool(on)
+        self._codoh_talks = bool(on)
         log.info("Codoh is talking: the others stay down" if on else "Codoh stopped talking")
         if on:
             self._duck()
@@ -2992,18 +3033,25 @@ class Daemon:
         self._last_tick = wall
         if slept:
             log.info("The computer woke up: warming the speech model")
-        reminders = getattr(getattr(self.router, "computer", None), "_reminders", None)
-        if reminders is not None:
+        computer = getattr(self.router, "computer", None)
+        timers = getattr(computer, "timers", None)
+        reminders = getattr(computer, "_reminders", None)
+        for what, do in (
+            # what slept with the computer
+            ("the timers", lambda: timers is not None and timers.ring_overdue()),
+            ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
+            ("the first AI", lambda: self._first_ai_again(now)),
+            ("the morning brief", self._brief_by_itself),
+            ("the watches", lambda: self.watching.tick()),
+            ("the away reply", lambda: self.away.tick()),  # a period ends at its time
+            ("the routines", lambda: self._tick_routines(slept=slept)),
+            ("the sites' sign-ins", lambda: self._keep_sites_signed_in(wall)),
+            ("the connectors", lambda: self._recheck_connectors(wall)),
+        ):
             try:
-                reminders.ring_overdue()  # a timer that slept with the computer
-            except Exception:
-                log.exception("Couldn't check the reminders")
-        self._brief_by_itself()
-        self.watching.tick()
-        self.away.tick()  # an away period ends at its time
-        self._tick_routines(slept=slept)
-        self._keep_sites_signed_in(wall)
-        self._recheck_connectors(wall)
+                do()
+            except Exception:  # whatever happens to one, the others have their turn
+                log.exception("Housekeeping: couldn't look after %s", what)
         if slept or self._last_warm is None or now - self._last_warm >= WARM_EVERY_SECONDS:
             self._last_warm = now
             self._warm_speech()
@@ -3179,6 +3227,10 @@ class Daemon:
         task = follow_up_task(routine.notes, site.name, alerts)
         log.info("Routine %s: doing what its notes ask with what's new", routine.name)
         result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
+        if result.get("paused") is not None:  # an "Ask first" site: the question goes along
+            job = self.jobs.add(routine.name)
+            job.named = job.answer_only = True
+            return self._browser_asks(job, result["paused"])
         saved = [Path(p) for p in result.get("downloads") or [] if Path(p).is_file()]
         where = routine.save_to or _folder_in(routine.notes)
         moved = []
@@ -3434,6 +3486,7 @@ class Daemon:
         routine = store.get(routine_id)
         if routine is None or not store.delete(routine_id):
             return False
+        self.held_back.set(routine_id, [])
         used = {src for r in store.list_routines() for src in r.sources}
         gone = [s.split(":", 1)[1] for s in routine.sources
                 if s.startswith("browser:") and s not in used]  # fmt: skip
@@ -3539,7 +3592,8 @@ class Daemon:
             state.memory = _keep_last(f"{state.memory}\n{stamp}: {result.memory}".strip(), 4000)
         state.reports = [*state.reports, {"at": time.time(), "file": str(path or ""),
                                           "summary": result.summary}][-REPORTS_KEPT:]  # fmt: skip
-        self._hold(routine, result.held)
+        self.held_back.set(routine.id, result.held, keep=state.halfway)
+        state.halfway = result.halfway
         details = result.report
         if result.held:
             details += "\n\n**Waiting for your OK:**\n" + "\n".join(
@@ -3547,7 +3601,8 @@ class Daemon:
         log.info("Routine %s: done (%d done, %d drafts, %d held)", routine.name,
                  len(result.done), result.drafts, len(result.held))  # fmt: skip
         return RoutineCheckResult(ok=True, summary=result.summary, news=result.summary,
-                                  details=details, file=str(path or ""))  # fmt: skip
+                                  details=details, file=str(path or ""), halfway=result.halfway,
+                                  resets_at=result.resets_at)  # fmt: skip
 
     def _reports_folder(self) -> Path:
         """Documents\\Abdoh\\Routines (beside the saved boards)."""
@@ -3622,9 +3677,9 @@ class Daemon:
         actions = guide("mail" in handlers, "calendar" in handlers, section, chats, sites, work)
         return handlers, actions, lambda arg: connector_actions.is_lookup(connectors, arg)
 
-    def _task_browser(self, brain, task: str) -> str:
+    def _task_browser(self, brain, task: str):
         """A routine's task on one of the user's sites, in Abdoh's browser (its own rules:
-        the site's trust setting)."""
+        the site's trust setting). What came back, or what it holds for the user's OK."""
         from abdoh.browser.agent import BrowserAgent
 
         mgr = self.browser_manager()
@@ -3634,11 +3689,33 @@ class Daemon:
         result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
         if result.get("needs_login"):
             return f"{site.name} needs the user to sign in again."
-        if result.get("paused") is not None:
-            return f"{site.name} waits for the user's OK on Abdoh's Browser page."
+        paused = result.get("paused")
+        if paused is not None:
+            paused.cancel()  # no page stays open for hours: a yes does the task again up to there
+            return self._held_browsing(site, task, paused)
         if not result.get("ok"):
             return result.get("error") or f"It didn't work on {site.name}."
         return f"[{site.name}]\n{result.get('summary') or 'Done.'}"
+
+    def _held_browsing(self, site, task: str, paused):
+        """The step of a routine's browser task that waits for the user's OK."""
+        from abdoh.routine_tasks import Held
+
+        more = {"site": site.id, "granted": {**paused.action, "url": paused.url}}
+        held = Held(paused.summary[:1].upper() + paused.summary[1:], lambda: "", "browser",
+                    arg=task, more=more)  # fmt: skip
+        held.run = lambda: self._browse_granted(held)
+        return held
+
+    def _browse_granted(self, held) -> str:
+        """The user said yes to a routine's step on a site: the task, done up to there and on."""
+        site = self.browser_manager().vault.get(str(held.more.get("site") or ""))
+        if site is None:
+            return "That site isn't in Abdoh's browser any more."
+        if self.router.brain is None or not self.cfg.claude.allow_browser:
+            return "I can't: Abdoh's browser is off, or no AI is connected to use it."
+        self._browse(site, held.arg, held.more.get("granted"))
+        return f"I'm doing it on {site.name} now, and I'll say how it went."
 
     def _task_work(self, brain, task: str, what: str) -> str:
         """A routine's task for the account's own agent (an AI without tools of its own)."""
@@ -3652,41 +3729,57 @@ class Daemon:
         except work.WorkError as e:
             return str(e)
 
-    def _hold(self, routine, held: list) -> None:
-        """What a run may not do by itself waits for the user (newest run's only)."""
-        with self._held_lock:
-            if held:
-                self._held[routine.id] = list(held)
-            else:
-                self._held.pop(routine.id, None)
+    @property
+    def held_back(self):
+        """What the routines' runs may not do by themselves and wait for the user with."""
+        if self._held_back is None:
+            from abdoh.routine_tasks import HeldBack
+
+            path = self.cfg.app_dir / "routines" / "held.json"
+            self._held_back = HeldBack(path, self._do_held)
+        return self._held_back
+
+    def _do_held(self, routine_id: str, held) -> str:
+        """The user said yes to what a routine held before Abdoh was restarted: it's made with
+        what is connected now."""
+        from abdoh.routine_tasks import TaskRun
+
+        if held.kind == "browser":
+            return self._browse_granted(held)
+        routine = self.routines_store().get(routine_id)
+        tools = self._task_tools(self.router.brain, routine)[0] if routine is not None else {}
+        handler = tools.get(held.kind)
+        if handler is None:
+            return f"It failed: {held.kind} isn't connected in Abdoh any more."
+        return TaskRun.call(handler, held.kind, held.arg)
 
     def held_for(self, routine_id: str) -> list[dict]:
-        with self._held_lock:
-            return [h.view() for h in self._held.get(routine_id, [])]
+        return self.held_back.views(routine_id)
 
     def decide_held(self, routine_id: str, approve: bool, which: list[int] | None = None) -> str:
         """Do (or drop) what a task routine holds for the user's OK: all of it, or `which`
-        (numbers from 1). What to say."""
-        with self._held_lock:
-            items = self._held.get(routine_id, [])
-            picked = [h for i, h in enumerate(items, 1) if not which or i in which]
-            rest = [h for h in items if h not in picked]
-            if rest:
-                self._held[routine_id] = rest
-            else:
-                self._held.pop(routine_id, None)
+        (numbers from 1). What couldn't be done now waits on. What to say."""
+        from abdoh.routine_tasks import worked
+
+        picked = self.held_back.take(routine_id, which)
         if not picked:
             return "Nothing of it waits for your OK."
         if not approve:
             self._routines_changed()
             return f"Okay, I dropped {len(picked)} of them." if len(picked) > 1 else "Dropped."
-        said = []
+        said, failed = [], []
         for h in picked:
             try:
                 said.append(str(h.run() or "Done."))
             except Exception as e:
                 log.exception("A held change failed")
                 said.append(f"It failed: {e}")
+            if not worked(said[-1]):
+                failed.append(h)
+        if failed:  # no internet, a chat app still opening: "Do it" again later
+            self.held_back.give_back(routine_id, failed)
+            said.append("It still waits for your OK." if len(failed) == 1 else
+                        f"{len(failed)} of them still wait for your OK.")  # fmt: skip
         self._routines_changed()
         return " ".join(said)
 
@@ -3718,7 +3811,7 @@ class Daemon:
             said = f"{item['name']} said: {words}"
             return RoutineCheckResult(ok=False, tell_failure=True, summary=said)
         text = result["text"]
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(utf8(text)).hexdigest()
         if digest == state.last_hash:  # the hash gate: nothing new, no AI
             same = f"No changes in {item['name']}."
             return RoutineCheckResult(ok=True, content_hash=digest, summary=same)
@@ -3758,7 +3851,7 @@ class Daemon:
             what, text = chat_lookup(self.chat_apps, f"read | {app} | {which} | 30")
         if text.startswith("(") and len(text) < 300:  # it couldn't be read: why
             return RoutineCheckResult(ok=False, tell_failure=True, summary=text.strip("()"))
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(utf8(text)).hexdigest()
         if digest == state.last_hash:
             return RoutineCheckResult(
                 ok=True, content_hash=digest, summary=f"Nothing new in {what}."
@@ -3805,7 +3898,8 @@ class Daemon:
         if res.get("broken") and recipe.broken_count >= 2 and brain is not None:
             log.info("%s looks different: finding its pages again", site.name)
             with alone():  # the agent learns where the routine's things are now
-                BrowserAgent(mgr, brain).run(site, routine.what, use_interactive=False)
+                BrowserAgent(mgr, brain).run(site, routine.what, use_interactive=False,
+                                             read_only=True)  # fmt: skip
             site = mgr.vault.get(site.id) or site
             recipe = SiteRecipe.of(site)
             res = run_recipe(mgr, site, recipe, last_hash=state.last_hash,
@@ -4359,6 +4453,9 @@ class Daemon:
             self.jobs.remove(str(value or ""))
         elif kind == "stop_watch_for":  # the window's Stop on something watched: its id
             self.watching.remove(str(value or ""))
+        elif kind == "forget_today":  # the Memory page deleted today's conversation
+            self.router.forget_today()
+            self.bus.emit("chat_clear")
         elif kind == "listen":
             self.push_to_talk()  # the window's Talk button
         elif kind == "voice":
@@ -4389,6 +4486,12 @@ class Daemon:
             who = WHO.get(account, account)
             self.bus.emit("history", f"Abdoh: {who[:1].upper()}{who[1:]} answers again.")
         self._report_claude()
+
+    def _first_ai_again(self, now: float) -> None:
+        """Automatic goes back to your first AI by itself once it can answer again."""
+        look = getattr(self.router.brain, "look_again", None)
+        if look is not None:
+            look(used=now - self._last_exchange < AI_BACK_USED_SECONDS)
 
     def _report_claude(self) -> None:
         """Show which AI answers and how it's connected ({name, label, status}: Claude,
@@ -4503,14 +4606,14 @@ class Daemon:
     def serve_requests(self) -> None:
         """Process UI requests until stop().
 
-        Typed requests run on their own thread, so "stop speaking" and "pause" are handled
-        right away even while a reply is being spoken.
+        Typed requests and modes (their actions may wait, their question is said) run on their
+        own thread, so "stop speaking" and "pause" are handled right away meanwhile.
         """
         while not self.stop_event.is_set():
             message = self.bus.next_request(timeout=0.2)
             if not message:
                 continue
-            if message[0] in ("text", "phone", "phone_control"):
+            if message[0] in ("text", "phone", "phone_control", "mode"):
                 threading.Thread(
                     target=self._safe_request, args=message, name="abdoh-typed", daemon=True
                 ).start()
@@ -4842,6 +4945,21 @@ class Daemon:
         self.bus.emit("status", "Error: microphone not available, retrying")
         self.stop_event.wait(self.mic_retry_seconds)
 
+    def _listening_failed(self, error: Exception) -> None:
+        """An unexpected error while listening: tried again at once, but one that keeps coming
+        (a wake word model that can't run) neither fills the log nor keeps a core busy."""
+        again = time.monotonic() - self._listen_failed_at < LISTEN_AGAIN_SECONDS
+        self._listen_fails = self._listen_fails + 1 if again else 1
+        if self._listen_fails == 1 or repr(error) != self._listen_error:
+            log.exception("Error while listening")
+        elif self._listen_fails == 2:
+            log.warning("The same error while listening again: trying less often")
+        self._listen_error = repr(error)
+        self._status_idle()
+        if self._listen_fails > 1:
+            self._reopen_mic.wait(min(LISTEN_WAIT_MOST, 0.25 * 2.0 ** min(self._listen_fails, 10)))
+        self._listen_failed_at = time.monotonic()
+
     # ----- keeps listening in a lesson: you just talk, no wake word -----
 
     def keeps_listening(self) -> bool:
@@ -5161,7 +5279,7 @@ class Daemon:
             self._listen_and_answer(mic)
         finally:
             self._your_turn = False  # whatever happened to it, never keep the music paused
-            if not (self._awaiting_answer or self._held) or self.stop_event.is_set():
+            if not (self._awaiting_answer or self._codoh_talks) or self.stop_event.is_set():
                 self._unduck()  # (while Codoh talks, the end of its notice gives them back)
 
     def _listen_and_answer(self, mic) -> None:
@@ -5200,9 +5318,8 @@ class Daemon:
             )
         except MicrophoneError:
             raise
-        except Exception:
-            log.exception("Error while listening")
-            self._status_idle()
+        except Exception as e:
+            self._listening_failed(e)
             return
         finally:
             self._recording = False

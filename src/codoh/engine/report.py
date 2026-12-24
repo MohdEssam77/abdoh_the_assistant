@@ -157,15 +157,21 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
         from codoh.engine.steps import describe
 
         lines.append(describe(run, items, RUN_TEXT[0 if first else 1]))
-    talk = [i for i in items if i.get("kind") in ("user", "assistant", "plan") and i.get("text")]
+    talk = [i for i in items if i.get("kind") in ("user", "assistant", "plan") and i.get("text")
+            and i.get("state") != "queued"]  # fmt: skip
     talk = talk[-MESSAGES[0 if first else 1] :]
     if talk:
         said = []
         for item in talk:
             who = "User" if item["kind"] == "user" else speaker(item, run)
+            if item.get("state") == "not_sent":
+                who += " (not sent)"
             limit = TEXT[0 if first else 1] if item["kind"] != "user" else 600
             said.append(f"{who}: {_clip(item['text'], limit)}")
         lines.append("The conversation, latest last:\n" + "\n".join(said))
+    if chat.queue:  # its AI hasn't got these yet: it doesn't leave them unanswered
+        lines.append("The user's messages that wait, sent when this reply ends: "
+                     + "; ".join(f'"{_clip(q["text"], 200)}"' for q in chat.queue))  # fmt: skip
     steps = [i for i in items if i.get("kind") == "tool"][-STEPS:]
     if steps:
         lines.append(

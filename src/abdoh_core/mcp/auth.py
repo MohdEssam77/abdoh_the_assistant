@@ -15,15 +15,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import html
 import logging
 import re
 import secrets
 import threading
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
+
+from abdoh_core.signin import callback_server
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +33,12 @@ TIMEOUT = 20.0
 
 
 class McpAuthError(Exception):
-    """Signing in didn't work; the message is for people."""
+    """Signing in didn't work; the message is for people. `later`: the sign-in is still good,
+    its server only didn't answer now (no internet, a fault of its own)."""
+
+    def __init__(self, message: str, later: bool = False):
+        super().__init__(message)
+        self.later = later
 
 
 def _b64url(data: bytes) -> str:
@@ -150,7 +155,7 @@ class SignIn:
     def start(self) -> str:
         """Find where to sign in, register Abdoh there, open the page. Raises McpAuthError."""
         self._found = discover(self.url, self.www, self._http)
-        self._server = _callback_server(self)
+        self._server = callback_server(self.callback)
         port = self._server.server_address[1]
         self.redirect_uri = f"http://127.0.0.1:{port}/callback"
         self._client_id = self._register()
@@ -240,29 +245,10 @@ class SignIn:
         log.info("Signed in to %s", self.name)
 
 
-def _callback_server(sign_in: SignIn) -> HTTPServer:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - the standard library's name
-            status, words = sign_in.callback(self.path)
-            page = ("<!doctype html><meta charset='utf-8'><title>Abdoh</title>"
-                    "<body style='font-family:system-ui;margin:3em'>"
-                    f"<h2>Abdoh</h2><p>{html.escape(words)}</p></body>").encode()  # fmt: skip
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.end_headers()
-            self.wfile.write(page)
-
-        def log_message(self, format, *args) -> None:  # noqa: A002
-            pass  # the request line has the sign-in code in it: never logged
-
-    return HTTPServer(("127.0.0.1", 0), Handler)
-
-
 def fresh(record: dict, save, http=None, now=time.time, force: bool = False) -> str:
     """The access token, refreshed first when it's about to expire, or when `force` (the server
     just refused it); `save(record)` keeps the new one. Raises McpAuthError when it can't be
-    refreshed: sign in again."""
+    refreshed: sign in again, or `later`."""
     if not record or not record.get("access_token"):
         raise McpAuthError("Sign in again.")
     expires = float(record.get("expires_at") or 0)
@@ -272,11 +258,20 @@ def fresh(record: dict, save, http=None, now=time.time, force: bool = False) -> 
         if not force and expires > now():
             return str(record["access_token"])
         raise McpAuthError("Sign in again.")
-    answer = _json(_http(http), "POST", record["token_url"], data={
-        "grant_type": "refresh_token", "refresh_token": record["refresh_token"],
-        "client_id": record.get("client_id", ""), "resource": record.get("resource", ""),
-    })  # fmt: skip
-    if not answer or not answer.get("access_token"):
+    form = {"grant_type": "refresh_token", "refresh_token": record["refresh_token"],
+            "client_id": record.get("client_id", ""),
+            "resource": record.get("resource", "")}  # fmt: skip
+    try:
+        r = _http(http).request("POST", record["token_url"], data=form)
+        busy = r.status_code >= 500 or r.status_code in (408, 429)
+        answer = None if busy else r.json()
+    except Exception as e:  # no internet, or a hotel's page that isn't an answer
+        log.info("MCP sign-in: couldn't refresh at %s: %s", record["token_url"], e)
+        answer = None
+    if not isinstance(answer, dict):
+        raise McpAuthError("Its sign-in server doesn't answer now.", later=True)
+    if not answer.get("access_token"):
+        log.info("MCP sign-in: %s refused to refresh: %s", record["token_url"], answer.get("error"))
         raise McpAuthError("Sign in again.")
     record.update(_tokens(answer, now(), record))
     save(record)

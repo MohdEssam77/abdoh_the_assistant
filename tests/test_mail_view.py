@@ -220,6 +220,23 @@ def test_dangerous_attachment_is_revealed_not_executed_and_reserved_name_sanitiz
     assert attachment(mail, 0)[0] == "_CON.txt"
 
 
+def test_a_mail_inside_a_form_is_shown():
+    cleaned = clean_html('<form action="https://x.example"><p>Your order</p><input name=q></form>')
+    assert cleaned == "<p>Your order</p>"
+
+
+def test_an_email_with_nothing_left_to_see_shows_its_plain_text():
+    mail = EmailMessage()
+    mail.set_content("Your order is on its way.")
+    mail.add_alternative("<style>p {}</style><title>Your order<p>Never closed</p>", subtype="html")
+    shown = view(mail)
+    assert shown["html"] == "" and shown["text"] == "Your order is on its way."
+    mail = EmailMessage()
+    mail.set_content("Your order is on its way.")
+    mail.add_alternative("<style>p {}</style><div>&nbsp;</div><p>On its way</p>", subtype="html")
+    assert "On its way" in view(mail)["html"]
+
+
 def test_tags_without_an_end_dont_hide_the_rest():
     cleaned = clean_html(
         "<title>Newsletter</title><embed src='x.swf'><p>One</p><script src='x.js'/>"

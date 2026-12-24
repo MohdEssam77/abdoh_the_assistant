@@ -9,7 +9,8 @@ client id back, kept for signing in again. The browser comes back to a page Abdo
 
 Replies come from OpenAI's Responses API, streamed and not stored. Like an API key: Abdoh's
 actions work, and looking at the screen with a model that sees images; Claude Code's own tools
-(your files, web search, Gmail and Calendar) don't, and only the last exchange is remembered.
+(your files, web search, its connectors) don't, and it keeps nothing: the router gives it today's
+conversation with each request.
 """
 
 import base64
@@ -17,7 +18,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
 import sys
 import threading
@@ -25,7 +25,6 @@ import time
 import uuid
 import webbrowser
 from collections.abc import Callable, Iterator
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -41,6 +40,8 @@ from abdoh.claude.brain import (
     system_prompt,
 )
 from abdoh.config import Config
+from abdoh_core.files import read_bytes, read_text, write_atomic, write_bytes
+from abdoh_core.signin import callback_server
 
 log = logging.getLogger(__name__)
 
@@ -129,16 +130,6 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
         kernel32.LocalFree(ctypes.cast(out.data, ctypes.c_void_p))
 
 
-def _write(path: Path, data: bytes) -> None:
-    """All at once (a half-written file is never read back)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".part")
-    part.write_bytes(data)
-    if sys.platform != "win32":
-        os.chmod(part, 0o600)
-    part.replace(path)
-
-
 class Account:
     """The connection's files in <app_dir>/chatgpt: account.json (this installation's id, the
     client id OpenAI issued, the email, whether the plan may be used: no secrets) and tokens.bin
@@ -162,13 +153,13 @@ class Account:
 
     def info(self) -> dict:
         try:
-            return json.loads(self._info_path.read_text(encoding="utf-8"))
+            return json.loads(read_text(self._info_path))
         except (OSError, ValueError):
             return {}
 
     def update(self, **changes) -> dict:
         info = {**self.info(), **changes}
-        _write(self._info_path, json.dumps(info, indent=2).encode("utf-8"))
+        write_atomic(self._info_path, json.dumps(info, indent=2))
         return info
 
     def host_id(self) -> str:
@@ -181,7 +172,7 @@ class Account:
 
     def tokens(self) -> dict | None:
         try:
-            return json.loads(self._unprotect(self._tokens_path.read_bytes()))
+            return json.loads(self._unprotect(read_bytes(self._tokens_path)))
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
@@ -189,7 +180,7 @@ class Account:
             return None
 
     def save_tokens(self, tokens: dict) -> None:
-        _write(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
+        write_bytes(self._tokens_path, self._protect(json.dumps(tokens).encode("utf-8")))
         self.update(connected=True, plan_usage=PLAN_SCOPE in tokens.get("scopes", []))
 
     def clear_tokens(self) -> None:
@@ -348,7 +339,7 @@ class SignIn:
     def start(self) -> str:
         """Serve the callback page, then open OpenAI's page in the browser. Returns its link
         (in case the browser didn't open)."""
-        self._server = _callback_server(self)
+        self._server = callback_server(self.callback, PORT)
         port = self._server.server_address[1]
         self.url = self.authorize_url(port)
         threading.Thread(
@@ -461,34 +452,6 @@ class SignIn:
             return r.json().get("keys") or []
         except Exception as e:
             raise SignInError("I couldn't reach OpenAI. Check the internet and try again.") from e
-
-
-def _callback_server(sign_in: SignIn) -> HTTPServer:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - the standard library's name
-            status, words = sign_in.callback(self.path)
-            page = (
-                "<!doctype html><meta charset='utf-8'><title>Abdoh</title>"
-                "<body style='font-family:system-ui;margin:3em'>"
-                f"<h2>Abdoh</h2><p>{_escape(words)}</p></body>"
-            ).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.end_headers()
-            self.wfile.write(page)
-
-        def log_message(self, format, *args) -> None:  # noqa: A002
-            pass  # the request line has the sign-in code in it: never logged
-
-    try:
-        return HTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:
-        return HTTPServer(("127.0.0.1", 0), Handler)  # 1455 is taken: any free port
-
-
-def _escape(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 # ----- the session: fresh tokens, the models, signing out -----
