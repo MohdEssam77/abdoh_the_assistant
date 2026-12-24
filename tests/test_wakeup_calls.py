@@ -255,6 +255,15 @@ def test_the_buttons_and_the_hotkey(world):
     assert world.calls.do("snooze")["ok"] and not world.calls.do("up")["ok"]
 
 
+def test_the_button_greets_first_then_does_the_rest(world):
+    world.steps()
+    world.store.add(at=SEVEN, then=["play music"])
+    world.at(SEVEN)
+    world.calls.do("up")
+    world.waits(lambda: world.did)
+    assert world.daemon.speaker.said[-1] == "Good morning!"
+
+
 def test_the_button_stops_it_in_the_middle_of_a_round(world):
     world.store.add(at=SEVEN)
     world.daemon.earcons.play = lambda name: (world.events.append(("sound", name)),

@@ -581,7 +581,9 @@ class WakeCalls:
 
     def _then(self, words: str, steps: list[str], phone: str) -> None:
         if words and not phone:
-            self.daemon.say_later(words)
+            with self.daemon._handle_lock:  # first of all, before what comes next
+                self.daemon._interrupted.clear()
+                self.daemon.say(words)
         for step in steps:
             said = wakeup_words.normalize(step)
             if _TALK.fullmatch(said):
