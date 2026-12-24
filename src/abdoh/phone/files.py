@@ -95,6 +95,11 @@ def file_to_send(text: str, cfg, home: Path | None = None, folders: dict | None 
     path = Path(raw).expanduser()
     if not path.is_absolute():
         raise FileProblem(NOT_FOUND)
+    allowed = roots(cfg, home, folders)
+    if path.drive.startswith("\\\\") and path.drive.lower() not in {
+        r.drive.lower() for r in allowed
+    }:  # \\pc\share\…: only looking there makes Windows sign in to that computer
+        raise FileProblem(NOT_ALLOWED)
     try:
         path = path.resolve(strict=True)
     except OSError:
@@ -103,7 +108,7 @@ def file_to_send(text: str, cfg, home: Path | None = None, folders: dict | None 
         raise FileProblem(NOT_A_FILE)
     if not path.is_file():
         raise FileProblem(NOT_FOUND)
-    if not cfg.claude.allow_files or not any(_inside(path, r) for r in roots(cfg, home, folders)):
+    if not cfg.claude.allow_files or not any(_inside(path, r) for r in allowed):
         raise FileProblem(NOT_ALLOWED)
     user_home = Path(home or Path.home())
     if _inside(path, Path(cfg.app_dir)) or _inside(path, user_home / ".abdoh"):
