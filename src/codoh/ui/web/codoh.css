@@ -1556,6 +1556,9 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-cloud-head { display: flex; align-items: center; gap: 8px; }
 .cx-cloud-head .cx-ico { color: var(--accent-text); }
 .cx-cloud.running .cx-cloud-head .cx-ico { animation: cx-orb 1.6s ease-in-out infinite; }
+.cx-cloud.needs, .cx-cloud.asked { border-color: var(--warn); }
+.cx-cloud.needs .cx-cloud-head .cx-ico, .cx-cloud.asked .cx-cloud-head .cx-ico { color: var(--warn); }
+.cx-cloud p.cx-cloud-say { color: var(--text); overflow-wrap: anywhere; }
 .cx-cloud.failed .cx-cloud-head .cx-ico { color: var(--danger); }
 .cx-cloud small { color: var(--muted); }
 .cx-cloud p { margin: 6px 0 0; color: var(--muted); }

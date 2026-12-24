@@ -47,6 +47,7 @@ KEEP = {
     "note": ("text", "queue_paused"),
     "error": ("text",),
     "done": ("seconds", "steps"),
+    "cloud": ("agent", "state", "url", "web", "branch", "commits", "stat", "needs", "quiet"),
     "steps": ("run",),
     "step": (
         "n",
@@ -94,6 +95,7 @@ def slim(item: dict) -> dict:
         out["suggestions"] = bool(out["suggestions"])
     if kind == "approval" and item.get("tool") == "AskUserQuestion":
         questions = (item.get("input") or {}).get("questions") or []
+        out["page"] = str((item.get("input") or {}).get("url") or "")  # a connector's, to open
         out["questions"] = [
             {
                 "question": str(q.get("question", "")),
