@@ -278,6 +278,26 @@ def _phone_page(tmp_path):
     return ask, web, close
 
 
+def test_turning_the_phone_off_ends_a_connection_thats_open(tmp_path):
+    """A phone keeps its connection between requests: it went on being answered on it."""
+    phones = Phones(tmp_path / "phones.json")
+    key = phones.pair(phones.new_code(), "Phone")
+    server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, tmp_path, app_name="Codoh"), port=0)
+    server.start()
+    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+    line.auto_open = 0  # stay on this one connection
+    line.connect()
+    try:
+        line.request("GET", "/api/ping", headers={"Authorization": f"Bearer {key}"})
+        assert line.getresponse().read()
+        server.stop()
+        with pytest.raises((OSError, http.client.HTTPException)):
+            line.request("GET", "/api/ping", headers={"Authorization": f"Bearer {key}"})
+            line.getresponse()
+    finally:
+        line.close()
+
+
 def test_a_phone_gets_long_answers_compressed(tmp_path):
     ask, _, close = _phone_page(tmp_path)
     try:
@@ -349,23 +369,3 @@ def test_the_phone_learns_of_a_newer_page_from_its_worker(tmp_path):
 def test_both_workers_have_a_place_for_the_version(app):
     worker = SHARED_WEB_DIR.parent.parent / app / "phone" / "web" / WORKER
     assert worker.read_bytes().count(VERSION) == 1
-
-
-def test_turning_the_phone_off_ends_a_connection_thats_open(tmp_path):
-    """A phone keeps its connection between requests: it went on being answered on it."""
-    phones = Phones(tmp_path / "phones.json")
-    key = phones.pair(phones.new_code(), "Phone")
-    server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, tmp_path, app_name="Codoh"), port=0)
-    server.start()
-    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
-    line.auto_open = 0  # stay on this one connection
-    line.connect()
-    try:
-        line.request("GET", "/api/ping", headers={"Authorization": f"Bearer {key}"})
-        assert line.getresponse().read()
-        server.stop()
-        with pytest.raises((OSError, http.client.HTTPException)):
-            line.request("GET", "/api/ping", headers={"Authorization": f"Bearer {key}"})
-            line.getresponse()
-    finally:
-        line.close()

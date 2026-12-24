@@ -27,6 +27,10 @@ NOT_ALLOWED = (
 )
 ABDOHS_OWN = "That's one of Abdoh's own files, with your keys and settings: I won't send it."
 SENSITIVE_FILE = "I can't send private keys or credential files to your phone."
+NO_PHONE = "No phone is connected to me yet. Settings, Phone shows how."
+WAITS_THERE = (
+    "It's in Abdoh on your phone. Open the app there to see it: its notifications are off."
+)
 TOO_BIG = "That file is too big to send to the phone (1 GB at most)."
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _SENSITIVE_DIRS = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".claude", ".codex", ".docker"})

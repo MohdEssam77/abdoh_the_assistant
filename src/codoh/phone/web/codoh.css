@@ -132,6 +132,9 @@
 .pc-live { width: 9px; height: 9px; border-radius: 50%; }
 .pc-live.running { background: #3b82f6; animation: pc-pulse 1.6s ease-in-out infinite; }
 .pc-live.needs { background: #f59e0b; }
+.pc-live.done { background: #10b981; }
+.pc-chat-side .pc-chat-done { color: #10b981; font-weight: 650; }
+.pc-chat-side .pc-chat-draft { font-style: italic; }
 .pc-avatar { width: 34px; height: 34px; display: grid; place-items: center; flex: none; color: var(--text, currentColor); }
 .pc-avatar svg { width: 26px; height: 26px; }
 .pc-project {
@@ -223,6 +226,21 @@
 .pc-md > :first-child { margin-top: 0; }
 .pc-md > :last-child { margin-bottom: 0; }
 .pc-md p { margin: 0 0 10px; }
+.pc-pair { display: grid; gap: 14px; padding: 4px 0 12px; }  /* a changed picture: as it was, as it is */
+.pc-pair figure { min-width: 0; margin: 0; }
+.pc-pair figcaption { margin-bottom: 6px; color: var(--muted); font-size: 13px; }
+.pc-pair img { display: block; max-width: 100%; max-height: 60vh; border: 1px solid var(--border); border-radius: 10px; background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.pc-md-pic {
+  display: inline-grid; place-items: center; height: 190px; min-width: 100px; max-width: 100%; margin: 4px 6px 4px 0; padding: 0; overflow: hidden;
+  vertical-align: top; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2);
+}
+.pc-md-pic img { display: block; max-width: 100%; max-height: 188px; object-fit: contain; }
+/* a few together: tiles of one size, two in a line; in a table: lower, its columns are narrow */
+:has(> .pc-md-pic ~ .pc-md-pic) > .pc-md-pic { width: calc(50% - 6px); min-width: 0; height: 130px; }
+:has(> .pc-md-pic ~ .pc-md-pic) > .pc-md-pic img { max-height: 128px; }
+td > .pc-md-pic { min-width: 0; height: 110px; margin: 0; }
+td > .pc-md-pic img { max-height: 108px; }
+.pc-md .pc-md-pic.gone { display: inline; width: auto; height: auto; min-width: 0; margin: 0; border: 0; background: none; color: var(--faint); font: inherit; font-size: .9em; font-style: italic; text-align: left; }
 .pc-md h3, .pc-md h4, .pc-md h5, .pc-md h6 { margin: 14px 0 6px; font-size: 16px; }
 .pc-md h3 { font-size: 17.5px; }
 .pc-md ul, .pc-md ol { margin: 0 0 10px; padding-left: 22px; }
@@ -281,6 +299,12 @@
 .pc-card.ask.waiting { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); box-shadow: 0 0 0 3px var(--warn-soft), var(--shadow); }
 .pc-card.error { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 .pc-card.error p { margin: 6px 0 10px; color: var(--muted); }
+.pc-limit { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-soft); }
+.pc-limit-head { display: flex; align-items: center; gap: 8px; }
+.pc-limit-head .pc-i { width: 18px; height: 18px; flex: none; color: var(--warn); }
+.pc-limit p { margin: 4px 0 0 26px; color: var(--muted); }
+.pc-limit-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pc-chat-main small.pc-goes-on { color: var(--warn); }
 .pc-flash { animation: pc-flash 1.5s ease-out; }
 @keyframes pc-flash { 0%, 40% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 50%, transparent); } }
 .pc-ask { display: flex; flex-direction: column; gap: 8px; }
@@ -370,6 +394,12 @@
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .pc-part-quote.open .pc-part-quote-text { display: block; }
+/* a part of a file: its name and lines (a tap opens them), its text as it's in the file */
+.pc-part-file { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.pc-part-file > :last-child { width: 100%; }
+.pc-part-where { min-height: 26px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 650; text-align: left; }
+.pc-part-file > .pc-part-code { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; }
+.open > .pc-part-file > .pc-part-code { white-space: pre-wrap; }
 .pc-part-x { flex: none; display: grid; place-items: center; width: 34px; height: 34px; margin: -7px -2px -7px 0; padding: 0; border: 0; background: none; color: var(--muted); }
 .pc-part-x .pc-i { width: 16px; height: 16px; }
 .pc-part-words { padding: 6px 4px 5px 0; font-size: 16px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -382,6 +412,7 @@
 @keyframes pc-show { from { opacity: 0; } }
 .pc-reply-sel .pc-i { width: 17px; height: 17px; }
 .pc-reply-sel[hidden] { display: none; }
+.pc-file-sel { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 .pc-queue-quotes { display: inline-flex; align-items: center; gap: 2px; margin-right: 5px; color: var(--accent-text); font-size: 12px; font-style: normal; font-weight: 650; vertical-align: -2px; }
 .pc-queue-quotes .pc-i { width: 13px; height: 13px; }
 .pc-box .pc-btn { min-width: 40px; height: 40px; color: var(--muted); }
@@ -465,7 +496,10 @@
 .pc-doc { padding: 14px 16px; font-size: 16px; line-height: 1.65; }
 .pc-doc .pc-md h3 { font-size: 22px; margin-top: 4px; }
 .pc-doc .pc-md h4 { font-size: 18px; }
-.pc-img { display: block; max-width: 100%; margin: 16px auto; border-radius: 12px; background: repeating-conic-gradient(var(--panel-2) 0 25%, transparent 0 50%) 50% / 16px 16px; }
+.pc-img.full { max-width: none; border-radius: 0; }
+.pc-viewer:has(.pc-img) { overflow: auto; }
+.pc-img:not(.full) { max-width: 100%; }
+.pc-img { display: block; margin: 16px auto; border-radius: 12px; background: repeating-conic-gradient(var(--panel-2) 0 25%, transparent 0 50%) 50% / 16px 16px; }
 
 /* ---------- History ---------- */
 .pc-hist { padding-left: 4px; padding-right: 4px; }
@@ -512,10 +546,10 @@
 
 .pc-quote {
   margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid rgba(255, 255, 255, .55); border-radius: 3px 8px 8px 3px;
-  background: rgba(0, 0, 0, .14); font-size: 13px; opacity: .92; white-space: pre-wrap;
-  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  background: rgba(0, 0, 0, .14); font-size: 13px; opacity: .92;
 }
-.pc-quote.open { display: block; }
+.pc-quote-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pc-quote.open .pc-quote-text { display: block; }
 .pc-said + .pc-quote { margin-top: 12px; }
 .pc-best { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft, rgba(79, 70, 229, .18)); font-size: 10.5px; font-weight: 650; }
 

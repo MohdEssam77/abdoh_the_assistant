@@ -48,6 +48,7 @@ KEEP = {
     "error": ("text",),
     "done": ("seconds", "steps"),
     "cloud": ("agent", "state", "url", "web", "branch", "commits", "stat", "needs", "quiet"),
+    "wait": ("text", "then", "on", "state", "clock"),
     "steps": ("run",),
     "step": (
         "n",
@@ -133,6 +134,8 @@ def chats(state: dict) -> dict:
                 "updated": c.get("updated") or 0,
                 "running": bool(c.get("running")),
                 "waiting": bool(c.get("waiting")),
+                "unread": bool(c.get("unread")),
+                "goes_on_at": c.get("goes_on_at") or 0,
                 "title_by": c.get("title_by", ""),
             }
             for c in found
@@ -175,7 +178,8 @@ def home(codoh) -> dict:
 def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
-        f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['title']}"
+        f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
+        f":{c['title']}"
         for c in home_data.get("chats") or []
     ]
     parts += [f"{x['id']}:{x['status']}:{len(x['needs'])}" for x in home_data.get("live") or []]
@@ -274,6 +278,7 @@ GETS = (
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
+    "/api/codoh/picture",
     "/api/codoh/tree",
     "/api/codoh/file",
     "/api/codoh/log",
@@ -285,6 +290,7 @@ GETS = (
 )
 ROUTES = ("auto", "steer", "side", "after", "noted", "stop")
 QUEUE_OPS = ("edit", "hold", "release", "move", "remove", "clear", "send_now", "resume")
+GO_ON = ("now", "on", "off")
 TERM_OPS = ("run", "stop", "clear", "new", "close", "script")
 
 
@@ -351,6 +357,10 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
                 folder, repo, "commit_diff", {"ref": str(q("commit")), "path": args["path"]}
             )
         return codoh.git_op(folder, repo, "diff", args)
+    if route == "/api/codoh/picture":  # a changed one, as it was and as it is
+        args = {k: str(q(k) or "") for k in ("path", "orig")}
+        args |= {"staged": q("staged") == "1", "ref": str(q("commit") or ""), "side": 1000}
+        return codoh.git_op(folder, repo, "picture", args)
     if route == "/api/codoh/tree":
         return codoh.tree(folder, str(q("rel") or ""))
     if route == "/api/codoh/file":
@@ -412,6 +422,11 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
             "send_now": lambda: codoh.queue_send_now(chat_id, entry),
             "resume": lambda: codoh.queue_resume(chat_id),
         }[op]()
+    if route == "/api/codoh/go_on":  # a used-up limit's card
+        how = str(d("how") or "")
+        if how not in GO_ON:
+            raise ValueError("Now, when the limit resets, or not by itself.")
+        return codoh.go_on(chat_id, how)
     if route == "/api/codoh/route":
         return codoh.reroute(chat_id, str(d("item") or ""), str(d("route") or ""))
     if route == "/api/codoh/side":

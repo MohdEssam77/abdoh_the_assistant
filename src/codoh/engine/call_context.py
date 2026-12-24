@@ -53,7 +53,7 @@ def _settings(data: dict, task: dict, by) -> list[str]:
     return lines
 
 
-def _now(chat, seconds: float) -> str:
+def now(chat, seconds: float) -> str:
     waiting = [i for i in chat.items if i.get("kind") == "approval" and i.get("state") == "waiting"]
     if waiting:
         ask = waiting[-1]
@@ -120,6 +120,21 @@ def conversation(items: list[dict], budget: int = BUDGET) -> str:
     return "\n\n".join(reversed(out))
 
 
+def since(chat, rev: int, chars: int) -> str:
+    """What was added or went on in the chat after `rev`, as lines: the newest that fit."""
+    lines: list[str] = []
+    for item in reversed(chat.items):
+        if item.get("rev", 0) <= rev:
+            continue
+        line = _item(item, 1500)
+        chars -= len(line)
+        if line and chars > 0:
+            lines.append(line)
+        if chars <= 0:
+            break
+    return "\n".join(reversed(lines))
+
+
 def _code(folder: Path, records: list[dict]) -> list[str]:
     """What the replies changed, the uncommitted changes and the latest commits."""
     from codoh.engine import checkpoints
@@ -162,7 +177,7 @@ def build(chat, by: str, now_seconds: float, budget: int = BUDGET) -> str:
         data = dict(chat.data)
         items = [dict(i) for i in chat.items]
         records = [dict(r) for r in data.get("checkpoints") or []]
-        head = _settings(data, dict(data.get("cloud") or {}), by) + [_now(chat, now_seconds)]
+        head = _settings(data, dict(data.get("cloud") or {}), by) + [now(chat, now_seconds)]
     talk = conversation(items, budget)
     try:
         code = _code(Path(str(data.get("folder") or "")), records)

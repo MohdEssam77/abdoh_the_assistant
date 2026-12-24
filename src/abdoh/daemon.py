@@ -12,7 +12,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import fields
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh import system_skills
@@ -254,6 +254,10 @@ class Daemon:
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
         self._pictures = None  # abdoh.pictures.Pictures, made when first needed
+        self.chat = None  # today's chat, kept for after a restart (day_chat.py)
+        self._summing = False  # the AI writes the summary of a finished day (_sum_up_days)
+        self._sum_next: float | None = None  # not before
+        self._sum_unclear: dict[date, int] = {}  # answers that were no summary
         self._last_ai_picture = None  # the latest picture made by AI (its copy), for save_picture
         self._watching = False  # the voice watch is following a reply
         self._watch_looks = None  # the watch (its generation) a look loop runs for
@@ -445,6 +449,8 @@ class Daemon:
 
     def stop(self) -> None:
         self.stop_event.set()
+        if self.chat is not None:
+            self.chat.close()  # first: what follows may take a while
         self._reopen_mic.set()  # it may be waiting for a microphone
         if self.gpu_speech is not None:
             self.gpu_speech.stop()  # a download continues next time
@@ -1786,17 +1792,26 @@ class Daemon:
         return {"ok": True, "text": text, "restart": knob.restart}
 
     def _send_file(self, arg: str) -> str:
-        """Claude: ACTION send_file (only for the phone): "" when it went, else why not."""
-        from abdoh.phone.files import FileProblem, file_to_send
+        """Claude: ACTION send_file: to the phone that asked, or to the user's phones when they
+        asked here ("send that photo to my phone"). "" when it went, else why not."""
+        from abdoh.phone.files import NO_PHONE, WAITS_THERE, FileProblem, file_to_send
 
+        here = not getattr(self.router, "phone", False)
+        service = self.phone
+        if here and (service is None or not service.phones.own()):
+            return NO_PHONE
         try:
             path = file_to_send(arg, self.cfg)
         except FileProblem as e:
             log.info("Didn't send %r to the phone: %s", arg, e)
             return str(e)
         log.info("Sending a file to the phone: %s", path.name)
-        self.bus.emit("phone_file", {"path": str(path)})
-        return ""
+        if not here:
+            self.bus.emit("phone_file", {"path": str(path)})
+            return ""
+        reachable = service.hub.reachable()
+        self.bus.emit("phone_file", {"path": str(path), "everyone": True})
+        return "" if reachable else WAITS_THERE
 
     def _clipboard_text(self) -> str:
         computer = getattr(self.router, "computer", None)
@@ -1929,6 +1944,16 @@ class Daemon:
         """Abdoh is talking, hearing you or waiting for your answer: Codoh waits to speak."""
         return not self._free_to_talk()
 
+    def with_you(self) -> bool:
+        """You're talking with Abdoh: what Codoh hears meanwhile (it listens for your answer
+        after a notice) is meant for Abdoh."""
+        return bool(
+            self._handle_lock.locked()
+            or self._recording
+            or self._your_turn
+            or self._awaiting_answer
+        )
+
     def _free_to_talk(self) -> bool:
         """Nothing else going on: no reply, nobody talking, no answer awaited, and Abdoh's last
         words have died away. (Not _hear_from: the wake-word loop moves it on every block.)"""
@@ -2057,6 +2082,8 @@ class Daemon:
         for f in fields(ClaudeConfig):
             setattr(self.cfg.claude, f.name, getattr(new.claude, f.name))
         self._use_brain(make_brain(self.cfg))  # permissions, folders, API key
+        if self.chat is not None:
+            self.chat.save()  # "Keep conversations" went on or off
         self._show_listening()  # in lessons or not (lesson_listen_seconds)
         configure = getattr(self.speaker, "configure", None)
         if configure:
@@ -2939,14 +2966,16 @@ class Daemon:
     # ----- the week's conversations (conversations.py) -----
 
     def _conversations(self):
-        from abdoh.conversations import FOLDER, Conversations
+        from abdoh.conversations import Conversations
 
-        return Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
+        return Conversations.of(self.cfg)
 
     def _keep_exchange(self, request: str, answer: str, typed: bool) -> None:
         """Your request and Abdoh's answer go into today's conversation (with memory and
         "Keep conversations" on). Never raises."""
-        if not (self.cfg.memory and self.cfg.keep_conversations) or not answer:
+        from abdoh.conversations import keeping
+
+        if not keeping(self.cfg) or not answer:
             return
         try:
             mode = getattr(getattr(self.router, "modes", None), "current", None) or ""
@@ -2957,6 +2986,60 @@ class Daemon:
                 self.bus.emit("conversations", None)  # the Memory page refreshes
         except Exception:
             log.exception("Couldn't keep the conversation")
+
+    # The summary of a finished day (day_summary.py) can wait: not right after Abdoh starts, nor
+    # while you talk with it; when no AI can answer now, half an hour later.
+    SUM_UP_AFTER = 120.0
+    SUM_UP_AGAIN = 1800.0
+    SUM_UP_SECONDS = 240.0  # the most the AI may take
+    SUM_UP_TRIES = 3  # answers that aren't a summary; then what you asked is kept instead
+
+    def _sum_up_days(self, now: float) -> None:
+        """One finished day at a time, the latest first (called every half minute)."""
+        from abdoh.conversations import keeping
+
+        if self._sum_next is None:
+            self._sum_next = now + self.SUM_UP_AFTER
+        if self._summing or now < max(self._sum_next, self._last_exchange + self.SUM_UP_AFTER):
+            return
+        if not keeping(self.cfg) or self.router.brain is None:
+            return
+        days = self._conversations().unsummarized()
+        if days:
+            self._summing = True
+            threading.Thread(
+                target=self._sum_up, args=(days[0],), name="abdoh-day-summary", daemon=True
+            ).start()
+
+    def _sum_up(self, day: date) -> None:
+        from abdoh.claude.brain import BrainError, enter_apart
+        from abdoh.day_summary import plain, summarize
+
+        def ask(prompt: str) -> str:
+            brain = self.router.brain
+            with enter_apart(brain, self.SUM_UP_SECONDS, raw=True):  # no tools, no conversation
+                return "".join(brain.stream(prompt))
+
+        kept = self._conversations()
+        try:
+            exchanges = kept.day(day)
+            summary = summarize(day, exchanges, ask)
+            if summary is None:
+                tries = self._sum_unclear[day] = self._sum_unclear.get(day, 0) + 1
+                log.warning("The AI's answer was no summary of %s (%d)", day, tries)
+                if tries >= self.SUM_UP_TRIES:
+                    summary = plain(day, exchanges)
+            if summary is not None and kept.save_summary(summary):
+                log.info("Summed up %s", day)
+                self.bus.emit("conversations", None)  # the Memory page refreshes
+        except BrainError as e:
+            log.info("Couldn't sum up %s now: %s", day, e)
+            self._sum_next = time.monotonic() + self.SUM_UP_AGAIN
+        except Exception:
+            log.exception("Couldn't sum up %s", day)
+            self._sum_next = time.monotonic() + self.SUM_UP_AGAIN
+        finally:
+            self._summing = False
 
     def _heard_unclear(self, audio: bytes) -> None:
         """You spoke after the wake word but no words came out. A soft sound, no words and no
@@ -3047,6 +3130,7 @@ class Daemon:
             ("the timers", lambda: timers is not None and timers.ring_overdue()),
             ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
             ("the first AI", lambda: self._first_ai_again(now)),
+            ("the days' summaries", lambda: self._sum_up_days(now)),
             ("the morning brief", self._brief_by_itself),
             ("the watches", lambda: self.watching.tick()),
             ("the away reply", lambda: self.away.tick()),  # a period ends at its time
@@ -5383,8 +5467,8 @@ class Daemon:
                     daemon=True,
                 ).start()
 
-    def _get_picture(self, what: str, phone: bool = False) -> None:
-        from abdoh.pictures import FOLDER, PictureError, Pictures
+    def _picture_store(self):
+        from abdoh.pictures import FOLDER, Pictures
 
         if self._pictures is None:
             self._pictures = Pictures(self.cfg.app_dir / FOLDER, ai=self._ai_picture)
@@ -5392,10 +5476,43 @@ class Daemon:
                 self._pictures.clean()
             except OSError:
                 log.debug("Couldn't clean the board's old pictures", exc_info=True)
+        return self._pictures
+
+    @staticmethod
+    def _picture_shown(what: str, found) -> dict:
+        return {"what": what, "ok": True, "src": found.data_url(), "credit": found.credit,
+                "title": found.title, "ai": found.ai, "saved": found.saved}  # fmt: skip
+
+    def _start_chat(self) -> None:
+        """Today's chat goes on where it was before a restart (the window and the phone read it
+        themselves): from now on it's kept, and its cards get their pictures back."""
+        from abdoh import day_chat
+        from abdoh.pictures import picture_lines
+
+        self.chat = day_chat.DayChat(self.cfg, self.bus)
+        self.chat.start()
+        whats = [w for text in day_chat.cards(self.chat.lines()) for w in picture_lines(text)]
+
+        def show() -> None:
+            for what in dict.fromkeys(whats):
+                shown = {"what": what, "ok": False, "error": f"A picture: {what}"}
+                try:
+                    found = self._picture_store().kept(what)
+                    if found is not None:
+                        shown = self._picture_shown(what, found)
+                except OSError:
+                    log.debug("Couldn't read a picture shown before", exc_info=True)
+                self.bus.emit("board_picture", shown)
+
+        if whats:
+            threading.Thread(target=show, name="abdoh-pictures", daemon=True).start()
+
+    def _get_picture(self, what: str, phone: bool = False) -> None:
+        from abdoh.pictures import PictureError
+
         try:
-            found = self._pictures.find(what)
-            shown = {"what": what, "ok": True, "src": found.data_url(), "credit": found.credit,
-                     "title": found.title, "ai": found.ai, "saved": found.saved}  # fmt: skip
+            found = self._picture_store().find(what)
+            shown = self._picture_shown(what, found)
             log.info("Board picture of %r: %s", what, found.credit)
             if found.ai and found.saved:
                 self._last_ai_picture = Path(found.saved)
@@ -5822,6 +5939,7 @@ class Daemon:
             voice_watch=None if listen_error else make_voice_watch(cfg),
             ducker=Ducker(),
         )
+        daemon._start_chat()
         router.computer = Computer(
             timers=Timers(announce=daemon.announce, phone_now=daemon.phone_now),
             apps=AppIndex(),

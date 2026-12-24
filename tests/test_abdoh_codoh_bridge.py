@@ -207,6 +207,10 @@ def test_codoh_says_its_own_notices_and_abdoh_repeats_none(tmp_path):
             # Abdoh says whether it is talking, so Codoh can wait
             daemon.busy_talking = True
             assert client.get("/ipc/ping")["talking"] is True
+            # and whether you talk with it: then your words aren't for Codoh
+            assert client.get("/ipc/ping")["with_you"] is False
+            daemon.with_you = lambda: True
+            assert client.get("/ipc/ping")["with_you"] is True
         finally:
             voice.close()
 

@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SHARED = ("markdown.js", "mentions.js", "replies.js", "graph.js", "logos.js", "themes.js",
-          "kept_page.js")  # fmt: skip
+          "kept_page.js", "back.js")  # fmt: skip
 
 NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone App."
@@ -89,6 +89,7 @@ class CodohPhoneApp(PhoneHTTPBase):
         self.hub = hub
         self._brains: dict[str, CallBrain] = {}
         self._call_chats: dict[str, str] = {}  # each phone's chat on a call (story 318B)
+        hub.on_told = self._told
 
     def _push_store(self):
         return self.hub.push
@@ -101,15 +102,28 @@ class CodohPhoneApp(PhoneHTTPBase):
             return answer(res, 400)
         return answer({"ok": True, "text": str(res.get("text") or "")})
 
+    def _told(self, phone_id: str, text: str) -> None:
+        """News for this phone: on a call its page says it out loud, so the call knows it."""
+        brain = self._brains.get(phone_id)
+        if brain is not None:
+            brain.told(text)
+
     def _call_turn(self, body: bytes, phone_id: str, query: dict) -> Response:
         """One thing said on a phone call: what was heard and what Codoh answers. The phone
-        speaks the answer itself, so nothing waits for the computer's speakers."""
+        speaks the answer itself, so nothing waits for the computer's speakers. Nothing said and
+        `new`: the call just started; `end`: it's over."""
         if self.manager is None:
             return error(400, desk.NO_CODOH)
         brain = self._brains.get(phone_id)
+        if str(query.get("end") or "") == "1":
+            if self._brains.pop(phone_id, None) is not None:
+                brain.close()
+            return answer({"ok": True})
         about = self._call_chats[phone_id] = str(query.get("chat") or "")  # the phone's open chat
         self.hub.codoh_sent(about, phone_id)  # what that chat needs is told to this phone
         if str(query.get("new") or "") == "1" or brain is None:
+            if brain is not None:
+                brain.close()
             brain = self._brains[phone_id] = CallBrain(
                 self.manager,
                 self.manager.ask_ai,
@@ -118,25 +132,36 @@ class CodohPhoneApp(PhoneHTTPBase):
             )
         if len(body) > MAX_VOICE:
             return error(400, "That was too long: a minute at most.")
+        brain.begin()  # its agent gets ready while you say, or the computer hears, the words
+        if not body:  # the call just started
+            return answer({"ok": True, "text": ""})
         res = self.hub.transcribe(body)
         if not res.get("ok"):
             return answer(res, 400)
         text = str(res.get("text") or "").strip()
         if not text:
             return answer({"ok": True, "text": ""})
+        opened: list[str] = []
+        brain.show = opened.append  # "open the login chat": the phone shows it
         reply = brain.respond(text)
-        return answer(
-            {"ok": True, "text": text, "reply": reply.text, "hang_up": bool(reply.hang_up)}
-        )
+        words = reply.text or " ".join(reply.sentences)
+        said = {"ok": True, "text": text, "reply": words, "hang_up": bool(reply.hang_up)}
+        return answer({**said, "chat": opened[-1]} if opened else said)
 
     def _raw(self, query: dict) -> Response:
-        """A project file as it is, every byte of it: the phone saves it."""
+        """A project file as it is, every byte of it: the phone saves it. `side`: a picture to
+        look at, as big as the phone's screen shows it."""
         folder = desk.known_folder(self.manager, str(query.get("folder") or ""))
-        got = self.manager.whole_file(folder, str(query.get("path") or ""))
+        side = str(query.get("side") or "")
+        side = int(side) if side.isdecimal() else 0
+        path, chat = str(query.get("path") or ""), str(query.get("chat") or "")
+        got = self.manager.whole_file(folder, path, side, chat)
         if not got["ok"]:
             return error(404, got["error"])
         how = f"attachment; filename*=UTF-8''{quote(got['name'])}"
         extra = {**MEDIA_SECURITY, "Content-Disposition": how, "Cache-Control": "no-store"}
+        if "data" in got:
+            return Response(200, got["data"], got["type"], extra)
         return Response(200, b"", got["type"], extra, path=got["file"], size=got["size"])
 
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:

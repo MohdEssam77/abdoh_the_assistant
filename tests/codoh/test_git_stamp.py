@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from codoh.engine import git, gitops
+from tests.codoh._helpers import codoh_world  # noqa: F401
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git isn't installed")
 
@@ -100,3 +101,21 @@ def test_the_header_counts_the_files_changes_lists(repo, tmp_path):
     status = gitops.do(repo, tmp_path, "status")
     assert len(status["staged"]) == len(status["unstaged"]) == 1 and len(status["untracked"]) == 2
     assert git.info(repo)["changed"] == status["changed"] == 3
+
+
+def test_an_edit_of_a_file_changes_shows_is_noticed(world):
+    """git's own files don't move when an editor saves a file that was changed before."""
+    repo = world.project
+    run(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("one\n", encoding="utf-8")
+    (repo / "b.txt").write_text("one\n", encoding="utf-8")
+    listed = world.codoh.git_op(str(repo), "", "status")
+    names = [f["path"] for f in listed["untracked"]]
+    look = lambda: world.codoh.git_stamp(str(repo), "", names)  # noqa: E731
+    assert names == ["a.txt", "b.txt"] and look()["seen"] == listed["seen"]
+
+    (repo / "b.txt").write_text("one\ntwo\n", encoding="utf-8")
+    assert look()["stamp"] == look()["stamp"] and look()["seen"] != listed["seen"]
+    assert look()["seen"] == world.codoh.git_op(str(repo), "", "status")["seen"]
+    assert world.codoh.git_stamp(str(repo))["seen"] == ""  # Changes isn't open
+    assert git.files_stamp(repo, ["//far/share/x.txt"]) == git.files_stamp(repo, ["gone.txt"])

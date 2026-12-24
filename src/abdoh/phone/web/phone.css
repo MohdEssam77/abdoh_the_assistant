@@ -571,7 +571,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .file-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .file-about b { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .file-buttons { display: flex; gap: 8px; }
-.file-buttons .file-button { flex: 1; }
+.file-buttons .file-button { flex: 1 0 auto; white-space: nowrap; }
 
 /* ----- the computer's screen, live (story 155) ----- */
 .live {

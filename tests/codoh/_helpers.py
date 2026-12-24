@@ -25,6 +25,7 @@ class FakeEngine:
         self.closed = False
         self.last_used = 0.0
         self.fork = False  # Fork (story 310): the manager sets it on a fork's first send
+        self.aside = False  # a copy that only talks, on a voice call
 
     def send(self, text, images=None):
         if images:

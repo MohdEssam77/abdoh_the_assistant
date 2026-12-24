@@ -66,6 +66,7 @@ _RANGES = {
     "watch_minutes": (0, 240),
     "ink_seconds": (3, 120),
     "conversation_days": (1, 30),
+    "summary_days": (30, 3650),
     "calendar_heads_up_minutes": (0, 1440),
     "duck_percent": (0, 90),
     "max_record_seconds": (3, 60),

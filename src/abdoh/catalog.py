@@ -238,7 +238,9 @@ FEATURES: list[dict] = [
         "sound instead of talking. Several at once work too: “stop the music and open WhatsApp”.",
         "say": [
             "Set a timer for 10 minutes",
+            "How long is left on my timer?",
             "Remind me at 5 to call mom",
+            "Snooze it for 10 minutes",
             "Volume 30",
             "Open Spotify",
             "Next song",
@@ -517,7 +519,8 @@ FEATURES: list[dict] = [
         "what": "Automatic goes through your AI accounts in your order. When one can't answer, "
         "Abdoh says so once (“Claude's limit is used up until 8:50 PM, so your ChatGPT plan "
         "answers until then”), the next one answers, and Abdoh goes back to the first by itself "
-        "once its limit resets. Codoh's chats move too.",
+        "once its limit resets. Codoh's chats move too; when no other plan is ready, they wait "
+        "and go on by themselves once the limit resets.",
         "say": [],
         "steps": [
             "Connect two or more AI accounts in Settings → AI.",
@@ -882,21 +885,27 @@ FEATURES: list[dict] = [
     {
         "id": "recall",
         "section": "memory",
-        "title": "A week of conversations",
+        "title": "Your earlier conversations",
         "icon": "calendar",
         "line": "“What did we talk about yesterday?”: Abdoh finds it.",
-        "what": "What you said and what Abdoh answered is kept for a week, as text on this "
-        "computer. Ask about an earlier conversation and Claude reads it back; older days are "
-        "deleted.",
+        "what": "Today's chat stays until the next morning, also when you quit Abdoh. What you "
+        "said and what Abdoh answered is kept word for word for a week, as text on this computer, "
+        "and when a day is over the AI writes a summary of it, kept for a year. Ask about an "
+        "earlier conversation and Abdoh answers from them.",
         "say": [
             "What was that recipe you told me on Monday?",
             "Yesterday we talked about my lamps, what did we decide?",
+            "What was the price of that flight we looked at last month?",
         ],
         "steps": ["Just ask about it."],
         "where": {"page": "memory", "label": "Memory → Conversations"},
         "needs": "claude",
         "setting": "keep_conversations",
-        "tips": ["Delete a day, or everything, on the Memory page."],
+        "tips": [
+            "Every day with its headline is on the Memory page: open one, search them, or "
+            "delete a day or everything.",
+            "There you also choose how long the words and the summaries are kept.",
+        ],
     },
     {
         "id": "self-edit",
@@ -945,6 +954,8 @@ FEATURES: list[dict] = [
             "Make a new chat in my portfolio folder and tell Codoh to add a dark mode",
             "Tell Codoh to run the tests too",
             "Yes, allow it",
+            "Give Codoh full access and switch it to Opus with high effort",
+            "Turn off Codoh's spoken notices",
             "What is Codoh doing?",
         ],
         "steps": [
@@ -956,8 +967,11 @@ FEATURES: list[dict] = [
         "needs": "tools",
         "tips": [
             "“Ask first” asks before every change; “Auto-edit” only before commands; “Plan only” changes nothing.",
-            "Abdoh speaks Codoh's alerts by default (Settings → Codoh (Coding App)).",
+            "Codoh says out loud when it's done or needs your OK, and hears what you answer: just "
+            "say “yes, allow it” or “now add tests”, without its window or a call.",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
+            "Abdoh can change a chat's model, mode or effort, open or rename a chat, and change "
+            "Codoh's own settings: just say it.",
             "Removing a project deletes its chats after asking; the folder and its files stay.",
         ],
     },
@@ -1090,9 +1104,10 @@ FEATURES: list[dict] = [
         "line": "Folder tree, terminal, resizable panes, file:line links, Markdown documents and voice.",
         "what": "Browse and filter your project's folder tree, click short file:line links anywhere "
         "to preview the exact line in place or open it in VS Code, and run commands directly in the "
-        "built-in project terminal. Markdown files open as documents with an outline. Drag any "
-        "pane's border to resize it, hide the chats list with Ctrl+B, dictate prompts with the "
-        "mic button, and attach or paste files and images.",
+        "built-in project terminal. Markdown files open as documents with an outline, photos as "
+        "pictures you can zoom. Select part of a file to add it to your message. Drag any pane's "
+        "border to resize it, hide the chats list with Ctrl+B, dictate prompts with the mic "
+        "button, and attach or paste files and images.",
         "say": [],
         "steps": [
             "Click Files or Terminal in the Codoh header to open the file tree or bottom terminal.",
@@ -1104,6 +1119,7 @@ FEATURES: list[dict] = [
         "needs": "tools",
         "tips": [
             "Clicking + on a file in the tree or preview attaches it directly to your message.",
+            "Selected words in a previewed file: Add to message, or Ctrl+L.",
             "Ctrl+B hides the chats list, Ctrl+` the terminal; Esc shrinks a full-window pane.",
         ],
     },

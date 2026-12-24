@@ -75,7 +75,9 @@ from abdoh.commands.matcher import (
 )
 from abdoh.commands.registry import Command, CommandRegistry
 from abdoh.commands.steps import StepRecorder
+from abdoh.computer import length_left
 from abdoh.config import Config
+from abdoh.desk import clock_text
 from abdoh.local_skills import LocalSkills
 from abdoh.steps import split_steps
 from abdoh.system_skills import CONFIRM_SECONDS, Done, Failed, Question
@@ -243,6 +245,13 @@ CLIPBOARD_NOTE = '\n\nThe user\'s clipboard contains:\n"""\n{text}\n"""'
 _LAMPS_MENTIONED = re.compile(r"\b(?:lamps?|lights?)\b")
 LAMPS_NOTE = "\n\nThe user's lamps right now (Abdoh just asked them): {lamps}."
 NOT_ANSWERING = "not answering (switched off at the wall, or not on the network)"
+# The timers and reminders that are set, for Claude, when the request talks about them or about
+# your plans ("is the pasta timer nearly done?", "what's on my list today?").
+_SET_MENTIONED = re.compile(
+    r"\b(?:timers?|remind\w*|alarms?|snooze|countdown|plan(?:s|ned)?|schedule|agenda|calendar"
+    r"|my day|to do|forget|forgotten|forgot)\b"
+)
+SET_NOTE = "\n\nTimers and reminders set in Abdoh right now (it's {now}): {what}."
 COMMANDS_FILE_ERROR = "Your commands file has an error."
 NOTHING_TO_SAVE = "I didn't just do anything I could save as a command."
 # Heard while Abdoh was talking (you talked over the reply): maybe someone else in the room, or
@@ -459,7 +468,7 @@ class Router:
         self.on_show_screen: Callable[[str], None] = lambda why: None  # ACTION show_screen
         # ACTION setting: "" when it was changed, else what to say (why it couldn't).
         self.on_setting: Callable[[str], str] = lambda arg: "I can't change my settings here."
-        # ACTION send_file: "" when it went to the phone, else what to say (why it couldn't).
+        # ACTION send_file: "" when it went to your phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
         # ACTION save_picture: "" when the latest AI picture was copied there, else why not
         self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
@@ -476,7 +485,8 @@ class Router:
         self.on_board_pdf: Callable[[], None] = lambda: None
         # ACTION mail: show | <id>: the whole email, as it looks, in the chat (story 189)
         self.on_mail_view: Callable[[dict], bool] | None = None
-        self._cards = itertools.count(1)
+        # The cards' numbers: later ones than those still in the chat from before a restart
+        self._cards = itertools.count(int(time.time()))
         self._last_turn: ClaudeTurn | None = None
         self._turn_before: ClaudeTurn | None = None
         # What Abdoh did by itself for the request being handled (steps.StepRecorder notes it).
@@ -915,7 +925,7 @@ class Router:
         # 5. Ask Claude (with the previous exchange, if this may be a follow-up)
         if self.brain is not None:
             prompt = self._with_context(original) + self._clipboard(request)
-            prompt += self._lamps_note(request)
+            prompt += self._lamps_note(request) + self._set_note(request)
             prompt = self._codoh() + prompt
             if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
                 # Live Control Mode: screenshot + elements go immediately on Turn 1
@@ -1574,9 +1584,8 @@ class Router:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
         if BOARD_PDF not in allowed:
             allowed.append(BOARD_PDF)  # what the chat (or the phone's board) shows, as a PDF
-        if self.phone:
-            if self.cfg.claude.allow_files:
-                allowed.append(SEND_FILE)  # ... and files from where Claude may work
+        if self.cfg.claude.allow_files:
+            allowed.append(SEND_FILE)  # to your phone, asked there or here: where it may work
         if self.codoh_bridge is not None:
             allowed.append(CODOH)
             allowed.append(CODOH_STATE)  # once, like the log
@@ -1611,6 +1620,7 @@ class Router:
         keeps = getattr(brain, "remembers", False)  # it knows what it said and found before
         known: list[tuple[str, str]] = []  # what its look-ups found
         looked = 0  # rounds of look-ups
+        recalled = False
         chunks = None
         failed = ""  # why the AI couldn't answer, if it couldn't
         try:
@@ -1624,10 +1634,17 @@ class Router:
                 told = next((k for k in ASKED_FOR if k in wants and k != LOOK), "")
                 if told:
                     chunks.close()
-                    allowed = [a for a in allowed if a != told]  # once
-                    ask = {RECALL: self._recall, LOGS: self._read_log, WORK: self._work,
-                           CODOH_STATE: self._codoh_state}[told]  # fmt: skip
-                    chunks = ask(brain, wants.pop(told), request, before)
+                    more = False  # each once, but a recall may lead to another day
+                    if told == RECALL:
+                        found, more = self._recall(wants.pop(told), request, first=not recalled)
+                        recalled = True
+                        chunks = brain.stream(before + found, None)
+                    else:
+                        ask = {LOGS: self._read_log, WORK: self._work,
+                               CODOH_STATE: self._codoh_state}[told]  # fmt: skip
+                        chunks = ask(brain, wants.pop(told), request, before)
+                    if not more:
+                        allowed = [a for a in allowed if a != told]
                 elif LOOK in wants or (lookups and looked < LOOKUPS):
                     chunks.close()
                     follow_up, picture = before, None if keeps else image
@@ -1713,17 +1730,19 @@ class Router:
                 if not turn.ignored:
                     self.note_exchange(turn.request, turn.answer)
 
-    def _recall(self, brain, arg: str, request: str, before: str = ""):
-        """Claude asked what was said before (ACTION recall: what | when): it's asked again,
-        with the exchanges kept that match."""
-        from abdoh.conversations import FOLDER, Conversations
-        from abdoh.recall import follow_up, split
+    def _recall(self, arg: str, request: str, first: bool) -> tuple[str, bool]:
+        """Claude asked what was said before (ACTION recall: what | when): the message it's
+        asked again with, and whether it may ask for one of the other days it's told of (only
+        the `first` time)."""
+        from abdoh.conversations import Conversations
+        from abdoh.recall import MORE, follow_up, split
 
         what, when = split(arg)
-        log.info("Claude asked to recall %r (%s)", what, when or "the whole week")
+        log.info("Claude asked to recall %r (%s)", what, when or "any day")
         self.on_activity(REMEMBERING)
-        kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
-        return brain.stream(before + follow_up(kept, what, when, request), None)
+        kept = Conversations.of(self.cfg)
+        found = follow_up(kept, what, when, request, again=first)
+        return found, MORE in found
 
     # ----- watching the screen (abdoh/watch.py) -----
 
@@ -2441,6 +2460,25 @@ class Router:
         said = [f"{s['name']}: {s['how'] if s['answers'] else NOT_ANSWERING}" for s in states]
         return LAMPS_NOTE.format(lamps="; ".join(said))
 
+    def _set_note(self, request: str) -> str:
+        """The timers and reminders that are set, for Claude, when you talk about them."""
+        if self.computer is None or not _SET_MENTIONED.search(request):
+            return ""
+        try:
+            now = self.computer.now()
+            timers, reminders = self.computer.timers.items(), self.computer.reminders.items()
+            said = [f"{t['text']} ({length_left(t['at'] - now.timestamp())} left)" for t in timers]
+            for item in reminders[:20]:
+                when = clock_text(datetime.fromtimestamp(item["at"]), now)
+                said.append(f'reminder "{item["text"]}" ({when})')
+            if rang := self.computer.rang(3600):  # "remind me again when I'm home"
+                when = clock_text(datetime.fromtimestamp(rang["at"]), now)
+                said.append(f'the {rang["kind"]} "{rang["text"]}" already rang at {when}')
+        except Exception:
+            log.debug("Couldn't read the timers and reminders", exc_info=True)
+            return ""
+        return SET_NOTE.format(now=clock_text(now, now), what="; ".join(said) or "none")
+
     def _phone_files_note(self) -> str:
         """Where the files the phone sent with this request are, for Claude."""
         if not self.phone_files:
@@ -2525,15 +2563,15 @@ class Router:
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""
-        from abdoh.conversations import FOLDER, Conversations, day_of
+        from abdoh.conversations import Conversations, day_of, keeping
 
         today = day_of(self._today())
         if self._day is None:
             self._day = []
             try:
-                if self.cfg.memory and self.cfg.keep_conversations:
-                    kept = Conversations(self.cfg.app_dir / FOLDER, self.cfg.conversation_days)
-                    self._day = [(e.at, e.you, e.abdoh) for e in kept.day(today)]
+                if keeping(self.cfg):
+                    kept = Conversations.of(self.cfg).day(today)
+                    self._day = [(e.at, e.you, e.abdoh) for e in kept]
             except Exception:
                 log.debug("Couldn't read today's conversation", exc_info=True)
         self._day = [e for e in self._day if day_of(e[0]) == today]  # a new day starts afresh

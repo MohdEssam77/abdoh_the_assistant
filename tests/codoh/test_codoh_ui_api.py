@@ -14,6 +14,7 @@ from abdoh_core.webview_util import LocalAssetServer
 from codoh import logo
 from codoh.config import CodohConfig, load_config
 from codoh.engine.manager import CodohManager
+from codoh.engine.voice import act as by_voice
 from codoh.ui.api import CodohApi, CodohUiState
 from codoh.ui.app import WEB_DIR, CodohWindow
 from codoh.ui.tray import CodohTray, icon_image, status_color, status_key
@@ -208,6 +209,16 @@ def _make_api(tmp_path: Path, **extra):
         **extra,
     )
     return cfg, mgr, voice, bus, api
+
+
+def test_a_setting_changed_by_voice_is_done_and_shown_as_on_the_page(tmp_path):
+    cfg, mgr, _voice, _bus, api = _make_api(tmp_path)
+    assert by_voice(mgr, "setting | theme | neon").said == ""
+    assert by_voice(mgr, "setting | start with windows | on").said == ""
+    assert cfg.theme == "neon" and api._autostart.installed
+    kinds = [kind for kind, _ in api.poll()]
+    assert "setting_changed" in kinds  # the page wears it now
+    assert kinds.count("settings") == 2  # and an open Settings page shows both
 
 
 # ----- Parity & boundary tests -----

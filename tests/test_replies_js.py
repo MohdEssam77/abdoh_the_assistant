@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is
 PAGE = """
 class Node { constructor(cls) { this.className = cls; this.kids = []; this.on = {}; }
   replaceChildren(...kids) { this.kids = kids; }
-  get classList() { return { toggle() {} }; }
+  get classList() { return { toggle() {}, add: (name) => { this.className += ` ${name}`; } }; }
   get text() { return this.kids.map((k) => (typeof k === "string" ? k : k.text)).join(""); } }
 const el = (tag, attrs = {}, ...kids) => {
   const node = new Node(attrs.class || "");
@@ -95,6 +95,73 @@ def test_a_message_comes_back_as_its_parts_with_their_places():
 def test_a_long_part_is_cut_and_says_so():
     got = run("const q = R.quoted('x'.repeat(4000)); console.log(JSON.stringify([q.length, q]))")
     assert got[0] == 1500 + 3 and got[1].startswith("> xxx") and got[1].endswith("x…")
+
+
+def test_a_part_of_a_file_says_where_its_from():
+    got = run(
+        "const code = 'if (a) {\\n  b();\\n\\n  c();';\n"
+        "const part = R.filePart({ path: 'src/a b.ts', from: 18, to: 21, text: code });\n"
+        "const back = R.split(R.quoted(part) + '\\n\\nWhy?')[0];\n"
+        "const one = R.filePart({ path: 'a.py', from: 7, to: 7, text: 'x' });\n"
+        "const none = R.filePart({ path: 'README.md', text: 'x' });\n"
+        "const text = 'x'.repeat(9000);\n"
+        "const long = R.quoted(R.filePart({ path: 'a.py', from: 1, to: 99, text }));\n"
+        "const place = (p) => R.placeOf(R.source(p));\n"
+        "const not = ['From the file you sent', 'It is\\nFrom the file a.py:\\nx', ''];\n"
+        "console.log(JSON.stringify([part, R.source(back.quote), back.text, place(part),\n"
+        "  one, place(one), none, R.source(none), long.length, ...not.map(R.source)]))"
+    )
+    code = "if (a) {\n  b();\n\n  c();"
+    assert got[0] == f"From the file src/a b.ts, lines 18-21:\n{code}"
+    assert got[1] == {"path": "src/a b.ts", "from": 18, "to": 21, "text": code}
+    assert got[2:4] == ["Why?", "a b.ts:18–21"]
+    assert got[4:6] == ["From the file a.py, line 7:\nx", "a.py:7"]
+    assert got[6] == "From the file README.md:\nx"
+    assert got[7] == {"path": "README.md", "from": 0, "to": 0, "text": "x"}
+    assert 6000 < got[8] < 6100  # more of a file's than of an answer's
+    assert got[9:] == [None, None, None]
+
+
+def test_the_lines_of_words_picked_in_a_document():
+    doc = (
+        "# Weather app\n\nA small [forecast](docs/a.md) for the next **seven days**.\n\n"
+        "## Getting started\n\n1. Install the `packages`\n2. Start it\n\nStart it\n"
+    )
+    asked = [
+        "forecast for the next seven days",
+        "seven days.\n\nGetting started\nInstall the",
+        "Weather",
+        "Start it",  # there twice: it can't be told which
+        "not in it",
+        "  \n",
+    ]
+    got = run(
+        f"const doc = {json.dumps(doc)};\n"
+        f"console.log(JSON.stringify({json.dumps(asked)}.map((w) => R.linesIn(doc, w))))"
+    )
+    assert [(g["from"], g["to"]) for g in got] == [(3, 3), (3, 7), (1, 1), (0, 0), (0, 0), (0, 0)]
+
+
+def test_a_part_of_a_file_in_the_box_shows_its_place_and_opens_it():
+    got = run(
+        "const opened = [], open = (p) => opened.push([p.path, p.from, p.to]);\n"
+        "const words = (text) => el('span', { class: 'words' }, text);\n"
+        "const show = (quote) => R.shownPart(quote, { el, cls: 'cx', open }, words);\n"
+        "const text = '    a {\\n\\n      b';\n"
+        "const [code, doc] = ['src/a.ts', 'README.md'].map((path) =>\n"
+        "  show(R.filePart({ path, from: 4, to: 6, text })));\n"
+        "const plain = show('an answer');\n"
+        "code.kids[0].on.click({ stopPropagation() {} });\n"
+        "r.add(R.filePart({ path: 'src/a.ts', from: 4, to: 6, text: 'a' })); type('Why?');\n"
+        "console.log(JSON.stringify([code.text, code.kids[1].className,\n"
+        "  doc.kids[1].className, plain.text, opened, rows(), r.message()]))",
+        page=True,
+    )
+    assert got[0] == "a.ts:4–6a {\n\n  b"  # without the indentation all of it has
+    assert got[1:4] == ["words cx-part-code", "words", "an answer"]
+    assert got[4] == [["src/a.ts", 4, 6]]
+    assert got[5][0] == "quote: a.ts:4–6a" and got[5][-1] == "[box] Why?"
+    assert got[6] == "> From the file src/a.ts, lines 4-6:\n> a\n\nWhy?"
 
 
 def test_the_engine_reads_the_same_parts():

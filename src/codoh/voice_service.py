@@ -9,6 +9,10 @@ Abdoh does for its own words (``POST /ipc/hold``). During live dictation, Codoh 
 while Codoh uses the microphone, and says so again every minute: Abdoh listens again by itself
 after 3 minutes without a word from Codoh (it may have crashed).
 
+After a notice Codoh hears what you answer for a few seconds ("Codoh wants to run a command. Allow
+it?" "Yes."), as a short call about that chat (`talk`: codoh/call.py). On a call the notice is said
+in the call; while you dictate it waits.
+
 What hears you is the speech model Abdoh has loaded, when it's the one Codoh would load too
 (abdohs_ears.py); otherwise Codoh's own, let go of once nobody used it for an hour.
 """
@@ -24,6 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core import download as core_download
+from abdoh_core import winaudio
 from abdoh_core.audio import devices as audio_devices
 from abdoh_core.audio import models as speech_models
 from abdoh_core.audio.live_text import LiveText
@@ -66,6 +71,9 @@ HANDOFF_TIMEOUT = 1.5
 ABDOH_WAIT_SECONDS = 20.0  # Codoh waits at most this long for Abdoh to stop talking
 ABDOH_WAIT_STEP = 0.5
 DICTATION_TICK = 0.25
+DICTATION_WAIT_SECONDS = 180.0  # a notice waits at most this long for the end of your dictation
+# After a notice: how long you have to begin your answer. To a question, or to other news.
+ANSWER_SECONDS, REMARK_SECONDS = 9.0, 6.0
 MIC_STARTS = 8.0  # seconds until a microphone is heard: a Bluetooth headset switches over first
 MIC_GONE = 2.5  # ... and between two blocks of sound: then it was unplugged, or switched off
 KEEP_MODEL_SECONDS = 3600.0  # Codoh's own speech model stays loaded this long after its last use
@@ -103,6 +111,7 @@ class CodohVoiceService:
         stt_downloader: Callable | None = None,
         on_download: Callable[[dict], None] | None = None,
         reload_devices: Callable[[], bool] = audio_devices.reload_portaudio,
+        others_recording: Callable[[], list[str]] = winaudio.others_recording,
     ) -> None:
         self.cfg = cfg
         self._ipc = ipc_client if ipc_client is not None else LocalBridgeClient("abdoh")
@@ -115,6 +124,8 @@ class CodohVoiceService:
         self._on_download = on_download
         self._reload_devices = reload_devices
         self._devices_stale = False  # something was plugged in or out since they were read
+        self._others_recording = others_recording
+        self.talk = None  # CodohCall: says a notice on a call, or hears what you answer to it
 
         self._speaker = None
         self._speaker_lock = threading.Lock()
@@ -158,8 +169,9 @@ class CodohVoiceService:
                 self._speaker = factory(self.cfg)
             return self._speaker
 
-    def _abdoh_talking(self) -> bool:
-        """Abdoh runs and is talking or hearing the user right now."""
+    def _abdoh_talking(self, what: str = "talking") -> bool:
+        """Abdoh runs and is talking or hearing the user right now. `what`: "with_you": the user
+        talks with it (Codoh's own notice doesn't count)."""
         if not getattr(self.cfg, "abdoh_bridge", True):
             return False
         try:
@@ -167,7 +179,7 @@ class CodohVoiceService:
         except Exception:
             log.debug("Couldn't ask Abdoh whether it's talking", exc_info=True)
             return False
-        return isinstance(resp, dict) and bool(resp.get("talking"))
+        return isinstance(resp, dict) and bool(resp.get(what))
 
     def _wait_for_abdoh(self) -> None:
         """Wait while Abdoh talks (at most `abdoh_wait` seconds), then speak anyway."""
@@ -195,15 +207,19 @@ class CodohVoiceService:
         self,
         text: str,
         still: Callable[[], bool] | None = None,
+        chat: str = "",
     ) -> bool:
         """Speak a short Codoh notification if voice alerts are enabled.
 
         Returns True if the notice was queued to be said (with Codoh's own voice), False if
-        muted, empty, closed, or already stale according to ``still``.
+        muted, empty, closed, or already stale according to ``still``. ``chat``: the chat it's
+        about, and what you answer to it.
         """
         sentence = str(text or "").strip()
         if not sentence or self._closed.is_set():
             return False
+        if self.talk is not None and self.talk.tell(sentence, still):
+            return True  # you're on a call: also when the alerts are off
         if not getattr(self.cfg, "voice_notify", True):
             return False
         if getattr(self.cfg, "tts_engine", "piper") == "off":
@@ -217,7 +233,7 @@ class CodohVoiceService:
                 return False
 
         self._ensure_worker()
-        self._queue.put((sentence, still))
+        self._queue.put((sentence, still, chat))
         return True
 
     def test_voice(self, text: str = "Codoh voice is ready.") -> dict:
@@ -228,11 +244,11 @@ class CodohVoiceService:
         if self._closed.is_set():
             return {"ok": False, "error": "Voice service is closed."}
         self._ensure_worker()
-        self._queue.put((sentence, None))
+        self._queue.put((sentence, None, ""))
         return {"ok": True}
 
     def stop_speaking(self) -> None:
-        """Stop current local speech and drain any queued notices."""
+        """Stop current local speech (and hearing an answer to it), drop any queued notices."""
         while True:
             try:
                 item = self._queue.get_nowait()
@@ -242,6 +258,8 @@ class CodohVoiceService:
                     break
             except queue.Empty:
                 break
+        if self.talk is not None:
+            self.talk.hush()
         with self._speaker_lock:
             speaker = self._speaker
         if speaker is not None:
@@ -302,7 +320,7 @@ class CodohVoiceService:
             try:
                 if item is _SENTINEL or self._closed.is_set():
                     return
-                text, still = item
+                text, still, chat = item
                 if still is not None:
                     try:
                         if not still():
@@ -310,6 +328,7 @@ class CodohVoiceService:
                     except Exception:
                         log.debug("Notice staleness check failed in worker", exc_info=True)
                         continue
+                self._wait_for_dictation()
                 self._wait_for_abdoh()
                 if self._closed.is_set():
                     return
@@ -324,7 +343,8 @@ class CodohVoiceService:
                     self._maybe_auto_download_piper()
                     speaker = self._get_speaker()
                     held = self._hold_others(True)
-                    speaker.say(text)
+                    if not self._talked(text, still, chat):
+                        speaker.say(text)
                 except Exception:
                     log.exception("Codoh couldn't speak notice")
                 finally:
@@ -332,6 +352,39 @@ class CodohVoiceService:
                         self._hold_others(False)
             finally:
                 self._queue.task_done()
+
+    def _talked(self, text: str, still: Callable[[], bool] | None, chat: str) -> bool:
+        """The notice was said where you can answer it: in a short call of its own, or in the
+        one you're on. False: it's still to be said."""
+        if self.talk is None:
+            return False
+        asks = still is not None or text.endswith("?")
+        seconds = ANSWER_SECONDS if asks else REMARK_SECONDS
+        if self._hears_answer(chat, asks) and self.talk.say_and_hear(text, chat, seconds, still):
+            return True
+        return self.talk.tell(text, still)
+
+    def _hears_answer(self, chat: str, asks: bool) -> bool:
+        """After this notice Codoh listens to what you answer: if you want that, no other notice
+        waits to be said, there's a speech model, and you aren't talking with others (a call, a
+        meeting: another program has the microphone)."""
+        wish = str(getattr(self.cfg, "listen_after_notice", "always"))
+        if not chat or wish == "off" or (wish == "questions" and not asks):
+            return False
+        if not self._queue.empty() or not self._can_transcribe():
+            return False
+        others = self._others_recording()
+        if others:
+            log.info("No answer is awaited: %s uses the microphone", ", ".join(others))
+        return not others
+
+    def _wait_for_dictation(self) -> None:
+        """A notice said while you dictate would be written down too: it waits."""
+        waited = 0.0
+        while self._dictation is not None and waited < DICTATION_WAIT_SECONDS:
+            if self._closed.wait(DICTATION_TICK):
+                return
+            waited += DICTATION_TICK
 
     def _notify_abdoh_mic(self, busy: bool) -> bool:
         if not getattr(self.cfg, "abdoh_bridge", True):
@@ -464,6 +517,9 @@ class CodohVoiceService:
         with self._dictation_lock:
             if self._dictation is not None:
                 return {"ok": False, "error": "The microphone is already busy."}
+
+        if self.talk is not None:
+            self.talk.hush()  # an answer to a notice was awaited: what you say now is dictated
 
         # The microphone opens first, so the first words are heard: the speech model, seconds to
         # load the first time, comes while the user talks.

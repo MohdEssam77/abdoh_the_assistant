@@ -1,12 +1,15 @@
 """codoh/gitops.py, source control in Codoh's Changes tab (ABDOH_EPIC_17.md, story 238), on
 real temporary repositories with a bare one as their remote."""
 
+import base64
+import io
 import shutil
 import subprocess
 import threading
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from codoh.engine import git as codoh_git
 from codoh.engine import gitops
@@ -113,6 +116,60 @@ def test_a_new_file_shows_all_of_it_and_an_unchanged_one_nothing(repo, tmp_path)
     assert do(repo, app, "diff", path="app.py")["text"] == "" == codoh_git.diff(repo, "app.py")
     (repo / "app.py").unlink()
     assert "-one" in do(repo, app, "diff", path="app.py")["text"]
+
+
+def test_a_changed_picture_as_it_was_and_as_it_is(repo, tmp_path):
+    app, name = tmp_path / "app", "shots/home (1).png"
+    (repo / "shots").mkdir()
+
+    def paint(color, file=name, size=(30, 20)):
+        Image.new("RGB", size, f"#{color}").save(repo / file)
+
+    def colors(**args):
+        """The colour of each version, "" where there's none."""
+        got = do(repo, app, "picture", **{"path": name, **args})
+        found = []
+        for version in (got["before"], got["now"]):
+            data = version and base64.b64decode(version["url"].split("base64,")[1])
+            image = data and Image.open(io.BytesIO(data)).convert("RGB")
+            found.append(bytes(image.getpixel((1, 1))).hex() if image else "")
+        return found
+
+    red, green, blue = "ff0000", "00ff00", "0000ff"
+    paint(red)
+    assert colors() == ["", red]  # new
+    git(repo, "add", "-A")
+    assert colors(staged=True) == ["", red]
+    git(repo, "commit", "-q", "-m", "feat: a picture")
+    paint(green)
+    git(repo, "add", "-A")
+    paint(blue)
+    assert colors() == [green, blue] and colors(staged=True) == [red, green]
+    git(repo, "commit", "-q", "-m", "fix: greener")
+    last, first = git(repo, "log", "-2", "--format=%H").split()
+    assert colors(ref=last) == [red, green] and colors(ref=first) == ["", red]
+    (repo / name).unlink()
+    assert colors() == [green, ""]  # deleted
+    git(repo, "mv", "-f", "notes.md", "notes.txt")
+    git(repo, "checkout", "-q", "--", name)
+    git(repo, "mv", name, "shots/start.png")
+    assert colors(path="shots/start.png", orig=name, staged=True) == [green, green]  # renamed
+    assert not do(repo, app, "picture", path="../x.png")["ok"]
+
+
+def test_a_changed_picture_that_cant_be_shown_says_why(repo, tmp_path):
+    app = tmp_path / "app"
+    (repo / "big.png").write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:12\n")
+    (repo / "bad.tif").write_bytes(b"nothing a picture has")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "feat: pictures")
+    noise = Image.effect_noise((1500, 1000), 90)
+    noise.save(repo / "big.png")
+    got = do(repo, app, "picture", path="big.png", side=1000)
+    assert "Git LFS" in got["before"]["error"]
+    assert got["now"]["size"] == (repo / "big.png").stat().st_size > 1_000_000
+    assert got["now"]["url"].startswith("data:image/jpeg") and len(got["now"]["url"]) < 900_000
+    assert "Couldn't read" in do(repo, app, "picture", path="bad.tif")["now"]["error"]
 
 
 def test_file_names_in_any_language(repo, tmp_path):

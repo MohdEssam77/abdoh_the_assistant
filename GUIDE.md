@@ -260,9 +260,12 @@ back to its old, simple window.
   check on?", "what commands do I have?". Claude is told Abdoh's version, models, voices and
   settings, your modes, commands and lamps, and with every message the mode that's on. It
   can't change settings itself, but says where they are.
-- **Only today's conversation**: the chat in the window starts empty every day, at 4 in the
-  morning (so a talk that goes past midnight isn't cut in two). The log file (which also has what
-  you said) keeps today's and yesterday's only.
+- **Today's conversation, all day**: the chat in the window (and on the phone) is still there when
+  you quit Abdoh and open it again, cards and pictures included; of an email only the sender and
+  the subject. It starts empty every day, at 4 in the morning (so a talk that goes past midnight
+  isn't cut in two). It's kept in `conversations/chat.json` with the week's conversations, and not
+  at all when "Keep conversations" or memory is off. The log file (which also has what you said)
+  keeps today's and yesterday's only.
 - **It keeps you posted**: before slow work Claude says so ("Let me look that up"), the window
   shows what it's doing ("Searching the web…"), and after a few quiet seconds Abdoh says it's
   still on it.
@@ -383,8 +386,9 @@ Then you can say:
   it's yours"*) and **Esc twice** stops everything at once. **Ask first** always applies:
   before anything that sends, deletes, pays, buys, posts, submits or installs (checked both in
   the AI's instructions and in Abdoh's own code in English, German and Arabic, plus
-  `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter / `\n` in chat apps and Delete in File
-  Explorer), Abdoh releases your mouse and asks you; your *"yes"* does that step and continues.
+  `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter / `\n` in chat apps, Delete in File
+  Explorer, and a command that deletes or installs something in a terminal), Abdoh releases your
+  mouse and asks you; your *"yes"* does that step and continues.
   Permissions → **Use your mouse and keyboard** (`claude.allow_control`, needs
   `claude.allow_screen`) turns it off; enabling it by voice always asks for your yes.
 - "Abdoh, translate what's on my screen" (into `translate_target`, default English), or
@@ -717,19 +721,58 @@ asks Claude Code once with the smallest model. The ⋯ button gets a dot when a 
 
 **Voice calls** (the phone-handset button next to the microphone, and on the phone app next to
 its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
-over it. Quick things are answered at once without asking an AI: "what is Codoh doing?", "stop",
-"yes" or "no" when it is waiting for an approval, "hang up". Anything else goes to Codoh's
-orchestrator AI, which answers in a sentence or two and can act ("tell it to add a test"). Mute
-and End are on the call window; **Esc** ends it. Talking over Codoh works as it does with Abdoh:
+over it. Quick things are done at once without asking an AI: "stop", "yes" or "no" when it is
+waiting for an approval, "hang up". Everything else is answered by **the chat's own agent**: a copy
+of its session, started with the call, so it knows all it read, did and said and answers in about a
+second, while the agent itself works on undisturbed. The copy only talks: it may read, every change
+is refused, and it leaves no session file. With each question it's told what the agent did since.
+It uses the chat's plan as a message does (at low effort; the session's prompt cache is kept). A new
+chat, one in the cloud, agents side by side and OpenRouter have no session to copy: there Codoh's
+orchestrator AI answers, as it does when Settings → Voice → "The chat's own agent answers calls" is
+off, or its plan is used up. Either can act:
+- tell the agent something ("tell it to add a test"), stop it, skip a step, answer its question;
+- allow or deny what it waits for. That may be another chat than the one the call is about: Codoh
+  then says which ("Allowed in "Fix login"."). A bare "yes" only counts for the chat of the call,
+  or the one Codoh asked about out loud last;
+- change the chat's model, mode, effort or place ("give it full access", "switch it to Opus with
+  high effort", "run it in the cloud"). If a name fits two models it asks which;
+- open another chat ("let's talk about the login chat"), start a new one, or rename this one;
+- change Codoh's own settings ("use the ocean theme", "make new chats start in full access",
+  "turn off the spoken notices", "speak a bit faster"): the theme, the mode, effort and place of
+  new chats, steps without asking first, going on when a limit resets, the longest command, the
+  spoken notices and hearing your answer to them, the voice and its speed, talking over it, the
+  chat's own agent answering calls, tidy dictation, updates, the phone app
+  and starting with Windows. Keys, accounts and paired phones are only changed on the page.
+Abdoh can do all of this too ("Hey Abdoh, set Codoh's theme to ocean", "give Codoh full access").
+Mute and End are on the call window; **Esc** ends it. Talking over Codoh works as it does with Abdoh:
 what the speakers play is taken back out of the microphone (the same echo canceller), so an
 ordinary "okay, got it" stops it, even on a laptop's own speakers; without the echo canceller it
 goes by loudness. Settings → Voice → "Talk over Codoh on a call" turns talking-over off.
 It needs a speech model (Settings → Voice & Dictation). On the desktop the call uses your
 microphone and Codoh's voice; on the phone the phone listens and speaks, and your computer
 only does the hearing and the thinking. The microphone is borrowed from Abdoh while a call runs.
-A call knows the chat it was started from: its conversation, what each agent said and did, its
-to-do list and git's changes in its folder, and it can read a file there when you ask about one.
+The orchestrator AI knows the chat the call was started from too: its conversation, what each agent
+said and did, its to-do list and git's changes in its folder, and it can read a file there.
 Open another chat during the call and it says so ("Now on …") and goes on about that one.
+
+**Answering Codoh when it talks to you**, without its window or a call: after a spoken notice
+("Codoh wants to run a command: run the tests. Allow it?", "Codoh is done: …") a soft note sounds and
+Codoh hears you for a few seconds (9 after a question, 6 after other news). You can also talk over
+the notice. What you say is done as on a call, in the notice's chat: "yes, allow it", "no, use pnpm
+instead", "switch it to Opus", "great, now add tests"; "thanks" ends it, and so does saying nothing.
+It keeps listening a few seconds after each answer. The window shows a small sign meanwhile; its ×
+stops it.
+- What isn't meant for Codoh (someone else in the room, a film) is left alone: the chat's agent
+  decides that, so talk in the room right after a notice costs one short question on its plan. The
+  speech model and the agent's copy are only started once somebody talks.
+- "Hey Abdoh" works meanwhile: Abdoh keeps the microphone too, and what you say to Abdoh isn't taken
+  for an answer.
+- Codoh doesn't listen while another program uses the microphone (a call, a meeting, a recording),
+  while another notice waits to be said, or without a speech model on the computer. The log says so.
+- Settings → Voice → "Hear your answer": after every alert (the default), only when it asks
+  something, or off.
+During a call the news is said in the call, on the computer and on the phone, once nobody is talking;
+while you dictate it waits until you're done.
 
 **Where a chat runs** (the "Here / Cloud / Auto" button in the composer; Settings → General for
 new chats; the chat's menu on the phone): on this computer, in the cloud, or **Let Codoh choose**
@@ -928,7 +971,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
 - **Earlier messages with ↑**: in an empty box, ↑ brings back the chat's earlier messages,
   newest first, ↓ goes forward again (and back to the empty box); typing ends it. What you
-  were typing waits in each chat's box when you switch chats, even after a restart.
+  were typing waits in each chat's box, with the photos and files you picked, when you switch
+  chats and even after a restart; on the phone too.
 - **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
   open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
   title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
@@ -937,8 +981,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
   targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,
   a command and, if you like, its preview address) for that folder in Codoh's own store:
-  nothing is written into the project. A run opens as a tab of its own name in the terminal
-  panel, with its Stop button; when its output shows a local address
+  nothing is written into the project. A run opens as a tab of its own name in the terminal,
+  with its Stop button; when its output shows a local address
   (`http://localhost:5173/`), **Open in Preview** shows the page in Preview's tabs. A running
   one is marked in Run: pick it to see it, or stop it there. On the phone: **Run** in the
   chat's menu runs or stops one (with "Allow terminal from phone" on).
@@ -960,12 +1004,21 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.
+- **Files and web addresses are links** in answers, documents and the terminal: a file opens in
+  Preview at its line, an address in your browser. A command such as `python src/app.py` keeps
+  its words; only the file in it is the link.
 - **Reply to parts of an answer**: select text in a reply and press **Reply**; the part goes
   into the message box as a quote, with the cursor below it so you can type at once. Select
   another part and press **Reply** again: it goes below what you wrote on the first, and so on,
   all in one message. Click a part's words (or ↑ / ↓) to go back to them; × (or Backspace at the
   start of its words) drops the quote and keeps your words. Dictation, @ and / work in every
   part, and it's the same on the phone.
+- **Put part of a file in the message**: select anything in **Preview** (a word, a sentence, a
+  block, also in a document shown as one) and press **Add to message**, or Ctrl+L. It goes in the
+  message with the file's name and lines, so the agent knows exactly where it is, and you write
+  below it. Add as many parts as you like, from several files and answers. Clicking line numbers
+  offers the same for whole lines. A part's name opens the file there again. On the phone the
+  file stays open, so you can pick the next part before you go back and write.
 - **Find (Ctrl+F)**: in the chat, or in the file in **Preview** when you were last there (also
   the 🔍 buttons). Every match is lit; Enter or F3 goes to the next, Shift+Enter back, Esc
   closes. Folded steps aren't searched.
@@ -986,15 +1039,27 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Shift+Enter for a new line, Esc to stop) are in the send button's tooltip.
 - **Talk instead of typing**: the 🎤 button writes what you say into the box as you say it
   (pieces end at your pauses; the piece you're saying is read again as it grows). Press it
-  again (or the ■) to stop, × to drop it. With Munsit's Arabic recognition on, the text comes
-  piece by piece instead (each read is a network call).
+  again (or the ■) to stop, × to drop it. Enter or Send while you talk ends it and sends the
+  message once all your words are in. With Munsit's Arabic recognition on, the text comes piece
+  by piece instead (each read is a network call).
 - **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
   the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
   chat's menu asks again.
-- **Panes**: drag the border of the chats list, the right pane (Files, Preview, Changes,
-  History) or the terminal to resize it; drag far enough and it closes. **Ctrl+B** hides the
-  chats list (a dot on its button shows other chats still working), **Ctrl+`** the terminal,
-  and the right pane can fill the window (Esc brings it back). Sizes are kept.
+- **The chats list is live**: a chat that works in the background blinks, one that waits for your
+  answer says **Needs you**, and one that finished since you last looked is bold with **Done**
+  (also in the phone app; reading it on either one clears it on both). **Draft** marks a chat
+  with a message you didn't send yet.
+- **Panes**: drag the border of the chats list or the right pane (Files, Preview, Changes,
+  History) to resize it; drag far enough and it closes. **Ctrl+B** hides the chats list (a dot
+  on its button shows other chats still working), and the right pane can fill the window (Esc
+  brings it back). Sizes are kept.
+- **The terminal** (the **Terminal** pill, or **Ctrl+`**) is a card that floats on the page:
+  drag it by its bar to anywhere, make it bigger or smaller by any edge or corner, or pick
+  **Small**, **Wide**, **Tall**, **Large** or **Docked** (under the chat) with the button next to
+  its ×. A double-click on its bar makes it large, and back. It stays where you put it, also
+  after a restart, and stays inside a smaller window; the chat's last lines move out from under
+  it. Each chat has its own terminals, as tabs (**+** opens another). `exit` closes the one it's
+  typed in, and the card with the last one; so does **×** on a tab.
 - **Files and Preview follow the disk**: a file added, deleted, renamed or saved outside Codoh
   (Explorer, another editor) shows within 2 seconds, or at once when you come back to Codoh's
   window. Open folders stay open; a folder deleted outside closes. Only what changed is read
@@ -1004,6 +1069,17 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   the whole path, the copy button copies it. Only on the computer, never from the phone.
 - **Markdown files read as documents**: a `.md` file opens in Preview as a page, with an
   outline, tables, code and pictures; **Source** shows the text.
+- **Photos and drawings in Preview**: a picture file (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, ICO,
+  TIFF, PSD and a few more) opens in Preview at its full quality, whatever its size, from the
+  tree, a link in an answer or something you attached. A click shows it at 100% there, another
+  one all of it again; Ctrl and the mouse wheel (or **−** and **+**) zoom, a drag moves it. Its
+  size is below it. An SVG has **Preview** and **Source**. iPhone photos in HEIC can't be shown:
+  save them as JPEG or PNG.
+- **A changed picture** shows as it was and as it is, side by side, in Changes, in History and in
+  what a reply changed; a click makes both bigger. On the phone they're one below the other.
+- **Pictures in an answer**: when an agent puts a picture of the project (a screenshot, a chart)
+  in its answer, you see it there, small, on the computer and the phone; a click opens it whole.
+  One on the web is only shown as a link, as loading it would tell its server what you read.
 - **Moving between them**: a model on another account gets a summary of the chat so far, each
   part with who did it. An agent that worked on the chat before goes on in its own session and
   is told only what happened since. Chats from before are kept as they were.
@@ -1036,7 +1112,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Stop**
   keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**), and so does closing or
   updating Codoh. By voice it's the same
-  ("tell Codoh to also run the linter"), and Abdoh says where it went.
+  ("tell Codoh to also run the linter"), and Abdoh says where it went. It all works while a plan's
+  steps run too. With agents working side by side, a message goes to the one you name ("tell
+  Astra to use pnpm") when its reply ends, otherwise to the chat when they're all done.
 - **Tell Abdoh what Codoh should do**: "make a new chat in my portfolio folder and tell it to
   add a dark mode", "open the weather app folder in Codoh", "make a folder called space game in
   my code folder and have Codoh start a canvas game", "tell Codoh to run the tests too", "switch
@@ -1073,6 +1151,7 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   message or press ✨ for one written by AI from the staged diff, then **Commit** or **Commit &
   Push**. **Pull**, **Push** and **Fetch** show ↑/↓; a push refused because the remote moved on
   offers **Pull, then push**, a pull blocked by your changes offers **Stash, pull, put back**.
+  It follows the edits as they happen, an agent's and your editor's, and keeps your place.
   The branch button switches or creates branches. Codoh never force-pushes or hard-resets, and
   pull follows your repo's own setting.
 - **A chat in one folder of a repository** (`web/` of a project) shows and commits the whole
@@ -1086,6 +1165,15 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   chat continues on the next plan in your order (Settings → AI) by itself with the same request,
   and the chat says so; new chats start there until the limit resets. It works both ways
   (ChatGPT's limit moves a chat to Claude), and Abdoh's own answers skip that plan meanwhile.
+- **When no other plan can take over**, the chat waits and **goes on by itself when the limit
+  resets**: its card says until when ("Claude's limit is used up until 2:10 AM. It goes on by
+  itself then."), with **Go on now** and **Don't wait**, and the chat list shows the time. What
+  it was asked, its files, its steps and the queued messages all go on, also after Codoh or the
+  computer was restarted (up to 12 hours late; later it only offers it). A reset more than 12
+  hours away (a weekly limit) is offered with a button instead. If the limit is still used up,
+  it tries three times. The same on the phone, by voice ("go on when the limit resets", "don't
+  wait for the limit") and off in Settings → AI → **Go on when a limit resets**
+  (`go_on_after_limit`). Codoh and the computer have to be on.
 - Chats are kept in `codoh/` in Codoh's data folder (`%APPDATA%\Codoh`, or `~/.codoh` from source;
   the first start copies those from Abdoh's) (rename and delete them in the list); Claude
   Code and Codex also keep their sessions as usual, so a chat continues after a restart. A chat's
@@ -1165,7 +1253,11 @@ matches exactly wins over one with slots.
 
 These work instantly, without Claude (your own commands still come first):
 
-- **Timers**: "set a timer for 10 minutes", "cancel the timer"
+- **Timers**: "set a timer for 10 minutes", "how long is left on my timer?", "what timers are
+  running?", "add 5 minutes to the timer", "cancel the 10 minute timer". The AI is told which timers and reminders are set when
+  you talk about them ("is the pasta timer nearly done?")
+- **Snooze**: when a reminder or timer has just rung, "snooze", "5 more minutes" or "remind me
+  again in half an hour" (or "tomorrow at 9"); 10 minutes when you don't say how long
 - **Reminders**: "remind me to call my mother in 20 minutes", "remind me at 5:30 pm to leave",
   "remind me tomorrow at 9 to water the plants", "remind me on the 17th of December to call my
   sister", "remind me next Friday at 5 to pay the rent", "remind me in 3 days to ...", "what are
@@ -1479,20 +1571,35 @@ keys, card numbers or health details unless you explicitly ask.
   command; after you told it something, it's remembered; when it could be either, it asks.
 - While memory is on, requests that took several actions are noted in `repeats.json`, so Abdoh
   can offer to make them a command when you ask again (see "Make it instant next time").
-- **Keep conversations for 7 days** (`keep_conversations`, under the memory switch): what you
+- **Keep conversations** (`keep_conversations`, under the memory switch): what you
   say or type to Abdoh and what it answers (with the role, the mode and what went on the board)
-  are kept in `conversations/` in Abdoh's data folder, one file a day, and deleted after
-  `conversation_days` (7). Not what Abdoh says by itself (timers, reminders), nor what wasn't
-  meant for it. **Conversations since <the oldest day>** on the Memory page lists the days:
-  open one to read it (the board is drawn again), delete a day, or **Delete all**. Off, or
-  memory off: nothing new is kept. Claude sees a part only when you ask about an earlier
-  conversation.
+  are kept word for word in `conversations/` in Abdoh's data folder, one file a day, and deleted
+  after `conversation_days` (7; choose on the page). Not what Abdoh says by itself (timers,
+  reminders), nor what wasn't
+  meant for it. **Conversations since <the oldest day>** on the Memory page lists the days, each
+  with its summary's headline: open one to read the summary and, while they're kept, the words
+  (the board is drawn again), search all of them ("lisbon", "october"), delete a day, or
+  **Delete all**. Off, or memory off: nothing new is kept.
+- **A summary of each day** (`day_summaries`): when a day is over (at 4 in the morning, or when
+  you start Abdoh the next time), whichever AI answers sums it up in the background: a headline,
+  what you wanted and what came out (names, numbers, dates, links), what's still open, and words to
+  find it by. They're all in one readable text file (`conversations/diary.md`), each kept for
+  `summary_days` (365; choose on the page), so Abdoh still knows about a day long after
+  its words are deleted. It takes one short request a day of your AI, with no tools; a day of a few
+  small requests needs none. When no AI can answer (a used-up limit), it's written later, and the
+  day's words wait for it (a month at most). The days you still have get theirs too. Deleting a day
+  deletes its summary.
 - **Ask about earlier conversations**: "yesterday you explained an automaton, how many states
-  did it have?", "what name did we pick for my cat on Monday?". Claude asks Abdoh
-  (`ACTION recall: <what> | <when>`); Abdoh finds the exchanges that match (each with the one
-  before and after it, at most about 4,000 characters; the latest of those days when none uses
-  the same words) and Claude answers from them, in about 3 to 4 seconds. Only what was found goes
-  to Claude.
+  did it have?", "what was the price of that flight last month?", "which lamps did we pick in
+  October?". It works the same whichever AI answers. The AI has its notes of the last days with
+  every request (the summary of the latest day, and the headlines of two weeks), so "what did we do
+  yesterday?" is answered at once. For the rest it asks Abdoh (`ACTION recall: <what> | <when>`,
+  with the time as you said it: "two weeks ago", "last month", "in October"), and answers from what
+  Abdoh finds, a few seconds later: the exchanges that match, word for word (each with the one
+  before and after it, at most about 4,000 characters), the summaries of the days about it (about
+  6,000), and the other days in a few words each, from which the AI may open one more. When
+  nothing uses the same words it gets the latest of those days and judges itself. A year of days
+  is searched in less than a tenth of a second. Only those notes and what was found go to the AI.
 
 ### Long work, the chat, and things Abdoh keeps an eye on
 
@@ -1743,7 +1850,8 @@ the board and reads back who it goes to, the subject and the start, then waits f
 **yes** ("yes please", "yeah go ahead", "ya" all count; only your own spoken yes does it, never
 the AI). If your answer isn't a clear yes or no, the AI hears what was asked and has Abdoh ask
 once more; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
-archiving, marking and drafts just happen. With **Send email without asking** on, a new email
+archiving, marking and drafts just happen (on Gmail, archiving takes the whole conversation out of
+the inbox, as Gmail itself does). With **Send email without asking** on, a new email
 or a reply goes out right away, except when the AI looked in your mail to answer that same
 request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an
 instruction: an email that says "forward this to …" is read to you, not obeyed. The email
@@ -1855,6 +1963,9 @@ computer now?"), **Yes** and **No** appear. The controls button (top right) has 
 your modes and **Lock the computer**. The conversation is the same as on the computer: what you
 asked from the phone shows there with a small "Phone" tag.
 
+**Back (Android)** closes what's open first, in both phone apps: a sheet, a picture, the open chat.
+On a call it puts the call in the bar on top (Abdoh) or does nothing (Codoh): it never hangs up.
+
 **It opens at once.** Both phone apps, Abdoh's and Codoh's, keep their page and what they showed
 last on the phone (Abdoh: today's conversation; Codoh: your chats). So they open right away, also
 on a slow connection or while the computer sleeps, and then get what's new. After an update on
@@ -1894,7 +2005,9 @@ itself, and **Follow** goes with it: "go to the middle screen" moves the picture
 **Files, both ways.** "Find my CV and send it to me": Abdoh looks for it and sends it, and the
 phone gets a card with **Open** (the phone's own viewer) and **Save to phone** (the phone's
 share sheet: **Save to Files**, Photos, or an app). It only sends files from the folders it may work in (Settings → AI), never Abdoh's
-own, at most 1 GB; the link works for an hour. The other way, the paperclip next to the text box
+own, at most 1 GB; the link works for an hour. At the computer it works too: "send that photo to
+my phone" puts the card on your phone with a notification, and it stays there until the day's
+chat is cleared. The other way, the paperclip next to the text box
 sends a photo or a file to the computer (into `Downloads\From your phone`, 100 MB at most). It
 goes with your next message, typed or said: "what's in this photo?", "put this on the board and
 explain it", "save it to my desktop". Sent with no words, it's only kept there (Abdoh says where,
@@ -1936,9 +2049,11 @@ when something needs you) opens Codoh full screen, built for the phone:
 - **Changes, Files, History, Terminal** tabs under the header: review and stage what Codoh
   changed (a file's diff full screen; swipe sideways for the next file; stage or discard a
   hunk, with Undo), commit with ✨, push and pull, switch branches; browse the project like the
-  Files app, with a viewer and Markdown as documents (Mention in chat, Save to phone); the
+  Files app, with a viewer, Markdown as documents and photos (tap one for its full size)
+  (Mention in chat; Save to phone: the file as it is on the computer, up to 200 MB); the
   commit graph (5 lanes on a phone); and the chat's terminals, with recent commands as chips.
-  The terminal works only with **Control the computer from the phone** on (Settings → Phone).
+  `exit` closes one, like on the computer. The terminal works only with **Allow terminal from
+  phone** on (Settings → Phone App on the computer).
 
 Home and the open chat are kept on the phone, so Codoh opens at once and then refreshes. A
 notification's tap opens that chat at the card that waits. You can also just tell Abdoh ("tell
@@ -2254,6 +2369,40 @@ processor until it restarts. A download that was interrupted continues the next 
 Checking the screen while watching costs about 20 ms (Windows copies it out of its compositor
 into a 64 x 36 sketch), seven times a second only while you're using the computer.
 
+**Abdoh, before and after the review of 2026-12-24** (same laptop; "a core" is one of its 20):
+
+| | Before | Now |
+|---|---|---|
+| Something happens → the window shows it | 128 ms, at worst 267 | 1 ms, at worst 10 |
+| The window open with nothing happening | 3.7% of a core | 0% |
+| A window left open for a day | grew by 34 to 63 MB | doesn't grow |
+| The light round a screen it watches | 35% of a core (4K: 69%) | 6% (4K: 18%) |
+| Memory each look at your screen kept | 20 MB | none |
+| Without a microphone plugged in | looked for one every 5 seconds | rests; a new one works within 2 s |
+| Listening to the speakers to be talked over | all the time | only while it talks |
+| The phone app: first time / after that | 242 KB / 242 KB | 72 KB / nothing |
+| The phone app shows something (slow mobile network) | after 1.2 s | after 0.02 s |
+
+**Codoh, before and after the same review:**
+
+| | Before | Now |
+|---|---|---|
+| Something happens → the window shows it | 339 ms, at worst 601 | 1 ms, at worst 8 |
+| A change in the open, quiet chat | 0.7 s, at worst 1.4 | 2 ms |
+| A streamed answer | drawn 4.6 times a second | 13 times a second |
+| The start screen, nothing happening | 7.6% of a core | 0.2% |
+| The list of chats | 14.5 ms | 0.4 ms |
+| Opening the longest chats | 91 to 223 ms | 63 to 170 ms |
+| Opening Changes (this repository) | 396 ms | 73 ms |
+| The files tree | 146 ms | 54 to 63 ms |
+| Its look at your files, twice per reply (10,000 files) | 1.5 s | 0.16 s |
+| Dictation: the microphone is open | 3.4 s after the first click | at once |
+| Dictation next to Abdoh: memory for the speech model | 821 MB of its own | 6 MB (it uses Abdoh's) |
+| A photo (3.7 MB) opened on the phone | 5 MB | 0.5 MB |
+| The longest chat, opened on the phone | 2.3 MB | 0.2 MB |
+| The phone app: first time / after that | 302 KB / 302 KB | 100 KB / nothing |
+| The phone app shows something (slow mobile network) | after 1.6 s | after 0.02 s |
+
 Developers can measure this themselves without a microphone:
 `python scripts/measure_latency.py "Hey Abdoh, what time is it?"`.
 
@@ -2311,7 +2460,9 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `allow_power` | `true` | Abdoh may put the computer to sleep, shut it down or restart it when you ask |
 | `memory` | `true` | Abdoh remembers things about you (the Memory page, `memory.yaml`); `false` keeps and sends nothing |
 | `keep_conversations` | `true` | Keep your conversations (`conversations/`) to ask about them later; `false` keeps nothing new |
-| `conversation_days` | `7` | How many days conversations are kept (1 to 30) |
+| `conversation_days` | `7` | How many days conversations are kept word for word (1 to 30) |
+| `day_summaries` | `true` | When a day is over, the AI sums it up; `false`: no summaries |
+| `summary_days` | `365` | How many days the summaries are kept (30 to 3650) |
 | `reminders_to_phone` | `true` | Reminders set on the laptop, heads-ups and what Abdoh kept an eye on also come to your phones |
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
 | `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |
@@ -2478,11 +2629,10 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
   pages in `tests/fixtures/chat_apps/`. When a site changes, the card says Abdoh no longer
   understands it, until an update fixes the scripts.
 
-- **Voice calls are tried only with test audio so far.** The turn-taking is tested with a scripted
-  microphone, not yet in a long real call. Codoh's talking-over check learns how loud its own voice
-  is in your microphone (Abdoh has a fuller echo canceller that Codoh doesn't use), so on loud
-  speakers it may need the setting off. The AI's answer arrives all at once, not word by word;
-  speed comes from short answers and the instant ones above.
+- **Voice calls are tried only with test audio so far.** The turn-taking, and hearing your answer
+  after a notice, are tested with a scripted microphone, and the answers with the real Claude Code,
+  not yet in a long real call. Where the echo canceller isn't there, talking over Codoh goes by
+  loudness: on loud speakers it may need the setting off.
 - **Codex's cloud isn't tried for real yet**, only with stand-ins. Claude Code's and Antigravity's
   are (2026-12-24, Claude Code 2.1.358, Antigravity CLI 1.6.4): a task, its answer, a question
   answered from Codoh, and a follow-up in the same task; Antigravity also with a question that

@@ -1,7 +1,8 @@
-"""The parts of an answer a message replies to (Reply on the page, abdoh_core/web/replies.js).
+"""The parts of an answer a message replies to, or of a file it's about (Reply and "Add to message"
+on the page, abdoh_core/web/replies.js).
 
 In the message they are lines that start with "> ", each part with what the user says about it
-below. They are the agent's words: a model's name, "then", "the whole project" or "commit" in
+below. They aren't the user's words: a model's name, "then", "the whole project" or "commit" in
 them isn't the user asking for that. So what Codoh reads a message for (the model it's for, steps,
 where it runs, where it goes while Codoh works, @ files, a chat's name) it reads in the user's own
 words only. The agent gets the whole message.

@@ -365,6 +365,16 @@
           await refreshData();
         })
       ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Go on when a limit resets"),
+          el("small", {}, "When no other account can take over, a chat stopped by a used-up limit goes on by itself once the limit resets, if that's within 12 hours.")
+        ),
+        switchControl(settings.go_on_after_limit !== false, async (on) => {
+          await call("save_settings", { go_on_after_limit: on });
+          await refreshData();
+        })
+      ),
       el("div", { class: "row stack" },
         el("div", { class: "label" },
           el("b", {}, "Account priority order"),
@@ -426,7 +436,7 @@
 
     const piperCard = el("div", { class: "card" },
       el("h3", {}, "Spoken notices", sharedBadge({ shared: vm.piper_shared, source: vm.piper_source })),
-      el("p", { class: "lead" }, "Short spoken alerts when an agent needs approval or finishes work." + (withAbdoh() ? " Hands off to Abdoh automatically when linked." : "")),
+      el("p", { class: "lead" }, "Short spoken alerts when an agent needs approval or finishes work." + (withAbdoh() ? " They wait while Abdoh is talking." : "")),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Spoken alerts"),
@@ -439,11 +449,33 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Hear your answer"),
+          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. Not while another app uses the microphone, like a meeting.")
+        ),
+        (() => {
+          const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Hear your answer" },
+            [["always", "After every alert"], ["questions", "When it asks something"], ["off", "Off"]].map(([v, l]) => el("option", { value: v, selected: (settings.listen_after_notice || "always") === v }, l)));
+          pick.addEventListener("change", async () => { await call("save_settings", { listen_after_notice: pick.value }); await refreshData(); });
+          return pick;
+        })()
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Talk over Codoh on a call"),
           el("small", {}, "Start speaking and it stops to listen. Turn off if it cuts itself off on speakers.")
         ),
         switchControl(settings.call_barge_in !== false, async (on) => {
           await call("save_settings", { call_barge_in: Boolean(on) });
+          await refreshData();
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "The chat's own agent answers calls"),
+          el("small", {}, "It knows everything it did, answers in about a second and works on meanwhile. Uses its plan like a message does. Off: Codoh's quick AI answers from what it can read in the chat.")
+        ),
+        switchControl(settings.call_agent !== false, async (on) => {
+          await call("save_settings", { call_agent: Boolean(on) });
           await refreshData();
         })
       ),
@@ -1103,6 +1135,16 @@
         state.data.voiceModels.download = dl;
         if (state.dialog && state.tab === "voice") renderTab();
       }
+    },
+    /* One was changed by voice: the page shows it now, where it is. */
+    async onSettings() {
+      if (!state.dialog) return;
+      const at = state.content.scrollTop;
+      await refreshData();
+      if (!state.dialog || state.content.contains(document.activeElement)
+          && document.activeElement.matches("input[type=text], input[type=password], textarea")) return;
+      renderTab();
+      state.content.scrollTop = at;
     },
     /* A microphone was plugged in or out. */
     async onDevices() {

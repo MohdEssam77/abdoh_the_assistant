@@ -2,7 +2,8 @@
 
 Runs commands asynchronously inside the chat's project folder (maintaining a working
 directory across ``cd`` commands), streams output lines into a bounded buffer, and
-supports cooperative stop/clear/close without spawning a console window.
+supports cooperative stop/clear/close without spawning a console window. ``exit`` closes the
+terminal it's typed in, like in any other.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ MAX_LINE_CHARS = 4000
 MAX_TABS = 8
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 _CD_ONLY = re.compile(r"^(?:cd|chdir|set-location|sl)(?:\s+(.*))?$", re.I)
+_EXIT = re.compile(r"\s*exit(?:\s+-?\d+)?\s*;?\s*", re.I)
 
 
 def _strip_ansi(text: str) -> str:
@@ -331,6 +333,14 @@ class TerminalManager:
                 "terminal": created.summary(),
                 "terminals": [s.summary() for s in tabs.values()],
             }
+
+    def run(self, chat_id: str, folder: Path, command: str, term_id: str = "") -> dict:
+        """A command in one of the chat's terminals. `exit` closes it (and stops what runs
+        there): {"closed": True, "terminals": those left}."""
+        session = self.session(chat_id, folder, term_id=term_id)
+        if _EXIT.fullmatch(str(command or "")):
+            return {**self.close_session(chat_id, session.id), "term_id": session.id}
+        return {**session.run(command), "term_id": session.id}
 
     def close_session(self, chat_id: str, term_id: str) -> dict:
         removed: TerminalSession | None = None

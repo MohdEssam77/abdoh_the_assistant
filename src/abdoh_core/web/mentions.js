@@ -117,6 +117,9 @@ const CodohMentions = (() => {
     return full.toLowerCase().startsWith(here.toLowerCase()) ? full.slice(here.length) : full;
   }
 
+  /* A photo or a drawing, by its name: shown as a picture, not as text. */
+  const isPicture = (path) => /\.(a?png|jpe?g|jfif|gif|webp|avif|svg|bmp|ico|tiff?|tga|psd|p[pgb]m|jp2|dds|icns|hei[cf])$/i.test(String(path || ""));
+
   /* A diff's lines, without the ones that name the file (--- a/x, +++ b/x, index …). Those only
      stand before a part (@@): inside one, "--- x" is the removed line "-- x" (SQL has many) and
      "+++i;" the new line "++i;". */
@@ -133,7 +136,16 @@ const CodohMentions = (() => {
   /* [lines added, lines removed] in a diff. */
   const diffCounts = (text) => diffLines(text).reduce(([a, r], line) => [a + (line[0] === "+"), r + (line[0] === "-")], [0, 0]);
 
-  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, diffLines, diffCounts };
+  /* A changed picture as it was and as it is; a click shows both as wide as the panel. */
+  function beforeNow({ before, now }, { el, cls, size }) {
+    const one = (word, p) => (p ? el("figure", {}, el("figcaption", {}, el("b", {}, word), p.size ? ` ${size(p.size)}` : ""),
+      p.url ? el("img", { src: p.url, alt: word, draggable: "false" }) : el("p", {}, p.error)) : null);
+    const box = el("div", { class: `${cls}-pair`, onclick: () => box.classList.toggle("wide") },
+      one(now ? "Before" : "Deleted", before), one(before ? "Now" : "New", now));
+    return box;
+  }
+
+  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, isPicture, diffLines, diffCounts, beforeNow };
 })();
 
 if (typeof window !== "undefined") window.CodohMentions = CodohMentions;

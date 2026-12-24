@@ -197,6 +197,16 @@ def spoken_length(label: str) -> str:
     )
 
 
+def length_left(seconds: float) -> str:
+    """How long something still takes, as Abdoh says it: '40 seconds', '3 minutes 20 seconds',
+    '12 minutes', '1 hour 5 minutes'."""
+    seconds = max(1, round(seconds))
+    if seconds >= 600:
+        seconds = round(seconds / 60) * 60
+    parts = ((seconds // 3600, "hour"), (seconds // 60 % 60, "minute"), (seconds % 60, "second"))
+    return " ".join(f"{count} {name}{'s' * (count != 1)}" for count, name in parts if count)
+
+
 NO_TIMER = "There's no timer running."
 LONGEST_TIMER = 30 * 24 * 60 * 60  # a wait of more than 49 days is an error in Python
 
@@ -217,6 +227,7 @@ class Timers:
         self._phone_now = phone_now  # the phone whose request is being handled ("" for none)
         self._clock = clock
         self._running: list[dict] = []  # {id, label, at (time.time), phone, timer}
+        self.last: dict | None = None  # the one that rang last: {kind, text, at}, for "snooze"
         self._lock = threading.Lock()
 
     def start(self, duration_text: str, phone: str | None = None) -> str:
@@ -228,15 +239,39 @@ class Timers:
         if seconds > LONGEST_TIMER:
             raise ActionError("That's too long for a timer. Ask me to remind you on that day.")
         phone = self._phone_now() if phone is None else phone
+        with self._lock:
+            self._run(seconds, label, phone or "")
+        log.info("Timer set: %s (%.0f s)%s", label, seconds, " from the phone" * bool(phone))
+        return f"Okay, {label} timer starting now."
+
+    def _run(self, seconds: float, label: str, phone: str) -> None:
+        """Start the countdown (holding the lock)."""
         key = secrets.token_hex(4)
         timer = self._start_timer(seconds, self._finished, args=(key, label, phone))
         timer.daemon = True
-        item = {"id": key, "label": label, "at": self._clock() + seconds, "phone": phone or ""}
-        with self._lock:
-            self._running.append({**item, "timer": timer})
+        self._running.append({"id": key, "label": label, "at": self._clock() + seconds,
+                              "phone": phone, "timer": timer})  # fmt: skip
         timer.start()
-        log.info("Timer set: %s (%.0f s)%s", label, seconds, " from the phone" * bool(phone))
-        return f"Okay, {label} timer starting now."
+
+    def longer(self, more_text: str, label: str = "") -> str:
+        """Let a running timer go on for longer ("5 minutes"): the one of this length ("10
+        minute"), else the one that ends first."""
+        more = parse_duration(more_text)
+        if more is None:
+            raise ActionError("I didn't catch how much longer.")
+        with self._lock:
+            found = [t for t in self._running if not label or t["label"] == label]
+            if not found:
+                raise ActionError(f"There's no {label} timer running." if label else NO_TIMER)
+            item = min(found, key=lambda t: t["at"])
+            left = max(0.0, item["at"] - self._clock()) + more[0]
+            if left > LONGEST_TIMER:
+                raise ActionError("That's too long for a timer.")
+            item["timer"].cancel()
+            self._running.remove(item)
+            self._run(left, item["label"], item["phone"])
+        log.info("Timer %s: %.0f s more", item["label"], more[0])
+        return f"Okay, your {item['label']} timer has {length_left(left)} left."
 
     def _finished(self, key: str, label: str, phone: str = "") -> None:
         with self._lock:
@@ -244,6 +279,7 @@ class Timers:
             if len(left) == len(self._running):
                 return  # cancelled, or ring_overdue was first
             self._running = left
+            self.last = {"kind": "timer", "text": f"{label} timer", "at": self._clock()}
         text = f"Your {label} timer is done."
         if phone:
             self._announce(text, phone)
@@ -268,6 +304,18 @@ class Timers:
             running = sorted(self._running, key=lambda t: t["at"])
         return [{"id": t["id"], "kind": "timer", "text": f"{t['label']} timer", "at": t["at"],
                  "phone": t["phone"]} for t in running]  # fmt: skip
+
+    def left(self, label: str = "") -> str:
+        """How long the timers still have, to say; `label` ("10 minute"): only of this length."""
+        found = [t for t in self.items() if not label or t["text"] == f"{label} timer"]
+        if not found:
+            return f"There's no {label} timer running." if label else NO_TIMER
+        now = self._clock()
+        said = [f"{t['text']} has {length_left(t['at'] - now)}" for t in found]
+        if len(said) == 1:
+            return f"Your {said[0]} left."
+        more = f", and {len(said) - 5} more" if len(said) > 5 else ""
+        return f"{len(said)} timers are running: the {', the '.join(said[:5])} left{more}."
 
     def cancel(self, key: str) -> bool:
         with self._lock:
@@ -514,7 +562,12 @@ class Computer:
         self._lock()
 
     def timer(self, duration_text: str) -> str:
-        """Start a timer; "cancel 10 minutes" cancels that one, "cancel all" every one."""
+        """Start a timer; "add 5 minutes" (or "add 5 minutes to 1 hour") makes the running one
+        longer, "cancel 10 minutes" cancels that one, "cancel all" every one."""
+        longer = re.match(r"\s*add\b(.*?)(?:\bto\b(.*))?$", duration_text, re.I | re.S)
+        if longer:
+            which = parse_duration(longer[2] or "")
+            return self.timers.longer(longer[1], which[1] if which else "")
         cancel = re.match(r"\s*(?:cancel|stop)\b(.*)", duration_text, re.I | re.S)
         if cancel is None:
             return self.timers.start(duration_text)
@@ -1019,6 +1072,12 @@ class Computer:
         when, _, said = parsed
         self.reminders.add(when, what)
         return said
+
+    def rang(self, within: float) -> dict | None:
+        """What rang last, if that was less than `within` seconds ago: {kind, text, at}."""
+        both = [getattr(source, "last", None) for source in (self.timers, self._reminders)]
+        last = max((r for r in both if r), key=lambda r: r["at"], default=None)
+        return last if last and self.now().timestamp() - last["at"] < within else None
 
     def _cancel_reminder(self, what: str) -> str:
         if what.lower() in ("all", "all of them", "every one"):

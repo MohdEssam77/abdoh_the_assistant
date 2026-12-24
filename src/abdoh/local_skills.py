@@ -72,6 +72,47 @@ _CANCEL_ONE_TIMER = re.compile(
 )
 _AND_A_NEW_ONE = re.compile(r"\b(?:and|then) (?:set|start|make|put)\b(?P<new>.+)")
 _TIMER = re.compile(r"\btimers?\b")
+# "How long is left on my timer?", "what timers are running?", "when does the pasta timer end?"
+_WHICH_TIMER = r"(?:the |my |that |this |all (?:of )?(?:the |my )?)?(?P<which>\S.*? )?timers?"
+_STILL = r"(?: (?:is there|is|do i have|have i got|does it have|has it got))?(?: still)?"
+_ASK_TIMERS = [
+    re.compile(pattern)
+    for pattern in (
+        rf"(?:how (?:long|much(?: time| longer)?)|(?:whats|what is|what time is)){_STILL}"
+        rf"(?: left| remaining| to go)? (?:on|for|in|until|till|before|of) {_WHICH_TIMER}"
+        r"(?: (?:is (?:done|over|up|finished)|ends|rings|goes off|finishes|runs out))?",
+        rf"how (?:long|much(?: time| longer)?) (?:does|do|is|has|will) {_WHICH_TIMER}"
+        r"(?: still)?(?: (?:have|got|has|take|run|need))?(?: still)?(?: left| remaining| to go)?",
+        rf"when (?:does|do|will|is) {_WHICH_TIMER}"
+        r" (?:end|ring|go off|finish|be (?:done|over|up)|done|over|up|run out)",
+        r"(?:what|which|how many) timers?(?: (?:are|is|do i have|have i got))(?: there)?"
+        r"(?: still)?(?: running| set| on| going| active| left)?",
+        r"(?:do i have|have i got|are there|is there) (?:any |a |some )?timers?(?: still)?"
+        r"(?: running| set| on| going| active| left)?",
+        rf"(?:is|are) {_WHICH_TIMER}(?: still)? (?:running|on|going|active|set)",
+        r"(?:list|show|read|check|whats|what are|hows|how is|how are)(?: me)? "
+        rf"{_WHICH_TIMER}(?: (?:doing|on|at))?",
+    )
+]
+# Said without the word "timer": only about a timer that's running.
+_ASK_LEFT = re.compile(r"how (?:long|much(?: time| longer)?)(?: is| do i have)? (?:left|to go)")
+# "Add 5 minutes to the timer", "give my timer another minute", "extend it by an hour".
+_LONGER_TIMER = [
+    re.compile(pattern)
+    for pattern in (
+        rf"(?:add|put|give me) (?P<more>.+?) (?:to|on|onto) {_WHICH_TIMER}",
+        rf"(?:extend|lengthen|prolong) {_WHICH_TIMER} (?:by|for|with) (?P<more>.+)",
+        rf"(?:give|make|let|run) {_WHICH_TIMER}(?: (?:run|go on|last))?(?: for)? "
+        r"(?P<more>(?:another|an extra) .+|.+ (?:more|longer)|.+? (?:more|extra) .+)",
+    )
+]
+_EXTRA = re.compile(r"\b(?:another|an extra|extra|more|longer)\b")
+# A question about a timer, or a change to one, is never a new timer.
+_NOT_A_NEW_TIMER = re.compile(
+    r"(?:how|what)(?! about\b)|whats|hows|when|why|who|which|where|is|are|was|were|has|did|does"
+    r"|tell|show|list|check|extend|shorten|change|(?:give|make|let) (?:the|my|that|this)"
+    r"|add .*(?:to|on|onto) (?:the|my|that|this)"
+)
 # "remind me ..." as a request: at the start, after a few filler or polite words. A question
 # about a reminder ("why will you remind me at 10?") is for the AI, never a new reminder.
 _REMIND = re.compile(
@@ -80,6 +121,17 @@ _REMIND = re.compile(
     r"remind me\b(?P<rest>.*)",
     re.I | re.S,
 )
+# "Snooze", "remind me again in 10 minutes", "snooze it until 5": what rang last, once more.
+_RANG = r"(?: (?:(?:about |of )?(?:it|that|this)|(?:the |that |my )?(?:reminder|timer)))?"
+_SNOOZE = re.compile(
+    rf"(?:snooze{_RANG}|remind me{_RANG} again)(?P<when>"
+    r"(?: (?:in|for|until|till|at|on|by|this|tomorrow|tonight|another|later|\d|an?|half) ?.*)?)"
+)
+_ANOTHER_FEW = re.compile(  # "5 more minutes", right after it rang
+    r"(?:(?:just|give me|i need) )*(?P<more>another .+|an extra .+|.+? (?:more|extra) .+)"
+)
+_UNTIL = re.compile(r"^ (?:for|until|till|by|later)\b")
+SNOOZE = "10 minutes"
 _LIST_REMINDERS = re.compile(
     r"(?:what are|whats|show|list|read)(?: me)? my reminders|do i have (?:any )?reminders"
 )
@@ -89,6 +141,7 @@ _CANCEL_REMINDERS = re.compile(
 _CANCEL_ONE_REMINDER = re.compile(
     r"(?:cancel|delete|clear|remove|forget) (?:the |my )?(?P<before>.*?) ?\breminder\b(?P<after>.*)"
 )
+_AGAIN = re.compile(r"^\W*again\b", re.I)  # "remind me again to call mom at 5"
 _SMALL_WORDS = {"a", "an", "the", "my", "your", "to", "about", "for", "that", "at", "on", "in",
                 "of", "me", "and", "please", "one"}  # fmt: skip
 _NOTE = re.compile(
@@ -776,7 +829,13 @@ class LocalSkills:
             return f"It's {now:%A}, {now:%B} {now.day}."
         if _CANCEL_TIMER.search(request):
             return self._cancel_timers(request)
+        if (told := self._timers_left(request)) is not None:
+            return told
+        if (told := self._longer_timer(request)) is not None:
+            return Done(told)
         if _TIMER.search(request) and parse_duration(request):
+            if re.match(rf"(?:{_NOT_A_NEW_TIMER.pattern})\b", request):
+                return None  # the AI is told which timers are running
             reply = computer.timer(request)
             return Done(reply) if reply.startswith("Okay,") else reply
         found = _CANCEL_REMINDERS.fullmatch(request)
@@ -792,9 +851,11 @@ class LocalSkills:
         found = _CANCEL_ONE_REMINDER.fullmatch(request)
         if found:
             return self._cancel_reminder(f"{found['before']} {found['after']}", now)
+        if (told := self._snooze(request, now)) is not None:
+            return told
         found = _REMIND.search(original)
         if found:
-            parsed = _reminder(found["rest"], now)
+            parsed = _reminder(_AGAIN.sub("", found["rest"]), now)
             if parsed is None:
                 return None  # Claude can work out what was meant (and use its remind action)
             when, what, said, joint = parsed
@@ -802,10 +863,64 @@ class LocalSkills:
             return Done(f"Okay, I'll remind you {joint} {_yours(what)} {said}.")
         return None
 
+    def _snooze(self, request: str, now: datetime) -> str | None:
+        """What rang last rings again: 10 minutes later, or when you say. None: that isn't what
+        was asked ("remind me again" with nothing that rang: the AI knows what you talked of)."""
+        found = _SNOOZE.fullmatch(request)
+        more = _ANOTHER_FEW.fullmatch(request) if not found else None
+        if not found and not more:
+            return None
+        rang = self.computer.rang(120 if more else 3600)
+        if rang is None:
+            return "There's nothing to snooze." if request.startswith("snooze") else None
+        when = _EXTRA.sub(" ", more["more"] if more else _UNTIL.sub("", found["when"]))
+        when = " ".join(when.split()) or SNOOZE
+        length = parse_duration(when, only=True)
+        if rang["kind"] == "timer" and length:
+            return Done(self.computer.timer(length[1]))
+        if length:
+            when = f"in {spoken_length(length[1])}"
+        elif more:
+            return None
+        elif not re.match(r"(?:at|on|this|tomorrow|tonight)\b", when):
+            when = f"at {when}"
+        parsed = parse_reminder(f"{when}, to ring", now)
+        if parsed is None or parsed[1] != "ring":
+            return None
+        self.computer.reminders.add(parsed[0], rang["text"])
+        return Done(f"Okay, again {parsed[2]}: {rang['text']}.")
+
     @staticmethod
     def _listed(pending: list[tuple[datetime, str]], now: datetime) -> str:
         said = [f"{text}, {_at(when, now)}" for when, text in pending[:5]]
         return f"You have {len(pending)}: " + "; ".join(said) + "."
+
+    def _timers_left(self, request: str) -> str | None:
+        """How long the timers still have ("how long is left on my 10 minute timer?"). None:
+        that isn't what was asked, or it names a timer in another way (the AI answers)."""
+        if _ASK_LEFT.fullmatch(request):
+            timers = getattr(self.computer, "timers", None)
+            return timers.left() if timers is not None and timers.items() else None
+        for pattern in _ASK_TIMERS:
+            if found := pattern.fullmatch(request):
+                which = (found.groupdict().get("which") or "").strip()
+                length = parse_duration(which, only=True) if which else None
+                if which and not length:
+                    return None
+                return self.computer.timers.left(length[1] if length else "")
+        return None
+
+    def _longer_timer(self, request: str) -> str | None:
+        """ "Add 5 minutes to the (10 minute) timer". None: not that, or it isn't clear."""
+        for pattern in _LONGER_TIMER:
+            if found := pattern.fullmatch(request):
+                more = " ".join(_EXTRA.sub(" ", found["more"]).split())
+                which = (found["which"] or "").strip()
+                length = parse_duration(which, only=True) if which else None
+                if not parse_duration(more, only=True) or (which and not length):
+                    return None
+                return self.computer.timers.longer(more, length[1] if length else "")
+        return None
 
     def _cancel_timers(self, request: str) -> str | None:
         """Every timer, or the one that was named ("the 10 minute timer")."""

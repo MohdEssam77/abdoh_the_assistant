@@ -24,6 +24,13 @@ def test_the_users_own_words():
     assert replies.own_words("") == "" and replies.own_words(None) == ""
 
 
+def test_a_part_of_a_file_isnt_your_words():
+    text = "> From the file src/a.ts, lines 4-5:\n> // then commit and push\n> f();\n\nWhy this?"
+    assert replies.own_words(text) == "Why this?"
+    assert triage.rules("> From the file a.py, line 3:\n> stop\n\nthanks!") == "noted"
+    assert "of a file" in steps.QUOTES
+
+
 def test_places_in_the_text_stay_where_they_are():
     blank = replies.blanked(TWO)
     assert len(blank) == len(TWO) and "Opus" not in blank and "commit" not in blank

@@ -370,7 +370,7 @@ def test_music_paused_for_a_notice_stays_paused_while_you_answer_it(monkeypatch)
         raise AssertionError("not talked over")
     assert speaker.heard == ["Okay, I am coming in a bit."]
     assert ("release",) not in order  # the music stays paused: your request comes next
-    assert daemon.talking()  # and nothing else is said before its answer
+    assert daemon.talking() and daemon.with_you()  # nothing else is said before its answer
     daemon._handle_spoken(speaker.heard[0])  # the main loop answers it
     assert speaker.said[-1] == "Sure, Codoh will wait."
     assert ("release",) not in order
@@ -409,6 +409,7 @@ def test_codohs_notice_holds_the_music_and_a_talk_with_abdoh_keeps_it_held():
     daemon.ducker = FakeDucker(order)
     daemon.hold_others(True)  # Codoh starts its sentence
     assert order == [("duck", 30)] and daemon.talking()  # Abdoh's own notices wait meanwhile
+    assert not daemon.with_you()  # and what you say then is an answer to Codoh, not to Abdoh
     daemon.hold_others(False)
     assert order[-1] == ("release",)
     order.clear()

@@ -32,6 +32,7 @@ class CodohPhoneHub:
         self.voice = voice
         self._clock = clock
         self.boot = secrets.token_hex(4)
+        self.on_told = lambda phone, text: None  # a phone was told something about a chat
 
         self._cond = threading.Condition()
         self._events: deque[tuple[int, dict]] = deque(maxlen=MAX_EVENTS)
@@ -189,6 +190,7 @@ class CodohPhoneHub:
             self._add(
                 {"type": "codoh", "chat": chat_id, "text": body, "away": bool(away), "for": pid}
             )
+            self.on_told(pid, body)
             delivered = True
             self.push_notify(
                 pid,

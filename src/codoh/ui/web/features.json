@@ -125,7 +125,7 @@
  },
  "terminal": {
   "selector": "#cx-term",
-  "about": "The integrated terminal"
+  "about": "The integrated terminal: a card on the page, or docked under the chat"
  },
  "menu.box": {
   "selector": ".cx-menu[data-menu=\"box\"]",

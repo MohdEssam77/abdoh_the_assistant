@@ -1,13 +1,17 @@
 /* The Memory page: what Abdoh remembers about you (facts) and what it learned works on this
    computer (lessons). Add, change and delete entries, or switch memory off (then nothing is kept
    or sent to Claude). Claude adds and forgets entries too; the page refreshes when it does.
-   Below them, the week's conversations (conversations.py): each day kept, to open or delete. */
+   Below them, the days you talked (conversations.py): each with its summary's headline, to open
+   (the summary, and the words while they're kept), search or delete. */
 "use strict";
 
 (() => {
   const KINDS = [["fact", "About you"], ["lesson", "Lesson (what works on this computer)"]];
   const state = { entries: [], error: null, chars: 0, max_entries: 60, max_chars: 4000 };
   const talks = { days: [], keep_days: 7, since: "" }; // the conversations kept
+  const FIRST = 7; // days shown before "Show earlier days"
+  let earlier = false; // ... pressed
+  let found = null; // the dates a search gave
 
   async function load() {
     const [result, kept] = await Promise.all([call("memory"), call("conversations")]);
@@ -26,6 +30,10 @@
   }
 
   const days = (n) => (n === 1 ? "1 day" : `${n} days`);
+  // How long the words are kept, and the days' summaries (in days)
+  const WORDS_FOR = [[1, "1 day"], [3, "3 days"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"]];
+  const SUMMARIES_FOR = [[90, "3 months"], [180, "6 months"], [365, "1 year"], [730, "2 years"], [1825, "5 years"], [3650, "10 years"]];
+  const lasting = (n, choices) => (choices.find(([d]) => d === n) || [n, days(n)])[1];
 
   const active = () => $("#page-memory").classList.contains("active");
 
@@ -45,7 +53,7 @@
       on ? `Abdoh keeps what you tell it about yourself and what it learns, and ${ai()} gets it with your requests.`
         : `Off: nothing new is kept, and nothing here is sent to ${ai()}. What's below stays until you delete it.`,
       toggle(on, (value, input) => saveSettings({ memory: value }).then((ok) => { if (!ok) input.checked = !value; render(); }), "Remember things about me")),
-      keepRow(on));
+      keepRow(on), summaryRow(on));
     $("#memory-error").hidden = !state.error;
     $("#memory-error-text").textContent = state.error ? `${state.error} Fix it in memory.yaml (Settings → Your files), then come back.` : "";
     const facts = state.entries.filter((e) => e.kind !== "lesson");
@@ -61,49 +69,106 @@
     renderConversations();
   }
 
-  /* "Keep conversations for 7 days": under the memory switch, and off with it. */
+  /* A switch, and for how long while it's on. */
+  function keepSwitch(key, label, on, enabled, lengthKey, choices, n) {
+    const input = toggle(on, (value) => saveSettings({ [key]: value }).then((ok) => {
+      if (!ok) input.checked = !value;
+      render();
+    }), label);
+    input.disabled = !enabled;
+    const all = choices.some(([d]) => d === n) ? choices : [...choices, [n, days(n)]].sort((a, b) => a[0] - b[0]);
+    const length = el("select", { class: "input compact", "aria-label": `${label}: for how long` },
+      all.map(([d, name]) => el("option", { value: d, selected: d === n }, name)));
+    length.addEventListener("change", () => saveSettings({ [lengthKey]: Number(length.value) }).then(render));
+    return el("div", { class: "keep-switch" }, on ? length : null, input);
+  }
+
+  /* Under the memory switch, and off with it: your words for a week, ... */
   function keepRow(memoryOn) {
     const keep = memoryOn && App.settings.keep_conversations !== false;
     const n = App.settings.conversation_days || talks.keep_days || 7;
-    const input = toggle(keep, (value) => saveSettings({ keep_conversations: value }).then((ok) => {
-      if (!ok) input.checked = !value;
-      render();
-    }), "Keep conversations");
-    input.disabled = !memoryOn;
     const help = !memoryOn ? "Off while memory is off."
-      : keep ? `What you say and what Abdoh answers stay on this computer for ${days(n)}, so you can ask about them later (“what did we talk about yesterday?”).`
-        : "Off: nothing new is kept. The days below are deleted when they're a week old, or delete them now.";
-    return row(`Keep conversations for ${days(n)}`, help, input);
+      : keep ? "What you say and what Abdoh answers stay on this computer, word for word, so you can ask about them later (“what did we talk about yesterday?”)."
+        : "Off: nothing new is kept. The days below are deleted when their time is up, or delete them now.";
+    return row("Keep conversations", help, keepSwitch("keep_conversations", "Keep conversations", keep, memoryOn, "conversation_days", WORDS_FOR, n));
+  }
+
+  /* ... and each day's summary, much longer (day_summary.py). */
+  function summaryRow(memoryOn) {
+    const possible = memoryOn && App.settings.keep_conversations !== false;
+    const on = possible && App.settings.day_summaries !== false;
+    const help = !possible ? "Off while conversations aren't kept."
+      : on ? `When a day is over, ${ai()} sums it up: what you wanted, what came out, what's still open. Abdoh remembers it long after the words are gone.`
+        : "Off: Abdoh forgets a day when its words are deleted.";
+    return row("A summary of each day", help, keepSwitch("day_summaries", "A summary of each day", on, possible, "summary_days", SUMMARIES_FOR, App.settings.summary_days || 365));
   }
 
   function renderConversations() {
     const list = talks.days || [];
     const keep = App.settings.memory !== false && App.settings.keep_conversations !== false;
     $("#conv-title").textContent = list.length ? `Conversations since ${talks.since}` : "Conversations";
-    $("#conv-lead").textContent = list.length || keep
-      ? `Kept on this computer for ${days(talks.keep_days)}, then deleted. ${Ai()} sees a part only when you ask about an earlier conversation.`
-      : "Not kept: switch on “Keep conversations” above.";
+    const words = lasting(talks.keep_days, WORDS_FOR);
+    $("#conv-lead").textContent = !list.length && !keep ? "Not kept: switch on “Keep conversations” above."
+      : App.settings.day_summaries === false ? `Kept on this computer for ${words}, then deleted. ${Ai()} sees a part only when you ask about it.`
+        : `The words stay on this computer for ${words}, the summaries for ${lasting(App.settings.summary_days || 365, SUMMARIES_FOR)}. ${Ai()} gets the notes of the last days with your requests, the rest only when you ask about it.`;
     $("#conv-forget").hidden = !list.length;
-    $("#conv-list").replaceChildren(...list.map(dayItem));
+    $("#conv-search").hidden = list.length < 5 && !found;
+    const shown = found ? list.filter((d) => found.has(d.date)) : earlier ? list : list.slice(0, FIRST);
+    const items = [];
+    for (const day of shown) { // the months, once it's a long list
+      const before = shown[shown.indexOf(day) - 1];
+      if ((earlier || found) && before && before.month !== day.month) items.push(el("div", { class: "memory-group" }, day.month));
+      items.push(dayItem(day));
+    }
+    $("#conv-list").replaceChildren(...items);
+    const more = list.length - FIRST;
+    $("#conv-more").hidden = earlier || !!found || more <= 0;
+    $("#conv-more").textContent = more === 1 ? "Show the day before" : `Show ${more} earlier days`;
+    $("#conv-none").hidden = !found || !!shown.length;
     $("#conv-empty").hidden = !!list.length || !keep;
   }
 
+  let typed = 0;
+  async function search(text) {
+    const mine = ++typed;
+    const result = text.trim() ? await call("search_conversations", text) : null;
+    if (mine !== typed) return; // more was typed meanwhile
+    found = result ? new Set(result.dates) : null;
+    renderConversations();
+  }
+
   function dayItem(day) {
+    const said = day.count === 1 ? "1 exchange" : `${day.count} exchanges`;
     return el("div", { class: "memory-item" },
-      el("span", { class: "cmd-icon", html: svg("say") }),
-      el("div", { class: "memory-text" }, el("b", {}, day.label),
-        el("small", {}, day.count === 1 ? "1 exchange" : `${day.count} exchanges`)),
+      el("span", { class: "cmd-icon", html: svg(day.count ? "say" : "calendar") }),
+      el("div", { class: "memory-text" }, el("b", {}, day.label), day.headline ? el("span", { class: "conv-headline" }, day.headline) : null,
+        el("small", {}, !day.count ? "The summary" : day.summary ? `${said} and the summary` : said)),
       el("button", { class: "btn small", onclick: () => openDay(day) }, "Open"),
       el("button", { class: "icon-btn", title: "Delete this day", "aria-label": `Delete ${day.label}`, html: svg("trash"), onclick: () => deleteDay(day) }));
   }
 
-  /* One day, as it was said: the time, what you said, what Abdoh answered, and the board. */
+  /* One day: its summary, and as it was said: the time, what you said, what Abdoh answered, and
+     the board. */
   async function openDay(day) {
     const result = await call("conversation_day", day.date);
     if (!result) return;
     if (!result.ok) { toast(result.error, true); loadConversations(); return; }
-    const body = el("div", { class: "conv-day" }, result.exchanges.map(exchange));
+    const body = el("div", { class: "conv-day" }, result.summary ? summary(result.summary) : null,
+      result.exchanges.length ? result.exchanges.map(exchange) : el("p", { class: "muted conv-gone" }, "What was said word for word is deleted by now."));
     openModal({ title: result.label === "Today" || result.label === "Yesterday" ? `${result.label}'s conversation` : `Conversation, ${result.label}`, body, wide: true });
+  }
+
+  /* The AI's notes: "- " points as a list, **bold**, other lines as they are. */
+  function summary({ headline, text }) {
+    const words = (line) => line.split("**").map((part, i) => (i % 2 ? el("b", {}, part) : part));
+    const parts = [];
+    for (const line of text.split("\n").filter((l) => l.trim())) {
+      const point = line.match(/^\s*[-*•]\s+(.*)$/);
+      if (!point) { parts.push(el("p", {}, words(line))); continue; }
+      if (!parts.length || parts[parts.length - 1].tagName !== "UL") parts.push(el("ul", {}));
+      parts[parts.length - 1].append(el("li", {}, words(point[1])));
+    }
+    return el("div", { class: "conv-summary" }, el("h4", {}, headline), parts);
   }
 
   function exchange(x) {
@@ -131,7 +196,7 @@
 
   async function deleteDay(day) {
     const ask = day.label === "Today" ? "Delete today's conversation? The chat on the home page is emptied too."
-      : `Delete the conversations of ${day.label === "Yesterday" ? "yesterday" : day.label}?`;
+      : `Delete the conversations of ${day.label === "Yesterday" ? "yesterday" : day.label}${day.summary ? ", with the summary" : ""}?`;
     if (!(await confirmBox(ask, "Delete", true))) return;
     const result = await call("delete_conversation_day", day.date);
     if (result && result.ok) { toast("Deleted."); loadConversations(); }
@@ -183,6 +248,12 @@
     boot() {
       $("#memory-add").addEventListener("click", () => openEditor(null));
       $("#conv-forget").addEventListener("click", forgetAll);
+      $("#conv-more").addEventListener("click", () => { earlier = true; renderConversations(); });
+      let wait = 0;
+      $("#conv-search input").addEventListener("input", (e) => {
+        clearTimeout(wait);
+        wait = setTimeout(() => search(e.target.value), 180);
+      });
     },
     show: load,
     event(kind) {

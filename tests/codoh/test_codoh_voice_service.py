@@ -614,3 +614,109 @@ def test_plugged_in_devices_are_read_again_before_the_next_recording(tmp_path: P
         assert reloads == ["read"]  # once: nothing changed after that
     finally:
         svc.close()
+
+
+# ----- a notice said where you can answer it -----
+
+
+class Talk:
+    """CodohCall's part: what it was given to say."""
+
+    def __init__(self, on_a_call=False, works=True):
+        self.on_a_call, self.works = on_a_call, works
+        self.told, self.asked, self.hushed = [], [], 0
+
+    def tell(self, text, still=None):
+        if self.on_a_call:
+            self.told.append(text)
+        return self.on_a_call
+
+    def say_and_hear(self, text, chat, seconds, still=None):
+        self.asked.append((text, chat, seconds))
+        return self.works
+
+    def hush(self):
+        self.hushed += 1
+
+
+@pytest.fixture
+def said(tmp_path):
+    """`said(...)`: a notice is said; the call's part and Codoh's voice."""
+    services = []
+
+    def say(text="Codoh is done.", still=None, chat="c1", talk=None, others=(), **settings):
+        cfg = CodohConfig(app_dir=tmp_path, abdoh_bridge=False, **settings)
+        speaker = FakeSpeaker()
+        svc = CodohVoiceService(
+            cfg,
+            ipc_client=FakeIpcClient(),
+            speaker_factory=lambda _c: speaker,
+            transcriber_factory=lambda _c: FakeTranscriber(),
+            others_recording=lambda: list(others),
+        )
+        services.append(svc)
+        svc.talk = talk or Talk()
+        svc.speak_notice(text, still, chat)
+        assert svc.wait_idle(3.0)
+        return svc.talk, speaker.spoken
+
+    yield say
+    for svc in services:
+        svc.close()
+
+
+def test_a_notice_is_said_where_you_can_answer_it(said):
+    from codoh.voice_service import ANSWER_SECONDS, REMARK_SECONDS
+
+    talk, spoken = said("Codoh wants to run a command. Allow it?", still=lambda: True)
+    assert spoken == []  # the call's part said it
+    assert talk.asked == [("Codoh wants to run a command. Allow it?", "c1", ANSWER_SECONDS)]
+    assert said("Codoh is done.")[0].asked == [("Codoh is done.", "c1", REMARK_SECONDS)]
+    # it couldn't (no microphone): it's just said
+    assert said(talk=Talk(works=False))[1] == ["Codoh is done."]
+
+
+def test_no_answer_is_awaited_when_you_do_not_want_that_or_talk_with_others(said):
+    for over in (
+        {"listen_after_notice": "off"},
+        {"listen_after_notice": "questions"},  # "Codoh is done." asks nothing
+        {"chat": ""},  # about no chat ("your settings are new again")
+        {"others": ["Teams"]},
+    ):
+        talk, spoken = said(**over)
+        assert talk.asked == [] and spoken == ["Codoh is done."], over
+    talk, spoken = said("Codoh is done: Should I push it?", listen_after_notice="questions")
+    assert len(talk.asked) == 1 and spoken == []
+
+
+def test_on_a_call_the_notice_is_said_in_it_also_with_the_alerts_off(said):
+    talk, spoken = said(talk=Talk(on_a_call=True), voice_notify=False)
+    assert talk.told == ["Codoh is done."] and spoken == [] and talk.asked == []
+
+
+def test_a_notice_waits_while_you_dictate(tmp_path):
+    speaker = FakeSpeaker()
+    svc = CodohVoiceService(
+        CodohConfig(app_dir=tmp_path, abdoh_bridge=False),
+        ipc_client=FakeIpcClient(),
+        speaker_factory=lambda _c: speaker,
+        mic_factory=lambda _c: FakeMic([_speech_block()] * 4),
+        transcriber_factory=lambda _c: FakeTranscriber(),
+    )
+    svc.talk = Talk()
+    try:
+        assert svc.dictate_start()["ok"] and svc.talk.hushed == 1
+        svc.speak_notice("Codoh is done.")
+        assert not svc.wait_idle(0.6) and speaker.spoken == []
+        svc.dictate_stop()
+        assert svc.wait_idle(3.0) and speaker.spoken == ["Codoh is done."]
+    finally:
+        svc.close()
+
+
+def test_a_call_a_meeting_or_a_recording_of_another_program():
+    from abdoh_core import winaudio
+
+    names = {1: "Discord", 2: "Abdoh", 3: "Codoh", 4: "NVIDIA Broadcast", 5: "", 6: "chrome"}
+    assert winaudio.others_recording(lambda: {1, 2, 3, 4, 5, 6}, names.get) == ["Discord", "chrome"]
+    assert winaudio.others_recording(lambda: {2, 3}, names.get) == []

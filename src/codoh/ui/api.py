@@ -163,13 +163,17 @@ class CodohApi:
         self._snapshot = devices  # the microphones Windows has now
         self._updater = None
         self._focused = True
+        self._chats_mark = ""  # the list of chats, as the page has it
         self._call = CodohCall(
             voice,
             manager,
             lambda prompt, seconds=14.0: manager.ask_ai(prompt, seconds),
             cfg,
             lambda event: self._state.feed("call", event),
+            lambda chat: self._state.feed("codoh_open", chat),
         )
+        voice.talk = self._call  # a notice is said on the call, or hears what you answer to it
+        manager.change_settings = self._settings_by_voice
 
     def _autostart_cfg(self):
         return autostart_config(self._cfg.app_dir)
@@ -206,6 +210,17 @@ class CodohApi:
             self._themes_changed()
         except Exception:
             log.debug("Codoh: couldn't look at the themes", exc_info=True)
+
+    def look_at_chats(self) -> None:
+        """The window's pump asks each second: a chat began, waits, ended or got another name,
+        so the page's list shows it (chats work in the background and from the phone)."""
+        try:
+            mark, before = self._manager.list_mark(), self._chats_mark
+            self._chats_mark = mark
+            if before and mark != before:
+                self._state.feed("chats")
+        except Exception:
+            log.debug("Codoh: couldn't look at the list of chats", exc_info=True)
 
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"
@@ -359,6 +374,10 @@ class CodohApi:
 
     def codoh_queue_resume(self, chat_id: str) -> dict:
         return self._manager.queue_resume(str(chat_id or ""))
+
+    def codoh_go_on(self, chat_id: str, how: str = "now") -> dict:
+        """A used-up limit's card: "now", "on" (by itself, when it resets) or "off"."""
+        return self._manager.go_on(str(chat_id or ""), str(how or "now"))
 
     def codoh_queue_remove(self, chat_id: str, item_id: str) -> dict:
         return self._manager.queue_remove(str(chat_id or ""), str(item_id or ""))
@@ -519,14 +538,18 @@ class CodohApi:
         names = [str(r or "") for r in rels or [""]]
         return self._manager.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
 
-    def codoh_git_stamp(self, folder: str) -> dict:
-        return self._manager.git_stamp(str(folder or ""))
+    def codoh_git_stamp(self, folder: str, repo: str = "", files=None) -> dict:
+        names = [str(f) for f in files or []]
+        return self._manager.git_stamp(str(folder or ""), str(repo or ""), names)
 
     def codoh_read_doc(self, folder: str, path: str) -> dict:
         return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)
 
-    def codoh_read_image(self, folder: str, path: str) -> dict:
-        return self._manager.read_image(str(folder or ""), str(path or ""))
+    def codoh_read_image(self, folder: str, path: str, outside: bool = False) -> dict:
+        """`outside`: Preview may show a picture elsewhere on the computer too, a Markdown file's
+        pictures are the project's own."""
+        how = {"outside": bool(outside), "offer": getattr(self._window, "offer", None)}
+        return self._manager.read_image(str(folder or ""), str(path or ""), **how)
 
     def codoh_git(self, folder: str, repo: str = "", op: str = "status", args=None) -> dict:
         parsed = args if isinstance(args, dict) else {}
@@ -774,6 +797,16 @@ class CodohApi:
                 log.exception("Couldn't toggle Codoh phone server")
 
         return {"ok": True, "settings": self.get_settings()}
+
+    def _settings_by_voice(self, patch: dict) -> dict:
+        """A setting changed on a call or through Abdoh: done as the settings page does it, which
+        shows it when it's open."""
+        if "autostart" in patch:
+            done = self.autostart_set(bool(patch["autostart"]))
+        else:
+            done = self.save_settings(patch)
+        self._state.feed("settings")
+        return done
 
     # ----- Themes the user makes (codoh/custom_themes.py) -----
 

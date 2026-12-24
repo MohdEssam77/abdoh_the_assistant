@@ -250,6 +250,8 @@ window.openCodohSettings = openSettings;
 function onShellEvent([kind, value]) {
   if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
     window.Codoh.open(value || "");
+  } else if (kind === "chats" && window.Codoh && window.Codoh.chatsChanged) {
+    window.Codoh.chatsChanged();
   } else if (kind === "call" && window.CodohCall) {
     window.CodohCall.onEvent(value);
   } else if (kind === "voice") {
@@ -260,6 +262,8 @@ function onShellEvent([kind, value]) {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
     applyTheme(value.value);
+  } else if (kind === "settings" && window.CodohSettings) {
+    window.CodohSettings.onSettings();
   } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {
     window.CodohSettings.onDownload(value);
   } else if (kind === "update" && window.CodohSettings && window.CodohSettings.onUpdate) {

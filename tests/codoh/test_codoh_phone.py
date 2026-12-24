@@ -546,6 +546,7 @@ def test_static_assets_and_icons_served(tmp_path):
         "/logos.js",
         "/themes.js",
         "/kept_page.js",
+        "/back.js",
     ):
         resp = srv.app.handle("GET", asset, {})
         assert resp.status == 200, f"Expected 200 for {asset}, got {resp.status}"
@@ -625,6 +626,39 @@ def test_hub_long_poll_wakes_on_notify():
     assert not t.is_alive()
     assert result["events"][0]["text"] == "Needs approval"
     hub.close()
+
+
+def test_a_phone_call_gets_the_agent_ready_and_closes_it(tmp_path, monkeypatch):
+    log = []
+
+    class Brain:
+        def __init__(self, *args, **kwargs):
+            log.append("made")
+
+        def begin(self):
+            log.append("begin")
+
+        def close(self):
+            log.append("close")
+
+        def told(self, text):
+            log.append(text)
+
+    monkeypatch.setattr("codoh.phone.server.CallBrain", Brain)
+    cfg = CodohConfig(app_dir=tmp_path / "codoh", phone=True)
+    mgr = FakeManager(tmp_path)
+    mgr.ask_ai = None
+    srv = CodohPhoneServer(cfg, mgr, tailscale=_fake_tailscale())
+    auth = _pair(srv.app, srv)
+    for how in ("new=1&chat=c1", "end=1", "new=1&chat=c1"):
+        assert srv.app.handle("POST", f"/api/call/turn?{how}", auth, b"").status == 200
+    assert log == ["made", "begin", "close", "made", "begin"]
+    # what the phone says out loud during the call is part of it
+    assert srv.hub.notify("c1", "Codoh is done: The login works.")
+    assert log[-1] == "Codoh is done: The login works."
+    srv.app.handle("POST", "/api/call/turn?end=1", auth, b"")
+    srv.hub.notify("c1", "Codoh asks: Push it?")
+    assert log[-1] == "close"  # no call: the phone just shows it
 
 
 def test_a_phone_call_turn_hears_and_answers(tmp_path):

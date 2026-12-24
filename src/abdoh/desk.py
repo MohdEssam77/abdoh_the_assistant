@@ -272,6 +272,7 @@ class Reminders:
         self._phone_now = phone_now  # the phone whose request is being handled ("" for none)
         self._lock = threading.Lock()
         self._items: list[dict] = []  # {id, at, text, phone, timer}
+        self.last: dict | None = None  # the one that rang last: {kind, text, at}, for "snooze"
         for when, text, phone in self._read():
             self._schedule(when, text, phone)
 
@@ -332,6 +333,7 @@ class Reminders:
             self._items = [i for i in self._items if i["id"] != key]
             self._write()
         for item in found:
+            self.last = {"kind": "reminder", "text": item["text"], "at": self._now().timestamp()}
             text = f"Reminder: {item['text']}" + "." * (item["text"][-1:] not in ".!?…")
             if item["phone"]:
                 self._announce(text, item["phone"])

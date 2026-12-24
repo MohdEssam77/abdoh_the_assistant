@@ -111,8 +111,8 @@ def run_codoh(
         def is_window_focused() -> bool:
             return bool(window_ref and window_ref[0].is_focused())
 
-        def on_notice(text: str, still=None) -> None:
-            voice.speak_notice(text, still=still)
+        def on_notice(text: str, still=None, chat: str = "") -> None:
+            voice.speak_notice(text, still=still, chat=chat)
             bus.emit("codoh_notice", text)
 
         manager = CodohManager(cfg)

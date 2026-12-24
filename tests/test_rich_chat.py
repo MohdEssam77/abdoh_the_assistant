@@ -8,7 +8,8 @@ from test_keep_listening import make_daemon
 
 from abdoh.claude.brain import system_prompt
 from abdoh.config import Config
-from abdoh.ui.api import CARD_MARK, UiState
+from abdoh.day_chat import CARD_MARK
+from abdoh.ui.api import UiState
 
 
 def chart(spec: dict):

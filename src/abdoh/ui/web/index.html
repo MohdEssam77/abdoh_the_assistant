@@ -295,7 +295,13 @@
             <button class="btn" id="conv-forget" hidden>Delete all</button>
           </div>
           <p class="muted conv-lead" id="conv-lead"></p>
+          <label class="search conv-search" id="conv-search" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" placeholder="Search your days" aria-label="Search your days" autocomplete="off" spellcheck="false">
+          </label>
           <div class="memory-list" id="conv-list"></div>
+          <button class="btn conv-more" id="conv-more" type="button" hidden></button>
+          <p class="muted conv-empty" id="conv-none" hidden>No day has these words.</p>
           <p class="muted conv-empty" id="conv-empty" hidden>Nothing yet: what you say to Abdoh shows up here, a day at a time.</p>
         </div>
       </div>

@@ -6,7 +6,6 @@ data (dicts, lists, strings) and never raise to the page for expected problems.
 """
 
 import copy
-import json
 import logging
 import os
 import sys
@@ -22,6 +21,8 @@ from abdoh import __version__, conversations
 from abdoh.commands.registry import CommandsFileError
 from abdoh.commands.store import TEMPLATES, CommandsStore
 from abdoh.config import Config, load_config
+from abdoh.day_chat import KINDS as CHAT_KINDS
+from abdoh.day_chat import ChatLines, mail_card
 from abdoh.events import Bus
 from abdoh.settings import RESTART_KEYS, SettingsError, settings_view
 from abdoh.settings import save_settings as _save_settings
@@ -85,11 +86,10 @@ class UiState(PageFeed):
     emptied, and the page is told to clear the chat (("clear", None)).
     """
 
-    HISTORY = 200
     BOARD = 30  # board items kept for the Act as page
     MAILS = 20  # emails kept to show again (story 189)
 
-    def __init__(self, today=conversations.today):
+    def __init__(self, today=conversations.today, lines=()):
         super().__init__()
         self._today = today
         self._day = today()
@@ -110,7 +110,7 @@ class UiState(PageFeed):
         self._remote = None  # the phone using the mouse and keyboard: {on, phone}, or None
         self._ai_control = False  # the AI using the mouse and keyboard (ABDOH_EPIC_21.md)
         self._control_mode = False  # live hands-free Control Mode (ABDOH_EPIC_21.md)
-        self._history: deque[str] = deque(maxlen=self.HISTORY)
+        self._chat = ChatLines(lines)  # today's, also from before a restart (day_chat.py)
         self._jobs: list[dict] = []  # work going on in the background (story 187)
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
         self._watching: list[dict] = []  # things Abdoh keeps an eye on (story 191)
@@ -121,7 +121,7 @@ class UiState(PageFeed):
         today = self._today()
         if today != self._day:
             self._day = today
-            self._history.clear()
+            self._chat.clear()
             self._push("clear")
 
     def _look(self) -> None:
@@ -131,6 +131,8 @@ class UiState(PageFeed):
         """An event from the daemon (or the app): remember it and queue it for the page."""
         with self._lock:
             self._new_day()
+            if kind in CHAT_KINDS:
+                self._chat.take(kind, value)
             if kind == "status":
                 self._status = value
             elif kind == "claude":
@@ -163,22 +165,6 @@ class UiState(PageFeed):
                 self._gpu = str(value or "")
             elif kind == "voice_download":
                 self._voice_download = value or None
-            elif kind == "history":
-                self._history.append(value)
-            elif kind == "history_replace":
-                if self._history and str(self._history[-1]).startswith("You: "):
-                    self._history[-1] = value
-                else:
-                    self._history.append(value)
-            elif kind == "chat_card":  # what the AI shows in the chat (story 188): kept in
-                # the day's conversation where it came, and replaced while it grows
-                mark = f"{CARD_MARK}{value['id']}\x00"
-                line = mark + str(value.get("text") or "")
-                at = next((i for i, h in enumerate(self._history) if h.startswith(mark)), None)
-                if at is None:
-                    self._history.append(line)
-                else:
-                    self._history[at] = line
             elif kind == "mail_view":  # an email in the chat (story 189): the page gets
                 # its card; its HTML is asked for (mail_page) when it's drawn
                 key = str(value["key"])
@@ -186,9 +172,7 @@ class UiState(PageFeed):
                 while len(self._mails) > self.MAILS:
                     self._mails.pop(next(iter(self._mails)))
                 value = mail_card(value)
-                self._history.append(f"{MAIL_MARK}{key}\x00{json.dumps(value)}")
             elif kind == "chat_clear":  # today's conversation was deleted (the Memory page)
-                self._history.clear()
                 kind = "clear"
             elif kind == "watching":
                 self._watching = [dict(w) for w in value or []]
@@ -233,7 +217,7 @@ class UiState(PageFeed):
                 "voice": self._voice,
                 "gpu": self._gpu,
                 "voice_download": self._voice_download,
-                "history": list(self._history),
+                "history": list(self._chat),
                 "jobs": [dict(j) for j in self._jobs],
                 "watching": [dict(w) for w in self._watching],
                 "away": dict(self._away) if self._away else None,
@@ -241,22 +225,6 @@ class UiState(PageFeed):
                 "ai_control": self._ai_control,
                 "control_mode": self._control_mode,
             }
-
-
-# A chat card in the conversation's history: CARD_MARK, its id, a NUL, then its text.
-CARD_MARK = "\x00card "
-# An email in the conversation's history: MAIL_MARK, its key, a NUL, then its card as JSON.
-MAIL_MARK = "\x00mail "
-
-
-def mail_card(shown: dict) -> dict:
-    """What the page needs to draw an email's card (its HTML comes from mail_page)."""
-    card = {k: shown.get(k, "") for k in ("key", "id", "from", "to", "cc", "date", "subject")}
-    card["html"] = bool(shown.get("html"))
-    card["remote"] = bool(shown.get("remote"))
-    card["text"] = "" if card["html"] else str(shown.get("text") or "")[:20_000]
-    card["attachments"] = list(shown.get("attachments") or [])
-    return card
 
 
 def _connected_mics() -> list[dict]:
@@ -598,21 +566,22 @@ class AppApi:
     # ----- the week's conversations (the Memory page) -----
 
     def _conversations(self):
-        from abdoh.conversations import FOLDER, Conversations
-
-        cfg = self._config()
-        return Conversations(cfg.app_dir / FOLDER, cfg.conversation_days)
+        return conversations.Conversations.of(self._config())
 
     def conversations(self) -> dict:
-        """The days kept, newest first, with how many exchanges each has."""
-        from abdoh.conversations import day_label
+        """The days kept, newest first: how many exchanges there still are word for word, and
+        its summary's headline (days without their words have only that)."""
+        from abdoh.conversations import MONTHS, day_label
 
         kept = self._conversations()
-        today = kept.today()
+        today, words = kept.today(), dict(kept.days_kept())
+        notes = {s.day: s.headline for s in kept.summaries()}
         days = [
-            {"date": d.isoformat(), "label": day_label(d, today), "count": n}
-            for d, n in kept.days_kept()
-        ]
+            {"date": d.isoformat(), "label": day_label(d, today), "count": words.get(d, 0),
+             "month": f"{MONTHS[d.month - 1]} {d.year}", "summary": d in notes,
+             "headline": notes.get(d, "")}
+            for d in sorted({*words, *notes}, reverse=True)
+        ]  # fmt: skip
         since = days[-1] if days else None
         return {
             "days": days,
@@ -629,14 +598,20 @@ class AppApi:
         except ValueError:
             return {"ok": False, "error": "That day isn't kept."}
         kept = self._conversations()
-        exchanges = kept.day(when)
-        if not exchanges:
+        exchanges, notes = kept.day(when), kept.summary(when)
+        if not exchanges and notes is None:
             return {"ok": False, "error": "That day isn't kept anymore."}
         return {
             "ok": True,
             "label": day_label(when, kept.today()),
             "exchanges": [e.as_item() for e in exchanges],
+            "summary": {"headline": notes.headline, "text": notes.text} if notes else None,
         }
+
+    def search_conversations(self, text) -> dict:
+        """The days (their dates) with these words, said or in the summary."""
+        found = self._conversations().search(str(text or "")[:200])
+        return {"ok": True, "dates": [d.isoformat() for d in found]}
 
     def delete_conversation_day(self, day) -> dict:
         try:

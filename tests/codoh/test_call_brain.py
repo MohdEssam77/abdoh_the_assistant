@@ -1,5 +1,7 @@
 """What Codoh says on a call: quick answers without an AI, and the AI's ACTION lines."""
 
+import pytest
+
 from codoh.engine import calls, voice
 from codoh.engine.calls import CallBrain
 from tests.codoh._helpers import codoh_world  # noqa: F401  (the "world" fixture)
@@ -132,10 +134,32 @@ def test_the_ai_answers_briefly_and_its_action_is_run(monkeypatch):
     assert "BRIEF" in b.asked[0] and "add a test please" in b.asked[0]
 
 
-def test_unknown_actions_are_ignored_and_failures_are_spoken(monkeypatch):
+@pytest.mark.parametrize(
+    ("line", "verb"),
+    [
+        ("allow", "allow"),
+        ("allow, always | run the tests, and don't ask again", "always"),
+        ("allow | always", "always"),
+        ("allow | always, run the tests", "always"),
+        ("Always allow", "always"),
+        ("allow | run the tests", "allow"),
+        ("allow | it can always run them", "allow"),
+        ("deny, always", "deny"),
+        ("set | full access", "set"),
+        ("stop", "stop"),
+        ("**set** | ask first", "set"),
+        ("delete everything", "delete_everything"),
+        ("", ""),
+    ],
+)
+def test_the_verb_of_an_action_line(line, verb):
+    assert voice.the_verb(line) == verb
+
+
+def test_unknown_actions_and_failures_are_spoken(monkeypatch):
     acted = []
     b = brain(answer="Fine.\nACTION: delete_everything", acted=acted, monkeypatch=monkeypatch)
-    assert b.respond("hmm").text == "Fine."
+    assert b.respond("hmm").text == f"Fine. {voice.UNKNOWN}"  # its words said it's done
     assert acted == []
     monkeypatch.setattr(voice, "act", lambda *a, **k: voice.Result("It isn't waiting."))
     b2 = brain(answer="Allowing.\nACTION: allow")
@@ -171,3 +195,36 @@ def test_a_task_that_only_mentions_status_goes_to_the_ai():
     for said in ("What's the status?", "Okay, what are you working on right now?"):
         assert b.respond(said).text.startswith("Nothing is running")
     assert len(b.asked) == 3
+
+
+# ----- what you answer after a spoken notice (no call) -----
+
+
+def answering(world, notice, ai=""):
+    cid, engine = wants_to_run(world, "Fix login", "pytest")
+    asked = []
+    b = CallBrain(
+        world.codoh, lambda p, seconds=0: asked.append(p) or ai, chat=lambda: cid, after=notice
+    )
+    b.asked = asked
+    return b, engine
+
+
+def test_thanks_is_the_end_of_it_but_okay_to_a_question_allows(world):
+    b, engine = answering(world, "Codoh wants to run a command: pytest. Allow it?")
+    first = b.respond("Okay.")
+    assert first.text == "Allowed." and not first.hang_up and engine.answers
+    for words in ("Okay, thanks.", "Great, thank you Codoh!", "Not now", "Got it, that's all."):
+        reply = b.respond(words)
+        assert reply.hang_up and list(reply.sentences) == [], words
+    assert b.asked == []
+
+
+def test_talk_that_is_not_for_codoh_is_not_answered_or_remembered(world):
+    b, engine = answering(world, "Codoh is done: The login works.", ai="IGNORE.")
+    reply = b.respond("Mom, what's for dinner?")
+    assert list(reply.sentences) == [] and not reply.hang_up
+    assert "answer exactly IGNORE" in b.asked[0] and "Codoh is done: The login works." in b.asked[0]
+    on_a_call = CallBrain(world.codoh, lambda p, seconds=0: b.asked.append(p) or "", chat=b.chat)
+    assert on_a_call.respond("Is it done?").text  # on a call every word is meant for it
+    assert "IGNORE" not in b.asked[-1]

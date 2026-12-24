@@ -24,6 +24,7 @@
     theme: params.get("theme") || "system",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
+    go_on_after_limit: true,
     update_agents: true,
     orchestrator_account: "",
     orchestrator_model: "",
@@ -32,6 +33,7 @@
     default_effort: "",
     voice_notify: true,
     call_barge_in: true,
+    call_agent: true,
     command_limit_minutes: 10,
     tidy_dictation: true,
     run_where: "local",
@@ -76,7 +78,8 @@
   // ----- a weather app project with a finished chat, a busy one and live replies -----
   const now = Date.now() / 1000;
   const WEATHER = "C:\\Users\\you\\code\\weather-app";
-  const demoGit = { changed: 2, stamp: 1 };  // the demo folder's git state (story 318A)
+  const demoGit = { changed: 2, stamp: 1, edits: 0 };  // the demo folder's git state (story 318A)
+  window.codohDemoEdit = () => { codoh.scm.unstaged[0].added += 7; demoGit.edits += 1; };  // an editor saves a file
   window.codohDemoCommit = () => { demoGit.changed = 0; demoGit.stamp += 1; };
   const codoh = {
     folders: [
@@ -87,6 +90,10 @@
     rev: 0,
     limited: params.has("limit"),
   };
+  // docs/forecast.png: what the weather app looks like, 1440 × 900
+  const FORECAST_PNG = `<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" font-family="Segoe UI, sans-serif" fill="#fff"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#2f6fdb"/><stop offset="1" stop-color="#8fc3ff"/></linearGradient></defs><rect width="1440" height="900" fill="url(#s)"/><circle cx="1150" cy="230" r="110" fill="#ffd34d"/><path d="M960 380h330a75 75 0 0 0 0-150 120 120 0 0 0-225-30 90 90 0 0 0-105 180z" opacity=".92"/><text x="110" y="170" font-size="52">Lisbon</text><text x="104" y="360" font-size="190" font-weight="200">21°</text><text x="112" y="430" font-size="36">Mostly sunny, some rain tonight</text>${
+    [["Mon", 21, 14], ["Tue", 23, 15], ["Wed", 19, 13], ["Thu", 18, 12], ["Fri", 20, 12], ["Sat", 24, 16], ["Sun", 25, 17]].map(([day, high, low], i) =>
+      `<g transform="translate(${100 + i * 180} 560)"><rect width="160" height="230" rx="22" opacity=".2"/><text x="28" y="56" font-size="30">${day}</text><circle cx="80" cy="112" r="24" fill="#ffd34d"/><text x="28" y="196" font-size="34">${high}°</text><text x="96" y="196" font-size="34" opacity=".7">${low}°</text></g>`).join("")}</svg>`;
   const PATCH = "--- a/src/forecast.ts\n+++ b/src/forecast.ts\n@@ -18,9 +18,12 @@ export function dailySummary(hours: Hour[]): Day {\n   const temps = hours.map((h) => h.temperature);\n-  const high = Math.max(temps);\n-  const low = Math.min(temps);\n+  if (!temps.length) {\n+    return { high: null, low: null, rain: 0 };\n+  }\n+  const high = Math.max(...temps);\n+  const low = Math.min(...temps);\n   const rain = hours.filter((h) => h.rain > 0.2).length;\n   return { high, low, rain };\n }";
   const TEST_OUT = " PASS  src/forecast.test.ts\n  dailySummary\n    \u2713 finds the highest and lowest temperature (3 ms)\n    \u2713 counts the rainy hours (1 ms)\n    \u2713 copes with a day without data (1 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       3 passed, 3 total\nTime:        1.84 s";
   const item = (kind, fields) => ({ id: `d${++codoh.rev}`, kind, rev: codoh.rev, at: now, ...fields });
@@ -148,6 +155,22 @@
     codoh.chats["demo-busy"] = { id: "demo-busy", title: "7-day forecast view", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", created: now - 900, updated: now - 5,
       items: busyItems, running: true, status: "Waiting for you", started: now - 96, ask: card,
       queue: [{ id: "q1", text: "after that, add the 7-day view to the README screenshots", route_by: "auto" }, { id: "q2", text: "bump the version to 2.4.0", route_by: "user" }] };
+  }
+  // A chat a used-up limit stopped (?chat=demo-limit, &limit=week: one that's only offered)
+  if (params.get("chat") === "demo-limit") {
+    const week = params.get("limit") === "week";
+    const resets = new Date(); resets.setHours(resets.getHours() + 2, 10, 0, 0);
+    const when = week ? "Sunday 12 PM" : `${resets.getHours() % 12 || 12}:10 ${resets.getHours() < 12 ? "AM" : "PM"}`;
+    codoh.chats["demo-limit"] = { id: "demo-limit", title: "Sync the saved cities", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "auto_edit", effort: "", created: now - 1900, updated: now - 60,
+      running: false, status: "", started: 0, paused: true, goes_on_at: week ? 0 : resets / 1000 + 60,
+      items: [
+        item("user", { text: "Keep the saved cities in sync between the phone and the computer." }),
+        item("assistant", { by: BY.opus, text: "The list lives in `src/store/cities.ts`. I'll add a small sync queue next to it, so changes made offline go up later." }),
+        tool("read", "src/store/cities.ts"),
+        tool("edit", "src/store/syncQueue.ts", { diff: "--- a/src/store/syncQueue.ts\n+++ b/src/store/syncQueue.ts\n@@ -0,0 +1,3 @@\n+export const pending: Change[] = [];\n+export const add = (c: Change) => pending.push(c);\n+export const flush = () => send(pending.splice(0));" }),
+        item("wait", { text: `Claude's limit is used up until ${when}.`, then: "It goes on by itself then.", on: !week, state: "waiting", clock: week ? when : `at ${when}` }),
+      ],
+      queue: week ? [] : [{ id: "q1", text: "then write the tests for it", route_by: "user" }] };
   }
   // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought|asks|needs|asked): "asks" is
   // Antigravity's question as a card here, "needs" what only its page can show, "asked" an answer with a question
@@ -308,7 +331,7 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, ...cloudOf(c) });
+  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -416,12 +439,15 @@ function demoRoute(chat, text, route) {
   function demoReply(chat, text) {
     chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
     const ai = item("assistant", { by: byOf(chat), text: "" });
-    const words = `Sure. I'll start by looking at where the settings live, then make the change.`.split(" ");
+    const shot = /screenshot/i.test(text);  // an answer with a picture in it
+    const words = (shot ? "Here's the week view as it is now:\n\n![The week view](docs/forecast.png)\n\nThe temperatures are above their days again, and a day without data shows a dash. Shall I put it in the README too?"
+      : `Sure. I'll start by looking at where the settings live, then make the change.`).split(" ");
     let i = 0;
     const step = () => {
       if (!chat.running) return;
       if (i === 0) chat.items.push(ai);
       if (i < words.length) { ai.text += (i ? " " : "") + words[i++]; touch(chat, ai); chat.status = "Writing"; setTimeout(step, 70); return; }
+      if (shot) { chat.running = false; chat.status = ""; chat.items.push(item("done", { seconds: 6 })); return; }
       const read = tool("read", "src/settings.ts", { status: "running" });
       chat.items.push(read); chat.status = "Reading src/settings.ts";
       setTimeout(() => {
@@ -526,7 +552,7 @@ function demoRoute(chat, text, route) {
     codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
     codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: demoGit.changed } : null }),
     // story 318A: the folder's git state; window.codohDemoCommit() commits "in a terminal"
-    codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}` }),
+    codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}`, seen: `${demoGit.edits}` }),
     codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
     codoh_remove_project: async (path) => {
       const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
@@ -717,11 +743,12 @@ function demoRoute(chat, text, route) {
         unstaged: [{ path: "src/forecast.ts", state: "changed", code: "M", added: 5, removed: 2, orig: "" },
           { path: "src/components/DayCard.tsx", state: "changed", code: "M", added: 3, removed: 1, orig: "" }],
         untracked: [{ path: "docs/forecast.md", state: "new", code: "U", added: 18, removed: 0 }],
-        conflicts: [], remotes: ["origin"], state: "", has_commits: true,
+        conflicts: [], remotes: ["origin"], state: "", has_commits: true, ...(params.get("change") === "picture" ? {  // ?change=picture: a changed one
+          unstaged: [{ path: "docs/forecast.png", state: "changed", code: "M", added: 0, removed: 0, orig: "" }], untracked: [{ path: "docs/new.png", state: "new", code: "U", added: 0, removed: 0 }] } : {}),
         stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
         branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
       });
-      const out = () => ({ ok: true, ...g, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
+      const out = () => ({ ok: true, ...g, seen: `${demoGit.edits}`, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
       const take = (list, paths) => { const keep = []; const took = []; for (const f of list) (paths.includes(f.path) ? took : keep).push(f); list.splice(0, list.length, ...keep); return took; };
       const paths = args.all ? null : (args.paths || []);
       const pick = (list) => take(list, paths || list.map((f) => f.path));
@@ -731,6 +758,11 @@ function demoRoute(chat, text, route) {
       if (op === "unstage") { for (const f of pick(g.staged)) (f.code === "A" ? g.untracked : g.unstaged).push({ ...f, state: f.code === "A" ? "new" : f.state }); return { ok: true }; }
       if (op === "discard") { const gone = [...pick(g.unstaged), ...pick(g.untracked)]; const key = `d${Date.now()}`; g.kept[key] = gone; return { ok: true, count: gone.length, undo: key }; }
       if (op === "undo_discard") { for (const f of g.kept[args.key] || []) (f.state === "new" ? g.untracked : g.unstaged).push(f); delete g.kept[args.key]; return { ok: true }; }
+      if (op === "picture") {
+        const url = (svg) => "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+        return { ok: true, before: /new/.test(args.path) ? null : { url: url(FORECAST_PNG.replace("21°", "NaN°")), size: 181200 }, now: { url: url(FORECAST_PNG), size: 184320 } };
+      }
+      if (op === "diff" && /png$/.test(args.path)) return { ok: true, path: args.path, staged: !!args.staged, text: `Binary files a/${args.path} and b/${args.path} differ` };
       if (op === "diff") return { ok: true, path: args.path, staged: !!args.staged, text: PATCH + "\n@@ -40,6 +43,8 @@ export function weekly(days: Day[]) {\n   const out = [];\n   for (const d of days) {\n+    if (d.high === null) continue;\n+    // a day without data stays out of the week's range\n     out.push(d);\n   }\n   return out;\n", hunks: 2 };
       if (op.startsWith("hunk_")) return { ok: true, undo: op === "hunk_discard" ? "h1" : "" };
       if (op === "ai_message") { await new Promise((r) => setTimeout(r, 1200)); return { ok: true, message: "fix(forecast): show empty days instead of NaN\n\nA day without readings gets null highs and lows, and the day card\nshows a dash for them." }; }
@@ -745,11 +777,12 @@ function demoRoute(chat, text, route) {
       if (op === "stash_drop" || op === "stash_pop") { g.stashes.splice(Number(args.index), 1); return { ok: true }; }
       return { ok: true };
     },
-    codoh_diff: async (folder, path) => ({ ok: true, diff: path.endsWith("test.ts")
+    codoh_diff: async (folder, path) => ({ ok: true, diff: /png$/.test(path) ? `Binary files /dev/null and b/${path} differ` : path.endsWith("test.ts")
       ? "--- /dev/null\n+++ b/src/forecast.test.ts\n@@ -0,0 +1,8 @@\n+import { dailySummary } from \"./forecast\";\n+\n+describe(\"dailySummary\", () => {\n+  it(\"copes with a day without data\", () => {\n+    expect(dailySummary([])).toEqual({ high: null, low: null, rain: 0 });\n+  });\n+});\n+"
       : PATCH }),
     codoh_tree: async (folder, rel = "") => {
       if (!rel) return { ok: true, path: "", entries: [
+        { name: "docs", path: "docs", kind: "dir", state: "" },
         { name: "src", path: "src", kind: "dir", state: "changed" },
         { name: "package.json", path: "package.json", kind: "file", size: 612, state: "" },
         { name: "README.md", path: "README.md", kind: "file", size: 1240, state: "" },
@@ -757,6 +790,9 @@ function demoRoute(chat, text, route) {
       if (rel === "src") return { ok: true, path: "src", entries: [
         { name: "forecast.ts", path: "src/forecast.ts", kind: "file", size: 1120, state: "changed" },
         { name: "forecast.test.ts", path: "src/forecast.test.ts", kind: "file", size: 420, state: "new" },
+      ] };
+      if (rel === "docs") return { ok: true, path: "docs", entries: [
+        { name: "forecast.png", path: "docs/forecast.png", kind: "file", size: 184320, state: "" },
       ] };
       return { ok: true, path: rel, entries: [] };
     },
@@ -785,11 +821,15 @@ function demoRoute(chat, text, route) {
     }),
     codoh_read_doc: async (folder, path) => ({ ok: true, path, truncated: false,
       text: path.toLowerCase().endsWith("readme.md") ? "# Weather app\n\n![Weather app icon](public/icon.svg) A small forecast for the next **seven days**, with hourly rain.\n\n## Getting started\n\n1. Install the packages\n   - `npm install`\n   - copy `.env.example` to `.env`\n2. Start it with `npm run dev`\n3. Open <http://localhost:5173> \u2014 see [the architecture](docs/architecture.md) for more.\n\n## How a day is summed up\n\n```mermaid\nflowchart LR\n  A[Hourly data] --> B{Any temperatures?}\n  B -- yes --> C[High and low]\n  B -- no --> D[Empty day card]\n```\n\nThe daily mean is $\\bar{t} = \\frac{1}{n}\\sum_{i=1}^{n} t_i$ over the hours that have a reading.\n\n| Field | Type | Empty day |\n|:------|:-----|----------:|\n| `high` | number | `null` |\n| `low` | number | `null` |\n| `rain` | hours | `0` |\n\n## To do\n\n- [x] Show empty days\n- [ ] Add a dark theme toggle\n- [ ] Weekly view\n\n> Data comes from Open-Meteo; see [their terms](https://open-meteo.com/en/terms).\n" : "# " + path.split("/").pop() + "\n\nNothing here yet." }),
-    codoh_read_image: async () => ({ ok: true, url: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" fill="#f2a600"/><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/></svg>') }),
+    codoh_read_image: async (folder, path) => (/forecast/.test(path) ? { ok: true, path, size: 184320, external: false, url: "data:image/svg+xml;utf8," + encodeURIComponent(FORECAST_PNG) }
+      : { ok: true, path, size: 312, external: false, url: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24"><circle cx="9" cy="9" r="5" fill="#f2a600"/><path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/></svg>') }),
     codoh_read_file: async (folder, path, line = 1) => (/long/.test(path) ? {  // a long file: Preview shows all of it
       ok: true, path, name: path.split("/").pop(), lang: "ts", binary: false, size: 96000, truncated: false,
       start: 1, end: 3000, total: 3000, focus: line || 1,
       lines: Array.from({ length: 3000 }, (_, i) => `export const hour${i + 1} = { temperature: ${(i * 7) % 31}, rain: ${(i * 3) % 10} };`),
+    } : /\.svg$/.test(path) ? {
+      ok: true, path, name: path.split("/").pop(), lang: "xml", binary: false, size: 312, truncated: false, start: 1, end: 4, total: 4, focus: 1,
+      lines: ['<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24">', '  <circle cx="9" cy="9" r="5" fill="#f2a600"/>', '  <path d="M7 19h10a4 4 0 0 0 0-8 6 6 0 0 0-11 2 3 3 0 0 0 1 6z" fill="#8ab4f8"/>', "</svg>"],
     } : {
       ok: true, path, name: path.split("/").pop(), lang: path.endsWith(".ts") ? "ts" : "md",
       binary: false, size: 512, truncated: false, start: 1, end: 12, total: 12, focus: line || 1,
@@ -824,10 +864,16 @@ function demoRoute(chat, text, route) {
       return { ok: true, closed: true, terminals: codoh.terms, active_id: codoh.terms[0] ? codoh.terms[0].id : "" };
     },
     codoh_term_run: async (chatId, command, termId) => {
-      const t = (codoh.terms || []).find((x) => x.id === termId) || (codoh.terms || [])[0];
-      const said = [["cmd", `$ ${command}`], ["out", "Done. More at http://localhost:5173/docs/index.html"]];
-      if (t) t.lines = [...(t.lines || []), ...said.map(([kind, text], i) => ({ n: (t.lines || []).length + i + 1, kind, text }))];
-      return { ok: true, running: false, term_id: termId || "t1" };
+      if (!/^exit(\s+\d+)?$/i.test(command)) {
+        const t = (codoh.terms || []).find((x) => x.id === termId) || (codoh.terms || [])[0];
+        const said = [["cmd", `$ ${command}`], ["out", "Done. More at http://localhost:5173/docs/index.html"]];
+        if (t) t.lines = [...(t.lines || []), ...said.map(([kind, text], i) => ({ n: (t.lines || []).length + i + 1, kind, text }))];
+        return { ok: true, running: false, term_id: termId || "t1" };
+      }
+      codoh.terms = (codoh.terms || []).filter((t) => t.id !== termId);
+      const left = codoh.terms;
+      if (!left.length) codoh.terms = null;
+      return { ok: true, closed: true, term_id: termId, terminals: left, active_id: left[0] ? left[0].id : "" };
     },
     codoh_term_poll: async (chatId, since, termId) => {
       codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
@@ -888,6 +934,14 @@ function demoRoute(chat, text, route) {
       c.queue = c.queue.filter((x) => x !== q); return demoRoute(c, q.text, "steer");
     },
     codoh_output: async () => TEST_OUT,
+    codoh_go_on: async (id, how) => {
+      const c = codoh.chats[id], card = c.items.find((i) => i.kind === "wait");
+      if (how !== "now") { card.on = how === "on"; c.goes_on_at = card.on ? Date.now() / 1000 + 7800 : 0; touch(c, card); return { ok: true }; }
+      Object.assign(card, { state: "went", text: card.text.replace("is used up", "was used up"), then: "It went on at 2:11 AM." });
+      c.goes_on_at = 0; c.paused = false; touch(c, card);
+      demoReply(c, "");
+      return { ok: true };
+    },
     codoh_queue_resume: async (id) => {
       const c = codoh.chats[id]; c.paused = false;
       if (!c.queue.length) return { ok: true };

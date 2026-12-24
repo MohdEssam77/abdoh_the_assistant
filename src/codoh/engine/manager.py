@@ -30,7 +30,7 @@ from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, Ses
 from abdoh_core.away import Presence
 from abdoh_core.proc import child_env
 from abdoh_core.text import whole
-from codoh.config import AI_ORDER, CodohConfig, ai_order
+from codoh.config import AI_ORDER, CodohConfig, ai_order, save_config
 from codoh.engine import (
     DEFAULT_MODE,
     EFFORTS,
@@ -137,6 +137,13 @@ LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
 NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
 NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
+# A used-up limit, and no other plan ready: the chat goes on by itself when it resets.
+RESET_SLACK = 60.0  # limits reset on the minute: a little after it
+RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
+RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
+RESET_TRIES = 3  # times in a row it may hit the limit again at once
+GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
+WENT_ON = "It went on already."
 NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
 LOW_CREDIT = "Your OpenRouter credit is low: ${left:.2f} left."
 LOW_CREDIT_USD = 0.5
@@ -284,6 +291,10 @@ def _cfg_fallback(cfg) -> bool:
     if claude is not None and hasattr(claude, "fallback"):
         return bool(claude.fallback)
     return True
+
+
+def _cfg_go_on(cfg) -> bool:
+    return bool(getattr(cfg, "go_on_after_limit", True))
 
 
 def _cfg_steps_at_once(cfg) -> bool:
@@ -444,7 +455,8 @@ class Chat:
     def summary(self) -> dict:
         out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
                                               "account", "model", "mode", "effort", "where",
-                                              "where_note", "created", "updated")}  # fmt: skip
+                                              "where_note", "created", "updated",
+                                              "goes_on_at")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -595,6 +607,8 @@ class Codoh:
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.viewing = ""  # the chat the page shows
         self.asked_aloud = ""  # the chat whose question was said out loud last ("yes" is for it)
+        # Codoh's own settings changed by voice: the app shows and does them too (ui/api.py)
+        self.change_settings = self._save_settings
         self._repos_cache: dict[str, tuple[float, list]] = {}  # git_stamp's nested repositories
         # Abdoh says this out loud: a chat needs the user, or is done (a chat sent to by voice
         # always; a chat typed on the page when the user isn't looking at it).
@@ -1112,12 +1126,16 @@ class Codoh:
 
     def tidy(self) -> None:
         """One round of keep_tidy."""
-        for job in (self.prune_checkpoints, self._close_idle,
+        for job in (self.go_on_due, self.prune_checkpoints, self._close_idle,
                     lambda: self._keep_usage(self.accounts())):  # fmt: skip
             try:
                 job()
             except Exception:
                 log.debug("Codoh: couldn't tidy up", exc_info=True)
+
+    def _save_settings(self, patch: dict) -> dict:
+        save_config(self.cfg, patch)
+        return {"ok": True}
 
     def asking(self) -> dict[str, dict]:
         """The chats that wait for the user's OK or answer, and what for: the one that asked last
@@ -1336,7 +1354,8 @@ class Codoh:
         if op == "ai_message":
             return self._commit_message(target)
         done = gitops.do(target, self.cfg.app_dir, op, args)
-        if op not in ("status", "diff", "branches", "stash_list", "log", "show", "commit_diff"):
+        if op not in ("status", "diff", "picture", "branches", "stash_list", "log", "show",
+                      "commit_diff"):  # fmt: skip
             self._paths_cache.pop(str(root), None)
             said = "done" if done.get("ok") else done.get("error")
             log.info("Codoh: git %s in %s: %s", op, target.name, said)
@@ -1440,10 +1459,11 @@ class Codoh:
 
         return workspace.stamps(Path(str(folder or "")), rels, file, outside=outside)
 
-    def git_stamp(self, folder: str) -> dict:
+    def git_stamp(self, folder: str, repo: str = "", files=()) -> dict:
         """The folder's git state as a fingerprint (story 318A): the page asks every two
         seconds and reads the chip, Changes and History again only when it moves. A folder of
-        several repositories: they're found again at most once a minute."""
+        several repositories: they're found again at most once a minute. `files`: the ones
+        Changes shows (of `repo`), their own fingerprint, as "seen" in git_op's "status"."""
         root = Path(str(folder or ""))
         if not root.is_dir():
             return {"ok": False}
@@ -1457,7 +1477,9 @@ class Codoh:
                 kept = (now, [root / r["rel"] for r in found or [] if r.get("rel")])
                 self._repos_cache[key] = kept
             repos = kept[1]
-        return {"ok": True, "stamp": git.stamp(root, repos)}
+        shown = self._repo_dir(root, repo) if files else None
+        seen = git.files_stamp(git.top(shown), list(files)[:2000]) if shown else ""
+        return {"ok": True, "stamp": git.stamp(root, repos), "seen": seen}
 
     def find_files(self, folder: str, query: str = "", limit: int = 80) -> dict:
         from codoh.engine import workspace
@@ -1488,15 +1510,26 @@ class Codoh:
 
         return workspace.read_document(Path(str(folder or "")), path, outside=outside)
 
-    def read_image(self, folder: str, path: str) -> dict:
+    def read_image(self, folder: str, path: str, **how) -> dict:
         from codoh.engine import workspace
 
-        return workspace.read_image(Path(str(folder or "")), path)
+        return workspace.read_image(Path(str(folder or "")), path, **how)
 
-    def whole_file(self, folder: str, path: str) -> dict:
+    def whole_file(self, folder: str, path: str, side: int = 0, chat_id: str = "") -> dict:
+        """For the phone. A picture outside the project (an agent's screenshot in its own folder)
+        only when an answer in that chat shows it."""
         from codoh.engine import workspace
 
-        return workspace.whole_file(Path(str(folder or "")), path)
+        root = Path(str(folder or ""))
+        got = workspace.whole_file(root, path, side)
+        chat = self._chat(chat_id) if chat_id and not got["ok"] else None
+        if chat is None:
+            return got
+        with chat.lock:
+            said = [i.get("text") or "" for i in chat.items if i.get("kind") == "assistant"]
+        if any(workspace.shows(text, path) for text in said):
+            return workspace.whole_file(root, path, side, outside=True)
+        return got
 
     def read_file(self, folder: str, path: str, line: int = 1, outside: bool = False) -> dict:
         """The whole file, `line` the one to show first. `outside`: the computer's Preview may
@@ -1602,12 +1635,10 @@ class Codoh:
         return self.terminals.close_session(chat_id, term_id)
 
     def term_run(self, chat_id: str, command: str, term_id: str = "") -> dict:
-        session = self._terminal_for(chat_id, term_id=term_id)
-        if session is None:
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
-        result = session.run(command)
-        result["term_id"] = session.id
-        return result
+        return self.terminals.run(chat_id, folder, command, term_id=term_id)
 
     def term_poll(self, chat_id: str, since: int = 0, term_id: str = "") -> dict:
         folder = self._terminal_folder(chat_id)
@@ -1711,6 +1742,15 @@ class Codoh:
             self._until(lambda: self._changes != known, min(seconds, NEWS_WAIT))
         return self._changes
 
+    def list_mark(self) -> str:
+        """Another one when the list of chats shows something else: a chat that works, waits for
+        the user, is done, or has another name."""
+        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread")
+        with self._lock:
+            live = [(i, c.status == "Waiting for you") for i, c in self._chats.items() if c.running]
+        rows = [[c.get(key) for key in keys] for c in self.store.chats()]
+        return repr((rows, sorted(live), [f["path"] for f in self.store.folders()]))
+
     def let_go(self) -> None:
         """Codoh closes: every call that waits ends."""
         self._closing = True
@@ -1729,6 +1769,10 @@ class Codoh:
                 return {"ok": False, "error": "That chat is gone."}
             if look:
                 self.viewing = chat_id  # the page asks for the chat it shows
+            if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
+                chat.data.pop("unread")  # read, here or on the phone
+                self._save(chat, touch=False)
+                self._chat_changed()
             rev = chat.rev
             found = self._chat_now(chat, since)
             left = end - time.monotonic()
@@ -3212,6 +3256,7 @@ class Codoh:
         from codoh.engine import attachments as codoh_attachments
 
         chat.sent = (text, attachments)
+        self._no_wait(chat)
         if chat.failed:  # the queue waited since the last one didn't work: it follows this one
             chat.failed = chat.paused = False
         place, told = where.LOCAL, ""
@@ -3381,6 +3426,9 @@ class Codoh:
                         "earlier message."}  # fmt: skip
             kept = [copy.deepcopy(i) for i in items[:end]
                     if not (i.get("kind") == "user" and i.get("state") == "queued")]  # fmt: skip
+            for i in kept:
+                if i.get("kind") == "wait" and i.get("state") == "waiting":
+                    i["state"] = "over"  # the chat it's from goes on, not this one
             while kept and kept[-1].get("kind") == "note":  # "Now with ...": the next turn's
                 kept.pop()
             if not any(i.get("kind") == "user" for i in kept):
@@ -3569,6 +3617,7 @@ class Codoh:
                 except checkpoints.CheckpointError as e:
                     return {"ok": False, "error": f"The files couldn't go back: {e}"}
                 put_back = [f["path"] for f in changed]
+            self._no_wait(chat)
             user = chat.items[at]
             cut = chat.items[at:]
             chat.data["fresh_at"] = self._fresh_from(chat, at)
@@ -3965,6 +4014,7 @@ class Codoh:
                 return self._go(chat, run, after)
             if action == "stop":
                 run["state"] = "stopped"
+                self._no_wait(chat)
                 self._restore_mode(chat, run)
                 self._bump_card(chat)
                 self._save(chat)
@@ -4014,6 +4064,7 @@ class Codoh:
             return {"ok": False, "error": FOLDER_GONE}
 
         now = self._now()
+        self._no_wait(chat)
         stage_id = int(run["steps"][indices[0]].get("stage", 0))
         changes = self._changes_text(folder) if stage_id > 0 else ""
         run["current"], run["state"] = indices[0], "running"
@@ -4059,7 +4110,8 @@ class Codoh:
                 rounds=0,
                 by={"agent": model["agent"], "account": model["account"], "model": model["model"]},
             )
-            step.update(state="running", item=header["id"], started=now, answer="", error="")
+            step.update(state="running", item=header["id"], started=now, answer="", error="",
+                        limit="")  # fmt: skip
             ready = ready_accounts.get(model["account"]) or {}
             if not ready.get("ready"):
                 msg = ready.get("why") or NOT_READY
@@ -4319,11 +4371,13 @@ class Codoh:
                 elif event.get("error") or event.get("limit"):
                     err = event.get("error") or LIMIT_STAYS
                     step.update(state="failed", error=err, answer=answer)
+                    step["limit"] = worker["model"]["account"] if event.get("limit") else ""
                     header.update(
                         state="failed", error=err, seconds=step["seconds"], worker_status="Failed"
                     )
                 else:
                     self._worked(worker["model"]["account"], step.get("started") or 0.0)
+                    chat.data.pop("reset_tries", None)
                     step.update(state="done", answer=answer)
                     header.update(
                         state="done",
@@ -4366,6 +4420,9 @@ class Codoh:
                         self._queue_waits(chat)
                         self._restore_mode(chat, run)
                         self._bump_card(chat)
+                        used_up = [s["limit"] for _, s in stage_steps if s.get("limit")]
+                        if used_up:
+                            self._wait_for_reset(chat, used_up[0], steps=True)
                         self._save(chat)
                         if self._speaks_up(chat):
                             said = self._done_notice(chat, {"error": failed_s.get("error")})
@@ -4651,6 +4708,8 @@ class Codoh:
                 return self._with_files(run, self._step_begin(chat, run, n))
         if event.get("error") or event.get("limit"):
             self._step_failed(chat, run, event.get("error") or LIMIT_STAYS)
+            if event.get("limit") and self._wait_for_reset(chat, chat.data["account"], steps=True):
+                self._save(chat)
             return None
         if step.get("with"):
             return self._turn_done(chat, run, n, header)
@@ -4673,6 +4732,7 @@ class Codoh:
     def _after_step(self, chat: Chat, run: dict, n: int, header: dict):
         """A step is done: the run goes on."""
         self._worked(chat.data["account"], run["steps"][n].get("started") or 0.0)
+        chat.data.pop("reset_tries", None)
         self._bump_card(chat, header)
         return self._go_on(chat, run, n)
 
@@ -4752,7 +4812,41 @@ class Codoh:
         chat = self._chat(chat_id)
         if chat is None:
             return ""
-        return call_context.build(chat, who(chat.by), self._now() - (chat.started or self._now()))
+        return call_context.build(chat, who(chat.by), self.seconds_of(chat))
+
+    def seconds_of(self, chat: Chat) -> float:
+        """How long its reply has been running."""
+        return self._now() - (chat.started or self._now())
+
+    def call_agent(self, chat_id: str, talk: str = "", in_the_room: bool = False):
+        """A copy of the chat's own agent to answer a voice call (engine/call_agent.py), or None:
+        there's no session of its own to copy (a new chat, one that moved to the cloud or has
+        agents side by side), its plan is used up, or it would cost per use. `talk`: the call so
+        far. `in_the_room`: no call, what's heard after a spoken notice."""
+        chat = self._chat(chat_id)
+        if chat is None or not getattr(self.cfg, "call_agent", True):
+            return None
+        with chat.lock:
+            data = chat.data
+            own = data["sessions"].get(chat.key, {})
+            if (
+                not own.get("session")
+                or own.get("cut")  # a fork, or an edit, the agent hasn't heard of yet
+                or data.get("handoff")  # another agent worked since: this one doesn't know
+                or data["agent"] not in FORKABLE
+                or data["account"] == "openrouter"
+                or chat.workers
+                or data.get("cloud")
+                or (data["account"] == "claude" and self._claude_limit())
+            ):
+                return None
+        from codoh.engine.call_agent import CallAgent
+
+        try:
+            return CallAgent(self, chat, own["session"], talk, in_the_room)
+        except RuntimeError as e:
+            log.info("Codoh: the chat's agent can't answer the call: %s", e)
+            return None
 
     def brief_for_abdoh(self) -> str:
         """Short summary of Codoh's active chat for Abdoh's context prompt ("" if idle/none)."""
@@ -5128,14 +5222,20 @@ class Codoh:
 
     def _moved_text(self, account: str, target: str) -> str:
         """ "Claude's limit is used up until 8 PM, so your ChatGPT plan continues this chat."."""
+        from abdoh_core.ai.chain_util import WHO
+
+        next_one = WHO.get(HEALTH.get(target, target), target)
+        return MOVED.format(why=self._limit_text(account), who=next_one)
+
+    def _limit_text(self, account: str) -> str:
+        """ "Claude's limit is used up until 8 PM" (or what else is wrong with it)."""
         from abdoh_core.ai import health
-        from abdoh_core.ai.chain_util import WHO, why
+        from abdoh_core.ai.chain_util import why
 
         name = HEALTH.get(account, account)
         problem = health.of(name, self._now) or {"kind": "limit", "resets_at": 0.0}
         text = why(name, problem["kind"], problem["resets_at"], self._now())
-        next_one = WHO.get(HEALTH.get(target, target), target)
-        return MOVED.format(why=text[:1].upper() + text[1:], who=next_one)
+        return text[:1].upper() + text[1:]
 
     def _worked(self, account: str, since: float) -> None:
         """A reply went well, so its plan works again. One that began before the plan ran out
@@ -5414,12 +5514,15 @@ class Codoh:
             self._move(chat, target, "", note=self._moved_text(chat.data["account"], target))
             self._save(chat)
             return chat.sent
+        elif event.get("limit") and self._wait_for_reset(chat, chat.data["account"]):
+            pass  # its card says until when, and that it goes on then
         elif event.get("error"):
             chat.add("error", text=event["error"])
         else:
             self._text_questions(chat)
             chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
             self._worked(chat.data["account"], chat.started)  # its plan works again
+            chat.data.pop("reset_tries", None)
         chat.bump()
         self._save(chat)
         return None
@@ -5445,7 +5548,10 @@ class Codoh:
                  suggestions=[], state="waiting", by_text=True)  # fmt: skip
 
     def _settle(self, chat: Chat, event: dict) -> None:
-        """A reply ended: nothing of it runs or waits anymore."""
+        """A reply ended: nothing of it runs or waits anymore. Unless the user is looking at it
+        (or stopped it), the lists of chats mark it until they do."""
+        if not event.get("stopped") and not self.seen(chat.data.get("id", "")):
+            chat.data["unread"] = True
         chat.running = False
         chat.status = ""
         chat.writing = None
@@ -5465,6 +5571,116 @@ class Codoh:
         account = chat.data["account"]
         self._rest(account, event)
         return self._next_account(account)
+
+    # ----- a used-up limit, and no other plan ready: it goes on when the limit resets -----
+
+    def _first_reset(self, account: str) -> tuple[float, str] | None:
+        """(when, which account) of the first plan the chat can go on with again: its own, or
+        another of the user's while the takeover is on. None: nobody said when."""
+        accounts = [account]
+        if _cfg_fallback(self.cfg):
+            ready = self.accounts()
+            accounts += [a for a in self._account_order() if a != account and ready[a]["ready"]]
+        problems = [(a, self._resting(a)) for a in accounts]
+        found = [(p["resets_at"], a) for a, p in problems
+                 if p and p["kind"] == "limit" and p["resets_at"] > self._now()]  # fmt: skip
+        return min(found, key=lambda f: f[0]) if found else None
+
+    def _wait_for_reset(self, chat: Chat, account: str, steps: bool = False) -> bool:
+        """`account`'s limit stopped the chat: its card says until when, and the chat goes on
+        by itself then (a reset far away is only offered). What it goes on with is kept, for
+        after a restart too. False: nobody said when it resets."""
+        from abdoh_core.ai.chain_util import WHO, when
+
+        found = self._first_reset(account)
+        if found is None or getattr(chat.proc, "place", "") == where.CLOUD:
+            return False
+        resets, first = found
+        now = self._now()
+        tries = int(chat.data.get("reset_tries") or 0)
+        on = _cfg_go_on(self.cfg) and resets - now <= RESET_BY_ITSELF and tries < RESET_TRIES
+        then, at = "It goes on by itself then.", when(resets, now)
+        at = f"at {at}" if at[0].isdigit() else at  # "at 2:10 AM", "Sunday 12 PM"
+        if first != account:
+            then = f"It goes on {at}, with {WHO.get(HEALTH.get(first), first)}."
+        words = {"text": f"{self._limit_text(account)}.", "then": then, "on": on,
+                 "state": "waiting", "clock": at}  # fmt: skip
+        card = chat.items[-1] if chat.items else {}
+        if card.get("kind") == "wait":  # it went on, and the limit was still used up
+            card.update(words)
+            chat.bump(card)
+        else:
+            card = chat.add("wait", **words)
+        since = next((n for n in range(len(chat.items) - 1, -1, -1)
+                      if chat.items[n].get("kind") == "user"
+                      and chat.items[n].get("state") not in NOT_ASKED), 0)  # fmt: skip
+        began = any(i.get("kind") in ("assistant", "tool") for i in chat.items[since:])
+        text, files = (GO_ON, []) if began or chat.sent is None else chat.sent
+        at = resets + RESET_SLACK
+        chat.data["goes_on"] = {"at": at, "card": card["id"], "steps": steps, "text": text,
+                                "files": list(files or []), "by_voice": chat.voice,
+                                "by_phone": chat.phone}  # fmt: skip
+        chat.data["goes_on_at"] = at if on else 0.0
+        return True
+
+    def _no_wait(self, chat: Chat, state: str = "over") -> None:
+        """The chat doesn't wait for a limit anymore: it goes on, or does something else."""
+        plan = chat.data.pop("goes_on", None) or {}
+        due = chat.data.pop("goes_on_at", None)
+        card = chat.by_id.get(plan.get("card", ""))
+        if card is not None:
+            from abdoh_core.ai.chain_util import clock
+
+            card["state"] = state
+            card["text"] = card["text"].replace(" limit is used up ", " limit was used up ")
+            card["then"] = f"It went on at {clock(self._now())}." if state == "went" else ""
+            chat.bump(card)
+        if plan or due:
+            self._save(chat, touch=False)  # the chat list has it too
+
+    def go_on(self, chat_id: str, how: str = "now", by_itself: bool = False) -> dict:
+        """The buttons of a used-up limit's card: go on "now", "on" (by itself, when the limit
+        resets) or "off" (not by itself)."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            plan = chat.data.get("goes_on") or {}
+            card = chat.by_id.get(plan.get("card", ""))
+            if chat.running or card is None:
+                self._no_wait(chat)
+                return {"ok": False, "error": WENT_ON}
+            if how == "off" or (how == "on" and self._now() < plan["at"]):
+                card["on"] = how == "on"
+                chat.data["goes_on_at"] = plan["at"] if card["on"] else 0.0
+                chat.bump(card)
+                self._save(chat, touch=False)
+                return {"ok": True}
+            if not Path(chat.data["folder"]).is_dir():
+                self.go_on(chat_id, "off")
+                return {"ok": False, "error": FOLDER_GONE}
+            self._no_wait(chat, "went")
+            tries = int(chat.data.get("reset_tries") or 0) if by_itself else 0
+            chat.data["reset_tries"] = tries + 1
+            chat.voice, chat.phone = plan.get("by_voice", False), plan.get("by_phone", False)
+            log.info("Codoh: a chat goes on after its limit%s", " reset" if by_itself else "")
+            if plan.get("steps"):
+                return self.steps_action(chat_id, "retry")
+            account = chat.data["account"]
+            other = self._next_account(account) if self._resting(account) else None
+            if other is not None:
+                self._move(chat, other, "", note=self._moved_text(account, other))
+            return self._run(chat, plan["text"], attachments=plan.get("files"))
+
+    def go_on_due(self) -> None:
+        """The chats whose limit has reset go on (tidy looks every half minute). One whose
+        time came long ago, while Codoh was closed, only offers it."""
+        now = self._now()
+        for entry in self.store.chats():
+            at = float(entry.get("goes_on_at") or 0)
+            if at and now >= at:
+                late = now - at > RESET_LATE
+                self.go_on(entry["id"], "off" if late else "now", by_itself=True)
 
     def seen(self, chat_id: str) -> bool:
         """The user is actively looking at this chat: on the Codoh page, in Abdoh's open and
@@ -5522,6 +5738,10 @@ class Codoh:
     def _done_notice(self, chat: Chat, event: dict) -> str:
         from codoh.engine.voice import notice
 
+        waits = chat.by_id.get((chat.data.get("goes_on") or {}).get("card", ""))
+        if waits is not None:  # a used-up limit: until when, and that it goes on then
+            words = f"{waits['text']} {waits['then']}" if waits["on"] else waits["text"]
+            return notice("error", "", text=words)
         if event.get("error"):
             return notice("error", "", text=event["error"])
         asked = next((i for i in reversed(chat.items) if i.get("by_text")
@@ -5566,9 +5786,9 @@ class Codoh:
         thread.start()
 
     def _tell(self, text: str, still=None, chat: Chat | None = None) -> None:
-        """Abdoh says it when it's free (daemon.say_later: never over a reply), if `still()` is
-        still true then (Codoh still waits for that OK). A chat the phone sent to: the phone
-        is told instead, and nothing is said here."""
+        """Codoh says it when Abdoh isn't talking, if `still()` is still true then (it still
+        waits for that OK), and hears what you answer (CodohVoiceService.speak_notice). A chat
+        the phone sent to: the phone is told instead, and nothing is said here."""
         phone = self.on_phone_notice
         if chat is not None and still is not None and text:
             self.asked_aloud = chat.data.get("id", "")
@@ -5593,7 +5813,7 @@ class Codoh:
             return
         log.info("Codoh: telling the user: %s", text)
         try:
-            hook(text, still)
+            hook(text, still, chat.data.get("id", "") if chat is not None else "")
         except Exception:
             log.exception("Couldn't tell the user about Codoh")
 

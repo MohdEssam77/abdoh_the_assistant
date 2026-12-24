@@ -24,7 +24,9 @@ codoh_notify: true               # Codoh: Abdoh speaks forwarded alerts when Cod
 mail_send_without_asking: false  # Gmail: Abdoh sends email without reading it back and asking first
 memory: true                     # Abdoh remembers things about you (the Memory page); false = nothing is kept or sent
 keep_conversations: true         # keep your conversations on this computer, to ask about them later; false = nothing new is kept
-conversation_days: 7             # ... for this many days (1 to 30), then they are deleted
+conversation_days: 7             # ... word for word for this many days (1 to 30), then they are deleted
+day_summaries: true              # when a day is over, the AI sums it up; false = no summaries
+summary_days: 365                # ... and the summaries are kept for this many days (30 to 3650)
 watch_seconds: 5                 # watching your screen: a look when it changed, at most this often
 watch_minutes: 20                # ... and the watch ends after this many quiet minutes (0 = never)
 lesson_listen_seconds: 120       # in a lesson (a role explaining on the board), no wake word until this long is quiet; 0 = off

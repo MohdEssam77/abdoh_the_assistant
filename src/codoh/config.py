@@ -110,13 +110,16 @@ class CodohConfig:
     steps_at_once: bool = False  # run multi-step plans without waiting for plan approval
     default_mode: str = "ask"  # ask | edit | plan | auto
     default_effort: str = ""  # "" | low | medium | high | max
+    go_on_after_limit: bool = True  # a chat stopped by a used-up limit goes on when it resets
     command_limit_minutes: int = 10  # an agent's command running longer is stopped (0: never)
     update_agents: bool = True  # Claude Code, Codex and Antigravity kept up to date (new models)
 
     # Voice & Dictation
     voice_notify: bool = True
+    listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent
     call_barge_in: bool = True  # talking over Codoh on a call stops it
+    call_agent: bool = True  # on a call the chat's own agent answers (a copy of its session)
     tidy_dictation: bool = True  # the orchestrator tidies voice typing into a clean message
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"

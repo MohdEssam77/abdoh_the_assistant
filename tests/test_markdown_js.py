@@ -124,6 +124,19 @@ flowchart LR
 """
 
 
+def test_a_name_with_spaces_in_angle_brackets():
+    text = '![Home](<shots/home page (1).png>) and [the notes](<docs/my notes.md>) "here"'
+    got = run(
+        "const seen = [];\n"
+        f"const node = md.inline({json.dumps(text)}, {{"
+        " image: (src, alt) => { seen.push([src, alt]); return ''; },"
+        " link: (href, label) => { seen.push([href, label]); return ''; }});\n"
+        "console.log(JSON.stringify({seen, left: show(node)}));"
+    )
+    assert got["seen"] == [["shots/home page (1).png", "Home"], ["docs/my notes.md", "the notes"]]
+    assert "".join(got["left"]) == ' and  "here"'
+
+
 def test_a_readme_renders_as_a_document_with_its_links_images_and_outline():
     script = (
         f"const blocks = md.parse({json.dumps(README)});\n"

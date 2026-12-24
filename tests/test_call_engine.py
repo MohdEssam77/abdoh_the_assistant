@@ -4,6 +4,7 @@ import threading
 import time
 
 import numpy as np
+import pytest
 
 from abdoh_core.audio.call import BLOCK, CallEngine, Reply
 
@@ -64,7 +65,7 @@ def call(items, respond, voice=None, **kw):
     )
     engine.mic = Script(items, engine)
     stop = threading.Event()
-    thread = threading.Thread(target=engine.run, args=(stop,))
+    thread = threading.Thread(target=engine.run, args=(stop,), daemon=True)
     thread.start()
     return engine, stop, thread, events, heard, voice
 
@@ -162,7 +163,7 @@ def test_muted_it_hears_nothing_and_hanging_up_ends_the_call():
     engine.mic = Script([SPEECH] * 20 + [QUIET] * 10)
     engine.mute(True)
     stop = threading.Event()
-    thread = threading.Thread(target=engine.run, args=(stop,))
+    thread = threading.Thread(target=engine.run, args=(stop,), daemon=True)
     thread.start()
     time.sleep(0.4)
     finish(stop, thread)
@@ -194,7 +195,7 @@ def until(check, seconds=4):
     deadline = time.time() + seconds
     while time.time() < deadline and not check():
         time.sleep(0.01)
-    assert check()
+    return check()
 
 
 SAID = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6
@@ -205,7 +206,7 @@ def test_ending_the_call_drops_the_rest_of_the_answer():
     engine, stop, thread, events, heard, voice = call(
         SAID, lambda t: Reply(["One.", "Two.", "Three."]), voice
     )
-    until(lambda: voice.said)
+    assert until(lambda: voice.said)
     finish(stop, thread)
     time.sleep(0.1)
     assert voice.said == ["One."]
@@ -219,7 +220,7 @@ def test_ending_the_call_never_waits_for_the_ai_and_its_late_answer_stays_silent
         return Reply(["Too late."])
 
     engine, stop, thread, events, heard, voice = call(SAID, slow)
-    until(lambda: any(e.get("you") for e in events))
+    assert until(lambda: any(e.get("you") for e in events))
     before = time.time()
     finish(stop, thread)
     assert time.time() - before < 1 and events[-1].get("ended")
@@ -241,14 +242,14 @@ def test_the_wait_for_its_voice_is_not_learned_as_its_voice():
 def test_muting_shows_in_every_event_and_drops_what_was_half_said():
     items = [QUIET] * 2 + [SPEECH] * 6
     engine, stop, thread, events, heard, voice = call(items, lambda t: Reply(["x"]))
-    until(lambda: any(e.get("hearing") for e in events))
+    assert until(lambda: any(e.get("hearing") for e in events))
     engine.mute(True)
     assert events[-1]["muted"] is True and engine.state == "muted"
     engine.mic.items += [QUIET] * 10
-    until(lambda: not engine.mic.items)
+    assert until(lambda: not engine.mic.items)
     engine.mute(False)
     engine.mic.items += [QUIET] * 10
-    until(lambda: not engine.mic.items)
+    assert until(lambda: not engine.mic.items)
     finish(stop, thread)
     assert heard == [] and events[-1]["muted"] is False
 
@@ -341,7 +342,7 @@ def test_with_the_echo_watch_its_own_words_coming_back_are_a_false_alarm():
     items += ["wait"] + [ECHO] * 4 + [YOU] * 4 + [QUIET] * 30
     engine.mic = Script(items, engine)
     stop = threading.Event()
-    thread = threading.Thread(target=engine.run, args=(stop,))
+    thread = threading.Thread(target=engine.run, args=(stop,), daemon=True)
     thread.start()
     deadline = time.time() + 5
     while time.time() < deadline and not watch.alarms:
@@ -361,3 +362,72 @@ def test_an_unavailable_watch_falls_back_to_loudness():
     time.sleep(1.5)
     finish(stop, thread)
     assert voice.said == ["Hello."] and watch.fed == 0 and watch.cleaned == 0
+
+
+# ----- what it says by itself, and a call that's over when nobody talks -----
+
+
+def test_news_waits_until_nobody_is_talking():
+    items = [QUIET] * 2 + [SPEECH] * 10 + [QUIET] * 6 + ["wait"] + [QUIET] * 30
+    voice = Voice(0.05)
+    engine = CallEngine(
+        None, lambda audio: "words", lambda t: Reply(["The answer."]), voice.speak, voice.stop,
+        pause_seconds=0.3,
+    )  # fmt: skip
+    events = []
+    engine.on_event = lambda e: (
+        events.append(e), e.get("hearing") and engine.tell("Codoh is done.")
+    )  # fmt: skip
+    engine.mic = Script(items, engine)
+    stop = threading.Event()
+    thread = threading.Thread(target=engine.run, args=(stop,), daemon=True)
+    thread.start()
+    assert until(lambda: len(voice.said) == 2 and engine.state == "listening")
+    finish(stop, thread)
+    assert voice.said == ["The answer.", "Codoh is done."]  # you were heard and answered first
+    states = [e["state"] for e in events]
+    assert "thinking" not in states[states.index("speaking") :]  # news isn't thought about
+
+
+def test_news_that_is_no_longer_true_is_left_out():
+    engine, stop, thread, events, heard, voice = call([], lambda t: Reply([]))
+    engine.tell("Allow it?", still=lambda: False)
+    engine.tell("Codoh is done.", still=lambda: True)
+    assert until(lambda: voice.said)
+    finish(stop, thread)
+    assert voice.said == ["Codoh is done."] and engine.left() == []
+
+
+def test_it_is_over_by_itself_when_nobody_answers():
+    engine = CallEngine(
+        None, lambda audio: "words", lambda t: Reply([]), lambda t: None, lambda: None,
+        idle_seconds=0.3,
+    )  # fmt: skip
+    engine.mic = Script([QUIET] * 10_000, engine)
+    engine.tell("Codoh wants to run a command. Allow it?")
+    began = time.monotonic()
+    engine.run(threading.Event())
+    assert 0.3 <= time.monotonic() - began < 2.0
+
+
+@pytest.mark.parametrize("says, lasts", [(["Allowed."], True), ([], False)])
+def test_an_answer_gives_you_more_time_and_talk_it_ignores_does_not(says, lasts):
+    now = [0.0]
+
+    def later(event):  # it's four seconds later when what you said was dealt with
+        if event.get("you"):
+            now[0] = 4.0
+
+    engine = CallEngine(
+        None, lambda audio: "words", lambda t: Reply(says), lambda t: None, lambda: None, later,
+        pause_seconds=0.3, idle_seconds=5.0, clock=lambda: now[0],
+    )  # fmt: skip
+    engine.mic = Script([SPEECH] * 10 + [QUIET] * 6, engine)
+    stop = threading.Event()
+    thread = threading.Thread(target=engine.run, args=(stop,), daemon=True)
+    thread.start()
+    assert until(lambda: now[0] == 4.0 and engine._now is None)
+    now[0] = 6.0
+    thread.join(0.4)
+    assert thread.is_alive() is lasts
+    finish(stop, thread)

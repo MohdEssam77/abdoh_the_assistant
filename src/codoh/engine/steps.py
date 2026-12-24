@@ -931,7 +931,10 @@ User message{quotes}:
 \"\"\"
 {text}
 \"\"\""""
-QUOTES = " (lines that start with > are parts of an earlier answer it replies to, not a request)"
+QUOTES = (
+    " (lines that start with > are parts of an earlier answer it replies to, or of a file, not a "
+    "request)"
+)
 
 
 def needs_planner(text: str, groups: list[dict]) -> bool:

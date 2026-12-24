@@ -10,6 +10,8 @@ import json
 import time
 from pathlib import Path
 
+from codoh.engine import app_settings
+
 CHATS = 5  # the latest chats in the report (running or waiting ones always)
 STEPS = 8
 MESSAGES = (8, 3)  # the conversation's latest messages: the first chat, the others
@@ -32,6 +34,8 @@ write the ACTION codoh lines for it. Don't ask for Codoh's state again."""
 EMPTY = """Codoh has no chats yet. The user's request was: "{request}". Say so in one short \
 sentence, and that they can start one by voice ("make a chat in my … folder and tell Codoh to …") \
 or directly in Codoh. Don't ask for Codoh's state again."""
+
+NOT_BY_ITSELF = "It won't go on by itself (ACTION codoh: limit | wait would let it)."
 
 VERBS = {"read": "read", "search": "searched", "list": "listed", "edit": "edited",
          "write": "wrote", "command": "ran", "web": "looked up", "task": "delegated",
@@ -132,10 +136,14 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
     elif running:
         lines.append(f"Now: working, for {ago(started, now).replace(' ago', '')}: {status}.")
     else:
-        last = next((i for i in reversed(items) if i.get("kind") in ("done", "error", "note")),
-                    None)  # fmt: skip
+        last = next((i for i in reversed(items)
+                     if i.get("kind") in ("done", "error", "note", "wait")), None)  # fmt: skip
         if last is None:
             lines.append("Now: nothing asked yet.")
+        elif last["kind"] == "wait" and last.get("state") == "waiting":
+            then = last["then"] if last.get("on") else NOT_BY_ITSELF
+            since = ago(last.get("at", now), now)
+            lines.append(f"Now: stopped {since}: {last['text']} {then}")
         elif last["kind"] == "error":
             lines.append(f"Now: stopped with an error {ago(last.get('at', now), now)}: "
                          f"{_clip(last.get('text', ''), 300)}")  # fmt: skip
@@ -234,4 +242,6 @@ def report(codoh, request: str, now: float | None = None) -> str:
     if not chats:
         return EMPTY.format(request=request)
     blocks = [chat_block(n, chat, codoh, now, n == 1) for n, chat in enumerate(chats, 1)]
+    if getattr(codoh, "cfg", None) is not None:
+        blocks.append(f"Codoh's own settings: {app_settings.words(codoh.cfg)}.")
     return FOLLOW_UP.format(now=clock(now), chats="\n\n".join(blocks), request=request)

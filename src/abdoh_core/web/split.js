@@ -1,7 +1,8 @@
 /* Draggable borders between panes (Codoh's chats list, its inspector, the terminal, the
    Changes list and its diff: ABDOH_EPIC_17.md, story 234). A border is dragged with the mouse
    (or a finger), moved 16 px at a time with the arrow keys, put back by a double-click, and
-   may "snap" its pane closed when dragged far enough. The sizes are kept by the caller. */
+   may "snap" its pane closed when dragged far enough. The sizes are kept by the caller.
+   And where a floating card (Codoh's terminal) is after it was dragged: `dragged`. */
 "use strict";
 
 const Split = (() => {
@@ -75,7 +76,23 @@ const Split = (() => {
     return handle;
   }
 
-  return { attach, clamp, sized };
+  /* A card's box {x, y, w, h} after dragging it by (dx, dy): the whole card (edge ""), or one of
+     its edges or corners ("n", "se"...), the others staying put. It stays `gap` px inside the
+     `page` {w, h}, and at least `min` {w, h} big. */
+  function dragged(box, edge, dx, dy, page, min, gap = 8) {
+    const to = { ...box };
+    if (!edge) {
+      to.x = clamp(box.x + dx, gap, page.w - gap - box.w);
+      to.y = clamp(box.y + dy, gap, page.h - gap - box.h);
+    }
+    if (edge.includes("w")) { to.x = clamp(box.x + dx, gap, box.x + box.w - min.w); to.w = box.x + box.w - to.x; }
+    if (edge.includes("e")) to.w = clamp(box.w + dx, min.w, page.w - gap - box.x);
+    if (edge.includes("n")) { to.y = clamp(box.y + dy, gap, box.y + box.h - min.h); to.h = box.y + box.h - to.y; }
+    if (edge.includes("s")) to.h = clamp(box.h + dy, min.h, page.h - gap - box.y);
+    return to;
+  }
+
+  return { attach, clamp, sized, dragged };
 })();
 
 if (typeof module !== "undefined") module.exports = Split;

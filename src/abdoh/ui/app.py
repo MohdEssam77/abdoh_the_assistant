@@ -9,6 +9,7 @@ import sys
 import threading
 from pathlib import Path
 
+from abdoh import day_chat
 from abdoh.config import Config
 from abdoh.events import Bus
 from abdoh.ui.api import AppApi, UiState
@@ -72,7 +73,7 @@ class WebWindow:
 
         self.bus = bus
         self.tray = tray  # the tray icon also shows status and voice state
-        self.state = UiState()
+        self.state = UiState(lines=day_chat.load(cfg))
         self._webview = webview
         self._quitting = threading.Event()
         self.restart_requested = False  # the page's Restart button

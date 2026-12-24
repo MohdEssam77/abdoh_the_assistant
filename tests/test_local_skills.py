@@ -1,11 +1,12 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 from test_computer import FakeTimer
 
 from abdoh.commands.actions import ActionError
-from abdoh.computer import Timers
+from abdoh.commands.matcher import normalize
+from abdoh.computer import Computer, Timers
 from abdoh.desk import Reminders
 from abdoh.local_skills import HELP, LocalSkills, parse_reminder, spoken_number
 
@@ -188,8 +189,125 @@ def test_cancelling_one_reminder_leaves_the_others(skills, tmp_path):
     assert skills.handle("cancel the reminder about the car") is None  # the AI says there's none
 
 
-def test_timer_without_a_duration_is_not_mine(skills):
-    assert skills.handle("how long is left on my timer") is None
+def running_timers(skills, *lengths):
+    """Real timers, set at 14:00, looked at 3 minutes and 20 seconds later."""
+    clock = [NOW.timestamp()]
+    timers = Timers(announce=print, start_timer=FakeTimer, clock=lambda: clock[0])
+    skills.computer.timers, skills.computer.timer = timers, timers.start
+    for length in lengths:
+        timers.start(length)
+    clock[0] += 200
+    return timers
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "how long is left on my timer",
+        "how much time is left on the timer",
+        "how much time do i have left on the timer",
+        "how much longer is there on the timer",
+        "how much longer does the timer have",
+        "how long does my timer still have",
+        "when does the timer end",
+        "when will my timer go off",
+        "whats left on the timer",
+        "what timers are running",
+        "do i have any timers running",
+        "is the timer still running",
+        "how long until the timer goes off",
+        "how is the timer doing",
+        "how much time is left",
+        "how long is left on the 10 minute timer",
+    ],
+)
+def test_how_long_a_timer_still_has(skills, asked):
+    timers = running_timers(skills, "10 minutes")
+    assert skills.handle(asked) == "Your 10 minute timer has 6 minutes 40 seconds left."
+    assert len(timers.items()) == 1  # asking about it doesn't set another one
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "add 5 minutes to the timer",
+        "add 5 more minutes to my timer",
+        "add another 5 minutes to the timer please",
+        "put 5 more minutes on the timer",
+        "give the timer 5 more minutes",
+        "make the timer 5 minutes longer",
+        "make my 10 minute timer 5 minutes longer",
+        "let the timer run for another 5 minutes",
+        "extend the timer by 5 minutes",
+        "add 5 minutes to the 10 minute timer",
+    ],
+)
+def test_a_timer_goes_on_for_longer(skills, asked):
+    timers = running_timers(skills, "10 minutes", "an hour")
+    old = FakeTimer.started[-2]
+    assert skills.handle(asked) == "Okay, your 10 minute timer has 12 minutes left."
+    assert [(t["text"], t["at"] - NOW.timestamp()) for t in timers.items()] == [
+        ("10 minute timer", 900), ("1 hour timer", 3600)]  # fmt: skip
+    assert old.cancelled
+    old.fire()  # it was just about to ring
+    assert len(timers.items()) == 2
+
+
+def test_adding_time_without_a_timer(skills):
+    running_timers(skills)
+    assert skills.handle("add 5 minutes to the timer") == "There's no timer running."
+    running_timers(skills, "10 minutes")
+    asked = skills.handle("add 5 minutes to the 1 hour timer")
+    assert asked == "There's no 1 hour timer running."
+
+
+def test_how_long_several_timers_still_have(skills):
+    running_timers(skills, "an hour", "5 minutes")
+    assert skills.handle("what timers do i have") == (
+        "2 timers are running: the 5 minute timer has 1 minute 40 seconds, "
+        "the 1 hour timer has 57 minutes left."
+    )
+    asked = skills.handle("how long is left on the 1 hour timer")
+    assert asked == "Your 1 hour timer has 57 minutes left."
+    assert skills.handle("how long is left on the 20 minute timer") == (
+        "There's no 20 minute timer running."
+    )
+
+
+def test_no_timer_running(skills):
+    running_timers(skills)
+    assert skills.handle("how long is left on my timer") == "There's no timer running."
+    assert skills.handle("how much time is left") is None  # about something else, then
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "how long is left on the pasta timer",  # the AI knows which one that is
+        "why did the 10 minute timer not ring",
+        "did my 10 minute timer ring",
+        "make the timer 15 minutes",
+        "change the timer to 15 minutes",
+        "add 5 minutes to the pasta timer",
+        "is a 10 minute timer enough for pasta",
+    ],
+)
+def test_talking_about_a_timer_never_sets_another_one(skills, asked):
+    timers = running_timers(skills, "10 minutes")
+    assert skills.handle(asked) is None
+    assert len(timers.items()) == 1
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["timer for 5 minutes", "5 minute timer", "how about a 5 minute timer",
+     "give me a 5 minute timer", "make a timer for 5 minutes", "i need a 5 minute timer",
+     "let us do a 5 minute timer", "another timer for 5 minutes", "add a 5 minute timer"],
+)  # fmt: skip
+def test_the_ways_to_set_a_timer(skills, asked):
+    timers = running_timers(skills)
+    assert skills.handle(asked) == "Okay, 5 minute timer starting now."
+    assert len(timers.items()) == 1
 
 
 def test_lock(skills):
@@ -313,6 +431,88 @@ def test_window_controls(skills, request_text, action):
 
 
 # ----- time, reminders -----
+
+
+def rung(skills, tmp_path, *, reminder="", timer="", minutes_ago=1):
+    """A reminder or timer that just rang; {what rings, when}: what is set after that."""
+    clock = [NOW - timedelta(minutes=minutes_ago)]
+    timers = Timers(print, FakeTimer, clock=lambda: clock[0].timestamp())
+    reminders = Reminders(tmp_path / "r.json", print, FakeTimer, now=lambda: clock[0])
+    skills.computer = Computer(timers=timers, reminders=reminders, now=lambda: clock[0])
+    skills.computer.reminders.add(NOW + timedelta(days=1), "water the plants")
+    if reminder:
+        reminders.add(clock[0], reminder)
+        FakeTimer.started[-1].fire()
+    if timer:
+        timers.start(timer)
+        FakeTimer.started[-1].fire()
+    clock[0] = NOW
+    return lambda: [(r["text"], datetime.fromtimestamp(r["at"]))
+                    for r in reminders.items() + timers.items()
+                    if r["text"] != "water the plants"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("asked", "back", "at"),
+    [
+        ("Snooze", "in 10 minutes", NOW.replace(minute=10)),
+        ("snooze it", "in 10 minutes", NOW.replace(minute=10)),
+        ("Snooze the reminder for 5 minutes.", "in 5 minutes", NOW.replace(minute=5)),
+        ("snooze for half an hour", "in 30 minutes", NOW.replace(minute=30)),
+        ("snooze 20 minutes", "in 20 minutes", NOW.replace(minute=20)),
+        ("Snooze that until 5:30", "at 5:30 PM", NOW.replace(hour=17, minute=30)),
+        ("remind me again", "in 10 minutes", NOW.replace(minute=10)),
+        ("Remind me again in an hour", "in 1 hour", NOW.replace(hour=15)),
+        ("remind me again later", "in 10 minutes", NOW.replace(minute=10)),
+        ("Remind me about that again in 15 minutes", "in 15 minutes", NOW.replace(minute=15)),
+        ("remind me again tomorrow at 9", "tomorrow at 9 AM", NOW.replace(day=17, hour=9)),
+        ("5 more minutes", "in 5 minutes", NOW.replace(minute=5)),
+        ("give me another 5 minutes", "in 5 minutes", NOW.replace(minute=5)),
+    ],
+)
+def test_a_reminder_that_rang_rings_again(skills, tmp_path, asked, back, at):
+    left = rung(skills, tmp_path, reminder="call your mother")
+    said = skills.handle(normalize(asked), asked)
+    assert said == f"Okay, again {back}: call your mother."
+    assert left() == [("call your mother", at)]
+
+
+def test_a_timer_that_rang_starts_again(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="call your mother", timer="8 minutes")
+    assert skills.handle("snooze for 5 minutes") == "Okay, 5 minute timer starting now."
+    assert left() == [("5 minute timer", NOW.replace(minute=5))]
+
+
+def test_with_nothing_that_rang(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="call your mother", minutes_ago=90)
+    assert skills.handle("snooze") == "There's nothing to snooze."
+    assert skills.handle("remind me again in 10 minutes") is None  # the AI knows about what
+    assert skills.handle("5 more minutes") is None
+    assert left() == []
+
+
+def test_more_time_only_counts_right_after_it_rang(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="call your mother", minutes_ago=5)
+    assert skills.handle("5 more minutes") is None  # about something else by now
+    assert skills.handle("snooze") == "Okay, again in 10 minutes: call your mother."
+    assert len(left()) == 1
+
+
+@pytest.mark.parametrize("asked", ["snooze the meeting with Sam", "remind me again to be nice",
+                                   "snooze until the meeting is over", "tell me again later",
+                                   "no more music"])  # fmt: skip
+def test_what_is_not_a_snooze(skills, tmp_path, asked):
+    left = rung(skills, tmp_path, reminder="call your mother")
+    assert skills.handle(asked, asked) in (None, "")
+    assert left() == []
+
+
+def test_a_new_reminder_said_with_again(skills, tmp_path):
+    left = rung(skills, tmp_path, reminder="water the garden")
+    said = skills.handle("remind me again to call mom in 20 minutes",
+                         "Remind me again to call mom in 20 minutes")  # fmt: skip
+    assert said == "Okay, I'll remind you to call mom in 20 minutes."
+    assert left() == [("call mom", NOW.replace(minute=20))]
 
 
 def test_time_and_date(skills):

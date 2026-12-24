@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import secrets
 import shutil
 import sys
 import threading
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from abdoh_core.web import SHARED_WEB_DIR
 
@@ -19,6 +21,7 @@ log = logging.getLogger(__name__)
 WEBVIEW2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 KEPT_ANSWERS = 200  # pywebview's leftovers are let go of from here on (forget_answered)
+KEPT_OFFERS = 300  # links to single files (LocalAssetServer.offer)
 
 ASSET_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -226,6 +229,35 @@ class LocalAssetServer:
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int = 0
+        self._offers: OrderedDict[str, tuple[Path, str, tuple]] = OrderedDict()
+        self._offers_lock = threading.Lock()
+
+    def offer(self, path: Path, kind: str) -> str:
+        """A link to one file from anywhere, of any size (a photo in Codoh's Preview). Its name is
+        a secret: no other page or program can guess it. A file keeps its link until it changes."""
+        path = Path(path)
+        info = path.stat()
+        version = (kind, info.st_mtime_ns, info.st_size)
+        with self._offers_lock:
+            for key, (known, _, was) in self._offers.items():
+                if known == path and was == version:
+                    self._offers.move_to_end(key)
+                    break
+            else:
+                key = secrets.token_urlsafe(24)
+                self._offers[key] = (path, kind, version)
+                while len(self._offers) > KEPT_OFFERS:
+                    self._offers.popitem(last=False)
+        return self.url(f"_offer/{key}/{quote(path.name)}")
+
+    def offered(self, url_path: str) -> tuple[Path, str] | None:
+        """The file of a link that `offer` gave, and its type."""
+        parts = urlsplit(url_path).path.split("/")
+        if len(parts) != 4 or parts[1] != "_offer":
+            return None
+        with self._offers_lock:
+            found = self._offers.get(parts[2])
+        return found[:2] if found else None
 
     def resolve_asset(self, url_path: str) -> Path | None:
         """Map a request path to a safe file inside ``app_web_dir`` or ``shared_web_dir``."""
@@ -266,18 +298,47 @@ class LocalAssetServer:
             def log_message(self, fmt, *args) -> None:
                 log.debug("Assets: " + fmt, *args)
 
+            def _missing(self, head_only: bool) -> None:
+                body = b"Not found."
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+
+            def _send_offered(self, path: Path, kind: str, head_only: bool) -> None:
+                """A piece at a time: it can be far bigger than a page's own files."""
+                try:
+                    file = open(path, "rb")
+                except OSError:  # deleted or locked since
+                    return self._missing(head_only)
+                with file:
+                    left = os.fstat(file.fileno()).st_size
+                    self.send_response(200)
+                    self.send_header("Content-Type", kind)
+                    self.send_header("Content-Length", str(left))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    # a drawing (SVG) opened by itself could run scripts as the page otherwise
+                    self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
+                    self.end_headers()
+                    while left > 0 and not head_only:
+                        piece = file.read(min(left, 256 * 1024))
+                        if not piece:  # it got shorter meanwhile
+                            self.close_connection = True
+                            break
+                        self.wfile.write(piece)
+                        left -= len(piece)
+
             def _serve(self, head_only: bool = False) -> None:
+                offered = owner.offered(self.path)
+                if offered is not None:
+                    return self._send_offered(*offered, head_only)
                 path = owner.resolve_asset(self.path)
                 if path is None:
-                    body = b"Not found."
-                    self.send_response(404)
-                    self.send_header("Content-Type", "text/plain; charset=utf-8")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.send_header("X-Content-Type-Options", "nosniff")
-                    self.end_headers()
-                    if not head_only:
-                        self.wfile.write(body)
-                    return
+                    return self._missing(head_only)
                 data = path.read_bytes()
                 ctype = ASSET_TYPES[path.suffix.lower()]
                 self.send_response(200)

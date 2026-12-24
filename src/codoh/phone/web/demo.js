@@ -11,8 +11,14 @@
     { id: "c1", title: "Add a dark mode", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "opus", mode: "ask", updated: now - 40, running: true, waiting: true },
     { id: "c4", title: "Speed up the image loader", folder: PORTFOLIO, where: "portfolio", agent: "codex", account: "chatgpt", model: "gpt-5.5-codex", mode: "auto_edit", updated: now - 20, running: true },
     { id: "c3", title: "Write tests for the parser", folder: NOTES, where: "notes-app", agent: "claude", account: "claude", model: "sonnet", mode: "ask", updated: now - 300, running: true, waiting: true },
-    { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false },
+    { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false, unread: true },
   ];
+
+  const resets = new Date(); resets.setHours(resets.getHours() + 2, 10, 0, 0);
+  const LIMIT_AT = `${resets.getHours() % 12 || 12}:10 ${resets.getHours() < 12 ? "AM" : "PM"}`;
+  if (new URLSearchParams(location.search).get("chat") === "c5" || kind === "limit") {  // ?demo&chat=c5
+    CHATS.push({ id: "c5", title: "Sync the notes", folder: NOTES, where: "notes-app", agent: "claude", account: "claude", model: "opus", mode: "auto_edit", updated: now - 90, running: false, goes_on_at: resets / 1000 + 60 });
+  }
 
   const THEME_DIFF = "@@ -8,6 +8,12 @@ :root {\n :root {\n   --bg: #ffffff;\n   --text: #111827;\n+  --card: #f4f5f7;\n }\n+@media (prefers-color-scheme: dark) {\n+  :root { --bg: #0f1115; --text: #eceef3; }\n+}";
   const HOOK_DIFF = "@@ -0,0 +1,10 @@\n+import { useState } from \"react\";\n+export function useTheme() {\n+  return useState(\"system\");\n+}";
@@ -54,6 +60,19 @@
         ],
       };
     }
+    if (id === "c5") {  // a used-up limit stopped it
+      return {
+        ...base,
+        paused: true,
+        queue: [{ id: "q1", text: "then write the tests for it" }],
+        items: [
+          { id: "l1", kind: "user", text: "Keep the notes in sync between the phone and the computer." },
+          { id: "l2", kind: "assistant", by: CLAUDE, text: "I'll add a small sync queue next to `store/notes.ts`, so changes made offline go up later." },
+          { id: "l3", kind: "tool", kind_of: "edit", title: "store/syncQueue.ts", status: "done", ok: true, diff: HOOK_DIFF },
+          { id: "l4", kind: "wait", text: `Claude's limit is used up until ${LIMIT_AT}.`, then: "It goes on by itself then.", on: true, state: "waiting", clock: `at ${LIMIT_AT}` },
+        ],
+      };
+    }
     return {
       ...base,
       items: [
@@ -92,20 +111,39 @@
     { account: "chatgpt", name: "ChatGPT (Plus)", ready: true, models: [{ id: "gpt-5.5-codex", name: "GPT-5.5 Codex" }] },
   ];
   const TREE = {
-    "": [["src", "dir"], ["README.md", 1240, "modified"], ["package.json", 820]],
+    "": [["shots", "dir"], ["src", "dir"], ["README.md", 1240, "modified"], ["package.json", 820]],
     src: [["theme.css", 940, "modified"], ["useTheme.ts", 320, "added"]],
+    shots: [["home-dark.png", 412000]],
   };
   const ALL_FILES = ["README.md", "package.json", "src/theme.css", "src/useTheme.ts"];
+  const picture = new URLSearchParams(location.search).get("change") === "picture";  // ?change=picture: a changed one
   const CHANGES = {
     branch: "feature/dark-mode",
     ahead: 1,
     behind: 0,
     conflicts: [],
     staged: [{ path: "src/useTheme.ts", status: "A" }],
-    unstaged: [{ path: "src/theme.css", status: "M" }],
+    unstaged: [{ path: "src/theme.css", status: "M" }, ...(picture ? [{ path: "shots/home-dark.png", state: "changed" }] : [])],
     untracked: [],
   };
   const DIFFS = { "src/theme.css": THEME_DIFF, "src/useTheme.ts": HOOK_DIFF };
+  // shots/home-dark.png: the portfolio's home page in the dark, 1280 × 800
+  const PICTURE = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" font-family="Segoe UI, sans-serif" fill="#e8ecf5"><rect width="1280" height="800" fill="#12151d"/><rect width="1280" height="72" fill="#1a1f2b"/><text x="48" y="46" font-size="26" font-weight="700">Sam Lee</text><rect x="1120" y="22" width="112" height="30" rx="15" fill="#6d7cff"/><text x="80" y="250" font-size="72" font-weight="700">Hi, I'm Sam.</text><text x="82" y="310" font-size="28" opacity=".75">I build small, fast websites.</text>${[0, 1, 2].map((i) => `<rect x="${80 + i * 380}" y="400" width="350" height="300" rx="20" fill="#1f2635"/><circle cx="${150 + i * 380}" cy="480" r="34" fill="${["#6d7cff", "#2fbf8f", "#f2a600"][i]}"/><rect x="${116 + i * 380}" y="560" width="220" height="16" rx="8" opacity=".6"/><rect x="${116 + i * 380}" y="596" width="260" height="12" rx="6" opacity=".3"/>`).join("")}</svg>`;
+  const HOOK = `import { useEffect, useState } from "react";
+
+export type Theme = "light" | "dark";
+
+export function useTheme() {
+  const [t, setT] = useState<Theme>(() => (localStorage.theme as Theme) ?? "light");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = t;
+    localStorage.theme = t;
+  }, [t]);
+
+  const toggle = () => setT(t === "dark" ? "light" : "dark");
+  return { theme: t, toggle };
+}`;
   let termLines = [{ n: 1, kind: "cmd", text: "› npm test" }, { n: 2, text: "✓ 48 passed" }];
 
   function slim(c) {
@@ -173,14 +211,20 @@
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
-    if (p === "/api/codoh/raw") return new Blob([DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
+    if (p === "/api/codoh/raw" && /\.(png|svg)$/.test(arg("path"))) return new Blob([PICTURE], { type: "image/svg+xml" });
+    if (p === "/api/codoh/raw") return new Blob([/useTheme/.test(arg("path")) ? HOOK : DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {
       const file = arg("path");
       if (arg("as") === "doc") return { ok: true, text: "# Portfolio\n\nStandalone Codoh Phone PWA demo." };
-      const lines = (DIFFS[file] || "// demo file").split("\n");
+      const lines = (/useTheme/.test(file) ? HOOK : DIFFS[file] || "// demo file").split("\n");
       return { ok: true, lines, lang: file.split(".").pop(), start: 1, end: lines.length, total: lines.length, truncated: false };
     }
     if (p === "/api/codoh/changes") return { ok: true, ...CHANGES };
+    if (p === "/api/codoh/picture") {
+      const url = (svg) => "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+      return { ok: true, before: { url: url(PICTURE.replace(/#12151d/g, "#f4f5f8").replace(/#e8ecf5/g, "#1b2030")), size: 398000 }, now: { url: url(PICTURE), size: 412000 } };
+    }
+    if (p === "/api/codoh/diff" && /png$/.test(arg("path"))) return { ok: true, text: "Binary files differ" };
     if (p === "/api/codoh/diff") return { ok: true, text: DIFFS[arg("path")] || THEME_DIFF };
     if (p === "/api/codoh/log") return { ok: true, commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
     if (p === "/api/codoh/show") return { ok: true, hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", message: "Add dark mode toggle", author: "You", time: now - 1200, files: [{ path: "src/theme.css", state: "M", added: 6, removed: 0 }] };
@@ -188,6 +232,7 @@
     if (p === "/api/codoh/term/list") return { ok: true, terminals: [{ id: "t1", name: "shell" }], active_id: "t1" };
     if (p === "/api/codoh/term/poll") return { ok: true, cwd: PORTFOLIO, lines: termLines.filter((l) => l.n > Number(arg("since") || 0)) };
     if (p === "/api/codoh/term") {
+      if (body.op === "run" && body.command === "exit") return { ok: true, closed: true, terminals: [], active_id: "" };
       if (body.op === "run") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› ${body.command}` }, { n: termLines.length + 2, text: "(demo output)" });
       if (body.op === "clear") termLines = [];
       if (body.op === "script") termLines.push({ n: termLines.length + 1, kind: "cmd", text: `› npm run ${String(body.key).split(":").pop()}` }, { n: termLines.length + 2, text: "(demo output)" });
@@ -204,10 +249,31 @@
       change(body.id, { id: `u${d.rev + 1}`, kind: "user", text: body.text, attachments: body.attachments || [] });
       d.running = true;
       d.status = "Thinking";
+      if (/screenshot/i.test(body.text)) {  // an answer with a picture, a word at a time
+        const words = "Here's the page as it is now:\n\n![The home page in the dark](shots/home-dark.png)\n\nThe toggle is at the top right, and your choice is kept.".split(" ");
+        const ai = { id: `a${d.rev + 1}`, kind: "assistant", by: CLAUDE, text: "" };
+        const step = () => {
+          ai.text += (ai.text ? " " : "") + words.shift();
+          if (!words.length) d.running = false;
+          change(body.id, { ...ai });
+          if (words.length) setTimeout(step, 120);
+        };
+        setTimeout(step, 200);
+      }
       return { ok: true };
     }
     if (p === "/api/codoh/output") return { ok: true, output: LINT };  // a step was opened
     if (p === "/api/codoh/clear") return { ok: true };
+    if (p === "/api/codoh/go_on") {  // a used-up limit's card
+      const d = chatOf(body.id), row = CHATS.find((c) => c.id === body.id);
+      const card = d.items.find((i) => i.kind === "wait");
+      const again = body.how === "now";
+      change(body.id, again ? { id: card.id, state: "went", text: card.text.replace("is used up", "was used up"), then: "It went on at 2:11 AM." }
+        : { id: card.id, on: body.how === "on" });
+      row.goes_on_at = body.how === "on" ? resets / 1000 + 60 : 0;
+      if (again) { d.running = row.running = true; d.paused = false; d.status = "Thinking"; d.started = Date.now(); }
+      return { ok: true };
+    }
     if (p === "/api/codoh/stop") {
       const d = chatOf(body.id);
       d.running = false;

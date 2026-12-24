@@ -543,6 +543,21 @@ def active_capture_pids() -> set[int]:
         return set()
 
 
+# Programs that keep a microphone open to clean its sound: neither a call nor a recording.
+SOUND_HELPERS = ("nvidia broadcast", "krisp", "voicemeeter", "steelseries", "sonar", "wavelink",
+                 "audiodg")  # fmt: skip
+OURS = frozenset({"abdoh", "codoh", "python", "pythonw"})
+
+
+def others_recording(pids=None, name=None) -> list[str]:
+    """Other programs that use a microphone now (a call, a meeting, a recording), by name."""
+    found = {(name or process_name)(pid) for pid in (pids or active_capture_pids)()}
+    return sorted(
+        n for n in found
+        if n and n.lower() not in OURS and not any(h in n.lower() for h in SOUND_HELPERS)
+    )  # fmt: skip
+
+
 def set_session_volume(session_id: str, percent: float | None = None, muted=None) -> bool:
     """Change one app's volume (0 to 100) or mute, found by its session id. False if it's gone."""
     if sys.platform != "win32":

@@ -214,9 +214,20 @@ function unpaired(message = "This phone isn't paired any more. Pair it again to 
 
 /* ---------- the conversation ---------- */
 
+/* What can lie over the conversation, and the button that closes it: for the phone's Back
+   (back.js). A call goes to the bar on top; an alarm or someone calling isn't answered by it. */
+const LAYERS = { menu: "menu-close", controls: "controls-close", live: "live-close", viewer: "viewer-close",
+  "board-view": "board-close", "settings-view": "settings-close", "siri-view": "siri-close", clip: "clip-close",
+  camera: "camera-close", call: "call-min", "speaker-sheet": "speaker-close", incoming: "", alarm: "" };
+
+const layers = () => Object.entries(LAYERS).map(([id, button]) => ({ node: $(`#${id}`), button }))
+  .filter(({ node }) => !node.hidden && !node.classList.contains("docked"))
+  .map(({ node, button }) => ({ node, close: button ? () => $(`#${button}`).click() : null }));
+
 async function openApp() {
   $("#screen").hidden = true;
   $("#app").hidden = false;
+  window.PhoneBack.start(layers);
   $("#where").textContent = DEMO ? "laptop.tail1234.ts.net" : location.host;
   if (!DEMO) {
     showToday(); // what this phone has already, then what's new
@@ -243,7 +254,7 @@ async function openApp() {
 /* A notification was tapped: what it's about (the chat, the alarm). */
 function openFrom(data) {
   if (!data.open) return;
-  if (params.has("open")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  if (params.has("open")) history.replaceState(history.state, "", location.pathname + (DEMO ? "?demo" : ""));
   stopAlarm(); // a timer's notification: it rang there
   if (data.open === "find") toast("Found it");
   for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
@@ -299,7 +310,7 @@ async function load() {
   $("#messages").replaceChildren();
   // Pictures and files sent to this phone, each where it fell in the conversation ("line":
   // how many lines came before it today; the first line shown is number first_line).
-  const media = (state.media || []).filter((m) => m.for === S.me || m.type === "board");
+  const media = (state.media || []).filter((m) => m.for === S.me || m.type === "board" || (m.type === "file" && !m.for));
   board.cards = state.board || [];
   board.seen = new Set(board.cards.map((c) => c.id));
   App.boardPictures = state.pictures || {};
@@ -384,7 +395,8 @@ function take(event) {
     case "step": if (event.for === S.me) addStep(event.text || ""); break;
     case "note": if (event.for === S.me) { note(event.text || ""); scrollDown(); if (board.pdf && /PDF/.test(event.text || "")) board.pdf = false; } break;
     case "image":
-    case "file": if (event.for === S.me) { addMedia(event); scrollDown(true); boardPdfCame(event); } break;
+    case "file": if (event.for === S.me || !event.for) {  // (no phone named: asked for at the computer)
+      addMedia(event); scrollDown(true); boardPdfCame(event); } break;
     case "board": takeBoard(event.card || null); break;
     case "setting":
       if (event.key === "theme" && event.value) applyPhoneTheme(event.value);
@@ -1027,7 +1039,7 @@ function siriView(kind, key) {
 async function takeShared() {
   const shared = params.get("shared");
   if (!shared) return;
-  history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  history.replaceState(history.state, "", location.pathname + (DEMO ? "?demo" : ""));
   if (shared !== "1" || !("caches" in window)) return note("That didn't come through. Open Abdoh once, then share again.");
   const cache = await caches.open("abdoh-share");
   const text = await cache.match("/shared/text");

@@ -20,7 +20,14 @@ def world(tmp_path):
         (w.code / name).mkdir(parents=True)
     w.said = []
     w.stills = []
-    w.codoh.on_notice = lambda text, still=None: (w.said.append(text), w.stills.append(still))
+    w.about = []
+
+    def on_notice(text, still=None, chat=""):
+        w.said.append(text)
+        w.stills.append(still)
+        w.about.append(chat)
+
+    w.codoh.on_notice = on_notice
     return w
 
 
@@ -315,3 +322,11 @@ def test_telling_a_busy_codoh_queues_it(world):
     world.engines[0].on_event({"type": "done", "ok": True, "seconds": 2})
     assert world.engines[0].sent == ["build it", "and run the tests too"]
     assert world.said == []  # not done yet: no "Codoh is done"
+
+
+def test_a_notice_says_which_chat_it_is_about(world):
+    cid = run(world, "new | my portfolio | Add a dark mode").chat
+    world.codoh._speaks_up = lambda chat: True
+    world.engines[0].on_event({"type": "text", "delta": "Added."})
+    world.engines[0].on_event({"type": "done", "ok": True})
+    assert wait_for(world.said) and world.about[-1] == cid

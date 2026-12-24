@@ -170,6 +170,7 @@ window.PhoneCodoh = (() => {
     if (P.views.length) view.node.classList.add("pc-in");
     box.append(view.node);
     P.views.push(view);
+    window.PhoneBack.changed();
     requestAnimationFrame(() => view.node.classList.remove("pc-in"));
     if (view.shown) view.shown();
     return view;
@@ -178,6 +179,7 @@ window.PhoneCodoh = (() => {
   function pop() {
     if (P.views.length <= 1) return;
     const view = P.views.pop();
+    window.PhoneBack.changed();
     if (view.gone) view.gone();
     view.node.classList.add("pc-out");
     setTimeout(() => view.node.remove(), 260);
@@ -236,12 +238,26 @@ window.PhoneCodoh = (() => {
       if (d > 110) shut();
       y0 = null;
     });
+    back.shut = shut;
+    window.PhoneBack.changed();
     function shut() {
       if (gone) gone();
+      back.shut = null;
+      window.PhoneBack.changed();
       back.classList.remove("on");
       setTimeout(() => back.remove(), 260);
     }
     return { shut, box };
+  }
+
+  /* What's open over the chat list, for the phone's Back (back.js): a call isn't ended by it. */
+  function layers() {
+    const call_ = document.querySelector(".pc-call");
+    return [
+      ...P.views.slice(1).map((view) => ({ node: view.node, close: pop })),
+      ...[...root().children].filter((node) => node.shut).map((node) => ({ node, close: node.shut })),
+      ...(call_ ? [{ node: call_ }] : []),
+    ];
   }
 
   function choose(title, options) {
@@ -367,6 +383,7 @@ window.PhoneCodoh = (() => {
     if (!list) return;
     const h = P.home;
     if (!h) { list.replaceChildren(skeleton(6)); return; }
+    P.unsent = drafts.chats();
     const view = P.views[0];
     const words = (view && view.search ? view.search.value : "").toLowerCase().split(/\s+/).filter(Boolean);
     const match = (c) => words.every((w) => `${c.title} ${c.where}`.toLowerCase().includes(w));
@@ -427,16 +444,20 @@ window.PhoneCodoh = (() => {
   }
 
   function chatRow(c, live) {
-    const state = c.waiting ? "needs" : c.running ? "running" : "";
-    const line = live && live.status ? [`${live.status} · `, ticking(live.began)] : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
+    const state = c.waiting ? "needs" : c.running ? "running" : c.unread ? "done" : "";
+    const unsent = !state && !goesOnAt(c) && P.unsent.has(c.id);
+    const line = live && live.status ? [`${live.status} · `, ticking(live.began)]
+      : goesOnAt(c) ? `Goes on ${goesOnAt(c)}, when the limit resets` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
     const row = el("div", { class: "pc-swipe" },
       el("div", { class: "pc-swipe-actions" },
         el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
         el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
       el("button", { class: `pc-chat ${state}`, type: "button", onclick: () => openChat(c.id) },
         logo({ agent: c.agent, account: c.account, model: c.model }),
-        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title), el("small", {}, line)),
-        el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null, el("small", {}, ago(c.updated)))));
+        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title),
+          el("small", { class: goesOnAt(c) ? "pc-goes-on" : null }, line)),
+        el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
+          el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : null }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
     swipeRow(row);
     return row;
   }
@@ -748,6 +769,7 @@ window.PhoneCodoh = (() => {
   const CALL = { start: 0.012, over: 0.04, snr: 3.5, overSnr: 6, pause: 650, minTalk: 300, longest: 45000, overFrames: 4 };
 
   let callOn = false;
+  let tellOnCall = null; // news during a call: it says it
 
   async function startCall() {
     if (callOn) return;
@@ -766,7 +788,10 @@ window.PhoneCodoh = (() => {
     const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, clock, el("div", { class: "pc-call-row" }, mute,
       el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
     document.body.appendChild(root);
+    window.PhoneBack.changed();
     const show = (s) => { call_.state = s; root.dataset.state = orb.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
+    const line = (how, pcm) => call("POST", `/api/call/turn?${how}&chat=${encodeURIComponent(P.chatId || "")}`, pcm || new ArrayBuffer(0), { timeout: 60000 });
+    line("new=1").then(() => { call_.fresh = "0"; }, () => {});  // the chat's agent gets ready meanwhile
     const began = Date.now();
     const tick = () => { const s = Math.floor((Date.now() - began) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
     tick();
@@ -776,12 +801,15 @@ window.PhoneCodoh = (() => {
     function end() {
       if (!call_.on) return;
       call_.on = callOn = false;
+      tellOnCall = null;
+      line("end=1").catch(() => {});
       if (window.speechSynthesis) speechSynthesis.cancel();
       if (node) { node.disconnect(); node.onaudioprocess = null; }
       if (src) src.disconnect();
       if (stream) stream.getTracks().forEach((t) => t.stop());
       clearInterval(ticker);
       root.remove();
+      window.PhoneBack.changed();
     }
     function speak(text) {
       return new Promise((done) => {
@@ -795,10 +823,11 @@ window.PhoneCodoh = (() => {
       const mine = ++call_.turn, over = () => !call_.on || call_.turn !== mine; // you cut in: a newer turn
       call_.busy = true; show("thinking");
       try {
-        const r = await call("POST", `/api/call/turn?new=${call_.fresh}&chat=${encodeURIComponent(P.chatId || "")}`, pcm, { timeout: 60000 });
+        const r = await line(`new=${call_.fresh}`, pcm);
         call_.fresh = "0";
         if (over()) return;
         if (r && r.text) {
+          if (r.chat && r.chat !== P.chatId) openChat(r.chat);  // "open the login chat"
           if (r.reply) { call_.chunks = []; call_.over = 0; show("speaking"); await speak(r.reply); }
           if (over()) return;
           if (r.hang_up) return end();
@@ -807,7 +836,22 @@ window.PhoneCodoh = (() => {
       if (over()) return;
       call_.busy = false;
       show("listening");
+      tellNews();
     }
+    /* A chat is done or asks something: said once nobody talks, and you can talk over it. */
+    const news = [];
+    async function tellNews() {
+      if (!call_.on || call_.busy || call_.talking || !news.length) return;
+      const mine = ++call_.turn;
+      Object.assign(call_, { busy: true, chunks: [], over: 0 });
+      show("speaking");
+      await speak(news.shift());
+      if (!call_.on || call_.turn !== mine) return;
+      call_.busy = false;
+      show("listening");
+      tellNews();
+    }
+    tellOnCall = (text) => { news.push(text); tellNews(); };
     if (DEMO || !stream) {
       show("listening");
       setTimeout(() => call_.on && turn(new ArrayBuffer(32000)), 1200);
@@ -850,6 +894,7 @@ window.PhoneCodoh = (() => {
         const pcm = spoke >= CALL.minTalk ? toPcm16k(call_.chunks, ctx.sampleRate) : null;
         call_.chunks = []; call_.talking = false;
         if (pcm) turn(pcm);
+        else tellNews();
       }
     };
   }
@@ -975,6 +1020,28 @@ window.PhoneCodoh = (() => {
     stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
     asked: "It asks you something",
   };
+  /* A used-up limit, with no other plan ready: until when, and that the chat goes on by itself
+     then. Afterwards it's one line that says so. */
+  function limitCard(item) {
+    if (item.state !== "waiting") return el("div", { class: "pc-note" }, [item.text, item.then].filter(Boolean).join(" "));
+    const button = (label, how, primary) => el("button", { class: `pc-b small${primary ? " primary" : ""}`, type: "button",
+      onclick: () => tryCall("POST", "/api/codoh/go_on", { id: P.chatId, how }) }, label);
+    return el("div", { class: "pc-card pc-limit" },
+      el("div", { class: "pc-limit-head" }, icon("clock"), el("b", {}, item.text)),
+      item.on ? el("p", {}, item.then) : null,
+      el("div", { class: "pc-limit-row" }, item.on
+        ? [button("Go on now", "now"), button("Don't wait", "off")]
+        : [button(`Go on ${item.clock}`, "on", true), button("Go on now", "now")]));
+  }
+
+  /* When a chat that a used-up limit stopped goes on by itself ("at 2:10 AM", "Sun 12 PM"). */
+  function goesOnAt(c) {
+    if (!c.goes_on_at || c.running) return "";
+    const at = new Date((c.goes_on_at - 60) * 1000);
+    const day = at - Date.now() > 20 * 3600000 ? at.toLocaleDateString("en-US", { weekday: "short" }) : "at";
+    return `${day} ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(":00", "")}`;
+  }
+
   function cloudCard(item) {
     const act = (action, said) => async () => {
       const r = await tryCall("POST", "/api/codoh/cloud", { id: P.chatId, action });
@@ -1137,7 +1204,9 @@ window.PhoneCodoh = (() => {
       let known = blockNodes.get(b.key);
       if (!known || known.sig !== sig) {
         const open = known && known.node.tagName === "DETAILS" && known.node.open;
+        keptPictures = known ? [...known.node.querySelectorAll(".pc-md-pic")] : [];  // more words came: its pictures don't blink
         known = { sig, node: blockNode(b) };
+        keptPictures = [];
         if (open) known.node.open = true;
         blockNodes.set(b.key, known);
       }
@@ -1176,6 +1245,7 @@ window.PhoneCodoh = (() => {
       case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
       case "error": return el("div", { class: "pc-card error" }, el("b", {}, "That didn't work"), el("p", {}, item.text),
         el("button", { class: "pc-b", type: "button", onclick: retry }, "Try again"));
+      case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
       case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
@@ -1188,7 +1258,8 @@ window.PhoneCodoh = (() => {
   /* What was said: the parts of an answer it's about, each with the words on it below. */
   function saidNodes(text) {
     return RP.split(text).flatMap((part) => {
-      const quote = part.quote ? el("div", { class: "pc-quote", onclick: () => quote.classList.toggle("open") }, part.quote) : null;
+      const quote = part.quote ? el("div", { class: "pc-quote", onclick: () => quote.classList.toggle("open") },
+        RP.shownPart(part.quote, { el, cls: "pc", open: openPart }, (words) => el("span", { class: "pc-quote-text" }, words))) : null;
       return [quote, part.text ? el("div", { class: "pc-said" }, part.text) : null];
     });
   }
@@ -1270,6 +1341,19 @@ window.PhoneCodoh = (() => {
       output,
       !t.diff && !output ? el("p", { class: "pc-muted" }, t.status === "running" ? "Still working…" : "Nothing more to show.") : null);
     sheet(`${(DID[t.kind_of] || DID.other)[0]} ${t.title || ""}`, body, { tall: true });
+  }
+
+  /* What changed in a file: a picture as it was and as it is, then its lines, or why there's
+     nothing. `args`: of what (staged, commit, orig). */
+  async function changeNodes(path, args, how) {
+    const ask = (what, more = {}) => call("GET", `/api/codoh/${what}?${q({ folder: P.chat.folder, path, ...args, ...more })}`)
+      .catch((e) => ({ error: e.shown ? e.message : "Your computer didn't answer." }));
+    const [d, two] = await Promise.all([ask("diff"), MN.isPicture(path) ? ask("picture") : null]);
+    const text = d && (d.text || d.diff) || "";
+    const lines = /^@@/m.test(text) ? diffBlock(text, how && how(text)) : null;
+    const pair = two && two.ok && (two.before || two.now) ? MN.beforeNow(two, { el, cls: "pc", size: sizeOf }) : null;
+    if (lines || pair) return [pair, lines].filter(Boolean);
+    return [empty(/^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : (d && d.error) || "No difference to show.")];
   }
 
   function diffBlock(text, { hunk = null } = {}) {
@@ -1388,10 +1472,38 @@ window.PhoneCodoh = (() => {
       el("span", {}, el("b", {}, `Step ${item.n} of ${item.of} · ${item.name || ""}`), el("small", {}, item.summary || item.error || item.task || "")));
   }
 
-  function markdown(text) {
+  /* A picture in an answer (or in the document `from`): small, in a frame as high before it's
+     there as after, so nothing jumps; a tap opens it. It's asked for once it's nearly on the
+     screen. One on the web is only a link: loading it would tell its server what's read here. */
+  let keptPictures = [];  // of an answer drawn again: the same nodes, or they'd blink
+  const inView = new IntersectionObserver((seen) => seen.forEach((e) => {
+    if (e.isIntersecting) { inView.unobserve(e.target); e.target._load(); }
+  }), { rootMargin: "600px", scrollMargin: "600px" });
+  function smallPicture(to, alt, from) {
+    if (/^https?:\/\//i.test(to)) return el("a", { href: to, target: "_blank", rel: "noopener" }, alt || to);
+    let path = to;
+    try { path = decodeURIComponent(to); } catch (e) { /* a % in its name */ }
+    path = from ? (MN.resolveLink(from, to) || { path }).path : path.replace(/^file:\/\/\//i, "").replace(/\\/g, "/").replace(/^\.\//, "");
+    const kept = keptPictures.findIndex((x) => x._path === path);
+    if (kept >= 0) return keptPictures.splice(kept, 1)[0];
+    const name = alt || short(path);
+    const pic = el("button", { class: "pc-md-pic", type: "button", "aria-label": `Open ${name}`, onclick: () => openFile(path) });
+    const gone = (why) => { pic.classList.add("gone"); pic.disabled = true; pic.replaceChildren(`[${name}: ${why}]`); };
+    pic._path = path;
+    pic._load = async () => {
+      try {
+        const url = await pictureOf(path, 1000);
+        pic.append(el("img", { src: url, alt: name, onload: () => URL.revokeObjectURL(url), onerror: () => gone("it can't be shown") }));
+      } catch (e) { gone(e.shown ? e.message : "your computer didn't answer"); }
+    };
+    inView.observe(pic);
+    return pic;
+  }
+
+  function markdown(text, from = "") {
     const box = el("div", { class: "pc-md" });
     if (!MD) { box.textContent = text; return box; }
-    box.append(MD.render(MD.parse(text), { tableClass: "pc-table", heading: (l) => `h${Math.min(l + 2, 6)}`, code: codeBlock, inline: (t) => MD.inline(t) }));
+    box.append(MD.render(MD.parse(text), { tableClass: "pc-table", heading: (l) => `h${Math.min(l + 2, 6)}`, code: codeBlock, inline: (t) => MD.inline(t, { image: (to, alt) => smallPicture(to, alt, from) }) }));
     for (const code of box.querySelectorAll("code")) {
       if (code.closest("pre")) continue;
       const m = /^([\w./\\-]+\.\w{1,8})(?::(\d+))?$/.exec(code.textContent.trim());
@@ -1466,7 +1578,7 @@ window.PhoneCodoh = (() => {
       if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); sendTyped(); }
     });
     const above = el("div", { class: "pc-parts-side" }), below = el("div", { class: "pc-parts-side" });
-    P.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "pc", quiet: true, changed: () => {
+    P.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "pc", quiet: true, open: openPart, changed: () => {
       grow();
       composerState();
       draftSoon();
@@ -1504,28 +1616,43 @@ window.PhoneCodoh = (() => {
   document.addEventListener("selectionchange", () => {
     clearTimeout(selectedTimer);
     selectedTimer = setTimeout(() => {
-      const button = document.getElementById("pc-reply-sel");
-      if (!button) return;
       const chosen = window.getSelection();
       const text = chosen && !chosen.isCollapsed && chosen.rangeCount ? chosen.toString().trim() : "";
-      const node = text ? chosen.getRangeAt(0).commonAncestorContainer : null;
+      const range = text ? chosen.getRangeAt(0) : null;
+      const node = range && range.commonAncestorContainer;
       const host = node && (node.nodeType === 1 ? node : node.parentElement);
       const mine = host && host.closest("#pc-thread .pc-ai, #pc-thread .pc-side, #pc-thread .pc-card.plan");
-      selectedText = mine ? text : "";
-      button.hidden = !selectedText;
+      const file = host && host.closest(".pc-viewer");
+      selectedText = mine ? text : file && file._file ? filePart(file, range, text) : "";
+      const [answer, inFile] = [document.getElementById("pc-reply-sel"), document.querySelector(".pc-view:last-child .pc-file-sel")];
+      if (answer) answer.hidden = !mine;
+      if (inFile) inFile.hidden = !selectedText || !file;
     }, 350);
   });
 
+  /* What's selected in an open file, with its name and lines. */
+  function filePart(viewer, range, text) {
+    const { path, doc } = viewer._file, rows = [...viewer.querySelectorAll(".pc-ln")];
+    if (!rows.length) return RP.filePart({ path, ...RP.linesIn(doc, text), text });
+    const picked = RP.pickedLines(range, rows.map((row) => ({ no: Number(row.firstChild.textContent), code: row.lastChild })));
+    return picked ? RP.filePart({ path, ...picked }) : "";
+  }
+
+  const openPart = (part) => openFile(part.path, part.from || 1);
+
   function replyToSelected() {
     const text = selectedText;
-    const button = document.getElementById("pc-reply-sel");
-    if (button) button.hidden = true;
+    document.querySelectorAll(".pc-reply-sel").forEach((button) => { button.hidden = true; });
     selectedText = "";
     window.getSelection().removeAllRanges();
     if (!text || !P.reply) return;
     const mic = document.querySelector(".pc-box .pc-btn.rec");
     if (mic) mic.click();  // what was said so far is for the part above
     P.reply.add(text);
+    if (RP.source(text)) {  // the file stays open: select more, or go back and write
+      document.activeElement.blur();
+      toast(`Added to your message: ${RP.placeOf(RP.source(text))}`);
+    }
   }
 
   function composerState() {
@@ -1668,11 +1795,12 @@ window.PhoneCodoh = (() => {
     strip.hidden = !P.queue.length;
     if (!P.queue.length) { strip.replaceChildren(); return; }
     const op = (body) => tryCall("POST", "/api/codoh/queue", { id: P.chatId, ...body });
+    const waits = P.paused && P.chat && P.chat.goes_on_at;  // for a limit to reset
     strip.replaceChildren(
-      el("div", { class: "pc-queue-head" }, icon(P.paused ? "stop" : "clock"),
-        el("span", {}, P.paused ? `Stopped · ${plural(P.queue.length, "message")} waiting` : `${plural(P.queue.length, "message")} after this reply`),
+      el("div", { class: "pc-queue-head" }, icon(P.paused && !waits ? "stop" : "clock"),
+        el("span", {}, waits ? `${plural(P.queue.length, "message")} after that` : P.paused ? `Stopped · ${plural(P.queue.length, "message")} waiting` : `${plural(P.queue.length, "message")} after this reply`),
         el("span", { class: "pc-spacer" }),
-        P.paused ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
+        P.paused && !waits ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
         el("button", { class: "pc-b small", type: "button", onclick: () => op({ op: "clear" }) }, "Clear")),
       ...P.queue.map((e, n) => el("div", { class: "pc-queued" },
         el("small", {}, e.now ? "Next" : `#${n + 1}`), queueWords(e.text),
@@ -1917,19 +2045,20 @@ window.PhoneCodoh = (() => {
       const staged = cur.group === "staged";
       title.replaceChildren(el("b", {}, short(cur.path)), el("small", {}, `${at + 1} of ${list.length} · ${staged ? "staged" : cur.group === "untracked" ? "new file" : "changed"}`));
       body.replaceChildren(skeleton(8));
-      let d;
-      try { d = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: cur.path, staged: staged ? 1 : "" })}`); } catch (e) { d = { error: e.shown ? e.message : "Your computer didn't answer." }; }
-      const text = d && (d.text || d.diff) || "";
-      const why = /^Binary files /m.test(text) ? "This file isn't text, so its changes can't be shown." : (d && d.error) || "No difference to show.";
-      const parts = text.split(/^(?=@@)/m).filter((p) => p.startsWith("@@"));  // the computer changes the part you see, wherever it is by then
+      let parts = [];  // the computer changes the part you see, wherever it is by then
       const hunk = (n) => el("span", { class: "pc-hunk-act" },
         el("button", { type: "button", onclick: async () => { await git(staged ? "hunk_unstage" : "hunk_stage", { path: cur.path, index: n, shown: parts[n] }); draw(); } }, staged ? "Unstage" : "Stage"),
         staged ? null : el("button", { type: "button", class: "danger", onclick: async () => { const r = await git("hunk_discard", { path: cur.path, index: n, shown: parts[n] }); undoToast(r); draw(); } }, "Discard"));
+      const change = await changeNodes(cur.path, { staged: staged ? 1 : "", orig: cur.orig }, (text) => {
+        parts = text.split(/^(?=@@)/m).filter((p) => p.startsWith("@@"));
+        return { hunk: cur.group === "untracked" ? null : hunk };
+      });
+      if (list[at] !== cur) return;  // you're at the next one already
       body.replaceChildren(
         el("div", { class: "pc-row pc-diff-actions" },
           el("button", { class: "pc-b small", type: "button", onclick: async () => { await stageFile(cur); pop(); } }, staged ? "Unstage file" : "Stage file"),
           staged ? null : el("button", { class: "pc-b small danger", type: "button", onclick: () => { pop(); discard(cur); } }, "Discard file")),
-        /^@@/m.test(text) ? diffBlock(text, { hunk: cur.group === "untracked" ? null : hunk }) : empty(why));
+        ...change);
     };
     let x0 = null;
     body.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX > 30 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
@@ -1986,7 +2115,28 @@ window.PhoneCodoh = (() => {
   }
 
   const sizeOf = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
-  const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
+  /* A file of the project as it is; a picture (`side`) no bigger than that many pixels. `chat`:
+     a picture from elsewhere on the computer comes too when an answer in this chat shows it. */
+  const wholeFile = (path, side = "", timeout = 60000) =>
+    call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, chat: P.chatId, path, side })}`, undefined, { raw: true, timeout });
+  const pictureOf = async (path, side) => URL.createObjectURL(await wholeFile(path, side));
+
+  /* It fits the screen; a tap shows it at its full size, there, and again all of it. The last few
+     stay in the phone's memory (to save one with a long press). */
+  const pictures = [];
+  async function pictureView(path) {
+    const url = await pictureOf(path, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
+    pictures.push(url);
+    if (pictures.length > 12) URL.revokeObjectURL(pictures.shift());
+    const img = el("img", { class: "pc-img", src: url, alt: short(path), onclick: (e) => {
+      const was = img.getBoundingClientRect(), [fx, fy] = [(e.clientX - was.left) / was.width, (e.clientY - was.top) / was.height];
+      img.classList.toggle("full");
+      const is = img.getBoundingClientRect(), box = img.parentElement;
+      box.scrollBy(is.left + fx * is.width - e.clientX, is.top + fy * is.height - e.clientY);
+    } });
+    return img;
+  }
+
   const MARKDOWN = /\.(md|markdown|mdx)$/i;
 
   /* The files opened in this chat, newest first (story 304): the phone's "tabs", a list to
@@ -2018,21 +2168,21 @@ window.PhoneCodoh = (() => {
           { label: "Mention in chat", icon: "at", run: () => { pop(); mention(path); } },
           { label: "Save to phone", icon: "save", run: () => saveFile(path) },
           { label: "Copy path", icon: "copy", run: () => copyText(path) },
-        ]) }, icon("dots"))] }), body) };
+        ]) }, icon("dots"))] }), body,
+      el("button", { class: "pc-reply-sel pc-file-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("plus"), "Add to message")) };
+    body._file = { path, doc: "" };
     push(view);
     const folder = P.chat.folder;
     try {
-      if (IMAGE.test(path)) {
-        const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "image" })}`);
-        return body.replaceChildren(r && r.ok ? el("img", { class: "pc-img", src: r.url, alt: path }) : empty((r && r.error) || "Couldn't open it."));
-      }
+      if (MN.isPicture(path)) return body.replaceChildren(await pictureView(path));
       if (MARKDOWN.test(path)) {
         const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
         if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
+        body._file.doc = r.text;
         let mode = store.get("mdView", "preview");
         const draw = () => {
           seg.replaceChildren(...[["preview", "Preview"], ["source", "Source"]].map(([k, label]) => el("button", { class: k === mode ? "on" : "", type: "button", onclick: () => { mode = k; store.set("mdView", k); draw(); } }, label)));
-          body.replaceChildren(mode === "preview" ? el("article", { class: "pc-doc" }, markdown(r.text)) : codeLines(r.text.split("\n"), "markdown", 1, 0));
+          body.replaceChildren(mode === "preview" ? el("article", { class: "pc-doc" }, markdown(r.text, path)) : codeLines(r.text.split("\n"), "markdown", 1, 0));
         };
         seg.hidden = false;
         return draw();
@@ -2042,7 +2192,7 @@ window.PhoneCodoh = (() => {
       if (r.binary) return body.replaceChildren(empty(`A binary file (${sizeOf(r.size || 0)}): nothing to read here.`));
       body.replaceChildren(r.truncated ? el("p", { class: "pc-banner" }, `Too big to show whole: the first 5 MB of ${sizeOf(r.size || 0)}`) : null, codeLines(r.lines, r.lang, r.start, line > 1 ? line : 0));
       if (line > 1) setTimeout(() => { const n = body.querySelector(".pc-ln.focus"); if (n) n.scrollIntoView({ block: "center" }); }, 50);
-    } catch (e) { body.replaceChildren(empty("Can't reach Codoh right now.")); }
+    } catch (e) { body.replaceChildren(empty(e.shown ? e.message : "Can't reach Codoh right now.")); }
   }
 
   /* A whole file's lines (story 302): in blocks; the one with `focus` first, the rest a block a
@@ -2086,7 +2236,7 @@ window.PhoneCodoh = (() => {
     const slow = setTimeout(() => toast("Getting it from your computer…"), 800);
     let file;
     try {
-      const blob = await call("GET", `/api/codoh/raw?${q({ folder: P.chat.folder, path })}`, undefined, { raw: true, timeout: 300000 });
+      const blob = await wholeFile(path, "", 300000);
       file = new File([blob], short(path), { type: blob.type });
     } catch (e) { return toast(e.shown ? e.message : "Couldn't save it."); } finally { clearTimeout(slow); }
     if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
@@ -2172,10 +2322,7 @@ window.PhoneCodoh = (() => {
   async function commitFile(commit, f) {
     const body = el("div", { class: "pc-scroll pc-diffview" }, skeleton(8));
     push({ node: el("section", { class: "pc-sub" }, header({ title: short(f.path), sub: `${commit.short || commit.hash.slice(0, 7)} · ${f.path}` }), body) });
-    let r;
-    try { r = await call("GET", `/api/codoh/diff?${q({ folder: P.chat.folder, path: f.path, commit: commit.hash })}`); } catch (e) { r = null; }
-    const text = r && (r.text || r.diff);
-    body.replaceChildren(text ? diffBlock(text) : empty((r && r.error) || "Nothing to show."));
+    body.replaceChildren(...await changeNodes(f.path, { commit: commit.hash }));
   }
 
   /* ---------- Terminal (gated by phone_terminal) ---------- */
@@ -2201,8 +2348,12 @@ window.PhoneCodoh = (() => {
       command = command.trim();
       if (!command) return;
       input.value = "";
+      const r = await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "run", term: P.term.id, command });
+      if (r && r.closed) {  // exit: the next one, or back to the chat
+        P.term.id = r.active_id || "";
+        return P.term.id ? drawTerminal() : showTab("chat");
+      }
       store.set("recentCommands", [command, ...store.get("recentCommands", []).filter((c) => c !== command)].slice(0, 8));
-      await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "run", term: P.term.id, command });
       termPoll();
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(input.value); });
@@ -2233,6 +2384,7 @@ window.PhoneCodoh = (() => {
   }
 
   function event(e) {
+    if (tellOnCall && e.text) tellOnCall(e.text);
     if (P.open && P.chatId === e.chat) return;
     P.pulse = "";
     if (P.home) {
@@ -2240,7 +2392,7 @@ window.PhoneCodoh = (() => {
       if (c) c.waiting = true;
       drawHome();
     }
-    if (e.text) toast(e.text);
+    if (e.text && !tellOnCall) toast(e.text);
   }
 
   /* This phone isn't paired any more: nothing of the chats stays on it. */
@@ -2269,5 +2421,5 @@ window.PhoneCodoh = (() => {
     else homeLoop();
   }
 
-  return { open, close, forget, event, busy, leave, again, isOpen: () => P.open };
+  return { open, close, forget, event, busy, leave, again, layers, isOpen: () => P.open };
 })();
