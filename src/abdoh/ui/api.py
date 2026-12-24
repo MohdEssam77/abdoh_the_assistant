@@ -26,6 +26,7 @@ from abdoh.day_chat import ChatLines, mail_card
 from abdoh.events import Bus
 from abdoh.settings import RESTART_KEYS, SettingsError, settings_view
 from abdoh.settings import save_settings as _save_settings
+from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 
 log = logging.getLogger(__name__)
@@ -318,7 +319,22 @@ class AppApi:
             "settings": settings_view(cfg),
             "restart": self._restart_needed(cfg),
             "state": self._state.snapshot(),
+            "layout": self._layout().view(),
         }
+
+    # ----- your layout: the order of pages, cards and lists (ABDOH_EPIC_26.md) -----
+
+    def _layout(self) -> LayoutStore:
+        store = LayoutStore.of(self._cfg.app_dir)
+        if store.changed is None:
+            store.changed = lambda view: self._bus.emit("layout", view)
+        return store
+
+    def layout_save(self, place, value=None) -> dict:
+        """A place as it was arranged; None: as usual again. Gives the whole layout."""
+        store = self._layout()
+        store.save(str(place or ""), value)
+        return store.view()
 
     def events(self, wait: float = 0) -> list:
         """What happened since the last call, as [kind, value] pairs. When nothing did, it

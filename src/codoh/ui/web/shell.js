@@ -245,6 +245,12 @@ function openSettings(tab = "ai") {
 }
 window.openCodohSettings = openSettings;
 
+/* Your layout changed (arranging, by voice): what shows it is drawn again. */
+function layoutChanged() {
+  if (window.Codoh && window.Codoh.layoutChanged) window.Codoh.layoutChanged();
+  if (window.CodohSettings && window.CodohSettings.layoutChanged) window.CodohSettings.layoutChanged();
+}
+
 /* ----- What happens in Codoh ----- */
 
 function onShellEvent([kind, value]) {
@@ -258,6 +264,8 @@ function onShellEvent([kind, value]) {
     App.voiceOn = Boolean(value);
   } else if (kind === "devices" && window.CodohSettings && window.CodohSettings.onDevices) {
     window.CodohSettings.onDevices();
+  } else if (kind === "layout") {
+    if (Arrange.changed(value)) layoutChanged();
   } else if (kind === "themes") {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
@@ -313,11 +321,13 @@ async function bootShell() {
 
   App.api = await waitForApi();
 
-  const [info, settings, mine] = await Promise.all([
+  const [info, settings, mine, layout] = await Promise.all([
     call("app_info"),
     call("get_settings"),
     call("themes_custom"),
+    call("layout"),
   ]);
+  Arrange.setup({ view: layout, save: (place, value) => call("layout_save", place, value) });
   if (mine && mine.ok) CodohThemes.register(mine.themes);
   if (info && info.version) {
     App.version = info.version;

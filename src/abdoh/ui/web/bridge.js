@@ -8,6 +8,8 @@ const Bridge = (() => {
   function demoApi() {
     const queue = [];
     const push = (kind, value) => queue.push([kind, value]);
+    // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
+    let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
     let paused = false;
     let demoControl = false;
     const settings = {
@@ -367,8 +369,14 @@ const Bridge = (() => {
     };
     return {
       demo: true,
+      layout_save: async (place, value) => {
+        const { [place]: _, ...rest } = demoLayout.places;
+        demoLayout = { turn: demoLayout.turn + 1, places: value ? { ...rest, [place]: value } : rest };
+        push("layout", demoLayout);
+        return demoLayout;
+      },
       boot: async () => ({
-        version: "0.24.1", platform: "win32", demo: true, settings,
+        layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
         state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async (wait) => {  // as the app does: it waits until there's something
