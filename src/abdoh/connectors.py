@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 FILE = "connectors.json"
 FOLDER = "connectors"
 RECHECK_SECONDS = 6 * 3600.0  # connected ones are checked again this often (and at start)
+RETRY_SECONDS = 10 * 60.0  # one that couldn't be reached, this often
 TOOL_WORDS = 240  # the most of a tool's description kept
 ARGS_WORDS = 400  # the most of a tool's arguments kept (names, types, which are needed)
 FIELDS = 12  # the most of a tool's arguments shown as fields when watching it
@@ -308,7 +309,7 @@ class Connectors:
         self._logins: dict[str, str] = {}  # GitHub: whose repositories to offer
         self._sign_ins: dict[str, SignIn] = {}
         self._changing: dict[str, threading.Lock] = {}
-        self._rechecked = 0.0
+        self._rechecked = self._retried = 0.0
         self._checking = False
         self.changed = None  # called with no arguments when something changed (the page)
 
@@ -353,8 +354,9 @@ class Connectors:
             items = self.load()
             for item in items:
                 if item["id"] == cid:
-                    item.update(changes)
-                    self._save(items)
+                    if any(item.get(k) != v for k, v in changes.items()):
+                        item.update(changes)
+                        self._save(items)
                     return item
         return None
 
@@ -611,25 +613,27 @@ class Connectors:
                      checked_at=self._clock())  # fmt: skip
         return {"ok": True}
 
-    def check_all(self) -> None:
-        for item in self.load():
-            if item.get("on", True):
-                self.check(item["id"])
-
     def recheck_due(self, now: float | None = None, background: bool = True) -> bool:
         """At start and every few hours: check the connected ones again (in the background,
-        never blocking Abdoh). True when a check started."""
+        never blocking Abdoh). One that couldn't be reached sooner: the computer often starts
+        before its network does. True when a check started."""
         now = self._clock() if now is None else now
-        if self._checking or (self._rechecked and now - self._rechecked < RECHECK_SECONDS):
+        every = not self._rechecked or now - self._rechecked >= RECHECK_SECONDS
+        if self._checking or not (every or now - self._retried >= RETRY_SECONDS):
             return False
-        if not any(i.get("on", True) for i in self.load()):
+        self._retried = now
+        due = [i["id"] for i in self.load() if i.get("on", True)
+               and (every or i.get("status") == "unreachable")]  # fmt: skip
+        if not due:
             return False
-        self._rechecked = now
+        if every:
+            self._rechecked = now
         self._checking = True
 
         def run():
             try:
-                self.check_all()
+                for cid in due:
+                    self.check(cid)
             except Exception:
                 log.exception("Couldn't check the connectors")
             finally:

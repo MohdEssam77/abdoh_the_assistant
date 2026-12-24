@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from abdoh import connectors as cn
+from abdoh_core.mcp.client import McpError
 from abdoh_core.mcp.vault import Vault
 from tests.test_mcp_client import Fake
 
@@ -188,6 +189,33 @@ def test_rechecks_at_start_and_every_few_hours(tmp_path, fake):
     assert not c.recheck_due(background=False)
     clock[0] += cn.RECHECK_SECONDS
     assert c.recheck_due(background=False)
+
+
+def test_one_that_could_not_be_reached_is_tried_again_soon(tmp_path, fake):
+    """The computer started before its network did: "Can't reach" must not stay for hours."""
+    here, away = fake(), fake()
+    clock = [1000.0]
+    c = make(tmp_path, clock=lambda: clock[0])
+    c.add("custom", name="Here", url=here.url)
+    c.add("custom", name="Away", url=away.url)
+    reach, c._client = c._client, lambda item: (_ for _ in ()).throw(McpError("No network."))
+    assert c.recheck_due(background=False)  # at start, with no network yet
+    assert {i["status"] for i in c.load()} == {"unreachable"}
+    said = []
+    c.changed = lambda: said.append(1)
+    clock[0] += cn.RETRY_SECONDS
+    assert c.recheck_due(background=False)
+    assert not said  # nothing new: the page isn't drawn again
+    c._client = reach
+    clock[0] += 60
+    assert not c.recheck_due(background=False)
+    clock[0] += cn.RETRY_SECONDS
+    assert c.recheck_due(background=False)
+    assert {i["status"] for i in c.load()} == {"connected"}
+    clock[0] += cn.RETRY_SECONDS
+    seen = len(here.seen)
+    assert not c.recheck_due(background=False)  # all reached: every few hours again
+    assert len(here.seen) == seen
 
 
 def test_addresses_and_the_catalog():
