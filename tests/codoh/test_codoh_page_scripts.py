@@ -230,7 +230,7 @@ def test_the_model_menu_shows_a_new_model_without_a_restart():
 
     phone = (PHONE_WEB_DIR / "codoh.js").read_text(encoding="utf-8")
     loaded = phone[phone.index("async function loadModels(") :][:300]
-    assert "Date.now() - P.modelsAt < 60000" in loaded  # asked again after a minute
+    assert "Date.now() - kept.at < 60000" in loaded  # asked again after a minute
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")
