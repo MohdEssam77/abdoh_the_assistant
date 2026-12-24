@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from codoh.engine.manager import lean
+from codoh.machines import unmark
 
 OUTPUT = 4000  # the end of a command's output
 OPENED = 40000  # ... of one the phone asked for by opening its step
@@ -114,6 +115,7 @@ def slim(item: dict) -> dict:
 
 def chats(state: dict) -> dict:
     """Codoh's chats (running first, then most recently updated) and known project folders."""
+    names = {m["id"]: m["name"] for m in state.get("machines") or []}
     found = sorted(
         [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
         key=lambda c: (not c.get("running"), -(c.get("updated") or 0)),
@@ -135,6 +137,9 @@ def chats(state: dict) -> dict:
                 "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
                 "title_by": c.get("title_by", ""),
+                **({"on": names.get(c["machine"], "")} if c.get("machine") else {}),
+                **({"offline": True} if c.get("offline") else {}),
+                **({"moved": c["moved"].get("name", "")} if c.get("moved") else {}),
             }
             for c in found
         ],
@@ -145,6 +150,7 @@ def chats(state: dict) -> dict:
                 "chats": sum(
                     1 for c in state.get("chats") or [] if c.get("folder") == f.get("path")
                 ),
+                **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
             }
             for f in state.get("folders") or []
             if f.get("exists", True)
@@ -155,7 +161,12 @@ def chats(state: dict) -> dict:
         },
         "default_account": state.get("default_account", ""),
         "limited": state.get("limited_text", ""),
+        **({"machines": _machines(state), "here": state.get("machine_name", "")} if names else {}),
     }
+
+
+def _machines(state: dict) -> list[dict]:
+    return [{k: m[k] for k in ("id", "name", "online")} for m in state["machines"]]
 
 
 def home(codoh) -> dict:
@@ -177,11 +188,12 @@ def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
         f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
-        f":{c['title']}"
+        f":{c['title']}:{c.get('offline')}"
         for c in home_data.get("chats") or []
     ]
     parts += [f"{x['id']}:{x['status']}:{len(x['needs'])}" for x in home_data.get("live") or []]
     parts += [f.get("path", "") for f in home_data.get("folders") or []]
+    parts += [f"{m['id']}:{m['name']}:{m['online']}" for m in home_data.get("machines") or []]
     return str(hash("|".join(parts)))
 
 
@@ -213,6 +225,10 @@ def chat(
 
 def known_folder(codoh, folder: str) -> str:
     """Verify ``folder`` is one of Codoh's registered folders; raises LookupError otherwise."""
+    if unmark(folder)[0]:  # on another computer, which looks again itself
+        if any(f.get("path") == folder for f in codoh.state().get("folders") or []):
+            return folder
+        raise LookupError(NO_FOLDER)
     known = {str(Path(f.get("path", ""))) for f in codoh.state().get("folders") or []}
     path = str(Path(str(folder or "")))
     if not folder or path not in known or not Path(path).is_dir():
@@ -220,10 +236,12 @@ def known_folder(codoh, folder: str) -> str:
     return path
 
 
-def models(codoh) -> dict:
-    """Models available per account, slimmed for mobile pickers."""
+def models(codoh, place: str = "") -> dict:
+    """Models available per account, slimmed for mobile pickers. `place`: a chat or folder of
+    another computer, which has its own."""
     groups = []
-    for g in codoh.models().get("accounts") or []:
+    found = codoh.models(where=place) if unmark(place)[0] else codoh.models()
+    for g in found.get("accounts") or []:
         groups.append(
             {
                 "account": g.get("account", ""),
@@ -250,9 +268,10 @@ def new_chat(
     mode: str = "",
 ) -> dict:
     """Create a new chat in a known Codoh folder and optionally send the opening prompt."""
-    known = {str(Path(f.get("path", ""))) for f in codoh.state().get("folders") or []}
-    if not Path(str(folder or "")).is_dir() or str(Path(str(folder))) not in known:
-        return {"ok": False, "error": NO_FOLDER}
+    try:
+        known_folder(codoh, folder)
+    except LookupError as e:
+        return {"ok": False, "error": str(e)}
     made = codoh.new_chat(str(folder), account=account, model=model, mode=mode)
     if not made.get("ok"):
         return made
@@ -286,6 +305,8 @@ GETS = (
     "/api/codoh/term/list",
     "/api/codoh/term/poll",
     "/api/codoh/term/runs",
+    "/api/codoh/move_look",
+    "/api/codoh/moving",
 )
 ROUTES = ("auto", "steer", "side", "after", "noted", "stop")
 QUEUE_OPS = ("edit", "hold", "release", "move", "remove", "clear", "send_now", "resume")
@@ -325,7 +346,11 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         output = codoh.output(str(q("id") or ""), str(q("item") or ""))
         return {"ok": True, "output": _cut(output, OPENED, end=True)}
     if route == "/api/codoh/models":
-        return models(codoh)
+        return models(codoh, str(q("place") or ""))
+    if route == "/api/codoh/move_look":  # to another computer: what goes along
+        return codoh.move_look(str(q("id") or ""), str(q("to") or ""))
+    if route == "/api/codoh/moving":
+        return {"ok": True, "jobs": codoh.moving()}
     if route == "/api/codoh/usage":  # the menu's Usage (story 293)
         return {"ok": True, **codoh.usage(bool(q("refresh")))}
     if route == "/api/codoh/spending":
@@ -401,6 +426,14 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.rename(chat_id, str(d("title") or ""))
     if route == "/api/codoh/clear":  # /clear (story 306)
         return codoh.clear(chat_id)
+    if route == "/api/codoh/move":
+        files = [str(p) for p in d("private") or []] if isinstance(d("private"), list) else []
+        how = "stop" if d("how") == "stop" else "wait"
+        return codoh.move(chat_id, str(d("to") or ""), how, files)
+    if route == "/api/codoh/move_cancel":
+        return codoh.move_cancel(str(d("move") or ""))
+    if route == "/api/codoh/move_stay":
+        return codoh.move_stay(chat_id)
     if route == "/api/codoh/name":
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":

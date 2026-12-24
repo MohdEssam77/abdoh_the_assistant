@@ -82,7 +82,8 @@ def test_a_long_output_comes_when_its_step_is_opened(world, chat):
                                     "input": {"command": f"run {tool}"}})  # fmt: skip
         world.engines[-1].on_event({"type": "tool_result", "id": tool, "output": output})
     api = CodohApi.__new__(CodohApi)
-    api._manager, api._state = world.codoh, CodohUiState()
+    api._manager = api._desk = world.codoh
+    api._state = CodohUiState()
     short, big = (i for i in api.codoh_chat(chat)["items"] if i["kind"] == "tool")
     assert short["output"] == "ok" and "output_size" not in short
     whole = world.codoh.output(chat, big["id"])

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import secrets
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +31,9 @@ from abdoh_core.phone.tailscale import Tailscale
 from abdoh_core.web import SHARED_WEB_DIR
 from codoh import custom_themes
 from codoh.engine.calls import CallBrain
+from codoh.machines import Machines, unmark
 from codoh.phone import views as desk
+from codoh.phone.door import ROOT, Door
 from codoh.phone.hub import CodohPhoneHub
 
 log = logging.getLogger(__name__)
@@ -73,6 +77,7 @@ class CodohPhoneApp(PhoneHTTPBase):
         *,
         web_dir: Path = WEB_DIR,
         shared_dir: Path = SHARED_WEB_DIR,
+        machines: Machines | None = None,
     ) -> None:
         super().__init__(
             phones,
@@ -86,6 +91,9 @@ class CodohPhoneApp(PhoneHTTPBase):
         )
         self.cfg = cfg
         self.manager = manager
+        self.machines = machines or Machines(Path(cfg.app_dir), manager)
+        self.desk = self.machines.desk  # the chats of this computer and of the others
+        self.door = Door(self.machines, self._raw)
         self.hub = hub
         self._brains: dict[str, CallBrain] = {}
         self._call_chats: dict[str, str] = {}  # each phone's chat on a call (story 318B)
@@ -93,6 +101,18 @@ class CodohPhoneApp(PhoneHTTPBase):
 
     def _push_store(self):
         return self.hub.push
+
+    def handle(self, method: str, path: str, headers: dict, body: bytes = b"") -> Response:
+        if not path.startswith(ROOT):
+            return super().handle(method, path, headers, body)
+        if self.manager is None:
+            return error(400, desk.NO_CODOH)
+        try:
+            return self.door.handle(method, path, headers, body)
+        except BadRequestError as e:
+            return error(400, str(e))
+        except LookupError as e:
+            return error(403, str(e))
 
     def _transcribe_voice(self, body: bytes) -> Response:
         if len(body) > MAX_VOICE:
@@ -151,7 +171,10 @@ class CodohPhoneApp(PhoneHTTPBase):
     def _raw(self, query: dict) -> Response:
         """A project file as it is, every byte of it: the phone saves it. `side`: a picture to
         look at, as big as the phone's screen shows it."""
-        folder = desk.known_folder(self.manager, str(query.get("folder") or ""))
+        folder = desk.known_folder(self.desk, str(query.get("folder") or ""))
+        machine, there = unmark(folder)
+        if machine:
+            return self._raw_from(machine, {**query, "folder": there})
         side = str(query.get("side") or "")
         side = int(side) if side.isdecimal() else 0
         path, chat = str(query.get("path") or ""), str(query.get("chat") or "")
@@ -164,6 +187,26 @@ class CodohPhoneApp(PhoneHTTPBase):
             return Response(200, got["data"], got["type"], extra)
         return Response(200, b"", got["type"], extra, path=got["file"], size=got["size"])
 
+    def _raw_from(self, machine: str, query: dict) -> Response:
+        """The same, of another computer: it waits here only until the phone has it."""
+        query["chat"] = unmark(query.get("chat"))[1]
+        room = self.machines.moves.room
+        room.mkdir(parents=True, exist_ok=True)
+        path = room / f"{secrets.token_hex(8)}.file"
+        try:
+            told = self.machines.file(machine, query, path)
+        except LookupError:
+            path.unlink(missing_ok=True)
+            raise
+        gone = threading.Timer(600, lambda: path.unlink(missing_ok=True))
+        gone.daemon = True
+        gone.start()
+        extra = {**MEDIA_SECURITY, "Cache-Control": "no-store"}
+        if told.get("content-disposition"):
+            extra["Content-Disposition"] = told["content-disposition"]
+        kind = told.get("content-type") or "application/octet-stream"
+        return Response(200, b"", kind, extra, path=path, size=path.stat().st_size)
+
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         if self.manager is None:
             return error(400, desk.NO_CODOH)
@@ -174,7 +217,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                     return self._raw(query)
                 if route not in desk.GETS and not route.startswith("/api/codoh/term/"):
                     return error(404, "Not found.")
-                return answer(desk.get(self.manager, route, query, terminal_allowed))
+                return answer(desk.get(self.desk, route, query, terminal_allowed))
             if method != "POST":
                 return error(405, "Not allowed.")
             if route == "/api/codoh/dictate":
@@ -187,7 +230,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                 attachments = [a for a in data.get("attachments") or [] if isinstance(a, dict)]
                 route_to = str(data.get("route") or "")
                 return answer(
-                    self.manager.send(
+                    self.desk.send(
                         chat_id,
                         str(data.get("text") or ""),
                         by_phone=True,
@@ -196,14 +239,14 @@ class CodohPhoneApp(PhoneHTTPBase):
                     )
                 )
             if route == "/api/codoh/stop":
-                return answer(self.manager.stop(chat_id))
+                return answer(self.desk.stop(chat_id))
             if route == "/api/codoh/answer":
                 answers = data.get("answers") if isinstance(data.get("answers"), dict) else None
                 decision = str(data.get("decision") or "")
                 if decision not in ("allow", "always", "deny"):
                     return error(400, "That answer isn't one Codoh knows.")
                 return answer(
-                    self.manager.answer(chat_id, str(data.get("item") or ""), decision, answers)
+                    self.desk.answer(chat_id, str(data.get("item") or ""), decision, answers)
                 )
             if route == "/api/codoh/new":
                 pick = {
@@ -211,7 +254,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                     for k in ("folder", "text", "account", "model", "mode")
                 }
                 made = desk.new_chat(
-                    self.manager,
+                    self.desk,
                     pick["folder"],
                     pick["text"],
                     pick["account"],
@@ -221,7 +264,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                 if made.get("chat"):
                     self.hub.codoh_sent(str(made["chat"]), phone["id"])
                 return answer(made)
-            return answer(desk.post(self.manager, route, data, terminal_allowed))
+            return answer(desk.post(self.desk, route, data, terminal_allowed))
         except BadRequestError as e:
             return error(400, str(e))
         except KeyError:
@@ -321,7 +364,12 @@ class CodohPhoneServer:
             self.hub.set_custom_themes(custom_themes.all_themes(Path(cfg.app_dir)))
         except Exception:
             log.debug("Codoh phone: couldn't read the custom themes", exc_info=True)
-        self.app = CodohPhoneApp(cfg, manager, self.hub, self.phones, web_dir=web_dir)
+        self.machines = Machines(
+            Path(cfg.app_dir), manager, address=self._address, peers=self.tailscale.peers
+        )
+        self.app = CodohPhoneApp(
+            cfg, manager, self.hub, self.phones, web_dir=web_dir, machines=self.machines
+        )
         self._server_class = server_class
         self._http: PhoneHTTPServer | None = None
         self._running = False
@@ -348,6 +396,7 @@ class CodohPhoneServer:
                     self.app,
                     server_name="Codoh",
                     max_body=MAX_VOICE + MAX_JSON,
+                    stream_routes=self.app.door.streams(),
                 ),
             )
         http.start()
@@ -363,6 +412,30 @@ class CodohPhoneServer:
         http, self._http = self._http, None
         if http is not None:
             http.stop()
+
+    def _address(self) -> str:
+        """Where another computer reaches this one ("" when it can't)."""
+        if not self.running:
+            return ""
+        if self.machines.local:  # trying it out with two copies of Codoh on one computer
+            return f"http://{self.host}:{self.port}"
+        found = self.tailscale.state(self.port)
+        return found.get("address", "") if found.get("shared") else ""
+
+    def machines_state(self) -> dict:
+        """Settings > Other computers: the linked ones, and what's still missing to link one."""
+        self.machines.look_again()
+        found = self.tailscale.state(self.port)
+        needs = ""
+        if not self.machines.local:
+            if not found.get("installed"):
+                needs = "install"
+            elif not found.get("running"):
+                needs = "sign_in"
+            elif not self.running or not found.get("shared"):
+                needs = "share"
+        return {"ok": True, "name": self.machines.me["name"], "needs": needs,
+                "why": found.get("error", ""), "machines": self.machines.list()}  # fmt: skip
 
     def notify(self, chat: str, text: str, away: bool = False) -> bool:
         return self.hub.notify(chat, text, away=away)
