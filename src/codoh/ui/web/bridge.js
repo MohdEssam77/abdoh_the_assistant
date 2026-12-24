@@ -110,7 +110,7 @@
       item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
       tool("edit", "src/forecast.ts", { diff: PATCH }),
       tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
-      item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```" }),
+      item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```\n\nRun them with `npx vitest run src/forecast.test.ts`; the readings are explained at https://open-meteo.com/en/docs/index.html." }),
       item("done", { seconds: 48 }),
       item("changes", { files: 2, added: 8, removed: 3, checkpoint: "c0ffee1" }),  // what that reply changed (story 309)
       item("note", { text: "Now with ChatGPT. It got a summary of this chat." }),
@@ -819,12 +819,17 @@ function demoRoute(chat, text, route) {
       codoh.terms = (codoh.terms || []).filter((t) => t.id !== termId);
       return { ok: true, closed: true, terminals: codoh.terms, active_id: codoh.terms[0] ? codoh.terms[0].id : "" };
     },
-    codoh_term_run: async (chatId, command, termId) => ({ ok: true, running: false, term_id: termId || "t1", demoCommand: command }),
+    codoh_term_run: async (chatId, command, termId) => {
+      const t = (codoh.terms || []).find((x) => x.id === termId) || (codoh.terms || [])[0];
+      const said = [["cmd", `$ ${command}`], ["out", "Done. More at http://localhost:5173/docs/index.html"]];
+      if (t) t.lines = [...(t.lines || []), ...said.map(([kind, text], i) => ({ n: (t.lines || []).length + i + 1, kind, text }))];
+      return { ok: true, running: false, term_id: termId || "t1" };
+    },
     codoh_term_poll: async (chatId, since, termId) => {
       codoh.terms = codoh.terms || [{ id: "t1", name: "Terminal 1", cwd: "weather-app", cwd_full: WEATHER, running: false, exit_code: 0 }];
       const active = codoh.terms.find((t) => t.id === termId) || codoh.terms[0];
       const lines = (active.lines || []).filter((l) => l.n > (since || 0));
-      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: (active.lines || []).length || 1, cwd: active.cwd, cwd_full: active.cwd_full,
+      return { ok: true, id: active.id, term_id: active.id, name: active.name, rev: 1, seq: (active.lines || []).length, cwd: active.cwd, cwd_full: active.cwd_full,
         running: !!active.running, command: active.command || "", exit_code: 0, address: active.address || "", lines, terminals: codoh.terms };
     },
     codoh_term_stop: async (chatId, termId) => {

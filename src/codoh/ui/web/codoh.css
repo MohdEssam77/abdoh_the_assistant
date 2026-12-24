@@ -765,6 +765,12 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-term-line.cmd { color: #93c5fd; font-weight: 600; margin-top: 4px; }
 .cx-term-line.err { color: #f87171; }
 .cx-term-line.meta { color: #64748b; font-style: italic; }
+/* in the terminal a name or an address stays as it was written, in the line's own colour */
+.cx-term-line a {
+  display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: inherit;
+  overflow: visible; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.cx-term-line a:hover { color: #93c5fd; text-decoration-style: solid; filter: none; }
 .cx-term-form {
   display: flex; align-items: center; gap: 8px; padding: 6px 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.02);

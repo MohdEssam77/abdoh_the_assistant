@@ -227,61 +227,61 @@
     return { display, rel, line: Number(line || 0) };
   }
 
-  function fileLink(path, line = 0, labelOverride = "", end = 0) {
+  /* `exact`: the label is all there is to show (in the terminal, a text stays as it was written). */
+  function fileLink(path, line = 0, labelOverride = "", end = 0, exact = false) {
     const info = shortFileLabel(path, line);
     const lines = info.line ? `${info.line}${end > info.line ? `–${end}` : ""}` : "";
     const tip = lines ? `${info.rel}:${lines}` : info.rel;
     const text = labelOverride || info.display;
-    const showLine = info.line && !labelOverride.includes(`:${info.line}`);
-    return el("button", {
-      class: "cx-file-link", type: "button", title: `Open ${tip}`,
-      onclick: (e) => { e.stopPropagation(); openFilePreview(info.rel, info.line || 1, 300, end); },
+    const showLine = info.line && !exact && !labelOverride.includes(`:${info.line}`);
+    return el(exact ? "a" : "button", {  // (a button's text can't go on in the next line)
+      class: "cx-file-link", title: `Open ${tip}`, ...(exact ? { href: "#" } : { type: "button" }),
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); openFilePreview(info.rel, info.line || 1, 300, end); },
     }, text, showLine ? el("span", { class: "cx-line-no" }, `:${lines}`) : null);
   }
 
-  function linkifyPlain(text) {
+  /* `code` that names a file. A text with spaces is a command (`python src/app.py`) unless its
+     first word goes into a folder (`docs/My notes.md`), and then nothing of it is left out. */
+  function codeRef(text) {
+    const t = String(text || "").trim(), spaced = /\s/.test(t);
+    if (spaced && (!/^\S*[\\/]/.test(t) || /^\.{1,2}[\\/]/.test(t))) return null;
+    const ref = parseFileRef(t);
+    return ref && { ...ref, label: spaced ? ref.path : "" };
+  }
+
+  const codeText = (text) => {
+    const ref = codeRef(text);
+    return ref ? fileLink(ref.path, ref.line, ref.label, ref.end) : el("code", { class: "cx-inline" }, text);
+  };
+
+  const webLink = (url, label = url) => el("a", { href: "#", title: url, onclick: (e) => { e.preventDefault(); e.stopPropagation(); call("open_link", url); } }, label);
+
+  function linkifyPlain(text, exact = false) {
     const out = document.createDocumentFragment();
-    const re = /(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?(?:[-–]\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?(?:[-–]\d+)?)/g;
+    const re = /https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]|(?:[A-Za-z]:[\\/][^\s"'`<>()[\]]+|(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?(?:[-–]\d+)?|#L\d+(?:-L?\d+)?)?|\b[\w.-]+\.(?:py|js|ts|tsx|jsx|css|html|json|md|yaml|yml|toml|go|rs|java|kt|dart|cs|cpp|c|h):\d+(?::\d+)?(?:[-–]\d+)?)/g;
     let at = 0;
     for (const m of text.matchAll(re)) {
-      const ref = parseFileRef(m[0]);
-      if (!ref) continue;
+      const web = /^https?:/.test(m[0]), ref = web ? null : parseFileRef(m[0]);
+      if (!web && !ref) continue;
       if (m.index > at) out.append(text.slice(at, m.index));
-      out.append(fileLink(ref.path, ref.line, "", ref.end));
+      out.append(web ? webLink(m[0]) : fileLink(ref.path, ref.line, exact ? m[0] : "", ref.end, exact));
       at = m.index + m[0].length;
     }
     if (at < text.length) out.append(text.slice(at));
     return out;
   }
 
-  function inline(text) {
-    const out = document.createDocumentFragment();
-    const re = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
-    let at = 0;
-    for (const m of text.matchAll(re)) {
-      if (m.index > at) out.append(linkifyPlain(text.slice(at, m.index)));
-      const t = m[0];
-      if (t.startsWith("`")) {
-        const inner = t.slice(1, -1);
-        const ref = parseFileRef(inner);
-        out.append(ref ? fileLink(ref.path, ref.line, "", ref.end) : el("code", { class: "cx-inline" }, inner));
-      } else if (t.startsWith("**") || t.startsWith("__")) out.append(el("strong", {}, inline(t.slice(2, -2))));
-      else if (t.startsWith("*")) out.append(el("em", {}, t.slice(1, -1)));
-      else {
-        const label = t.slice(1, t.indexOf("]"));
-        const target = m[2] || "";
-        if (/^https?:\/\//i.test(target)) {
-          out.append(el("a", { href: "#", title: target, onclick: (e) => { e.preventDefault(); call("open_link", target); } }, label));
-        } else {
-          const ref = parseFileRef(target);
-          out.append(ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "", ref.end) : el("span", {}, label));
-        }
-      }
-      at = m.index + t.length;
-    }
-    if (at < text.length) out.append(linkifyPlain(text.slice(at)));
-    return out;
-  }
+  /* An answer's words: the shared inline Markdown (as on the phone), with links to files. */
+  const inline = (text) => MD.inline(text, {
+    plain: linkifyPlain,
+    code: codeText,
+    image: (to, alt) => { const ref = parseFileRef(to); return ref ? fileLink(ref.path, ref.line, alt, ref.end) : alt; },
+    link: (to, label) => {
+      if (/^https?:\/\//i.test(to)) return webLink(to, label);
+      const ref = parseFileRef(to);
+      return ref ? fileLink(ref.path, ref.line, label && !/[\\/]/.test(label) ? label : "", ref.end) : el("span", {}, label);
+    },
+  });
 
   /* A model's Markdown (markdown.js parses it; lists nest and keep their numbers). */
   function markdown(text) {
@@ -4263,10 +4263,7 @@
 
   /* ```mermaid in a document: the board's drawing code (vendored Mermaid) draws it. */
   function docCode(text, lang) {
-    if (lang === undefined) {  // `inline code`
-      const ref = parseFileRef(text);
-      return ref ? fileLink(ref.path, ref.line) : el("code", { class: "cx-inline" }, text);
-    }
+    if (lang === undefined) return codeText(text);  // `inline code`
     if (String(lang).toLowerCase() === "mermaid" && typeof Board !== "undefined" && Board.draw) {
       const paper = el("div", { class: "cx-doc-drawing" }, el("span", { class: "cx-muted" }, "Drawing…"));
       Board.draw("mermaid", text).then((svg) => paper.replaceChildren(svg))
@@ -5449,9 +5446,9 @@
     const frag = document.createDocumentFragment();
     const py = line.text.match(/^(.*File\s+")([^"]+)("\s*,\s*line\s+(\d+))(.*)$/);
     if (py) {
-      frag.append(py[1], fileLink(py[2], Number(py[4])), py[3].slice(1), py[5]);
+      frag.append(py[1], fileLink(py[2], Number(py[4]), py[2], 0, true), py[3], py[5]);
     } else {
-      frag.append(linkifyPlain(line.text));
+      frag.append(linkifyPlain(line.text, true));
     }
     return el("div", { class: `cx-term-line ${line.kind || "out"}` }, frag);
   }
@@ -5542,11 +5539,6 @@
       C.termSeq = 0;
       const out = $("#cx-term-out");
       if (out) out.replaceChildren();
-    }
-    if (result && result.demoCommand) {
-      const out = $("#cx-term-out");
-      if (out) out.append(renderTerminalLine({ kind: "cmd", text: `$ ${result.demoCommand}` }), renderTerminalLine({ kind: "meta", text: "(Demo mode terminal)" }));
-      return;
     }
     syncTerminal(false);
   }

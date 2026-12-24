@@ -669,6 +669,47 @@ async def check_run_buttons(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return [f"Codoh's Run buttons: {line}" for line in found]
 
 
+async def check_commands_in_text(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A command with a file in it (`node src/x.ts`) and a web address stay whole, in an
+    answer, in a document and in the terminal: only a file on its own is shown by its name."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1400, "height": 900})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh']}?demo&chat=demo-1", wait_until="networkidle")
+        await page.evaluate(SETTLED)
+
+        async def whole(where: str, selector: str, *texts: str) -> None:
+            shown = await page.locator(selector).inner_text()
+            for text in texts:
+                if text not in shown:
+                    found.append(f"{where}: {text!r} isn't there in full")
+
+        web = "https://open-meteo.com/en/docs/index.html"
+        await whole("an answer", "#cx-thread", "npx vitest run src/forecast.test.ts", web)
+        if await page.locator("#cx-thread a", has_text=web).count() != 1:
+            found.append("an answer: the web address isn't a link")
+        if not await page.locator("#cx-thread .cx-file-link", has_text="forecast.ts:4").count():
+            found.append("an answer: a file on its own isn't a link any more")
+
+        await page.locator("#cx-chip-term").click()
+        await page.locator("#cx-term-in").fill("node src/forecast.ts --days 7")
+        await page.locator("#cx-term-in").press("Enter")
+        await page.locator(".cx-term-line.out").wait_for()
+        local = "http://localhost:5173/docs/index.html"
+        await whole("the terminal", "#cx-term-out", "$ node src/forecast.ts --days 7", local)
+        plain = await page.evaluate(
+            """() => [...document.querySelectorAll('.cx-term-line a')].map((n) => {
+                const own = getComputedStyle(n), line = getComputedStyle(n.parentElement);
+                return own.color === line.color && own.fontSize === line.fontSize; })"""
+        )
+        if plain != [True, True]:
+            found.append(f"the terminal: its links don't look like the line they're in: {plain}")
+        await context.close()
+    return [f"codoh commands in a text: {problem}" for problem in found]
+
+
 async def check_palette(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Ctrl+K: an exact title comes first, and each kind opens its own thing (story 312)."""
     found: list[str] = []
@@ -1607,6 +1648,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_edit_from_here,
             check_fork,
             check_run_buttons,
+            check_commands_in_text,
             check_palette,
             check_recall,
             check_reply,
