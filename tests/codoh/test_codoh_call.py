@@ -28,7 +28,7 @@ class Voice:
         self._mic_factory = lambda cfg: self.mic
         self.speaker = SimpleNamespace(say=lambda t: None, stop=lambda: None)
 
-    def _ensure_transcriber(self):
+    def _ensure_transcriber(self, warm=False):
         return self.transcriber
 
     def _notify_abdoh_mic(self, busy):

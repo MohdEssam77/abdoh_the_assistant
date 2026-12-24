@@ -195,7 +195,7 @@ def test_abdoh_desktop_and_phone_shells_have_no_embedded_codoh(tmp_path: Path):
     assert "codoh.css" not in phone_html
 
     sw = (ABDOH_DIR / "phone" / "web" / "sw.js").read_text(encoding="utf-8")
-    assert 'CACHE = "abdoh-phone-10"' in sw
+    assert "CACHE = `abdoh-phone-${VERSION}`" in sw
     assert "codoh.js" not in sw
     assert "codoh.css" not in sw
 

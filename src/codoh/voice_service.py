@@ -8,10 +8,14 @@ Abdoh does for its own words (``POST /ipc/hold``). During live dictation, Codoh 
 ``POST /ipc/mic`` (``busy: true`` / ``busy: false``) so Abdoh pauses wake-word listening
 while Codoh uses the microphone, and says so again every minute: Abdoh listens again by itself
 after 3 minutes without a word from Codoh (it may have crashed).
+
+What hears you is the speech model Abdoh has loaded, when it's the one Codoh would load too
+(abdohs_ears.py); otherwise Codoh's own, let go of once nobody used it for an hour.
 """
 
 from __future__ import annotations
 
+import gc
 import logging
 import queue
 import threading
@@ -31,6 +35,7 @@ from abdoh_core.audio.stt import (
     is_complete,
     load_transcriber,
     local_config,
+    make_transcriber,
     model_folder,
     model_name,
     parakeet_available,
@@ -52,6 +57,7 @@ from abdoh_core.speech.piper_voice import (
     ensure_piper_voice,
     make_voice,
 )
+from codoh.abdohs_ears import abdohs_ears
 from codoh.config import BUNDLE_DIR
 
 log = logging.getLogger(__name__)
@@ -62,6 +68,7 @@ ABDOH_WAIT_STEP = 0.5
 DICTATION_TICK = 0.25
 MIC_STARTS = 8.0  # seconds until a microphone is heard: a Bluetooth headset switches over first
 MIC_GONE = 2.5  # ... and between two blocks of sound: then it was unplugged, or switched off
+KEEP_MODEL_SECONDS = 3600.0  # Codoh's own speech model stays loaded this long after its last use
 MIC_LEASE_RENEW = 60.0  # seconds; well within Abdoh's MIC_LEASE_TTL (abdoh/ipc_server.py)
 _SENTINEL = object()
 # Settings that decide which speech model listens: a change loads it again.
@@ -116,8 +123,12 @@ class CodohVoiceService:
         self._worker_lock = threading.Lock()
         self._closed = threading.Event()
 
-        self._transcriber = None
+        self._made = None  # Codoh's own speech model for these settings, loaded or not
+        self._transcriber = None  # ... once it's loaded
         self._transcriber_lock = threading.Lock()
+        self.keep_model = KEEP_MODEL_SECONDS
+        self._model_used = 0.0
+        self._let_go_timer: threading.Timer | None = None
         self._stt_settings = self._stt_now()
         self._dictation: dict | None = None
         self._dictation_lock = threading.Lock()
@@ -366,22 +377,70 @@ class CodohVoiceService:
         ready = self._transcriber is not None or self._transcriber_factory is not None
         return ready or self._has_local_stt_model()
 
-    def _ensure_transcriber(self):
-        """Return the loaded transcriber, or None if no local STT model exists yet."""
+    def _ensure_transcriber(self, warm: bool = False):
+        """What hears you now: Abdoh's speech model, else Codoh's own, loaded if it isn't yet.
+        None: there is no model on this computer. `warm`: you're about to talk."""
         with self._transcriber_lock:
+            shared = None
+            if getattr(self.cfg, "abdoh_bridge", True):
+                kind = getattr(self._own_model(), "kind", None)
+                shared = abdohs_ears(self._ipc, kind and kind(), self._own_transcriber, warm)
+            if shared is None:
+                return self._load_own()
             if self._transcriber is not None:
-                return self._transcriber
-            if self._transcriber_factory is not None:
-                self._transcriber = self._transcriber_factory(self.cfg)
-                return self._transcriber
-            if not self._has_local_stt_model():
+                self._transcriber = self._made = None  # one copy of it is enough
+                log.info("Codoh hears with Abdoh's speech model now")
+            return shared
+
+    def _own_transcriber(self):
+        with self._transcriber_lock:
+            return self._load_own()
+
+    def _own_model(self):
+        if self._made is None:
+            self._made = (self._transcriber_factory or make_transcriber)(self.cfg)
+        return self._made
+
+    def _load_own(self):
+        if self._transcriber is None:
+            if self._transcriber_factory is None and not self._has_local_stt_model():
                 return None
-            self._transcriber = load_transcriber(self.cfg)
-            return self._transcriber
+            self._transcriber = self._own_model()
+            if self._transcriber_factory is None:
+                try:
+                    self._transcriber = load_transcriber(self.cfg, make=lambda _c: self._made)
+                except Exception:
+                    self._transcriber = self._made = None
+                    raise
+        self._model_used = time.monotonic()
+        if self._let_go_timer is None:
+            self._let_go_in(self.keep_model)
+        return self._transcriber
+
+    def _let_go_in(self, seconds: float) -> None:
+        self._let_go_timer = threading.Timer(seconds, self._let_go)
+        self._let_go_timer.name = "codoh-speech-model"
+        self._let_go_timer.daemon = True
+        self._let_go_timer.start()
+
+    def _let_go(self) -> None:
+        """Codoh's own speech model goes once nobody used it for a while: it takes about 2 GB of
+        the graphics card. The next recording loads it again, while you talk."""
+        with self._transcriber_lock:
+            self._let_go_timer = None
+            if self._transcriber is None or self._closed.is_set():
+                return
+            left = self._model_used + self.keep_model - time.monotonic()
+            if left > 0 or self._dictation is not None:
+                self._let_go_in(max(left, self.keep_model / 60))
+                return
+            self._transcriber = self._made = None
+        gc.collect()  # the model's memory goes back
+        log.info("Codoh's speech model wasn't used for a while, so it's no longer in memory")
 
     def _reset_transcriber(self) -> None:
         with self._transcriber_lock:
-            self._transcriber = None
+            self._transcriber = self._made = None
 
     def devices_changed(self) -> None:
         """A microphone came or went, or Windows' default changed: the devices are read again
@@ -526,7 +585,7 @@ class CodohVoiceService:
 
     def _dictation_text_loop(self, req: dict) -> None:
         try:
-            transcriber = self._ensure_transcriber()
+            transcriber = self._ensure_transcriber(warm=True)
         except Exception:
             log.exception("Couldn't load the speech model for dictation")
             return  # dictate_stop tries again, and says why
@@ -581,13 +640,15 @@ class CodohVoiceService:
                 return {"ok": True, "text": ""}
 
             live = req.get("text")
-            try:
-                transcriber = self._ensure_transcriber()  # waits for one that's still loading
+            if worker is not None and worker.is_alive():
+                live = None
+            try:  # the model may still be loading: wait for it
+                transcriber = self._ensure_transcriber() if live is None else None
             except Exception as e:
                 log.exception("Couldn't load the speech model for dictation")
                 return {"ok": False, "error": f"Couldn't load the speech model: {e}"}
             try:
-                if live is not None and not (worker is not None and worker.is_alive()):
+                if live is not None:
                     return {"ok": True, "text": live.finish(audio)}
                 text = (transcriber.transcribe(audio) or "").strip()
             except Exception:

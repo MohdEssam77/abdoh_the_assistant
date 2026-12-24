@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
 import http.client
 import json
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -12,6 +14,8 @@ import pytest
 
 from abdoh_core.phone.devices import Phones
 from abdoh_core.phone.http_base import (
+    VERSION,
+    WORKER,
     PhoneHTTPBase,
     PhoneHTTPServer,
     Response,
@@ -133,6 +137,10 @@ class _MiniCodohPhoneApp(PhoneHTTPBase):
     ) -> Response:
         if method == "GET" and route == "/api/ping":
             return answer({"ok": True, "app": self.app_name, "phone": phone["name"]})
+        if method == "GET" and route == "/api/long":
+            return answer({"text": "The tests pass again. " * 400})
+        if method == "GET" and route == "/api/picture":
+            return Response(200, b"\xff\xd8" + b"x" * 5000, "image/jpeg")
         return super().dispatch_api(method, route, query, body, phone)
 
 
@@ -240,13 +248,116 @@ def test_phone_http_server_live_round_trip(tmp_path):
             assert e.code == 401
 
 
+BROWSER = {"Accept-Encoding": "gzip, deflate, br"}
+
+
+def _phone_page(tmp_path):
+    """A phone page's server, a function that asks it over one kept connection, and its folder."""
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text("<p>Codoh</p>", encoding="utf-8")
+    (web / "app.js").write_text("const words = 'the page';\n" * 200, encoding="utf-8")
+    (web / "icon.png").write_bytes(b"\x89PNG" + b"x" * 5000)
+    phones = Phones(tmp_path / "phones.json")
+    key = phones.pair(phones.new_code(), "Phone")
+    server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, web, app_name="Codoh"), port=0)
+    server.start()
+    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
+
+    def ask(path, **headers):
+        sent = {"Authorization": f"Bearer {key}"}
+        sent.update({name.replace("_", "-"): value for name, value in headers.items()})
+        line.request("GET", path, headers=sent)
+        found = line.getresponse()
+        return found, found.read()
+
+    def close():
+        line.close()
+        server.stop()
+
+    return ask, web, close
+
+
+def test_a_phone_gets_long_answers_compressed(tmp_path):
+    ask, _, close = _phone_page(tmp_path)
+    try:
+        plain, long = ask("/api/long")
+        assert plain.getheader("Content-Encoding") is None  # it didn't say it can take it
+        found, small = ask("/api/long", **BROWSER)
+        assert found.getheader("Content-Encoding") == "gzip"
+        assert int(found.getheader("Content-Length")) == len(small) < len(long) / 10
+        assert gzip.decompress(small) == long
+        assert found.getheader("Cache-Control") == "no-store"
+        assert ask("/api/long", Accept_Encoding="gzip;q=0, br")[1] == long  # it said no
+        # short ones and pictures wouldn't get smaller
+        for path in ("/api/ping", "/api/picture"):
+            found, body = ask(path, **BROWSER)
+            assert found.status == 200 and found.getheader("Content-Encoding") is None, path
+            assert body
+    finally:
+        close()
+
+
+def test_a_phone_isnt_sent_the_page_files_it_still_has(tmp_path):
+    ask, web, close = _phone_page(tmp_path)
+    try:
+        for path in ("/app.js", "/icon.png", "/"):
+            found, body = ask(path, **BROWSER)
+            assert found.status == 200 and body
+            assert found.getheader("Cache-Control") == "no-cache"  # it asks each time...
+            again, nothing = ask(path, If_None_Match=found.getheader("ETag"), **BROWSER)
+            assert (again.status, nothing) == (304, b""), path  # ... and has it already
+            assert again.getheader("Content-Length") is None  # not "it's empty now"
+            assert again.getheader("Content-Security-Policy")
+        first, packed = ask("/app.js", **BROWSER)
+        assert gzip.decompress(packed) == (web / "app.js").read_bytes()
+        # another version of Codoh: the changed file comes, the others are still right
+        (web / "app.js").write_text("const words = 'another page';\n" * 200, encoding="utf-8")
+        found, packed = ask("/app.js", If_None_Match=first.getheader("ETag"), **BROWSER)
+        assert found.status == 200 and found.getheader("ETag") != first.getheader("ETag")
+        assert gzip.decompress(packed) == (web / "app.js").read_bytes()
+    finally:
+        close()
+
+
+def test_the_phone_learns_of_a_newer_page_from_its_worker(tmp_path):
+    """The page opens from the phone's own copy. sw.js carries the page's version, so it's
+    another file as soon as anything the page is made of is another."""
+    ask, web, close = _phone_page(tmp_path)
+    try:
+        (web / "sw.js").write_text('const VERSION = "0";\n', encoding="utf-8")
+
+        def version():
+            found, body = ask("/sw.js", **BROWSER)
+            assert found.status == 200 and found.getheader("Cache-Control") == "no-cache"
+            return re.fullmatch(rb'const VERSION = "([0-9a-f]{12})";\s*', body)[1]
+
+        first = version()
+        assert version() == first  # nothing changed: the phone goes on with what it has
+        (web / "app.js").write_text("const words = 'newer';\n", encoding="utf-8")
+        second = version()
+        assert second != first
+        (web / "notes.txt").write_text("not a part of the page", encoding="utf-8")
+        assert version() == second
+        (web / "index.html").write_text("<p>Codoh 2</p>", encoding="utf-8")
+        assert version() not in (first, second)
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("app", ["abdoh", "codoh"])
+def test_both_workers_have_a_place_for_the_version(app):
+    worker = SHARED_WEB_DIR.parent.parent / app / "phone" / "web" / WORKER
+    assert worker.read_bytes().count(VERSION) == 1
+
+
 def test_turning_the_phone_off_ends_a_connection_thats_open(tmp_path):
     """A phone keeps its connection between requests: it went on being answered on it."""
     phones = Phones(tmp_path / "phones.json")
     key = phones.pair(phones.new_code(), "Phone")
     server = PhoneHTTPServer(_MiniCodohPhoneApp(phones, tmp_path, app_name="Codoh"), port=0)
     server.start()
-    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    line = http.client.HTTPConnection("127.0.0.1", server.port, timeout=30)
     line.auto_open = 0  # stay on this one connection
     line.connect()
     try:

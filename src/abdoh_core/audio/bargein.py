@@ -169,12 +169,18 @@ class VoiceWatch:
 
     def idle(self) -> None:
         """No reply is running: forget the speech history (what was learned about the room and
-        the background level is kept)."""
+        the background level is kept). The speakers' tap rests until the next one."""
+        self._tap_needed(False)
         self._time = None
         self._drift = 0.0
         self._recent.clear()
         self._recent_raw.clear()
         self.rearm()
+
+    def _tap_needed(self, on: bool) -> None:
+        rest = getattr(self.tap, "rest", None)
+        if rest is not None:
+            rest(not on)
 
     def forget_room(self) -> None:
         """New speakers, or a new microphone: what was learned about how Abdoh's voice reaches
@@ -244,6 +250,7 @@ class VoiceWatch:
         usable = len(block) - len(block) % FRAME_BYTES
         if not usable:
             return block
+        self._tap_needed(True)
         self._check_speakers()
         span = max(int(ECHO_SPAN_SECONDS * BYTES_PER_SECOND // 2), usable // 2)
         played = self.tap.window(self._reference_time(usable, arrival), span)

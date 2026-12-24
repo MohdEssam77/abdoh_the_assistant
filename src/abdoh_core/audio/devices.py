@@ -51,7 +51,7 @@ def reload_portaudio(sd=None) -> bool:
             import sounddevice as sd
         sd._terminate()
         sd._initialize()
-    log.info("Read the audio devices again")
+    log.debug("Read the audio devices again")
     return True
 
 

@@ -52,6 +52,20 @@ def test_a_long_piece_without_a_pause_is_cut_anyway():
     assert len(live.pieces) == 1 and live.partial  # cut at 15 s at most, the rest goes on
 
 
+def test_a_long_dictation_is_measured_once_not_again_at_every_look(monkeypatch):
+    from abdoh_core.audio import live_text
+
+    measured = []
+    monkeypatch.setattr(live_text, "rms", lambda b, rms=live_text.rms: measured.append(1) or rms(b))
+    live = LiveText(Heard())
+    audio = (quiet(1.0) + talk(3.0)) * 6  # 24 s, looked at four times a second
+    for end in range(BYTES_PER_SECOND // 4, len(audio) + 1, BYTES_PER_SECOND // 4):
+        live.update(audio[:end])
+    final = live.finish(audio)
+    assert len(live.pieces) == 6 and final.count("<") == 6
+    assert len(measured) == len(audio) // BLOCK  # each tenth of a second once
+
+
 def test_with_the_cloud_recognizer_only_finished_pieces_are_transcribed():
     heard = Heard()
     live = LiveText(heard, partials=False)

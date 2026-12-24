@@ -76,7 +76,8 @@
 .cx-dot.codex { background: var(--cx-codex); }
 .cx-dot.antigravity { background: var(--cx-antigravity); }
 .cx-dot.opencode { background: var(--cx-opencode); }
-.cx-dot.running { animation: cx-pulse 1.4s ease-in-out infinite; }
+/* .cx-dot.running and .cx-wait-dot blink by a timer (codoh.js): an endless animation of a small dot
+   keeps the whole window drawing, for as long as a chat works or waits for you */
 @keyframes cx-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
 
 /* ----- the chats list ----- */
@@ -193,7 +194,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-hero-mark { position: relative; margin-bottom: 18px; }
 .cx-hero-mark::after {
   content: ""; position: absolute; inset: -18px; border-radius: 40px; background: var(--cx-brand); filter: blur(28px);
-  opacity: 0.35; z-index: -1; animation: cx-breathe 5s ease-in-out infinite;
+  opacity: 0.35; z-index: -1; animation: cx-breathe 5s ease-in-out 3; /* then it rests: the window does too */
 }
 @keyframes cx-breathe { 50% { opacity: 0.55; transform: scale(1.06); } }
 .cx-hero h1 { margin: 0; font-size: 34px; font-weight: 760; letter-spacing: -0.02em; }
@@ -333,7 +334,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-insp-refresh.spinning .cx-ico { animation: cx-spin 0.7s linear infinite; }
 .cx-insp-refresh:disabled { cursor: progress; }
 @media (prefers-reduced-motion: reduce) { .cx-insp-refresh.spinning .cx-ico { animation: none; opacity: 0.45; } }
-.cx-wait-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); animation: cx-pulse 1.2s ease-in-out infinite; flex: none; }
+.cx-wait-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
 .cx-output { position: relative; }
 .cx-output pre {
   margin: 0; padding: 10px 12px; max-height: 340px; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text);
@@ -872,7 +873,7 @@ button.cx-chip.quiet { cursor: pointer; }
   .cx-tool, .cx-ask, .cx-error, .cx-done, .cx-working { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cx-dot.running, .cx-orb, .cx-shimmer, .cx-hero-mark::after, .cx-wait-dot, .cx-spin { animation: none; }
+  .cx-orb, .cx-shimmer, .cx-hero-mark::after, .cx-spin { animation: none; }
 }
 
 /* Code as written: no ligatures (=> and ... stay as they are) */

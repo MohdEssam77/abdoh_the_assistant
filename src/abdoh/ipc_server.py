@@ -9,10 +9,15 @@ Exposes:
   180 s safety TTL and pauses/resumes wake-word listening without altering manual ``daemon.paused``
 - ``POST /ipc/hold`` (``{"busy": bool}``) -> Codoh is saying a notice: the other apps pause or go
   quieter for it as for Abdoh's own words (``daemon.hold_others``), at most 90 s
+- ``POST /ipc/speech`` (``{"kind": {...}, "warm": bool}``) -> ``{ok}``: is Abdoh's speech model
+  loaded, and the one Codoh would load for itself?
+- ``POST /ipc/hear`` (``{"kind": {...}, "audio": base64}``) -> ``{ok, text}``: Abdoh's speech model
+  hears a recording for Codoh, so there's one copy of it in memory (codoh/abdohs_ears.py)
 """
 
 from __future__ import annotations
 
+import base64
 import logging
 import threading
 import time
@@ -24,6 +29,7 @@ from abdoh_core.ipc import LocalBridgeServer
 log = logging.getLogger(__name__)
 
 MIC_LEASE_TTL = 180.0
+MAX_RECORDING = 16 * 1024 * 1024  # what /ipc/hear takes: over 6 minutes of sound as base64
 HOLD_TTL = 90.0  # a notice is one sentence: a Codoh that never says it's done can't keep the music
 
 
@@ -56,8 +62,11 @@ class AbdohIpcServer:
                 ("POST", "/ipc/speak"): self._handle_speak,
                 ("POST", "/ipc/mic"): self._handle_mic,
                 ("POST", "/ipc/hold"): self._handle_hold,
+                ("POST", "/ipc/speech"): self._handle_speech,
+                ("POST", "/ipc/hear"): self._handle_hear,
             },
             directory=self.directory,
+            limits={"/ipc/hear": MAX_RECORDING},
         )
 
     @property
@@ -196,6 +205,26 @@ class AbdohIpcServer:
                 timer.start()
         self._apply_hold(busy)
         return {"ok": True, "busy": busy}
+
+    def _model_for(self, payload: dict):
+        """Abdoh's speech model, if it's loaded and hears what Codoh's own would."""
+        model, wanted = getattr(self.daemon, "transcriber", None), (payload or {}).get("kind")
+        if not isinstance(wanted, dict) or not hasattr(model, "does_for"):
+            return None
+        return model if model.does_for(wanted) else None
+
+    def _handle_speech(self, payload: dict) -> dict:
+        model = self._model_for(payload)
+        if model is not None and payload.get("warm"):  # you're about to talk
+            threading.Thread(target=model.keep_warm, name="abdoh-warm", daemon=True).start()
+        return {"ok": model is not None}
+
+    def _handle_hear(self, payload: dict) -> dict:
+        model = self._model_for(payload)
+        if model is None:  # another one was chosen meanwhile
+            return {"ok": False, "error": "Abdoh has no speech model like that loaded."}
+        audio = base64.b64decode(str(payload.get("audio") or ""), validate=True)
+        return {"ok": True, "text": model.transcribe(audio)}
 
     def __enter__(self) -> AbdohIpcServer:
         self.start()

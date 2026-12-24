@@ -78,13 +78,10 @@ class CodohIpcServer:
 
     def _chat_counts(self) -> tuple[int, int]:
         try:
-            chats = (self.manager.state() or {}).get("chats") or []
+            return self.manager.activity()
         except Exception:
             log.debug("Couldn't read Codoh chat counts for IPC ping", exc_info=True)
             return (0, 0)
-        running = sum(1 for c in chats if isinstance(c, dict) and c.get("running"))
-        waiting = sum(1 for c in chats if isinstance(c, dict) and c.get("waiting"))
-        return (running, waiting)
 
     def _focus_window(self, chat: str = "") -> None:
         if self.bus is None:

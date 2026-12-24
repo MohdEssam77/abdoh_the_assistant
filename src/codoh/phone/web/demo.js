@@ -17,6 +17,8 @@
   const THEME_DIFF = "@@ -8,6 +8,12 @@ :root {\n :root {\n   --bg: #ffffff;\n   --text: #111827;\n+  --card: #f4f5f7;\n }\n+@media (prefers-color-scheme: dark) {\n+  :root { --bg: #0f1115; --text: #eceef3; }\n+}";
   const HOOK_DIFF = "@@ -0,0 +1,10 @@\n+import { useState } from \"react\";\n+export function useTheme() {\n+  return useState(\"system\");\n+}";
 
+  const LINT = "> portfolio@1.4.0 lint\n> eslint src\n\n48 files checked, no problems.";
+
   function chatData(id) {
     const base = { rev: 0, running: false, status: "", started: Date.now(), items: [], queue: [], paused: false };
     if (id === "c1") {
@@ -30,6 +32,7 @@
           { id: "i1", kind: "user", text: "Add a dark mode that follows the system setting, with a toggle in the header." },
           { id: "i2", kind: "assistant", by: CLAUDE, text: "I updated `src/styles/theme.css` and added `src/hooks/useTheme.ts`." },
           { id: "i3", kind: "tool", kind_of: "edit", title: "src/styles/theme.css", status: "done", ok: true, diff: THEME_DIFF },
+          { id: "i3b", kind: "tool", kind_of: "command", title: "npm run lint", status: "done", ok: true, output_size: LINT.length },
           { id: "i4", kind: "approval", tool: "Bash", kind_of: "command", title: "npm test -- --watch=false", description: "Run the test suite", state: "waiting", suggestions: true, by: CLAUDE },
         ],
       };
@@ -203,6 +206,7 @@
       d.status = "Thinking";
       return { ok: true };
     }
+    if (p === "/api/codoh/output") return { ok: true, output: LINT };  // a step was opened
     if (p === "/api/codoh/clear") return { ok: true };
     if (p === "/api/codoh/stop") {
       const d = chatOf(body.id);

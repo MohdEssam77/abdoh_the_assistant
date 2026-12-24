@@ -216,10 +216,14 @@ def test_usage_is_asked_ahead_and_soon_again_when_agy_couldnt_say(world: World, 
         return said[0]
 
     monkeypatch.setattr(usage, "ask_antigravity", ask)
-    world.codoh.state()  # Codoh's start: asked before the panel opens
+    world.gemini = False
+    world.codoh.tidy()  # the first seconds: not known yet who's signed in
+    assert not asked
+    world.gemini = True
+    world.codoh.tidy()  # asked before the panel opens
     _wait_agy(world)
     assert len(asked) == 1
-    world.codoh.state()  # kept fresh every few minutes, not on every look
+    world.codoh.tidy()  # kept fresh every few minutes, not on every look
     _wait_agy(world)
     assert len(asked) == 1
     clock[0] += 16  # it couldn't say (a slow first start): asked again within seconds
@@ -234,6 +238,6 @@ def test_usage_is_asked_ahead_and_soon_again_when_agy_couldnt_say(world: World, 
     world.codoh.usage(refresh=True)
     assert len(asked) == 3
     clock[0] += 300  # and kept up to date in the background
-    world.codoh.state()
+    world.codoh.tidy()
     _wait_agy(world)
     assert len(asked) == 4

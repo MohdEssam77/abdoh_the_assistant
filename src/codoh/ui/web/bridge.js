@@ -109,7 +109,7 @@
       tool("read", "src/forecast.test.ts"),
       item("assistant", { by: BY.opus, text: "Found it: `Math.max(temps)` gets the **whole array** as one argument, so it returns `NaN`. It needs the spread operator, and a day without hourly data should return `null` instead of crashing:" }),
       tool("edit", "src/forecast.ts", { diff: PATCH }),
-      tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output: TEST_OUT }),
+      tool("command", "npm test -- forecast", { detail: "Run the forecast tests", output_size: TEST_OUT.length }),  // asked for when it's opened
       item("assistant", { by: BY.opus, text: "Fixed. The three forecast tests pass now.\n\n### What changed\n1. **`dailySummary`** in `src/forecast.ts:4-9`\n   - spreads the temperatures into `Math.max` and `Math.min`\n   - returns `{ high: null, low: null }` for a day without data\n2. **The day card** shows **\u2013** when a temperature is missing\n3. **A new test** covers the empty day\n\n```ts\nconst high = Math.max(...temps);\n```\n\nRun them with `npx vitest run src/forecast.test.ts`; the readings are explained at https://open-meteo.com/en/docs/index.html." }),
       item("done", { seconds: 48 }),
       item("changes", { files: 2, added: 8, removed: 3, checkpoint: "c0ffee1" }),  // what that reply changed (story 309)
@@ -462,7 +462,10 @@ function demoRoute(chat, text, route) {
     async snapshot() {
       return { status: "idle", voice_notify: settings.voice_notify, theme: settings.theme, update: { state: "idle" }, download: { state: "idle" } };
     },
-    async poll() { return demoEvents.splice(0); },
+    async poll(wait) {  // as the app does: it waits until there's something
+      for (const end = Date.now() + (wait || 0) * 1000; !demoEvents.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      return demoEvents.splice(0);
+    },
     async page_shown() {},
     async window_focused() {},
     async app_info() {
@@ -536,10 +539,12 @@ function demoRoute(chat, text, route) {
       codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
       return { ok: true, chat: summaryOf(codoh.chats[id]) };
     },
-    codoh_chat: async (id, since) => {
+    codoh_chat: async (id, since, wait, seen) => {
       const chat = codoh.chats[id];
       if (!chat) return { ok: false, error: "That chat is gone." };
-      return { ok: true, chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
+      const now = () => JSON.stringify([summaryOf(chat), chat.items.map((i) => i.rev), chat.running, chat.status, chat.queue, chat.paused, demoContext(chat)]);
+      for (const end = Date.now() + (wait || 0) * 1000; now() === seen && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      return { ok: true, mark: now(), chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
         running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, context: demoContext(chat),
         queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
     },
@@ -703,14 +708,7 @@ function demoRoute(chat, text, route) {
       return { ok: true, title: chat.title };
     },
     codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
-    codoh_changes: async (folder, repo = "") => ({ ok: true, git: { branch: "fix/forecast-nan", changed: 2 },
-      repo_git: { branch: "fix/forecast-nan", changed: 2 },
-      repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 2 }],
-      active_repo: repo || "",
-      files: [
-        { path: "src/forecast.ts", state: "changed", added: 5, removed: 2 },
-        { path: "src/forecast.test.ts", state: "new", added: 24, removed: 0 },
-      ] }),
+    codoh_changes: async (folder, repo = "") => ({ ok: true, repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 4 }], active_repo: repo || "" }),
     codoh_git: async (folder, repo, op, args = {}) => {
       // a little repository the operations change (story 238)
       const g = codoh.scm || (codoh.scm = {
@@ -889,6 +887,7 @@ function demoRoute(chat, text, route) {
       const c = codoh.chats[id]; const q = c.queue.find((x) => x.id === entry);
       c.queue = c.queue.filter((x) => x !== q); return demoRoute(c, q.text, "steer");
     },
+    codoh_output: async () => TEST_OUT,
     codoh_queue_resume: async (id) => {
       const c = codoh.chats[id]; c.paused = false;
       if (!c.queue.length) return { ok: true };

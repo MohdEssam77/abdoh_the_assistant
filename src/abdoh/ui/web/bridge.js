@@ -361,7 +361,10 @@ const Bridge = (() => {
         version: "0.24.1", platform: "win32", demo: true, settings,
         state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
-      events: async () => queue.splice(0),
+      events: async (wait) => {  // as the app does: it waits until there's something
+        for (const end = Date.now() + (wait || 0) * 1000; !queue.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+        return queue.splice(0);
+      },
       send: async (text) => {
         push("history", `You: ${text}`);
         push("status", "Thinking...");

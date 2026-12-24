@@ -556,6 +556,8 @@ def test_the_phone_page_has_everything_it_names():
     named = re.findall(r'(?:src|href)="([^"#:]+)"', html)
     worker = (WEB_DIR / "sw.js").read_text(encoding="utf-8")
     page = json.loads(re.search(r"const PAGE = (\[.*?\]);", worker).group(1))
+    # one that's missing would leave the phone on an old page for good
+    assert {name for name in named if name.endswith((".js", ".css"))} <= set(page)
     manifest = json.loads((WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert "start_url" not in manifest  # the app opens the link it was added from (its code)
     icons = [icon["src"] for icon in manifest["icons"]]

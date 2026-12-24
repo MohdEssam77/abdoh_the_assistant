@@ -551,8 +551,10 @@ def fake_git(outputs):
 def test_git_info_and_changes(tmp_path):
     (tmp_path / "new.py").write_text("a\nb\n", "utf-8")
     outputs = {
-        ("branch", "--show-current"): "main\n",
-        ("status", "--porcelain=v1"): " M app.py\n?? new.py\n",
+        ("status", "--porcelain=v2", "--branch", "-uall"): (
+            "# branch.oid 1a2b3c\n# branch.head main\n"
+            "1 .M N... 100644 100644 100644 1a2b3c 1a2b3c app.py\n? new.py\n"
+        ),
         ("status", "--porcelain=v1", "-uall"): " M app.py\n?? new.py\n",
         ("diff", "--numstat"): "3\t1\tapp.py\n",
         ("diff", "--numstat", "--cached"): "",

@@ -32,7 +32,7 @@ from abdoh_core.text import utf8
 log = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
-MAX_BODY = 256 * 1024  # 256 KB
+MAX_BODY = 256 * 1024  # 256 KB, unless a route takes more (`limits`)
 DEFAULT_GET_TIMEOUT = 2.0
 DEFAULT_POST_TIMEOUT = 5.0
 
@@ -239,7 +239,9 @@ class LocalBridgeServer:
         *,
         exe: str | None = None,
         token: str | None = None,
+        limits: Mapping[str, int] | None = None,
     ):
+        self.limits = dict(limits or {})  # path: the longest body it takes, in bytes
         self.app = _clean_app_name(app)
         self.version = str(version or "")
         self.directory = Path(directory) if directory is not None else None
@@ -304,9 +306,11 @@ class LocalBridgeServer:
                 except ValueError:
                     length = -1
 
-                if length < 0 or length > MAX_BODY:
+                url = urlsplit(self.path)
+                limit = bridge.limits.get(url.path, MAX_BODY)
+                if length < 0 or length > limit:
                     # Drain bounded overages so Windows TCP doesn't RST before the client reads 413.
-                    if 0 < length <= MAX_BODY * 2:
+                    if 0 < length <= limit * 2:
                         left = length
                         while left > 0:
                             chunk = self.rfile.read(min(65536, left))
@@ -317,7 +321,6 @@ class LocalBridgeServer:
                     self._send_json(413, {"ok": False, "error": "Payload too large."})
                     return
 
-                url = urlsplit(self.path)
                 found = bridge._lookup(method, url.path)
                 if found is None:
                     self._send_json(404, {"ok": False, "error": "Not found."})
@@ -449,6 +452,7 @@ class LocalBridgeClient:
         params: dict | None = None,
         payload: dict | None = None,
         timeout: float = DEFAULT_GET_TIMEOUT,
+        limit: int = MAX_BODY,
     ) -> dict:
         """Send an authenticated GET/POST request; raises `BridgeError` on any failure."""
         record = self.info()
@@ -465,8 +469,8 @@ class LocalBridgeClient:
         body: bytes | None = None
         if method.upper() == "POST":
             body = utf8(json.dumps({} if payload is None else payload, ensure_ascii=False))
-            if len(body) > MAX_BODY:
-                raise BridgeError("Payload exceeds 256 KB IPC limit.", status=413)
+            if len(body) > limit:
+                raise BridgeError(f"Payload exceeds {limit // 1024} KB IPC limit.", status=413)
             headers["Content-Type"] = "application/json; charset=utf-8"
         req = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
         try:
@@ -514,10 +518,11 @@ class LocalBridgeClient:
         timeout: float = DEFAULT_POST_TIMEOUT,
         *,
         raise_on_error: bool = False,
+        limit: int = MAX_BODY,
     ) -> dict | None:
         """Send an authenticated POST; returns `None` if offline/failed unless `raise_on_error`."""
         try:
-            return self.request("POST", path, payload=payload, timeout=timeout)
+            return self.request("POST", path, payload=payload, timeout=timeout, limit=limit)
         except BridgeError:
             if raise_on_error:
                 raise

@@ -3,6 +3,7 @@ real temporary repositories with a bare one as their remote."""
 
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,30 @@ def remote(tmp_path, repo):
 
 def do(repo, app, op, **args):
     return gitops.do(repo, app, op, args)
+
+
+def test_status_asks_git_everything_at_the_same_time(repo, monkeypatch):
+    everyone_asked = threading.Barrier(6)
+    ask = gitops._out
+
+    def together(*args, **kw):
+        everyone_asked.wait(5)  # one after another, the first would wait here for ever
+        return ask(*args, **kw)
+
+    monkeypatch.setattr(gitops, "_out", together)
+    got = gitops.status(repo)
+    assert got["branch"] == "main" and got["state"] == "" and got["remotes"] == []
+
+
+@pytest.mark.parametrize(
+    "sign, state",
+    [("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"),
+     ("rebase-merge/", "rebase"), ("rebase-apply/", "rebase")],
+)  # fmt: skip
+def test_what_git_stopped_in_the_middle_of(repo, sign, state):
+    at = repo / ".git" / sign
+    at.mkdir() if sign.endswith("/") else at.write_text(git(repo, "rev-parse", "HEAD"))
+    assert gitops._in_progress(repo) == state
 
 
 def test_status_groups_staged_changed_and_new_files(repo, tmp_path):

@@ -1,8 +1,11 @@
-/* Standalone Codoh Phone PWA service worker: caches the app shell + shared scripts so the PWA
-   opens instantly, and handles Web Push notifications opening directly to ./?chat=<id>. */
+/* Codoh's phone page, kept on the phone (never the API): it opens at once, also when the computer is
+   asleep. It also shows the notifications, which open their chat (./?chat=<id>). */
 "use strict";
 
-const CACHE = "codoh-phone-9";
+// The computer writes the page's version here: when any of its files changes, so does this one. The
+// phone then fetches the new page whole, behind the one that's open (kept_page.js brings it in).
+const VERSION = "0";
+const CACHE = `codoh-phone-${VERSION}`;
 const PAGE = [
   "./",
   "index.html",
@@ -16,6 +19,7 @@ const PAGE = [
   "graph.js",
   "logos.js",
   "themes.js",
+  "kept_page.js",
   "manifest.webmanifest",
   "icon-180.png",
   "icon-192.png",
@@ -23,9 +27,8 @@ const PAGE = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(PAGE)).then(() => self.skipWaiting())
-  );
+  const page = PAGE.map((name) => new Request(name, { cache: "no-cache" }));  // each as it is now
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(page)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
@@ -76,21 +79,26 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
+/* The page's own files come from the phone, at once. What isn't among them (the code that draws a
+   diagram) is asked for the first time, then kept with them. */
+async function fromPhone(request) {
+  const cache = await caches.open(CACHE);
+  const found = await cache.match(request, { ignoreSearch: true });
+  if (found) return found;
+  try {
+    const response = await fetch(request);
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (error) {
+    const page = request.mode === "navigate" && await cache.match("index.html");
+    if (page) return page;
+    throw error;
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      })
-      .catch(() =>
-        caches.match(event.request, { ignoreSearch: true }).then((found) => found || caches.match("index.html"))
-      )
-  );
+  if (url.pathname.startsWith("/api/")) return;  // never kept
+  event.respondWith(fromPhone(event.request));
 });

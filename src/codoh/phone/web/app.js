@@ -30,7 +30,11 @@ const S = {
   polling: false,
   retry: 0,
   wake: null,
+  again: false, // ask again at once
+  asking: null, // the request that waits for what's new, and when the app went to the background
+  away: 0,
 };
+const AWAY_MS = 3000;
 
 const notes = { key: "", on: false, busy: false };
 const audioState = { ctx: null };
@@ -83,12 +87,14 @@ async function api(method, path, body, { timeout = 20000, keepalive = false, raw
   }
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
+  if (path.startsWith("/api/events")) S.asking = abort;
   let response, blob;
   try {
     response = await fetch(path, { method, headers, body: payload, cache: "no-store", signal: abort.signal, keepalive });
     if (raw && response.ok) blob = await response.blob();
   } finally {
     clearTimeout(timer);
+    if (S.asking === abort) S.asking = null;
   }
   if (response.status === 401 && path !== "/api/pair") throw new Unpaired();
   const data = blob || await response.json().catch(() => ({}));
@@ -414,6 +420,7 @@ async function poll() {
       S.retry = 0;
       if (S.online !== true) online(true);
       if (data.reset || (S.boot && data.boot && data.boot !== S.boot)) {
+        if (data.boot !== S.boot && !DEMO) window.KeptPage.check();  // Codoh started again: maybe a newer one
         await loadState();
         continue;
       }
@@ -428,6 +435,7 @@ async function poll() {
       }
     } catch (error) {
       if (error instanceof Unpaired) return unpaired();
+      if (S.again) { S.again = false; continue; }  // back in the app: asked again at once
       online(false);
       const delay = RETRY_MS[Math.min(S.retry++, RETRY_MS.length - 1)];
       await new Promise((resolve) => {
@@ -556,20 +564,21 @@ async function openApp() {
   $("#screen").hidden = true;
   $("#app").hidden = false;
   $("#where").textContent = DEMO ? "laptop.tail1234.ts.net:8443" : location.host;
+  // First what this phone kept (the chats, the chat it's opened on), then what's new.
+  const initialChat = params.get("chat") || (DEMO ? "" : window.KeptPage.back());
+  const initialItem = params.get("item") || (initialChat ? "needs" : "");
+  if (window.PhoneCodoh) window.PhoneCodoh.open(initialChat, initialItem);
+  if (!DEMO) {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => openFromNotification(e.data || {}));
+    window.KeptPage.start(() => window.PhoneCodoh.busy() || !$("#menu").hidden, () => window.PhoneCodoh.leave());
+  }
   try {
     await loadState();
   } catch (error) {
     if (error instanceof Unpaired) return unpaired();
     online(false);
   }
-  const initialChat = params.get("chat") || "";
-  const initialItem = params.get("item") || (initialChat ? "needs" : "");
-  if (window.PhoneCodoh) window.PhoneCodoh.open(initialChat, initialItem);
   poll();
-  if ("serviceWorker" in navigator && !DEMO && location.protocol === "https:") {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
-    navigator.serviceWorker.addEventListener("message", (e) => openFromNotification(e.data || {}));
-  }
   refreshPush();
   tellPresence();
 }
@@ -626,6 +635,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
 document.addEventListener("visibilitychange", () => {
   tellPresence();
-  if (!document.hidden && S.wake) S.wake();
-  if (!document.hidden && S.boot) refreshPush();
+  if (document.hidden) { S.away = Date.now(); return; }
+  if (S.wake) S.wake();
+  if (S.away && Date.now() - S.away > AWAY_MS && !DEMO) {  // what it was waiting for may never come
+    if (S.asking) { S.again = true; S.asking.abort(); }
+    if (window.PhoneCodoh) window.PhoneCodoh.again();
+  }
+  if (S.boot) refreshPush();
 });

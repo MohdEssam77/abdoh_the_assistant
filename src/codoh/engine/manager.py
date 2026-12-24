@@ -13,10 +13,12 @@ plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same 
 """
 
 import copy
+import json
 import logging
 import re
 import threading
 import time
+import zlib
 from pathlib import Path
 
 from abdoh_core import proc_tree
@@ -56,6 +58,9 @@ STUCK_NOTE = (
     "Codoh stopped it. The agent goes on."
 )
 IDLE_SECONDS = 900.0  # a chat's agent (Claude Code, Codex) is closed after this long unused
+TIDY_SECONDS = 30.0  # how often keep_tidy looks for those, and for usage to ask again
+TIDY_FIRST_SECONDS = 5.0  # its first look: the accounts are known by then
+EXE_SECONDS = 30.0  # where Claude Code was found is kept this long (looking takes milliseconds)
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
 CLOUD_SUMMARY_CHARS = 8_000  # a cloud task's first words fit on a command line
@@ -129,6 +134,9 @@ ONE_STEP = "Steps need two at least: send it as a message instead."
 EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
 LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 # OpenRouter's models (agents/opencode.py): paid from the user's credit
+OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
+NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
+NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
 NO_CREDIT = "Your OpenRouter credit has run out. Add some at openrouter.ai, or pick another model."
 LOW_CREDIT = "Your OpenRouter credit is low: ${left:.2f} left."
 LOW_CREDIT_USD = 0.5
@@ -304,8 +312,9 @@ class Chat:
     """One chat while the app runs: its saved data, its agent's process, and what the page
     has."""
 
-    def __init__(self, data: dict):
+    def __init__(self, data: dict, told=None):
         self.data = data
+        self.told = told or (lambda: None)  # called when anything in it changes
         data.setdefault("sessions", {})
         raw_target = data.get("target")
         target = ExecutionTarget.from_dict(raw_target)
@@ -381,6 +390,7 @@ class Chat:
         self.rev += 1
         if item is not None:
             item["rev"] = self.rev
+        self.told()
 
     @property
     def by(self) -> dict:
@@ -457,6 +467,15 @@ def _copied(item: dict) -> dict:
     return out
 
 
+def lean(item: dict) -> dict:
+    """An item without its step's long output: three quarters of a long chat, and only shown
+    when the step is opened (Codoh.output gives it then)."""
+    output = item.get("output")
+    if item.get("kind") != "tool" or not output or len(output) <= OUTPUT_ALONG:
+        return item
+    return {**item, "output": "", "output_size": len(output)}
+
+
 _ACTIVE = None  # the app's Codoh (the latest made)
 
 
@@ -519,6 +538,7 @@ class Codoh:
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
         self.terminals = TerminalManager()
         self._find_code = find_code or find_claude_code
+        self._claude_found: tuple = (None, "", 0.0)  # Claude Code: (path, configured, when)
         self._make_claude = make_claude or ClaudeChat
         self._make_codex = make_codex or CodexChat
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
@@ -549,12 +569,15 @@ class Codoh:
         self._now = clock_fn
         self._usage_asking = False  # Claude Code is asked for its usage now (story 293)
         self._usage_asked_at = -1e9
-        self._usage_kept_at = -1e9  # the free usages, kept fresh (_keep_usage)
+        self._usage_kept_at: dict[str, float] = {}  # the free usages, kept fresh (_keep_usage)
         self._agy_asking = False  # `agy usage --json` runs now (story 305)
         self._agy_asked_at = -1e9
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
+        self._news = threading.Condition()  # who waits for a change in a chat (chat, news)
+        self._changes = 0
+        self._closing = False  # nobody waits anymore: Codoh closes
         self.claude_models: list[dict] = []
         self.claude_plan = ""
         self._probing = False
@@ -596,6 +619,7 @@ class Codoh:
         self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
         self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
         self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
+        self._theme_folders: dict[str, bool] = {}  # folder -> it's the own themes' (state())
         global _ACTIVE
         _ACTIVE = self
 
@@ -615,7 +639,15 @@ class Codoh:
         return (account, model) if account else None
 
     def claude_exe(self):
-        return self._find_code(_cfg_code_path(self.cfg))
+        """Claude Code's program, or None. Where it was found is kept a little while (as long
+        as it's there): every look at the chat list needs it, several times."""
+        configured, now = _cfg_code_path(self.cfg), time.monotonic()
+        path, asked, at = self._claude_found
+        if path and asked == configured and now - at < EXE_SECONDS and Path(path).is_file():
+            return path
+        path = self._find_code(configured)
+        self._claude_found = (path, configured, now)
+        return path
 
     def accounts(self) -> dict:
         """Whose plans Codoh can use now: {account: {ready, why, plan, setup?}}. `setup`: the
@@ -825,13 +857,13 @@ class Codoh:
     def _keep_usage(self, ready: dict) -> None:
         """Usage ready before the panel opens: the free ones (Antigravity, OpenRouter) asked at
         start and every few minutes, in the background (Claude and Codex say it as they work)."""
-        if self._now() - self._usage_kept_at < USAGE_KEEP_SECONDS:
-            return
-        self._usage_kept_at = self._now()
-        if (ready.get("gemini") or {}).get("ready"):
-            self._ask_agy_usage()
-        if (ready.get("openrouter") or {}).get("ready"):
-            self._ask_credits()
+        for account, ask in (("gemini", self._ask_agy_usage), ("openrouter", self._ask_credits)):
+            if not (ready.get(account) or {}).get("ready"):
+                continue  # not connected, or not known yet (the first seconds): looked at again
+            if self._now() - self._usage_kept_at.get(account, -1e9) < USAGE_KEEP_SECONDS:
+                continue
+            self._usage_kept_at[account] = self._now()
+            ask()
 
     def _usage_top(self) -> dict | None:
         """The window closest to its limit, from what the AIs said (never asks anyone)."""
@@ -1064,6 +1096,29 @@ class Codoh:
         thread.start()
         return thread
 
+    def keep_tidy(self, stop: threading.Event, every: float = TIDY_SECONDS):
+        """Agents unused for a while closed, old checkpoints dropped and the free usages kept
+        fresh, with the window open or not (the app starts this; tests don't)."""
+
+        def loop() -> None:
+            pause = min(every, TIDY_FIRST_SECONDS)
+            while not stop.wait(pause):
+                self.tidy()
+                pause = every
+
+        thread = threading.Thread(target=loop, name="codoh-tidy", daemon=True)
+        thread.start()
+        return thread
+
+    def tidy(self) -> None:
+        """One round of keep_tidy."""
+        for job in (self.prune_checkpoints, self._close_idle,
+                    lambda: self._keep_usage(self.accounts())):  # fmt: skip
+            try:
+                job()
+            except Exception:
+                log.debug("Codoh: couldn't tidy up", exc_info=True)
+
     def asking(self) -> dict[str, dict]:
         """The chats that wait for the user's OK or answer, and what for: the one that asked last
         first."""
@@ -1078,11 +1133,16 @@ class Codoh:
                     found.append((chat.data["id"], dict(item)))
         return dict(sorted(found, key=lambda one: one[1].get("at", 0), reverse=True))
 
+    def activity(self) -> tuple[int, int]:
+        """How many chats work now, and how many of them wait for the user: from memory, so
+        the tray icon and Abdoh can ask all the time."""
+        with self._lock:
+            working = [c.status for c in self._chats.values() if c.running]
+        return len(working), working.count("Waiting for you")
+
     def models_key(self) -> str:
         """Changes when a model list or a model's name does (a new Opus): the page polls it
         and asks for the lists again then."""
-        import json
-        import zlib
 
         def names(models) -> list:
             return [[m.get("id"), m.get("name")] for m in models or [] if isinstance(m, dict)]
@@ -1132,8 +1192,6 @@ class Codoh:
 
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
-        self._close_idle()
-        self.prune_checkpoints()
         folders = []
         for f in self.store.folders():
             path = Path(f["path"])
@@ -1152,13 +1210,11 @@ class Codoh:
                             c["running"] = True
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
-        accounts = self.accounts()
-        self._keep_usage(accounts)
         return {
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
-            "accounts": accounts,
+            "accounts": self.accounts(),
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
             "limited_text": _until_text(limited, self._now()),
@@ -1173,6 +1229,9 @@ class Codoh:
         chats, and it isn't one of the user's projects."""
         from codoh import custom_themes
 
+        known = self._theme_folders.get(str(path))
+        if known is not None:
+            return known
         root = getattr(self, "_themes_root", None)
         if root is None:
             try:
@@ -1182,7 +1241,8 @@ class Codoh:
             except (AttributeError, OSError, TypeError):
                 return False
         try:
-            return str(path.resolve()).casefold() == root
+            found = self._theme_folders[str(path)] = str(path.resolve()).casefold() == root
+            return found
         except OSError:
             return False
 
@@ -1314,72 +1374,28 @@ class Codoh:
         return {"ok": True, "message": message}
 
     def changes(self, path: str, repo: str = "") -> dict:
+        """Which repositories the folder holds and the one Changes shows: `repo`, else the folder
+        itself, or the first one inside it with changes. Its files: git_op's "status"."""
         root = Path(path)
+        none = {"ok": False, "repos": [], "active_repo": ""}
         if not root.is_dir():
-            return {
-                "ok": False,
-                "error": "That folder doesn't exist.",
-                "repos": [],
-                "active_repo": "",
-            }
+            return {**none, "error": "That folder doesn't exist."}
         finder = getattr(self._git, "find_repos", None)
         repos = finder(root) if callable(finder) else []
         rel = str(repo or "").strip().replace("\\", "/").strip("/")
         if rel:
             target = self._repo_dir(root, rel)
             if target is None:
-                return {
-                    "ok": False,
-                    "error": "That repository path is outside this project folder.",
-                    "repos": repos,
-                    "active_repo": "",
-                }
-            active_rel = target.relative_to(root.resolve()).as_posix()
-            if active_rel == ".":
-                active_rel = ""
-        else:
-            has_root = any(r["rel"] == "" for r in repos)
-            if has_root or not repos:
-                target = root
-                active_rel = ""
-            else:
-                picked = next((r for r in repos if r.get("changed", 0) > 0), repos[0])
-                active_rel = picked["rel"]
-                target = root / active_rel
-
-        found = self._git.changes(target)
-        if found is None:
-            return {
-                "ok": False,
-                "error": "No git repositories found in this folder (or git isn't installed).",
-                "repos": repos,
-                "active_repo": active_rel,
-            }
-        repo_git = self._git.info(target)
-        if repos:
-            if len(repos) == 1:
-                summary_git = {
-                    "branch": repos[0]["branch"],
-                    "changed": repos[0]["changed"],
-                    "repos": 1,
-                }
-            else:
-                has_root = any(r["rel"] == "" for r in repos)
-                summary_git = {
-                    "branch": repos[0]["branch"] if has_root else f"{len(repos)} repos",
-                    "changed": sum(int(r.get("changed", 0)) for r in repos),
-                    "repos": len(repos),
-                }
-        else:
-            summary_git = repo_git
-        return {
-            "ok": True,
-            "files": found,
-            "git": summary_git,
-            "repo_git": repo_git,
-            "repos": repos,
-            "active_repo": active_rel,
-        }
+                error = "That repository path is outside this project folder."
+                return {**none, "repos": repos, "error": error}
+            active = target.relative_to(root.resolve()).as_posix()
+            return {"ok": True, "repos": repos, "active_repo": "" if active == "." else active}
+        if not repos:
+            error = "No git repositories found in this folder (or git isn't installed)."
+            return {**none, "error": error}
+        own = next((r for r in repos if not r["rel"]), None)
+        shown = own or next((r for r in repos if r["changed"]), repos[0])
+        return {"ok": True, "repos": repos, "active_repo": shown["rel"]}
 
     def diff(self, path: str, file: str, repo: str = "") -> dict:
         root = Path(path)
@@ -1394,14 +1410,10 @@ class Codoh:
 
     def _git_statuses(self, folder: Path) -> dict[str, str]:
         """For the files tree: {path in this folder: what happened to it}."""
-        found = self._git.changes(folder) or []
+        found = self._git.states(folder) or {}
         here = folder.relative_to(git.top(folder)).as_posix()
         begins = "" if here == "." else f"{here}/"  # git names files from the repository's top
-        return {
-            entry["path"][len(begins) :]: entry["state"]
-            for entry in found
-            if entry["path"].startswith(begins)
-        }
+        return {p[len(begins) :]: state for p, state in found.items() if p.startswith(begins)}
 
     def tree(self, folder: str, rel: str = "") -> dict:
         from codoh.engine import workspace
@@ -1668,7 +1680,7 @@ class Codoh:
         if exec_target.kind == LOCAL and Path(folder).is_dir():
             self.store.add_folder(Path(folder))
         with self._lock:
-            self._chats[data["id"]] = Chat(data)
+            self._chats[data["id"]] = Chat(data, self._chat_changed)
         return {"ok": True, "chat": self._chats[data["id"]].summary()}
 
     def _chat(self, chat_id: str) -> Chat | None:
@@ -1678,30 +1690,85 @@ class Codoh:
                 data = self.store.load(chat_id)
                 if data is None:
                     return None
-                chat = self._chats[chat_id] = Chat(data)
+                chat = self._chats[chat_id] = Chat(data, self._chat_changed)
             return chat
 
-    def chat(self, chat_id: str, since: int = 0, look: bool = True) -> dict:
+    def _chat_changed(self) -> None:
+        """Something changed in a chat: whoever waits for it hears now."""
+        with self._news:
+            self._changes += 1
+            self._news.notify_all()
+
+    def _until(self, changed, seconds: float) -> None:
+        """Wait until `changed()`, `seconds` at most (or Codoh closes)."""
+        with self._news:
+            self._news.wait_for(lambda: self._closing or changed(), max(seconds, 0.0))
+
+    def news(self, known: int = -1, seconds: float = 0.0) -> int:
+        """A number that grows with every change in any chat. With `seconds` it waits, that
+        long at most, until it isn't `known` anymore."""
+        if seconds > 0:
+            self._until(lambda: self._changes != known, min(seconds, NEWS_WAIT))
+        return self._changes
+
+    def let_go(self) -> None:
+        """Codoh closes: every call that waits ends."""
+        self._closing = True
+        self._chat_changed()
+
+    def chat(self, chat_id: str, since: int = 0, look: bool = True, wait: float = 0.0,
+             seen: str = "") -> dict:  # fmt: skip
         """The chat's items changed since revision `since` (all of them for 0). `look`: the
-        page shows it (the phone reading it doesn't count as the window looking)."""
+        page shows it (the phone reading it doesn't count as the window looking). With `wait`
+        and the last answer's `mark` in `seen`, it waits until anything about the chat changes,
+        that many seconds at most."""
+        end = time.monotonic() + min(max(float(wait or 0), 0.0), NEWS_WAIT)
+        while True:
+            chat = self._chat(chat_id)
+            if chat is None:
+                return {"ok": False, "error": "That chat is gone."}
+            if look:
+                self.viewing = chat_id  # the page asks for the chat it shows
+            rev = chat.rev
+            found = self._chat_now(chat, since)
+            left = end - time.monotonic()
+            news = found["mark"] != seen if seen else since <= 0 or found["rev"] > since
+            if news or left <= 0 or self._closing:
+                return found
+            self._until(lambda: chat.rev != rev, min(left, NEWS_LOOK))  # noqa: B023
+
+    def output(self, chat_id: str, item_id: str) -> str:
+        """What a step of the chat gave back, whole: the page asks when the step is opened."""
+        chat = self._chat(chat_id)
+        item = chat.by_id.get(item_id) if chat is not None else None
+        return str((item or {}).get("output") or "")
+
+    def glance(self, chat_id: str) -> dict | None:
+        """What a chat does now, without its items: its status, for how long, and what it
+        waits for the user to answer."""
         chat = self._chat(chat_id)
         if chat is None:
-            return {"ok": False, "error": "That chat is gone."}
-        if look:
-            self.viewing = chat_id  # the page asks for the chat it shows
+            return None
+        with chat.lock:
+            return {
+                "status": chat.status,
+                "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
+                "needs": [_copied(i) for i in chat.items
+                          if i.get("kind") == "approval" and i.get("state") == "waiting"],
+            }  # fmt: skip
+
+    def _chat_now(self, chat: Chat, since: int) -> dict:
         models_key = self.models_key()
         with chat.lock:
             items = [i for i in chat.items if since <= 0 or i.get("rev", 0) > since]
-            return {
+            found = {
                 "ok": True,
                 "models_key": models_key,
                 "chat": chat.summary(),
                 "rev": chat.rev,
-                "items": [_copied(i) for i in items],
                 "running": chat.running,
                 "context": chat.data.get("context"),
                 "status": chat.status,
-                "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
                 "queued": [q["text"] for q in chat.queue],
                 "paused": chat.paused and bool(chat.queue),
                 "queue_items": [
@@ -1718,6 +1785,13 @@ class Codoh:
                     }
                     for q in chat.queue
                 ],
+            }
+            mark = zlib.crc32(json.dumps(found, default=str).encode("utf-8"))
+            return {
+                **found,
+                "mark": format(mark, "08x"),  # changes with anything above
+                "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
+                "items": [_copied(i) for i in items],
             }
 
     def rename(self, chat_id: str, title: str) -> dict:
@@ -3328,7 +3402,7 @@ class Codoh:
             data["handoff"] = handoff
         if 0 < fresh <= len(kept):
             data["fresh_at"] = fresh
-        forked = Chat(data)
+        forked = Chat(data, self._chat_changed)
         forked.add("note", text=FORKED.format(title=title))
         self.store.save(data)
         with self._lock:
@@ -3391,21 +3465,25 @@ class Codoh:
         from codoh.engine import checkpoints
 
         folder = str(chat.data.get("folder") or "")
-        if checkpoints.root(folder) is None:
-            return
         records = chat.data.setdefault("checkpoints", [])
         user = next((i["id"] for i in reversed(chat.items) if i.get("kind") == "user"), "")
-        n = (records[-1]["n"] + 1) if records else 1
+        last = records[-1] if records else {"n": 0}
+        n = last["n"] + 1
         sess = chat.data["sessions"].get(chat.key, {})
-        try:
-            before = checkpoints.snapshot(
-                folder, f"{checkpoints.PREFIX}/{chat.data['id']}/{n}-before"
+        try:  # nothing changed since the last reply: its checkpoint serves for this one too
+            before, tree = checkpoints.take(
+                folder,
+                f"{checkpoints.PREFIX}/{chat.data['id']}/{n}-before",
+                last=(last.get("after") or "", last.get("tree") or ""),
             )
+        except checkpoints.NotGit:
+            return
         except checkpoints.CheckpointError as e:
             log.info("Codoh: no checkpoint before this reply: %s", e)
             return
         records.append({"n": n, "user": user, "before": before, "after": "", "key": chat.key,
-                        "at": sess.get("at", ""), "session": sess.get("session", "")})  # fmt: skip
+                        "at": sess.get("at", ""), "session": sess.get("session", ""),
+                        "tree": tree})  # fmt: skip
 
     def _after_reply(self, chat: Chat) -> None:
         """The files after the reply: "3 files changed" under it when it changed any."""
@@ -3418,8 +3496,11 @@ class Codoh:
         folder = str(chat.data.get("folder") or "")
         ref = f"{checkpoints.PREFIX}/{chat.data['id']}/{record['n']}-after"
         try:
-            record["after"] = checkpoints.snapshot(folder, ref, parent=record["before"])
-            files = checkpoints.changed(folder, record["before"], record["after"])
+            before = record["before"]
+            record["after"], record["tree"] = checkpoints.take(
+                folder, ref, parent=before, last=(before, record.get("tree") or "")
+            )
+            files = checkpoints.changed(folder, before, record["after"])
         except checkpoints.CheckpointError as e:
             log.info("Codoh: no checkpoint after this reply: %s", e)
             return
@@ -5599,6 +5680,7 @@ class Codoh:
         return stopped
 
     def close_all(self) -> None:
+        self.let_go()
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:

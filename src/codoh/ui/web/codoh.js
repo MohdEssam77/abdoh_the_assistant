@@ -116,7 +116,7 @@
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const C = {
     state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
-    rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", seconds: 0,
+    rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
@@ -342,7 +342,7 @@
     const mark = state === "running" ? el("span", { class: "cx-spin" })
       : state === "waiting" ? el("span", { class: "cx-wait-dot", title: "Waiting for you" })
         : state === "failed" ? icon("x", "bad") : state === "stopped" ? icon("stop", "faint") : icon("check", "good");
-    const hasMore = !!(item.diff || item.output || (kind === "todo" && item.detail));
+    const hasMore = !!(item.diff || item.output || item.output_size || (kind === "todo" && item.detail));
     const fileTarget = ["read", "edit", "write"].includes(kind) ? (item.path || item.title || "") : "";
     const diffLine = item.line || Number((String(item.diff || "").match(/^@@ -\d+(?:,\d+)? \+(\d+)/m) || [])[1] || 0);
     const titleNode = fileTarget
@@ -506,10 +506,13 @@
       return;
     }
     if (item.diff) body.append(diffView(item.diff, 400, item.path || item.title || ""));
-    if (item.output && !(item.diff && item.kind_of !== "command")) {
+    if ((item.output || item.output_size) && !(item.diff && item.kind_of !== "command")) {
+      const pre = el("pre", {}, item.output || "…");
       body.append(el("div", { class: "cx-output" },
-        el("button", { class: "cx-icon-btn", title: "Copy", onclick: () => copy(item.output) }, icon("copy")),
-        el("pre", {}, item.output)));
+        el("button", { class: "cx-icon-btn", title: "Copy", onclick: () => copy(item.output) }, icon("copy")), pre));
+      if (!item.output) {  // a long one doesn't come with the chat: it's asked for now
+        call("codoh_output", C.chatId, item.id).then((text) => { item.output = text || ""; pre.textContent = item.output; });
+      }
     }
   }
 
@@ -1615,20 +1618,36 @@
     ask(true);
   }
 
+  /* What it says about the phone and Abdoh. It opens with what was known last, asks, and these two
+     lines change where they are if that's no longer so. */
+  const SAYS = {
+    phone: () => {
+      const phone = App.phoneState || {};
+      const shared = Boolean(phone.tailscale && phone.tailscale.shared);
+      return phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off";
+    },
+    abdoh: () => {
+      const link = App.abdohLink || {};
+      return link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : "Not running: Codoh works on its own";
+    },
+  };
+
+  function statusChanged() {
+    for (const node of C.menu ? C.menu.menu.querySelectorAll("small[data-says]") : []) {
+      const now = SAYS[node.dataset.says]();
+      if (node.textContent !== now) node.textContent = now;
+    }
+  }
+
   function appMenu(e) {
     C.nextMenu = "app"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
-    const anchor = e.currentTarget;
-    const phone = App.phoneState || {};
     const link = App.abdohLink || {};
-    const shared = Boolean(phone.tailscale && phone.tailscale.shared);
     const settings = (tab) => () => window.openCodohSettings(tab);
     popover(e.currentTarget, [
       { options: [
         App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
-        { label: "Phone app", icon: "phone", run: settings("phone"),
-          line: phone.running ? (shared ? "On: your phone can reach Codoh" : "On, but only on this computer") : "Off" },
-        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"),
-          line: link.connected ? `Connected${link.version ? ` to v${link.version}` : ""}` : "Not running: Codoh works on its own" } : null,
+        { label: "Phone app", icon: "phone", run: settings("phone"), line: SAYS.phone(), says: "phone" },
+        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
@@ -1636,6 +1655,7 @@
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
     ], "down");
+    window.CodohShell.refreshStatus();
   }
 
   function side() {
@@ -3394,7 +3414,7 @@
         "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
         onclick: () => { closeMenu(); o.run(); },
       }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
-      el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", {}, o.line) : null),
+      el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", { "data-says": o.says || null }, o.line) : null),
       o.selected ? icon("check", "good") : null);
       if (section.search && (section.options || []).length) {  // hundreds (OpenRouter): a search box, a few shown
         const box = el("input", { class: "cx-menu-search", type: "search", placeholder: section.search, "aria-label": section.search });
@@ -4655,18 +4675,19 @@
 
   async function loadChanges(repo = null) {
     if (!C.chat) return;
-    const list = $("#cx-changes-list");
-    if (C.changesFolder !== C.chat.folder) {
-      C.changesFolder = C.chat.folder;
+    const list = $("#cx-changes-list"), { folder } = C.chat;
+    if (C.changesFolder !== folder) {
+      C.changesFolder = folder;
       C.repos = [];
       C.activeRepo = "";
       C.repoTreeClosed.clear();
       C.reposCollapsed = false;
       C.scmSel = null;
     }
-    const targetRepo = repo === null ? C.activeRepo : String(repo || "");
-    const result = await call("codoh_changes", C.chat.folder, targetRepo);
-    if (!result || !list) return;
+    if (repo !== null) C.activeRepo = String(repo || "");
+    const asked = C.activeRepo, status = gitDo("status", {}, true);  // at the same time: it's most often this one
+    const result = await call("codoh_changes", folder, asked);
+    if (!result || !list || !C.chat || C.chat.folder !== folder) return;
     if (Array.isArray(result.repos)) C.repos = result.repos;
     if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
     drawRepoTree();
@@ -4676,7 +4697,7 @@
       $("#cx-changes-diff").replaceChildren();
       return;
     }
-    await loadScm();
+    await (C.activeRepo === asked ? loadScm(status) : loadScm());
   }
 
   async function gitDo(op, args = {}, quiet = false) {
@@ -4728,9 +4749,9 @@
     setTimeout(() => node.remove(), 9000);
   }
 
-  async function loadScm() {
+  async function loadScm(asked = gitDo("status", {}, true)) {
     const { folder } = C.chat || {}, repo = C.activeRepo;
-    const result = await gitDo("status", {}, true);
+    const result = await asked;
     if (!C.chat || C.chat.folder !== folder || C.activeRepo !== repo) return;  // you're elsewhere by now
     const box = $("#cx-scm");
     const list = $("#cx-changes-list");
@@ -5675,6 +5696,8 @@
     C.chatId = id;
     store("abdoh.codoh.chat", id);
     C.rev = 0;
+    C.mark = "";
+    C.asked++;  // an answer still on its way isn't for this one
     const opening = C.opening = { id };
     C.items = new Map();
     C.nodes = new Map();
@@ -5858,8 +5881,9 @@
     const wasRunning = C.running;
     C.running = result.running;
     C.status = result.status;
-    C.seconds = result.seconds;
+    C.began = performance.now() / 1000 - (result.seconds || 0);
     C.rev = result.rev;
+    C.mark = result.mark || "";
     if ("context" in result) { C.context = result.context || null; drawContext(); }
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
@@ -6102,34 +6126,68 @@
   function working(thread) {
     let node = $("#cx-working");
     if (!C.running) { if (node) node.remove(); return; }
-    const seconds = Math.round(C.seconds || 0);
     const waiting = C.status === "Waiting for you";
     const text = waiting ? "Waiting for your answer above" : `${C.status || "Working"}…`;
     if (!node) node = el("div", { class: "cx-working", id: "cx-working" });
     node.classList.toggle("waiting", waiting);
     const there = stuckInCloud();
     const how = there ? `stop it on ${there.site || "its page"}` : "Esc to stop";
-    node.replaceChildren(el("span", { class: "cx-orb" }), el("span", { class: "cx-shimmer" }, text), el("small", {}, `${elapsed(seconds)} · ${how}`));
+    node.replaceChildren(el("span", { class: "cx-orb" }), el("span", { class: "cx-shimmer" }, text), el("small", {}, runs(), ` · ${how}`));
     thread.append(node);
   }
 
-  function schedule() {
+  /* The open chat: the call waits in Codoh until something about it changes, so it's on the
+     page at once, and a quiet chat costs nothing. What streams in is drawn a few times a second,
+     and less often when drawing takes long (`took` ms). */
+  const CHAT_WAIT = 20;  // seconds
+
+  function schedule(took = 0, missed = false) {
     clearTimeout(C.timer);
+    C.timer = 0;
     if (!C.visible || !C.chatId) return;
     // minimized: less often (Abdoh says what Codoh needs meanwhile)
-    C.timer = setTimeout(() => poll(), document.hidden ? 2000 : C.running ? 220 : 1500);
+    C.timer = setTimeout(() => poll(), document.hidden || missed ? 2000 : Math.min(400, Math.max(70, took * 8)));
   }
 
   async function poll(now = false) {
-    if (now) clearTimeout(C.timer);
+    clearTimeout(C.timer);
+    C.timer = 0;
     if (!C.chatId || !C.visible || C.opening) return;
-    const id = C.chatId;
+    const id = C.chatId, mine = ++C.asked;
+    let took = 0, missed = true;
     try {
-      const result = await App.api.codoh_chat(id, C.rev);
-      if (result && result.ok && id === C.chatId) apply(result);
-    } catch (e) { /* the next poll tries again */ }
-    schedule();
+      const result = await App.api.codoh_chat(id, C.rev, now ? 0 : CHAT_WAIT, C.mark);
+      if (mine !== C.asked) return;  // a newer call has it all
+      if (result && result.ok && id === C.chatId) {
+        const start = performance.now();
+        apply(result);
+        took = performance.now() - start;
+        missed = false;
+      }
+    } catch (e) { /* the next one tries again */ }
+    if (mine === C.asked) schedule(took, missed);
   }
+
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && C.timer) poll(true); });
+
+  /* How long the reply runs, counted here. */
+  const runs = () => elapsed(Math.max(0, Math.round(performance.now() / 1000 - C.began)));
+
+  /* The dots of what works, or waits for you: a soft blink, a few times a second. */
+  const BLINK = [1, 0.72, 0.42, 0.72];
+  let beat = 0;
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setInterval(() => {
+      if (document.hidden) return;
+      beat = (beat + 1) % BLINK.length;
+      for (const dot of document.querySelectorAll(".cx-dot.running, .cx-wait-dot")) dot.style.opacity = BLINK[beat];
+    }, 350);
+  }
+
+  setInterval(() => {
+    const time = C.running && !document.hidden && $("#cx-working small");
+    if (time) time.firstChild.data = runs();
+  }, 1000);
 
   /* What's in the message box, sent. */
   function sendTyped(route = "") {
@@ -6372,6 +6430,7 @@
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
     /* A newer Codoh is out (App.update): its name and its menu say so. */
+    statusChanged,
     updateFound: () => {
       const brand = $(".cx-brand");
       if (brand) brand.replaceWith(side().querySelector(".cx-brand"));

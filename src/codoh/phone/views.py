@@ -10,14 +10,18 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from codoh.engine.manager import lean
+
 OUTPUT = 4000  # the end of a command's output
+OPENED = 40000  # ... of one the phone asked for by opening its step
 DIFF = 12000  # the start of a change
 TEXT = 30000  # an answer or a message
 CHATS = 30
 NO_CODOH = "Codoh isn't available on the computer right now."
 NO_FOLDER = "That folder isn't one of Codoh's (or isn't there any more)."
 WAIT_MAX = 25.0  # a long poll answers after this long without a change
-WAIT_STEP = 0.2
+HOME_STEP = 0.4  # while something streams, the list is looked at this often at most
+HOME_LOOK = 2.0  # ... and this often for what changes without a word (a folder)
 NO_TERMINAL = (
     'The terminal needs "Allow terminal from phone" on: Settings → Phone App on your computer.'
 )
@@ -26,7 +30,7 @@ KEEP = {
     "user": ("text", "route", "route_by", "state", "reaction", "why", "mentions", "attachments"),
     "side": ("parent", "text", "state", "tier", "sent"),
     "assistant": ("text", "by"),
-    "tool": ("kind_of", "title", "detail", "diff", "output", "ok", "status"),
+    "tool": ("kind_of", "title", "detail", "diff", "output", "output_size", "ok", "status"),
     "approval": (
         "tool",
         "kind_of",
@@ -160,22 +164,9 @@ def home(codoh) -> dict:
     for c in out["chats"]:
         if not c["running"]:
             continue
-        got = codoh.chat(c["id"], 0, look=False)
-        if not got.get("ok"):
-            continue
-        needs = [
-            slim(i)
-            for i in got.get("items") or []
-            if i.get("kind") == "approval" and i.get("state") == "waiting"
-        ]
-        live.append(
-            {
-                "id": c["id"],
-                "status": got.get("status", ""),
-                "seconds": got.get("seconds", 0),
-                "needs": needs,
-            }
-        )
+        now = codoh.glance(c["id"])
+        if now is not None:
+            live.append({"id": c["id"], **now, "needs": [slim(i) for i in now["needs"]]})
     out["live"] = live
     out["pulse"] = pulse(out)
     return out
@@ -196,30 +187,26 @@ def home_wait(codoh, seen: str, seconds: float, sleep=time.sleep, clock=time.mon
     """Long-poll home view: returns immediately when changed since ``seen``, else after timeout."""
     end = clock() + max(0.0, min(float(seconds), WAIT_MAX))
     while True:
+        known, began = codoh.news(), clock()
         found = home(codoh)
         if not seen or found["pulse"] != seen or clock() >= end:
             return {"ok": True, **found}
-        sleep(WAIT_STEP * 2)
+        codoh.news(known, min(HOME_LOOK, end - clock()))
+        sleep(max(0.0, HOME_STEP - (clock() - began)))
 
 
 def chat(
-    codoh,
-    chat_id: str,
-    since: int,
-    wait: float = 0.0,
-    sleep=time.sleep,
-    clock=time.monotonic,
+    codoh, chat_id: str, since: int, wait: float = 0.0, seen: str = "", outputs: bool = True
 ) -> dict:
-    """A chat's slimmed items since ``since``, optionally long-polling up to ``WAIT_MAX``."""
-    end = clock() + max(0.0, min(float(wait or 0), WAIT_MAX))
-    while True:
-        found = codoh.chat(chat_id, since, look=False)
-        if not found.get("ok"):
-            return found
-        if since <= 0 or found.get("rev", 0) > since or clock() >= end:
-            break
-        sleep(WAIT_STEP)
-    return {**found, "items": [slim(i) for i in found.get("items") or []]}
+    """A chat's slimmed items since ``since``. With ``wait`` it answers once anything about the
+    chat changed since the answer with the mark ``seen``, or after ``WAIT_MAX``. ``outputs``:
+    the steps' too (a page from before doesn't ask for them later)."""
+    wait = min(float(wait or 0), WAIT_MAX)
+    found = codoh.chat(chat_id, since, look=False, wait=wait, seen=seen)
+    if not found.get("ok"):
+        return found
+    items = found.get("items") or []
+    return {**found, "items": [slim(i if outputs else lean(i)) for i in items]}
 
 
 def known_folder(codoh, folder: str) -> str:
@@ -280,6 +267,7 @@ def new_chat(
 GETS = (
     "/api/codoh",
     "/api/codoh/chat",
+    "/api/codoh/output",
     "/api/codoh/models",
     "/api/codoh/usage",
     "/api/codoh/commands",
@@ -326,7 +314,11 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
             return home_wait(codoh, str(q("pulse") or ""), _float(q("wait")))
         return {"ok": True, **home(codoh)}
     if route == "/api/codoh/chat":
-        return chat(codoh, str(q("id") or ""), _int(q("since")), _float(q("wait")))
+        return chat(codoh, str(q("id") or ""), _int(q("since")), _float(q("wait")),
+                    str(q("seen") or ""), outputs=not q("lean"))  # fmt: skip
+    if route == "/api/codoh/output":  # a step was opened
+        output = codoh.output(str(q("id") or ""), str(q("item") or ""))
+        return {"ok": True, "output": _cut(output, OPENED, end=True)}
     if route == "/api/codoh/models":
         return models(codoh)
     if route == "/api/codoh/usage":  # the menu's Usage (story 293)

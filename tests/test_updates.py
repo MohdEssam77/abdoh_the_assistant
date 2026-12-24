@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -307,8 +308,10 @@ def test_installing_downloads_hands_over_and_closes(tmp_path):
     from abdoh.updates import Updater
 
     statuses, started, ready = [], [], []
+    asked = threading.Event()  # a real download is never done before install() answers
 
     def fetch(url, target, size=0, sha256="", on_progress=lambda p: None):
+        asked.wait(5)
         on_progress(50)
         on_progress(100)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -318,6 +321,7 @@ def test_installing_downloads_hands_over_and_closes(tmp_path):
     updater = Updater(statuses.append, lambda: ready.append(True), tmp_path, frozen=True,
                       fetch=fetch, start=started.append)  # fmt: skip
     first = updater.install({"version": "9.0.0", "download": DL_URL, "sha256": SHA})
+    asked.set()
     assert first["state"] == "downloading"
     updater._thread.join(5)
     assert [s["state"] for s in statuses][-1] == "installing" and ready == [True]
@@ -377,10 +381,12 @@ def test_the_window_installs_and_abdoh_closes(app_dir, monkeypatch):
     api = AppApi(bus, UiState(), load_config(app_dir), check_for_update=lambda force: latest)
     job = api._update_job()
     job.frozen = True
-    job._fetch = lambda url, target, **kw: target
+    asked = threading.Event()  # a real download is never done before the answer
+    job._fetch = lambda url, target, **kw: asked.wait(5) and target
     job._start = lambda script: None
     job.folder = app_dir / "update"
     assert api.install_update()["state"] == "downloading"
+    asked.set()
     job._thread.join(5)
     for _ in range(100):
         request = bus.next_request(timeout=0.05)

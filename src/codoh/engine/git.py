@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from abdoh_core.ai.agents.cards import DIFF_LINES, unified
@@ -73,15 +74,25 @@ def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def together(*asks) -> list:
+    """What each of these gives, asked at the same time: a git that starts takes longer than its
+    answer. All of them only read."""
+    with ThreadPoolExecutor(len(asks)) as pool:
+        running = [pool.submit(ask, *args) for ask, *args in asks]
+        return [r.result() for r in running]
+
+
 def info(folder: Path, git=_git) -> dict | None:
     """{branch, changed} for a repository, or None: how many files Changes lists."""
-    branch = git(folder, "branch", "--show-current")  # works before the first commit too
-    if branch is None:
+    said = git(folder, "status", "--porcelain=v2", "--branch", "-uall")
+    if said is None:
         return None
-    if not branch.strip():  # a detached HEAD: its commit
+    lines = [line for line in said.splitlines() if line.strip()]
+    about = dict(line[2:].split(" ", 1) for line in lines if line.startswith("# branch."))
+    branch = about.get("branch.head", "")
+    if branch == "(detached)":  # its commit
         branch = git(folder, "rev-parse", "--short", "HEAD") or "detached"
-    status = git(folder, "status", "--porcelain=v1", "-uall") or ""
-    changed = len([line for line in status.splitlines() if line.strip()])
+    changed = sum(not line.startswith("#") for line in lines)
     return {"branch": branch.strip() or "HEAD", "changed": changed}
 
 
@@ -157,40 +168,43 @@ def named(text: str) -> str:
     return text.split(" -> ", 1)[-1].strip().strip('"')
 
 
-def changes(folder: Path, git=_git) -> list[dict] | None:
-    """Each changed file: {path, state, added, removed}, or None outside a repository. The
+def states(folder: Path, git=_git) -> dict[str, str] | None:
+    """{path: what happened to it} for each changed file, or None outside a repository. The
     paths begin at the repository's top, wherever in it `folder` is."""
-    folder = top(folder)
-    status = git(folder, "status", "--porcelain=v1", "-uall")
+    status = git(top(folder), "status", "--porcelain=v1", "-uall")
     if status is None:
         return None
+    return {
+        named(line[3:]): _STATUS.get((line[:2].strip() or "M")[0], "changed")
+        for line in status.splitlines()
+        if len(line) > 3
+    }
+
+
+def changes(folder: Path, git=_git) -> list[dict] | None:
+    """Each changed file: {path, state, added, removed} (paths as `states` says), or None."""
+    folder = top(folder)
+    found, *counts = together(
+        (states, folder, git),
+        (git, folder, "diff", "--numstat"),
+        (git, folder, "diff", "--numstat", "--cached"),
+    )
+    if found is None:
+        return None
     numbers: dict[str, tuple[int, int]] = {}
-    for staged in (False, True):
-        args = ["diff", "--numstat", *(["--cached"] if staged else [])]
-        for line in (git(folder, *args) or "").splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3:
-                a, r = (int(x) if x.isdigit() else 0 for x in parts[:2])
-                old = numbers.get(parts[2], (0, 0))
-                numbers[parts[2]] = (old[0] + a, old[1] + r)
-    found = []
-    for line in status.splitlines()[:MAX_FILES]:
-        if len(line) < 4:
-            continue
-        code, path = line[:2], named(line[3:])
-        mark = (code.strip() or "M")[0]
+    for line in "\n".join(c or "" for c in counts).splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            a, r = (int(x) if x.isdigit() else 0 for x in parts[:2])
+            old = numbers.get(parts[2], (0, 0))
+            numbers[parts[2]] = (old[0] + a, old[1] + r)
+    listed = []
+    for path, state in list(found.items())[:MAX_FILES]:
         added, removed = numbers.get(path, (0, 0))
-        if mark == "?":
-            added = lines_in(Path(folder) / path)
-        found.append(
-            {
-                "path": path,
-                "state": _STATUS.get(mark, "changed"),
-                "added": added,
-                "removed": removed,
-            }
-        )
-    return found
+        if state == "new":
+            added = lines_in(folder / path)
+        listed.append({"path": path, "state": state, "added": added, "removed": removed})
+    return listed
 
 
 def beginning(path: Path) -> bytes:
@@ -261,27 +275,28 @@ def find_repos(
     """Find git repositories at `folder` and inside its subfolders up to `max_depth`.
 
     Each entry is ``{"rel": posix_rel, "name": dir_name, "branch": str, "changed": int}``,
-    with ``rel == ""`` when `folder` itself is inside a repository.
+    with ``rel == ""`` when `folder` itself is inside a repository. git is asked about all of
+    them at the same time, while the folders are still being looked through.
     """
     root = Path(folder)
     if not root.is_dir():
         return []
     root = root.resolve()
-    found: list[dict] = []
-    root_info = info(root, git=git)
-    if root_info is not None:
-        found.append(
-            {
-                "rel": "",
-                "name": top(root).name or str(root),
-                "branch": root_info["branch"],
-                "changed": root_info["changed"],
-            }
+    with ThreadPoolExecutor(8) as pool:
+        own = pool.submit(info, root, git)
+        nested = [(sub, pool.submit(info, sub, git)) for sub in _nested(root, max_depth, limit)]
+        asked = [("", top(root).name or str(root), own.result())] + sorted(
+            ((sub.relative_to(root).as_posix(), sub.name, said.result()) for sub, said in nested),
+            key=lambda r: r[0].lower(),
         )
-    sub_found: list[dict] = []
+    return [{"rel": rel, "name": name, **said} for rel, name, said in asked if said][:limit]
+
+
+def _nested(root: Path, max_depth: int, limit: int):
+    """The repositories in `root`'s subfolders (not the ones inside those)."""
     queue: deque[tuple[Path, int]] = deque([(root, 0)])
-    scanned = 0
-    while queue and len(found) + len(sub_found) < limit and scanned < MAX_SCAN_DIRS:
+    found = scanned = 0
+    while queue:
         current, depth = queue.popleft()
         if depth >= max_depth:
             continue
@@ -294,28 +309,28 @@ def find_repos(
         except OSError:
             continue
         for entry in entries:
-            if len(found) + len(sub_found) >= limit or scanned >= MAX_SCAN_DIRS:
-                break
-            name = entry.name
-            if name in _SKIP_DIRS or name.startswith("."):
+            if found >= limit or scanned >= MAX_SCAN_DIRS:
+                return
+            if entry.name in _SKIP_DIRS or entry.name.startswith("."):
                 continue
             scanned += 1
             sub = Path(entry.path)
             if (sub / ".git").exists():
-                sub_info = info(sub, git=git)
-                if sub_info is not None:
-                    sub_found.append(
-                        {
-                            "rel": sub.relative_to(root).as_posix(),
-                            "name": name,
-                            "branch": sub_info["branch"],
-                            "changed": sub_info["changed"],
-                        }
-                    )
-                continue
-            queue.append((sub, depth + 1))
-    sub_found.sort(key=lambda r: r["rel"].lower())
-    return found + sub_found
+                found += 1
+                yield sub
+            else:
+                queue.append((sub, depth + 1))
 
 
-__all__ = ["changes", "diff", "find_repos", "git_dir", "info", "inside", "stamp", "top"]
+__all__ = [
+    "changes",
+    "diff",
+    "find_repos",
+    "git_dir",
+    "info",
+    "inside",
+    "stamp",
+    "states",
+    "together",
+    "top",
+]

@@ -125,6 +125,7 @@ def run_codoh(
         threading.Thread(target=manager.resume_cloud, name="codoh-cloud", daemon=True).start()
         updates_stop = threading.Event()
         manager.keep_models_new(updates_stop)  # the model lists are asked again each hour
+        manager.keep_tidy(updates_stop)  # agents nobody uses are closed, usage kept fresh
         if keep_agents_new:
             manager.keep_agents_new(updates_stop)  # new models show without you updating
 

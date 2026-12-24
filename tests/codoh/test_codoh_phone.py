@@ -85,7 +85,15 @@ class FakeManager:
             ]
         }
 
-    def chat(self, chat_id: str, since: int = 0, look: bool = True) -> dict:
+    def news(self, known: int = -1, seconds: float = 0.0) -> int:
+        return self.rev
+
+    def glance(self, chat_id: str) -> dict:
+        found = self.chat(chat_id)
+        needs = [i for i in found["items"] if i["kind"] == "approval" and i["state"] == "waiting"]
+        return {"status": found["status"], "seconds": 12.0, "needs": needs}
+
+    def chat(self, chat_id: str, since: int = 0, look: bool = True, wait=0.0, seen="") -> dict:
         meta = self.chats_meta.get(chat_id)
         if not meta:
             return {"ok": False, "error": "Chat not found."}
@@ -537,6 +545,7 @@ def test_static_assets_and_icons_served(tmp_path):
         "/graph.js",
         "/logos.js",
         "/themes.js",
+        "/kept_page.js",
     ):
         resp = srv.app.handle("GET", asset, {})
         assert resp.status == 200, f"Expected 200 for {asset}, got {resp.status}"
@@ -547,6 +556,14 @@ def test_static_assets_and_icons_served(tmp_path):
     refs = re.findall(r'(?:src|href)="([^"]+)"', html)
     for ref in refs:
         assert srv.app.handle("GET", f"/{ref.lstrip('/')}", {}).status == 200
+
+    # the phone keeps every script and style of the page, or none: one that's missing would
+    # leave it on an old page for good
+    worker = (WEB_DIR / "sw.js").read_text(encoding="utf-8")
+    kept = json.loads(re.sub(r",\s*\]", "]", re.search(r"PAGE = (\[.*?\]);", worker, re.S)[1]))
+    assert set(refs) <= set(kept)
+    for name in kept:
+        assert srv.app.handle("GET", f"/{name.removeprefix('./')}", {}).status == 200, name
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js isn't installed")

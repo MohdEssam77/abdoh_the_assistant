@@ -215,7 +215,8 @@ window.Board = {
   },
 };
 
-/* ----- What the menu next to "Codoh" shows (codoh.js appMenu) ----- */
+/* ----- What the menu next to "Codoh" shows (codoh.js appMenu): asked at the start, when the menu
+   opens and after Settings, not all the time (asking starts Tailscale's program, twice) ----- */
 
 async function refreshShellStatus() {
   const [link, phone] = await Promise.all([
@@ -224,6 +225,7 @@ async function refreshShellStatus() {
   ]);
   if (link) App.abdohLink = link;
   if (phone) App.phoneState = phone;
+  if (window.Codoh) window.Codoh.statusChanged();
 }
 
 async function toggleVoice() {
@@ -243,33 +245,50 @@ function openSettings(tab = "ai") {
 }
 window.openCodohSettings = openSettings;
 
-/* ----- Event polling from Python bus ----- */
+/* ----- What happens in Codoh ----- */
 
-async function pollShellEvents() {
-  const events = await call("poll");
-  if (Array.isArray(events)) {
-    for (const entry of events) {
-      const [kind, value] = entry || [];
-      if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
-        window.Codoh.open(value || "");
-      } else if (kind === "call" && window.CodohCall) {
-        window.CodohCall.onEvent(value);
-      } else if (kind === "voice") {
-        App.voiceOn = Boolean(value);
-      } else if (kind === "devices" && window.CodohSettings && window.CodohSettings.onDevices) {
-        window.CodohSettings.onDevices();
-      } else if (kind === "themes") {
-        customThemes(value);
-      } else if (kind === "setting_changed" && value && value.key === "theme") {
-        applyTheme(value.value);
-      } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {
-        window.CodohSettings.onDownload(value);
-      } else if (kind === "update" && window.CodohSettings && window.CodohSettings.onUpdate) {
-        window.CodohSettings.onUpdate(value);
-      }
-    }
+function onShellEvent([kind, value]) {
+  if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
+    window.Codoh.open(value || "");
+  } else if (kind === "call" && window.CodohCall) {
+    window.CodohCall.onEvent(value);
+  } else if (kind === "voice") {
+    App.voiceOn = Boolean(value);
+  } else if (kind === "devices" && window.CodohSettings && window.CodohSettings.onDevices) {
+    window.CodohSettings.onDevices();
+  } else if (kind === "themes") {
+    customThemes(value);
+  } else if (kind === "setting_changed" && value && value.key === "theme") {
+    applyTheme(value.value);
+  } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {
+    window.CodohSettings.onDownload(value);
+  } else if (kind === "update" && window.CodohSettings && window.CodohSettings.onUpdate) {
+    window.CodohSettings.onUpdate(value);
   }
 }
+
+/* The call waits in Codoh until something happens: it's here at once, and a quiet Codoh costs
+   nothing. */
+const EVENTS_WAIT = 20;  // seconds
+let nextListen = 0;
+
+async function listen() {
+  nextListen = 0;
+  let failed = false;
+  try {
+    for (const event of await App.api.poll(EVENTS_WAIT)) {
+      try { onShellEvent(event); } catch (e) { console.error("event", event && event[0], e); }
+    }
+  } catch (e) {
+    console.error("poll", e);
+    failed = true;
+  }
+  nextListen = setTimeout(listen, failed || document.hidden ? 1000 : 60);
+}
+
+document.addEventListener("visibilitychange", () => {  // opened: what came meanwhile, now
+  if (!document.hidden && nextListen) { clearTimeout(nextListen); listen(); }
+});
 
 /* ----- Boot sequence ----- */
 
@@ -322,13 +341,7 @@ async function bootShell() {
   await call("page_shown", "codoh");
   showPage("codoh");
   refreshShellStatus();
-  // a call shows what it hears and says as it happens; otherwise twice a second is enough
-  const pollOn = async () => {
-    try { await pollShellEvents(); } catch (error) { /* the next one */ }
-    setTimeout(pollOn, window.CodohCall && CodohCall.active() ? 120 : 500);
-  };
-  pollOn();
-  setInterval(refreshShellStatus, 10000);
+  listen();
 }
 
 /* A newer Codoh is out: the line under Codoh's name and its menu say so, and Settings → General

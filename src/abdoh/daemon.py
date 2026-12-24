@@ -31,6 +31,9 @@ from abdoh_core.text import utf8
 log = logging.getLogger(__name__)
 
 MIC_RETRY_SECONDS = 5.0
+# No microphone after this many tries: only now and then, as Windows tells when one is plugged in.
+MIC_TRIES = 12
+MIC_REST_SECONDS = 60.0
 # An error while listening that comes back at once is tried again after a growing wait.
 LISTEN_AGAIN_SECONDS = 5.0
 LISTEN_WAIT_MOST = 30.0
@@ -286,6 +289,8 @@ class Daemon:
         self._reopen_mic = threading.Event()  # a new microphone was chosen
         self._listen_fails, self._listen_error = 0, ""  # the same one in a row
         self._listen_failed_at = float("-inf")
+        self._mic_tries = 0  # in a row, without one that works
+        self._mic_error = ""
         self.device_watch = None  # notices new microphones and speakers (audio/devices.py)
         # Reads Windows' devices again; False while a stream is open (reload_portaudio, set in
         # create(): tests never touch the real audio system).
@@ -440,6 +445,7 @@ class Daemon:
 
     def stop(self) -> None:
         self.stop_event.set()
+        self._reopen_mic.set()  # it may be waiting for a microphone
         if self.gpu_speech is not None:
             self.gpu_speech.stop()  # a download continues next time
         if self.model_switch is not None:
@@ -4683,7 +4689,7 @@ class Daemon:
             except MicrophoneError as e:
                 self._mic_problem(e)
                 continue
-            self.mic = mic
+            self.mic, opened = mic, time.monotonic()
             self._new_mic(mic)
             name = getattr(mic, "name", "")
             log.info("Listening for the wake word%s.", f" ({name})" if name else "")
@@ -4698,6 +4704,8 @@ class Daemon:
                     else:
                         self._listen_once(mic)
             except MicrophoneError as e:
+                if time.monotonic() - opened > MIC_REST_SECONDS:
+                    self._mic_tries, self._mic_error = 0, ""  # it worked until now
                 self._mic_problem(e)
             finally:
                 self.mic = None
@@ -4941,9 +4949,16 @@ class Daemon:
     def _mic_problem(self, error: Exception) -> None:
         self._awaiting_answer = False  # too late to answer once the mic is back
         self._devices_stale = True  # unplugged, or the computer slept: devices may be new
-        log.warning("%s. Retrying in %.0f s.", error, self.mic_retry_seconds)
+        self._mic_tries += 1
+        rests = self._mic_tries > MIC_TRIES and self.device_watch is not None
+        if str(error) != self._mic_error:  # said once, not every few seconds all day
+            self._mic_error = str(error)
+            log.warning("%s. Trying again every %.0f s.", error, self.mic_retry_seconds)
+        elif self._mic_tries == MIC_TRIES + 1:
+            log.info("Still no microphone: one that's plugged in is noticed by itself.")
         self.bus.emit("status", "Error: microphone not available, retrying")
-        self.stop_event.wait(self.mic_retry_seconds)
+        # (a new device, or another microphone chosen in Settings, ends the wait)
+        self._reopen_mic.wait(MIC_REST_SECONDS if rests else self.mic_retry_seconds)
 
     def _listening_failed(self, error: Exception) -> None:
         """An unexpected error while listening: tried again at once, but one that keeps coming

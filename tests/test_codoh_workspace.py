@@ -227,14 +227,16 @@ def test_find_repos_and_subfolder_changes_in_non_git_parent(tmp_path):
     assert ch["ok"] is True
     assert ch["active_repo"] == "services/backend"
     assert len(ch["repos"]) == 2
-    assert [f["path"] for f in ch["files"]] == ["server.py"]
+    status = codoh.git_op(str(workspace_root), ch["active_repo"], "status")
+    assert [f["path"] for f in status["unstaged"]] == ["server.py"]
 
     d = codoh.diff(str(workspace_root), "server.py", repo="services/backend")
     assert d["ok"] is True and "+print('v2')" in d["diff"]
 
     # Explicit clean sub-repo selection works too
     ch_a = codoh.changes(str(workspace_root), repo="frontend")
-    assert ch_a["ok"] is True and ch_a["active_repo"] == "frontend" and ch_a["files"] == []
+    assert ch_a["ok"] is True and ch_a["active_repo"] == "frontend"
+    assert not codoh.git_op(str(workspace_root), "frontend", "status")["unstaged"]
 
     # Path traversal in repo parameter is strictly rejected
     bad = codoh.changes(str(workspace_root), repo="../outside")

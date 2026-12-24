@@ -25,6 +25,7 @@ from abdoh.config import Config, load_config
 from abdoh.events import Bus
 from abdoh.settings import RESTART_KEYS, SettingsError, settings_view
 from abdoh.settings import save_settings as _save_settings
+from abdoh_core.page_feed import PageFeed
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ def _mark_from_internet(path: Path) -> None:
         pass
 
 
-class UiState:
+class UiState(PageFeed):
     """What the page shows, kept in Python: a page that (re)loads late still shows it all.
 
     The conversation is today's only: at the first sign of a new day (at 4 in the morning) it is
@@ -89,10 +90,9 @@ class UiState:
     MAILS = 20  # emails kept to show again (story 189)
 
     def __init__(self, today=conversations.today):
+        super().__init__()
         self._today = today
         self._day = today()
-        self._lock = threading.Lock()
-        self._pending: list[tuple[str, object]] = []
         self._status = "Starting..."
         self._claude = ""
         self._wake = ""
@@ -122,7 +122,10 @@ class UiState:
         if today != self._day:
             self._day = today
             self._history.clear()
-            self._pending.append(("clear", None))
+            self._push("clear")
+
+    def _look(self) -> None:
+        self._new_day()  # the page asks all the time: a chat left open clears by itself
 
     def feed(self, kind: str, value) -> None:
         """An event from the daemon (or the app): remember it and queue it for the page."""
@@ -199,19 +202,13 @@ class UiState:
                 self._ai_control = bool(value)
             elif kind == "control_mode":  # live hands-free Control Mode on or off
                 self._control_mode = bool(value)
-            self._pending.append((kind, value))
+            self._push(kind, value)
 
     def mail(self, key: str) -> dict | None:
         """An email shown in the chat, whole (with its HTML), or None."""
         with self._lock:
             shown = self._mails.get(key)
             return dict(shown) if shown else None
-
-    def drain(self) -> list[tuple[str, object]]:
-        with self._lock:
-            self._new_day()  # the page asks often: a chat left open clears at midnight
-            pending, self._pending = self._pending, []
-            return pending
 
     def snapshot_mode(self) -> str:
         with self._lock:
@@ -355,9 +352,13 @@ class AppApi:
             "state": self._state.snapshot(),
         }
 
-    def events(self) -> list:
-        """What happened since the last call, as [kind, value] pairs."""
-        return [[kind, value] for kind, value in self._state.drain()]
+    def events(self, wait: float = 0) -> list:
+        """What happened since the last call, as [kind, value] pairs. When nothing did, it
+        waits for it, `wait` seconds at most."""
+        found = self._state.wait(wait)
+        if found is None:
+            raise SystemExit  # ends this call's thread: its page is gone, nobody hears it
+        return [[kind, value] for kind, value in found]
 
     # ----- talking to Abdoh -----
 

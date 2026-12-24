@@ -1312,15 +1312,28 @@ function handleEvent([kind, value]) {
   for (const page of Object.values(App.pages)) if (page.event) page.event(kind, value);
 }
 
+/* The call waits in Abdoh until something happens: it's here at once, and a quiet Abdoh costs
+   nothing. A flood of events (words as they're said) is taken in turns, fewer in the tray. */
+const EVENTS_WAIT = 20;  // seconds
+let nextPoll = 0;
+
 async function poll() {
+  nextPoll = 0;
+  let failed = false;
   try {
-    const events = await App.api.events();
-    (events || []).forEach(handleEvent);
+    for (const event of await App.api.events(EVENTS_WAIT)) {
+      try { handleEvent(event); } catch (e) { console.error("event", event && event[0], e); }
+    }
   } catch (e) {
     console.error("events", e);
+    failed = true;
   }
-  setTimeout(poll, document.hidden ? 1000 : 150);  // minimized or in the tray: less often
+  nextPoll = setTimeout(poll, failed || document.hidden ? 1000 : 60);
 }
+
+document.addEventListener("visibilitychange", () => {  // opened: what came meanwhile, now
+  if (!document.hidden && nextPoll) { clearTimeout(nextPoll); poll(); }
+});
 
 /* ---------- what you do ---------- */
 

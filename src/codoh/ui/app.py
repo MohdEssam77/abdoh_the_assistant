@@ -35,7 +35,6 @@ WINDOW_TITLE = "Codoh"
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 820
 MIN_SIZE = (820, 560)
-POLL_SECONDS = 0.1
 STATUS_TICK_SECONDS = 1.0
 
 
@@ -62,13 +61,7 @@ def shift_held() -> bool:
 
 def manager_tray_status(manager: CodohManager) -> tuple[str, str]:
     """Compute (status_key, detail) for the tray icon from CodohManager's live chats."""
-    try:
-        state = manager.state()
-    except Exception:
-        return ("idle", "")
-    chats = state.get("chats") or []
-    waiting = sum(1 for c in chats if c.get("waiting"))
-    running = sum(1 for c in chats if c.get("running"))
+    running, waiting = manager.activity()
     if waiting:
         return ("waiting", f"{waiting} waiting for your input")
     if running:
@@ -252,12 +245,12 @@ class CodohWindow:
             self.show()
             self.state.feed("codoh_open", str(value or ""))
         elif kind == "quit":
-            self._quitting.set()
+            self._end()
             self.window.destroy()
             self._stop_assets()
         elif kind == "restart":
             self.restart_requested = True
-            self._quitting.set()
+            self._end()
             self.window.destroy()
             self._stop_assets()
         else:
@@ -296,6 +289,13 @@ class CodohWindow:
                 return items
             items.append(req)
 
+    def _end(self) -> None:
+        """The window closes for good: whatever waits, waits no more."""
+        self._quitting.set()
+        self.state.close()
+        self.manager.let_go()
+        self.bus.wake()
+
     def _pump(self) -> None:
         while not self._quitting.is_set():
             for action, arg in self._drain_requests():
@@ -310,7 +310,9 @@ class CodohWindow:
                     log.exception("Couldn't route Codoh event %r", kind)
             forget_answered(self.window)
             self._sync_tray_status()
-            self._quitting.wait(POLL_SECONDS)
+            self.api.look_at_themes()
+            if not self._quitting.is_set():
+                self.bus.wait(STATUS_TICK_SECONDS)
 
     def _stop_assets(self) -> None:
         assets = getattr(self, "_assets", None)
@@ -330,5 +332,5 @@ class CodohWindow:
                 storage_path=str(STORAGE),
             )
         finally:
-            self._quitting.set()
+            self._end()
             self._stop_assets()

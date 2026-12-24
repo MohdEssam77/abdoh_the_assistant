@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 
+from check_phone_copy import check_phone_copy
 from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
@@ -203,6 +204,15 @@ COUNT_CALLS = """() => {
     api[name].__counted = true;
   }
 }"""
+# Seen from before the click: on a busy computer the spin can be over before the next look at it.
+WATCH_SPIN = """() => {
+  const b = document.querySelector('#cx-insp-refresh');
+  window.__calls = []; window.__spun = false; window.__spins?.disconnect();
+  window.__spins = new MutationObserver(() => {
+    if (b.classList.contains('spinning')) window.__spun = true;
+  });
+  window.__spins.observe(b, { attributes: true, attributeFilter: ['class'] });
+}"""
 REFRESH_ASKS = {  # the tab: what its refresh must ask for again
     "files": ("codoh_tree_many", ""),
     "preview": ("codoh_read_file", ""),
@@ -229,13 +239,10 @@ async def check_refresh(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
                 await page.evaluate(
                     "document.querySelector('#cx-pane-preview .cx-prev-body').scrollTop = 4000"
                 )
-            await page.evaluate("window.__calls = []")
+            await page.evaluate(WATCH_SPIN)
             await page.click("#cx-insp-refresh")
-            spun = await page.evaluate(
-                "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
-            )
             await page.wait_for_timeout(900)
-            calls = await page.evaluate("window.__calls")
+            calls, spun = await page.evaluate("[window.__calls, window.__spun]")
             still = await page.evaluate(
                 "document.querySelector('#cx-insp-refresh').classList.contains('spinning')"
             )
@@ -1370,6 +1377,32 @@ async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return [] if text == want else [f"Codoh: an edited queued message became {text!r}"]
 
 
+async def check_step_output(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A step's long output doesn't come with the chat: opening the step brings it."""
+    found: list[str] = []
+    command = "[data-kind=command]"
+    pages = (
+        ("codoh", "demo-1", 1280, ".cx-output pre", "passed",
+         (f".cx-steps:has({command}) .cx-steps-head", f".cx-tool{command} .cx-tool-head")),
+        ("codoh_phone", "c1", 390, ".pc-output", "no problems",
+         (".pc-tools summary", ".pc-tool:has-text('lint')")),
+    )  # fmt: skip
+    async with gate:
+        for app, chat, wide, output, words, clicks in pages:
+            context = await browser.new_context(viewport={"width": wide, "height": 844})
+            page = await context.new_page()
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(f"{at[app]}?demo&chat={chat}", wait_until="networkidle")
+            for sel in clicks:
+                await page.locator(sel).first.click()
+            await page.wait_for_timeout(300)
+            shown = await page.locator(output).first.inner_text()
+            if words not in shown:
+                found.append(f"{app} shows {shown[:80]!r}")
+            await context.close()
+    return [f"A step's output: {line}" for line in found]
+
+
 async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
     found: list[str] = []
@@ -1451,6 +1484,44 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
         except Exception:
             text = await page.evaluate("document.querySelector('#st-update-row').innerText")
             found.append(f"Codoh: the update row didn't show the download ({text!r})")
+        await context.close()
+    return found
+
+
+ASKED = """() => {
+  window.asked = 0;
+  const real = App.api.phone_state;
+  App.api.phone_state = async () => {
+    asked++;
+    const state = await real();
+    return window.phoneOn ? { ...state, running: true, tailscale: { shared: true } } : state;
+  };
+}"""
+
+
+async def check_menu_status(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What Codoh's menu says about the phone is asked when it opens, not all day: asking starts
+    Tailscale's program, twice."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1450, "height": 900})
+        page = await context.new_page()
+        await page.clock.install()
+        await page.goto(f"{at['codoh']}?demo", wait_until="networkidle")
+        await page.evaluate(ASKED)
+        await page.clock.run_for(65_000)  # over a minute goes by
+        if asked := await page.evaluate("asked"):
+            found.append(f"Codoh asked Tailscale {asked} times in a minute nobody touched it")
+        line = "document.querySelector('.cx-menu small[data-says=phone]')?.textContent || ''"
+        await page.click(".cx-side .cx-app-menu")
+        was = await page.evaluate(line)
+        await page.keyboard.press("Escape")
+        await page.evaluate("window.phoneOn = true")
+        await page.click(".cx-side .cx-app-menu")
+        try:  # turned on meanwhile: the open menu says so, where it is
+            await page.wait_for_function(f"({line}).startsWith('On: your phone')", timeout=5000)
+        except Exception:
+            found.append(f"Codoh's menu still says {await page.evaluate(line)!r} (was {was!r})")
         await context.close()
     return found
 
@@ -1674,14 +1745,17 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_quick_switch,
             check_commit_place,
             check_queue_edit,
+            check_step_output,
             check_cloud_stop,
             check_git_chip,
             check_update_bar,
             check_dialog_cursor,
+            check_menu_status,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
         checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
+        checks += [check_phone_copy(browser, gate)]
         checks += [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
         await browser.close()
