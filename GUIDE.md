@@ -88,8 +88,8 @@ short request is about 2 credits. If Arabic never comes through, the log at debu
 
 Abdoh comes with a trained wake word model (`assets/hey_abdoh.onnx`, an openWakeWord model) for
 **"Hey Abdoh"** and **"Ya Abdoh"** (it listens for the sound, not the
-spelling). Say the wake word and keep talking; what you say after it is the request. In the
-window, the sidebar shows `Wake word: openWakeWord (hey_abdoh)`.
+spelling). Say the wake word and keep talking; what you say after it is the request. (The log
+says which model listens.)
 
 If it misses you, move **Settings → Sensitivity** to the left (`wake_word_threshold`, e.g.
 0.3); if it wakes up by itself, move it right (e.g. 0.6). The log shows every wake-up's score
@@ -527,7 +527,7 @@ cost a little. The board's **Open** and **Show in folder** open it, and "put it 
 on (and the credit left), so without a key it says they need an OpenRouter key and offers a
 drawing or a photo instead.
 
-The window names the AI that answers: the sidebar shows e.g. "ChatGPT: your plan (gpt-5.1)" or
+The window names the AI that answers: Settings → AI shows e.g. "ChatGPT: your plan (gpt-5.1)" or
 "Gemini: OpenRouter (google/gemini-2.5-flash)", and Permissions, Memory and the Catalog say
 "ChatGPT" or "Gemini" where they used to say Claude. Features only Claude has (files, Gmail and
 Calendar, Codoh) still say Claude.
@@ -1314,6 +1314,8 @@ These work instantly, without Claude (your own commands still come first):
   survive a restart, and one that was due while the computer slept rings when it wakes. A
   reminder set here also comes to your paired phones as a notification (Settings → Phone,
   **Reminders on my phone too**).
+- **Wake-up calls**: "wake me up at 7 every weekday" (see [Wake-up calls](#wake-up-calls)), and
+  "remind me to take my pills at 9, and don't let go".
 - **Notes**: "take a note: the door code is 4471", "read my notes", "open my notes" (they're
   lines in `notes.txt` in Abdoh's data folder)
 - **Volume**: "set the volume to 70 percent", "volume up", "turn it down", "mute", "unmute",
@@ -1390,6 +1392,56 @@ working version. Check your commands without speaking:
 python -m abdoh list-commands
 python -m abdoh test-command "good morning abdoh"
 ```
+
+### Wake-up calls
+
+"Wake me up at 7 and don't stop until I'm up." Abdoh rings and speaks, waits for your answer, and
+calls again a minute later, a little louder each time. Set one by voice or text, with **Wake-up** at
+the top of Home, or on the phone in Controls → **Wake-up calls**.
+
+- **What stops it**: "I'm up", "I'm awake" or "okay, stop" in any language Abdoh listens to, the
+  **I'm up** button in the window or on the phone, the hotkey, Stop, or answering the call on the
+  phone and talking. A mumble or the television doesn't: Abdoh asks "Are you up?". Answered in one
+  place, it stops in all.
+- **Once you're up** it does what you chose: "play some music", "the weather and my day", "work mode",
+  "just talk", anything you could ask for, several with "and then". The first time it asks; the answer
+  becomes the usual one. What can't work (a mode that doesn't exist) it says when you set it. What
+  needs your yes, like sending a message, still asks for it in the morning.
+- **Snooze**: "ten more minutes", or a button, unless you said "no snooze".
+- **"Make sure I'm up"**: five minutes later it asks once more, and starts again without an answer.
+- **Reminders can hold on too**: "remind me to take my pills at 9, and don't let go".
+- **Change it**: "don't wake me up tomorrow" (one that repeats is skipped once), "cancel my wake-up
+  call at 8", "what wake-up calls are set?". The pause between two calls, when it gives up (30 minutes,
+  then it says so in the chat) and where it calls are under **More** in the form.
+- **The computer has to be on.** When you set one, Abdoh says if it's on battery, would go to sleep
+  before then, or has its sound off, and offers to keep it awake (leave the lid open). It also asks
+  Windows to wake the computer, but many laptops have that switched off (Power Options → Sleep →
+  Allow wake timers). A call missed by a sleeping computer is said when it's back. A quiet or muted
+  speaker is turned up for the call and put back after it.
+- **On the phone**, the open app rings like a call. Closed, it gets a notification every round, and a tap
+  opens the call: a web app can't ring like a phone call. On silent, or in a Sleep or Do Not Disturb
+  mode, a notification may make no sound.
+- It isn't made for emergencies: don't rely on it alone. They're kept in `wakeups.json` in Abdoh's data
+  folder, and a restart in the middle goes on calling.
+
+### Your layout
+
+**Customize** (at the bottom of the sidebar, on Home, and on each page) turns on arranging: drag a row
+by its grip, or use the arrows, and hide it with the eye. Keyboard: Space picks a row up, the arrows
+move it, Space drops it. Every change is saved at once; **Undo** and **Reset** take it back. You can
+arrange the sidebar and the page Abdoh opens on, the buttons at the top of Home and its suggestions,
+the cards of Settings, Browser, Connectors, Modes, Memory and Permissions, and your own modes,
+commands, roles and lamps. The phone's Controls have the same button, for that phone only.
+
+What's hidden still works, by voice and from the Catalog, and **Show** at the bottom of its page brings
+it back. Home and Settings always stay. By voice: "put Modes above Browser", "hide the Lamps page",
+"what have I hidden?", "undo that".
+
+**Codoh** has it too (Settings → Customize → Arrange it yourself, or ⋯ → **Customize this bar** beside the
+message): the chat's header, the side panel's tabs, and the buttons at the message, where what you
+hide moves into the ⋯ menu. Pin projects and chats to keep them on top, and choose **My order** for the
+projects. On a call or through Abdoh: "hide the Run button in Codoh", "pin this chat". Your layout is
+applied first and mods after it, so a mod wins. It's kept in `layout.json` in each app's data folder.
 
 ### Smart lamps
 
@@ -2132,6 +2184,8 @@ reached at all (the app closed and notifications off), it rings on the computer 
 it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
 reminders** lists what's running and when it rings, each with **Cancel**.
 
+**Wake-up calls** ring on the phone too: see [Wake-up calls](#wake-up-calls).
+
 **Find my phone.** Say "ring my phone", "where's my phone?" or "find my phone" to Abdoh on the
 computer (it works without an AI too). With Abdoh's app open on the phone, it rings loudly
 again and again until you tap **Stop** (2 minutes at most). With the app closed, the phone gets
@@ -2671,6 +2725,9 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
 [SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
 
 ## Known issues
+
+- **Wake-up calls are tried with a made-up clock, phone and microphone so far**, not yet on a real
+  morning, nor with a locked iPhone in silent or Sleep mode.
 
 - WhatsApp Web and Telegram Web change their pages now and then. Abdoh reads them with a few
   page scripts (`abdoh/chat_apps/whatsapp_web.py`, `telegram_web.py`), checked against saved
