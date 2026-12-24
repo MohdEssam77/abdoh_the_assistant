@@ -197,7 +197,9 @@ def test_not_in_the_middle_of_a_merge(tmp_path):
     git(here, "checkout", "-q", "main")
     (here / "app.py").write_text("b\n")
     git(here, "commit", "-qam", "b")
-    subprocess.run(["git", "-C", str(here), "merge", "other"], capture_output=True)
+    with pytest.raises(AssertionError):  # it stops at the conflict
+        git(here, "merge", "other")
+    assert (here / ".git" / "MERGE_HEAD").exists()
     assert "a merge" in parcel.look(here)["why_not"]
     with pytest.raises(parcel.ParcelError):
         send(here, tmp_path)
