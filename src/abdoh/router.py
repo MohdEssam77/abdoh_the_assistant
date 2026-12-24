@@ -468,7 +468,7 @@ class Router:
         self.on_show_screen: Callable[[str], None] = lambda why: None  # ACTION show_screen
         # ACTION setting: "" when it was changed, else what to say (why it couldn't).
         self.on_setting: Callable[[str], str] = lambda arg: "I can't change my settings here."
-        # ACTION send_file: "" when it went to the phone, else what to say (why it couldn't).
+        # ACTION send_file: "" when it went to your phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
         # ACTION save_picture: "" when the latest AI picture was copied there, else why not
         self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
@@ -1584,9 +1584,8 @@ class Router:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
         if BOARD_PDF not in allowed:
             allowed.append(BOARD_PDF)  # what the chat (or the phone's board) shows, as a PDF
-        if self.phone:
-            if self.cfg.claude.allow_files:
-                allowed.append(SEND_FILE)  # ... and files from where Claude may work
+        if self.cfg.claude.allow_files:
+            allowed.append(SEND_FILE)  # to your phone, asked there or here: where it may work
         if self.codoh_bridge is not None:
             allowed.append(CODOH)
             allowed.append(CODOH_STATE)  # once, like the log

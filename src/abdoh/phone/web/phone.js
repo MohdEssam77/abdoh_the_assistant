@@ -310,7 +310,7 @@ async function load() {
   $("#messages").replaceChildren();
   // Pictures and files sent to this phone, each where it fell in the conversation ("line":
   // how many lines came before it today; the first line shown is number first_line).
-  const media = (state.media || []).filter((m) => m.for === S.me || m.type === "board");
+  const media = (state.media || []).filter((m) => m.for === S.me || m.type === "board" || (m.type === "file" && !m.for));
   board.cards = state.board || [];
   board.seen = new Set(board.cards.map((c) => c.id));
   App.boardPictures = state.pictures || {};
@@ -395,7 +395,8 @@ function take(event) {
     case "step": if (event.for === S.me) addStep(event.text || ""); break;
     case "note": if (event.for === S.me) { note(event.text || ""); scrollDown(); if (board.pdf && /PDF/.test(event.text || "")) board.pdf = false; } break;
     case "image":
-    case "file": if (event.for === S.me) { addMedia(event); scrollDown(true); boardPdfCame(event); } break;
+    case "file": if (event.for === S.me || !event.for) {  // (no phone named: asked for at the computer)
+      addMedia(event); scrollDown(true); boardPdfCame(event); } break;
     case "board": takeBoard(event.card || null); break;
     case "setting":
       if (event.key === "theme" && event.value) applyPhoneTheme(event.value);

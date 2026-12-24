@@ -79,10 +79,12 @@ class MediaStore:
             for key in keys:
                 self._items.pop(key, None)
 
-    def add_file(self, path: Path) -> str:
+    def add_file(self, path: Path, lasting: bool = False) -> str:
+        """`lasting`: no hour's limit (only its place is kept, never a copy)."""
         path = Path(path)
         size = path.stat().st_size
-        return self._add(Media(file_type(path.name), name=path.name, path=path, size=size))
+        kind = file_type(path.name)
+        return self._add(Media(kind, name=path.name, path=path, size=size, lasting=lasting))
 
     def _add(self, media: Media) -> str:
         key = secrets.token_hex(16)

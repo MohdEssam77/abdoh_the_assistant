@@ -504,7 +504,8 @@ ACTION save_picture: desktop
 (or downloads, or pictures) and say you're putting it there.
 """
 # ... and files, when Claude may work with them.
-PHONE_FILES = """To give them a file from the computer (a document, a photo, a PDF they ask for), \
+PHONE_FILES = """To give them a file from the computer on their phone (a document, a photo, a PDF \
+they ask for), also when they ask at the computer ("send that photo to my phone"), \
 find it (look through their files if you need to), then write the line
 ACTION send_file: <the file's full path>
 one line per file, and say in a few words what you sent: their phone gets it to open or \

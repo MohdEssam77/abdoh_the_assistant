@@ -1792,17 +1792,26 @@ class Daemon:
         return {"ok": True, "text": text, "restart": knob.restart}
 
     def _send_file(self, arg: str) -> str:
-        """Claude: ACTION send_file (only for the phone): "" when it went, else why not."""
-        from abdoh.phone.files import FileProblem, file_to_send
+        """Claude: ACTION send_file: to the phone that asked, or to the user's phones when they
+        asked here ("send that photo to my phone"). "" when it went, else why not."""
+        from abdoh.phone.files import NO_PHONE, WAITS_THERE, FileProblem, file_to_send
 
+        here = not getattr(self.router, "phone", False)
+        service = self.phone
+        if here and (service is None or not service.phones.own()):
+            return NO_PHONE
         try:
             path = file_to_send(arg, self.cfg)
         except FileProblem as e:
             log.info("Didn't send %r to the phone: %s", arg, e)
             return str(e)
         log.info("Sending a file to the phone: %s", path.name)
-        self.bus.emit("phone_file", {"path": str(path)})
-        return ""
+        if not here:
+            self.bus.emit("phone_file", {"path": str(path)})
+            return ""
+        reachable = service.hub.reachable()
+        self.bus.emit("phone_file", {"path": str(path), "everyone": True})
+        return "" if reachable else WAITS_THERE
 
     def _clipboard_text(self) -> str:
         computer = getattr(self.router, "computer", None)

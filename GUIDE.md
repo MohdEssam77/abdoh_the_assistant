@@ -1994,7 +1994,9 @@ itself, and **Follow** goes with it: "go to the middle screen" moves the picture
 **Files, both ways.** "Find my CV and send it to me": Abdoh looks for it and sends it, and the
 phone gets a card with **Open** (the phone's own viewer) and **Save to phone** (the phone's
 share sheet: **Save to Files**, Photos, or an app). It only sends files from the folders it may work in (Settings → AI), never Abdoh's
-own, at most 1 GB; the link works for an hour. The other way, the paperclip next to the text box
+own, at most 1 GB; the link works for an hour. At the computer it works too: "send that photo to
+my phone" puts the card on your phone with a notification, and it stays there until the day's
+chat is cleared. The other way, the paperclip next to the text box
 sends a photo or a file to the computer (into `Downloads\From your phone`, 100 MB at most). It
 goes with your next message, typed or said: "what's in this photo?", "put this on the board and
 explain it", "save it to my desktop". Sent with no words, it's only kept there (Abdoh says where,

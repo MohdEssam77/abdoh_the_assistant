@@ -3,10 +3,11 @@
 import io
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_daemon import StubRouter, make_daemon
-from test_phone import Recorder, call, make_app, make_hub, paired
+from test_phone import Clock, Recorder, call, make_app, make_hub, paired
 from test_router import FakeAct, FakeBrain, text_of
 
 from abdoh.commands.registry import CommandRegistry
@@ -26,6 +27,7 @@ from abdoh.phone.files import (
     upload_folder,
 )
 from abdoh.phone.hub import PhoneGone
+from abdoh.phone.media import MediaStore
 from abdoh.router import FROM_PHONE, Router
 
 
@@ -213,7 +215,7 @@ def router_for(tmp_path):
     return Router(Config(app_dir=tmp_path), CommandRegistry(path), act=FakeAct())
 
 
-def test_claude_sends_a_file_to_the_phone_only(tmp_path):
+def test_claude_sends_a_file_to_the_phone_from_there_and_from_here(tmp_path):
     router = router_for(tmp_path)
     sent = []
     router.on_send_file = lambda path: sent.append(path) or ""
@@ -222,9 +224,13 @@ def test_claude_sends_a_file_to_the_phone_only(tmp_path):
     assert text_of(router.handle("send me my cv")) == "Sent it."
     assert sent == ["C:/Users/me/CV.pdf"]
     router.phone = False
-    router.brain = FakeBrain(["ACTION send_file: C:/Users/me/CV.pdf\n", "Sure."])
-    text_of(router.handle("send me my cv"))
-    assert sent == ["C:/Users/me/CV.pdf"]  # at the laptop: no such action
+    router.brain = FakeBrain(["ACTION send_file: C:/Users/me/cat.png\n", "It's on its way."])
+    assert text_of(router.handle("send that photo to my phone")) == "It's on its way."
+    assert sent == ["C:/Users/me/CV.pdf", "C:/Users/me/cat.png"]
+    router.cfg.claude.allow_files = False
+    router.brain = FakeBrain(["ACTION send_file: C:/Users/me/cat.png\n", "Sent."])
+    assert text_of(router.handle("send that photo to my phone")) != "Sent."
+    assert len(sent) == 2
 
 
 def test_a_file_that_cant_go_is_said(tmp_path):
@@ -255,9 +261,55 @@ def test_the_daemon_sends_a_checked_file(tmp_path, monkeypatch):
     import abdoh.phone.files as files
 
     monkeypatch.setattr(files, "roots", lambda cfg, home=None, folders=None: [tmp_path])
+    daemon.router.phone = True
     assert daemon._send_file(str(cv)) == ""
     assert seen.of("phone_file") == [{"path": str(cv.resolve())}]
     assert daemon._send_file(str(tmp_path / "nope.pdf")) == NOT_FOUND
+
+
+def test_a_file_asked_for_at_the_computer_goes_to_your_phones(tmp_path, monkeypatch):
+    bus = Bus(ui_attached=False)
+    seen = Recorder(bus)
+    daemon = make_daemon(StubRouter([]), bus=bus)
+    photo = tmp_path / "cat.png"
+    photo.write_bytes(b"png")
+    import abdoh.phone.files as files
+
+    monkeypatch.setattr(files, "roots", lambda cfg, home=None, folders=None: [tmp_path])
+    assert daemon._send_file(str(photo)) == files.NO_PHONE  # no phone at all
+    paired_phones, open_now = [], [True]
+    daemon.phone = SimpleNamespace(
+        phones=SimpleNamespace(own=lambda: paired_phones),
+        hub=SimpleNamespace(reachable=lambda: open_now[0]),
+    )
+    assert daemon._send_file(str(photo)) == files.NO_PHONE and not seen.of("phone_file")
+    paired_phones.append({"id": "p1"})
+    assert daemon._send_file(str(photo)) == ""
+    assert seen.of("phone_file") == [{"path": str(photo.resolve()), "everyone": True}]
+    open_now[0] = False  # it's there, but nothing tells you: Abdoh does
+    assert daemon._send_file(str(photo)) == files.WAITS_THERE
+    assert len(seen.of("phone_file")) == 2
+
+
+def test_a_file_from_the_computer_waits_for_the_phone_all_day(tmp_path):
+    clock, told = Clock(), []
+    push = SimpleNamespace(
+        phones=SimpleNamespace(list=lambda: [{"id": "p1"}, {"id": "shortcut"}]),
+        has=lambda phone: phone == "p1",
+        send=lambda phone, message, urgency: told.append((phone, message["body"])) or True,
+    )
+    bus, hub = make_hub(clock=clock, push=push)
+    hub.media = MediaStore(clock=clock)
+    photo = tmp_path / "cat.png"
+    photo.write_bytes(b"png")
+    hub.ask("what's the time?", phone="p2")  # another phone asked something before
+    hub.take("phone_file", {"path": str(photo), "everyone": True})
+    event = hub.events(0, wait=0)["events"][-1]
+    assert (event["type"], event["for"]) == ("file", "") and told == [("p1", "cat.png")]
+    clock.now += 5 * 3600
+    assert [m["id"] for m in hub.state()["media"]] == [event["id"]]
+    hub.take("chat_clear", None)
+    assert hub.media.get(event["id"]) is None
 
 
 def test_the_phone_gets_a_card_for_the_file(tmp_path):

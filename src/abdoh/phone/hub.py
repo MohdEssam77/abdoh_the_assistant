@@ -216,6 +216,7 @@ class PhoneHub:
         self._history: deque[str] = deque(lines, maxlen=HISTORY)
         self._lines = len(self._history)  # so far: where a picture or file falls
         self._shown: deque[dict] = deque(maxlen=SHOWN)  # pictures and files sent today
+        self._file_keys: list[str] = []  # files sent from the computer, for the day
         self._board: list[dict] = []  # the board's cards: {id, text} (story 150)
         self._board_keys: list[str] = []  # its pictures' links (kept as long as it is)
         self._pictures: dict[str, dict] = {}  # its pictures, by what they show
@@ -450,19 +451,28 @@ class PhoneHub:
                 self._add({"type": "board_picture", "picture": picture})
         elif kind == "phone_file":  # {"path"}: a file Claude sent (ACTION send_file), checked
             path = Path(str((value or {}).get("path") or ""))
+            everyone = bool((value or {}).get("everyone"))  # asked for at the computer
             try:
-                key = self.media.add_file(path)
+                # you may open the phone hours after you asked: until the day's chat is cleared
+                key = self.media.add_file(path, lasting=everyone)
             except OSError:
                 log.warning("The file for the phone is gone: %s", path)
                 return
             found = self.media.get(key)
             card = {"type": "file", "id": key, "name": found.name, "size": found.size,
                     "kind": file_kind(found.type)}  # fmt: skip
+            told = {"title": "Abdoh sent you a file", "body": found.name, "tag": "file",
+                    "open": "chat"}  # fmt: skip
+            if everyone:
+                self._file_keys.append(key)
+                self._show(card, everyone=True)
+                for phone in self._own_phones():
+                    self.notify(phone, told, "high")
+                return
             phone = str((value or {}).get("for") or "") or self._asker
             self._show(card, phone)
             if not (self._in_turn and phone == self._asker):  # else its answer says so
-                self.notify(phone, {"title": "Abdoh sent you a file", "body": found.name,
-                                    "tag": "file", "open": "chat"})  # fmt: skip
+                self.notify(phone, told)
 
     def _new_day(self) -> None:
         today = self._today()
@@ -475,6 +485,8 @@ class PhoneHub:
             self._history.clear()
             self._lines = 0
             self._shown.clear()
+            self.media.forget(self._file_keys)
+            self._file_keys = []
         self._add({"type": "clear"})
 
     def _turn_starts(self, text: str) -> None:
@@ -487,6 +499,10 @@ class PhoneHub:
                 self._answer, self._questioned = "", False
                 self._turn_waiter = waiter
                 break
+
+    def reachable(self) -> bool:
+        """Does a phone hear at once that something came (its app is open, or notifications)?"""
+        return bool(self._own_phones())
 
     def _own_phones(self) -> list[str]:
         """The paired phones that can receive notices: notifications on, or the app open (a
@@ -544,11 +560,11 @@ class PhoneHub:
             self._pictures[what] = picture
         return picture
 
-    def _show(self, event: dict, phone: str = "") -> None:
-        """A picture or a file for the phone that asked (or `phone`): sent now, and kept with
-        where it falls in the conversation, for a page that opens later."""
+    def _show(self, event: dict, phone: str = "", everyone: bool = False) -> None:
+        """A picture or a file for the phone that asked (or `phone`, or `everyone`): sent now,
+        and kept with where it falls in the conversation, for a page that opens later."""
         self._new_day()
-        event = {**event, "for": phone or self._asker}
+        event = {**event, "for": "" if everyone else phone or self._asker}
         with self._cond:
             self._shown.append({**event, "line": self._lines})
         self._add(event)
