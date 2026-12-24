@@ -116,6 +116,7 @@ class UiState(PageFeed):
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
         self._watching: list[dict] = []  # things Abdoh keeps an eye on (story 191)
         self._away: dict | None = None  # an away period (story 323)
+        self._wake_call: dict | None = None  # the wake-up call that's ringing (story 344B)
 
     def _new_day(self) -> None:
         """Called with the lock held: a new day starts with an empty conversation."""
@@ -177,6 +178,8 @@ class UiState(PageFeed):
                 kind = "clear"
             elif kind == "watching":
                 self._watching = [dict(w) for w in value or []]
+            elif kind == "wake_call":  # a wake-up call that's ringing, or None
+                self._wake_call = dict(value) if value else None
             elif kind == "away":
                 self._away = dict(value) if value else None
             elif kind == "jobs":
@@ -222,6 +225,7 @@ class UiState(PageFeed):
                 "jobs": [dict(j) for j in self._jobs],
                 "watching": [dict(w) for w in self._watching],
                 "away": dict(self._away) if self._away else None,
+                "wake_call": dict(self._wake_call) if self._wake_call else None,
                 "remote": dict(self._remote) if self._remote else None,
                 "ai_control": self._ai_control,
                 "control_mode": self._control_mode,
@@ -1348,6 +1352,13 @@ class AppApi:
 
         choices = CONNECTOR_SCHEDULE_CHOICES if connector else SCHEDULE_CHOICES
         return [{"value": v, "label": label} for v, label in choices]
+
+    def wakeup(self, what, wakeup_id="", fields=None) -> dict:
+        """Wake-up calls: the list, a new or changed one, "I'm up", ... (WakeCalls.do)."""
+        wake = getattr(self._daemon, "wake", None)
+        if wake is None:
+            return {"ok": False, "error": "Wake-up calls aren't available right now."}
+        return wake.do(str(what or ""), str(wakeup_id or ""), dict(fields or {}))
 
     def routine_edit(self, routine_id, changes=None) -> dict:
         """Change a routine's name, what it watches, schedule, notes or downloads folder."""

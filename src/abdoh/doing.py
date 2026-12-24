@@ -77,6 +77,7 @@ ACTIONS = {
     "brightness": "Brightness: {arg}%",
     "app_volume": "Volume of {arg}",
     "remind": "Reminder: {arg}",
+    "wake_up": "Wake-up call: {arg}",
     "note": "Note added: {arg}",
     "mode": "Mode: {arg}",
     "displays": "Screens: {arg}",

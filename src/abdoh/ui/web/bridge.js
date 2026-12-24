@@ -9,6 +9,24 @@ const Bridge = (() => {
     const queue = [];
     const push = (kind, value) => queue.push([kind, value]);
     // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
+    const DEMO_WAKE = (() => {
+      const soon = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+      const usual = { days: [], then: [], where: "both", snooze: true, check: false, give_up: 30, pause: 60, awake: false, state: "set", text: "", date: soon };
+      let items = [{ ...usual, id: "w1", clock: "07:00", days: [0, 1, 2, 3, 4], then: ["Play some music", "Tell me the weather and my day"], check: true },
+        { ...usual, id: "w2", clock: "21:30", text: "take your pills", snooze: false }];
+      return async (what, id = "", fields = {}) => {
+        if (what === "list") return { ok: true, items, usual: ["Play some music"], phones: 1 };
+        if (what === "cancel") items = items.filter((i) => i.id !== id);
+        if (what === "skip") return { ok: true, said: "Okay, I'll skip that one." };
+        if (what === "save") {
+          const old = items.find((i) => i.id === id);
+          const item = { ...usual, id: `w${Date.now()}`, ...old, ...fields };
+          items = [...items.filter((i) => i !== old), item];
+          return { ok: true, id: item.id, said: `I'll call you at ${item.clock}.`, notes: old ? [] : ["The sound is off or low: I'll turn it up for the call and back afterwards."], sleeps: !old };
+        }
+        return { ok: true };
+      };
+    })();
     let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
     let paused = false;
     let demoControl = false;
@@ -380,7 +398,7 @@ const Bridge = (() => {
       },
       boot: async () => ({
         layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, wake_call: params.get("demo") === "wake" ? { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false } : null, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async (wait) => {  // as the app does: it waits until there's something
         for (const end = Date.now() + (wait || 0) * 1000; !queue.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
@@ -411,6 +429,7 @@ const Bridge = (() => {
         "<p><img alt='Our logo' src='https://example.com/logo.png' width='120' height='30'></p><a href='https://example.com/booking' style='display:inline-block;background:#1a73e8;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none'>Manage booking</a></div></div></body></html>",
       mail_attachment: async (key, index, how) => ({ ok: true, name: "boarding-pass.pdf" }),
       stop_watch_for: async (id) => { demoWatching = demoWatching.filter((w) => w.id !== id); push("watching", demoWatching); },
+      wakeup: DEMO_WAKE,
       dismiss_job: async (id) => { demoJobs = demoJobs.filter((j) => j.id !== id); push("jobs", demoJobs); },
       stop_job: async (id) => { demoJobs = demoJobs.map((j) => (j.id === id ? { ...j, status: "stopped" } : j)); push("jobs", demoJobs); setTimeout(() => { demoJobs = demoJobs.filter((j) => j.id !== id); push("jobs", demoJobs); }, 60000); },
       stop_phone_remote: async () => push("remote_control", { on: false }),
@@ -878,6 +897,7 @@ const Bridge = (() => {
         health: {}, order: null, present: null, openrouter_model: null, backend: "auto", using: null, connected: false,
         chatgpt: { connected: false, email: null, plan_usage: false, model: null }, summary: "Not connected." }),
       connectors: async () => ({ available: false, reason: "Connectors need Claude Code (your Claude account)." }),
+      wakeup: async () => ({ ok: true, items: [], usual: null, phones: 0 }),
       browser_status: async () => ({ enabled: false, interactive_open: false, busy: false, channel: "msedge", sites: 0 }),
       browser_sites: async () => [],
       routines_list: async () => [],

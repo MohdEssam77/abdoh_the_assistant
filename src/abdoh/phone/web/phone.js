@@ -216,7 +216,7 @@ function unpaired(message = "This phone isn't paired any more. Pair it again to 
 
 /* What can lie over the conversation, and the button that closes it: for the phone's Back
    (back.js). A call goes to the bar on top; an alarm or someone calling isn't answered by it. */
-const LAYERS = { menu: "menu-close", controls: "controls-close", live: "live-close", viewer: "viewer-close",
+const LAYERS = { menu: "menu-close", wakeups: "wakeups-close", controls: "controls-close", live: "live-close", viewer: "viewer-close",
   "board-view": "board-close", "settings-view": "settings-close", "siri-view": "siri-close", clip: "clip-close",
   camera: "camera-close", call: "call-min", "speaker-sheet": "speaker-close", incoming: "", alarm: "" };
 
@@ -257,7 +257,7 @@ function openFrom(data) {
   if (params.has("open")) history.replaceState(history.state, "", location.pathname + (DEMO ? "?demo" : ""));
   stopAlarm(); // a timer's notification: it rang there
   if (data.open === "find") toast("Found it");
-  for (const sheet of ["#menu", "#controls", "#clip"]) $(sheet).hidden = true;
+  for (const sheet of ["#menu", "#controls", "#clip", "#wakeups"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
   if (prefs.open) closeSettings();
@@ -268,7 +268,7 @@ function openFrom(data) {
    way or being said, or anything open over the conversation. */
 function occupied() {
   return Boolean($("#text").value.trim() || S.attached || S.pending.length || S.answered < S.asked
-    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || alarm.stop
+    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.stop
     || document.querySelector(".sheet-back:not([hidden]), .viewer:not([hidden]), .codoh-view:not([hidden]), .board-view:not([hidden]), #question:not([hidden])"));
 }
 
@@ -327,6 +327,7 @@ async function load() {
   setAi(state.ai || {});
   setMode(state.mode || "");
   setAway(state.away || null);
+  wakeCall(state.wake || null);
   if (state.theme) applyPhoneTheme(state.theme);
   S.status = state.status || "";
   online(true);
@@ -406,6 +407,7 @@ function take(event) {
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
     case "ring": if (event.for === S.me) ringPhone(event); break;
     case "call": if (event.for === S.me) incomingCall(event); break;
+    case "wake": wakeCall(event.call || null); break;
     case "remote": if (event.for === S.me && remote.on) controlOff(false, event.text || ""); break;
     case "board_picture": takePicture(event.picture || {}); break;
     default: break;
@@ -649,7 +651,8 @@ function ringPhone(event) {
 const incoming = { event: null, until: 0 };
 
 function incomingCall(event) {
-  if (call.on || incoming.event) return callAnswer("missed", event); // busy: ask in the chat
+  if (call.on || incoming.event || wake.call) return callAnswer("missed", event); // busy: ask in the chat
+  $("#incoming-title").textContent = "Abdoh is calling";
   incoming.event = event;
   incoming.until = Date.now() + Math.min(Number(event.seconds) || 30, 60) * 1000;
   $("#incoming-text").textContent = event.text || "Some apps are already open.";
@@ -663,6 +666,65 @@ function incomingCall(event) {
   };
   again();
   alarm.again = setInterval(again, 8000);
+}
+
+/* A wake-up call (ABDOH_EPIC_26.md, story 344B): every round rings again, until you're up here or
+   anywhere else (null). Answer: a call, and you just talk. */
+const wake = { call: null, sheet: null };
+
+function wakeCall(event) {
+  const was = wake.call;
+  wake.call = event;
+  for (const [id, off] of [["decline", !!event], ["up", !event], ["snooze", !event || !event.snooze || event.check]]) $(`#incoming-${id}`).hidden = off;
+  $("#incoming").toggleAttribute("data-wake", !!event);
+  if (!event) {
+    if (was) { stopAlarmSound(); $("#incoming").hidden = true; }
+    return;
+  }
+  if (incoming.event) endIncoming("missed"); // someone's question can wait
+  $("#incoming-title").textContent = event.check ? "Still up?" : event.title === "Wake-up call" ? "Abdoh is calling" : event.title;
+  $("#incoming-text").textContent = event.text || "";
+  $("#incoming").hidden = false;
+  stopAlarmSound();
+  const until = Date.now() + 20000;
+  const again = () => {
+    if (!wake.call || Date.now() >= until) return stopAlarmSound();
+    if (!call.on) alarmSound(event.round > 1);
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([900, 600, 900]);
+  };
+  again();
+  alarm.again = setInterval(again, 8000);
+}
+
+async function wakeAnswer(what) {
+  const event = wake.call;
+  if (!event) return;
+  wakeCall(null);
+  if (what === "hold") $("#incoming-title").textContent = "Abdoh is calling";
+  try {
+    const got = await api("POST", "/api/wake", { do: what });
+    if (!got.ok) return toast(got.error || "It isn't calling any more.");
+  } catch (error) {
+    if (error instanceof Unpaired) return unpaired();
+    toast("Can't reach your computer right now. It keeps calling.");
+    return wakeCall(event);
+  }
+  if (what === "snooze") toast("10 more minutes");
+  if (what === "up") toast("Good morning");
+  if (what !== "hold" || call.on) return;
+  await startCall();
+  if (!call.on) return;
+  bubble("abdoh", event.text);
+  scrollDown(true);
+  call.state = "speaking"; // its words first, then your turn
+  play({ text: event.text, audio: event.audio, for: S.me });
+}
+
+function openWakeUps() {
+  $("#controls").hidden = true;
+  $("#wakeups").hidden = false;
+  wake.sheet = WakeUps.mount($("#wakeups-body"), {
+    go: (what, id, fields) => api("POST", "/api/wake", { do: what, id, fields }), said: (text) => { if (text) toast(text); } });
 }
 
 function endIncoming(outcome) {
@@ -679,6 +741,7 @@ function callAnswer(outcome, event) {
 }
 
 async function answerIncoming() {
+  if (wake.call) return wakeAnswer("hold");
   const event = incoming.event;
   if (!event) return;
   endIncoming("answered");
@@ -741,18 +804,19 @@ function alarmRow(item) {
   const left = ms < 60000 ? "in under a minute" : minutes < 60 ? `in ${minutes} min`
     : `in ${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
   const at = new Date(item.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const title = item.text.charAt(0).toUpperCase() + item.text.slice(1);
-  const where = item.phone === S.me ? "rings on this phone" : item.phone ? "rings on another phone" : "rings on the computer";
+  const name = { reminder: "Reminder", wakeup: "Wake-up call" }[item.kind] || "Timer";
+  const title = item.text ? item.text.charAt(0).toUpperCase() + item.text.slice(1) : name;
+  const where = item.kind === "wakeup" ? { both: "computer and phone", computer: "on the computer", phone: "on your phones" }[item.where] : item.phone === S.me ? "rings on this phone" : item.phone ? "rings on another phone" : "rings on the computer";
   const row = el("div", { class: "alarm-row" },
     el("span", { class: "alarm-icon small", html: ALARM_ICON, "aria-hidden": "true" }),
     el("span", { class: "alarm-about" }, el("b", {}, title),
-      el("small", {}, `${item.kind === "reminder" ? "Reminder" : "Timer"} · ${at}, ${left} · ${where}`)));
+      el("small", {}, `${name} · ${at}, ${left} · ${where}`)));
   const cancel = el("button", { class: "pill", type: "button", "aria-label": `Cancel: ${title}` }, "Cancel");
   cancel.addEventListener("click", async () => {
     cancel.disabled = true;
     try {
       await api("POST", "/api/control", { kind: "cancel", value: item.id });
-      toast(item.kind === "reminder" ? "Reminder cancelled" : "Timer cancelled");
+      toast(`${name} cancelled`);
     } catch (error) {
       if (error instanceof Unpaired) return unpaired();
       toast(error.shown ? error.message : "Can't reach your computer right now.");
@@ -3356,7 +3420,7 @@ async function openControls() {
 /* The controls in your order, on this phone only (a phone is used differently from the computer).
    Modes, commands and lamps come in the order you chose on the computer. */
 const CONTROLS = [["music", "Music"], ["volume", "Volume"], ["modes", "Modes"], ["commands", "Your commands"], ["lamps", "Lamps"],
-  ["alarms", "Timers and reminders"], ["clipboard", "Clipboard"], ["screen", "See the screen"], ["lock", "Lock the computer"]];
+  ["alarms", "Timers and reminders"], ["wakeup", "Wake-up calls"], ["clipboard", "Clipboard"], ["screen", "See the screen"], ["lock", "Lock the computer"]];
 
 function setupLayout() {
   const key = "abdoh.layout";
@@ -3420,6 +3484,11 @@ function setupControls() {
   $("#alarm-stop").addEventListener("click", stopAlarm);
   $("#incoming-answer").addEventListener("click", answerIncoming);
   $("#incoming-decline").addEventListener("click", () => endIncoming("declined"));
+  $("#incoming-up").addEventListener("click", () => wakeAnswer("up"));
+  $("#incoming-snooze").addEventListener("click", () => wakeAnswer("snooze"));
+  $("#wakeup").addEventListener("click", openWakeUps);
+  $("#wakeups-close").addEventListener("click", () => { $("#wakeups").hidden = true; });
+  $("#wakeups").addEventListener("click", (e) => { if (e.target.id === "wakeups") $("#wakeups").hidden = true; });
   $("#viewer").addEventListener("click", (e) => { if (e.target.id === "viewer") closeViewer(); });
   $("#lock").addEventListener("click", async () => {
     if (!confirm("Lock your computer now?")) return;

@@ -20,6 +20,8 @@ from abdoh.desk import (
     time_on,
 )
 from abdoh.system_skills import Done
+from abdoh.wakeup import WakeUpError
+from abdoh.wakeup_words import keeps_on
 
 log = logging.getLogger(__name__)
 
@@ -823,6 +825,9 @@ class LocalSkills:
     def _time_and_reminders(self, request: str, original: str) -> str | None:
         computer = self.computer
         now = getattr(computer, "now", datetime.now)()
+        wake = getattr(computer, "wake", None)  # wake-up calls (wakeup_calls.WakeCalls)
+        if wake is not None and (told := wake.request(request, original)) is not None:
+            return told
         if _TIME.fullmatch(request):
             return f"It's {clock_text(now, now)}."
         if _DATE.fullmatch(request):
@@ -855,10 +860,16 @@ class LocalSkills:
             return told
         found = _REMIND.search(original)
         if found:
-            parsed = _reminder(_AGAIN.sub("", found["rest"]), now)
+            rest, on = keeps_on(found["rest"]) if wake is not None else (found["rest"], False)
+            parsed = _reminder(_AGAIN.sub("", rest), now)
             if parsed is None:
                 return None  # Claude can work out what was meant (and use its remind action)
             when, what, said, joint = parsed
+            if on:  # "... and don't let go": it calls until you answer
+                try:
+                    return wake.reminder(when, _yours(what))
+                except WakeUpError as e:
+                    return str(e)
             computer.reminders.add(when, _yours(what))
             return Done(f"Okay, I'll remind you {joint} {_yours(what)} {said}.")
         return None

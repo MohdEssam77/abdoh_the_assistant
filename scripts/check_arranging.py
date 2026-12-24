@@ -561,5 +561,67 @@ async def check_pins(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
     return found
 
 
+async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Wake-up calls (story 344B): the list, the form and the ringing, in the window and on the
+    phone; and Home's top row fits the narrowest window."""
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Wake-up calls: {what}: {got}")
+
+    async def the_form(page, where: str) -> None:
+        clocks = "[...document.querySelectorAll('.wk-clock')].map((n) => n.textContent)"
+        await page.wait_for_selector(".wk-row")
+        was = len(await page.evaluate(clocks))
+        await page.get_by_role("button", name="Add a wake-up call").click()
+        await page.fill(".wk input[type=time]", "06:15")
+        await page.get_by_role("button", name="Monday").click()
+        await page.get_by_role("button", name="Save").click()
+        await page.wait_for_function(f"{clocks}.length === {was + 1}")
+        if not await page.get_by_role("button", name="Keep it awake").count():
+            wrong(f"no offer to keep the computer awake ({where})", await page.evaluate(clocks))
+        wide = "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+        if (over := await page.evaluate(wide)) > 0:
+            wrong(f"it scrolls sideways ({where})", over)
+        await page.get_by_role("button", name="Delete: 6:15").click()
+        await page.wait_for_function(f"{clocks}.length === {was}")
+
+    async with gate:
+        for size in ((1200, 860), (760, 540)):
+            context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh", size)
+            right = "document.querySelector('#home-customize').getBoundingClientRect().right"
+            if (edge := await page.evaluate(right)) > size[0]:
+                wrong(f"Home's top row at {size[0]} wide ends at", edge)
+            await page.click("#wakeup-quick-btn")
+            await the_form(page, f"window, {size[0]} wide")
+            await context.close()
+        context, page = await fresh(browser, f"{at['abdoh']}?demo=wake", found, "Abdoh")
+        if await page.evaluate("document.activeElement.id") != "wake-call-up":
+            wrong("Enter doesn't answer", await page.evaluate("document.activeElement.id"))
+        await page.keyboard.press("Enter")
+        if await page.is_visible("#wake-call"):
+            wrong("after I'm up", "still there")
+        await context.close()
+
+        phone = at["abdoh_phone"]
+        context, page = await fresh(browser, f"{phone}?demo", found, "Phone", (390, 844))
+        await page.evaluate("openWakeUps()")
+        await the_form(page, "phone")
+        await context.close()
+        for button in ("up", "snooze"):
+            context, page = await fresh(browser, f"{phone}?demo=wake", found, "Phone", (390, 844))
+            await page.click(f"#incoming-{button}")
+            if await page.is_visible("#incoming"):
+                wrong(f"the phone after {button}", "still ringing")
+            await context.close()
+        context, page = await fresh(browser, f"{phone}?demo=wake", found, "Phone", (390, 844))
+        await page.wait_for_selector("#incoming-up", state="visible")
+        await page.evaluate("wakeCall(null)")  # answered on the computer
+        if await page.is_visible("#incoming"):
+            wrong("the phone, answered elsewhere", "still ringing")
+        await context.close()
+    return found
+
+
 CHECKS = [check_sidebar, check_cards, check_words, check_controls, check_codoh, check_bar,
-          check_row, check_pins]  # fmt: skip
+          check_row, check_pins, check_wakeups]  # fmt: skip

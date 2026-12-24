@@ -658,6 +658,34 @@ FEATURES: list[dict] = [
         "tips": ["In a role with a board, they go on the board instead."],
     },
     {
+        "id": "wake-up",
+        "section": "do",
+        "title": "Wake-up calls",
+        "icon": "clock",
+        "line": "Abdoh calls until you're really up, then starts your day.",
+        "what": "Abdoh rings and speaks, a little louder each time, on the computer and your "
+        "phone, until you say you're up. Then it does what you chose: music, the weather and "
+        "your day, a mode, anything you can ask for. Good for pills and flights too: “and don't "
+        "let go”.",
+        "say": [
+            "Wake me up at 7 every weekday",
+            "Call me at 3 until I pick up",
+            "Remind me to take my pills at 9, and don't let go",
+            "Don't wake me up tomorrow",
+            "Cancel my wake-up call",
+        ],
+        "steps": [
+            "Say when, or press Wake-up at the top of Home.",
+            "Say what to do once you're up.",
+        ],
+        "where": {"page": "home", "label": "Home → Wake-up"},
+        "needs": "",
+        "tips": [
+            "The computer has to be on: Abdoh offers to keep it awake.",
+            "It isn't made for emergencies: don't rely on it alone.",
+        ],
+    },
+    {
         "id": "speaks-up",
         "section": "claude",
         "title": "Before events, and a brief of the day",

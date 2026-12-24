@@ -1130,6 +1130,37 @@ function renderJobs(items) {
   if (jobsShown.some((j) => j.status === "running")) jobsTimer = setInterval(() => renderJobs(), 30000);
 }
 
+/* Wake-up calls (ABDOH_EPIC_26.md, story 344B): the next one on Home's button, the list behind it,
+   and the call itself over the page until you're up. */
+let wakeList = null;
+async function renderWakeUps() {
+  const got = await call("wakeup", "list").catch(() => null);
+  const next = got && got.ok && got.items[0];
+  $("#wakeup-next").textContent = next ? WakeUps.clockText(next.clock) : "Wake-up";
+  if (wakeList) wakeList.refresh();
+}
+function openWakeUps() {
+  if (wakeList) return;
+  const body = el("div");
+  const dialog = openModal({ title: "Wake-up calls", body, onClose: () => { wakeList = null; } });
+  wakeList = WakeUps.mount(body, { go: (what, id, fields) => call("wakeup", what, id, fields), said: (text) => toast(text) });
+  return dialog;
+}
+function renderWakeCall(event) {
+  const box = $("#wake-call");
+  const was = box.hidden;
+  box.hidden = !event;
+  if (!event) return;
+  $("#wake-call-title").textContent = event.check ? "Still up?" : event.title === "Wake-up call" ? "Time to get up" : event.title;
+  $("#wake-call-text").textContent = event.text;
+  $("#wake-call-snooze").hidden = !event.snooze || event.check;
+  if (was) { showPage("home"); $("#wake-call-up").focus(); }
+}
+$("#wakeup-quick-btn").addEventListener("click", openWakeUps);
+for (const [id, what] of [["up", "up"], ["snooze", "snooze"]]) {
+  $(`#wake-call-${id}`).addEventListener("click", () => { $("#wake-call").hidden = true; call("wakeup", what); });
+}
+
 /* A new day: the conversation starts empty (only today's is kept). */
 function clearHistory() {
   $$(".msg:not(#typing)", $("#chat-inner")).forEach((message) => message.remove());
@@ -1306,7 +1337,7 @@ function customizePage(page) {
 }
 
 /* The buttons at the top of Home, and your suggestions in an empty chat. */
-const TOP = [["control", "Control"], ["browser", "Browser"], ["wake", "Wake word"], ["voice", "Voice replies"]];
+const TOP = [["control", "Control"], ["browser", "Browser"], ["wakeup", "Wake-up calls"], ["wake", "Wake word"], ["voice", "Voice replies"]];
 const SUGGESTIONS = $$("#suggestions .chip").map((c) => c.textContent);
 const MOST_SUGGESTIONS = 8;
 const suggestions = () => (Arrange.value("home.suggestions").zones || {}).own || SUGGESTIONS;
@@ -1452,6 +1483,8 @@ const HANDLERS = {
   jobs: renderJobs,
   watching: renderWatching,
   away: renderAway,
+  wake_call: renderWakeCall,
+  wakeups: renderWakeUps,
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
@@ -1655,6 +1688,8 @@ async function start() {
   setWatch(state.watch);
   setControlMode(state.control_mode);
   if (state.remote) setRemote(state.remote);
+  renderWakeCall(state.wake_call || null);
+  renderWakeUps();
   if (state.ai_control) setAiControl(state.ai_control);
   App.listening = state.listening || { on: false, now: false };
   App.board = state.board || [];

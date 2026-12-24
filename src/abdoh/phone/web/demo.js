@@ -120,8 +120,31 @@
   let alarms = [
     { id: "t1", kind: "timer", text: "10 minute timer", at: now + 9 * 60 + 20, phone: "demo-phone" },
     { id: "r1", kind: "reminder", text: "call the dentist", at: now + 2 * 3600 + 25 * 60, phone: "" },
+    { id: "w1", kind: "wakeup", text: "", at: now + 9 * 3600, phone: "", where: "both" },
   ];
   if (kind === "alarm") later(1200, { type: "alarm", text: "Your 10 minute timer is done.", for: "demo-phone", notified: false });
+
+  // Wake-up calls, made up; one calls with ?demo=wake.
+  const DEMO_WAKE = (() => {
+    const soon = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const usual = { days: [], then: [], where: "both", snooze: true, check: false, give_up: 30, pause: 60, awake: false, state: "set", text: "", date: soon };
+    let items = [{ ...usual, id: "w1", clock: "07:00", days: [0, 1, 2, 3, 4], then: ["Play some music", "Tell me the weather and my day"], check: true },
+      { ...usual, id: "w2", clock: "21:30", text: "take your pills", snooze: false }];
+    return async (what, id = "", fields = {}) => {
+      if (what === "list") return { ok: true, items, usual: ["Play some music"], phones: 1 };
+      if (what === "cancel") items = items.filter((i) => i.id !== id);
+      if (what === "skip") return { ok: true, said: "Okay, I'll skip that one." };
+      if (what === "save") {
+        const old = items.find((i) => i.id === id);
+        const item = { ...usual, id: `w${Date.now()}`, ...old, ...fields };
+        items = [...items.filter((i) => i !== old), item];
+        return { ok: true, id: item.id, said: `I'll call you at ${item.clock}.`, notes: old ? [] : ["The sound is off or low: I'll turn it up for the call and back afterwards."], sleeps: !old };
+      }
+      return { ok: true };
+    };
+  })();
+  const WAKING = { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false, audio: null };
+  if (kind === "wake") later(600, { type: "wake", call: WAKING });
 
   // Your commands (the controls), in the Commands page's order.
   const COMMANDS = [
@@ -202,6 +225,7 @@
         return { ok: true };
       }
       if (path === "/api/stop") { push({ type: "status", text: "Listening" }); return { ok: true }; }
+      if (path === "/api/wake") return DEMO_WAKE(body.do, body.id, body.fields);
       if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
       if (path === "/api/control" && body.kind === "cancel") {
         alarms = alarms.filter((a) => a.id !== body.value);

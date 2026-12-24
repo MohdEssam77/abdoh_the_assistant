@@ -81,6 +81,7 @@ KINDS = frozenset(
      "phone_say", "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step",
      "phone_image", "phone_note", "phone_file", "board", "board_picture", "phone_live",
      "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify",
+     "phone_wake",
      "away"}
 )  # fmt: skip
 
@@ -182,6 +183,7 @@ class PhoneHub:
         commands: Callable[[], list] | None = None,
         order: Callable[[str, list[str]], list[str]] | None = None,
         camera_to: Callable[[], Path] | None = None,
+        wakeups: Callable[..., dict] | None = None,
         theme: str = "system",
         today=conversations.today,
         lines=(),
@@ -197,6 +199,7 @@ class PhoneHub:
         self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
         self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
+        self._wakeups = wakeups  # (what, id, fields, phone): wakeup_calls.WakeCalls.do
         self._commands = commands  # your commands (registry.Command), in the Commands page's order
         # your modes, commands and lamps in the order you gave them in the window (layout.json)
         self._order = order or (lambda place, names: names)
@@ -227,6 +230,7 @@ class PhoneHub:
         self._status = ""
         self._ai: dict = {}
         self._mode = ""
+        self._wake: dict | None = None  # the wake-up call that's ringing (story 344B)
         self._away: dict | None = None  # an away period (ABDOH_EPIC_25.md, story 323)
         self._theme = str(theme or "system")
         self._speak = False  # the phone whose request is being answered speaks replies
@@ -359,6 +363,8 @@ class PhoneHub:
             self._add({"type": "call", "id": int(value.get("id") or 0), "text": text,
                        "audio": self._render(text, always=True), "for": str(value.get("for") or ""),
                        "seconds": int(value.get("seconds") or 30)})  # fmt: skip
+        elif kind == "phone_wake":  # a round of a wake-up call, or None: it's over (story 344B)
+            self._wake_up(value if isinstance(value, dict) else None)
         elif kind == "phone_done":
             self._add({"type": "done", "for": self._asker})
             with self._cond:
@@ -507,6 +513,35 @@ class PhoneHub:
         """Does a phone hear at once that something came (its app is open, or notifications)?"""
         return bool(self._own_phones())
 
+    def _wake_up(self, call: dict | None) -> None:
+        """An open app rings like a phone call; a closed one gets a notification each round."""
+        if call is None:
+            if self._wake is not None:
+                self._wake = None
+                self._add({"type": "wake", "call": None})
+            return
+        text = str(call.get("text") or "")
+        self._wake = {**call, "audio": self._render(text, always=True)}
+        self._add({"type": "wake", "call": dict(self._wake)})
+        for phone in self._own_phones():
+            self.notify(phone, {"title": "Abdoh is calling", "body": text, "tag": "wake",
+                                "open": "wake"}, "high")  # fmt: skip
+
+    def reachable_phones(self) -> list[str]:
+        """The phones a wake-up call reaches."""
+        return self._own_phones()
+
+    def busy(self) -> bool:
+        """A request from a phone waits or is being answered."""
+        with self._cond:
+            return bool(self._waiting) or self._in_turn
+
+    def wake(self, what: str, key: str, fields: dict, phone: str) -> dict:
+        """The wake-up calls from a phone: the list, a new one, "I'm up", ... (WakeCalls.do)."""
+        if self._wakeups is None:
+            raise PhoneError("Wake-up calls aren't available right now.")
+        return self._wakeups(what, key, fields, phone)
+
     def _own_phones(self) -> list[str]:
         """The paired phones that can receive notices: notifications on, or the app open (a
         Shortcut has neither)."""
@@ -607,6 +642,7 @@ class PhoneHub:
                 "mode": self._mode,
                 "theme": self._theme,
                 "away": dict(self._away) if self._away else None,
+                "wake": dict(self._wake) if self._wake else None,
             }
 
     def events(

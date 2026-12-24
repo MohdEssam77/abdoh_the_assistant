@@ -234,10 +234,22 @@
         <div class="alarm-list" id="alarms"></div>
       </div>
     </div>
+    <button class="sheet-button" data-part="wakeup" id="wakeup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.500 2M4.500 5.500l2-2M19.500 5.500l-2-2"/></svg>Wake-up calls</button>
     <button class="sheet-button" data-part="clipboard" id="clipboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M9 10h6M9 14h4"/></svg>Clipboard</button>
     <button class="sheet-button" data-part="screen" id="see-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>See the screen</button>
     <button class="sheet-button" data-part="lock" id="lock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>Lock the computer</button>
     </div>
+  </div>
+</div>
+
+<div class="sheet-back" id="wakeups" hidden>
+  <div class="sheet" role="dialog" aria-labelledby="wakeups-title">
+    <div class="sheet-head">
+      <div class="grip"></div>
+      <h2 class="sheet-title" id="wakeups-title">Wake-up calls</h2>
+      <button class="sheet-close" id="wakeups-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="wakeups-body"></div>
   </div>
 </div>
 
@@ -251,6 +263,8 @@
     <p id="incoming-text"></p>
     <div class="incoming-buttons">
       <button class="sheet-button" id="incoming-decline" type="button">Decline</button>
+      <button class="sheet-button" id="incoming-snooze" type="button" hidden>10 more minutes</button>
+      <button class="sheet-button" id="incoming-up" type="button" hidden>I'm up</button>
       <button class="sheet-button primary" id="incoming-answer" type="button">Answer</button>
     </div>
   </div>
@@ -423,6 +437,7 @@
 <script src="kept_page.js"></script>
 <script src="back.js"></script>
 <script src="arrange.js"></script>
+<script src="wakeup.js"></script>
 <script src="phone.js"></script>
 </body>
 </html>

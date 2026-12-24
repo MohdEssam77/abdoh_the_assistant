@@ -1095,6 +1095,10 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .browser-deadlines-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .browser-approval { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; border-color: var(--accent); }
 .browser-approval-shot { max-width: 100%; max-height: 360px; object-fit: contain; object-position: left top; border-radius: 8px; border: 1px solid var(--border); }
+@media (max-width: 900px) {  /* only their icons: the switches and Customize must fit */
+  .topbar { gap: 10px; padding: 14px 16px; }
+  .topbar .browser-quick-btn span { display: none; }
+}
 .browser-quick-btn.active { border-color: var(--accent); color: var(--accent-text); }
 
 /* ----- Story 251: changing a routine ----- */
@@ -1231,3 +1235,14 @@ select.input.cn-perm { width: auto; flex: none; min-height: 32px; padding: 4px 3
 .browser-may { display: grid; gap: 6px; }
 .browser-may-row { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .browser-task .browser-routine-info { flex: 1 1 420px; min-width: 0; }
+
+/* A wake-up call that's ringing (story 344B): over the page until you're up. */
+.wake-call {
+  position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; padding: 24px; text-align: center; background: var(--bg);
+}
+.wake-call[hidden] { display: none; }
+.wake-call b { font-size: 34px; line-height: 1.2; overflow-wrap: anywhere; }
+.wake-call p { margin: 0; max-width: 46ch; color: var(--muted); font-size: 17px; line-height: 1.5; }
+.wake-call-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 10px; }
+.wake-call-buttons .btn { min-height: 52px; padding: 0 26px; font-size: 17px; }

@@ -223,6 +223,8 @@ class WebWindow:
             log.exception("Couldn't update the tray icon")
         if kind == "show":
             self.show()
+        elif kind == "wake_call" and value and value.get("round") == 1:
+            self.show()  # its buttons, big, without looking for the window
         elif kind == "own_window":  # "hide yourself", "maximize Abdoh" (story 194)
             self.own_window(str(value))
         elif kind == "quit":

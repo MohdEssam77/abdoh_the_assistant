@@ -58,6 +58,7 @@ from abdoh.claude.reply import (
     SETTING,
     SHOW_SCREEN,
     UNDO_CHANGE,
+    WAKE_UP,
     WATCH,
     WATCH_FOR,
     WORK,
@@ -249,7 +250,8 @@ NOT_ANSWERING = "not answering (switched off at the wall, or not on the network)
 # The timers and reminders that are set, for Claude, when the request talks about them or about
 # your plans ("is the pasta timer nearly done?", "what's on my list today?").
 _SET_MENTIONED = re.compile(
-    r"\b(?:timers?|remind\w*|alarms?|snooze|countdown|plan(?:s|ned)?|schedule|agenda|calendar"
+    r"\b(?:timers?|remind\w*|alarms?|wake|wakeup|get up"
+    r"|snooze|countdown|plan(?:s|ned)?|schedule|agenda|calendar"
     r"|my day|to do|forget|forgotten|forgot)\b"
 )
 SET_NOTE = "\n\nTimers and reminders set in Abdoh right now (it's {now}): {what}."
@@ -473,6 +475,11 @@ class Router:
         self.on_layout: Callable[[str], tuple[bool, str]] = lambda arg: (
             False,
             "I can't arrange my window here.",
+        )
+        # ACTION wake_up: (done, what to say).
+        self.on_wake_up: Callable[[str], tuple[bool, str]] = lambda arg: (
+            False,
+            "I can't set wake-up calls here.",
         )
         # ACTION send_file: "" when it went to your phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
@@ -1385,6 +1392,13 @@ class Router:
                     elif what != "hidden":
                         self._self_editor().arranged(lambda: self.on_layout("undo"))
                 return
+            if kind == WAKE_UP:
+                done, said = self.on_wake_up(arg)
+                if said:
+                    problems.append(said)  # what it set, its question, or why it couldn't
+                if done:
+                    turn.actions.append((WAKE_UP, arg))
+                return
             if kind == SEND_FILE:
                 problem = self.on_send_file(arg)
                 if problem:
@@ -1602,6 +1616,8 @@ class Router:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
         if BOARD_PDF not in allowed:
             allowed.append(BOARD_PDF)  # what the chat (or the phone's board) shows, as a PDF
+        if "remind" in allowed:
+            allowed.append(WAKE_UP)
         if self.cfg.claude.allow_files:
             allowed.append(SEND_FILE)  # to your phone, asked there or here: where it may work
         if self.codoh_bridge is not None:
@@ -2490,6 +2506,8 @@ class Router:
             for item in reminders[:20]:
                 when = clock_text(datetime.fromtimestamp(item["at"]), now)
                 said.append(f'reminder "{item["text"]}" ({when})')
+            if (wake := getattr(self.computer, "wake", None)) is not None:
+                said.extend(wake.note())
             if rang := self.computer.rang(3600):  # "remind me again when I'm home"
                 when = clock_text(datetime.fromtimestamp(rang["at"]), now)
                 said.append(f'the {rang["kind"]} "{rang["text"]}" already rang at {when}')
@@ -2785,6 +2803,7 @@ REFUSED_WHATS = {
     SAVE_STEPS: "save a command",
     SETTING: "change a setting",
     LAYOUT: "rearrange my window",
+    WAKE_UP: "set a wake-up call",
     WATCH: "watch your screen",
     **dict.fromkeys(SELF_EDIT_ACTIONS, "change my commands"),
 }
@@ -2800,7 +2819,7 @@ FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNO
                       SHOW_SCREEN, SAVE_PICTURE, FIND_PHONE)  # fmt: skip
 # An action the AI may not use here, although it says it's done: Abdoh says it isn't.
 SAID_AS_DONE = (*ACTION_HELP, MAIL, CALENDAR, CONNECTOR, CONNECTORS, CHAT, CODOH, ROUTINE, BROWSER,
-                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT,
+                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT, WAKE_UP,
                 *SELF_EDIT_ACTIONS, SAVE_STEPS,
                 SEND_FILE, SHOW_SCREEN, SAVE_PICTURE, ROLE, CONTROL, CONTROL_MODE)  # fmt: skip
 # For an AI that keeps nothing between two messages (an API key): what it did for this request.
