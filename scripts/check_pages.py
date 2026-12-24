@@ -1634,6 +1634,66 @@ async def check_phone_new_chat(browser, gate: asyncio.Semaphore, at: dict[str, s
     return [f"New chat on the phone: {line}" for line in found]
 
 
+async def check_phone_back_button(
+    browser, gate: asyncio.Semaphore, at: dict[str, str]
+) -> list[str]:
+    """Android's Back closes what's open, the top one first, and leaves the app only when
+    nothing is; closing by its own button leaves no step behind."""
+    found: list[str] = []
+    android = {
+        "viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True,
+        "user_agent": "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+    }  # fmt: skip
+    steps = "() => (history.state && history.state.layers) || 0"
+
+    async def there(page, wanted: int) -> None:
+        await page.wait_for_function(f"() => ({steps})() === {wanted}")
+
+    async with gate:
+        context = await browser.new_context(**android)
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"codoh: script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo", wait_until="networkidle")
+        views = "() => document.querySelectorAll('#codoh-view > .pc-view:not(.pc-out)').length"
+        await page.locator(".pc-chat").first.click()
+        await there(page, 1)
+        await page.locator("#codoh-view > .pc-view:last-child .pc-head button").last.click()
+        await page.locator(".pc-sheet-back.on").wait_for()
+        await there(page, 2)
+        await page.go_back()
+        await page.wait_for_function("() => !document.querySelector('.pc-sheet-back.on')")
+        if await page.evaluate(views) != 2:
+            found.append("codoh: Back on a sheet closed the chat too")
+        await page.go_back()
+        await page.wait_for_function(f"() => ({views})() === 1")
+        await page.locator(".pc-chat").first.click()
+        await there(page, 1)
+        await page.locator("#codoh-view > .pc-view:last-child .pc-head button").first.click()
+        await there(page, 0)  # closed by its own arrow: nothing left for Back to do
+        await context.close()
+
+        context = await browser.new_context(**android)
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"abdoh: script error: {error}"))
+        await page.goto(f"{at['abdoh_phone']}?demo", wait_until="networkidle")
+        await page.locator("#menu-button").click()
+        await there(page, 1)
+        await page.locator("#open-settings").click()
+        await page.locator("#settings-view").wait_for()
+        for left in ("#settings-view", "#menu"):
+            if await page.locator(left).is_visible():
+                await page.go_back()
+                await page.locator(left).wait_for(state="hidden")
+        await there(page, 0)
+        await page.locator("#controls-button").click()
+        await there(page, 1)
+        await page.locator("#controls-close").click()
+        await there(page, 0)
+        await context.close()
+    return [f"the phone's Back button: {problem}" for problem in found]
+
+
 async def check_phone_quick_back(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Back, and another chat at once (the first one still slides away): it shows its own."""
     found: list[str] = []
@@ -2383,6 +2443,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,
+            check_phone_back_button,
             check_quick_switch,
             check_live_list,
             check_commit_place,

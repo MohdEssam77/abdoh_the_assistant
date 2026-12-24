@@ -170,6 +170,7 @@ window.PhoneCodoh = (() => {
     if (P.views.length) view.node.classList.add("pc-in");
     box.append(view.node);
     P.views.push(view);
+    window.PhoneBack.changed();
     requestAnimationFrame(() => view.node.classList.remove("pc-in"));
     if (view.shown) view.shown();
     return view;
@@ -178,6 +179,7 @@ window.PhoneCodoh = (() => {
   function pop() {
     if (P.views.length <= 1) return;
     const view = P.views.pop();
+    window.PhoneBack.changed();
     if (view.gone) view.gone();
     view.node.classList.add("pc-out");
     setTimeout(() => view.node.remove(), 260);
@@ -236,12 +238,26 @@ window.PhoneCodoh = (() => {
       if (d > 110) shut();
       y0 = null;
     });
+    back.shut = shut;
+    window.PhoneBack.changed();
     function shut() {
       if (gone) gone();
+      back.shut = null;
+      window.PhoneBack.changed();
       back.classList.remove("on");
       setTimeout(() => back.remove(), 260);
     }
     return { shut, box };
+  }
+
+  /* What's open over the chat list, for the phone's Back (back.js): a call isn't ended by it. */
+  function layers() {
+    const call_ = document.querySelector(".pc-call");
+    return [
+      ...P.views.slice(1).map((view) => ({ node: view.node, close: pop })),
+      ...[...root().children].filter((node) => node.shut).map((node) => ({ node, close: node.shut })),
+      ...(call_ ? [{ node: call_ }] : []),
+    ];
   }
 
   function choose(title, options) {
@@ -772,6 +788,7 @@ window.PhoneCodoh = (() => {
     const root = el("div", { class: "pc-call", "data-state": "listening" }, orb, state, clock, el("div", { class: "pc-call-row" }, mute,
       el("button", { class: "pc-call-btn end", type: "button", onclick: () => end() }, "End call")));
     document.body.appendChild(root);
+    window.PhoneBack.changed();
     const show = (s) => { call_.state = s; root.dataset.state = orb.dataset.state = call_.muted ? "muted" : s; state.textContent = call_.muted ? "Muted" : { listening: "Listening", thinking: "Thinking", speaking: "Speaking" }[s]; };
     const line = (how, pcm) => call("POST", `/api/call/turn?${how}&chat=${encodeURIComponent(P.chatId || "")}`, pcm || new ArrayBuffer(0), { timeout: 60000 });
     line("new=1").then(() => { call_.fresh = "0"; }, () => {});  // the chat's agent gets ready meanwhile
@@ -792,6 +809,7 @@ window.PhoneCodoh = (() => {
       if (stream) stream.getTracks().forEach((t) => t.stop());
       clearInterval(ticker);
       root.remove();
+      window.PhoneBack.changed();
     }
     function speak(text) {
       return new Promise((done) => {
@@ -2392,5 +2410,5 @@ window.PhoneCodoh = (() => {
     else homeLoop();
   }
 
-  return { open, close, forget, event, busy, leave, again, isOpen: () => P.open };
+  return { open, close, forget, event, busy, leave, again, layers, isOpen: () => P.open };
 })();

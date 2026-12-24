@@ -1943,6 +1943,9 @@ computer now?"), **Yes** and **No** appear. The controls button (top right) has 
 your modes and **Lock the computer**. The conversation is the same as on the computer: what you
 asked from the phone shows there with a small "Phone" tag.
 
+**Back (Android)** closes what's open first, in both phone apps: a sheet, a picture, the open chat.
+On a call it puts the call in the bar on top (Abdoh) or does nothing (Codoh): it never hangs up.
+
 **It opens at once.** Both phone apps, Abdoh's and Codoh's, keep their page and what they showed
 last on the phone (Abdoh: today's conversation; Codoh: your chats). So they open right away, also
 on a slow connection or while the computer sleeps, and then get what's new. After an update on

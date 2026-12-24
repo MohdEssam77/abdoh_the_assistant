@@ -20,6 +20,7 @@ const PAGE = [
   "logos.js",
   "themes.js",
   "kept_page.js",
+  "back.js",
   "manifest.webmanifest",
   "icon-180.png",
   "icon-192.png",

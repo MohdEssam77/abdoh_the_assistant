@@ -556,7 +556,7 @@ function loadScript(src) {
 
 function openFromNotification(data) {
   if (!data || !data.chat) return;
-  if (params.has("chat")) history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  if (params.has("chat")) history.replaceState(history.state, "", location.pathname + (DEMO ? "?demo" : ""));
   if (window.PhoneCodoh) window.PhoneCodoh.open(String(data.chat), String(data.item || "needs"));
 }
 
@@ -568,6 +568,7 @@ async function openApp() {
   const initialChat = params.get("chat") || (DEMO ? "" : window.KeptPage.back());
   const initialItem = params.get("item") || (initialChat ? "needs" : "");
   if (window.PhoneCodoh) window.PhoneCodoh.open(initialChat, initialItem);
+  window.PhoneBack.start(() => [...window.PhoneCodoh.layers(), ...($("#menu").hidden ? [] : [{ node: $("#menu"), close: closePhoneMenu }])]);
   if (!DEMO) {
     if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => openFromNotification(e.data || {}));
     window.KeptPage.start(() => window.PhoneCodoh.busy() || !$("#menu").hidden, () => window.PhoneCodoh.leave());
