@@ -7,6 +7,7 @@
     ["ai", "AI & Orchestrator"],
     ["voice", "Voice & Dictation"],
     ["phone", "Phone App"],
+    ["computers", "Computers"],
     ["themes", "Themes"],
     ["customize", "Customize"],
     ["general", "General"],
@@ -1087,6 +1088,7 @@
     if (state.tab === "ai") body = renderAiTab();
     else if (state.tab === "voice") body = renderVoiceTab();
     else if (state.tab === "phone") body = renderPhoneTab();
+    else if (state.tab === "computers") body = window.CodohMachines.settings();
     else if (state.tab === "themes") body = renderThemesTab();
     else if (state.tab === "customize") body = renderCustomizeTab();
     else if (state.tab === "abdoh") body = renderAbdohTab();

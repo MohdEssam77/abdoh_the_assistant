@@ -30,8 +30,8 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent / "ui" / "web"  # Codoh's page (codoh/ui/app.py)
 FOLDER = "mods"
 REFERENCE = ".reference"
-PAGE_FILES = ("index.html", "codoh.js", "settings.js", "shell.js", "call.js", "codoh.css",
-              "app.css", "features.json")  # fmt: skip
+PAGE_FILES = ("index.html", "codoh.js", "settings.js", "shell.js", "call.js", "machines.js",
+              "codoh.css", "app.css", "features.json")  # fmt: skip
 SHARED_FILES = ("themes.js", "markdown.js")
 # Page calls a mod may make (`CodohMods.call`): they read, or do what the user could click.
 CALLS = ("codoh_state", "codoh_chat", "codoh_folder", "codoh_git_stamp", "codoh_send",

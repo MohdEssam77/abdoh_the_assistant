@@ -219,9 +219,9 @@ def test_the_model_menu_shows_a_new_model_without_a_restart():
     from when the window opened."""
     js = (WEB_DIR / "codoh.js").read_text(encoding="utf-8")
     menu = js[js.index("async function modelMenu(") :][:400]
-    assert 'const fresh = await call("codoh_models");' in menu  # each time it opens
+    assert "const fresh = await askModels();" in menu  # each time it opens
     applied = js[js.index("function apply(result") :]
-    assert "noteModels(result.models_key);" in applied[: applied.index("\n  }\n")]
+    assert "noteModels(result.models_key, away());" in applied[: applied.index("\n  }\n")]
     noted = js[js.index("async function noteModels(") :][:400]
     assert "C.models = fresh;" in noted and "fillPills();" in noted
     refreshed = js[js.index("async function refreshState(") :][:300]
