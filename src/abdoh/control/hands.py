@@ -19,6 +19,8 @@ import logging
 import sys
 import time
 
+from abdoh_core.text import whole
+
 log = logging.getLogger(__name__)
 
 # Keys by name, as the AI writes them (key ctrl+s, key tab tab enter), and their virtual codes.
@@ -173,7 +175,7 @@ class Win32Hands:
     # ----- the keyboard -----
 
     def type(self, text: str, stop=None, *, fast: bool = False) -> None:
-        chars = [ch for ch in text if ch != "\r"]
+        chars = [ch for ch in whole(text) if ch != "\r"]
         if fast and len(chars) > 1:
             # Browsers, terminals, and code editors handle small SendInput batches cleanly,
             # cutting long typing bursts (e.g. 240 chars) from ~2.2 s down to <0.1 s while still

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from abdoh.commands.actions import ActionError
 from abdoh.hotkey import KEYS, MODIFIERS
+from abdoh_core.text import whole
 
 log = logging.getLogger(__name__)
 
@@ -712,7 +713,7 @@ def set_clipboard(text: str) -> None:
     kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
     kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
     user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-    data = (text + "\0").encode("utf-16-le")
+    data = (whole(text) + "\0").encode("utf-16-le")
     if not _open_clipboard(user32):
         raise ActionError("The clipboard is busy. Try again in a moment.")
     try:

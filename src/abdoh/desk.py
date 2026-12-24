@@ -147,7 +147,7 @@ def _send_keys(keys: list[tuple[int, int, int]]) -> None:
 def key_events(text: str) -> list[tuple[int, int, int]]:
     """The key presses that type `text`: letters as Unicode, new lines as Enter."""
     keys = []
-    for char in text:
+    for char in whole(text):
         if char == "\n":
             keys += [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
             continue

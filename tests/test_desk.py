@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -227,6 +228,18 @@ def test_typing_is_unicode_key_presses():
     assert key_events("\n") == [(VK_RETURN, 0, 0), (VK_RETURN, 0, KEYEVENTF_KEYUP)]
     assert len(key_events("😀")) == 4  # two UTF-16 halves, each pressed and released
     assert len(key_events("عبده")) == 8
+
+
+def test_text_with_half_an_emoji_is_typed_too():
+    """A page or an AI that cuts a text can leave half an emoji: it stopped with an error."""
+    from abdoh.control.hands import Win32Hands
+
+    assert key_events("ok \ud83d") == key_events("ok \ufffd")
+    hands, sent = object.__new__(Win32Hands), []
+    hands._api = SimpleNamespace(unicode=lambda ch: [ch.encode("utf-16-le")], send=sent.extend)
+    hands._mark = lambda **kw: None
+    hands.type("ok \ud83d", fast=True)
+    assert b"".join(sent).decode("utf-16-le") == "ok \ufffd"
 
 
 def test_screenshots_are_saved_with_the_time(tmp_path):
