@@ -19,6 +19,7 @@ const PAGE = [
   "graph.js",
   "logos.js",
   "themes.js",
+  "spending.js",
   "kept_page.js",
   "back.js",
   "manifest.webmanifest",

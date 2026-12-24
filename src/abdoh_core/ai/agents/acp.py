@@ -240,6 +240,7 @@ class AcpAgent:
     ):
         self.name = name
         self.info: dict = {}  # initialize's answer
+        self.used: dict = {}  # the last message's tokens
         self._on_update = on_update
         self._on_permission = on_permission
         self.server = AppServer(command, cwd, env, self._on_message, on_exit, popen=popen,
@@ -307,7 +308,9 @@ class AcpAgent:
         """Send a message; returns when the turn is over, with why it stopped (end_turn,
         cancelled, refusal, max_tokens, ...). Raises AppServerError."""
         params = {"sessionId": session_id, "prompt": blocks}
+        self.used = {}
         result = self.server.request("session/prompt", params, seconds) or {}
+        self.used = result.get("usage") or {}  # the tokens this message took
         return str(result.get("stopReason") or "end_turn")
 
     def cancel(self, session_id: str) -> None:

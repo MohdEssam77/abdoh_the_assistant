@@ -135,6 +135,7 @@ class FakeAgy:
         self._answered = threading.Condition()
         self.procs = []
         self.sessions = 0
+        self.usage = None  # a reply's tokens, for those that say them
         self.session = ""
         self.stop = "end_turn"
         self.error = None  # the prompt fails with this error ({code, message})
@@ -228,7 +229,8 @@ class FakeAgy:
                 if self.error:
                     reply(error=self.error)
                 else:
-                    reply({"stopReason": "cancelled" if self.cancelled.is_set() else self.stop})
+                    stop = "cancelled" if self.cancelled.is_set() else self.stop
+                    reply({"stopReason": stop, **({"usage": self.usage} if self.usage else {})})
 
             threading.Thread(target=run, daemon=True).start()
         elif method == "session/cancel":
@@ -731,3 +733,25 @@ def test_an_effort_that_is_its_own_model_switches_the_model(folder, monkeypatch)
     run.chat.set_effort("")  # Auto: the chat's own model
     assert run.turn()["ok"]
     assert fake.asked("session/set_model")[-1]["modelId"] == "neon-high"
+
+
+def test_each_reply_says_its_tokens_and_what_it_cost(folder):
+    """For Codoh's Spending page. The cost an agent sends is the session's so far (OpenCode)."""
+    spent = iter((0.25, 0.75))
+
+    def costs(fake, params):
+        fake.update({"sessionUpdate": "usage_update", "used": 5, "size": 10,
+                     "cost": {"amount": next(spent), "currency": "USD"}})  # fmt: skip
+        fake.say("Done.")
+
+    fake = FakeAgy(on_prompt=costs)
+    fake.usage = {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}
+    run = Run(folder, fake)
+    run.turn()
+    run.turn()
+    said = run.of("tokens")
+    assert [e["usd"] for e in said] == [0.25, 0.5]
+    assert said[0]["usage"]["inputTokens"] == 10 and said[0]["model"] == "gemini-4-neon-high"
+    kinds = [e["type"] for e in run.events]
+    assert kinds.index("tokens") < kinds.index("done")
+    run.chat.close()

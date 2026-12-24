@@ -120,6 +120,7 @@ class AntigravityChat:
         self._shown: set[str] = set()  # tool calls with a card
         self._last = ""  # what the chat got last: "text" or "tool"
         self._notice: tuple[str, float] | None = None  # "quota reached", said as its answer
+        self._cost: float | None = None  # what the session cost so far, when it's known
         self.last_used = time.monotonic()
 
     # ----- the process -----
@@ -186,6 +187,7 @@ class AntigravityChat:
                 self._emit({"type": "note", "text": self.FRESH})
             if session is None:
                 session = agent.new_session(self.folder)
+                self._cost = 0.0
             found = str(session.get("sessionId") or "")  # a new one, or the fork's copy
             if found and found != self.session_id:
                 self.session_id = found
@@ -281,12 +283,25 @@ class AntigravityChat:
                         continue
                     blocks.append(image_block(raw, img.get("mime") or "image/png"))
             blocks.append({"type": "text", "text": text})
+            before = self._cost
             reason = agent.prompt(self.session_id, blocks)
+            self._say_tokens(agent, before)
             self._finish(reason)
         except AppServerError as e:
             if self.busy:
                 log.warning("Codoh: %s's turn failed: %s", self.who, e)
                 self._finish("", e)
+
+    def _say_tokens(self, agent: AcpAgent, before: float | None) -> None:
+        """What the reply took, for Codoh's Spending page. The session's cost so far is there
+        with OpenCode only: the reply's is what it grew by."""
+        used = getattr(agent, "used", None)
+        if not used:
+            return
+        event = {"type": "tokens", "usage": dict(used), "model": self._applied.get("model") or ""}
+        if before is not None and self._cost is not None and self._cost > before:
+            event["usd"] = self._cost - before
+        self._emit(event)
 
     def interrupt(self) -> None:
         """Stop the reply that's running (the chat goes on)."""
@@ -363,6 +378,9 @@ class AntigravityChat:
             self._emit({"type": "commands", "commands": commands.from_acp(update)})
             return
         if update.get("sessionUpdate") == "usage_update":  # how full the context is (story 307)
+            spent = update.get("cost") or {}
+            if spent.get("currency") == "USD" and isinstance(spent.get("amount"), int | float):
+                self._cost = float(spent["amount"])
             found = context.from_acp(update)
             if found:
                 self._emit({"type": "context", "context": found})

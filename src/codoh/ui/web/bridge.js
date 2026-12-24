@@ -9,6 +9,7 @@
   const params = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
   if (!params.has("demo")) return;
   const empty = params.get("demo") === "empty";
+  const demoPay = { claude: 20 };
   if (params.get("chat")) {
     try { localStorage.setItem("abdoh.codoh.chat", params.get("chat")); } catch (e) { /* no storage: the list shows */ }
   }
@@ -525,6 +526,8 @@ function demoRoute(chat, text, route) {
       ];
       return { plans, top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, checking: false };
     },
+    codoh_spending: async (start, end) => ({ ...window.CodohSpending.demo(empty, start, end), pay: { ...demoPay } }),
+    codoh_plan_price: async (account, price) => { demoPay[account] = Number(price) || 0; return { ok: true }; },
     codoh_models: async () => ({ accounts: [
       { account: "claude", agent: "claude", name: "Claude", plan: "Claude Pro", ready: true, why: "", error: "", models: [
         { id: "default", name: "Default (recommended)", line: "Opus 5.5 · Best for everyday, complex tasks" },

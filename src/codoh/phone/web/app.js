@@ -596,6 +596,7 @@ async function start() {
       ["graph.js", "GitGraph"],
       ["logos.js", "Logos"],
       ["themes.js", "CodohThemes"],
+      ["spending.js", "CodohSpending"],
     ]) {
       if (!window[sym]) await loadScript(`../../../abdoh_core/web/${file}`);
     }
@@ -621,6 +622,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const menu = $("#menu");
   const menuClose = $("#menu-close");
   const notify = $("#notify");
+  $("#open-spending").addEventListener("click", () => { $("#menu").hidden = true; window.openPhoneSpending(); });
   const unpairBtn = $("#unpair");
   if (menu) menu.addEventListener("click", (e) => { if (e.target === menu) closePhoneMenu(); });
   if (menuClose) menuClose.addEventListener("click", closePhoneMenu);

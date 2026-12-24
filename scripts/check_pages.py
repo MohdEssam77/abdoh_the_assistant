@@ -212,6 +212,92 @@ async def check_model_menu(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return [f"The model menu: {line}" for line in found]
 
 
+async def check_spending(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The Spending page: the span you pick stays, a bar tells its day, a plan opens with its
+    models, and the parts add up. On the phone too, without a sideways scroll."""
+    found: list[str] = []
+
+    async def one(app: str, url: str, size: tuple, opener) -> None:
+        context = await browser.new_context(viewport={"width": size[0], "height": size[1]})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"{app}: script error: {error}"))
+        for bars in (30, 7):  # the second start has the span picked before
+            await page.goto(url, wait_until="networkidle")
+            await opener(page)
+            await page.locator(".sp-bar").first.wait_for(timeout=5000)
+            if await page.locator(".sp-bar").count() != bars:
+                found.append(f"{app}: {await page.locator('.sp-bar').count()} bars, not {bars}")
+            await page.locator(".sp-seg button", has_text="24 hours").click()
+            if await page.locator(".sp-bar").count() != 24:
+                found.append(f"{app}: the last 24 hours haven't 24 bars")
+            await page.locator(".sp-seg button", has_text="7 days").click()
+        await page.locator(".sp-seg button", has_text="Custom").click()
+        for days, bars in ((14, 14), (1, 24), (200, 29)):
+            if days != 14:  # (two weeks: as it opens the first time)
+                await page.evaluate(
+                    """(days) => {
+                      const [from, to] = document.querySelectorAll('.sp-pick input');
+                      const d = new Date();
+                      d.setDate(d.getDate() - days + 1);
+                      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+                      from.value = d.toISOString().slice(0, 10);
+                      from.dispatchEvent(new Event('change'));
+                    }""",
+                    days,
+                )
+            try:
+                await page.wait_for_function(
+                    f"document.querySelectorAll('.sp-bar').length === {bars}", timeout=4000
+                )
+            except Exception:
+                shown = await page.locator(".sp-bar").count()
+                found.append(f"{app}: {days} days picked show {shown} bars, not {bars}")
+        await page.locator(".sp-pick button", has_text="Last month").click()
+        await page.locator(".sp-bar").first.wait_for(timeout=4000)
+        await page.locator(".sp-pick input").first.fill("2001-01-01")
+        await page.locator(".sp-pick input").last.focus()
+        if "a year" not in await page.locator(".sp-pick p").inner_text():
+            found.append(f"{app}: a day that's too long ago isn't explained")
+        await page.locator(".sp-seg button", has_text="7 days").click()
+        if await page.locator(".sp-pick").is_visible():
+            found.append(f"{app}: the days to pick stay when another span is chosen")
+        await page.locator(".sp-bar").nth(2).hover()
+        if "$" not in await page.locator(".sp-tip").inner_text():
+            found.append(f"{app}: a bar doesn't say what its day was worth")
+        await page.locator(".sp-head").first.click()
+        if not await page.locator(".sp-more tbody tr").count():
+            found.append(f"{app}: a plan doesn't open")
+        wide = await page.evaluate("""() => {
+          const p = document.querySelector('.sp').parentElement;
+          return p.scrollWidth - p.clientWidth; }""")
+        if wide > 1:
+            found.append(f"{app}: the page is {wide}px too wide")
+        pay = page.locator(".sp-pay input")
+        if await pay.count():
+            await pay.fill("50")
+            await pay.press("Enter")
+            await page.locator(".sp-name small", has_text="You pay $50 a month").wait_for(
+                timeout=3000
+            )
+        elif app == "Codoh":
+            found.append(f"{app}: no place for what a plan costs")
+        await context.close()
+
+    async def laptop(page) -> None:
+        await page.evaluate(SETTLED)
+        await page.click(".cx-side .cx-app-menu")
+        await page.locator(".cx-menu-item", has_text="Spending").click()
+
+    async def phone(page) -> None:
+        await page.evaluate("openPhoneMenu()")
+        await page.click("#open-spending")
+
+    async with gate:
+        await one("Codoh", f"{at['codoh']}?demo&chat=demo-1", (1300, 820), laptop)
+        await one("Codoh's phone app", f"{at['codoh_phone']}?demo", (390, 844), phone)
+    return [f"Spending: {line}" for line in found]
+
+
 WHOLE = """() => {
   const rows = document.querySelectorAll('#cx-pane-preview .cx-prev-row');
   const focus = document.querySelector('#cx-pane-preview .cx-prev-row.focus');
@@ -598,7 +684,7 @@ async def check_box_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             found.append("a plan at 91% left no dot on the box's ⋯")
         await more.click()
         labels = await page.locator(".cx-menu .cx-menu-item b").all_text_contents()
-        want = ["Usage", "Context", "Compact now", "Skills", "Commands", "Start afresh"]
+        want = ["Usage", "Spending", "Context", "Compact now", "Skills", "Commands", "Start afresh"]
         if [x.strip() for x in labels] != want:
             found.append(f"the box's ⋯ holds {labels}")
         await page.locator(".cx-menu-item:has(b:text-is('Usage'))").click()
@@ -2480,6 +2566,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_box,
             check_tall_box,
             check_model_menu,
+            check_spending,
             check_whole_file,
             check_picture,
             check_refresh,

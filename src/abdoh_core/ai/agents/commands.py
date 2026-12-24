@@ -10,7 +10,8 @@ the page's: a command of the agent's with the same name is left out.
 from __future__ import annotations
 
 # Codoh runs these itself, for every agent: the agent's own are left out of its list.
-CODOH = ("context", "compact", "usage", "clear", "fork", "model", "effort", "mode", "skills")
+CODOH = ("context", "compact", "usage", "clear", "fork", "model", "effort", "mode", "skills",
+         "spending")  # fmt: skip
 # Claude Code's commands that only work in its terminal, or are about its own window, or that
 # Codoh does its own way (story 306: "leave out the ones that only work in its terminal UI").
 CLAUDE_TERMINAL = frozenset({
