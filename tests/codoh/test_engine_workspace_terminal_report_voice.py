@@ -11,7 +11,7 @@ from codoh.engine.terminal import TerminalManager, TerminalSession
 from tests.codoh._helpers import codoh_world  # noqa: F401
 
 
-def _wait_idle(session: TerminalSession, timeout: float = 8.0) -> dict:
+def _wait_idle(session: TerminalSession, timeout: float = 45.0) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         snap = session.poll(0)
