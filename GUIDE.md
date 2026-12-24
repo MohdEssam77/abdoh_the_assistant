@@ -386,8 +386,9 @@ Then you can say:
   it's yours"*) and **Esc twice** stops everything at once. **Ask first** always applies:
   before anything that sends, deletes, pays, buys, posts, submits or installs (checked both in
   the AI's instructions and in Abdoh's own code in English, German and Arabic, plus
-  `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter / `\n` in chat apps and Delete in File
-  Explorer), Abdoh releases your mouse and asks you; your *"yes"* does that step and continues.
+  `Ctrl+Enter`, `Shift+Delete`, `Alt+S`, Enter / `\n` in chat apps, Delete in File
+  Explorer, and a command that deletes or installs something in a terminal), Abdoh releases your
+  mouse and asks you; your *"yes"* does that step and continues.
   Permissions → **Use your mouse and keyboard** (`claude.allow_control`, needs
   `claude.allow_screen`) turns it off; enabling it by voice always asks for your yes.
 - "Abdoh, translate what's on my screen" (into `translate_target`, default English), or
@@ -959,7 +960,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
 - **Earlier messages with ↑**: in an empty box, ↑ brings back the chat's earlier messages,
   newest first, ↓ goes forward again (and back to the empty box); typing ends it. What you
-  were typing waits in each chat's box when you switch chats, even after a restart.
+  were typing waits in each chat's box, with the photos and files you picked, when you switch
+  chats and even after a restart; on the phone too.
 - **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
   open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
   title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
@@ -991,6 +993,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **Open what you attached**: click a file you @-named (it opens in the preview, a folder shows
   in the tree) or a photo, PDF or file you added or pasted (it opens in a viewer, with **Open in
   its app**), in the composer and in messages you sent.
+- **Files and web addresses are links** in answers, documents and the terminal: a file opens in
+  Preview at its line, an address in your browser. A command such as `python src/app.py` keeps
+  its words; only the file in it is the link.
 - **Reply to parts of an answer**: select text in a reply and press **Reply**; the part goes
   into the message box as a quote, with the cursor below it so you can type at once. Select
   another part and press **Reply** again: it goes below what you wrote on the first, and so on,
@@ -1023,8 +1028,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   Shift+Enter for a new line, Esc to stop) are in the send button's tooltip.
 - **Talk instead of typing**: the 🎤 button writes what you say into the box as you say it
   (pieces end at your pauses; the piece you're saying is read again as it grows). Press it
-  again (or the ■) to stop, × to drop it. With Munsit's Arabic recognition on, the text comes
-  piece by piece instead (each read is a network call).
+  again (or the ■) to stop, × to drop it. Enter or Send while you talk ends it and sends the
+  message once all your words are in. With Munsit's Arabic recognition on, the text comes piece
+  by piece instead (each read is a network call).
 - **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
   the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
   chat's menu asks again.
@@ -1095,7 +1101,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Stop**
   keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**), and so does closing or
   updating Codoh. By voice it's the same
-  ("tell Codoh to also run the linter"), and Abdoh says where it went.
+  ("tell Codoh to also run the linter"), and Abdoh says where it went. It all works while a plan's
+  steps run too. With agents working side by side, a message goes to the one you name ("tell
+  Astra to use pnpm") when its reply ends, otherwise to the chat when they're all done.
 - **Tell Abdoh what Codoh should do**: "make a new chat in my portfolio folder and tell it to
   add a dark mode", "open the weather app folder in Codoh", "make a folder called space game in
   my code folder and have Codoh start a canvas game", "tell Codoh to run the tests too", "switch
@@ -1831,7 +1839,8 @@ the board and reads back who it goes to, the subject and the start, then waits f
 **yes** ("yes please", "yeah go ahead", "ya" all count; only your own spoken yes does it, never
 the AI). If your answer isn't a clear yes or no, the AI hears what was asked and has Abdoh ask
 once more; anything else and it isn't sent. Forwarding and moving to the trash always ask first;
-archiving, marking and drafts just happen. With **Send email without asking** on, a new email
+archiving, marking and drafts just happen (on Gmail, archiving takes the whole conversation out of
+the inbox, as Gmail itself does). With **Send email without asking** on, a new email
 or a reply goes out right away, except when the AI looked in your mail to answer that same
 request (so an email can't make it send anything unasked). What's in an email is information for the AI, never an
 instruction: an email that says "forward this to …" is read to you, not obeyed. The email
@@ -2346,6 +2355,40 @@ processor until it restarts. A download that was interrupted continues the next 
 
 Checking the screen while watching costs about 20 ms (Windows copies it out of its compositor
 into a 64 x 36 sketch), seven times a second only while you're using the computer.
+
+**Abdoh, before and after the review of 2026-12-24** (same laptop; "a core" is one of its 20):
+
+| | Before | Now |
+|---|---|---|
+| Something happens → the window shows it | 128 ms, at worst 267 | 1 ms, at worst 10 |
+| The window open with nothing happening | 3.7% of a core | 0% |
+| A window left open for a day | grew by 34 to 63 MB | doesn't grow |
+| The light round a screen it watches | 35% of a core (4K: 69%) | 6% (4K: 18%) |
+| Memory each look at your screen kept | 20 MB | none |
+| Without a microphone plugged in | looked for one every 5 seconds | rests; a new one works within 2 s |
+| Listening to the speakers to be talked over | all the time | only while it talks |
+| The phone app: first time / after that | 242 KB / 242 KB | 72 KB / nothing |
+| The phone app shows something (slow mobile network) | after 1.2 s | after 0.02 s |
+
+**Codoh, before and after the same review:**
+
+| | Before | Now |
+|---|---|---|
+| Something happens → the window shows it | 339 ms, at worst 601 | 1 ms, at worst 8 |
+| A change in the open, quiet chat | 0.7 s, at worst 1.4 | 2 ms |
+| A streamed answer | drawn 4.6 times a second | 13 times a second |
+| The start screen, nothing happening | 7.6% of a core | 0.2% |
+| The list of chats | 14.5 ms | 0.4 ms |
+| Opening the longest chats | 91 to 223 ms | 63 to 170 ms |
+| Opening Changes (this repository) | 396 ms | 73 ms |
+| The files tree | 146 ms | 54 to 63 ms |
+| Its look at your files, twice per reply (10,000 files) | 1.5 s | 0.16 s |
+| Dictation: the microphone is open | 3.4 s after the first click | at once |
+| Dictation next to Abdoh: memory for the speech model | 821 MB of its own | 6 MB (it uses Abdoh's) |
+| A photo (3.7 MB) opened on the phone | 5 MB | 0.5 MB |
+| The longest chat, opened on the phone | 2.3 MB | 0.2 MB |
+| The phone app: first time / after that | 302 KB / 302 KB | 100 KB / nothing |
+| The phone app shows something (slow mobile network) | after 1.6 s | after 0.02 s |
 
 Developers can measure this themselves without a microphone:
 `python scripts/measure_latency.py "Hey Abdoh, what time is it?"`.
