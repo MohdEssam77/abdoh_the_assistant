@@ -597,6 +597,8 @@ td > .pc-md-pic img { max-height: 108px; }
 
 /* ----- a cloud task ----- */
 .pc-cloud { display: flex; flex-direction: column; gap: 4px; }
+.pc-cloud.needs { border-color: var(--warn); }
+.pc-cloud p { margin: 2px 0 0; overflow-wrap: anywhere; }
 .pc-cloud small { color: var(--muted); }
 .pc-cloud-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .pc-cloud-row a { text-decoration: none; }

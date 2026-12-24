@@ -13,6 +13,7 @@ Events for the manager (`on_event(dict)`):
   after}; session {id}; status {text}; text {delta};
   tool {id, name, input, parent}: `parent` is the Task (Agent) tool whose subagent used it;
   tool_result {id, ok, output, result}; approval {id, tool, input, description, suggestions};
+  withdrawn {id}: it doesn't wait for that approval any more;
   done {ok, error, limit, resets_at, stopped, cost, seconds}
 """
 
@@ -27,7 +28,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh_core.ai import usage
-from abdoh_core.ai.agents import commands, context
+from abdoh_core.ai.agents import commands, context, forms
 from abdoh_core.ai.agents.cards import text_of
 from abdoh_core.proc import NO_WINDOW, child_env, error_message, limit_message
 
@@ -53,6 +54,9 @@ MODELS = [
 ]
 START_FAILED = "Codoh couldn't start Claude Code."
 DIED = "Claude Code stopped unexpectedly."
+UNKNOWN_ASK = (
+    "Claude Code asked for something Codoh can't show ({what}). It was told so and goes on."
+)
 
 
 def models_from(init: dict) -> list[dict]:
@@ -143,6 +147,7 @@ class ClaudeChat:
         self.fork = False  # Fork (story 310): go on in a copy of the session, not the session
         self.aside = False  # a copy that only talks (a voice call): see ASIDE
         self._last_uuid = ""
+        self._forms: dict[str, dict] = {}  # what connectors ask, until you answer
 
     # ----- the process -----
 
@@ -290,7 +295,10 @@ class ClaudeChat:
     def answer(self, request_id: str, allow: bool, data=None, rules=None, note: str = ""):
         """The user's answer to an approval card. `rules`: Claude Code's own suggestions to
         allow it for the rest of the chat (kept for this session only, never saved)."""
-        if allow:
+        form = self._forms.pop(str(request_id), None)
+        if form is not None:  # a connector's question
+            response = forms.reply(form, allow, (data or {}).get("answers"))
+        elif allow:
             response = {"behavior": "allow", "updatedInput": data or {}}
             if rules:
                 response["updatedPermissions"] = [
@@ -426,6 +434,12 @@ class ClaudeChat:
                         "tool_use_id": request.get("tool_use_id") or "",
                     }
                 )
+            else:
+                self._other_request(str(event.get("request_id") or ""), request)
+        elif kind == "control_cancel_request":  # answered elsewhere, or not needed any more
+            request_id = str(event.get("request_id") or "")
+            self._forms.pop(request_id, None)
+            self._emit({"type": "withdrawn", "id": request_id})
         elif kind == "system" and event.get("subtype") == "compact_boundary":
             done = event.get("compact_metadata") or {}
             self._emit({"type": "compacted", "before": done.get("pre_tokens"),
@@ -455,6 +469,27 @@ class ClaudeChat:
                 self._limit = info.get("resetsAt")
         elif kind == "result":
             self._result(event)
+
+    def _other_request(self, request_id: str, request: dict) -> None:
+        """Claude Code waits for an answer to everything it asks: a connector's question is a
+        card, and what Codoh doesn't know is refused at once instead of never answered."""
+        what = str(request.get("subtype") or "?")
+        if what == "elicitation":
+            self._forms[request_id] = request
+            who = str(request.get("mcp_server_name") or "")
+            self._emit({"type": "approval", "id": request_id, "tool": "AskUserQuestion",
+                        "input": forms.ask(who, request), "suggestions": [], "tool_use_id": "",
+                        "description": f"{who} asks" if who else ""})  # fmt: skip
+            return
+        log.warning("Codoh: Claude Code asked for %s, which Codoh doesn't know", what)
+        refusal = {"subtype": "error", "request_id": request_id,
+                   "error": f"Codoh doesn't support {what}"}  # fmt: skip
+        with self._lock:
+            try:
+                self._write({"type": "control_response", "response": refusal})
+            except (OSError, ValueError):
+                return
+        self._emit({"type": "note", "text": UNKNOWN_ASK.format(what=what)})
 
     _limit = None  # Claude's limit was reached during this reply (when it resets)
 

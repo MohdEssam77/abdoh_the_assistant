@@ -65,7 +65,8 @@ HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (s
 SUMMARY_CHARS = 12_000
 CLOUD_SUMMARY_CHARS = 8_000  # a cloud task's first words fit on a command line
 # What a cloud task's card in the chat shows (the rest is Codoh's own bookkeeping)
-CLOUD_CARD = ("agent", "state", "url", "web", "branch", "commits", "stat", "started")
+CLOUD_CARD = ("agent", "state", "url", "web", "branch", "commits", "stat", "started", "needs",
+              "quiet")  # fmt: skip
 TITLE_CHARS = 60
 UNKNOWN_MODEL = "I don't know a model called {name}. Pick one from the list."
 # "@<this>" names a model even when no connected account has it ("@gpt-6.2" without ChatGPT):
@@ -2311,6 +2312,12 @@ class Codoh:
         if new or not data.get("cloud"):
             data["cloud"] = {}
         task = data["cloud"]
+        news = next((str(fields[k]) for k in ("needs", "quiet")
+                     if fields.get(k) and fields[k] != task.get(k)), "")  # fmt: skip
+        if fields.get("needs"):
+            chat.status = "Waiting for you"
+        elif "needs" in fields and task.get("needs"):
+            chat.status = "Working"
         task.update(fields)
         data["cloud_running"] = task.get("state") == cloud.RUNNING
         if fields.get("id") and task.get("agent"):  # it has started there: its cloud works
@@ -2323,6 +2330,8 @@ class Codoh:
         card.update({k: task.get(k) for k in CLOUD_CARD})
         chat.bump(card)
         self._save(chat)
+        if news and self._speaks_up(chat):  # it waits there, or nothing came for long
+            self._tell(f"Codoh: {news}", chat=chat)
 
     def cloud_do(self, chat_id: str, action: str) -> dict:
         """A cloud card's button: bring_back (its changes into the folder) or done (you read its
@@ -3269,7 +3278,8 @@ class Codoh:
             chat.side_lines = []
         agent_kind = chat.data.get("agent", "")
         taught = chat.data.setdefault("asks_taught", [])
-        if agent_kind in codoh_questions.TEXT_ASK_AGENTS and agent_kind not in taught:
+        by_text = agent_kind in codoh_questions.TEXT_ASK_AGENTS and place == where.LOCAL
+        if by_text and agent_kind not in taught:  # (the cloud is told how in its first words)
             prompt += codoh_questions.INSTRUCTION  # how to ask with choices (story 250)
             taught.append(agent_kind)
         full = handoff + prompt if handoff else prompt
@@ -4213,6 +4223,12 @@ class Codoh:
                     event.get("text") or header.get("worker_status") or "Working"
                 )
                 chat.bump(header)
+                return
+            if kind == "withdrawn":
+                if self._withdraw(chat, str(event.get("id") or ""), section_id):
+                    header["worker_status"] = "Working"
+                    chat.bump(header)
+                    self._refresh_workers_status(chat)
                 return
             if kind == "text":
                 item = chat.by_id.get(worker["writing"] or "")
@@ -5299,6 +5315,9 @@ class Codoh:
             if kind == "cloud":
                 self._cloud_changed(chat, dict(event.get("task") or {}))
                 return
+            if kind == "withdrawn":  # what it asked is answered elsewhere, or not needed now
+                self._withdraw(chat, str(event.get("id") or ""))
+                return
             if kind == "status":
                 chat.status = event.get("text") or chat.status
                 chat.bump()
@@ -5467,6 +5486,24 @@ class Codoh:
                     resend_text, resend_att = resend, None
                 self._run(chat, resend_text, join=not chat.section, attachments=resend_att)
 
+    def _withdraw(self, chat: Chat, request_id: str, section: str = "") -> bool:
+        """The agent doesn't wait for this answer any more: its card stops asking (the chat's
+        lock is held)."""
+        for item in reversed(chat.items):
+            if (
+                item.get("kind") == "approval"
+                and item.get("state") == "waiting"
+                and item.get("request_id") == request_id
+                and (item.get("section") or "") == section
+            ):
+                item["state"] = "expired"
+                chat.bump(item)
+                if chat.status == "Waiting for you":
+                    chat.status = "Working"
+                chat.bump()
+                return True
+        return False
+
     def _done(self, chat: Chat, event: dict) -> tuple | None:
         """The reply ended. Returns the message to send again, with its files, when the chat
         moved to another plan because its limit ran out."""
@@ -5492,8 +5529,10 @@ class Codoh:
 
     def _text_questions(self, chat: Chat) -> None:
         """The reply ended with a ```codoh-question block (an agent with no question tool,
-        story 250): the block leaves the answer and becomes a question card."""
-        if chat.data.get("agent", "") not in codoh_questions.TEXT_ASK_AGENTS:
+        story 250, or any agent in the cloud): the block leaves the answer and becomes a
+        question card."""
+        in_cloud = getattr(chat.proc, "place", "") == where.CLOUD
+        if chat.data.get("agent", "") not in codoh_questions.TEXT_ASK_AGENTS and not in_cloud:
             return
         last = next((i for i in reversed(chat.items) if i.get("kind") in ("assistant", "user")),
                     None)  # fmt: skip

@@ -621,6 +621,8 @@
       block.append(opts, other);
       node.append(block);
     }
+    const page = (item.input || {}).url || "";  // a connector's page to open first
+    if (waiting && /^https?:\/\//i.test(page)) node.append(el("div", {}, el("button", { class: "btn small", type: "button", title: page, onclick: () => call("open_link", page) }, "Open the page")));
     if (waiting) {
       const reply = async (decision, button) => {
         const answers = {};
@@ -676,14 +678,20 @@
   const CLOUD_STATE = {
     running: "Working in the cloud", ready: "Done. Its changes are ready", done: "Done. It changed no files",
     stopped: "Not waiting for it anymore", failed: "It didn't work", brought: "Its changes are in your folder",
+    asked: "It asks you something",
   };
-  const CLOUD_PAGE = { claude: "Open on claude.ai" };
-  // What Codoh's modes are in Claude's cloud (engine/cloud.py CLAUDE_MODES): it refuses bypassing permissions.
-  const CLAUDE_CLOUD_MODE = {
-    ask: "in Claude's cloud, its own default: it asks on claude.ai",
-    auto_edit: "in Claude's cloud, Accept edits",
-    plan: "in Claude's cloud, Plan: it plans and waits for you on claude.ai",
-    full: "in Claude's cloud, Accept edits (the cloud doesn't allow skipping every permission)",
+  const CLOUD_PAGE = { claude: "Open on claude.ai", codex: "Open ChatGPT", antigravity: "Open Antigravity" };
+  // What Codoh's modes are in an agent's cloud (engine/cloud.py): it works on a copy there.
+  const CLOUD_PLAN = "it only makes a plan there, and the plan comes to this chat";
+  const CLOUD_COPY = "it works on a copy there without asking. Nothing reaches your folder before Bring back";
+  const CLOUD_MODE = {
+    claude: { ask: CLOUD_COPY, auto_edit: CLOUD_COPY, plan: CLOUD_PLAN, full: CLOUD_COPY },
+    antigravity: {
+      ask: "what it asks there comes to this chat",
+      auto_edit: "changes to files there are allowed by themselves, anything else it asks comes to this chat",
+      plan: CLOUD_PLAN,
+      full: "everything it asks for there is allowed by itself",
+    },
   };
   const CLOUD_SITE = { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" };
 
@@ -701,12 +709,15 @@
     };
     const open = (url) => () => call("open_link", url);
     const buttons = [];
-    if (state === "ready" || state === "stopped") buttons.push(el("button", { class: "btn small primary", type: "button", title: "Put its changes in your folder, uncommitted", onclick: act("bring_back") }, icon("monitor"), "Bring back"));
-    if (item.url) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(item.url) }, CLOUD_PAGE[item.agent] || "Open"));
+    const needs = state === "running" && item.needs;  // it waits there for something Codoh can't show
+    if (["ready", "stopped"].includes(state) || (state === "asked" && commits.length)) buttons.push(el("button", { class: "btn small primary", type: "button", title: "Put its changes in your folder, uncommitted", onclick: act("bring_back") }, icon("monitor"), "Bring back"));
+    if (item.url) buttons.push(el("button", { class: `btn small${needs ? " primary" : ""}`, type: "button", onclick: open(item.url) }, CLOUD_PAGE[item.agent] || "Open"));
     if (item.web && commits.length) buttons.push(el("button", { class: "btn small", type: "button", onclick: open(`${item.web}/compare/${item.branch}?expand=1`) }, "Open a pull request"));
     if (state === "running") buttons.push(el("button", { class: "btn small", type: "button", title: "You read its answer there and it has nothing to push", onclick: act("done") }, "Mark done"));
-    return el("div", { class: `cx-cloud ${state}` },
-      el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || "")),
+    return el("div", { class: `cx-cloud ${needs ? "needs" : state}` },
+      el("div", { class: "cx-cloud-head" }, icon("cloud"), el("b", {}, needs ? "It waits for you" : CLOUD_STATE[state] || "In the cloud"), el("span", { class: "spacer" }), el("small", {}, item.stat || ""),
+        needs ? el("span", { class: "cx-tag warn" }, "Needs you") : null),
+      needs || (state === "running" && item.quiet) ? el("p", { class: "cx-cloud-say" }, needs || item.quiet) : null,
       commits.length ? el("ul", {}, commits.slice(0, 5).map((c) => el("li", {}, c.title)), commits.length > 5 ? el("li", {}, `and ${commits.length - 5} more`) : null) : null,
       state === "running" ? el("p", {}, "You can close Codoh: it goes on there, and Codoh picks it up again.",
         item.agent && item.agent !== "antigravity" ? ` To stop it, open it on ${CLOUD_SITE[item.agent] || "its page"}: Codoh can't stop it from here.` : "") : null,
@@ -2552,7 +2563,7 @@
     if (modePill) {
       modePill.className = `cx-pill cx-tunable mode-${chat.mode}${decides("mode") ? " cloud-decides" : ""}`;
       modePill.title = decides("mode") ? `Set by ${cloudName}: it works on a copy with its own permissions`
-        : cloudTakes && chat.agent === "claude" ? `${mode[1]}: ${CLAUDE_CLOUD_MODE[chat.mode] || mode[2]}`
+        : cloudTakes && CLOUD_MODE[chat.agent] ? `${mode[1]}: in ${cloudName}, ${CLOUD_MODE[chat.agent][chat.mode] || mode[2]}`
         : `${mode[1]}: ${mode[2]}`;
       modePill.setAttribute("aria-label", `Mode: ${mode[1]}`);
       modePill.replaceChildren(icon(mode[3]), label(mode[1], MODE_SHORT[mode[0]]), icon("down", "small"));

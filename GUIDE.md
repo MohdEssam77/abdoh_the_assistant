@@ -788,7 +788,16 @@ In the cloud the chat's agent works on its maker's computers, with your own plan
    public repository that copy is public too.**
 2. The agent starts there and works on. Close Codoh or turn the computer off if you like: Codoh
    picks the task up again when it's opened.
-3. When its work is back, the card offers **Bring back** (the changes go into your folder,
+3. **What it asks comes to you.** While it waits the chat says **Needs you**, and your phone and
+   Abdoh say so too, like for a chat on your computer. Antigravity's questions are cards you answer
+   in the chat, also from the phone (the chat's mode answers them where it can). Where Claude's
+   cloud waits for something only claude.ai can show, the card says what and opens it. When
+   nothing was heard for half an hour, the card says that too.
+4. The agent ends every turn with an answer, which shows in the chat, also when it changed no
+   files. It travels as the message of a last commit on the temporary branch, so whoever sees the
+   project on GitHub can read it there. A question in it becomes a card: your answer goes on in
+   the same task.
+5. When its work is back, the card offers **Bring back** (the changes go into your folder,
    uncommitted: look them over in Changes), **Open a pull request**, and the task's own page. If
    you changed the same lines meanwhile, nothing is put in and the card names the branch.
 
@@ -796,9 +805,11 @@ More messages go on in the same task until you bring its work back. The temporar
 GitHub until you delete it. Steps with several models always run on your computer.
 
 A new cloud task takes the chat's choices that its agent has there: Claude Code its model, effort
-and mode (Full access isn't allowed in Claude's cloud, so it starts as Auto-edit, which runs
-commands too), Codex its model, Antigravity its model and effort. Follow-ups in the same task keep
-the settings it started with. **Stop** stops an Antigravity task. Claude Code's and Codex's cloud
+and mode, Codex its model, Antigravity its model, effort and mode. The agent works on a copy there,
+and nothing reaches your folder before **Bring back**: so Claude Code works without asking in every
+mode (as Auto-edit, which runs commands too), and with **Plan** all of them only make a plan. What
+Antigravity asks for is allowed by itself with Full access, and changes to files with Auto-edit too.
+Follow-ups in the same task keep the model and effort it started with. **Stop** stops an Antigravity task. Claude Code's and Codex's cloud
 tasks can't be stopped from Codoh: the Stop button becomes **Stop on claude.ai** (or ChatGPT),
 which opens the task's page. Abdoh can
 do all of it too: "run this Codoh chat in the cloud", "bring back the cloud's changes", "make a
@@ -811,9 +822,9 @@ when all is well on this PC but Codoh can't see whether GitHub is connected ther
 
 | Agent | Set up | Good to know |
 |---|---|---|
-| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | its written answer is only on claude.ai; a task that changes no files ends with **Mark done**; stop it on claude.ai |
-| Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | its answer shows in the chat |
-| Antigravity | finish its first questions and sign in, in the window Codoh opens | its written answer is only in Antigravity; its terminal runs hidden while Codoh waits |
+| Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | stop it on claude.ai |
+| Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | it also streams what it does |
+| Antigravity | finish its first questions and sign in, in the window Codoh opens | its terminal runs hidden while Codoh waits. Its own rules decide what it asks: to be asked less, see Settings → Permissions → **Remote** in Antigravity (a rule under *Ask* there wins over its Turbo mode). It allows a few running cloud tasks at once |
 
 The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
 cloud runs here, and the chat says why.
@@ -2622,9 +2633,10 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
   after a notice, are tested with a scripted microphone, and the answers with the real Claude Code,
   not yet in a long real call. Where the echo canceller isn't there, talking over Codoh goes by
   loudness: on loud speakers it may need the setting off.
-- **Cloud tasks are tried for real only with Claude Code, and only once.** On 2026-12-20 a small
-  task went all the way: the copy, the work, its push, and **Bring back** into another checkout.
-  Follow-ups in the same task, Codex and Antigravity are tested only with stand-ins.
+- **Codex's cloud isn't tried for real yet**, only with stand-ins. Claude Code's and Antigravity's
+  are (2026-12-24, Claude Code 2.1.358, Antigravity CLI 1.6.4): a task, its answer, a question
+  answered from Codoh, and a follow-up in the same task; Antigravity also with a question that
+  waited while Codoh was closed.
 - **Claude may say its GitHub app isn't installed although GitHub lists it.** Earlier tries stopped
   there. On claude.ai open Settings → Connectors → GitHub and choose the repository under **Check
   repository status**, then try again. The next try after that worked; whether the check itself
