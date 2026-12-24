@@ -651,6 +651,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-menu.cx-models-menu { width: 340px; max-width: calc(100vw - 16px); }
 .cx-fold-logo { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; }
 .cx-fold-logo svg, .cx-fold-logo img { width: 18px; height: 18px; }
+.cx-use-buttons { display: inline-flex; gap: 6px; }
 .cx-menu-fold {
   width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 0; border-radius: 9px;
   background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;

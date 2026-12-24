@@ -272,6 +272,7 @@ GETS = (
     "/api/codoh/output",
     "/api/codoh/models",
     "/api/codoh/usage",
+    "/api/codoh/spending",
     "/api/codoh/commands",
     "/api/codoh/find",
     "/api/codoh/changes",
@@ -327,6 +328,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return models(codoh)
     if route == "/api/codoh/usage":  # the menu's Usage (story 293)
         return {"ok": True, **codoh.usage(bool(q("refresh")))}
+    if route == "/api/codoh/spending":
+        return {"ok": True, **codoh.spending_report()}
     if route == "/api/codoh/commands":  # the / menu (story 306)
         return {"ok": True, **codoh.commands(str(q("id") or ""))}
     if route.startswith("/api/codoh/term/"):

@@ -268,6 +268,13 @@ window.PhoneCodoh = (() => {
     return s;
   }
 
+  /* What each plan's tokens are worth (spending.js, shared with the computer's window). */
+  function openSpending() {
+    const page = window.CodohSpending.panel({ load: () => call("GET", "/api/codoh/spending") });
+    push({ node: el("section", { class: "pc-spending" }, header({ title: "Spending" }), el("div", { class: "pc-scroll" }, page.node)), gone: page.stop });
+  }
+  window.openPhoneSpending = openSpending;
+
   function confirmSheet(title, text, yes, run, danger = true) {
     const s = sheet(title, el("p", { class: "pc-muted" }, text), {
       actions: [
@@ -1848,6 +1855,7 @@ window.PhoneCodoh = (() => {
 
   const PHONE_COMMANDS = [
     { name: "compact", about: "Sum up the chat so far, to free the context", sendAsTyped: true, run: () => send("/compact", P.running ? "after" : P.route) },
+    { name: "spending", about: "What the tokens of each plan are worth", run: () => openSpending() },
     { name: "usage", about: "How much of your plans is used", run: () => { if (window.openPhoneMenu) window.openPhoneMenu(); } },
     { name: "clear", about: "A fresh start: the agent forgets this chat", run: async () => {
       const r = await tryCall("POST", "/api/codoh/clear", { id: P.chatId });

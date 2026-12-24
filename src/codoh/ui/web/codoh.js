@@ -79,6 +79,7 @@
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
     chev: '<path d="m9 6 6 6-6 6"/>',
+    coins: '<ellipse cx="9" cy="6.5" rx="6" ry="3"/><path d="M3 6.5v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/><path d="M9 14.500v3c0 1.700 2.700 3 6 3s6-1.300 6-3v-5c0-1.400-1.700-2.500-4-2.900"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
     dots: '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
@@ -1608,6 +1609,7 @@
       agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
         line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
       { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
+      { label: "Spending", icon: "coins", line: "What the tokens are worth: a day, a week, a month", run: () => openSpending() },
       { label: "Context", icon: "list", line: ctx ? `${ctx.percent}% full · ${tok(ctx.used)} of ${tok(ctx.size)} tokens` : "How full the chat's context is", run: () => openContext(anchor) },
       { label: "Compact now", icon: "shrink", line: "Sum up the chat so far, to free the context", run: () => compactNow() },
       { label: "Skills", icon: "sparkle", line: `${who}'s skills and commands; add one`, run: () => openSkills() },
@@ -1706,7 +1708,8 @@
         el("div", { class: "cx-menu-title" }, "Usage of your plans"),
         ...(!data ? [el("p", { class: "cx-use-note" }, "Checking…")]
           : plans.length ? plans.map(usageCard) : [el("p", { class: "cx-use-note" }, "No plan is connected yet: connect one in Settings → AI.")]),
-        el("div", { class: "cx-use-foot" }, el("small", {}, !data || data.checking ? "Asking your plans…" : "Kept up to date while it's open"), refreshBtn)]);
+        el("div", { class: "cx-use-foot" }, el("small", {}, !data || data.checking ? "Asking your plans…" : "Kept up to date while it's open"),
+          el("span", { class: "cx-use-buttons" }, el("button", { class: "btn small", type: "button", onclick: openSpending }, icon("coins", "small"), "Spending"), refreshBtn))]);
     };
     let timer = 0;
     const ask = async (refresh) => {
@@ -1720,6 +1723,17 @@
     };
     paint(C.usageData || null);
     ask(true);
+  }
+
+  /* Spending: what each plan's tokens are worth (spending.js, shared with the phone app). */
+  function openSpending() {
+    closeMenu();
+    const page = window.CodohSpending.panel({ load: () => call("codoh_spending"), pay: async (account, price) => {
+      const r = await call("codoh_plan_price", account, price);
+      if (r && r.ok === false) toast(r.error, true);
+      return r;
+    } });
+    openModal({ title: "Spending", wide: true, body: page.node, onClose: page.stop });
   }
 
   /* What it says about the phone and Abdoh. It opens with what was known last, asks, and these two
@@ -1754,6 +1768,7 @@
         link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
         { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
           line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
+        { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
         { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
         { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
       ] },
@@ -2855,6 +2870,7 @@
     { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
     { name: "skills", about: "The agent's skills and commands; add one", run: () => openSkills() },
     { name: "usage", about: "How much of your plans is used", run: () => openUsage(pillOr("cx-model-pill")) },
+    { name: "spending", about: "What the tokens of each plan are worth", run: () => openSpending() },
     { name: "clear", about: "A fresh start: the agent forgets this chat; the messages stay here", run: () => clearChat() },
     { name: "fork", about: "A new chat that goes on from here; this one stays as it is", run: () => forkChat() },
     { name: "model", about: "Pick the model for this chat", run: () => modelMenu({ currentTarget: pillOr("cx-model-pill") }) },

@@ -262,6 +262,21 @@ class CodohApi:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
         return self._manager.usage(bool(refresh))
 
+    def codoh_spending(self) -> dict:
+        """What the tokens of each plan are worth (the Spending page)."""
+        return self._manager.spending_report()
+
+    def codoh_plan_price(self, account: str, price) -> dict:
+        """What you pay a month for a plan (0 or nothing: not said)."""
+        if account not in ("claude", "chatgpt", "gemini"):
+            return {"ok": False, "error": "Codoh doesn't know that plan."}
+        kept = dict(self._cfg.plan_prices)
+        try:
+            kept[account] = max(0.0, float(price or 0))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Type a number, like 20."}
+        return self.save_settings({"plan_prices": kept})
+
     def pick_folder(self) -> str | None:
         if self._window is None or not hasattr(self._window, "pick_folder"):
             return None

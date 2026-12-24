@@ -545,6 +545,7 @@ def test_static_assets_and_icons_served(tmp_path):
         "/graph.js",
         "/logos.js",
         "/themes.js",
+        "/spending.js",
         "/kept_page.js",
         "/back.js",
     ):

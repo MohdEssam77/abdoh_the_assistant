@@ -723,6 +723,20 @@ each model's quota, asked with `agy usage --json`) and OpenRouter's credit.
 It's read from what the plans report while they work; with Claude idle for 10 minutes, opening it
 asks Claude Code once with the smallest model. The ⋯ button gets a dot when a plan is at 90%.
 
+**Spending** (the ⋯ by Codoh's name, the box's ⋯, the Usage panel, `/spending`, and the phone's ⋯
+menu): what the tokens of each plan are worth, for the last 24 hours, 7 days and 30 days, by day,
+plan, model and project.
+- For a Claude, ChatGPT or Gemini plan it's what the same tokens would cost with an API key: you
+  don't pay it. Open a plan and type what it costs you a month to see how many times over you use it.
+  For OpenRouter it's money you paid, with OpenRouter's own count of your key next to it.
+- Claude Code and Codex write each reply's tokens in their own logs on this computer
+  (`~/.claude/projects`, `~/.codex/sessions`), so the last weeks are there from the start, with
+  what you did outside Codoh. Codoh reads only the numbers, model, time and folder, and only while the
+  page is open. Gemini and OpenCode are counted from the first reply in this version on. Tasks in the
+  cloud and Codoh's own small helpers on Gemini (chat names, tidied dictation) aren't counted.
+- The prices are today's, from OpenRouter's public list, asked at most once a day. Everything stays
+  in `spending/` in Codoh's data folder.
+
 **Voice calls** (the phone-handset button next to the microphone, and on the phone app next to
 its microphone): a hands-free talk with Codoh. Just talk; it answers out loud and you can talk
 over it. Quick things are done at once without asking an AI: "stop", "yes" or "no" when it is
