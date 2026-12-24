@@ -849,7 +849,7 @@ when all is well on this PC but Codoh can't see whether GitHub is connected ther
 |---|---|---|
 | Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | stop it on claude.ai |
 | Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | it also streams what it does |
-| Antigravity | finish its first questions and sign in, in the window Codoh opens | its terminal runs hidden while Codoh waits. Its own rules decide what it asks: to be asked less, see Settings → Permissions → **Remote** in Antigravity (a rule under *Ask* there wins over its Turbo mode). It allows a few running cloud tasks at once |
+| Antigravity | finish its first questions and sign in, in the window Codoh opens | its terminal runs hidden while Codoh waits. What it asks before doing something is up to Antigravity's own permissions. It allows a few running cloud tasks at once |
 
 The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
 cloud runs here, and the chat says why.
