@@ -968,15 +968,20 @@ def maker_name(model: str) -> str:
 
 
 def ai_info(brain) -> dict:
-    """For the window: {name (in sentences), label (the sidebar's), status}."""
+    """For the window: {name (in sentences), label, status}, and `trouble`: why it can't answer
+    (Settings gets a dot then)."""
     if brain is None:
-        return {"name": "the AI", "label": "AI", "status": "not connected"}
+        return {"name": "the AI", "label": "AI", "status": "not connected",
+                "trouble": "No AI is connected yet."}  # fmt: skip
     try:
         status = brain.status()
     except Exception:
         log.exception("Couldn't check the AI's connection")
         status = getattr(brain, "name", "")
-    return {**ai_names(brain), "status": status}
+    info = {**ai_names(brain), "status": status}
+    if "(not signed in)" in status:
+        info["trouble"] = f"You're signed out of {info['name']}."
+    return info
 
 
 def ai_names(brain) -> dict:

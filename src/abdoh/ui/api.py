@@ -336,6 +336,16 @@ class AppApi:
         store.save(str(place or ""), value)
         return store.view()
 
+    def layout_reset(self, place="") -> dict:
+        """One place as usual again, or everything."""
+        store = self._layout()
+        store.reset(str(place or ""))
+        return store.view()
+
+    def _renamed(self, place: str, old, new: str) -> None:
+        if old:
+            self._layout().rename(place, str(old), new)
+
     def events(self, wait: float = 0) -> list:
         """What happened since the last call, as [kind, value] pairs. When nothing did, it
         waits for it, `wait` seconds at most."""
@@ -526,6 +536,7 @@ class AppApi:
             saved = self._store().save(command, old_name or None)
         except CommandsFileError as e:
             return {"ok": False, "error": str(e)}
+        self._renamed("list.commands", old_name, saved["name"])
         self._bus.request("commands_changed")
         return {"ok": True, "command": saved}
 
@@ -680,6 +691,7 @@ class AppApi:
             saved = self._roles_store().save(role, old_name or None)
         except RolesFileError as e:
             return {"ok": False, "error": str(e)}
+        self._renamed("list.roles", old_name, saved.name)
         acting = getattr(self._daemon, "acting", None)
         current = acting.current if acting is not None else None
         if current is not None and current.name.lower() in (
@@ -816,6 +828,7 @@ class AppApi:
             return {"ok": False, "error": str(e)}
         from abdoh.modes.model import as_form
 
+        self._renamed("list.modes", old_name, saved.name)
         return {"ok": True, "mode": as_form(saved)}
 
     def delete_mode(self, name) -> dict:

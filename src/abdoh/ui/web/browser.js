@@ -61,6 +61,9 @@
     return `${engine} · ${now}`;
   }
 
+  const sites = () => Arrange.list("list.sites", state.sites, (s) => s.id, { newLast: true });
+  const routines = () => Arrange.list("list.routines", state.routines, (r) => r.id, { newLast: true });
+
   function render() {
     if (!root) return;
     const st = state.status || {};
@@ -104,9 +107,9 @@
           <button class="btn small primary" id="br-relogin">Sign in again</button>
         </div>` : ""}
 
-      <section class="browser-section">
+      <section class="browser-section" data-part="sites">
         <div class="browser-section-head"><h2>Your sites</h2><span class="muted">${state.sites.length}</span></div>
-        ${state.sites.length ? `<div class="browser-site-grid">${state.sites.map((s) => `
+        ${state.sites.length ? `<div class="browser-site-grid">${sites().map((s) => `
           <div class="card browser-site-card">
             <div class="browser-site-top">
               <div><button class="browser-site-name br-rename" data-id="${esc(s.id)}" data-name="${esc(s.name)}" title="Rename">${esc(s.name)}<span class="browser-rename-hint" aria-hidden="true">✎</span></button><div class="browser-site-url">${esc(s.url)}</div>${s.keep_alive ? `<div class="browser-site-url" title="It signs people out when unused">Kept signed in: read every ${esc(s.keep_alive)} min</div>` : ""}</div>
@@ -126,13 +129,13 @@
         : `<div class="card muted">No sites yet. Type an address above (your university's CMS, say), sign in in the window that opens, and it shows here.</div>`}
       </section>
 
-      <section class="browser-section">
+      <section class="browser-section" data-part="routines">
         <div class="browser-section-head"><h2>Routines and deadlines</h2>
           <span class="browser-head-right"><span class="muted">${state.routines.length} routine${state.routines.length === 1 ? "" : "s"} · ${state.deadlines.length} coming up</span>
             ${state.connectors.length ? `<button class="btn small" id="br-watch">Watch a connector</button>` : ""}
             <button class="btn small" id="br-task">Add a task</button>
             <button class="btn small primary" id="br-add">Add a routine</button></span></div>
-        ${state.routines.length ? `<div class="browser-routine-list">${state.routines.map((r) => {
+        ${state.routines.length ? `<div class="browser-routine-list">${routines().map((r) => {
           if (r.kind === "task") return taskCard(r);
           const site = siteOf(r);
           const conn = connectorOf(r);
@@ -165,6 +168,7 @@
           </div>` : ""}
       </section>`;
     bind();
+    pageTools("browser");
   }
 
   /* ---------- routines that do the work (story 331) ---------- */
@@ -684,6 +688,16 @@
 
   const quick = document.getElementById("browser-quick-btn");
   if (quick) quick.onclick = () => openBrowser("");
+  customizable("browser", {
+    title: "Your browser page", hide: true, draw: render,
+    parts: () => [{ name: "sites", label: "Your sites" }, { name: "routines", label: "Routines and deadlines" }],
+    // work that waits for your OK is never hidden
+    must: () => (state.routines.some((r) => r.status === "needs_login" || (r.held || []).length) ? ["routines"] : []),
+    lists: () => [
+      { place: "list.sites", heading: "Your sites", newLast: true, items: state.sites.map((s) => ({ name: s.id, label: s.name })) },
+      { place: "list.routines", heading: "Your routines", newLast: true, items: state.routines.map((r) => ({ name: r.id, label: r.name })) }],
+  });
+
   registerPage("browser", {
     boot: () => call("browser_status").then(homeButton),  // once Abdoh answers
     show: () => { shown = true; refresh(); },

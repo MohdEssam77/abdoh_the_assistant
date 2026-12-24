@@ -72,10 +72,11 @@
   function render() {
     $("#mode-error").hidden = !state.error;
     $("#mode-error-text").textContent = state.error ? `Your modes file has an error: ${state.error}` : "";
-    $("#mode-list").replaceChildren(...state.modes.map(card));
+    $("#mode-list").replaceChildren(...Arrange.list("list.modes", state.modes, (m) => m.name, { newLast: true }).map(card));
     $("#mode-empty").hidden = !!state.error || state.modes.length > 0;
     $("#mode-normal").disabled = !App.mode;
     renderScreens();
+    pageTools("modes");
   }
 
   /* ---------- switching ---------- */
@@ -372,6 +373,12 @@
     $("#mode-chip-name").addEventListener("click", () => showPage("modes"));
     $("#mode-chip-end").addEventListener("click", endMode);
   }
+
+  customizable("modes", {
+    title: "Your modes", hide: true, draw: render,
+    parts: () => (state.displays && state.displays.length ? [{ name: "modes", label: "Your modes", fixed: true }, { name: "screens", label: "Your screens" }] : []),
+    lists: () => [{ place: "list.modes", heading: "Your modes", newLast: true, items: state.modes.map((m) => ({ name: m.name, label: m.name, icon: svg(m.icon || "layers") })) }],
+  });
 
   registerPage("modes", {
     boot() { bind(); },

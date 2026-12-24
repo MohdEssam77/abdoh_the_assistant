@@ -3,6 +3,7 @@
 import json
 
 import pytest
+import yaml
 
 from abdoh_core.layout import FILE, LayoutStore, arranged, clean
 
@@ -123,3 +124,47 @@ def test_zones_and_options_are_kept_and_nothing_strange():
 def test_one_store_for_an_app(tmp_path):
     assert LayoutStore.of(tmp_path) is LayoutStore.of(tmp_path / ".")
     assert LayoutStore.of(tmp_path) is not LayoutStore.of(tmp_path / "other")
+
+
+def test_arranging_commands_never_changes_what_runs(tmp_path):
+    """The first trigger with a slot that fits wins, in the file's order (epic 26, 1.4)."""
+    from abdoh.commands.matcher import match_command
+    from abdoh.commands.registry import parse_commands
+    from abdoh.config import load_config
+    from abdoh.events import Bus
+    from abdoh.ui.api import AppApi, UiState
+
+    path = tmp_path / "commands.yaml"
+    path.write_text(
+        "- {name: Search, triggers: ['play {q}'], actions: [{say: '{q}'}]}\n"
+        "- {name: Video, triggers: ['play {q} video'], actions: [{say: 'see {q}'}]}\n",
+        encoding="utf-8",
+    )
+    before = path.read_bytes()
+    api = AppApi(Bus(), UiState(), load_config(tmp_path))
+
+    def runs() -> str:
+        commands = parse_commands(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return match_command("play the cat video", commands, 85).command.name
+
+    first = runs()
+    view = api.layout_save("list.commands", {"order": ["Video", "Search"]})
+    assert view["places"]["list.commands"]["order"] == ["Video", "Search"]
+    assert path.read_bytes() == before and runs() == first
+    form = {"name": "Films", "triggers": ["films"], "actions": [{"type": "say", "value": "x"}]}
+    assert api.save_command(form, "Video")["ok"]
+    assert api.boot()["layout"]["places"]["list.commands"]["order"] == ["Films", "Search"]
+    assert api.layout_reset()["places"] == {}
+
+
+def test_the_window_hears_why_no_ai_can_answer():
+    from abdoh.claude.brain import ai_info
+
+    class Out:
+        def status(self):
+            return "Claude Code (not signed in)"
+
+    assert "signed out of Claude" in ai_info(Out())["trouble"]
+    assert ai_info(None)["trouble"]
+    Out.status = lambda self: "Pro subscription (Claude Code)"
+    assert "trouble" not in ai_info(Out())

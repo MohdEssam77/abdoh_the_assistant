@@ -72,6 +72,7 @@
       setTimeout(() => {
         const target = $(where.anchor);
         if (!target) return;
+        reveal(target);
         const ancestor = target.closest("details");
         if (ancestor) ancestor.open = true;
         if (target.tagName === "DETAILS") target.open = true;

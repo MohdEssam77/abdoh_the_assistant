@@ -62,17 +62,7 @@
       <span>Catalog</span>
     </button>
   </nav>
-  <div class="side-foot">
-    <div class="side-line" title="The AI that answers what your commands don't cover">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>
-      <span id="side-claude">AI: checking…</span>
-    </div>
-    <div class="side-line" title="What listens for the wake word">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><circle cx="12" cy="12" r="1.6"/></svg>
-      <span id="side-wake">Wake word: starting…</span>
-    </div>
-    <div class="version" id="version"></div>
-  </div>
+  <button class="side-customize" id="side-customize" type="button" title="Customize: the order of the pages, and which ones show"><span>Customize</span></button>
 </aside>
 
 <main>
@@ -99,16 +89,17 @@
         <span class="mode-chip-name" id="control-chip-name">Controlling your screen</span>
         <button class="mode-chip-end" id="control-chip-end" title="Stop control mode" aria-label="Stop control mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
-      <button class="btn small browser-quick-btn" id="control-quick-btn" title="Turn on Control Mode: talk directly and Abdoh clicks and types on your screen">
+      <button class="btn small browser-quick-btn" id="control-quick-btn" data-part="control" title="Turn on Control Mode: talk directly and Abdoh clicks and types on your screen">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><path d="M4 4l7.2 16 2.6-6.2L20 11.2 4 4z"/></svg>
         <span>Control</span>
       </button>
-      <button class="btn small browser-quick-btn" id="browser-quick-btn" title="Open Abdoh's private browser">
+      <button class="btn small browser-quick-btn" id="browser-quick-btn" data-part="browser" title="Open Abdoh's private browser">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
         <span>Browser</span>
       </button>
-      <label class="switch-row" title="Listen for the wake word (the hotkey always works)"><span>Wake word</span><input type="checkbox" class="switch" id="listen-toggle" checked></label>
-      <label class="switch-row" title="Speak replies out loud"><span>Voice replies</span><input type="checkbox" class="switch" id="voice-toggle" checked></label>
+      <label class="switch-row" data-part="wake" title="Listen for the wake word (the hotkey always works)"><span>Wake word</span><input type="checkbox" class="switch" id="listen-toggle" checked></label>
+      <label class="switch-row" data-part="voice" title="Speak replies out loud"><span>Voice replies</span><input type="checkbox" class="switch" id="voice-toggle" checked></label>
+      <button class="icon-btn" id="home-customize" type="button" title="Customize Home" aria-label="Customize Home"></button>
     </header>
     <div class="banner" id="banner" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
@@ -197,6 +188,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
           <div class="text" id="mode-error-text"></div>
         </div>
+        <div data-part="modes">
         <div class="toolbar">
           <button class="btn" id="mode-normal" disabled>Back to normal</button>
           <div class="spacer"></div>
@@ -209,7 +201,8 @@
           <p>Start from a template (Movie, Work, Night, Focus), or make your own.</p>
           <button class="btn primary" id="mode-empty-templates">Browse templates</button>
         </div>
-        <div class="card" id="screens-card" style="margin-top:22px">
+        </div>
+        <div class="card" id="screens-card" data-part="screens" style="margin-top:22px">
           <h2>Your screens</h2>
           <p class="lead">How Abdoh numbers your monitors (“turn off screen 2”, “only screen 2”). Give them names you'd say, like “TV”.</p>
           <div id="screen-rows"></div>
@@ -277,6 +270,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
           <div class="text" id="memory-error-text"></div>
         </div>
+        <div data-part="facts">
         <div class="card" id="memory-switch"></div>
         <div class="toolbar">
           <span class="muted" id="memory-usage"></span>
@@ -288,7 +282,8 @@
           <h2>Nothing yet</h2>
           <p>Tell Abdoh about yourself (“my sister is called Lina”, “I like jazz”), or ask it what it knows about you.</p>
         </div>
-        <div class="conv-section">
+        </div>
+        <div class="conv-section" data-part="conversations">
           <div class="toolbar conv-head">
             <h2 id="conv-title">Conversations</h2>
             <div class="spacer"></div>

@@ -51,11 +51,12 @@
     $("#cmd-error").hidden = !state.error;
     $("#cmd-error-text").textContent = state.error ? `Your commands file has an error: ${state.error}` : "";
     const query = $("#cmd-search").value.trim().toLowerCase();
-    const shown = state.commands.filter((c) => !query
+    const shown = Arrange.list("list.commands", state.commands, (c) => c.name, { newLast: true }).filter((c) => !query
       || c.name.toLowerCase().includes(query)
       || c.triggers.some((t) => t.toLowerCase().includes(query)));
     $("#cmd-list").replaceChildren(...shown.map(card));
     $("#cmd-empty").hidden = !!state.error || state.commands.length > 0;
+    pageTools("commands");
   }
 
   /* ---------- trying a command ---------- */
@@ -154,6 +155,11 @@
     $("#cmd-empty-templates").addEventListener("click", openTemplates);
     $("#cmd-open-file").addEventListener("click", () => call("open_commands_file"));
   }
+
+  customizable("commands", {  // only how they're shown: commands.yaml keeps its own order, which decides
+    title: "Your commands", draw: render, searching: () => !!$("#cmd-search").value.trim(),
+    lists: () => [{ place: "list.commands", newLast: true, items: state.commands.map((c) => ({ name: c.name, label: c.name })) }],
+  });
 
   registerPage("commands", {
     boot() { bind(); },

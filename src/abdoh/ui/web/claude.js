@@ -706,6 +706,7 @@
     refresh(body);
     return card;
   }
+  claudeCard.key = "ai";
   window.ClaudeCard = claudeCard;
   (window.SettingsExtras = window.SettingsExtras || []).push(claudeCard);
 })();

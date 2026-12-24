@@ -39,6 +39,9 @@
       (item.name || "?").trim()[0].toUpperCase());
   }
 
+  const PARTS = [["chat", "Chat apps"], ["connected", "Connected"], ["add", "Add a connector"], ["builtin", "Built in"], ["claude", "From your Claude account"]];
+  function named(name, node) { node.dataset.part = name; return node; }
+
   function section(title, lead, ...children) {
     return el("div", { class: "cn-section" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, lead) : null, ...children);
   }
@@ -449,7 +452,7 @@
   function render() {
     const view = state.view;
     if (!view) return;
-    const cards = view.connected.map(connectedCard);
+    const cards = Arrange.list("list.connectors", view.connected, (c) => c.id, { newLast: true }).map(connectedCard);
     const waiting = Object.entries(state.waiting)
       .filter(([cid]) => !view.connected.some((c) => c.id === cid))
       .map(([cid, wait]) => waitingCard(cid, wait));
@@ -458,20 +461,30 @@
     content.replaceChildren(
       el("div", { class: "page-head" }, el("h1", {}, "Connectors"),
         el("p", {}, `Online services Abdoh can use for you, with ${ai()} or any other AI: ask “what did Sara push to my repo today?” or “add milk to my shopping list”. What a connector may change is up to you.`)),
-      chatAppsSection(),
-      cards.length || waiting.length
+      named("chat", chatAppsSection()),
+      named("connected", cards.length || waiting.length
         ? section("Connected", null, el("div", { class: "cn-list" }, ...waiting, ...cards))
         : el("div", { class: "cn-empty" }, el("span", { html: svg("plug") }),
-          el("div", {}, el("b", {}, "Nothing connected yet"), el("small", {}, "Pick a service below. Connecting takes a minute: a sign-in, or a token you paste."))),
-      section("Add a connector", "Each one is the service's own connector (an MCP server). If you use its desktop app, this sees the same account.",
-        el("div", { class: "cn-grid" }, ...view.catalog.map(catalogTile), customTile())),
-      section("Built in", null, el("div", { class: "card" }, googleRow())),
-      section("From your Claude account",
+          el("div", {}, el("b", {}, "Nothing connected yet"), el("small", {}, "Pick a service below. Connecting takes a minute: a sign-in, or a token you paste.")))),
+      named("add", section("Add a connector", "Each one is the service's own connector (an MCP server). If you use its desktop app, this sees the same account.",
+        el("div", { class: "cn-grid" }, ...view.catalog.map(catalogTile), customTile()))),
+      named("builtin", section("Built in", null, el("div", { class: "card" }, googleRow()))),
+      named("claude", section("From your Claude account",
         (ai() === "Claude" ? "" : `Only when Claude answers: ${ai()} can't use these. `)
           + "The connectors of your claude.ai account. Claude may read them when you ask, and asks before it sends, creates or changes anything. The connectors above work with every AI.",
-        claudeAccount()));
+        claudeAccount())));
+    pageTools("connectors");
     content.parentElement.scrollTop = top;
   }
+
+  customizable("connectors", {
+    title: "Your connectors", hide: true, draw: render,
+    parts: () => PARTS.filter(([name]) => name !== "chat" || ((state.chats || {}).apps || []).length).map(([name, label]) => ({ name, label })),
+    // one that waits for you, or doesn't work, is never hidden
+    must: () => (Object.keys(state.waiting).length || state.view.connected.some((c) => c.on && !["connected", "checking"].includes(c.status)) ? ["connected"] : []),
+    lists: () => [{ place: "list.connectors", heading: "Your connected services", newLast: true,
+      items: ((state.view || {}).connected || []).map((c) => ({ name: c.id, label: c.name })) }],
+  });
 
   registerPage("connectors", {
     show: load,

@@ -108,7 +108,9 @@ const Bridge = (() => {
       "Abdoh: It's in the chat: your flight to Lisbon on December 17, with the boarding pass attached.",
     );
     setTimeout(() => {
-      push("claude", params.get("ai") === "chatgpt"  // ?ai=chatgpt: ChatGPT answers
+      push("claude", params.get("ai") === "none"  // ?ai=none: nobody can answer
+        ? { name: "the AI", label: "AI", status: "not connected", trouble: "No AI is connected yet." }
+        : params.get("ai") === "chatgpt"  // ?ai=chatgpt: ChatGPT answers
         ? { name: "ChatGPT", label: "ChatGPT", status: "your plan (gpt-5.1)" }
         : { name: "Claude", label: "Claude", status: "Pro subscription (Claude Code)" });
       push("wake", "openWakeWord (hey_abdoh)");
@@ -369,6 +371,7 @@ const Bridge = (() => {
     };
     return {
       demo: true,
+      layout_reset: async () => { demoLayout = { turn: demoLayout.turn + 1, places: {} }; return demoLayout; },
       layout_save: async (place, value) => {
         const { [place]: _, ...rest } = demoLayout.places;
         demoLayout = { turn: demoLayout.turn + 1, places: value ? { ...rest, [place]: value } : rest };

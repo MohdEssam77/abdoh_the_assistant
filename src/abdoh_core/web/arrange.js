@@ -125,6 +125,7 @@ const Arrange = (() => {
     const found = (value(place).options || {})[name];
     return found === undefined ? usual : found;
   };
+  const any = () => Object.keys(places).length > 0;  // something is arranged
   const zones = (place, usual) => inZones(value(place).zones, usual);
 
   /* The items of a list in your order, without the hidden ones (all: with them). */
@@ -191,7 +192,9 @@ const Arrange = (() => {
               zones: [{id, label, note, names, menu}]}]; items in their usual order; fixed: can't be hidden;
               least: so many stay shown; zones: parts to move between, `names` being the usual ones,
               `menu` the one that hiding moves to.
-     more: something of the page's own under the rows. changed(): after each change. done(): at the end. */
+     more: something of the page's own under the rows, or a function that makes it: it gets change(places,
+     how), for a change that Undo takes back; its redraw() is called after each. also: more places Reset
+     puts back. cls: a class of the page's. changed(): after each change. done(): at the end. */
   function start(opts) {
     stop();
     dress();
@@ -200,15 +203,16 @@ const Arrange = (() => {
     const boxes = opts.lists.map(() => make("div", { class: "arr-list", role: "list" }));
     const undo = make("button", { class: "arr-btn", type: "button", "data-arr": "undo", onclick: () => takeBack() }, "Undo");
     const reset = make("button", { class: "arr-btn", type: "button", "data-arr": "reset", title: "The usual order, with nothing hidden", onclick: () => {
-      change(opts.lists.map((l) => l.place), (place) => put(place, null));
+      change([...opts.lists.map((l) => l.place), ...(opts.also || [])], (place) => put(place, null));
       say("Everything is back to the usual order.");
     } }, "Reset");
-    const root = make("div", { class: opts.narrow ? "arr narrow" : "arr", role: "group", "aria-label": `Customize ${opts.title || ""}`.trim() },
+    const more = typeof opts.more === "function" ? opts.more(change) : opts.more;
+    const root = make("div", { class: `arr${opts.narrow ? " narrow" : ""}${opts.cls ? ` ${opts.cls}` : ""}`, role: "group", "aria-label": `Customize ${opts.title || ""}`.trim() },
       make("div", { class: "arr-bar" },
         make("div", { class: "arr-title" }, opts.title || "Customize", opts.lead ? make("small", {}, opts.lead) : null),
         undo, reset, make("button", { class: "arr-btn main", type: "button", "data-arr": "done", onclick: () => stop() }, "Done")),
       ...opts.lists.flatMap((l, i) => [l.heading ? make("h3", { class: "arr-heading" }, l.heading) : null, boxes[i]]),
-      opts.more, said);
+      more, said);
     let picked = null;  // {list, name, before: how it was} while it's moved with the keyboard
     let dragging = null;
 
@@ -288,7 +292,8 @@ const Arrange = (() => {
       const at = focus && focus.closest(".arr-row") ? [focus.closest(".arr-list"), focus.closest(".arr-row").dataset.name, focus.dataset.arr] : null;
       opts.lists.forEach((l, i) => drawList(l, boxes[i]));
       undo.disabled = !undos.length;
-      reset.disabled = opts.lists.every((l) => !places[l.place]);
+      reset.disabled = ![...opts.lists.map((l) => l.place), ...(opts.also || [])].some((p) => places[p]);
+      if (more && more.redraw) more.redraw();
       if (!at) return;
       const row = [...at[0].children].find((n) => n.dataset.name === at[1]);
       const again = row && row.querySelector(`[data-arr="${at[2]}"]:not(:disabled)`);
@@ -479,7 +484,7 @@ const Arrange = (() => {
     end();
   }
 
-  return { setup, changed, value, hidden, option, zones, list, arranged, inZones, set, setOption, start, stop, button, active: () => !!now, icon: svg };
+  return { setup, changed, value, any, hidden, option, zones, list, arranged, inZones, set, setOption, start, stop, button, active: () => !!now, icon: svg };
 })();
 
 if (typeof module !== "undefined") module.exports = Arrange;

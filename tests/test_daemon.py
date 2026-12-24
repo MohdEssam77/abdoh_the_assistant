@@ -511,7 +511,12 @@ def test_no_claude_is_reported():
     bus = Bus()
     daemon = make_daemon(StubRouter([]), bus=bus)
     daemon._report_claude()
-    info = {"name": "the AI", "label": "AI", "status": "not connected"}
+    info = {
+        "name": "the AI",
+        "label": "AI",
+        "status": "not connected",
+        "trouble": "No AI is connected yet.",
+    }
     assert ("claude", info) in bus.pending_events()
 
 

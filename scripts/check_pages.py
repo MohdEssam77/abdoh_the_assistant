@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 
+from check_arranging import CHECKS as ARRANGING
 from check_phone_copy import check_phone_copy
 from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
@@ -2691,6 +2692,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_answer_sign,
             check_phone_call_news,
             check_menu_status,
+            *ARRANGING,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]
