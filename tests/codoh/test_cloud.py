@@ -1295,8 +1295,14 @@ def test_a_question_in_the_clouds_answer_becomes_a_card(cloudy):
     assert card["tool"] == "AskUserQuestion" and card["state"] == "waiting"
     assert items(cloudy, cid, "assistant")[-1]["text"].strip() == "Half done."
 
+    def needs_you():
+        [listed] = [c for c in cloudy.codoh.state()["chats"] if c["id"] == cid]
+        return bool(listed.get("waiting"))
+
+    assert needs_you()  # also when its turn is over
     assert cloudy.codoh.answer(cid, card["id"], "allow", {"Which one?": "B"})["ok"]
     assert "B" in agent_.sent[-1]  # the same task goes on with your answer
+    assert not needs_you()
 
 
 # ----- Abdoh can do it all by voice (story 327A) -----
