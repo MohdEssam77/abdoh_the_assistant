@@ -79,7 +79,9 @@ class WebWindow:
         self.restart_requested = False  # the page's Restart button
         self.api = AppApi(bus, self.state, cfg, window=self)
         self._theme = getattr(cfg, "theme", "system") or "system"
-        self._assets = LocalAssetServer(WEB_DIR, SHARED_WEB_DIR)
+        self._assets = LocalAssetServer(
+            WEB_DIR, SHARED_WEB_DIR, port_file=Path(cfg.app_dir) / "page_port.txt"
+        )
         page_url = self._assets.url("index.html")
         self.window = webview.create_window(
             "Abdoh",
