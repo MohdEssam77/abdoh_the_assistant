@@ -180,6 +180,7 @@ class PhoneHub:
         cancel_alarm: Callable[[str], bool] | None = None,
         lamps: Callable[[], object] | None = None,
         commands: Callable[[], list] | None = None,
+        order: Callable[[str, list[str]], list[str]] | None = None,
         camera_to: Callable[[], Path] | None = None,
         theme: str = "system",
         today=conversations.today,
@@ -197,6 +198,8 @@ class PhoneHub:
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
         self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
         self._commands = commands  # your commands (registry.Command), in the Commands page's order
+        # your modes, commands and lamps in the order you gave them in the window (layout.json)
+        self._order = order or (lambda place, names: names)
         self._camera_to = camera_to  # where the camera's pictures go (Abdoh's own folder)
         self._cameras: dict[str, Path] = {}  # their ids
         self._pruned = float("-inf")
@@ -1096,7 +1099,7 @@ class PhoneHub:
         """What the controls show: your modes and the one that's on, and the timers and
         reminders that are running."""
         try:
-            modes = list(self._modes()) if self._modes else []
+            modes = self._order("list.modes", list(self._modes()) if self._modes else [])
         except Exception:
             log.exception("Couldn't list the modes for the phone")
             modes = []
@@ -1144,7 +1147,8 @@ class PhoneHub:
             log.exception("Couldn't list your commands for the phone")
             found = []
         listed = []
-        for command in found:
+        names = self._order("list.commands", [c.name for c in found])
+        for command in sorted(found, key=lambda c: names.index(c.name)):
             phrase = command.triggers[0]
             listed.append({"name": command.name, "phrase": phrase,
                            "icon": command.actions[0][0] if command.actions else "",
@@ -1177,6 +1181,8 @@ class PhoneHub:
                           "answers": bool(lamp.get("answers")), "how": how,
                           "on": bool(how) and how != "off",
                           "level": int(level.group(1)) if level else 100})  # fmt: skip
+        macs = self._order("list.lamps", [lamp["id"] for lamp in found])
+        found.sort(key=lambda lamp: macs.index(lamp["id"]))
         choices = options()
         scenes = [{"name": s["name"], "kinds": s["kinds"]} for s in choices["scenes"]]
         shown = {"colours": choices["colours"], "whites": choices["whites"], "scenes": scenes}

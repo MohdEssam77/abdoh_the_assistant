@@ -179,4 +179,62 @@ async def check_cards(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
-CHECKS = [check_sidebar, check_cards]
+CONTROLS = """[...document.querySelectorAll('#controls-parts > [data-part]')]
+  .filter((n) => n.offsetParent).map((n) => n.dataset.part)"""
+
+
+async def check_controls(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The phone's Controls: a finger on the grip moves a part and the sheet stays open and still;
+    it's kept on that phone."""
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Abdoh's phone, the controls: {what}: {got}")
+
+    async with gate:
+        url = f"{at['abdoh_phone']}?demo"
+        context, page = await fresh(
+            browser, url, found, "Abdoh's phone", (390, 844), has_touch=True, is_mobile=True
+        )
+        await page.click("#controls-button")
+        await page.wait_for_selector("#lamps > *")
+        usual = await page.evaluate(CONTROLS)
+        await page.click("#controls-customize")
+        cdp = await context.new_cdp_session(page)
+        grip = await page.locator('.arr-row[data-name="modes"] .arr-grip').bounding_box()
+        top = await page.locator('.arr-row[data-name="music"]').bounding_box()
+        x, y, end = grip["x"] + 15, grip["y"] + 20, top["y"] + 6
+
+        async def touch(kind: str, to: float | None = None) -> None:
+            points = [] if to is None else [{"x": x, "y": to}]
+            await cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        await touch("touchStart", y)
+        for i in range(1, 7):
+            await touch("touchMove", y + (end - y) * i / 6)
+        await page.wait_for_timeout(60)
+        await touch("touchEnd")
+        if (rows := await page.evaluate(ROWS))[:2] != ["modes", "music"]:
+            wrong("dragged Modes to the top", rows)
+        await page.click('.arr-row[data-name="volume"] [data-arr="eye"]')
+        await page.click('[data-arr="done"]')
+        want = ["modes", *[n for n in usual if n not in ("modes", "volume")]]
+        if (shown := await page.evaluate(CONTROLS)) != want:
+            wrong("after arranging", shown)
+        await page.reload(wait_until="networkidle")
+        await page.click("#controls-button")
+        await page.wait_for_selector("#lamps > *")
+        if (shown := await page.evaluate(CONTROLS)) != want:
+            wrong("opened again", shown)
+        # closed while arranging: the controls are there again next time
+        await page.click("#controls-customize")
+        await page.click("#controls-close")
+        await page.click("#controls-button")
+        await page.wait_for_selector("#lamps > *")
+        if (shown := await page.evaluate(CONTROLS)) != want:
+            wrong("closed while arranging", shown)
+        await context.close()
+    return found
+
+
+CHECKS = [check_sidebar, check_cards, check_controls]

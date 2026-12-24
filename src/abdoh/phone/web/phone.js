@@ -3329,6 +3329,7 @@ async function control(kind, value = "") {
 
 async function openControls() {
   const sheet = $("#controls");
+  Arrange.stop();
   sheet.hidden = false;
   const box = $("#modes");
   box.replaceChildren(el("span", { class: "muted" }, "…"));
@@ -3352,8 +3353,44 @@ async function openControls() {
     ...(data.modes || []).map((name) => el("button", { class: `chip${name === data.mode ? " on" : ""}`, onclick: pick(name) }, name)));
 }
 
+/* The controls in your order, on this phone only (a phone is used differently from the computer).
+   Modes, commands and lamps come in the order you chose on the computer. */
+const CONTROLS = [["music", "Music"], ["volume", "Volume"], ["modes", "Modes"], ["commands", "Your commands"], ["lamps", "Lamps"],
+  ["alarms", "Timers and reminders"], ["clipboard", "Clipboard"], ["screen", "See the screen"], ["lock", "Lock the computer"]];
+
+function setupLayout() {
+  const key = "abdoh.layout";
+  let places = {};
+  try { places = JSON.parse(localStorage.getItem(key)) || {}; } catch (error) { /* private mode, or damaged */ }
+  Arrange.setup({ view: { places }, save: async (place, value) => {
+    places = { ...places, [place]: value || undefined };
+    try { localStorage.setItem(key, JSON.stringify(places)); } catch (error) { /* private mode */ }
+  } });
+  arrangeControls();
+  const button = $("#controls-customize");
+  button.innerHTML = Arrange.icon("arrange");
+  button.addEventListener("click", () => {
+    if (Arrange.active()) return Arrange.stop();
+    $("#controls .sheet").scrollTop = 0;
+    Arrange.start({
+      title: "Your controls", host: $("#controls-parts"), changed: arrangeControls, done: arrangeControls,
+      lists: [{ place: "controls", hide: true, items: CONTROLS.map(([name, label]) => ({ name, label })) }],
+    });
+  });
+}
+
+function arrangeControls() {
+  const away = Arrange.hidden("controls");
+  for (const name of Arrange.arranged(Arrange.value("controls").order, CONTROLS.map(([n]) => n))) {
+    const part = $(`#controls-parts > [data-part="${name}"]`);
+    $("#controls-parts").append(part);
+    part.toggleAttribute("data-away", away.has(name));
+  }
+}
+
 function setupControls() {
   const sheet = $("#controls");
+  setupLayout();
   $("#controls-button").addEventListener("click", openControls);
   $("#controls-close").addEventListener("click", () => { sheet.hidden = true; });
   sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.hidden = true; });
