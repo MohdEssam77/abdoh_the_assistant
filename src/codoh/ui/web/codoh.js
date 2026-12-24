@@ -42,6 +42,7 @@
     codoh: '<path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/>',
     volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
     mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+    pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
     arrange: '<path d="M4 6h8M4 12h8M4 18h8"/><path d="m15 8 3-3 3 3M18 5v14M15 16l3 3 3-3"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
     phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
@@ -1509,6 +1510,7 @@
   function render() {
     const page = root();
     if (!page) return;
+    if (C.arrangingList) Arrange.stop();
     // the terminal's card stays as it is: what you're typing there, how far you scrolled
     for (const node of [...page.children]) if (node !== C.termEl) node.remove();
     page.prepend(side(), main(), inspectorPanel(), ...splitters(),
@@ -1878,7 +1880,7 @@
      was scrolled to, and the search box above it keeps its words. */
   function drawList() {
     const list = $(".cx-projects");
-    if (!list) return;
+    if (!list || C.arrangingList) return;
     const next = projects();
     if (next.dataset.key === list.dataset.key) return;
     const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
@@ -1916,11 +1918,63 @@
       if (!byFolder.has(chat.folder)) byFolder.set(chat.folder, { folder: { path: chat.folder, name: chat.folder.split(/[\\/]/).pop(), exists: true }, chats: [] });
       byFolder.get(chat.folder).chats.push(chat);
     }
-    const groups = [...byFolder.values()].filter((g) => g.chats.length || !filter);
+    const all = [...byFolder.values()];
+    const pinned = pins("chats");
+    const rank = (chat) => { const i = pinned.indexOf(chat.id); return i < 0 ? pinned.length : i; };
+    for (const g of all) g.chats.sort((a, b) => rank(a) - rank(b));  // the pinned ones first, the rest stay latest first
+    const by = new Map(all.map((g) => [g.folder.path, g]));
+    const zones = projectZones(all.map((g) => g.folder));
+    const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => g.chats.length || !filter);
     C.unsent = drafts.chats();
-    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c)])]);
+    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
     return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
       : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat."));
+  }
+
+  /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
+
+  const pins = (place) => (Arrange.value(place).zones || {}).pinned || [];
+
+  function setPin(place, name, on) {
+    const { pinned = [], ...more } = Arrange.value(place).zones || {};
+    const rest = pinned.filter((n) => n !== name);
+    if (more.rest) more.rest = [...(on ? [] : [name]), ...more.rest.filter((n) => n !== name)];
+    Arrange.set(place, { zones: { ...more, pinned: on ? [...rest, name] : rest } });
+    drawList();
+  }
+
+  const pinItem = (place, name, what) => (pins(place).includes(name)
+    ? { label: "Unpin", icon: "pin", run: () => setPin(place, name, false) }
+    : { label: "Pin", icon: "pin", line: `Keep this ${what} on top`, run: () => setPin(place, name, true) });
+
+  /* The projects' paths: pinned, and the rest, latest first or as you arranged them. */
+  const projectZones = (folders) => Arrange.zones("projects", { pinned: [], rest: folders.map((f) => f.path) });
+
+  /* The list, turned into rows to arrange. */
+  function arrangeList() {
+    const state = C.state || {};
+    const folders = state.folders || [], chats = (state.chats || []).filter((c) => c.kind !== "theme");
+    const latest = folders.map((f) => f.path), held = pins("chats").filter((id) => chats.some((c) => c.id === id));
+    const mine = () => Boolean((Arrange.value("projects").zones || {}).rest);
+    const more = (change) => {
+      const pick = el("select", { class: "input", "aria-label": "Order of the projects" },
+        el("option", { value: "" }, "Latest first"), el("option", { value: "mine" }, "My order"));
+      const line = el("label", { class: "cx-list-sort" }, el("span", {}, "Projects"), pick);
+      pick.addEventListener("change", () => change(["projects"], () => {
+        const { rest, ...zones } = Arrange.value("projects").zones || {};
+        Arrange.set("projects", { zones: pick.value ? { pinned: [], ...zones, rest: projectZones(folders).rest } : zones });
+      }));
+      line.redraw = () => { pick.value = mine() ? "mine" : ""; };
+      return line;
+    };
+    C.arrangingList = true;
+    Arrange.start({ title: "Your projects", narrow: true, host: $(".cx-projects"), more, cls: "cx-arranging",
+      lists: [
+        { place: "projects", items: folders.map((f) => ({ name: f.path, label: f.name, note: CM.idOf(f.path) ? CM.nameOf(CM.idOf(f.path)) : "" })),
+          zones: [{ id: "pinned", label: "Pinned", note: "always on top", names: [] }, { id: "rest", label: "Projects", names: latest, loose: true }] },
+        ...(held.length > 1 ? [{ place: "chats", heading: "Pinned chats", zones: [{ id: "pinned", label: "", names: held }],
+          items: held.map((id) => { const c = chats.find((x) => x.id === id); return { name: id, label: c.title }; }) }] : [])],
+      done: () => { C.arrangingList = false; drawList(); } });
   }
 
   /* Whose project it is, when it's another computer's: [its name, can it be reached]. */
@@ -1952,7 +2006,8 @@
         appMenuButton(),
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
-      el("label", { class: "cx-find" }, icon("search"), search),
+      el("div", { class: "cx-find-row" }, el("label", { class: "cx-find" }, icon("search"), search),
+        el("button", { class: "cx-icon-btn", id: "cx-list-arrange", type: "button", title: "Pin and reorder projects", "aria-label": "Pin and reorder projects", onclick: arrangeList }, icon("arrange"))),
       projects(),
       el("button", { class: "cx-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder…"));
   }
@@ -1963,6 +2018,8 @@
       e.stopPropagation();
       popover(e.currentTarget, [{ title: short(folder.path), options: [
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
+        pinItem("projects", folder.path, "project"),
+        { label: "Reorder projects", icon: "arrange", run: arrangeList },
         there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
         { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
@@ -1970,7 +2027,7 @@
     };
     return el("div", { class: `cx-project${folder.exists === false ? " gone" : ""}${there && !there[1] ? " off" : ""}` },
       el("div", { class: "cx-project-head" },
-        icon("folder"), el("span", { class: "cx-project-name", title: CM.plain(folder.path) }, folder.name),
+        icon(pins("projects").includes(folder.path) ? "pin" : "folder"), el("span", { class: "cx-project-name", title: CM.plain(folder.path) }, folder.name),
         there ? el("small", { class: "cx-on", title: there[1] ? `On ${there[0]}` : `${there[0]} can't be reached now` }, icon("monitor", "small"), el("span", {}, there[0])) : null,
         el("button", { class: "cx-icon-btn", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn", title: "More", type: "button", onclick: menu }, icon("dots"))),
@@ -1984,6 +2041,7 @@
             onclick: () => openChat(chat.id),
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
             : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
+          pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
           mark === "moved" ? el("small", { class: "cx-chat-moved", title: `It's on ${chat.moved.name || "your other computer"} now` }, "Moved")
             : mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
@@ -2010,6 +2068,7 @@
     const open = chat.id === C.chatId;
     popover(anchor, [{ options: [
       ...(anchor.id === "cx-chat-more" ? awayInHead(anchor) : []),
+      isThemeChat(chat) ? null : pinItem("chats", chat.id, "chat"),
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
       open && !chat.running ? { label: "Fork", line: "A new chat that goes on from here", icon: "branch", run: () => forkChat() } : null,
@@ -7248,6 +7307,7 @@
       arrangeTabs();
       arrangeBar();
       fillPills();
+      drawList();
     },
     /* A newer Codoh is out (App.update): its name and its menu say so. */
     statusChanged,

@@ -635,3 +635,4 @@ td > .pc-md-pic img { max-height: 108px; }
 /* ----- your layout ----- */
 .pc-row [data-away]:not(.rec) { display: none !important; }
 .pc-sheet .arr-bar { position: static; box-shadow: none; }
+.pc-pinned { width: 13px; height: 13px; margin-right: 4px; display: inline-block; vertical-align: -1px; color: var(--faint); }

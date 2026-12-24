@@ -480,12 +480,69 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
     return found
 
 
-CHECKS = [
-    check_sidebar,
-    check_cards,
-    check_words,
-    check_controls,
-    check_codoh,
-    check_bar,
-    check_row,
-]
+LIST = """[...document.querySelectorAll('.cx-project')].map((p) =>
+  [p.querySelector('.cx-project-name').textContent,
+   ...[...p.querySelectorAll('.cx-chat-title')].map((c) => c.textContent)])"""
+
+
+async def check_pins(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's list: pinned chats and projects on top, and the projects in your own order."""
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Codoh's list: {what}: {got}")
+
+    async def names() -> list[str]:
+        return [p[0] for p in await page.evaluate(LIST)]
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}{CHAT}", found, "Codoh", (1300, 860))
+        usual = await page.evaluate(LIST)
+        chat = usual[0][-1]
+        await page.locator(".cx-chat-row", has_text=chat).click(button="right")
+        await page.get_by_role("menuitem", name="Pin").click()
+        if (now := await page.evaluate(LIST))[0][:2] != [usual[0][0], chat]:
+            wrong("a pinned chat", now)
+        await page.click("#cx-list-arrange")
+        first, last = await page.evaluate(ROWS)
+        await page.locator(".arr-row").last.locator('[data-arr="up"]').click()
+        if (rows := await page.evaluate(ROWS)) != [last, first]:
+            wrong("My order", rows)
+        if await page.input_value(".cx-list-sort select") != "mine":
+            wrong("the order's name", await page.input_value(".cx-list-sort select"))
+        # what happens meanwhile doesn't draw over it
+        await page.evaluate("Codoh.chatsChanged()")
+        await page.wait_for_timeout(100)
+        if await page.locator(".cx-projects:not(.arr-host)").count():
+            wrong("while arranging", "the list came back")
+        await page.click('[data-arr="done"]')
+        if await names() != [usual[1][0], usual[0][0]]:
+            wrong("after arranging", await names())
+        await page.click("#cx-list-arrange")
+        await page.select_option(".cx-list-sort select", "")
+        for _ in range(2):  # over the other one, then over "Projects"
+            row = page.locator(".arr-row").filter(has_text=usual[1][0])
+            await row.locator('[data-arr="up"]').click()
+        await page.click('[data-arr="done"]')
+        zones = await page.evaluate("Arrange.value('projects').zones")
+        if zones.get("pinned") != [last]:
+            wrong("pinned by moving it up", zones)
+        if await names() != [usual[1][0], usual[0][0]]:
+            wrong("a pinned project", await names())
+        await context.close()
+
+        url = f"{at['codoh_phone']}?demo"
+        context, page = await fresh(browser, url, found, "Codoh's phone", (390, 844))
+        heads = "[...document.querySelectorAll('.pc-project b')].map((b) => b.textContent)"
+        was = await page.evaluate(heads)
+        await page.locator(".pc-project").nth(1).click(button="right")
+        await page.locator(".pc-choice", has_text="Pin").click()
+        await page.wait_for_timeout(400)
+        if (now := await page.evaluate(heads)) != [was[1], was[0], *was[2:]]:
+            wrong("pinned on the phone", now)
+        await context.close()
+    return found
+
+
+CHECKS = [check_sidebar, check_cards, check_words, check_controls, check_codoh, check_bar,
+          check_row, check_pins]  # fmt: skip

@@ -30,6 +30,7 @@ from abdoh_core.ai.agents.context import tokens as context_tokens
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.away import Presence
+from abdoh_core.layout import LayoutStore
 from abdoh_core.proc import child_env
 from abdoh_core.text import whole
 from codoh.config import AI_ORDER, CodohConfig, ai_order, save_config
@@ -576,6 +577,7 @@ class Codoh:
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
+        self.layout = LayoutStore.of(cfg.app_dir)  # your order and pins, the window's and phone's
         self.terminals = TerminalManager()
         self._find_code = find_code or find_claude_code
         self._claude_found: tuple = (None, "", 0.0)  # Claude Code: (path, configured, when)

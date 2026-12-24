@@ -161,6 +161,7 @@ export function useTheme() {
     return { id: c.id, status: d.status, seconds: (Date.now() - d.started) / 1000, needs: waiting ? [waiting] : [] };
   }
 
+  const pinnedFolders = new Set();
   function codohApi(method, path, body = {}) {
     const url = new URL(path, "http://demo");
     const p = url.pathname;
@@ -176,7 +177,7 @@ export function useTheme() {
           { path: PORTFOLIO, name: "portfolio", chats: CHATS.filter((c) => c.folder === PORTFOLIO).length },
           { path: NOTES, name: "notes-app", chats: CHATS.filter((c) => c.folder === NOTES).length },
           ...(withPc ? [{ path: API, name: "notes-api", on: "Studio PC", chats: CHATS.filter((c) => c.folder === API).length }] : []),
-        ],
+        ].map((f) => ({ ...f, pinned: pinnedFolders.has(f.path) })).sort((x, y) => y.pinned - x.pinned),
         ...(withPc ? { machines: [{ id: "3f9a01bc", name: "Studio PC", online: true }], here: "Work laptop" } : {}),
       };
     }
@@ -186,6 +187,13 @@ export function useTheme() {
       const d = chatOf(c.id);
       const since = Number(arg("since") || 0);
       return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, items: d.items.filter((i) => i.rev > since) };
+    }
+    if (p === "/api/codoh/pin") {
+      const it = body.id ? CHATS.find((c) => c.id === body.id) : null;
+      if (it) it.pinned = body.on;
+      if (body.folder) pinnedFolders[body.on ? "add" : "delete"](body.folder);
+      CHATS.sort((x, y) => Boolean(y.pinned) - Boolean(x.pinned));
+      return { ok: true };
     }
     if (p === "/api/codoh/folder") return { ok: true, git: { branch: "feature/dark-mode", changed: 2 } };
     if (p === "/api/codoh/models") return { ok: true, accounts: MODELS };

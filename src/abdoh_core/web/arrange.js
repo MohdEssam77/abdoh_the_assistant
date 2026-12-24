@@ -189,9 +189,9 @@ const Arrange = (() => {
   /* Turn arranging on.
      host: what's arranged, hidden meanwhile, with the rows in its place (or `into`: a box for them).
      lists: [{place, heading, items: [{name, label, note, icon, fixed}], hide, least, newLast,
-              zones: [{id, label, note, names, menu}]}]; items in their usual order; fixed: can't be hidden;
+              zones: [{id, label, note, names, menu, loose}]}]; items in their usual order; fixed: can't be hidden;
               least: so many stay shown; zones: parts to move between, `names` being the usual ones,
-              `menu` the one that hiding moves to.
+              `menu` the one that hiding moves to, `loose`: saved only once you moved something in it.
      more: something of the page's own under the rows, or a function that makes it: it gets change(places,
      how), for a change that Undo takes back; its redraw() is called after each. also: more places Reset
      puts back. cls: a class of the page's. changed(): after each change. done(): at the end. */
@@ -251,6 +251,13 @@ const Arrange = (() => {
       let zone = l.zones[0].id;
       for (const z of l.zones) at[z.id] = [];
       for (const r of rows) { if (r.name === undefined) zone = r.zone.id; else at[zone].push(r.name); }
+      const was = value(l.place).zones || {};
+      const known = new Set(l.items.map((x) => x.name));
+      for (const z of l.zones) {
+        // loose: it follows its usual order until you move something in it
+        if (z.loose && !was[z.id] && at[z.id].join("\n") === z.names.filter((n) => at[z.id].includes(n)).join("\n")) { delete at[z.id]; continue; }
+        at[z.id].push(...(was[z.id] || []).filter((n) => !known.has(n)));  // not there just now: it keeps its side
+      }
       return set(l.place, { zones: at });
     }
     function moveTo(l, from, to) {
