@@ -49,6 +49,23 @@ def no_real_key_presses(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_music_paused(monkeypatch):
+    """Codoh's spoken notices never pause or lower what plays on this computer during the tests."""
+
+    class NoDucker:
+        def __init__(self, **options):
+            pass
+
+        def duck(self, *args, **options):
+            return 0
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr("codoh.voice_service.Ducker", NoDucker)
+
+
+@pytest.fixture(autouse=True)
 def no_real_windows(monkeypatch):
     """Tests never open real folders, files or settings pages (Explorer would pop up)."""
     import os

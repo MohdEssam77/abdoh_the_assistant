@@ -758,7 +758,7 @@ off, or its plan is used up. Either can act:
 - change Codoh's own settings ("use the ocean theme", "make new chats start in full access",
   "turn off the spoken notices", "speak a bit faster"): the theme, the mode, effort and place of
   new chats, steps without asking first, going on when a limit resets, the longest command, the
-  spoken notices and hearing your answer to them, the voice and its speed, talking over it, the
+  spoken notices, the music during them and hearing your answer to them, the voice and its speed, talking over it, the
   chat's own agent answering calls, tidy dictation, updates, the phone app
   and starting with Windows. Keys, accounts and paired phones are only changed on the page.
 Abdoh can do all of this too ("Hey Abdoh, set Codoh's theme to ocean", "give Codoh full access").
@@ -789,6 +789,9 @@ stops it.
   while another notice waits to be said, or without a speech model on the computer. The log says so.
 - Settings → Voice → "Hear your answer": after every alert (the default), only when it asks
   something, or off.
+- Music and videos pause while Codoh says a notice and come back after it, whether Abdoh runs or
+  not. Settings → Voice → "Music while Codoh talks": pause (the default), lower, or leave it. While
+  Abdoh runs, it does this its own way (Abdoh's Settings). A live call is never paused.
 During a call the news is said in the call, on the computer and on the phone, once nobody is talking;
 while you dictate it waits until you're done.
 

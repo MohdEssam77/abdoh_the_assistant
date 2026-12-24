@@ -720,3 +720,109 @@ def test_a_call_a_meeting_or_a_recording_of_another_program():
     names = {1: "Discord", 2: "Abdoh", 3: "Codoh", 4: "NVIDIA Broadcast", 5: "", 6: "chrome"}
     assert winaudio.others_recording(lambda: {1, 2, 3, 4, 5, 6}, names.get) == ["Discord", "chrome"]
     assert winaudio.others_recording(lambda: {2, 3}, names.get) == []
+
+
+# ----- the music during a notice -----
+
+
+class Music:
+    """A stand-in for the Ducker: what it was asked, in order with what was said."""
+
+    def __init__(self, happened):
+        self.happened = happened
+
+    def __call__(self, **options):
+        assert options["leave"] == {"abdoh"} and options["look_first"]
+        return self
+
+    def duck(self, percent, *, media_action, call_action):
+        self.happened.append(f"{media_action} music")
+
+    def release(self):
+        self.happened.append("music back")
+
+
+def _with_music(tmp_path, monkeypatch, ipc=None, **settings):
+    happened = []
+    monkeypatch.setattr("codoh.voice_service.Ducker", Music(happened))
+    speaker = FakeSpeaker()
+    speaker.say = happened.append
+    svc = CodohVoiceService(CodohConfig(app_dir=tmp_path, **settings),
+                            ipc_client=ipc or FakeIpcClient(),
+                            speaker_factory=lambda _c: speaker)  # fmt: skip
+    return svc, happened, speaker
+
+
+def test_without_abdoh_codoh_pauses_the_music_itself(tmp_path, monkeypatch):
+    for settings in ({}, {"abdoh_bridge": False}):  # closed, or not linked
+        svc, happened, _ = _with_music(tmp_path, monkeypatch, **settings)
+        assert svc.speak_notice("Codoh is done.")
+        assert svc.wait_idle(5.0)
+        assert happened == ["pause music", "Codoh is done.", "music back"]
+        svc.close()
+        assert happened.count("music back") == 1
+
+
+@pytest.mark.parametrize(
+    ("action", "wanted"),
+    [("duck", ["duck music", "Hi.", "music back"]), ("nothing", ["Hi."])],
+)
+def test_the_music_goes_by_your_setting(tmp_path, monkeypatch, action, wanted):
+    svc, happened, _ = _with_music(tmp_path, monkeypatch, media_while_talking=action)
+    svc.speak_notice("Hi.")
+    assert svc.wait_idle(5.0)
+    svc.close()
+    assert happened == wanted
+
+
+def test_with_abdoh_only_abdoh_touches_the_music(tmp_path, monkeypatch):
+    ipc = FakeIpcClient({"/ipc/hold": {"ok": True}})
+    svc, happened, _ = _with_music(tmp_path, monkeypatch, ipc)
+    svc.speak_notice("Hi.")
+    assert svc.wait_idle(5.0)
+    svc.close()
+    assert happened == ["Hi."]
+    assert [p["busy"] for path, p in ipc.calls if path == "/ipc/hold"] == [True, False]
+
+
+def test_abdoh_starting_during_a_notice_doesnt_get_the_music_twice(tmp_path, monkeypatch):
+    ipc = FakeIpcClient()
+    svc, happened, speaker = _with_music(tmp_path, monkeypatch, ipc)
+
+    def say(text):
+        happened.append(text)
+        ipc.responses["/ipc/hold"] = {"ok": True}  # Abdoh is there from now on
+
+    speaker.say = say
+    svc.speak_notice("Hi.")
+    assert svc.wait_idle(5.0)
+    svc.close()
+    assert happened == ["pause music", "Hi.", "music back"]
+    assert not any(path == "/ipc/hold" and not p["busy"] for path, p in ipc.calls)
+
+
+def test_several_notices_pause_the_music_once(tmp_path, monkeypatch):
+    svc, happened, speaker = _with_music(tmp_path, monkeypatch)
+    first = threading.Event()
+
+    def say(text):
+        first.wait(5.0)
+        happened.append(text)
+
+    speaker.say = say
+    svc.speak_notice("One.")
+    svc.speak_notice("Two.", still=lambda: True)
+    svc.speak_notice("Old news.", still=iter([True, False]).__next__)
+    first.set()
+    assert svc.wait_idle(5.0)
+    svc.close()
+    assert happened == ["pause music", "One.", "Two.", "music back"]
+
+
+def test_a_voice_that_fails_gives_the_music_back(tmp_path, monkeypatch):
+    svc, happened, speaker = _with_music(tmp_path, monkeypatch)
+    speaker.say = lambda text: 1 / 0
+    svc.speak_notice("Hi.")
+    assert svc.wait_idle(5.0)
+    svc.close()
+    assert happened == ["pause music", "music back"]

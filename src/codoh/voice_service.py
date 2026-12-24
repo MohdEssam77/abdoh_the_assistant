@@ -4,7 +4,8 @@ Codoh says its own notices with its own voice, whether Abdoh runs or not (story 
 notification and one voice per Codoh event. When Abdoh runs, Codoh first asks it (``GET
 /ipc/ping``, ``talking``) and waits while Abdoh talks or hears the user, so the two never talk
 over each other. While it says one, it asks Abdoh to pause or lower the other apps the way
-Abdoh does for its own words (``POST /ipc/hold``). During live dictation, Codoh notifies Abdoh via
+Abdoh does for its own words (``POST /ipc/hold``); without Abdoh, Codoh does it itself (the
+setting ``media_while_talking``). During live dictation, Codoh notifies Abdoh via
 ``POST /ipc/mic`` (``busy: true`` / ``busy: false``) so Abdoh pauses wake-word listening
 while Codoh uses the microphone, and says so again every minute: Abdoh listens again by itself
 after 3 minutes without a word from Codoh (it may have crashed).
@@ -31,6 +32,7 @@ from abdoh_core import download as core_download
 from abdoh_core import winaudio
 from abdoh_core.audio import devices as audio_devices
 from abdoh_core.audio import models as speech_models
+from abdoh_core.audio.ducking import Ducker
 from abdoh_core.audio.live_text import LiveText
 from abdoh_core.audio.mic import BYTES_PER_SECOND, Microphone, MicrophoneError
 from abdoh_core.audio.stt import (
@@ -70,6 +72,7 @@ log = logging.getLogger(__name__)
 HANDOFF_TIMEOUT = 1.5
 ABDOH_WAIT_SECONDS = 20.0  # Codoh waits at most this long for Abdoh to stop talking
 ABDOH_WAIT_STEP = 0.5
+DUCK_PERCENT = 30  # other apps go down to this share of their volume, as Abdoh's default
 DICTATION_TICK = 0.25
 DICTATION_WAIT_SECONDS = 180.0  # a notice waits at most this long for the end of your dictation
 # After a notice: how long you have to begin your answer. To a question, or to other news.
@@ -126,6 +129,10 @@ class CodohVoiceService:
         self._devices_stale = False  # something was plugged in or out since they were read
         self._others_recording = others_recording
         self.talk = None  # CodohCall: says a notice on a call, or hears what you answer to it
+
+        self._ducker: Ducker | None = None  # pauses or lowers the music when Abdoh isn't there
+        self._holder = ""  # who holds it now: "abdoh", "codoh" or nobody
+        self._holder_lock = threading.Lock()
 
         self._speaker = None
         self._speaker_lock = threading.Lock()
@@ -202,6 +209,38 @@ class CodohVoiceService:
             log.debug("Couldn't ask Abdoh to hold the music", exc_info=True)
             return False
         return isinstance(resp, dict) and bool(resp.get("ok"))
+
+    def _hold_music(self) -> None:
+        """The music pauses or goes quieter for a notice: Abdoh does it its own way or, when it
+        isn't there, Codoh. Whoever did it gives it back (Play/Pause twice would undo it)."""
+        with self._holder_lock:
+            if self._holder == "codoh":
+                return
+            if self._hold_others(True):  # (also again for the next notice: Abdoh's hold runs out)
+                self._holder = "abdoh"
+                return
+            self._holder = ""  # Abdoh closed meanwhile: it gave the music back as it did
+            action = getattr(self.cfg, "media_while_talking", "pause")
+            if action == "nothing":
+                return
+            if self._ducker is None:
+                self._ducker = Ducker(leave=frozenset({"abdoh"}), look_first=True)
+            self._holder = "codoh"
+            try:
+                self._ducker.duck(DUCK_PERCENT, media_action=action, call_action="duck")
+            except Exception:
+                log.exception("Codoh couldn't pause or lower the other apps")
+
+    def _give_music_back(self) -> None:
+        with self._holder_lock:
+            holder, self._holder = self._holder, ""
+            if holder == "abdoh":
+                self._hold_others(False)
+            elif holder == "codoh":
+                try:
+                    self._ducker.release()
+                except Exception:
+                    log.exception("Codoh couldn't give the other apps their sound back")
 
     def speak_notice(
         self,
@@ -328,6 +367,8 @@ class CodohVoiceService:
                     except Exception:
                         log.debug("Notice staleness check failed in worker", exc_info=True)
                         continue
+                if self._dictation is not None:
+                    self._give_music_back()  # it can be minutes until this one is said
                 self._wait_for_dictation()
                 self._wait_for_abdoh()
                 if self._closed.is_set():
@@ -338,19 +379,17 @@ class CodohVoiceService:
                             continue
                     except Exception:
                         continue
-                held = False
                 try:
                     self._maybe_auto_download_piper()
                     speaker = self._get_speaker()
-                    held = self._hold_others(True)
+                    self._hold_music()
                     if not self._talked(text, still, chat):
                         speaker.say(text)
                 except Exception:
                     log.exception("Codoh couldn't speak notice")
-                finally:
-                    if held:
-                        self._hold_others(False)
             finally:
+                if self._queue.empty():  # else the next one is said first
+                    self._give_music_back()
                 self._queue.task_done()
 
     def _talked(self, text: str, still: Callable[[], bool] | None, chat: str) -> bool:
@@ -1082,3 +1121,4 @@ class CodohVoiceService:
             worker = self._worker
         if worker is not None and worker.is_alive():
             worker.join(timeout=2.0)
+        self._give_music_back()  # nothing stays paused after Codoh

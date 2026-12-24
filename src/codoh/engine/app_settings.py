@@ -23,6 +23,7 @@ MODE_SAID = {"ask": "ask first", "auto_edit": "auto-edit", "plan": "plan only",
              "full": "full access"}  # fmt: skip
 WHERE_SAID = {"local": "here", "cloud": "in the cloud", "auto": "wherever it fits (auto)"}
 VOICE_SAID = {"piper": "natural", "windows": "Windows", "off": "off"}
+MUSIC_SAID = {"pause": "pauses", "duck": "goes quieter", "nothing": "plays on"}
 LISTEN_SAID = {"always": "after every notice", "questions": "when it asks something", "off": "off"}
 
 
@@ -66,6 +67,14 @@ def _listen(said: str, now) -> str | None:
     if OFF.search(said):
         return "off"
     return "always" if ON.search(said) or re.search(r"\b(every|all|after)\b", said) else None
+
+
+def _music(said: str, now) -> str | None:
+    if re.search(r"\b(quieter|quiet|lower|lowers|down|softer|duck)\b", said):
+        return "duck"
+    if re.search(r"\b(plays? on|keeps? playing|leave|alone|nothing)\b", said) or OFF.search(said):
+        return "nothing"
+    return "pause" if re.search(r"\b(pauses?|stops?)\b", said) or ON.search(said) else None
 
 
 def _rate(said: str, now) -> int | None:
@@ -116,6 +125,8 @@ SETTINGS = (
     Setting("listen_after_notice", "hear my answer",
             "after every notice, when it asks something, or off", _listen,
             lambda v: LISTEN_SAID.get(v, str(v))),
+    Setting("media_while_talking", "music during a notice", "pause, quieter or play on", _music,
+            lambda v: MUSIC_SAID.get(v, str(v))),
     Setting("tts_engine", "voice", "natural, Windows or off", _voice,
             lambda v: VOICE_SAID.get(v, str(v))),
     Setting("tts_rate", "voice speed", f"{SLOWEST} to {FASTEST}, faster or slower", _rate, str),

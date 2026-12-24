@@ -35,6 +35,7 @@ BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
 
 AI_ORDER = ("code", "chatgpt", "gemini", "api", "openrouter", "gemini_key")
 TTS_ENGINES = ("piper", "windows", "off")
+MEDIA_ACTIONS = ("pause", "duck", "nothing")
 SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 ARABIC_SPEECH = ("whisper", "munsit")
 MODES = ("ask", "auto_edit", "plan", "full")
@@ -119,6 +120,8 @@ class CodohConfig:
     # Voice & Dictation
     voice_notify: bool = True
     listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
+    media_while_talking: str = "pause"  # pause | duck | nothing: music during a notice, when
+    # Abdoh isn't there to do it its own way
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent
     call_barge_in: bool = True  # talking over Codoh on a call stops it
     call_agent: bool = True  # on a call the chat's own agent answers (a copy of its session)
@@ -237,6 +240,9 @@ def _validate(cfg: CodohConfig) -> CodohConfig:
     if cfg.tts_engine not in TTS_ENGINES:
         log.warning("Unknown tts_engine %r; using 'piper'", cfg.tts_engine)
         cfg.tts_engine = "piper"
+    if cfg.media_while_talking not in MEDIA_ACTIONS:
+        log.warning("Unknown media_while_talking %r; using 'pause'", cfg.media_while_talking)
+        cfg.media_while_talking = "pause"
     if cfg.speech_engine not in SPEECH_ENGINES:
         log.warning("Unknown speech_engine %r; using 'auto'", cfg.speech_engine)
         cfg.speech_engine = "auto"
