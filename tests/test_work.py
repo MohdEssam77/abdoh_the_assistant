@@ -85,6 +85,13 @@ def test_approvals_follow_abdohs_settings(tmp_path):
     ]
 
 
+def test_a_question_gets_no_empty_yes(tmp_path):
+    ask = {"questions": [{"question": "Which one?", "options": []}]}
+    asks = worker({"type": "approval", "id": "q", "tool": "AskUserQuestion", "input": ask}, DONE)
+    work.run(Config(app_dir=tmp_path), asks, "task", "request")
+    assert FakeChat.made[-1].answers == [("q", False, ask)]  # it chooses itself and goes on
+
+
 def test_approvals_enforce_claude_folders(tmp_path):
     allowed_dir = tmp_path / "allowed"
     allowed_dir.mkdir()

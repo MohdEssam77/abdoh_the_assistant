@@ -1,5 +1,6 @@
 """Cloud tasks with a local "GitHub" (a bare repository) and fake programs: no network."""
 
+import base64
 import io
 import json
 import subprocess
@@ -41,8 +42,8 @@ def project(tmp_path: Path) -> Path:
     return folder
 
 
-def cloud_works(project: Path, branch: str, push_to: str = "", **files) -> None:
-    """What an agent in the cloud does: clone, change, commit, push."""
+def cloud_works(project: Path, branch: str, push_to: str = "", says: str = "", **files) -> None:
+    """What an agent in the cloud does: clone, change, commit, push; `says`: with its answer."""
     place = project.parent / f"cloud-{time.monotonic_ns()}"
     origin = project.parent / "origin.git"
     subprocess.run(["git", "clone", "-q", "-b", branch, str(origin), str(place)], check=True)
@@ -50,7 +51,10 @@ def cloud_works(project: Path, branch: str, push_to: str = "", **files) -> None:
     for name, text in files.items():
         (place / name.replace("_", ".")).write_bytes(text.encode())
     git(place, "add", "-A")
-    git(place, "commit", "-q", "-m", "Work done in the cloud")
+    if files:
+        git(place, "commit", "-q", "-m", "Work done in the cloud")
+    if says:
+        git(place, "commit", "-q", "--allow-empty", "-m", f"{cloud.ANSWER}\n\n{says}")
     git(place, "push", "-q", "origin", f"HEAD:refs/heads/{push_to or branch}")
 
 
@@ -179,6 +183,9 @@ class Events(list):
 def agent(kind, project, events, **kw):
     kw.setdefault("poll_seconds", 0.05)
     kw.setdefault("settle_seconds", 0.1)
+    kw.setdefault("unsaid_seconds", 0.2)
+    kw.setdefault("ask_seconds", 0.05)
+    kw.setdefault("ask", lambda *a, **k: None)  # Claude's cloud doesn't say how it goes
     return CloudAgent(kind, Path("prog.exe"), project, events, chat_id="chat12345", env={}, **kw)
 
 
@@ -191,7 +198,8 @@ Resume with: claude --teleport session_01AbCdEf
 def test_claude_starts_in_a_terminal_and_is_done_when_its_work_arrives(project):
     seen = {}
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
+                 screen=None):  # fmt: skip
         seen.update(command=command, cwd=Path(cwd), status=git(cwd, "status", "--porcelain"))
         seen["head"] = git(cwd, "rev-parse", "HEAD").strip()
         assert not enough("Starting…")
@@ -374,30 +382,52 @@ def test_codex_that_fails_says_its_reason(project):
         assert cloud.heads(project, "codoh/*") == {}
 
 
+UID = "0f0e0d0c-1111-2222-3333-444455556666"
+BOX = "─" * 60
+
+
+def note_id(command, words=f"Created conversation {UID}"):
+    log_file = next(c for c in command if c.startswith("--log-file=")).split("=", 1)[1]
+    Path(log_file).write_text(f"I1220 {words}\n", encoding="utf-8")
+
+
+def show(screen, state, text="", **told):
+    """Antigravity draws its screen anew and reports its state."""
+    foot = "esc to cancel" if state == "working" else "? for shortcuts"
+    drawn = f"{text}\n{BOX}\n>\n{BOX}\n{foot}" if state != "blocked" else text
+    said = {"state": state, **{k: v for k, v in told.items() if k == "kind"}}
+    for name in ("title", "msg"):
+        if name in told:
+            said[name] = base64.b64encode(told[name].encode()).decode()
+    code = ":".join(f"{k}={v}" for k, v in said.items())
+    lines = drawn.replace("\n", "\r\n")
+    screen.feed(f"\x1b[2J\x1b[H{lines}\x1b]7501;{code}\x07".encode())
+
+
 def test_antigravity_works_in_a_terminal_that_stays_open(project):
-    uid = "0f0e0d0c-1111-2222-3333-444455556666"
     commands = []
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
+                 screen=None):  # fmt: skip
         commands.append(command)
-        said = "remote\n? for shortcuts\n"
-        assert not enough(said)  # it hasn't started yet
-        log_file = Path(next(c for c in command if c.startswith("--log-file=")).split("=", 1)[1])
-        log_file.write_text(f"I1220 Created conversation {uid}\n", encoding="utf-8")
-        said += "working… esc to cancel\n"
-        assert not enough(said)
+        show(screen, "idle", "remote")
+        assert not enough("")  # it hasn't started yet
+        note_id(command)
+        show(screen, "working", "working…")
+        assert not enough("")
         cloud_works(project, next(iter(cloud.heads(project, "codoh/*"))), app_py="agy\n")
-        said += "All done.\n? for shortcuts\n"
-        while not enough(said) and not stop.is_set():
+        show(screen, "done", "● Edited app.py\n\n  All done.")
+        while not enough("") and not stop.is_set():
             time.sleep(0.02)
-        return said
+        return ""
 
     events = Events()
     a = agent("antigravity", project, events, terminal=terminal)
     a.send("Fix it")
     assert events.last() == {"type": "done"}
-    assert a.task["id"] == uid and a.task["state"] == "ready"
+    assert a.task["id"] == UID and a.task["state"] == "ready"
     assert commands[0][1] == "--remote-agent" and commands[0][-2] == "-i"
+    assert "All done." in events.text()  # it left no answer: its last words are one
 
 
 def test_antigravity_that_asks_its_first_questions_says_what_to_do(project):
@@ -413,26 +443,36 @@ def test_antigravity_that_asks_its_first_questions_says_what_to_do(project):
 
 def test_choices_reach_a_new_cloud_task():
     assert cloud.flags("claude", "opus", "xhigh", "plan") == [
-        "--model", "opus", "--effort", "xhigh", "--permission-mode", "plan"]  # fmt: skip
-    # a cloud session refuses bypassPermissions: Full access is Accept edits there
+        "--model", "opus", "--effort", "xhigh", "--permission-mode", "acceptEdits"]  # fmt: skip
+    # a copy, and nobody sits there: it never waits for an OK, also not with its own Plan mode
     assert cloud.flags("claude", "", "minimal", "full") == [
         "--effort", "low", "--permission-mode", "acceptEdits"]  # fmt: skip
-    assert cloud.flags("claude", "", "", "ask") == []  # its own default
+    assert cloud.flags("claude", "", "", "ask") == ["--permission-mode", "acceptEdits"]
     assert cloud.flags("codex", "gpt-5", "high", "plan") == ["--model", "gpt-5"]
     assert cloud.flags("antigravity", "gemini", "minimal") == ["--model=gemini", "--effort=low"]
     assert cloud.can_stop("antigravity") and not cloud.can_stop("claude")
     assert "claude.ai" in cloud.cant_stop_words("claude")
 
 
-def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(project):
+@pytest.mark.parametrize("what", ["folder", "repository"])
+def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(project, what):
     seen = {}
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
+                 screen=None):  # fmt: skip
         seen["command"] = command
-        asked = "Trust this folder?\n> No, exit\n  Yes, I trust this folder"
+        asked = f"Trust this {what}?\n> No, exit\n  Yes, I trust this {what}"
+        screen.feed(asked.replace("\n", "\r\n").encode())
         assert not enough(asked)  # it isn't a failure: Codoh answers it
-        seen["typed"] = keys(asked)
+        assert keys(asked) == "\x1b[B"
+        assert keys(asked) is None  # no Enter before the cursor is on Yes: that would be No
+        screen.feed(b"\x1b[2;1H \x1b[3;1H>")
+        until = time.monotonic() + 5
+        while (typed := keys(asked)) is None and time.monotonic() < until:
+            time.sleep(0.05)
+        seen["typed"] = typed
         assert keys(asked) is None  # once
+        assert not enough(asked + "\nStarting…")  # the answered question isn't one any more
         return asked + "\n" + SAID
 
     events = Events()
@@ -443,28 +483,27 @@ def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(projec
         time.sleep(0.01)
     assert seen["command"][3:] == ["--model", "sonnet", "--effort", "high",
                                    "--permission-mode", "acceptEdits"]  # fmt: skip
-    assert seen["typed"] == "\x1b[B\r"
+    assert seen["typed"] == "\r"
     a.close()
 
 
 def test_stop_ends_antigravitys_turn_with_esc(project):
-    uid = "0f0e0d0c-1111-2222-3333-444455556666"
     pressed = []
     started = threading.Event()
     agents = []
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
-        log_file = Path(next(c for c in command if c.startswith("--log-file=")).split("=", 1)[1])
-        log_file.write_text(f"I1220 Created conversation {uid}\n", encoding="utf-8")
-        said = "remote\n? for shortcuts\nworking… esc to cancel\n"
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
+                 screen=None):  # fmt: skip
+        note_id(command)
+        show(screen, "working")
         started.set()
-        while not enough(said):
-            typed = keys(said)
+        while not enough(""):
+            typed = keys("")
             if typed:
                 pressed.append(typed)
-                said += "Interrupted.\n? for shortcuts\n"
+                show(screen, "idle", "Interrupted.")
             time.sleep(0.05)
-        return said
+        return ""
 
     events = Events()
     a = agent("antigravity", project, events, terminal=terminal)
@@ -480,19 +519,18 @@ def test_stop_ends_antigravitys_turn_with_esc(project):
 
 
 def test_mark_done_never_presses_esc(project):
-    uid = "0f0e0d0c-1111-2222-3333-444455556666"
     pressed = []
 
-    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None):
-        log_file = Path(next(c for c in command if c.startswith("--log-file=")).split("=", 1)[1])
-        log_file.write_text(f"I1220 Created conversation {uid}\n", encoding="utf-8")
-        said = "working… esc to cancel\n"
-        while not enough(said):
-            typed = keys(said)
+    def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
+                 screen=None):  # fmt: skip
+        note_id(command)
+        show(screen, "working")
+        while not enough(""):
+            typed = keys("")
             if typed:
                 pressed.append(typed)
             time.sleep(0.05)
-        return said
+        return ""
 
     events = Events()
     a = agent("antigravity", project, events, terminal=terminal)
@@ -502,6 +540,354 @@ def test_mark_done_never_presses_esc(project):
     a.mark_done()
     assert events.last() == {"type": "done"}
     assert pressed == []
+
+
+# ----- nothing waits there without a word here -----
+
+COMMAND = """● Bash(npm test)
+
+Command
+{box}
+
+  Requesting permission for:
+  npm test
+
+  Run this command?
+
+› 1. Yes, run command
+  2. Yes, and always allow
+  3. No (tell the agent what to do instead)
+
+↑/↓ Navigate · enter Confirm"""
+COLOURS = """Question
+{box}
+
+  Question 1/1: Which colours do you like?
+
+› 1. [{a}] Red
+  2. [ ] Blue
+  3. [ ] Write-in...
+
+↑/↓ Navigate · space Toggle · enter Submit"""
+
+
+class Antigravity:
+    """Its terminal: asks one question after the other, then says it's done."""
+
+    def __init__(self, project, *asks, then="done", last="  All done."):
+        self.project, self.asks, self.then, self.last = project, list(asks), then, last
+        self.commands, self.pressed = [], []
+
+    def __call__(self, command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
+                 screen=None):  # fmt: skip
+        self.commands.append(command)
+        assert env["AGY_CLI_OSC7501"] == "on"
+        note_id(command)
+        show(screen, "working")
+        for text, press in self.asks:
+            enough("")
+            show(screen, "blocked", text.format(box=BOX, a=" "), kind="permission"
+                 if "Run this" in text else "question")  # fmt: skip
+            press = list(press)
+            while press and not stop.is_set():
+                assert not enough(""), "it hung up while a question waited"
+                typed = keys("")
+                if typed:
+                    self.pressed.append(typed)
+                    assert typed == press.pop(0)
+                    if press:
+                        show(screen, "blocked", text.format(box=BOX, a="x"), kind="question")
+                time.sleep(0.01)
+            show(screen, "working")
+        show(screen, self.then, self.last)
+        while not enough("") and not stop.is_set():
+            time.sleep(0.01)
+        return ""
+
+
+def asked(events, n=0, seconds=10):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        found = [e for e in events if e["type"] == "approval"]
+        if len(found) > n:
+            return found[n]
+        time.sleep(0.01)
+    raise AssertionError(f"no question came: {list(events)}")
+
+
+def test_antigravitys_permission_is_a_card_and_your_answer_goes_on(project):
+    program = Antigravity(project, (COMMAND, "1"), (COMMAND, "3"))
+    events = Events()
+    a = agent("antigravity", project, events, terminal=program)
+    a.send("Run the tests")
+    card = asked(events)
+    assert card["tool"] == "Bash" and card["input"] == {"command": "npm test"}
+    time.sleep(0.5)
+    assert not events.done.is_set() and program.pressed == []  # it waits for you: never "done"
+    a.answer("agy-99", True)  # not the one on the screen
+    a.answer(card["id"], True)
+    a.answer(asked(events, 1)["id"], False)
+    assert events.last() == {"type": "done"}
+    assert program.pressed == ["1", "3"] and "All done." in events.text()
+
+
+def test_allowed_for_the_chat_answers_the_next_ones_by_itself(project):
+    program = Antigravity(project, (COMMAND, "1"), (COMMAND.replace("npm", "pip"), "1"))
+    events = Events()
+    a = agent("antigravity", project, events, terminal=program)
+    a.send("Run the tests")
+    card = asked(events)
+    a.answer(card["id"], True, rules=card["suggestions"])
+    assert events.last() == {"type": "done"}
+    assert program.pressed == ["1", "1"]
+    assert len([e for e in events if e["type"] == "approval"]) == 1
+
+
+def test_antigravitys_question_with_several_answers(project):
+    program = Antigravity(project, (COLOURS, ["1", "\r"]))
+    events = Events()
+    a = agent("antigravity", project, events, terminal=program)
+    a.send("Ask me")
+    card = asked(events)
+    [question] = card["input"]["questions"]
+    assert question["multiSelect"] and question["question"] == "Which colours do you like?"
+    assert [o["label"] for o in question["options"]] == ["Red", "Blue"]  # you can always write
+    a.answer(card["id"], True, {"answers": {question["question"]: "Red"}})
+    assert events.last() == {"type": "done"} and program.pressed == ["1", "\r"]
+
+
+def test_a_question_answered_on_its_page_leaves_the_chat(project):
+    gone = threading.Event()
+
+    def terminal(command, cwd, enough=None, stop=None, keys=None, screen=None, **kw):
+        note_id(command)
+        show(screen, "blocked", COMMAND.format(box=BOX), kind="permission")
+        while not gone.is_set():
+            enough("")
+            time.sleep(0.01)
+        show(screen, "working")
+        enough("")
+        show(screen, "done", "  All done.")
+        while not enough(""):
+            time.sleep(0.01)
+        return ""
+
+    events = Events()
+    agent("antigravity", project, events, terminal=terminal).send("Run the tests")
+    card = asked(events)
+    gone.set()
+    assert events.last() == {"type": "done"}
+    assert {"type": "withdrawn", "id": card["id"]} in events
+
+
+def test_something_it_waits_for_that_codoh_cant_read_is_said(project, monkeypatch):
+    monkeypatch.setattr(cloud, "UNREAD_SECONDS", 0.1)
+    go = threading.Event()
+
+    def terminal(command, cwd, enough=None, stop=None, keys=None, screen=None, **kw):
+        note_id(command)
+        show(screen, "blocked", "A new kind of form", kind="form", msg="Pick a region")
+        while not go.is_set():
+            assert not enough("")
+            time.sleep(0.01)
+        show(screen, "done", "  All done.")
+        while not enough(""):
+            time.sleep(0.01)
+        return ""
+
+    events = Events()
+    a = agent("antigravity", project, events, terminal=terminal)
+    a.send("Deploy it")
+    while not a.task.get("needs"):
+        time.sleep(0.01)
+    assert "Pick a region" in a.task["needs"]
+    time.sleep(0.3)
+    assert not events.done.is_set()
+    go.set()
+    assert events.last() == {"type": "done"} and a.task["needs"] == ""
+
+
+def test_antigravitys_limit_is_an_error_and_not_done(project):
+    full = ("⚠ Send Message Error\n  ⎿  Failed to send message: resource_exhausted: Reached the "
+            "limit of 5 running environments; wait for one to stop")  # fmt: skip
+    events = Events()
+    a = agent("antigravity", project, events, terminal=Antigravity(project, last=full))
+    a.send("Fix it")
+    assert events.last()["error"] == cloud.AGY_FULL and a.task["state"] == "failed"
+
+
+def test_a_terminal_that_breaks_while_it_works_goes_on_by_the_branch(project):
+    def terminal(command, cwd, enough=None, screen=None, **kw):
+        note_id(command)
+        show(screen, "working")
+        assert not enough("")
+        raise cloud.TerminalError("the window closed")
+
+    events = Events()
+    a = agent("antigravity", project, events, terminal=terminal)
+    a.send("Fix it")
+    while a.task.get("quiet") != cloud.LOST_SIGHT:
+        time.sleep(0.01)
+    assert not events.done.is_set()
+    cloud_works(project, a.task["branch"], says="I fixed it.", app_py="agy\n")
+    assert events.last() == {"type": "done"} and events.text() == "I fixed it."
+
+
+def test_a_follow_up_finds_antigravitys_own_conversation(project):
+    """The id it notes when it starts is only this computer's: its overview knows the real one."""
+    real = "aaaaaaaa-1111-2222-3333-444455556666"
+    commands = []
+    listed = "› ▸ Remote", "› ● Fix the app   2m", "  ● Another chat   1h"
+
+    def terminal(command, cwd, enough=None, stop=None, keys=None, screen=None, **kw):
+        commands.append(command)
+        if "agentview" in command:
+            screen.feed(listed[0].encode())
+            assert keys("") == "\x1b[C"  # the section is closed: open it
+            screen.feed(b"\x1b[2J\x1b[H" + "\r\n".join(listed[1:]).encode())
+            until = time.monotonic() + 5
+            while keys("") != "\r":
+                assert time.monotonic() < until
+                time.sleep(0.02)
+            note_id(command, f"Streaming conversation {real}")
+            assert enough("")
+            return ""
+        show(screen, "working", title="Fix the app")
+        note_id(command)
+        enough("")
+        show(screen, "done", "  All done.", title="Fix the app")
+        while not enough(""):
+            time.sleep(0.01)
+        return ""
+
+    events = Events()
+    a = agent("antigravity", project, events, terminal=terminal)
+    a.send("Fix it")
+    assert events.last() == {"type": "done"} and a.task["title"] == "Fix the app"
+    events.done.clear()
+    a.send("And a test")
+    assert events.last() == {"type": "done"}
+    assert commands[1][-2:] == ["agentview", "Fix the app"]
+    assert f"--conversation={real}" in commands[2] and commands[2][-1].startswith("And a test")
+    assert a.task["there"] == real
+
+    a.task.update(there="", title="Gone")  # it can't be found any more: a new one is told all
+
+    def nothing_found(command, *rest, **kw):
+        return "" if "agentview" in command else terminal(command, *rest, **kw)
+
+    more = Events()
+    lost = agent("antigravity", project, more, task=a.task, terminal=nothing_found)
+    lost.send("One more")
+    assert more.last() == {"type": "done"}
+    assert {"type": "note", "text": cloud.LOST} in more
+    assert "in another conversation" in commands[-1][-1] and commands[-1][-1].endswith("One more")
+
+
+def test_the_answer_comes_back_also_when_no_file_changed(project):
+    events = Events()
+    a = agent("claude", project, events, terminal=lambda *x, **k: SAID, unsaid_seconds=60)
+    a.send("Explain the app")
+    while not a.task.get("id"):
+        time.sleep(0.01)
+    signed = "\n\nCo-Authored-By: Claude <noreply@example.com>\nClaude-Session: https://x.example"
+    cloud_works(project, a.task["branch"], says=f"It prints **three** lines.{signed}")
+    assert events.last() == {"type": "done"}  # at once: the answer ends the turn
+    assert events.text() == "It prints **three** lines."
+    assert a.task["state"] == "done" and a.task["commits"] == []
+
+
+def test_a_question_in_the_answer_waits_for_you(project):
+    words = 'Half is done.\n\n```codoh-question\n{"questions": [{"question": "Which one?", '
+    words += '"options": [{"label": "A"}, {"label": "B"}]}]}\n```'
+    events = Events()
+    a = agent("claude", project, events, terminal=lambda *x, **k: SAID)
+    a.send("Fix the app")
+    while not a.task.get("id"):
+        time.sleep(0.01)
+    cloud_works(project, a.task["branch"], says=words, app_py="half\n")
+    assert events.last() == {"type": "done"} and a.task["state"] == "asked"
+    assert [c["title"] for c in a.task["commits"]] == ["Work done in the cloud"]
+
+
+def test_claude_that_waits_on_its_page_is_said_and_isnt_done(project):
+    says = [{"status": "running", "wants": False, "detail": ""}]
+    events = Events()
+    a = agent("claude", project, events, terminal=lambda *x, **k: SAID, unsaid_seconds=0.1,
+              quiet_seconds=0.1, ask=lambda exe, session, *x: says[0])  # fmt: skip
+    a.send("Fix the app")
+    while not a.task.get("id"):
+        time.sleep(0.01)
+    says[0] = {"status": "requires_action", "wants": True, "detail": "Allow npm install?"}
+    while not a.task.get("needs"):
+        time.sleep(0.01)
+    assert a.task["needs"] == "Claude Code waits for you on claude.ai. Allow npm install?"
+    cloud_works(project, a.task["branch"], app_py="half\n")
+    time.sleep(0.6)
+    assert not events.done.is_set() and not a.task["quiet"]  # it's known: it waits
+    says[0] = {"status": "running", "wants": False, "detail": ""}
+    while a.task["needs"]:
+        time.sleep(0.01)
+    says[0] = {"status": "idle", "wants": True, "detail": "Asks which router to use"}
+    assert events.last() == {"type": "done"} and a.task["state"] == "asked"
+
+
+def test_claude_that_stops_without_an_answer_says_what_its_page_says(project):
+    says = iter([{"status": "running", "wants": False, "detail": ""}])
+    over = {"status": "idle", "wants": False, "detail": "Explained the app"}
+    events = Events()
+    a = agent("claude", project, events, terminal=lambda *x, **k: SAID,
+              ask=lambda *x: next(says, over))  # fmt: skip
+    a.send("Explain the app")
+    assert events.last() == {"type": "done"} and a.task["state"] == "done"
+    assert "Explained the app" in events.text() and "claude.ai" in events.text()
+
+
+def test_no_news_for_long_is_said_once(project):
+    events = Events()
+    a = agent("claude", project, events, terminal=lambda *x, **k: SAID, quiet_seconds=0.2)
+    a.send("Fix the app")
+    while not a.task.get("quiet"):
+        time.sleep(0.01)
+    time.sleep(0.4)
+    assert "claude.ai" in a.task["quiet"] and not events.done.is_set()
+    assert len([e for e in events if e["type"] == "cloud" and e["task"].get("quiet")]) == 1
+    cloud_works(project, a.task["branch"], says="Done.")
+    assert events.last() == {"type": "done"} and a.task["quiet"] == ""
+
+
+def test_how_claudes_cloud_says_a_session_goes(tmp_path):
+    about = {"status_category": "need_input", "status_detail": "Which\nrouter?"}
+    listed = [{"id": "session_other", "status": "idle"},
+              {"id": "session_1", "status": "requires_action", "summary": about}]  # fmt: skip
+
+    def popen(lines):
+        return lambda command, **kw: Program(lines)
+
+    def answer(**said):
+        return {"type": "control_response",
+                "response": {"request_id": "list_cloud_sessions", **said}}  # fmt: skip
+
+    def state(*lines, session="session_1"):
+        return cloud.claude_state(Path("c.exe"), session, tmp_path, {}, popen(lines))
+
+    good = answer(subtype="success", response={"status": "ok", "sessions": listed})
+    assert state({"type": "system"}, good) == {
+        "status": "requires_action", "wants": True, "detail": "Which router?"}  # fmt: skip
+    assert state(good, session="session_other") == {"status": "idle", "wants": False, "detail": ""}
+    assert state(good, session="session_9") is None
+    assert state(answer(subtype="error", error="unknown request")) is None  # an older version
+    assert state("list_cloud_sessions, but no JSON\n") is None and state() is None
+
+
+def test_it_is_told_to_end_with_an_answer_and_never_to_wait(project):
+    task = {"branch": "claude/x", "web": "https://github.com/me/app"}
+    first = cloud.opening("Fix it", task, "ask")
+    assert cloud.ANSWER in first and "codoh-question" in first and first.endswith("Fix it")
+    assert "Only make a plan" not in first
+    assert "Only make a plan" in cloud.opening("Fix it", task, "plan")
+    more = cloud.following("And a test", "plan")
+    assert more.startswith("And a test") and cloud.ANSWER in more and "Only make a plan" in more
 
 
 # ----- can it? -----
@@ -840,6 +1226,83 @@ def test_stop_never_pretends_for_a_cloud_task_it_cant_stop(cloudy):
     from codoh.engine import voice
 
     assert "claude.ai" in voice.act(cloudy.codoh, "stop").said
+
+
+# ----- what it asks there shows here -----
+
+
+def cloud_chat(cloudy):
+    cid = cloudy.new_chat()
+    cloudy.codoh.configure(cid, {"where": "cloud"})
+    told = []
+    cloudy.codoh._speaks_up = lambda chat: True
+    cloudy.codoh._tell = lambda text, **kw: told.append(text)
+    cloudy.codoh.send(cid, "Fix it")
+    return cid, cloudy.codoh._chat(cid), FakeCloud.made[-1], told
+
+
+def test_a_cloud_task_that_waits_says_so_on_the_card_and_the_phone(cloudy):
+    from codoh.phone import views
+
+    cid, chat, agent_, told = cloud_chat(cloudy)
+    agent_.tell(needs="Claude Code waits for you on claude.ai. Which one?")
+    assert chat.status == "Waiting for you" and chat.running
+    assert told == ["Codoh: Claude Code waits for you on claude.ai. Which one?"]
+    [card] = items(cloudy, cid, "cloud")
+    phone = views.slim(card)
+    assert phone["needs"] == card["needs"] != "" and phone["state"] == "running" and phone["url"]
+    agent_.tell(needs="Claude Code waits for you on claude.ai. Which one?")
+    assert len(told) == 1  # said once
+    agent_.tell(needs="")
+    assert chat.status == "Working" and items(cloudy, cid, "cloud")[0]["needs"] == ""
+    agent_.tell(quiet="No news for a while.")
+    assert told[1:] == ["Codoh: No news for a while."] and chat.status == "Working"
+
+
+def test_a_question_from_the_cloud_is_answered_in_the_chat(cloudy):
+    cid, chat, agent_, told = cloud_chat(cloudy)
+    answered = []
+    agent_.answer = lambda *a, **k: answered.append((a, k))
+    ask = {"type": "approval", "id": "agy-1", "tool": "Bash", "input": {"command": "npm test"},
+           "description": "", "suggestions": [], "tool_use_id": ""}  # fmt: skip
+    agent_.on_event(ask)
+    [card] = items(cloudy, cid, "approval")
+    assert card["state"] == "waiting" and chat.status == "Waiting for you" and len(told) == 1
+    assert cloudy.codoh.answer(cid, card["id"], "allow")["ok"]
+    assert answered[0][0] == ("agy-1", True)
+    agent_.on_event({**ask, "id": "agy-2"})
+    agent_.on_event({"type": "withdrawn", "id": "agy-2"})  # answered on its page
+    assert [i["state"] for i in items(cloudy, cid, "approval")] == ["allowed", "expired"]
+    assert chat.status == "Working"
+    agent_.on_event({"type": "withdrawn", "id": "agy-7"})  # one that never was
+    cloudy.codoh.configure(cid, {"mode": "full"})
+    agent_.on_event({**ask, "id": "agy-3"})
+    until = time.monotonic() + 5
+    while len(answered) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+    assert answered[1][0][:2] == ("agy-3", True)  # the chat's mode answers it
+
+
+def test_a_question_in_the_clouds_answer_becomes_a_card(cloudy):
+    cid, chat, agent_, _ = cloud_chat(cloudy)
+    assert "codoh-question" not in agent_.sent[0]  # its first words there tell it how
+    block = '{"questions": [{"question": "Which one?", '
+    block += '"options": [{"label": "A"}, {"label": "B"}]}]}'
+    agent_.on_event({"type": "text", "delta": f"Half done.\n\n```codoh-question\n{block}\n```"})
+    agent_.tell(state="asked")
+    agent_.on_event({"type": "done"})
+    [card] = items(cloudy, cid, "approval")
+    assert card["tool"] == "AskUserQuestion" and card["state"] == "waiting"
+    assert items(cloudy, cid, "assistant")[-1]["text"].strip() == "Half done."
+
+    def needs_you():
+        [listed] = [c for c in cloudy.codoh.state()["chats"] if c["id"] == cid]
+        return bool(listed.get("waiting"))
+
+    assert needs_you()  # also when its turn is over
+    assert cloudy.codoh.answer(cid, card["id"], "allow", {"Which one?": "B"})["ok"]
+    assert "B" in agent_.sent[-1]  # the same task goes on with your answer
+    assert not needs_you()
 
 
 # ----- Abdoh can do it all by voice (story 327A) -----

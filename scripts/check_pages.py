@@ -2121,6 +2121,14 @@ async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str])
         line = await page.evaluate("document.querySelector('#cx-working small').textContent")
         if not re.fullmatch(r"\d+m \d\ds · stop it on claude\.ai", line):
             found.append(f"Codoh cloud: the working line reads {line!r}")
+        # one that waits for you on its page: the card says so, and its first button opens it
+        await page.goto(f"{at['codoh']}?demo&chat=demo-cloud&cloud=needs", wait_until="networkidle")
+        await page.wait_for_selector(".cx-cloud.needs .cx-tag.warn", timeout=15000)
+        first = await page.evaluate(
+            "document.querySelector('.cx-cloud-buttons .btn.primary')?.textContent"
+        )
+        if first != "Open on claude.ai":
+            found.append(f"Codoh cloud: a task that waits offers {first!r} first")
         await context.close()
     return found
 
