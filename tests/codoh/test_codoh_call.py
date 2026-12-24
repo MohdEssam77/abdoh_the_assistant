@@ -31,6 +31,10 @@ class Voice:
         self.leases, self.mic, self.transcriber = [], Mic(), transcriber
         self._mic_factory = lambda cfg: self.mic
         self.speaker = SimpleNamespace(say=lambda t: None, stop=lambda: None)
+        self.music = []
+
+    def music_for_call(self, on):
+        self.music.append(on)
 
     def _ensure_transcriber(self, warm=False):
         return self.transcriber
@@ -66,6 +70,18 @@ def test_a_call_borrows_the_microphone_and_gives_it_back():
     call.stop()
     assert voice.mic.stopped and voice.leases == [True, False] and not call.on
     assert events[-1]["kind"] == "call" and events[-1]["ended"] is True
+
+
+def test_music_waits_during_the_call():
+    voice = Voice()
+    call, _ = make(voice)
+    call.start()
+    call.stop()
+    for _ in range(200):
+        if voice.music[-1:] == [False]:
+            break
+        time.sleep(0.01)
+    assert voice.music == [True, False]
 
 
 def test_without_a_speech_model_it_says_so_and_takes_nothing():

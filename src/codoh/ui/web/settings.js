@@ -463,7 +463,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Music while Codoh talks"),
-          el("small", {}, "What happens to music and videos during a spoken alert. They come back after it, and live calls are never paused." + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
+          el("small", {}, "What happens to music and videos during a spoken alert or a call with Codoh. They come back after it, and live calls are never paused." + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Music while Codoh talks" },

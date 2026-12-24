@@ -29,6 +29,8 @@ from codoh.voice_service import MIC_LEASE_RENEW
 
 log = logging.getLogger(__name__)
 
+MUSIC_AGAIN = 45.0  # seconds: Abdoh keeps the music paused for 90 at a time
+
 
 class CodohCall:
     def __init__(
@@ -297,6 +299,10 @@ class CodohCall:
             threading.Thread(
                 target=self._renew, args=(done,), name="codoh-call-lease", daemon=True
             ).start()
+        if not self.short:  # (a notice pauses it itself)
+            music = threading.Thread(target=self._quiet_music, args=(done,), daemon=True,
+                                     name="codoh-call-music")  # fmt: skip
+            music.start()
         try:
             self._engine.run(self._stop)
         except Exception:
@@ -321,6 +327,18 @@ class CodohCall:
             if not self.short:
                 for text, still in self._engine.left():  # news the call had no time for
                     self.voice.speak_notice(text, still)
+
+    def _quiet_music(self, done: threading.Event) -> None:
+        """Music and videos wait during the call, and come back after it."""
+        try:
+            while True:
+                self.voice.music_for_call(True)
+                if done.wait(MUSIC_AGAIN):
+                    return
+        except Exception:
+            log.exception("Couldn't pause the music for the call")
+        finally:
+            self.voice.music_for_call(False)
 
     def _renew(self, done: threading.Event) -> None:
         while not done.wait(MIC_LEASE_RENEW):
