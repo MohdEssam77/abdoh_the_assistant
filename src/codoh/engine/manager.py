@@ -15,6 +15,7 @@ plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same 
 import copy
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -45,9 +46,11 @@ from codoh.engine import (
 from codoh.engine import mentions as codoh_mentions
 from codoh.engine import questions as codoh_questions
 from codoh.engine import side as codoh_side
+from codoh.engine import spending as spending_module
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
+from codoh.engine.spending import Spending
 from codoh.engine.store import FOLDER, CodohStore, last_reply, new_id
 
 log = logging.getLogger(__name__)
@@ -205,6 +208,7 @@ USAGE_ASK_SECONDS = 600.0  # Claude Code is asked for its usage at most this oft
 AGY_USAGE_SECONDS = 60.0  # Antigravity's usage (free to ask) at most this often (story 305)
 AGY_RETRY_SECONDS = 15.0  # ... and again this soon when it couldn't answer
 USAGE_KEEP_SECONDS = 300.0  # the free usages (Antigravity, OpenRouter) asked again this often
+KEY_SPENT_SECONDS = 60.0  # what OpenRouter says the key spent, asked again at most this often
 
 
 def _until_text(limit: dict | None, now: float = 0.0) -> str:
@@ -584,6 +588,13 @@ class Codoh:
         self._agy_asking = False  # `agy usage --json` runs now (story 305)
         self._agy_asked_at = -1e9
         self._credits: dict = {}  # OpenRouter's credit: {"left", "at", "asking"}
+        self.spending = Spending(  # what the tokens are worth (the Spending page)
+            cfg.app_dir / "spending",
+            home=lambda: self.home,
+            codex_home=cfg.app_dir / opencode_module.CODEX_FOLDER,
+            now=clock_fn,
+        )
+        self._key_spent: dict = {}  # what OpenRouter says the key spent: {"found", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
         self._news = threading.Condition()  # who waits for a change in a chat (chat, news)
@@ -866,6 +877,71 @@ class Codoh:
             cards.append(card)
         return {"plans": cards, "top": plan_usage.top(cards),
                 "checking": any(c["checking"] for c in cards)}  # fmt: skip
+
+    def spending_report(self) -> dict:
+        """The Spending page: the last 24 hours, 7 and 30 days. Answers at once with what was
+        read so far; the logs are read on in the background ("reading": ask again soon)."""
+        self.spending.look()
+        ready = self.accounts()
+        folders = sorted(
+            ((str(Path(f["path"])).lower(), f["name"]) for f in self.store.folders()),
+            key=lambda f: -len(f[0]),
+        )
+
+        def name_of(folder: str) -> str:
+            low = str(Path(folder)).lower()
+            inside = (n for p, n in folders if low == p or low.startswith(p + os.sep))
+            return next(inside, Path(folder).name or folder)
+
+        report = self.spending.report(name_of)
+        self._ask_key_spent()
+        return {
+            **report,
+            "names": dict(USAGE_NAMES),
+            "plans": {a: str(info.get("plan") or "") for a, info in ready.items()},
+            "connected": [a for a in self._account_order() if ready[a]["ready"]],
+            "pay": dict(getattr(self.cfg, "plan_prices", None) or {}),
+            "reading": self.spending.reading,
+            "ready": self.spending.ready,
+            "priced": bool(self.spending.prices.models),
+            "openrouter": self._key_spent.get("found") or {},
+        }
+
+    def _ask_key_spent(self) -> None:
+        """What OpenRouter itself says the key spent, at most once a minute, in the background."""
+        key = getattr(self.cfg, "openrouter_api_key", "")
+        with self._lock:
+            if not key:
+                self._key_spent = {}
+                return
+            asked = self._key_spent.get("at", -1e9)
+            if self._key_spent.get("asking") or self._now() - asked < KEY_SPENT_SECONDS:
+                return
+            self._key_spent.update(asking=True, at=self._now())
+
+        def run() -> None:
+            from abdoh_core.ai import openrouter_api as openrouter
+
+            try:
+                self._key_spent["found"] = openrouter.key_spending(key)
+            except Exception:
+                log.debug("Codoh: couldn't ask OpenRouter what the key spent", exc_info=True)
+            finally:
+                self._key_spent["asking"] = False
+
+        threading.Thread(target=run, name="codoh-key-spent", daemon=True).start()
+
+    def _count_tokens(self, chat: Chat, event: dict, by: dict) -> None:
+        """A reply of an agent that keeps no log of its own ended: what it took is written down."""
+        tokens = spending_module.of_acp(event.get("usage") or {})
+        if tokens:
+            self.spending.add(
+                str(by.get("account") or ""),
+                str(event.get("model") or by.get("model") or ""),
+                str(chat.data.get("folder") or ""),
+                tokens,
+                event.get("usd"),
+            )
 
     def _keep_usage(self, ready: dict) -> None:
         """Usage ready before the panel opens: the free ones (Antigravity, OpenRouter) asked at
@@ -4203,6 +4279,9 @@ class Codoh:
                 return
             header = chat.by_id.get(section_id) or {}
             by = worker["by"]
+            if kind == "tokens":
+                self._count_tokens(chat, event, by)
+                return
             if kind in ("ready", "session", "commands", "context", "compacted"):
                 return
             if kind == "note":
@@ -5251,6 +5330,9 @@ class Codoh:
 
     def _on_agent_event(self, chat: Chat, event: dict) -> None:
         kind = event.get("type")
+        if kind == "tokens":
+            self._count_tokens(chat, event, chat.data)
+            return
         resend = None
         queued_send = None
         allowed = None  # an approval the chat's mode answers: (request id, input)

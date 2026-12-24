@@ -75,6 +75,31 @@ def _fetch_models() -> dict:
         raise OpenRouterError("Couldn't get OpenRouter's list of models.") from e
 
 
+def fetch_models() -> dict:
+    """OpenRouter's public list as it is, with every model's prices (no key needed)."""
+    return _fetch_models()
+
+
+def key_spending(key: str, http=None) -> dict:
+    """What OpenRouter itself says the key spent, in USD: {"day", "week", "month"} (its own days,
+    from midnight UTC; a week from Monday). {} when it doesn't say."""
+    close = http is None
+    http = http or _client()
+    try:
+        data = _get(http, "/key", key).get("data") or {}
+    finally:
+        if close:
+            http.close()
+    found = {}
+    for name, field in (("day", "usage_daily"), ("week", "usage_weekly"),
+                        ("month", "usage_monthly")):  # fmt: skip
+        try:
+            found[name] = float(data[field])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return found
+
+
 def list_models(fetch: Callable[[], dict] | None = None) -> list[dict]:
     """The models on OpenRouter that write text: [{"id", "name", "images", "price", "tools"}],
     the automatic choice first. OpenRouter's list is public (no key needed); kept for an hour."""

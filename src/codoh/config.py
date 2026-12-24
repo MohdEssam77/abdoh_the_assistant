@@ -114,6 +114,8 @@ class CodohConfig:
     command_limit_minutes: int = 10  # an agent's command running longer is stopped (0: never)
     update_agents: bool = True  # Claude Code, Codex and Antigravity kept up to date (new models)
 
+    plan_prices: dict = field(default_factory=dict)  # what you pay a month: {"claude": 100.0}
+
     # Voice & Dictation
     voice_notify: bool = True
     listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
@@ -248,6 +250,12 @@ def _validate(cfg: CodohConfig) -> CodohConfig:
         log.warning("Unknown default_effort %r; using ''", cfg.default_effort)
         cfg.default_effort = ""
     cfg.ai_order = ai_order(cfg.ai_order)
+    prices = cfg.plan_prices if isinstance(cfg.plan_prices, dict) else {}
+    cfg.plan_prices = {
+        str(k): float(v)
+        for k, v in prices.items()
+        if isinstance(v, int | float) and not isinstance(v, bool) and 0 < v < 100_000
+    }
     if not isinstance(cfg.languages, list) or not cfg.languages:
         cfg.languages = ["en"]
     else:
