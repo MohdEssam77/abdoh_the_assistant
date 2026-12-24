@@ -204,6 +204,23 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
                 if said != label and not (said and "your AI" in said):
                     found.append(f"{place.id}: the page has {name} {label!r}, voice {said!r}")
         await context.close()
+        from codoh.self_layout import PLACES as CODOHS
+
+        context, page = await fresh(browser, at["codoh"] + CHAT, found, "Codoh")
+        there = await page.evaluate("""() => {
+          const { HEAD, PANEL, APP, BOX } = CodohLayout;
+          const settings = CodohSettings.tabs;
+          const places = { head: HEAD, panel: PANEL, app: APP, box: BOX, settings };
+          for (const k in places) places[k] = places[k].map((x) => x.slice(0, 2));
+          return places;
+        }""")
+        sides = await page.evaluate("CodohLayout.SIDES")
+        for place in CODOHS:
+            if [list(x) for x in place.items] != there[place.id]:
+                found.append(f"Codoh's {place.id}: the page has {there[place.id]}")
+            if place.zones and {k: list(v) for k, v in place.zones.items()} != sides:
+                found.append(f"Codoh's {place.id}: the page has {sides}")
+        await context.close()
     return found
 
 

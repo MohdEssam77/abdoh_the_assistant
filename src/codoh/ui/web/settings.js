@@ -808,7 +808,7 @@
         el("button", { class: "btn", type: "button", id: "st-arrange", onclick: () => { state.dialog.close(); window.CodohLayout.open(); } }, "Customize the window")),
       el("div", { class: "card st-theme-make" },
         el("h3", {}, "Ask your AI"),
-        el("p", { class: "lead" }, "For anything else, say what you'd like different and your AI changes it in a chat: hide a button, rename or move something, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
+        el("p", { class: "lead" }, "For anything else, say what you'd like different and your AI changes it in a chat: rename something, make it bigger, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
         el("div", { class: "st-theme-form" }, box, el("div", { class: "st-theme-go" }, ideas, go)),
         el("p", { class: "muted small" }, "Only what you see and touch can change. How Codoh works inside (how it runs the agents, its settings) is part of the app and is replaced by every update, so a mod can't change it.")),
       el("div", { class: "card" },
@@ -824,6 +824,7 @@
     const r = await call("codoh_customize", words);
     button.disabled = false;
     if (!r || !r.ok) { toast((r && r.error) || "Couldn't start it.", true); return; }
+    if (r.said) { toast(r.said); return; }  // hiding a button needs no AI: it's done
     if (state.dialog) state.dialog.close();
     if (window.Codoh && window.Codoh.open) window.Codoh.open(r.chat);
     toast("Your AI is making the change. Codoh reloads when it's done.");

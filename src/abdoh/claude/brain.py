@@ -452,8 +452,16 @@ ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that w
 ACTION codoh: cloud | back (a finished cloud task's changes into the folder) or cloud | done \
 (they read its answer there). Stop also works for a cloud task when Codoh can stop it there; \
 when it can't, Abdoh says where to stop it.
-ACTION codoh: customize | <what to change in how Codoh looks: hide, rename or move something, \
-add a button or menu item for something Codoh already does> (their AI makes it in a chat, in \
+ACTION codoh: layout | hide | <place> | <thing> (or show; or move | <place> | <thing> | before \
+<another>, after <another>, first, last, left or right; or reset | <place>, undo, hidden) for how \
+Codoh's window is arranged: head (the chat header: Files, Terminal, Run, Branch, Changed files), \
+panel (Files, Preview, Changes, History), box (the message box's Model, Access, Where it runs, \
+Effort, Attach files, Context, Voice call, Voice input, Usage, Skills...), app (Codoh's menu), \
+settings (its tabs)
+ACTION codoh: pin | this (or a chat's name, or project | <its name>), or unpin: on top of Codoh's \
+list
+ACTION codoh: customize | <what else to change in how Codoh looks: rename something, add a button \
+or menu item for something Codoh already does> (their AI makes it in a chat, in \
 Codoh's Settings, Customize, where each change can be switched off; it can't change how Codoh \
 works inside)
 A message for several models ("plan it with Opus, then have Sonnet build it", "let Opus and \

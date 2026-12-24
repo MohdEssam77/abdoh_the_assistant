@@ -24,6 +24,7 @@ from pathlib import Path
 
 from abdoh_core.files import read_text, write_atomic
 from abdoh_core.proc import NO_WINDOW
+from codoh import self_layout
 
 log = logging.getLogger(__name__)
 
@@ -211,6 +212,9 @@ class Mods:
         words = " ".join(str(words or "").split())
         if not words:
             return {"ok": False, "error": "Say what you'd like to change."}
+        layout = getattr(manager, "layout", None)
+        if layout is not None and not chat_id and (done := self_layout.wish(layout, words)):
+            return {"ok": True, "chat": "", "said": done}
         try:
             folder = self.prepare(__version__, WEB_DIR, SHARED_WEB_DIR)
         except OSError as e:

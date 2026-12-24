@@ -31,7 +31,8 @@ log = logging.getLogger(__name__)
 ASK_SECONDS = 14.0
 HISTORY = 8  # turns kept for the AI
 VERBS = ("send", "allow", "always", "deny", "stop", "skip", "set", "answer", "to", "limit",
-         "chat", "new", "create", "open", "rename", "setting", "cloud", "customize")  # fmt: skip
+         "chat", "new", "create", "open", "rename", "setting", "cloud", "customize",
+         "layout", "pin", "unpin")  # fmt: skip
 READ = "read"  # a file of the chat's folder, read and answered from (story 318B)
 SPOKEN_MAX = 320  # characters: a call answer is short
 
