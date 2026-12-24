@@ -181,17 +181,23 @@
       ],
       queue: week ? [] : [{ id: "q1", text: "then write the tests for it", route_by: "user" }] };
   }
-  // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought)
+  // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought|asks|needs|asked): "asks" is
+  // Antigravity's question as a card here, "needs" what only its page can show, "asked" an answer with a question
   if (params.get("chat") === "demo-cloud") {
-    const cloudState = params.get("cloud") || "ready";
+    const cloudView = params.get("cloud") || "ready";
+    const waits = ["asks", "needs"].includes(cloudView);
+    const cloudState = waits ? "running" : cloudView;
     const ended = cloudState !== "running";
     codoh.chats["demo-cloud"] = { id: "demo-cloud", title: "Move every page to the new router", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "ask", effort: "", where: "cloud", created: now - 2400, updated: now - 5,
-      running: !ended, status: ended ? "" : "Claude Code is working in the cloud", started: ended ? 0 : now - 640,
+      ...(cloudView === "asks" ? { agent: "antigravity", account: "gemini", model: "gemini-4-pro" } : {}),
+      running: !ended, status: ended ? "" : waits ? "Waiting for you" : "Claude Code is working in the cloud", started: ended ? 0 : now - 640,
       items: [
         item("user", { text: "Move every page to the new router, and keep the old links working." }),
-        item("cloud", { agent: "claude", state: cloudState, url: "https://claude.ai/code", web: "https://github.com/you/weather", branch: "claude/codoh-3fa1c0-9be21", started: now - 640,
+        item("cloud", { agent: cloudView === "asks" ? "antigravity" : "claude", state: cloudState, url: "https://claude.ai/code", needs: cloudView === "needs" ? "Claude Code waits for you on claude.ai. Choose which router version to use" : "", web: "https://github.com/you/weather", branch: "claude/codoh-3fa1c0-9be21", started: now - 640,
           commits: ended ? [{ sha: "a1b2c3d", title: "Redirect the old links" }, { sha: "b2c3d4e", title: "Move the pages to the new router" }] : [], stat: ended ? "14 files changed, 212 insertions(+), 180 deletions(-)" : "" }),
-        ...(ended ? [item("assistant", { by: BY.opus, text: "Back from the cloud: 14 files changed, 212 insertions(+), 180 deletions(-).\n\n- Redirect the old links\n- Move the pages to the new router" }), item("done", { seconds: 1260 })] : []),
+        ...(cloudView === "asks" ? [item("approval", { by: { agent: "antigravity", account: "gemini", model: "gemini-4-pro" }, tool: "Bash", kind_of: "command", title: "npm install react-router@7", detail: "", diff: "", description: "", input: {}, suggestions: [{ label: "Allow everything it asks for in this chat" }], state: "waiting" })] : []),
+        ...(cloudView === "asked" ? [item("assistant", { by: BY.opus, text: "The new router is in. One thing is yours to decide before I go on." }), item("approval", { by: BY.opus, tool: "AskUserQuestion", kind_of: "question", title: "", by_text: true, state: "waiting", input: { questions: [{ question: "How long should the old links keep working?", header: "", multiSelect: false, options: [{ label: "For good (Recommended)", description: "They redirect" }, { label: "Until the next release", description: "" }] }] } })] : []),
+        ...(ended && cloudView !== "asked" ? [item("assistant", { by: BY.opus, text: "Back from the cloud: 14 files changed, 212 insertions(+), 180 deletions(-).\n\n- Redirect the old links\n- Move the pages to the new router" }), item("done", { seconds: 1260 })] : []),
       ] };
   }
   // One task, several agents (?steps=planned|running|done|failed): a fourth chat with a run
@@ -326,7 +332,7 @@
   };
   const lastOf = (c) => ([...(c.items || [])].reverse().find((i) => i.kind === "assistant" && i.text) || {}).text || "";
   // A cloud chat's task, as manager.summary() gives it (story 316): ?agent=codex|antigravity picks whose
-  const CLOUD_TAKES = { claude: ["model", "effort", "mode"], codex: ["model"], antigravity: ["model", "effort"] };
+  const CLOUD_TAKES = { claude: ["model", "effort", "mode"], codex: ["model"], antigravity: ["model", "effort", "mode"] };
   const cloudOf = (c) => {
     const card = (c.items || []).find((i) => i.kind === "cloud");
     if (c.where !== "cloud") return {};

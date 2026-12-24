@@ -68,7 +68,11 @@ def last_reply(items: list[dict], chars: int = 160) -> str:
 
 def _row(chat: dict) -> dict:
     """A chat's line in the chats list."""
-    return {**{key: chat.get(key) for key in SUMMARY}, "last": last_reply(chat.get("items") or [])}
+    items = chat.get("items") or []
+    row = {**{key: chat.get(key) for key in SUMMARY}, "last": last_reply(items)}
+    if any(i.get("by_text") and i.get("state") == "waiting" for i in items[-30:]):
+        row["waiting"] = True  # its last answer ended with a question: it needs you
+    return row
 
 
 def _folder_key(folder: str | Path) -> str:

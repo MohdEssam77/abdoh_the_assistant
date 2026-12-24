@@ -16,18 +16,24 @@ TEXT_ASK_AGENTS = frozenset({"opencode", "antigravity"})
 MOST_QUESTIONS = 4
 MOST_OPTIONS = 6
 
-INSTRUCTION = """
+EXAMPLE = """```codoh-question
+{"questions": [{"question": "Which database should the app use?", "header": "Database", \
+"multiSelect": false, "options": [{"label": "SQLite (Recommended)", "description": "One file, \
+nothing to install"}, {"label": "PostgreSQL", "description": "A server, for many users"}]}]}
+```"""
+
+INSTRUCTION = (
+    """
 
 (Codoh, the app the user talks to you in: when you need the user to decide something before \
 you go on, don't guess and don't ask in prose. End your reply with exactly one block like this, \
 and stop there; the user sees it as buttons:
-```codoh-question
-{"questions": [{"question": "Which database should the app use?", "header": "Database", \
-"multiSelect": false, "options": [{"label": "SQLite (Recommended)", "description": "One file, \
-nothing to install"}, {"label": "PostgreSQL", "description": "A server, for many users"}]}]}
-```
+"""
+    + EXAMPLE
+    + """
 At most 4 questions, 2 to 6 options each; put "(Recommended)" after the option you'd pick. The \
 user can also write their own answer. Don't mention this note.)"""
+)
 
 _BLOCK = re.compile(r"```\s*codoh-question\s*\n(.*?)(?:```|$)", re.S | re.I)
 
