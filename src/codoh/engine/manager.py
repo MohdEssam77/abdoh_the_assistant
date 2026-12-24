@@ -28,7 +28,17 @@ from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, Ses
 from abdoh_core.away import Presence
 from abdoh_core.proc import child_env
 from codoh.config import AI_ORDER, CodohConfig, ai_order
-from codoh.engine import DEFAULT_MODE, EFFORTS, MODES, cards, cloud, git, triage, where
+from codoh.engine import (
+    DEFAULT_MODE,
+    EFFORTS,
+    MODES,
+    cards,
+    cloud,
+    git,
+    replies,
+    triage,
+    where,
+)
 from codoh.engine import mentions as codoh_mentions
 from codoh.engine import questions as codoh_questions
 from codoh.engine import side as codoh_side
@@ -1702,6 +1712,7 @@ class Codoh:
         this") waits for the start of the answer first. Called with the chat's lock."""
         if chat.data.get("title") not in (None, "", NEW_CHAT):
             return
+        text = replies.own_words(text)
         chat.data["title"] = chat_titles.quick(text)[:TITLE_CHARS]
         chat.data["title_by"] = "quick"
         if self.ask_ai is not None:
@@ -2938,13 +2949,14 @@ class Codoh:
         """ "@sonnet add the tests": (that model, "add the tests", None). Without a mention:
         (None, the text, None). A name that isn't one model: (None, "", the answer saying so,
         with the `choices` when it's one of a few)."""
-        if not text.lstrip().startswith("@"):
+        quoted, words = replies.lead(text)  # "@sonnet" may be under a part it replies to
+        if not words.lstrip().startswith("@"):
             return None, text, None
-        if codoh_mentions.starts_with_one(chat.data["folder"], text):
+        if codoh_mentions.starts_with_one(chat.data["folder"], words):
             return None, text, None  # "@src/app.py fix it": a file, not a model (story 236)
         groups = self._ready_groups()  # the chat's own account first, then the user's order
         groups.sort(key=lambda g: g["account"] != chat.data["account"])
-        found, rest, name = model_list.mention(text, groups)
+        found, rest, name = model_list.mention(words, groups)
         if found is None:
             return None, text, None
         if not found:
@@ -2956,6 +2968,8 @@ class Codoh:
             refused = {"ok": False, "error": WHICH_MODEL.format(names=names), "choices": found,
                        "typed": name}  # fmt: skip
             return None, "", refused
+        if quoted.strip():
+            rest = f"{quoted.rstrip()}\n\n{rest}".rstrip()
         return found[0], rest, None
 
     def _joins(self, chat: Chat) -> None:

@@ -396,6 +396,7 @@ def make_handler(
 
 
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 128  # connections that may wait while the computer is busy (not 5)
     daemon_threads = True
     logger = log
 

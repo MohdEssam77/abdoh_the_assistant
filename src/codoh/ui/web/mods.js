@@ -182,8 +182,8 @@
   }
 
   function reload() {
-    const box = document.getElementById("cx-input");
-    if (box && box.value.trim()) sessionStorage.setItem(DRAFT, JSON.stringify({ text: box.value, chat: window.Codoh ? window.Codoh.chatId() : "" }));
+    const text = window.Codoh && window.Codoh.typed ? window.Codoh.typed() : "";
+    if (text.trim()) sessionStorage.setItem(DRAFT, JSON.stringify({ text, chat: window.Codoh.chatId() }));
     location.reload();
   }
 

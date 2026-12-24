@@ -580,6 +580,7 @@ async function start() {
     for (const [file, sym] of [
       ["markdown.js", "AbdohMarkdown"],
       ["mentions.js", "CodohMentions"],
+      ["replies.js", "CodohReplies"],
       ["graph.js", "GitGraph"],
       ["logos.js", "Logos"],
       ["themes.js", "CodohThemes"],

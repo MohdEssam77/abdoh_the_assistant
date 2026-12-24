@@ -15,6 +15,7 @@ import re
 import sys
 from pathlib import Path
 
+from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
 
@@ -761,6 +762,78 @@ async def check_recall(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return [f"Codoh's earlier messages: {line}" for line in found]
 
 
+# Selects the first `chars` letters of the nth `selector`, as a drag of the mouse does.
+SELECT = """([selector, n, chars]) => {
+  const node = [...document.querySelectorAll(selector)].at(n);
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let left = Math.min(chars, node.textContent.length), text = walker.nextNode();
+  range.setStart(text, 0);
+  while (left > text.data.length) { left -= text.data.length; text = walker.nextNode(); }
+  range.setEnd(text, left);
+  const chosen = getSelection();
+  chosen.removeAllRanges();
+  chosen.addRange(range);
+  document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  return chosen.toString().trim();
+}"""
+
+
+async def check_reply(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Reply to several parts of an answer in one message: each part goes below what was
+    written on the one before, all in the message box, on the computer and the phone."""
+    found: list[str] = []
+    pages = [("Codoh", f"{at['codoh']}?demo&chat=demo-1", "cx", (1300, 900), "#cx-input"),
+             ("Codoh's phone app", f"{at['codoh_phone']}?demo&chat=c1", "pc", (390, 844),
+              "#pc-input")]  # fmt: skip
+    for app, url, cls, (wide, high), input_ in pages:
+        answers = f"#{cls}-thread :is(.cx-ai-body, .pc-ai) :is(p, li)"
+        async with gate:
+            context = await browser.new_context(viewport={"width": wide, "height": high})
+            page = await context.new_page()
+            page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+            await page.goto(url, wait_until="networkidle")
+            await page.evaluate(SETTLED)
+            said = []
+            for n, chars, words in ((0, 20, "Why this?"), (-1, 30, "Yes, do it.")):
+                await page.locator(answers).nth(n).scroll_into_view_if_needed()
+                await page.wait_for_timeout(150)  # its scroll event, which hides the button
+                said += [await page.evaluate(SELECT, [answers, n, chars]), words]
+                await page.locator(f"#{cls}-reply-sel").click(timeout=3000)
+                await page.keyboard.type(words)
+            above = page.locator(f".{cls}-part-quote-text, .{cls}-part-words")
+            rows, box = await above.all_inner_texts(), page.locator(input_)
+            rows.append(await box.input_value())  # the part being written on is the box itself
+            if rows != said:
+                found.append(f"{app}: the box shows {rows}")
+            await page.locator(f".{cls}-part-words").click()
+            if await box.input_value() != said[1]:
+                found.append(f"{app}: clicking your first words doesn't go to them")
+            await page.locator(f".{cls}-part-x").last.click()
+            if await page.locator(f".{cls}-part-quote").count() != 1:
+                found.append(f"{app}: the second part's × didn't take it away")
+            want = f"{said[1]}\n{said[3]}"
+            if await box.input_value() != want:
+                found.append(f"{app}: without its part, the words are {await box.input_value()!r}")
+            await context.close()
+    async with gate:  # New chat on the phone has a box without parts: dictation writes there too
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"script error: {error}"))
+        await page.goto(f"{at['codoh_phone']}?demo", wait_until="networkidle")
+        await page.get_by_label("New chat", exact=True).first.click()
+        for _ in range(2):  # start, stop
+            await page.locator(".pc-sheet [aria-label=Dictate]").click()
+        try:
+            await page.wait_for_function(
+                "document.querySelector('.pc-sheet .pc-prompt').value.length > 5", timeout=5000
+            )
+        except PageTimeout:
+            found.append("New chat on the phone: what's said doesn't get into its box")
+        await context.close()
+    return [f"Reply to parts: {line}" for line in found]
+
+
 async def check_cloud_stop(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A Claude cloud task: no red Stop that doesn't stop, and the timer in m and s (316, 317)."""
     found: list[str] = []
@@ -996,28 +1069,16 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
     gate = asyncio.Semaphore(AT_ONCE)
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=edge)
-        checks = [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
+        steps = [check_box, check_tall_box, check_whole_file, check_refresh, check_preview_tabs,
+                 check_watch_dialog, check_slash_menu, check_context, check_skills,
+                 check_box_menu, check_edit_from_here, check_fork, check_run_buttons,
+                 check_palette, check_recall, check_reply, check_cloud_stop, check_git_chip,
+                 check_update_bar]  # fmt: skip
+        # none needs another's result, so they go side by side, AT_ONCE pages at a time
+        checks = [step(browser, gate, at) for step in steps]
+        checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
+        checks += [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
         found = [line for lines in await asyncio.gather(*checks) for line in lines]
-        found += await check_box(browser, gate, at)
-        found += await check_tall_box(browser, gate, at)
-        found += await check_whole_file(browser, gate, at)
-        found += await check_refresh(browser, gate, at)
-        found += await check_preview_tabs(browser, gate, at)
-        found += await check_watch_dialog(browser, gate, at)
-        found += await check_slash_menu(browser, gate, at)
-        found += await check_context(browser, gate, at)
-        found += await check_skills(browser, gate, at)
-        found += await check_box_menu(browser, gate, at)
-        found += await check_edit_from_here(browser, gate, at)
-        found += await check_fork(browser, gate, at)
-        found += await check_run_buttons(browser, gate, at)
-        found += await check_palette(browser, gate, at)
-        found += await check_recall(browser, gate, at)
-        found += await check_cloud_stop(browser, gate, at)
-        found += await check_git_chip(browser, gate, at)
-        found += await check_update_bar(browser, gate, at)
-        found += await check_mods(browser, gate)
-        found += await check_chat_sites(browser, gate)
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0

@@ -210,6 +210,7 @@ def _takes_argument(fn: Callable) -> bool:
 
 
 class _QuietIPCServer(ThreadingHTTPServer):
+    request_queue_size = 128  # connections that may wait while the app is busy (not 5)
     daemon_threads = True
 
     def handle_error(self, request, client_address) -> None:

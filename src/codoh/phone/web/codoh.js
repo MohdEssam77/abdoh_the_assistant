@@ -6,6 +6,7 @@
 window.PhoneCodoh = (() => {
   let MD = window.AbdohMarkdown;
   let MN = window.CodohMentions;
+  let RP = window.CodohReplies;
   let GG = window.GitGraph;
   const WAIT = 25;
   const CACHE = "codoh.phone.";
@@ -68,6 +69,7 @@ window.PhoneCodoh = (() => {
     plus: '<path d="M12 5v14M5 12h14"/>',
     dots: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
     send: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+    quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
     stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>',
     external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
@@ -126,7 +128,7 @@ window.PhoneCodoh = (() => {
     open: false, views: [], home: store.get("home"), pulse: "", gen: 0, homeGen: 0, chatGen: 0,
     chatId: "", chat: null, rev: 0, items: new Map(), order: [], sending: [], running: false, status: "", seconds: 0, queue: [], paused: false,
     route: "auto", attachments: [], tab: "chat", paths: null, fresh: 0, atEnd: true, wrap: store.get("wrap", false),
-    models: null, modelsAt: 0, control: null, term: { id: "", since: 0, timer: null },
+    models: null, modelsAt: 0, control: null, reply: null, dictation: null, term: { id: "", since: 0, timer: null },
   };
 
   async function call(method, path, body, opts) {
@@ -271,6 +273,7 @@ window.PhoneCodoh = (() => {
     P.open = true;
     MD = window.AbdohMarkdown;
     MN = window.CodohMentions;
+    RP = window.CodohReplies;
     GG = window.GitGraph;
     box.hidden = false;
     if (!box.dataset.ready) { box.dataset.ready = "1"; edgeSwipe(box); }
@@ -539,7 +542,7 @@ window.PhoneCodoh = (() => {
     const s = sheet("New chat", el("div", { class: "pc-new" }, chips, text, files,
       el("div", { class: "pc-row" },
         el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles((got) => { pick.files.push(...got); draw(); }) }, icon("clip")),
-        dictateButton(text), el("span", { class: "pc-spacer" }),
+        dictateButton(text, plainBox(text)), el("span", { class: "pc-spacer" }),
         el("button", { class: "pc-b primary", type: "button", onclick: async (e) => {
           if (!pick.folder) return toast("Pick a project first.");
           e.currentTarget.disabled = true;
@@ -599,25 +602,35 @@ window.PhoneCodoh = (() => {
 
   /* What was said, grey until the computer's orchestrator tidied it into a clean message
      (story 294). Typing meanwhile keeps the words as heard. */
-  async function tidyDictation(box, before, raw) {
-    let typed = false;
-    const mark = () => { typed = true; box.classList.remove("pc-tidying"); };
-    box.classList.add("pc-tidying");
-    box.addEventListener("input", mark, { once: true });
+  async function tidyDictation(box, reply, part, before, raw) {
+    const mark = () => { if (reply.current() === part) box.classList.remove("pc-tidying"); };
+    box.classList.toggle("pc-tidying", reply.current() === part);
+    box.addEventListener("input", mark);
     let r = null;
     try { r = await call("POST", "/api/codoh/tidy", { text: raw }, { timeout: 12000 }); } catch (e) { r = null; }
     box.removeEventListener("input", mark);
     box.classList.remove("pc-tidying");
-    if (typed || !r || !r.ok || !r.text || box.value !== `${before}${raw}`) return;
-    box.value = `${before}${r.text}`;
-    box.dispatchEvent(new Event("input"));
+    if (r && r.ok && r.text) reply.put(part, (text) => (text === `${before}${raw}` ? `${before}${r.text}` : null));
   }
 
-  /* Dictation via standalone Codoh /api/voice (CodohVoiceService STT). */
-  function dictateButton(box) {
+  /* A plain text box (New chat), written to as the message box's parts are. */
+  const plainBox = (box) => ({
+    current: () => null,
+    put: (_part, change) => {
+      const now = change(box.value);
+      if (now === null || now === undefined) return;
+      box.value = now;
+      box.dispatchEvent(new Event("input"));
+    },
+  });
+
+  /* Dictation via standalone Codoh /api/voice (CodohVoiceService STT), into `reply`'s part. */
+  function dictateButton(box, reply) {
     const state = { on: false, stream: null, node: null, src: null, chunks: [], rate: 16000 };
     const button = el("button", { class: "pc-btn", type: "button", "aria-label": "Dictate" }, icon("mic"));
+    P.dictation = state;
     button.addEventListener("click", async () => {
+      const part = reply.current();  // it's for this part, also when another is written meanwhile
       if (!state.on) {
         try {
           state.stream = await openMic();
@@ -646,10 +659,12 @@ window.PhoneCodoh = (() => {
       try {
         const r = await call("POST", "/api/voice", pcm, { timeout: 60000 });
         if (r && r.text) {
-          const before = box.value.trim() ? `${box.value.trimEnd()} ` : "";
-          box.value = `${before}${r.text}`;
-          box.dispatchEvent(new Event("input"));
-          tidyDictation(box, before, r.text);
+          let before = "";
+          reply.put(part, (text) => {
+            before = text.trim() ? `${text.trimEnd()} ` : "";
+            return `${before}${r.text}`;
+          });
+          tidyDictation(box, reply, part, before, r.text);
         } else toast("Nothing heard.");
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
       button.classList.remove("busy");
@@ -1011,7 +1026,14 @@ window.PhoneCodoh = (() => {
     for (const s of pending) nodes.push(s.node);
     if (!nodes.length) nodes.push(el("div", { class: "pc-start" }, icon("code"), el("b", {}, "Nothing here yet"), el("small", {}, "Tell Codoh what to build, fix or explain.")));
     if (P.running) nodes.push(workingLine());
-    thread.replaceChildren(...nodes);
+    // only what changed is put in or taken out: words being selected stay selected
+    const wanted = new Set(nodes);
+    for (const old of [...thread.childNodes]) if (!wanted.has(old)) old.remove();
+    let at = thread.firstChild;
+    for (const node of nodes) {
+      if (node === at) at = at.nextSibling;
+      else thread.insertBefore(node, at);
+    }
     jumpButtons();
   }
 
@@ -1042,16 +1064,17 @@ window.PhoneCodoh = (() => {
     }
   }
 
-  function splitQuote(text) {
-    const m = String(text || "").match(/^((?:>[^\n]*(?:\n|$))+)\n*/);
-    if (!m) return { quote: "", rest: String(text || "") };
-    return { quote: m[1].split("\n").map((l) => l.replace(/^> ?/, "")).join("\n").trim(), rest: String(text).slice(m[0].length) };
+  /* What was said: the parts of an answer it's about, each with the words on it below. */
+  function saidNodes(text) {
+    return RP.split(text).flatMap((part) => {
+      const quote = part.quote ? el("div", { class: "pc-quote", onclick: () => quote.classList.toggle("open") }, part.quote) : null;
+      return [quote, part.text ? el("div", { class: "pc-said" }, part.text) : null];
+    });
   }
 
   function userNode(item, sides = []) {
-    const parts = splitQuote(item.text);
     const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}`, "data-id": item.id },
-      el("div", { class: "pc-bubble" }, parts.quote ? el("div", { class: "pc-quote" }, parts.quote) : null, parts.rest,
+      el("div", { class: "pc-bubble" }, ...saidNodes(item.text),
         (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
       ...sides.map((side) => sideNode(side, true)));
     const caption = CAPTIONS[item.state];
@@ -1311,17 +1334,26 @@ window.PhoneCodoh = (() => {
     box.addEventListener("input", () => { grow(); mentionList(box); composerState(); });
     box.addEventListener("focus", () => loadPaths());
     box.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); send(box.value, P.route); }
+      if (P.reply.key(e)) return;
+      if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); sendTyped(); }
     });
+    const above = el("div", { class: "pc-parts-side" }), below = el("div", { class: "pc-parts-side" });
+    P.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "pc", quiet: true, changed: () => {
+      grow();
+      composerState();
+      const list = document.getElementById("pc-mentions");
+      if (list) list.hidden = true;
+    } });
     return el("footer", { class: "pc-composer" },
+      el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
       el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
       el("div", { class: "pc-mentions", id: "pc-mentions", hidden: true }),
       el("div", { class: "pc-routes", id: "pc-routes", hidden: true }),
       el("div", { class: "pc-atts", id: "pc-atts", hidden: true }),
-      el("div", { class: "pc-box" }, box,
+      el("div", { class: "pc-box" }, el("div", { class: "pc-parts" }, above, box, below),
         el("div", { class: "pc-row" },
           el("button", { class: "pc-btn", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
-          dictateButton(box),
+          dictateButton(box, P.reply),
           el("button", { class: "pc-btn", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
           el("button", { class: "pc-btn", type: "button", "aria-label": "Mention a file", onclick: () => {
             box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
@@ -1329,23 +1361,57 @@ window.PhoneCodoh = (() => {
           el("button", { class: "pc-chip small", id: "pc-model-chip", type: "button", onclick: chatMenu }, icon("sparkle"), el("span", { id: "pc-model-name" }, "")),
           el("span", { class: "pc-spacer" }),
           el("button", { class: "pc-send", id: "pc-send", type: "button", "aria-label": "Send", onclick: () => {
-            const typed = box.value.trim() || P.attachments.length;
-            if (P.running && !typed) stop(); else send(box.value, P.route);
+            if (P.running && !typedWords() && !P.attachments.length) stop(); else sendTyped();
           } }, icon("send")))));
+  }
+
+  const typedWords = () => (P.reply ? P.reply.words().join("\n").trim() : "");
+
+  /* Words selected in an answer: the Reply button over the message box puts them in it, below
+     what's there, with the cursor under them (as on the computer). The phone's own menu
+     (Copy, ...) sits at the words, and a tap can let the selection go before it's a click: so
+     the button stays a moment, with the words. */
+  let selectedText = "", selectedTimer = null;
+  document.addEventListener("selectionchange", () => {
+    clearTimeout(selectedTimer);
+    selectedTimer = setTimeout(() => {
+      const button = document.getElementById("pc-reply-sel");
+      if (!button) return;
+      const chosen = window.getSelection();
+      const text = chosen && !chosen.isCollapsed && chosen.rangeCount ? chosen.toString().trim() : "";
+      const node = text ? chosen.getRangeAt(0).commonAncestorContainer : null;
+      const host = node && (node.nodeType === 1 ? node : node.parentElement);
+      const mine = host && host.closest("#pc-thread .pc-ai, #pc-thread .pc-side, #pc-thread .pc-card.plan");
+      selectedText = mine ? text : "";
+      button.hidden = !selectedText;
+    }, 350);
+  });
+
+  function replyToSelected() {
+    const text = selectedText;
+    const button = document.getElementById("pc-reply-sel");
+    if (button) button.hidden = true;
+    selectedText = "";
+    window.getSelection().removeAllRanges();
+    if (!text || !P.reply) return;
+    const mic = P.dictation && P.dictation.on ? document.querySelector(".pc-box .pc-btn.rec") : null;
+    if (mic) mic.click();  // what was said so far is for the part above
+    P.reply.add(text);
   }
 
   function composerState() {
     const box = document.getElementById("pc-input");
     const button = document.getElementById("pc-send");
     if (!box || !button) return;
-    const typed = Boolean(box.value.trim() || P.attachments.length);
+    const typed = Boolean(typedWords() || P.attachments.length);
     const stopping = P.running && !typed;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop (story 316)
     button.classList.toggle("stop", stopping && !there);
     button.classList.toggle("stop-there", Boolean(there));
     button.replaceChildren(icon(there ? "external" : stopping ? "stop" : "send"));
     button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : P.running ? ROUTES[P.route][0] : "Send");
-    box.placeholder = P.running ? "Codoh is working… add, ask, or queue" : "Tell Codoh… (@ files, / commands)";
+    box.placeholder = P.reply && P.reply.current().quote ? "Write about this part…"
+      : P.running ? "Codoh is working… add, ask, or queue" : "Tell Codoh… (@ files, / commands)";
     const name = document.getElementById("pc-model-name");
     if (name) name.textContent = modelName(P.chat);
     const routes = document.getElementById("pc-routes");
@@ -1372,30 +1438,38 @@ window.PhoneCodoh = (() => {
   }
 
   function pendingNode(text, attachments) {
-    const parts = splitQuote(text);
     return el("div", { class: "pc-msg user deciding sending" },
-      el("div", { class: "pc-bubble" }, parts.quote ? el("div", { class: "pc-quote" }, parts.quote) : null, parts.rest,
+      el("div", { class: "pc-bubble" }, ...saidNodes(text),
         (attachments || []).length ? el("div", { class: "pc-msg-atts" }, attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
       el("div", { class: "pc-react deciding" }, el("span", { class: "pc-react-e" }, "…"), "Deciding…"));
   }
 
-  async function send(text, route) {
-    text = String(text || "").trim();
-    if (!text && !P.attachments.length) return;
+  /* What's in the message box, sent. */
+  function sendTyped() {
+    if (!P.reply || (!typedWords() && !P.attachments.length)) return;
+    const text = P.reply.message().trim();
     const own = /^\/(\w+)$/.exec(text) && PHONE_COMMANDS.find((c) => c.name === text.slice(1).toLowerCase());
     if (own && !own.sendAsTyped && !P.attachments.length) {
-      const box = document.getElementById("pc-input");
-      if (box) { box.value = ""; box.dispatchEvent(new Event("input")); }
+      P.reply.clear();
       own.run();
       return;
     }
-    const chatId = P.chatId;
-    const box = document.getElementById("pc-input");
-    const atts = [...P.attachments];
+    send(text, P.route, true);
+  }
+
+  /* A message to the agent. `typed`: it's what the box has, which goes empty (and gets it back
+     when it can't be sent). */
+  async function send(text, route, typed = true) {
+    text = String(text || "").trim();
+    const chatId = P.chatId, reply = P.reply;
+    const atts = typed ? [...P.attachments] : [];
+    if (!text && !atts.length) return;
     const body = { id: chatId, text, attachments: atts, route: P.running ? route : "" };
-    if (box) { box.value = ""; box.style.height = "auto"; }
-    P.attachments = [];
-    composerState();
+    if (typed) {
+      reply.clear();
+      P.attachments = [];
+      composerState();
+    }
     const entry = { chatId, node: pendingNode(text, atts) };
     P.sending.push(entry);
     drawThread();
@@ -1404,8 +1478,8 @@ window.PhoneCodoh = (() => {
     P.sending = P.sending.filter((s) => s !== entry);
     if (!r || !r.ok) {
       if (P.chatId === chatId) {
-        if (box && !box.value) box.value = text;
-        P.attachments = atts;
+        if (typed && !reply.message()) reply.set(text);
+        if (typed && !P.attachments.length) P.attachments = atts;
         composerState();
         drawThread();
       }
@@ -1432,6 +1506,12 @@ window.PhoneCodoh = (() => {
     await tryCall("POST", "/api/codoh/stop", { id: P.chatId });  // it says what went wrong
   }
 
+  /* A queued message in one line: what was said, and how many parts of an answer it's about. */
+  function queueWords(text) {
+    const { quotes, words } = RP.brief(text);
+    return el("span", {}, quotes ? el("i", { class: "pc-queue-quotes" }, icon("quote"), quotes > 1 ? String(quotes) : null) : null, words || text);
+  }
+
   function drawQueue() {
     const strip = document.getElementById("pc-queue");
     if (!strip) return;
@@ -1445,8 +1525,8 @@ window.PhoneCodoh = (() => {
         P.paused ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
         el("button", { class: "pc-b small", type: "button", onclick: () => op({ op: "clear" }) }, "Clear")),
       ...P.queue.map((e, n) => el("div", { class: "pc-queued" },
-        el("small", {}, e.now ? "Next" : `#${n + 1}`), el("span", {}, e.text),
-        e.id ? el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose(e.text.slice(0, 60), [
+        el("small", {}, e.now ? "Next" : `#${n + 1}`), queueWords(e.text),
+        e.id ? el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose((RP.brief(e.text).words || e.text).slice(0, 60), [
           P.running ? { label: "Send now", line: "Add it to the running task", icon: "up", run: () => op({ op: "send_now", entry: e.id }) } : null,
           { label: "Edit", icon: "file", run: async () => {
             await op({ op: "hold", entry: e.id });
