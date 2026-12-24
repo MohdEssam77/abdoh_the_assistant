@@ -1168,6 +1168,29 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   files and each file's diff.
 - **Removing a project** (its ⋯ in the list) deletes its chats after a clear question; the
   folder and its files stay on your computer.
+- **Your other computers.** Codoh on your laptop shows and uses the chats of Codoh on your PC, and
+  the other way round, and a chat can move between them.
+  - *Link them once:* both need Tailscale with the same account (as for the phone) and Codoh open.
+    Open **Settings → Computers** on both, press **Show a code** on one and type it on the other.
+    **Unlink** ends it on both.
+  - *Use a chat there:* projects of the other computer have its name in the list. Open a chat, or
+    start one with the project's **+**: it works there, with that computer's files, terminal, Git
+    and AI plans; you see it here, and on your phone. When that computer is off, its chats are
+    grey, and yours work as always.
+  - *Move a chat:* **Where it runs → Your computers** (or the chat's ⋯; on the phone the chat's ⋯).
+    The conversation goes along with the project: its commits, staged and unsaved changes and new
+    files. There it gets a folder of its own (`Codoh\<project>` in your user folder), so nothing is
+    overwritten; the files here stay as they are. Claude Code keeps its memory of the chat, the
+    other agents read the conversation. A working chat moves when its reply is done, or you stop
+    it. Moved back, it goes on in its old folder, or in a new one next to it if you changed
+    something there meanwhile.
+  - *Private files* (`.env`, keys: what Git leaves out and what looks like a secret) only go along
+    if you tick them. Big folders Git ignores (`node_modules`, `.venv`) never do: install there.
+  - *If it breaks halfway* (the network, a computer that's switched off), the chat simply goes on
+    where it was. It only counts as moved when the other computer has everything.
+  - The computers talk directly over your private network. A linked computer can do in Codoh what
+    you can do there, so only link your own. A project in the middle of a merge or rebase, and a
+    task in the cloud, have to be finished first. Folders without Git move up to 4 GB.
 - **When a plan's limit runs out** (with `claude.fallback` on and the other plan connected), the
   chat continues on the next plan in your order (Settings → AI) by itself with the same request,
   and the chat says so; new chats start there until the limit resets. It works both ways
@@ -2636,6 +2659,9 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
   pages in `tests/fixtures/chat_apps/`. When a site changes, the card says Abdoh no longer
   understands it, until an update fixes the scripts.
 
+- **Moving chats between computers is tried with two copies of Codoh on one computer so far**, with
+  real Claude Code, there and back. Two computers over Tailscale, and a Mac or Linux computer as
+  the other one, aren't tried yet.
 - **Voice calls are tried only with test audio so far.** The turn-taking, and hearing your answer
   after a notice, are tested with a scripted microphone, and the answers with the real Claude Code,
   not yet in a long real call. Where the echo canceller isn't there, talking over Codoh goes by

@@ -27,7 +27,7 @@ PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands
 PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls", "away"]
 # (demo-1 is left out: that chat is about a NaN bug)
 CODOH_VIEWS = ["", "chat=demo-busy", "chat=demo-4&steps=done", "settings=ai",
-               "settings=voice", "settings=phone", "settings=themes",
+               "settings=voice", "settings=phone", "settings=computers", "settings=themes",
                "settings=customize", "settings=general", "settings=abdoh"]  # fmt: skip
 CODOH_PHONE_VIEWS = ["", "chat=c1"]
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")
@@ -266,6 +266,81 @@ async def check_spending(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await one("Codoh", f"{at['codoh']}?demo&chat=demo-1", (1300, 820), laptop)
         await one("Codoh's phone app", f"{at['codoh_phone']}?demo", (390, 844), phone)
     return [f"Spending: {line}" for line in found]
+
+
+async def check_computers(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Another computer's chats say where they are, and a chat moves there and back: the question
+    names the private files, how far it is shows, and it opens where it is. On the phone too."""
+    found: list[str] = []
+    pc = "~3f9a01bc~"
+
+    async def fresh(app: str, url: str, size: tuple):
+        context = await browser.new_context(viewport={"width": size[0], "height": size[1]})
+        page = await context.new_page()
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda error: found.append(f"{app}: script error: {error}"))
+        await page.goto(url, wait_until="networkidle")
+        return context, page
+
+    async def laptop() -> None:
+        url = f"{at['codoh']}?demo&computers&chat=demo-1"
+        context, page = await fresh("Codoh", url, (1300, 820))
+        await page.evaluate(SETTLED)
+        if (names := await page.locator(".cx-on").all_text_contents()) != ["Studio PC"]:
+            found.append(f"Codoh: the projects there say {names}")
+        await page.click("#cx-where-pill")
+        if await page.locator(".cx-menu-item", has_text="Travel laptop").is_enabled():
+            found.append("Codoh: a computer that's off can be picked")
+        await page.locator(".cx-menu-item", has_text="Studio PC").click()
+        ticks = page.locator(".cx-move input[type=checkbox]")
+        await ticks.first.wait_for()
+        if await ticks.count() != 2 or await page.locator(".cx-move input:checked").count():
+            found.append("Codoh: the private files aren't asked for, unticked")
+        await page.get_by_role("button", name="Move it").click()
+        await page.locator(".cx-place-text", has_text=" MB of 48 MB").wait_for()
+        await page.locator(f".cx-chat.active[data-chat='{pc}demo-1']").wait_for()
+        await page.locator("#cx-where-pill", has_text="Studio PC").wait_for()
+        if await page.locator("#cx-place").is_visible():
+            found.append("Codoh: the move still shows when it's over")
+        await page.click(".cx-chip-on")
+        await page.locator(".cx-menu-item", has_text="This computer").click()
+        await page.get_by_role("button", name="Bring it here").click()
+        await page.locator(".cx-chat.active[data-chat='demo-1']").wait_for()
+        await page.locator(".cx-chat[data-chat='demo-moved']").click()
+        await page.locator("#cx-place", has_text="Travel laptop").wait_for()
+        if await page.locator("#cx-input").is_visible():
+            found.append("Codoh: you can still write in a chat that moved away")
+        await page.get_by_role("button", name="Use it here again").click()
+        await page.locator("#cx-input").wait_for()
+        await context.close()
+        url = f"{at['codoh']}?demo&computers=off&chat=demo-1"
+        context, page = await fresh("Codoh", url, (1300, 820))
+        await page.locator(f".cx-chat[data-chat='{pc}demo-pc1']").click()
+        await page.locator(".toast", has_text="can't be reached").wait_for()
+        if not await page.locator(".cx-chat.active[data-chat='demo-1']").count():
+            found.append("Codoh: a chat of a computer that's off took the open one's place")
+        await context.close()
+
+    async def phone() -> None:
+        url = f"{at['codoh_phone']}?demo&computers"
+        context, page = await fresh("Codoh's phone app", url, (390, 844))
+        await page.locator(".pc-project .pc-on", has_text="Studio PC").wait_for()
+        await page.get_by_text("Fix the contact form").first.click()
+        await page.get_by_label("Chat menu").click()
+        await page.get_by_text("Move to Studio PC").click()
+        await page.locator(".pc-move input[type=checkbox]").wait_for()
+        await page.get_by_role("button", name="Move it").click()
+        await page.locator("#pc-place", has_text="Moving to Studio PC").wait_for()
+        await page.locator("#pc-chat-title", has_text="Studio PC").wait_for()
+        await context.close()
+
+    async with gate:
+        for part in (laptop, phone):
+            try:
+                await part()
+            except Exception as error:  # what it waited for never came
+                found.append(f"{part.__name__}: {str(error).splitlines()[0]}")
+    return [f"Your computers: {line}" for line in found]
 
 
 WHOLE = """() => {
@@ -2529,6 +2604,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_tall_box,
             check_model_menu,
             check_spending,
+            check_computers,
             check_whole_file,
             check_picture,
             check_refresh,
