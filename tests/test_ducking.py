@@ -412,3 +412,36 @@ def test_play_pause_asked_while_paused_for_the_conversation_keeps_it_paused():
     assert pressed == ["volume_up"]
     computer.media("play_pause")  # nothing paused now: pressed as asked
     assert pressed == ["volume_up", "play_pause"]
+
+
+def paused_player(**options):
+    """A playing Spotify, paused for a notice: (its ducker, the presses, what makes sound)."""
+    presses, loud = [], {"s"}
+    ducker = Ducker(lambda: [app("s", "spotify"), app("a", "Abdoh", pid=2)], lambda *a: True,
+                    own_pid=OWN, toggle_media=lambda: presses.append(1), sounding=lambda: loud,
+                    **options)  # fmt: skip
+    ducker.duck(30, media_action="pause")
+    return ducker, presses, loud
+
+
+def test_music_you_started_again_isnt_stopped_by_the_resume():
+    ducker, presses, loud = paused_player(look_first=True)
+    ducker.release()  # it still sounds: you pressed play during the notice
+    assert presses == [1]
+    ducker, presses, loud = paused_player(look_first=True)
+    loud.clear()  # paused, as it was left
+    ducker.release()
+    assert presses == [1, 1]
+
+
+def test_the_other_app_is_left_alone():
+    mixer = Mixer(app("a", "Abdoh.exe"), app("b", "brave", pid=2))
+    ducker = Ducker(mixer.list, mixer.set, own_pid=OWN, leave=frozenset({"abdoh"}))
+    assert ducker.duck(30) == 1
+    assert (mixer.volume("a"), mixer.volume("b")) == (100, 30)
+    presses = []
+    ducker = Ducker(lambda: [app("a", "abdoh")], own_pid=OWN, leave=frozenset({"abdoh"}),
+                    toggle_media=lambda: presses.append(1), sounding=lambda: {"a"})  # fmt: skip
+    ducker.duck(30, media_action="pause")
+    ducker.release()
+    assert presses == []  # only Abdoh was talking: Play/Pause would have started the music
