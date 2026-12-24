@@ -7,6 +7,7 @@
     ["ai", "AI & Orchestrator"],
     ["voice", "Voice & Dictation"],
     ["phone", "Phone App"],
+    ["computers", "Computers"],
     ["themes", "Themes"],
     ["customize", "Customize"],
     ["general", "General"],
@@ -456,6 +457,18 @@
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Hear your answer" },
             [["always", "After every alert"], ["questions", "When it asks something"], ["off", "Off"]].map(([v, l]) => el("option", { value: v, selected: (settings.listen_after_notice || "always") === v }, l)));
           pick.addEventListener("change", async () => { await call("save_settings", { listen_after_notice: pick.value }); await refreshData(); });
+          return pick;
+        })()
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Music while Codoh talks"),
+          el("small", {}, "What happens to music and videos during a spoken alert. They come back after it, and live calls are never paused." + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
+        ),
+        (() => {
+          const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Music while Codoh talks" },
+            [["pause", "Pause it"], ["duck", "Lower it"], ["nothing", "Leave it"]].map(([v, l]) => el("option", { value: v, selected: (settings.media_while_talking || "pause") === v }, l)));
+          pick.addEventListener("change", async () => { await call("save_settings", { media_while_talking: pick.value }); await refreshData(); });
           return pick;
         })()
       ),
@@ -1087,6 +1100,7 @@
     if (state.tab === "ai") body = renderAiTab();
     else if (state.tab === "voice") body = renderVoiceTab();
     else if (state.tab === "phone") body = renderPhoneTab();
+    else if (state.tab === "computers") body = window.CodohMachines.settings();
     else if (state.tab === "themes") body = renderThemesTab();
     else if (state.tab === "customize") body = renderCustomizeTab();
     else if (state.tab === "abdoh") body = renderAbdohTab();

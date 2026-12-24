@@ -177,6 +177,26 @@ class Tailscale:
             state["error"] = NOT_RUNNING
         return state
 
+    def peers(self) -> list[dict]:
+        """The other computers in the tailnet (not phones): {name, address, online}."""
+        exe = self.exe()
+        if exe is None:
+            return []
+        try:
+            data = json.loads(self._run([exe, "status", "--json"]).stdout or "{}")
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            log.info("Couldn't read who's in the tailnet", exc_info=True)
+            return []
+        peers = data.get("Peer") if isinstance(data, dict) else None
+        found = []
+        for peer in (peers or {}).values() if isinstance(peers, dict) else ():
+            name = str(peer.get("DNSName") or "").rstrip(".")
+            if name and str(peer.get("OS") or "").lower() in ("windows", "macos", "linux"):
+                shown = str(peer.get("HostName") or "") or name.split(".")[0]
+                found.append({"name": shown, "address": _format_address(name, self.https_port),
+                              "online": bool(peer.get("Online"))})  # fmt: skip
+        return sorted(found, key=lambda p: (not p["online"], p["name"].lower()))
+
     def shared(self, port: int) -> bool:
         """Is the phone page shared in the tailnet on `self.https_port` to 127.0.0.1:<port>?"""
         exe = self.exe()

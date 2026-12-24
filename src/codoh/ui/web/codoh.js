@@ -127,7 +127,7 @@
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
-    treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
+    lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
@@ -156,7 +156,11 @@
     if (s < 86400) return `${Math.floor(s / 3600)}h`;
     return `${Math.floor(s / 86400)}d`;
   }
-  const short = (path) => String(path || "").replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
+  /* Your other computers: a chat or folder there has that computer's mark in front (machines.js). */
+  const CM = window.CodohMachines;
+  const away = () => (C.chat ? CM.idOf(C.chat.id) : "");  // the open chat's computer, "" for this one
+  const chatFolder = () => CM.plain((C.chat || {}).folder);
+  const short = (path) => CM.plain(path).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   async function copy(text, what = "Copied.") {
@@ -200,7 +204,7 @@
     else if (/^file:\/\//i.test(p)) p = decodeURIComponent(p.slice(7));
     p = p.replace(/\\/g, "/");
     if (C.chat && C.chat.folder) {
-      const root = String(C.chat.folder).replace(/\\/g, "/").replace(/\/+$/, "");
+      const root = chatFolder().replace(/\\/g, "/").replace(/\/+$/, "");
       if (p.toLowerCase().startsWith(`${root.toLowerCase()}/`)) p = p.slice(root.length + 1);
     }
     p = p.replace(/^\.\//, "");
@@ -209,7 +213,7 @@
 
   /* A file as git names it, for the chat's folder: the repository may begin above it (`top`, in
      git's answer) or in a folder in it. */
-  const repoPath = (path, { top = "" } = {}, repo = C.activeRepo) => (repo ? `${repo}/${path}` : MN.fromTop(path, top, C.chat.folder));
+  const repoPath = (path, { top = "" } = {}, repo = C.activeRepo) => (repo ? `${repo}/${path}` : MN.fromTop(path, top, chatFolder()));
 
   function parseFileRef(raw) {
     let s = String(raw || "").trim().replace(/^['"`(]|['"`.,;)]$/g, "");
@@ -226,7 +230,7 @@
     const rel = toRelPath(s);
     if (!rel || rel.endsWith("/") || rel.includes("..")) return null;
     const isAbsInProject = C.chat && C.chat.folder && String(raw).replace(/\\/g, "/").toLowerCase()
-      .startsWith(`${String(C.chat.folder).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`);
+      .startsWith(`${chatFolder().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`);
     if (!isAbsInProject && !FILE_EXT_RE.test(rel)) return null;
     if (!isAbsInProject && !rel.includes("/") && !line && !/^(README|LICENSE|Makefile|Dockerfile|package\.json|pyproject\.toml|Cargo\.toml)/i.test(rel)) return null;
     return { path: rel, line, end };
@@ -1806,9 +1810,13 @@
     const state = await call("codoh_state");
     if (!state) return;
     C.state = state;
+    CM.known(state);
     noteModels(state.models_key);
     drawList();
     applySizes();
+    drawPlace();
+    // the chat you had open is on another computer, and that one answers now
+    if (!C.chat && !C.opening && CM.idOf(C.chatId) && state.chats.some((c) => c.id === C.chatId && !c.offline)) openChat(C.chatId, { force: true });
   }
 
   setInterval(() => {  // how long ago goes on
@@ -1828,14 +1836,21 @@
     }
     const groups = [...byFolder.values()].filter((g) => g.chats.length || !filter);
     C.unsent = drafts.chats();
-    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c)])]);
+    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c)])]);
     return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
       : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat."));
+  }
+
+  /* Whose project it is, when it's another computer's: [its name, can it be reached]. */
+  function placeOf(folder) {
+    const id = CM.idOf(folder);
+    return id ? [CM.nameOf(id), !CM.offline(id)] : null;
   }
 
   /* What a chat in the list says about itself: it needs you, works, is done since you looked, goes
      on later, or has a message you didn't send. The open one shows all that itself. */
   function chatMark(chat) {
+    if (chat.moved) return "moved";
     if (chat.waiting) return "needs";
     if (chat.running) return "running";
     if (chat.unread && chat.id !== C.chatId) return "done";
@@ -1861,18 +1876,20 @@
   }
 
   function projectGroup({ folder, chats }) {
+    const there = placeOf(folder.path);
     const menu = (e) => {
       e.stopPropagation();
       popover(e.currentTarget, [{ title: short(folder.path), options: [
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
-        { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
-        { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
+        there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
+        there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
         { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
       ] }], "down");
     };
-    return el("div", { class: folder.exists === false ? "cx-project gone" : "cx-project" },
+    return el("div", { class: `cx-project${folder.exists === false ? " gone" : ""}${there && !there[1] ? " off" : ""}` },
       el("div", { class: "cx-project-head" },
-        icon("folder"), el("span", { class: "cx-project-name", title: folder.path }, folder.name),
+        icon("folder"), el("span", { class: "cx-project-name", title: CM.plain(folder.path) }, folder.name),
+        there ? el("small", { class: "cx-on", title: there[1] ? `On ${there[0]}` : `${there[0]} can't be reached now` }, icon("monitor", "small"), el("span", {}, there[0])) : null,
         el("button", { class: "cx-icon-btn", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn", title: "More", type: "button", onclick: menu }, icon("dots"))),
       chats.map((chat) => {
@@ -1886,12 +1903,23 @@
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
             : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
-          mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
+          mark === "moved" ? el("small", { class: "cx-chat-moved", title: `It's on ${chat.moved.name || "your other computer"} now` }, "Moved")
+            : mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
             : mark === "done" ? el("small", { class: "cx-chat-done", title: "It finished since you last looked" }, "Done")
               : mark.startsWith("at ") ? el("small", { class: "cx-goes-on", title: `Goes on by itself when the limit resets: ${goesOnAt(chat)}` }, icon("clock", "small"), goesOnAt(chat))
                 : mark === "draft" ? el("small", { class: "cx-chat-draft", title: "A message you haven't sent yet" }, "Draft")
                   : el("small", { "data-at": chat.updated }, ago(chat.updated))), more);
       }));
+  }
+
+  /* "Move to Studio PC", for each computer it isn't on (more is in "Where it runs"). */
+  function moveItems(chat) {
+    const on = CM.idOf(chat.id), all = (C.state || {}).machines || [];
+    return [...(on ? [""] : []), ...all.map((m) => m.id).filter((id) => id !== on)].map((to) => ({
+      label: to ? `Move to ${CM.nameOf(to)}` : "Bring to this computer", icon: "monitor",
+      line: CM.offline(to) ? "Can't be reached now" : "With its code and unsaved changes",
+      disabled: CM.offline(to) || Boolean(CM.jobOf(chat.id)), run: () => CM.ask(chat, to),
+    }));
   }
 
   /* A chat's ⋯ menu: above the open chat, and on every chat in the list. */
@@ -1905,8 +1933,9 @@
       !open ? null : stepsShown()  // how the chat on screen is shown
         ? { label: "Fold the steps", line: "Only what it says; a click shows what it did", icon: "steps", run: () => setStepsShown(false) }
         : { label: "Show every step", line: "The commands it ran and the files it read", icon: "steps", run: () => setStepsShown(true) },
-      { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
-      { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      ...(chat.moved || (chat.offline && CM.idOf(chat.id)) ? [] : moveItems(chat)),
+      CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
+      CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
       { label: "Delete this chat", icon: "x", danger: true, run: () => removeChat(chat) },
     ] }], "down");
   }
@@ -1951,7 +1980,7 @@
     if (chats.length) lines.push(el("p", {}, `Its ${plural(chats.length, "chat")} ${chats.length === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
     lines.push(el("p", { class: "cx-muted" }, "Your files on disk stay as they are."));
     const dialog = openModal({
-      title: `Remove “${folder.name}” from Codoh?`, body: el("div", { class: "cx-remove-body" }, lines),
+      title: `Remove “${folder.name}” from Codoh${CM.idOf(folder.path) ? ` on ${CM.nameOf(CM.idOf(folder.path))}` : ""}?`, body: el("div", { class: "cx-remove-body" }, lines),
       actions: [el("div", { class: "spacer" }),
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async (e) => {
@@ -2002,8 +2031,8 @@
       state.folders.length ? el("div", { class: "cx-recent" },
         el("h3", {}, "Recent folders"),
         el("div", { class: "cx-recent-grid" }, state.folders.slice(0, 6).map((f) => el("button", {
-          class: "cx-recent-card", type: "button", disabled: f.exists === false, onclick: () => newChat(f.path),
-        }, icon("folder"), el("b", {}, f.name), el("small", {}, short(f.path)),
+          class: "cx-recent-card", type: "button", disabled: f.exists === false || CM.offline(CM.idOf(f.path)), onclick: () => newChat(f.path),
+        }, icon(CM.idOf(f.path) ? "monitor" : "folder"), el("b", {}, f.name), el("small", {}, CM.idOf(f.path) ? `On ${CM.nameOf(CM.idOf(f.path))}` : short(f.path)),
         el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => c.folder === f.path).length, "chat")))))) : null,
       el("div", { class: "cx-plans" }, order.map(plan)),
       state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: ${meanwhile}.`) : null);
@@ -2035,6 +2064,8 @@
       isThemeChat(chat)
         ? el("button", { class: "cx-chip", type: "button", title: "Back to your themes (Settings → Themes)", onclick: () => window.openCodohSettings("themes") },
           icon("palette"), "Themes")
+        : away() ? el("button", { class: "cx-chip cx-chip-on", type: "button", title: `On ${CM.nameOf(away())}: ${chatFolder()}`, "aria-haspopup": "menu", onclick: whereMenu },
+          icon("monitor"), el("span", { class: "cx-chip-name" }, `${chatFolder().split(/[\\/]/).pop()} · ${CM.nameOf(away())}`))
         : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
           icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
@@ -2054,7 +2085,7 @@
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
       "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
     return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
-      el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), composer()];
+      el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
   }
 
   /* Scrolled up: an arrow over the message box takes you to the latest; it shows a dot when
@@ -2080,7 +2111,7 @@
     const chat = C.chat;
     return el("div", { class: "cx-start", id: "cx-start" },
       el("span", { class: "cx-logo" }, icon("codoh")),
-      el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}`),
+      el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}${away() ? ` on ${CM.nameOf(away())}` : ""}`),
       el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
@@ -2568,7 +2599,8 @@
     }
     const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
     const where = whereOf(chat);
-    const whereWord = WHERE_SHORT[where[0]] || "Here";
+    const on = where[0] === "local" && away() ? CM.nameOf(away()) : "";
+    const whereWord = on || WHERE_SHORT[where[0]] || "Here";
     const effort = effortInfo(chat);
     const cloudTakes = chat.where === "cloud" && Array.isArray(chat.cloud_takes) ? chat.cloud_takes : null;
     const cloudName = `${agentName(chat.agent)}'s cloud`;
@@ -2584,8 +2616,8 @@
     }
     const wherePill = q("cx-where-pill");
     if (wherePill) {
-      wherePill.title = chat.where_note || `Where it runs: ${where[1]}`;
-      wherePill.setAttribute("aria-label", `Where it runs: ${where[1]}`);
+      wherePill.title = chat.where_note || `Where it runs: ${on ? `On ${on}` : where[1]}`;
+      wherePill.setAttribute("aria-label", `Where it runs: ${on ? `On ${on}` : where[1]}`);
       wherePill.replaceChildren(icon(where[3]), label(whereWord), icon("down", "small"));
     }
     const effortPill = q("cx-effort-pill");
@@ -2600,7 +2632,7 @@
     if (tune) {
       tune.className = `cx-pill mode-${chat.mode}`;
       const words = `${MODE_SHORT[mode[0]] || mode[1]} · ${whereWord} · ${effort.short || "Auto"}`;
-      tune.title = `${mode[1]} · runs ${where[1].toLowerCase()} · ${effort.title}`;
+      tune.title = `${mode[1]} · runs ${on ? `on ${on}` : where[1].toLowerCase()} · ${effort.title}`;
       tune.setAttribute("aria-label", `Mode, where it runs and effort: ${words}`);
       tune.replaceChildren(icon(mode[3]), icon(where[3]), icon("gauge"), el("span", { class: "cx-tune-text" }, words), icon("down", "small"));
     }
@@ -2892,7 +2924,8 @@
   /* ---------- Ctrl+K: one search over everything (story 312) ---------- */
 
   const SETTINGS_PAGES = [["ai", "AI & Orchestrator", "Models, plans, the AI order"], ["voice", "Voice & Dictation", "Speaking, dictation, spoken alerts"],
-    ["phone", "Phone App", "Codoh on your phone"], ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
+    ["phone", "Phone App", "Codoh on your phone"], ["computers", "Computers", "Your laptop's and PC's chats, and moving one"],
+    ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
     ["abdoh", "Abdoh", "The link with Abdoh"]];
   const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
   const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
@@ -2916,9 +2949,9 @@
     const st = C.state || {};
     const folderName = (f) => String(f || "").split(/[\\/]/).filter(Boolean).pop() || f;
     const plain = (s) => String(s || "").replace(/[`*_#>]/g, "");
-    const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: plain(c.last) || folderName(c.folder), also: plain(c.last),
+    const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: [CM.idOf(c.id) && CM.nameOf(CM.idOf(c.id)), plain(c.last) || folderName(c.folder)].filter(Boolean).join(" · "), also: plain(c.last),
       when: c.updated || 0, run: () => openChat(c.id) }));
-    const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: f.path, run: () => {
+    const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: CM.idOf(f.path) ? `${CM.nameOf(CM.idOf(f.path))}: ${CM.plain(f.path)}` : f.path, run: () => {
       const latest = (st.chats || []).filter((c) => c.folder === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
       if (latest) openChat(latest.id); else newChat(f.path);
     } }));
@@ -3702,7 +3735,7 @@
     C.nextMenu = "model"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = e.currentTarget;
     const chat = C.chat;
-    const fresh = await call("codoh_models");  // each time: a new model is in it at once
+    const fresh = await askModels();  // each time: a new model is in it at once
     if (fresh) C.models = fresh;
     if (C.chat !== chat || !anchor.isConnected) return;
     const pick = (account, id, name, agent) => {
@@ -3765,7 +3798,7 @@
     const pill = e.currentTarget, id = C.chatId;
     const where = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
-    popover(pill, [modeSection(), where, effortSection()]);
+    popover(pill, [modeSection(), ...where, effortSection()]);
   }
 
   const WHERE = [
@@ -3783,22 +3816,93 @@
   async function whereMenu(e) {
     C.nextMenu = "where"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const pill = e.currentTarget, id = C.chatId;
-    const section = await whereSection();
+    const sections = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
-    popover(pill, [section]);
+    popover(pill, sections, pill.id === "cx-where-pill" ? "up" : "down");
   }
 
+  /* The sections of "Where it runs": this chat's place, and your computers. */
   async function whereSection() {
     const info = (await call("codoh_where", C.chatId)) || {};
+    const on = away() ? CM.nameOf(away()) : "";
     const options = WHERE.map(([value, label, line, ic]) => ({
-      label, icon: ic, selected: (C.chat.where || "local") === value,
-      line: value === "cloud" && info.why_not ? info.why_not : line,
+      label: on && value === "local" ? `On ${on}` : label, icon: ic, selected: (C.chat.where || "local") === value,
+      line: value === "cloud" && info.why_not ? info.why_not : on ? line.replace("Runs here, in your folder", "Runs there, in the folder there").replace("your computer is", `${on} is`).replace("stay here", `stay on ${on}`) : line,
       disabled: value === "cloud" && !!info.why_not,
       run: () => configure({ where: value }),
     }));
     if (info.setup) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => cloudSetup(info.agent) });
-    return { title: "Where it runs", options };
+    const sections = [{ title: "Where it runs", options }];
+    if (!isThemeChat(C.chat)) sections.push(CM.places(C.chat, (C.state || {}).folders || [], !C.items.size, startThere));
+    return sections;
   }
+
+  /* A chat with nothing in it yet: another one, in a project that's on the other computer already. */
+  async function startThere(folder) {
+    const empty = C.items.size ? "" : C.chatId, typed = typedMessage();
+    await newChat(folder);
+    if (!empty || C.chatId === empty) return;
+    if (typed && C.reply) C.reply.set(typed);
+    await call("codoh_delete", empty);
+    drafts.keep(empty);
+    refreshState();
+  }
+
+  /* Over the message box: the chat is moving, moved, or on a computer that can't be reached. */
+  function drawPlace() {
+    const bar = $("#cx-place");
+    if (!bar || !C.chat) return;
+    const chat = C.chat, job = CM.jobOf(chat.id), moved = !job && chat.moved;
+    const off = !job && !moved && away() && (C.lost || CM.offline(away()));
+    const box = $(".cx-composer");
+    if (box) box.hidden = Boolean(moved);
+    const button = (label, run, cls = "") => el("button", { class: `btn small ${cls}`, type: "button", onclick: run }, label);
+    const key = JSON.stringify([job && [job.id, job.state], moved, off && CM.nameOf(away())]);
+    if (bar.dataset.key === key) {  // only how far it is changed
+      if (job) { bar.querySelector(".cx-place-text").textContent = CM.words(job); paintMove(bar, job); }
+      return;
+    }
+    bar.dataset.key = key;
+    bar.hidden = !(job || moved || off);
+    if (job) {
+      bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text", role: "status" }, CM.words(job)),
+        job.state === "waiting" ? button("Don't move", () => { call("codoh_move_cancel", job.id); }) : null, el("i", { class: "cx-place-bar" }));
+      paintMove(bar, job);
+    } else if (moved) {
+      const id = moved.to && `~${moved.to}~${moved.chat}`;
+      const there = ((C.state || {}).chats || []).some((c) => c.id === id && !c.offline);
+      bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text" }, `This chat is on ${moved.name || "your other computer"} now.`),
+        button("Use it here again", async () => {
+          const r = await call("codoh_move_stay", chat.id);
+          if (r && !r.ok) { toast(r.error, true); return; }
+          toast("It goes on here, from where it was when it left.");
+          if (C.chatId === chat.id) { C.chat = { ...C.chat, moved: null }; drawPlace(); }
+          poll(true); refreshState();
+        }), there ? button("Open it", () => openChat(id), "primary") : null);
+    } else if (off) {
+      bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text", role: "status" }, `${CM.nameOf(away())} can't be reached. Is it on, with Codoh open? Codoh keeps trying.`));
+    } else bar.replaceChildren();
+  }
+
+  function paintMove(bar, job) {
+    const line = bar.querySelector(".cx-place-bar");
+    line.classList.toggle("busy", job.state === "packing" || job.state === "unpacking");
+    line.style.width = job.state === "sending" && job.size ? `${Math.round((job.sent / job.size) * 100)}%` : "";
+  }
+
+  /* A move ended: the chat opens where it is now, unless you're in another one by then. */
+  async function chatMoved(job) {
+    if (job.state === "failed") {
+      if (job.error) toast(`It didn't move: ${job.error}`, true);
+      if (C.chatId === job.chat) poll(true);
+      return;
+    }
+    const to = job.to ? job.to_name : "this computer", was = C.chatId === job.chat;
+    await refreshState();
+    if (was) { await openChat(job.new, { force: true }); toast(`It's on ${to} now.`); }
+    else actionToast(`A chat moved to ${to}.`, "Open", () => openChat(job.new));
+  }
+  CM.on(chatMoved, () => drawPlace());
 
   /* A long job typed for a chat that runs here: one tap sends it to the cloud instead. */
   let hintTimer = 0, hintFor = "";
@@ -4740,7 +4844,7 @@
       p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
         onclick: () => insertMention(MN.token(p.path)) }, el("b", { class: "cx-at-ico" }, "@")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
-        onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
+        hidden: Boolean(away()), onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
     if (picture) {
       const view = pictureView(p, tab);
       pane.replaceChildren(bar, ...view.nodes);
@@ -4769,7 +4873,7 @@
     const note = p.truncated
       ? el("div", { class: "cx-prev-note" },
         el("span", {}, `This file is too big to show whole: the first 5 MB of ${((p.size || 0) / 1048576).toFixed(1)} MB.`),
-        el("button", { class: "btn small", type: "button", onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small"), "Open in editor"))
+        away() ? null : el("button", { class: "btn small", type: "button", onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small"), "Open in editor"))
       : null;
     const mention = el("div", { class: "cx-prev-mention", hidden: true });
     mention._path = p.path;
@@ -5200,7 +5304,7 @@
     const full = repoPath(f.path, C.scm);
     const acts = [el("button", { class: "cx-icon-btn", type: "button", title: "Open the file", onclick: (e) => { e.stopPropagation(); openFilePreview(full, 1); } }, icon("file", "small"))];
     if (group === "conflicts") {
-      acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code", onclick: (e) => { e.stopPropagation(); openEditor(C.chat.folder, full, 1); } }, icon("code", "small")),
+      if (!away()) acts.push(el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code", onclick: (e) => { e.stopPropagation(); openEditor(C.chat.folder, full, 1); } }, icon("code", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Ask Codoh to resolve it", onclick: (e) => { e.stopPropagation(); send(`Resolve the merge conflict in @${full}: keep both sides' intent, remove the conflict markers, and check it still builds.`); } }, icon("sparkle", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Mark resolved (stage it)", onclick: (e) => { e.stopPropagation(); scmOp("stage", { paths: [f.path] }); } }, icon("check", "small")));
     } else if (staged) {
@@ -5227,7 +5331,7 @@
     document.body.append(anchor);
     popover(anchor, [{ options: [
       { label: "Open", icon: "file", run: () => openFilePreview(full, 1) },
-      { label: "Open in VS Code", icon: "code", run: () => openEditor(C.chat.folder, full, 1) },
+      away() ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(C.chat.folder, full, 1) },
       { label: "Point at it in the message (@)", icon: "sparkle", run: () => insertMention(MN.token(full)) },
       staged ? { label: "Unstage", icon: "minus", run: () => scmOp("unstage", { paths: [f.path] }) }
         : { label: group === "conflicts" ? "Mark resolved" : "Stage", icon: "plus", run: () => scmOp("stage", { paths: [f.path] }) },
@@ -5692,7 +5796,7 @@
     const cwd = $("#cx-term-cwd");
     if (cwd) {
       cwd.textContent = C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "");
-      cwd.title = C.termCwdFull || (C.chat ? C.chat.folder : "");
+      cwd.title = C.termCwdFull || chatFolder();
     }
     const spin = $("#cx-term-spin");
     if (spin) spin.hidden = !C.termRunning;
@@ -5799,7 +5903,7 @@
         icon("command", "small"),
         tabs,
         el("button", { class: "cx-icon-btn cx-term-add", id: "cx-term-new", type: "button", title: "New terminal", "aria-label": "New terminal", onclick: newTerminalTab }, icon("plus", "small")),
-        el("span", { class: "cx-term-cwd mono", id: "cx-term-cwd", title: C.termCwdFull || (C.chat ? C.chat.folder : "") }, C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "")),
+        el("span", { class: "cx-term-cwd mono", id: "cx-term-cwd", title: C.termCwdFull || chatFolder() }, C.termCwd || (C.chat ? C.chat.folder.split(/[\\/]/).pop() : "")),
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
@@ -6122,6 +6226,7 @@
     const state = await call("codoh_state");
     if (!state) return;
     C.state = state;
+    CM.known(state);
     noteModels(state.models_key);
     markBoxMore();
     const sideNode = $(".cx-side");
@@ -6153,7 +6258,7 @@
       await refreshState();
       const after = setupStates();
       if (after.some((s, i) => s === "ready" && before[i] !== "ready")) {
-        const fresh = await call("codoh_models");
+        const fresh = await askModels();
         if (fresh) { C.models = fresh; await refreshState(); }
       }
       watchSetup();
@@ -6193,8 +6298,8 @@
       if (!chosen) { openFolder(); return; }
       folder = chosen;
     }
-    const account = C.chat ? C.chat.account : "";  // a new chat goes on with the same model
-    const result = await call("codoh_new_chat", folder, account, C.chat ? C.chat.model : "", C.chat ? C.chat.mode : "");
+    const like = C.chat && CM.idOf(folder) === away() ? C.chat : {};  // it goes on with the same model
+    const result = await call("codoh_new_chat", folder, like.account || "", like.model || "", (C.chat || {}).mode || "");
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
     await refreshState();
@@ -6207,6 +6312,8 @@
       poll(true);
       return;
     }
+    const listed = ((C.state || {}).chats || []).find((c) => c.id === id);
+    if (listed && listed.offline) { toast(`${CM.nameOf(CM.idOf(id))} can't be reached. Is it on, with Codoh open?`, true); return; }
     if (C.dictateAround) leaveDictation();
     else if (C.sendWhenTidy) {  // sent already, only the tidy-up was still to come: it goes as heard
       C.sendWhenTidy = false;
@@ -6231,7 +6338,11 @@
     if (C.opening !== opening) return;  // another chat was clicked while this one loaded
     C.opening = null;
     if (C.chatId !== id) return;  // or it was deleted
-    if (!result || !result.ok) { C.chat = null; C.chatId = ""; render(); return; }
+    if (!result || !result.ok) {
+      if (result && result.offline) toast(result.error, true);
+      C.chat = null; C.chatId = ""; render(); return;
+    }
+    C.lost = false;
     C.chat = result.chat;
     if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
@@ -6542,15 +6653,19 @@
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");
     drawAgents();
-    noteModels(result.models_key);
+    drawPlace();
+    noteModels(result.models_key, away());
   }
+
+  const askModels = () => call("codoh_models", false, C.chat ? C.chat.id : "");
 
   /* A model list changed (a new model, an agent that updated): ask for the lists again, so the
      menu and the pill have them before it's opened. */
-  async function noteModels(key) {
-    if (!key || key === C.modelsKey) return;
+  async function noteModels(told, place = "") {
+    const key = `${place}|${told}`;
+    if (!told || place !== away() || key === C.modelsKey) return;  // (another computer has its own)
     C.modelsKey = key;
-    const fresh = await call("codoh_models");
+    const fresh = await askModels();
     if (!fresh || key !== C.modelsKey) return;
     C.models = fresh;
     fillPills();
@@ -6693,6 +6808,8 @@
         took = performance.now() - start;
         missed = false;
       }
+      const lost = Boolean(result && result.offline);
+      if (id === C.chatId && lost !== C.lost) { C.lost = lost; drawPlace(); }
     } catch (e) { /* the next one tries again */ }
     if (mine === C.asked) schedule(took, missed);
   }
@@ -6873,7 +6990,8 @@
     const [state, models] = await Promise.all([call("codoh_state"), call("codoh_models")]);
     C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
-    C.modelsKey = (state || {}).models_key || "";
+    C.modelsKey = `|${(state || {}).models_key || ""}`;
+    CM.known(state);
     const known = C.chatId && (C.state.chats || []).some((c) => c.id === C.chatId);
     if (known && C.chat && C.chat.id === C.chatId && $("#cx-thread")) {
       const sideNode = $(".cx-side");
@@ -6890,7 +7008,11 @@
     }
     watchSetup();
     watchFiles();
-    setTimeout(async () => { const fresh = await call("codoh_models"); if (fresh) C.models = fresh; }, 4000);
+    setTimeout(async () => {
+      const place = away(), fresh = await askModels();
+      if (fresh && place === away()) C.models = fresh;
+    }, 4000);
+    CM.follow();
   }
 
   function hide() {

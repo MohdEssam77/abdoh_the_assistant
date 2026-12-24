@@ -615,3 +615,19 @@ td > .pc-md-pic img { max-height: 108px; }
 /* The files opened in this chat (story 304): a count, and a list to switch between. */
 .pc-open-files { position: relative; }
 .pc-open-files .pc-count { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 15px; text-align: center; }
+
+/* ---------- your other computers ---------- */
+.pc-on { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 40px; padding: 2px 8px 2px 6px; border-radius: 999px; background: var(--panel-2); color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.pc-on > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-project .pc-on .pc-i { width: 14px; height: 14px; color: inherit; }
+.pc-chat.off { opacity: 0.55; }
+.pc-place { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); font-size: 14px; }
+.pc-place[hidden], .pc-box[hidden] { display: none; }
+.pc-place > span:not(.pc-i) { flex: 1; min-width: 0; }
+.pc-place .pc-i { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
+.pc-move p { margin: 0 0 10px; line-height: 1.45; }
+.pc-tick { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; }
+.pc-tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.pc-tick span { min-width: 0; overflow-wrap: anywhere; }
+.pc-tick b { display: block; font-weight: 600; font-size: 15.5px; }
+.pc-tick small { color: var(--muted); font-size: 13px; }

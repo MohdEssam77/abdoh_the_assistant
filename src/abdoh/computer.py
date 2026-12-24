@@ -25,6 +25,7 @@ from rapidfuzz import fuzz
 from abdoh import youtube
 from abdoh.commands.actions import ActionError, open_app
 from abdoh.commands.matcher import normalize
+from abdoh_core import media_keys
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Windows virtual-key codes, and how many presses (volume moves 2% per press).
 MEDIA_KEYS: dict[str, tuple[int, int]] = {
-    "play_pause": (0xB3, 1),
+    "play_pause": (media_keys.PLAY_PAUSE, 1),
     "next": (0xB0, 1),
     "previous": (0xB1, 1),
     "volume_up": (0xAF, 5),
@@ -57,12 +58,7 @@ def press_media_key(name: str) -> None:
         raise ActionError(f"I don't know the media key {name}.")
     if sys.platform != "win32":
         raise ActionError("Media keys only work on Windows for now.")
-    import ctypes
-
-    code, presses = MEDIA_KEYS[name]
-    for _ in range(presses):
-        ctypes.windll.user32.keybd_event(code, 0, 0, 0)
-        ctypes.windll.user32.keybd_event(code, 0, 2, 0)  # key up
+    media_keys.press(*MEDIA_KEYS[name])
 
 
 def lock_screen() -> None:

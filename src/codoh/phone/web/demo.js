@@ -14,6 +14,15 @@
     { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false, unread: true },
   ];
 
+  // ?computers: a second computer's project and chats (codoh/machines.py)
+  const PC = "~3f9a01bc~", API = `${PC}D:/work/notes-api`;
+  const withPc = new URLSearchParams(location.search).has("computers");
+  const moves = [];
+  if (withPc) {
+    CHATS.push({ id: `${PC}p1`, title: "Add full-text search", folder: API, where: "notes-api", on: "Studio PC", agent: "claude", account: "claude", model: "opus", mode: "ask", updated: now - 200, running: false });
+    CHATS.push({ id: `${PC}p2`, title: "Speed up the export", folder: API, where: "notes-api", on: "Studio PC", agent: "codex", account: "chatgpt", model: "gpt-5.5-codex", mode: "ask", updated: now - 90000, running: false });
+  }
+
   const resets = new Date(); resets.setHours(resets.getHours() + 2, 10, 0, 0);
   const LIMIT_AT = `${resets.getHours() % 12 || 12}:10 ${resets.getHours() < 12 ? "AM" : "PM"}`;
   if (new URLSearchParams(location.search).get("chat") === "c5" || kind === "limit") {  // ?demo&chat=c5
@@ -166,7 +175,9 @@ export function useTheme() {
         folders: [
           { path: PORTFOLIO, name: "portfolio", chats: CHATS.filter((c) => c.folder === PORTFOLIO).length },
           { path: NOTES, name: "notes-app", chats: CHATS.filter((c) => c.folder === NOTES).length },
+          ...(withPc ? [{ path: API, name: "notes-api", on: "Studio PC", chats: CHATS.filter((c) => c.folder === API).length }] : []),
         ],
+        ...(withPc ? { machines: [{ id: "3f9a01bc", name: "Studio PC", online: true }], here: "Work laptop" } : {}),
       };
     }
     if (p === "/api/codoh/chat") {
@@ -178,6 +189,23 @@ export function useTheme() {
     }
     if (p === "/api/codoh/folder") return { ok: true, git: { branch: "feature/dark-mode", changed: 2 } };
     if (p === "/api/codoh/models") return { ok: true, accounts: MODELS };
+    if (p === "/api/codoh/move_look") return { ok: true, git: true, running: false, private: [".env"], why_not: "", to_name: "Studio PC" };
+    if (p === "/api/codoh/move") {
+      const job = { id: `m${moves.length}`, chat: body.id, to: body.to, to_name: "Studio PC", state: "packing", sent: 0, size: 48e6, error: "" };
+      moves.push(job);
+      const step = () => {
+        job.state = "sending";
+        job.sent += 12e6;
+        if (job.sent < job.size) { setTimeout(step, 700); return; }
+        const c = CHATS.find((x) => x.id === body.id);
+        Object.assign(c, { id: `${PC}${body.id}`, folder: `${PC}C:/Users/you/Codoh/${c.where}`, on: "Studio PC" });
+        chats.set(c.id, chatOf(body.id));
+        Object.assign(job, { state: "done", new: c.id });
+      };
+      setTimeout(step, 700);
+      return { ok: true, move: job.id };
+    }
+    if (p === "/api/codoh/moving") return { ok: true, jobs: moves.map((m) => ({ ...m })) };
     if (p === "/api/codoh/tidy") {
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };

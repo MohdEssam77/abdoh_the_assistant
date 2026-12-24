@@ -762,7 +762,7 @@ off, or its plan is used up. Either can act:
 - change Codoh's own settings ("use the ocean theme", "make new chats start in full access",
   "turn off the spoken notices", "speak a bit faster"): the theme, the mode, effort and place of
   new chats, steps without asking first, going on when a limit resets, the longest command, the
-  spoken notices and hearing your answer to them, the voice and its speed, talking over it, the
+  spoken notices, the music during them and hearing your answer to them, the voice and its speed, talking over it, the
   chat's own agent answering calls, tidy dictation, updates, the phone app
   and starting with Windows. Keys, accounts and paired phones are only changed on the page.
 Abdoh can do all of this too ("Hey Abdoh, set Codoh's theme to ocean", "give Codoh full access").
@@ -793,6 +793,9 @@ stops it.
   while another notice waits to be said, or without a speech model on the computer. The log says so.
 - Settings → Voice → "Hear your answer": after every alert (the default), only when it asks
   something, or off.
+- Music and videos pause while Codoh says a notice and come back after it, whether Abdoh runs or
+  not. Settings → Voice → "Music while Codoh talks": pause (the default), lower, or leave it. While
+  Abdoh runs, it does this its own way (Abdoh's Settings). A live call is never paused.
 During a call the news is said in the call, on the computer and on the phone, once nobody is talking;
 while you dictate it waits until you're done.
 
@@ -846,7 +849,7 @@ when all is well on this PC but Codoh can't see whether GitHub is connected ther
 |---|---|---|
 | Claude Code | sign in on [claude.ai/code](https://claude.ai/code) and install [Claude's GitHub app](https://github.com/apps/claude) on the repository (signing in with GitHub isn't enough); if you only used it in VS Code, answer its first questions in the window Codoh opens | stop it on claude.ai |
 | Codex | connect GitHub on [chatgpt.com/codex](https://chatgpt.com/codex) and make an environment; a Codex version with `exec --cloud` | it also streams what it does |
-| Antigravity | finish its first questions and sign in, in the window Codoh opens | its terminal runs hidden while Codoh waits. Its own rules decide what it asks: to be asked less, see Settings → Permissions → **Remote** in Antigravity (a rule under *Ask* there wins over its Turbo mode). It allows a few running cloud tasks at once |
+| Antigravity | finish its first questions and sign in, in the window Codoh opens | its terminal runs hidden while Codoh waits. What it asks before doing something is up to Antigravity's own permissions. It allows a few running cloud tasks at once |
 
 The project must be a git repository with a commit and an `origin` on GitHub. What can't run in the
 cloud runs here, and the chat says why.
@@ -1183,6 +1186,29 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   files and each file's diff.
 - **Removing a project** (its ⋯ in the list) deletes its chats after a clear question; the
   folder and its files stay on your computer.
+- **Your other computers.** Codoh on your laptop shows and uses the chats of Codoh on your PC, and
+  the other way round, and a chat can move between them.
+  - *Link them once:* both need Tailscale with the same account (as for the phone) and Codoh open.
+    Open **Settings → Computers** on both, press **Show a code** on one and type it on the other.
+    **Unlink** ends it on both.
+  - *Use a chat there:* projects of the other computer have its name in the list. Open a chat, or
+    start one with the project's **+**: it works there, with that computer's files, terminal, Git
+    and AI plans; you see it here, and on your phone. When that computer is off, its chats are
+    grey, and yours work as always.
+  - *Move a chat:* **Where it runs → Your computers** (or the chat's ⋯; on the phone the chat's ⋯).
+    The conversation goes along with the project: its commits, staged and unsaved changes and new
+    files. There it gets a folder of its own (`Codoh\<project>` in your user folder), so nothing is
+    overwritten; the files here stay as they are. Claude Code keeps its memory of the chat, the
+    other agents read the conversation. A working chat moves when its reply is done, or you stop
+    it. Moved back, it goes on in its old folder, or in a new one next to it if you changed
+    something there meanwhile.
+  - *Private files* (`.env`, keys: what Git leaves out and what looks like a secret) only go along
+    if you tick them. Big folders Git ignores (`node_modules`, `.venv`) never do: install there.
+  - *If it breaks halfway* (the network, a computer that's switched off), the chat simply goes on
+    where it was. It only counts as moved when the other computer has everything.
+  - The computers talk directly over your private network. A linked computer can do in Codoh what
+    you can do there, so only link your own. A project in the middle of a merge or rebase, and a
+    task in the cloud, have to be finished first. Folders without Git move up to 4 GB.
 - **When a plan's limit runs out** (with `claude.fallback` on and the other plan connected), the
   chat continues on the next plan in your order (Settings → AI) by itself with the same request,
   and the chat says so; new chats start there until the limit resets. It works both ways
@@ -2651,6 +2677,9 @@ workflow). [CONTRIBUTING.md](CONTRIBUTING.md) is the short version for contribut
   pages in `tests/fixtures/chat_apps/`. When a site changes, the card says Abdoh no longer
   understands it, until an update fixes the scripts.
 
+- **Moving chats between computers is tried with two copies of Codoh on one computer so far**, with
+  real Claude Code, there and back. Two computers over Tailscale, and a Mac or Linux computer as
+  the other one, aren't tried yet.
 - **Voice calls are tried only with test audio so far.** The turn-taking, and hearing your answer
   after a notice, are tested with a scripted microphone, and the answers with the real Claude Code,
   not yet in a long real call. Where the echo canceller isn't there, talking over Codoh goes by

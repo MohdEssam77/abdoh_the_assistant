@@ -142,6 +142,9 @@ def run_codoh(
                 except Exception:
                     log.exception("Couldn't start Codoh phone server")
 
+            if hasattr(phone_server, "machines"):  # the other computers' news
+                phone_server.machines.start()
+
         make_ipc = ipc_factory if ipc_factory is not None else _default_ipc_server
         ipc_server = make_ipc(cfg, manager, bus)
         if ipc_server is not None and cfg.abdoh_bridge and hasattr(ipc_server, "start"):
@@ -228,6 +231,8 @@ def run_codoh(
                     log.debug("Couldn't stop Codoh IPC server", exc_info=True)
             if phone_server is not None and hasattr(phone_server, "stop"):
                 try:
+                    if hasattr(phone_server, "machines"):
+                        phone_server.machines.stop()
                     phone_server.stop()
                 except Exception:
                     log.debug("Couldn't stop Codoh phone server", exc_info=True)

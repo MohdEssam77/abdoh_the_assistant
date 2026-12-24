@@ -91,6 +91,14 @@
     rev: 0,
     limited: params.has("limit"),
   };
+  /* ?computers: two more computers (codoh/machines.py); a move goes through its steps by itself.
+     ?computers=off: they can't be reached now. */
+  const PC = "~3f9a01bc~", LAPTOP = "~77c0d2e4~";
+  const withPc = params.has("computers"), pcOn = params.get("computers") !== "off";
+  const computers = withPc ? [{ id: "3f9a01bc", name: "Studio PC", online: pcOn, why: "", address: "https://studio-pc.tail1234.ts.net:8443" },
+    { id: "77c0d2e4", name: "Travel laptop", online: false, why: "", address: "https://travel.tail1234.ts.net:8443" }] : [];
+  const demoMoves = [];
+  if (withPc) codoh.folders.push({ path: `${PC}D:\\work\\notes-api`, name: "notes-api", opened: now - 4000, exists: true, machine: "3f9a01bc" });
   // docs/forecast.png: what the weather app looks like, 1440 × 900
   const FORECAST_PNG = `<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" font-family="Segoe UI, sans-serif" fill="#fff"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#2f6fdb"/><stop offset="1" stop-color="#8fc3ff"/></linearGradient></defs><rect width="1440" height="900" fill="url(#s)"/><circle cx="1150" cy="230" r="110" fill="#ffd34d"/><path d="M960 380h330a75 75 0 0 0 0-150 120 120 0 0 0-225-30 90 90 0 0 0-105 180z" opacity=".92"/><text x="110" y="170" font-size="52">Lisbon</text><text x="104" y="360" font-size="190" font-weight="200">21°</text><text x="112" y="430" font-size="36">Mostly sunny, some rain tonight</text>${
     [["Mon", 21, 14], ["Tue", 23, 15], ["Wed", 19, 13], ["Thu", 18, 12], ["Fri", 20, 12], ["Sat", 24, 16], ["Sun", 25, 17]].map(([day, high, low], i) =>
@@ -332,7 +340,7 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -470,6 +478,14 @@ function demoRoute(chat, text, route) {
     };
     setTimeout(step, 400);
   }
+  if (withPc) {  // chats of the other computer: like the first one, under that computer's mark
+    const there = (id, title, ago, more = {}) => {
+      codoh.chats[`${PC}${id}`] = { ...codoh.chats["demo-1"], id: `${PC}${id}`, title, folder: `${PC}D:\\work\\notes-api`, updated: now - ago, running: false, status: "", ...more };
+    };
+    there("demo-pc1", "Add full-text search", 200);
+    there("demo-pc2", "Speed up the export", 90000, { items: [] });
+    codoh.chats["demo-moved"] = { ...codoh.chats["demo-1"], id: "demo-moved", title: "Weekly summary mail", updated: now - 50000, moved: { to: "77c0d2e4", name: "Travel laptop", chat: "demo-lap" } };
+  }
   if (empty) { codoh.folders = []; codoh.chats = {}; }
 
   const phoneState = {
@@ -506,7 +522,45 @@ function demoRoute(chat, text, route) {
       default_account: codoh.limited ? "chatgpt" : "claude",
       limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
       usage_top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 },
+      ...(withPc ? { machines: computers, machine_name: "Work laptop" } : {}),
     }),
+    machines_state: async () => ({ ok: true, name: "Work laptop", needs: params.get("needs") || "", why: "", machines: computers }),
+    machines_on: async () => ({ ok: true }),
+    machines_find: async () => ({ ok: true, found: [
+      ...computers.map((m) => ({ name: m.name, address: m.address, online: m.online, codoh: m.online, linked: true })),
+      { name: "MacBook", address: "https://macbook.tail1234.ts.net:8443", online: true, codoh: true, linked: false },
+      { name: "Living room PC", address: "https://living.tail1234.ts.net:8443", online: false, linked: false }] }),
+    machines_code: async () => ({ ok: true, code: "K7MX-2Q9P", expires_in: 1800 }),
+    machines_connect: async (address, code) => (code.trim().length < 8 ? { ok: false, error: "The code has 8 letters and digits, like K7MX-2Q9P." } : { ok: true, id: "0a0b0c0d", name: "MacBook" }),
+    machines_forget: async (id) => { const i = computers.findIndex((m) => m.id === id); if (i >= 0) computers.splice(i, 1); return { ok: true }; },
+    codoh_move_look: async (id) => ({ ok: true, git: true, running: codoh.chats[id].running, title: codoh.chats[id].title, private: [".env", "config/keys.json"], why_not: "", to_name: "Studio PC" }),
+    codoh_move: async (id, to) => {
+      const job = { id: `m${Date.now()}`, chat: id, to, to_name: to ? "Studio PC" : "Work laptop", state: "waiting", sent: 0, size: 48e6, error: "", new: "" };
+      demoMoves.push(job);
+      const step = () => {
+        if (job.cancel) { job.state = "failed"; return; }
+        if (job.state === "waiting") { if (!codoh.chats[id].running) job.state = "packing"; }
+        else if (job.state === "packing") job.state = "sending";
+        else if (job.sent < job.size) job.sent = Math.min(job.size, job.sent + 7e6);
+        else if (job.state === "sending") job.state = "unpacking";
+        else {
+          const chat = codoh.chats[id], name = chat.folder.split("\\").pop();
+          const folder = to ? `~${to}~C:\\Users\\you\\Codoh\\${name}` : WEATHER;
+          delete codoh.chats[id];
+          job.new = to ? `~${to}~${id}` : id.replace(/^~.{8}~/, "");
+          codoh.chats[job.new] = { ...chat, id: job.new, folder };
+          if (to && !codoh.folders.some((f) => f.path === folder)) codoh.folders.push({ path: folder, name, opened: now, exists: true, machine: to });
+          job.state = "done";
+          return;
+        }
+        setTimeout(step, 350);
+      };
+      setTimeout(step, 350);
+      return { ok: true, move: job.id };
+    },
+    codoh_moving: async () => demoMoves.map((j) => ({ ...j })),
+    codoh_move_cancel: async (move) => { const j = demoMoves.find((m) => m.id === move); if (j) j.cancel = true; return { ok: true }; },
+    codoh_move_stay: async (id) => { delete codoh.chats[id].moved; return { ok: true }; },
     // Story 293: what each plan said about its usage
     codoh_usage: async () => {
       const t = Date.now() / 1000;

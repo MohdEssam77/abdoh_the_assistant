@@ -95,6 +95,7 @@ window.PhoneCodoh = (() => {
     undo: '<path d="M9 7L4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/>',
     save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>',
     at: '<circle cx="12" cy="12" r="3.6"/><path d="M15.6 12v1.5a2.6 2.6 0 0 0 5.2 0V12a8.8 8.8 0 1 0-3.4 7"/>',
+    monitor: '<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
     history: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4.5V9h4.5M12 8v4.5l3 1.5"/>',
   };
   const icon = (name, cls = "") => el("span", { class: `pc-i ${cls}`, "aria-hidden": "true", html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[name] || ""}</svg>` });
@@ -106,6 +107,11 @@ window.PhoneCodoh = (() => {
   const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: codohSvg() });
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
   const short = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || path;
+  /* A chat or folder of another computer has that computer's mark in front ("~3f9a01bc~"). */
+  const placeOf = (id) => (/^~([0-9a-f]{8})~/.exec(String(id || "")) || ["", ""])[1];
+  const machines = () => (P.home && P.home.machines) || [];
+  const machineName = (id) => (id ? (machines().find((m) => m.id === id) || {}).name || "your other computer" : (P.home && P.home.here) || "the first computer");
+  const onTag = (name) => (name ? el("small", { class: "pc-on" }, icon("monitor"), el("span", {}, name)) : null);
   const agentName = (a) => AGENTS[a] || a || "Codoh";
   const modelName = (c) => (c && c.model ? String(c.model).replace(/^claude-/, "").replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()) : agentName(c && c.agent));
   /* How long, as on the laptop (story 317): 42s, 38m 46s, 1h 03m, 2d 4h. */
@@ -417,7 +423,7 @@ window.PhoneCodoh = (() => {
       if (words.length && !mine.length) continue;
       const isShut = shut[f.path] && !words.length;
       const head = el("button", { class: `pc-project${isShut ? " shut" : ""}`, type: "button" },
-        icon("down", "pc-caret"), icon("folder"), el("b", {}, f.name), el("small", { class: "pc-git", "data-folder": f.path }, ""),
+        icon("down", "pc-caret"), icon("folder"), el("b", {}, f.name), onTag(f.on), el("small", { class: "pc-git", "data-folder": f.path }, ""),
         el("span", { class: "pc-count" }, plural(f.chats || mine.length, "chat")));
       head.addEventListener("click", () => { const s = store.get("shut", {}); s[f.path] = !s[f.path]; store.set("shut", s); drawHome(); });
       longPress(head, () => projectMenu(f));
@@ -453,13 +459,14 @@ window.PhoneCodoh = (() => {
   function chatRow(c, live) {
     const state = c.waiting ? "needs" : c.running ? "running" : c.unread ? "done" : "";
     const unsent = !state && !goesOnAt(c) && P.unsent.has(c.id);
-    const line = live && live.status ? [`${live.status} · `, ticking(live.began)]
+    const line = c.moved ? `Moved to ${c.moved}` : c.offline ? `${c.on} can't be reached` : live && live.status ? [`${c.on ? `${c.on} · ` : ""}${live.status} · `, ticking(live.began)]
       : goesOnAt(c) ? `Goes on ${goesOnAt(c)}, when the limit resets` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
     const row = el("div", { class: "pc-swipe" },
       el("div", { class: "pc-swipe-actions" },
         el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
         el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
-      el("button", { class: `pc-chat ${state}`, type: "button", onclick: () => openChat(c.id) },
+      el("button", { class: `pc-chat ${state}${c.offline ? " off" : ""}`, type: "button",
+        onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
         logo({ agent: c.agent, account: c.account, model: c.model }),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.title),
           el("small", { class: goesOnAt(c) ? "pc-goes-on" : null }, line)),
@@ -523,7 +530,7 @@ window.PhoneCodoh = (() => {
   function needCard(c, card) {
     return el("div", { class: "pc-need" },
       el("button", { class: "pc-need-head", type: "button", onclick: () => openChat(c.id, card.id) },
-        icon("folder"), el("small", {}, `${c.where} · ${c.title}`), icon("chev")),
+        icon("folder"), el("small", {}, [c.where, c.on, c.title].filter(Boolean).join(" · ")), icon("chev")),
       askBody(c.id, card, true));
   }
 
@@ -559,13 +566,14 @@ window.PhoneCodoh = (() => {
   /* ---------- new chat ---------- */
 
   /* Asked again after a minute: a new model (an agent that updated) shows without reloading. */
-  async function loadModels() {
-    if (P.models && Date.now() - P.modelsAt < 60000) return P.models;
+  async function loadModels(at = "") {  // `at`: the chat or folder; each computer has its own
+    const place = placeOf(at), kept = P.models && P.models[place];
+    if (kept && Date.now() - kept.at < 60000) return kept.list;
     try {
-      const r = await call("GET", "/api/codoh/models");
-      if (r && r.accounts) { P.models = r.accounts; P.modelsAt = Date.now(); }
+      const r = await call("GET", `/api/codoh/models${place ? `?${q({ place: at })}` : ""}`);
+      if (r && r.accounts) { P.models = { ...P.models, [place]: { list: r.accounts, at: Date.now() } }; return r.accounts; }
     } catch (e) { /* the last list, if any */ }
-    return P.models || [];
+    return kept ? kept.list : [];
   }
 
   function newChatSheet(folder = "") {
@@ -579,8 +587,11 @@ window.PhoneCodoh = (() => {
       const f = (h.folders || []).find((x) => x.path === pick.folder);
       const mode = MODES.find((m) => m[0] === pick.mode) || MODES[0];
       chips.replaceChildren(
-        el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.path, icon: "folder", on: x.path === pick.folder, run: () => { pick.folder = x.path; draw(); } }))) }, icon("folder"), f ? f.name : "Pick a project"),
-        el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(), pick, (m) => { Object.assign(pick, m); draw(); }) }, icon("sparkle"), pick.name),
+        el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.on ? `On ${x.on}` : x.path, icon: x.on ? "monitor" : "folder", on: x.path === pick.folder, run: () => {
+          if (placeOf(x.path) !== placeOf(pick.folder)) Object.assign(pick, { account: "", model: "", name: "Default model" });
+          pick.folder = x.path; draw();
+        } }))) }, icon(f && f.on ? "monitor" : "folder"), f ? [f.name, f.on].filter(Boolean).join(" · ") : "Pick a project"),
+        el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(pick.folder), pick, (m) => { Object.assign(pick, m); draw(); }) }, icon("sparkle"), pick.name),
         el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; draw(); } }))) }, mode[1]));
       files.replaceChildren(...pick.files.map((x, n) => el("span", { class: "pc-att" }, icon("file"), x.name,
         el("button", { type: "button", "aria-label": `Remove ${x.name}`, onclick: () => { pick.files.splice(n, 1); draw(); } }, icon("x")))));
@@ -986,7 +997,7 @@ window.PhoneCodoh = (() => {
     P.chat = { ...P.chat };
     P.rev = 0; P.mark = ""; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto";
     P.tab = "chat"; P.fresh = 0; P.atEnd = true; P.focus = item; P.running = false; P.status = ""; P.control = null;
-    P.branch = ""; P.branchFor = ""; P.filesRel = ""; P.hist = null;
+    P.branch = ""; P.branchFor = ""; P.filesRel = ""; P.hist = null; P.lost = false; P.wasMoved = false;
     blockNodes.clear();
     const cached = store.get(`chat.${id}`);
     const draft = drafts.get(id);
@@ -1039,7 +1050,7 @@ window.PhoneCodoh = (() => {
     if (!title || !P.chat) return;
     const c = P.chat;
     const where = c.where || short(c.folder);
-    title.replaceChildren(el("b", {}, c.title || "Codoh"), el("small", {}, [where, P.branch ? `⎇ ${P.branch}` : "", modelName(c)].filter(Boolean).join(" · ")));
+    title.replaceChildren(el("b", {}, c.title || "Codoh"), el("small", {}, [where, placeOf(P.chatId) ? machineName(placeOf(P.chatId)) : "", P.branch ? `⎇ ${P.branch}` : "", modelName(c)].filter(Boolean).join(" · ")));
     const pill = document.getElementById("pc-state");
     if (pill) {
       const waiting = P.status === "Waiting for you";
@@ -1108,16 +1119,106 @@ window.PhoneCodoh = (() => {
       if (r && r.ok) { const { where: runs, ...rest } = changes; Object.assign(P.chat, rest, runs ? { runs } : {}); drawChatHead(); composerState(); toast("Changed"); }
     };
     choose(c.title || "Chat", [
-      { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(), c, (m) => m.model && set({ account: m.account, model: m.model })) },
+      { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(P.chatId), c, (m) => m.model && set({ account: m.account, model: m.model })) },
       { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
       { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
       { label: "Run", line: "The project's scripts", icon: "term", run: runSheet },
+      ...moveItems(c),
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
       { label: "Delete chat", icon: "trash", danger: true, run: () => deleteChat(c) },
     ].filter(Boolean));
+  }
+
+  /* ---------- to another computer ---------- */
+
+  function moveItems(c) {
+    const on = placeOf(P.chatId);
+    if (c.moved || !machines().length) return [];
+    return [...(on ? [""] : []), ...machines().filter((m) => m.online && m.id !== on).map((m) => m.id)]
+      .map((to) => ({ label: `Move to ${machineName(to)}`, line: "With its code and unsaved changes", icon: "monitor", run: () => moveSheet(to) }));
+  }
+
+  /* The question before a move: what goes along, and which private files. */
+  async function moveSheet(to) {
+    const id = P.chatId, name = machineName(to), from = machineName(placeOf(id));
+    const body = el("div", { class: "pc-move" }, skeleton(3));
+    const go = el("button", { class: "pc-b primary", type: "button", disabled: true }, "Move it");
+    const s = sheet(`Move to ${name}`, body, { actions: [el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "Cancel"), go] });
+    let found;
+    try { found = await call("GET", `/api/codoh/move_look?${q({ id, to })}`, undefined, { timeout: 40000 }); } catch (e) { found = null; }
+    if (!body.isConnected) return;
+    if (!found || !found.ok || found.why_not) {
+      body.replaceChildren(el("p", {}, (found && (found.why_not || found.error)) || "Can't reach Codoh right now."));
+      return;
+    }
+    const tick = (type, text, line, checked = false) => {
+      const input = el("input", { type, name: `pc-move-${type}`, checked });
+      return { input, node: el("label", { class: "pc-tick" }, input, el("span", {}, el("b", {}, text), line ? el("small", {}, line) : null)) };
+    };
+    const wait = tick("radio", "When this reply is done", "It finishes there first", true);
+    const stopNow = tick("radio", "Stop it and move now", "It goes on with your next message");
+    const files = (found.private || []).map((path) => ({ path, ...tick("checkbox", path) }));
+    body.replaceChildren(...[
+      el("p", {}, found.git ? "The chat goes along with the project: its commits, your unsaved changes and new files." : "The chat goes along with the project's files."),
+      el("p", { class: "pc-muted" }, `On ${name} it gets a folder of its own, so nothing there is overwritten. The files on ${from} stay as they are.`),
+      ...(found.running ? [el("h4", { class: "pc-section" }, "It's still working"), wait.node, stopNow.node] : []),
+      ...(files.length ? [el("h4", { class: "pc-section" }, "Private files"),
+        el("p", { class: "pc-muted" }, "Git leaves these out, often because they hold passwords or keys. They only go along if you tick them."), ...files.map((f) => f.node)] : []),
+    ]);
+    go.disabled = false;
+    go.onclick = async () => {
+      s.shut();
+      const r = await tryCall("POST", "/api/codoh/move", { id, to, how: found.running && stopNow.input.checked ? "stop" : "wait", private: files.filter((f) => f.input.checked).map((f) => f.path) });
+      if (r && r.ok) followMove(r.move);
+    };
+  }
+
+  /* How far it is, over the message box; then the chat opens where it is now. */
+  async function followMove(move) {
+    for (let failed = 0; P.open && failed < 20;) {
+      let job = null;
+      try {
+        const r = await call("GET", "/api/codoh/moving");
+        job = (r.jobs || []).find((j) => j.id === move);
+        failed = 0;
+      } catch (error) {
+        if (error instanceof Unpaired) return;
+        failed += 1;
+        await sleep(1500);
+        continue;
+      }
+      if (!job) return drawPlace(null);
+      if (job.state === "failed") { drawPlace(null); if (job.error) toast(`It didn't move: ${job.error}`); return; }
+      if (job.state === "done") {
+        drawPlace(null);
+        P.pulse = "";
+        if (P.chatId === job.chat) openChat(job.new);
+        toast(`It's on ${job.to_name} now`);
+        return;
+      }
+      drawPlace(job);
+      await sleep(700);
+    }
+  }
+
+  function drawPlace(job) {
+    const bar = document.getElementById("pc-place");
+    if (!bar || !P.chat) return;
+    const show = job && job.chat === P.chatId ? job : null, moved = !show && P.chat.moved;
+    bar.hidden = !(show || moved || P.lost);
+    const box = document.querySelector(".pc-composer .pc-box");
+    if (box) box.hidden = Boolean(moved);
+    if (bar.hidden) return;
+    const mb = (n) => `${Math.max(1, Math.round(n / 1e6))} MB`;
+    const text = show ? { waiting: `Moves to ${show.to_name} when this reply is done`, sending: `Moving to ${show.to_name}: ${mb(show.sent)} of ${mb(show.size)}` }[show.state] || `Moving to ${show.to_name}…`
+      : moved ? `This chat is on ${moved.name || moved} now.` : `${machineName(placeOf(P.chatId))} can't be reached. Codoh keeps trying.`;
+    const button = (label, run) => el("button", { class: "pc-b small", type: "button", onclick: run }, label);
+    bar.replaceChildren(...[icon("monitor"), el("span", {}, text),
+      show && show.state === "waiting" ? button("Don't move", () => tryCall("POST", "/api/codoh/move_cancel", { move: show.id })) : null,
+      moved ? button("Use it here", () => tryCall("POST", "/api/codoh/move_stay", { id: P.chatId })) : null].filter(Boolean));
   }
 
   /* Run buttons (story 311): run a project script, or stop one; its output is in Terminal. */
@@ -1165,6 +1266,8 @@ window.PhoneCodoh = (() => {
       try {
         const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000 });
         if (gen !== P.chatGen || id !== P.chatId) return;
+        if (!data.ok && data.offline) { P.lost = true; drawPlace(null); await sleep(3000); continue; }
+        if (P.lost) { P.lost = false; drawPlace(null); }
         if (!data.ok) { document.getElementById("pc-thread").replaceChildren(empty(data.error || "That chat is gone.")); return; }
         apply(data);
         wait = WAIT;
@@ -1197,6 +1300,7 @@ window.PhoneCodoh = (() => {
     drawThread();
     drawQueue();
     composerState();
+    if (P.chat.moved || P.wasMoved) { P.wasMoved = Boolean(P.chat.moved); drawPlace(null); }
     if (!cached) seenSoon();
     if (P.focus === "needs" && !cached) {
       const card = [...P.items.values()].find((i) => i.kind === "approval" && i.state === "waiting");
@@ -1621,6 +1725,7 @@ window.PhoneCodoh = (() => {
     } });
     return el("footer", { class: "pc-composer" },
       el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
+      el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
       el("div", { class: "pc-mentions", id: "pc-mentions", hidden: true }),
       el("div", { class: "pc-routes", id: "pc-routes", hidden: true }),

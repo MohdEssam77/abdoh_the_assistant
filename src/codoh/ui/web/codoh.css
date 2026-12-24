@@ -1739,3 +1739,33 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 @media (prefers-reduced-motion: reduce) {
   .cx-agents-pill.working .cx-agents-count, .cx-am-row.running .cx-am-dot { animation: none; }
 }
+
+/* ---------- your other computers (machines.js) ---------- */
+
+.cx-on { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 34px; max-width: 55%; padding: 1px 7px 1px 5px; border-radius: 999px; background: var(--info-soft); color: var(--info); font-size: 11px; font-weight: 600; }
+.cx-on > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-on .cx-ico svg { width: 12px; height: 12px; }
+.cx-project.off { opacity: 0.55; }
+.cx-project.off .cx-on { background: var(--panel-2); color: var(--muted); }
+.cx-chat small.cx-chat-moved { flex: none; color: var(--info); }
+.cx-place { position: relative; display: flex; align-items: center; gap: 10px; overflow: hidden; max-width: calc(var(--cx-chat-w, 840px) - 2 * var(--cx-chat-pad, 28px)); width: calc(100% - 2 * (var(--cx-chat-pad, 28px) + var(--cx-gutter, 10px))); margin: 0 auto 8px; padding: 8px 10px 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); font-size: 13px; }
+.cx-place > .cx-ico { flex: none; color: var(--info); }
+.cx-place-text { flex: 1; min-width: 0; }
+.cx-place-bar { position: absolute; left: 0; bottom: 0; width: 0; height: 2px; background: var(--accent); transition: width 0.3s linear; }
+.cx-place-bar.busy { width: 30%; animation: cx-place-busy 1.4s ease-in-out infinite alternate; }
+@keyframes cx-place-busy { from { left: 0; } to { left: 70%; } }
+@media (prefers-reduced-motion: reduce) { .cx-place-bar.busy { width: 100%; opacity: 0.5; animation: none; } }
+.cx-main:has(.cx-composer[hidden]) .cx-place { margin-bottom: 22px; }
+.cx-move p { margin: 0 0 10px; line-height: 1.5; }
+.cx-move-group { margin: 14px 0 0; padding: 0; border: 0; min-width: 0; }
+.cx-move-group legend { padding: 0; margin-bottom: 6px; font-weight: 650; }
+.cx-move-choice { display: flex; align-items: flex-start; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; }
+.cx-move-choice:hover { background: var(--hover); }
+.cx-move-choice input { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
+.cx-move-choice span { min-width: 0; overflow-wrap: anywhere; }
+.cx-move-choice b { display: block; font-weight: 600; font-size: 13.5px; }
+.cx-move-choice small { display: block; color: var(--muted); font-size: 12.5px; }
+/* its buttons take the computer's place only when you point at it */
+.cx-project-head:has(.cx-on) .cx-icon-btn { width: 0; min-width: 0; padding: 0; margin: 0 -3px; overflow: hidden; }
+.cx-project:hover .cx-project-head:has(.cx-on) .cx-icon-btn, .cx-project-head:has(.cx-on):focus-within .cx-icon-btn { width: 24px; margin: 0; }
+.cx-project:hover .cx-on, .cx-project-head:focus-within .cx-on { display: none; }

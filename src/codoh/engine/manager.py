@@ -13,6 +13,7 @@ plan rests until when is shared with Abdoh (abdoh.claude.health): it's the same 
 """
 
 import copy
+import functools
 import json
 import logging
 import os
@@ -382,6 +383,7 @@ class Chat:
             elif item.get("kind") == "side" and item.get("state") == "thinking":
                 item["state"] = "failed"
                 item["text"] = item.get("text") or "That answer was cut short."
+        self.moving: dict | None = None  # on its way to another computer (codoh/engine/moving.py)
         self.sent: tuple | None = None  # what the agent was told last: (text, its files)
         self.section = ""  # the step running now (its header item): its items go under it
         self.workers: dict[str, dict] = {}  # section_id -> parallel worker state (Story 223)
@@ -430,6 +432,16 @@ class Chat:
         self.bump(item)
         return item
 
+    def elsewhere(self) -> str:
+        """Why nothing can be sent here just now: it's moving, or moved ("": it can)."""
+        moving = self.moving
+        if moving and moving["still"]:
+            if moving["until"] > time.monotonic():
+                return "This chat is moving to another computer. Wait a moment."
+            self.moving = None  # whoever moved it is gone: it goes on here
+        moved = self.data.get("moved")
+        return f"This chat is on {moved.get('name') or 'your other computer'} now." if moved else ""
+
     def execution_target(self, override: dict | ExecutionTarget | None = None) -> ExecutionTarget:
         """ExecutionTarget for running an agent on this chat (local folder today, cloud later)."""
         if isinstance(override, ExecutionTarget):
@@ -460,7 +472,7 @@ class Chat:
         out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
                                               "account", "model", "mode", "effort", "where",
                                               "where_note", "created", "updated",
-                                              "goes_on_at")}  # fmt: skip
+                                              "goes_on_at", "moved")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -473,6 +485,18 @@ class Chat:
                 "takes": list(cloud.TAKES.get(agent, ())),
             }  # fmt: skip
         return out
+
+
+def _stays(method):
+    """What goes on with a chat: not while it moves to another computer, nor after it did."""
+
+    @functools.wraps(method)
+    def checked(self, chat_id, *args, **kw):
+        chat = self._chat(chat_id)
+        gone = chat.elsewhere() if chat is not None else ""
+        return {"ok": False, "error": gone} if gone else method(self, chat_id, *args, **kw)
+
+    return checked
 
 
 def _copied(item: dict) -> dict:
@@ -1822,7 +1846,7 @@ class Codoh:
     def list_mark(self) -> str:
         """Another one when the list of chats shows something else: a chat that works, waits for
         the user, is done, or has another name."""
-        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread")
+        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread", "moved")
         with self._lock:
             live = [(i, c.status == "Waiting for you") for i, c in self._chats.items() if c.running]
         rows = [[c.get(key) for key in keys] for c in self.store.chats()]
@@ -2033,6 +2057,10 @@ class Codoh:
     def delete(self, chat_id: str) -> dict:
         from codoh.engine import attachments as codoh_attachments
 
+        with self._lock:
+            chat = self._chats.get(chat_id)
+        if chat is not None and chat.elsewhere() and not chat.data.get("moved"):
+            return {"ok": False, "error": chat.elsewhere()}
         with self._lock:
             chat = self._chats.pop(chat_id, None)
         data = chat.data if chat is not None else self.store.load(chat_id)
@@ -2610,6 +2638,7 @@ class Codoh:
             on_event=on_event,
         )
 
+    @_stays
     def send(
         self,
         chat_id: str,
@@ -2673,6 +2702,8 @@ class Codoh:
                     log.debug("Codoh AI planner fell back to local parser", exc_info=True)
         self._judge_where(chat, text)
         with chat.lock:
+            if gone := chat.elsewhere():  # it began to move while we thought about it
+                return {"ok": False, "error": gone}
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
                 planned = self._plan(
@@ -2960,6 +2991,7 @@ class Codoh:
                                                                      "deciding"):  # fmt: skip
                 self._mark(chat, item, "not_sent")
 
+    @_stays
     def reroute(self, chat_id: str, item_id: str, route: str) -> dict:
         """ "Change": a message written while it works goes elsewhere (or, not sent, now)."""
         chat = self._chat(chat_id)
@@ -3064,6 +3096,7 @@ class Codoh:
                 chat.helper = None
         return "".join(parts).strip()
 
+    @_stays
     def side_to_agent(self, chat_id: str, card_id: str, how: str) -> dict:
         """A side answer's buttons: "tell" (the question and answer are added to the task),
         "ask" (the question goes to the agent, after this reply)."""
@@ -3191,6 +3224,7 @@ class Codoh:
             self._queue_changed(chat)
         return {"ok": True}
 
+    @_stays
     def queue_send_now(self, chat_id: str, entry_id: str) -> dict:
         """A queued message goes now: added to the running task, or sent when idle."""
         chat = self._chat(chat_id)
@@ -3222,6 +3256,7 @@ class Codoh:
         self._drain_if_idle(chat_id)
         return result
 
+    @_stays
     def queue_resume(self, chat_id: str) -> dict:
         """The paused queue (after Stop) goes on: its next message is sent."""
         chat = self._chat(chat_id)
@@ -3442,6 +3477,7 @@ class Codoh:
             ACCOUNTS.get(data.get("account", ""), ""),
         ]
 
+    @_stays
     def clear(self, chat_id: str) -> dict:
         """/clear (story 306): the agent starts a fresh session in the same chat; the messages
         stay on the page, but no agent sees them again."""
@@ -3660,6 +3696,7 @@ class Codoh:
     def _record_of(self, chat: Chat, item_id: str) -> dict | None:
         return next((r for r in chat.data.get("checkpoints") or [] if r["user"] == item_id), None)
 
+    @_stays
     def rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
         """Edit from here (as T3 Code): the conversation goes back to before this message of
         the user's, and with `files` the project's files too. What was cut is kept for Undo.
@@ -4039,6 +4076,7 @@ class Codoh:
             self._save(chat)
             return {"ok": True, "rev": chat.rev}
 
+    @_stays
     def steps_action(self, chat_id: str, action: str) -> dict:
         """The plan card's and a step's buttons: run, cancel, retry (also continue a stopped
         run), skip, stop."""
@@ -5721,6 +5759,7 @@ class Codoh:
         if plan or due:
             self._save(chat, touch=False)  # the chat list has it too
 
+    @_stays
     def go_on(self, chat_id: str, how: str = "now", by_itself: bool = False) -> dict:
         """The buttons of a used-up limit's card: go on "now", "on" (by itself, when the limit
         resets) or "off" (not by itself)."""

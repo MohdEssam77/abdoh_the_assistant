@@ -35,6 +35,7 @@ from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
 from codoh.engine.manager import CodohManager, lean
+from codoh.machines import Machines, unmark
 from codoh.ui import autostart_config
 from codoh.voice_service import CodohVoiceService
 
@@ -152,6 +153,10 @@ class CodohApi:
         )
         self._window = window
         self._phone = phone_server
+        machines = getattr(phone_server, "machines", None)
+        self._machines = machines if isinstance(machines, Machines) else None
+        # the chats of this computer, and of the ones it's linked with
+        self._desk = self._machines.desk if self._machines is not None else manager
         self._abdoh = abdoh_client if abdoh_client is not None else LocalBridgeClient("abdoh")
         self._on_bridge_toggle = on_bridge_toggle
         self._on_phone_toggle = on_phone_toggle
@@ -215,7 +220,7 @@ class CodohApi:
         """The window's pump asks each second: a chat began, waits, ended or got another name,
         so the page's list shows it (chats work in the background and from the phone)."""
         try:
-            mark, before = self._manager.list_mark(), self._chats_mark
+            mark, before = self._desk.list_mark(), self._chats_mark
             self._chats_mark = mark
             if before and mark != before:
                 self._state.feed("chats")
@@ -232,40 +237,43 @@ class CodohApi:
     # ----- Codoh workspace & chat methods (100% parity with abdoh/ui/api.py) -----
 
     def codoh_state(self) -> dict:
-        return self._manager.state()
+        return self._desk.state()
 
-    def codoh_models(self, refresh: bool = False) -> dict:
+    def codoh_models(self, refresh: bool = False, chat_id: str = "") -> dict:
+        """`chat_id`: the open chat; one on another computer has that computer's models."""
+        if unmark(chat_id)[0]:
+            return self._desk.models(bool(refresh), str(chat_id))
         return self._manager.models(bool(refresh))
 
     def codoh_tidy_dictation(self, text: str = "") -> dict:
         """Voice typing made into a clean message by the orchestrator (story 294)."""
-        return self._manager.tidy_dictation(str(text or ""))
+        return self._desk.tidy_dictation(str(text or ""))
 
     def codoh_commands(self, chat_id: str) -> dict:
         """The agent's slash commands and skills for the / menu (story 306)."""
-        return self._manager.commands(str(chat_id))
+        return self._desk.commands(str(chat_id))
 
     def codoh_skills(self, chat_id: str) -> dict:
         """The Skills panel (story 308)."""
-        return self._manager.skills(str(chat_id))
+        return self._desk.skills(str(chat_id))
 
     def codoh_add_skill(self, chat_id: str, name: str, use_when: str, scope: str = "project"):
         """A new skill's SKILL.md, for this project or every project (story 308)."""
-        return self._manager.add_skill(str(chat_id), str(name or ""), str(use_when or ""),
+        return self._desk.add_skill(str(chat_id), str(name or ""), str(use_when or ""),
                                        str(scope or "project"))  # fmt: skip
 
     def codoh_context(self, chat_id: str) -> dict:
         """How full the chat's context is (story 307): the Context panel."""
-        return self._manager.context(str(chat_id))
+        return self._desk.context(str(chat_id))
 
     def codoh_usage(self, refresh: bool = False) -> dict:
         """How much of each connected plan is used (the ⋯ menu's Usage, story 293)."""
-        return self._manager.usage(bool(refresh))
+        return self._desk.usage(bool(refresh))
 
     def codoh_spending(self, start: str = "", end: str = "") -> dict:
         """What the tokens of each plan are worth (the Spending page); `start` and `end`: also
         for these days ("2026-12-01")."""
-        return self._manager.spending_report(str(start or ""), str(end or ""))
+        return self._desk.spending_report(str(start or ""), str(end or ""))
 
     def codoh_plan_price(self, account: str, price) -> dict:
         """What you pay a month for a plan (0 or nothing: not said)."""
@@ -291,21 +299,21 @@ class CodohApi:
             path = self.pick_folder()
             if not path:
                 return {"ok": False, "cancelled": True}
-        return self._manager.open_folder(str(path))
+        return self._desk.open_folder(str(path))
 
     def codoh_folder(self, path: str) -> dict:
-        return self._manager.folder_info(str(path))
+        return self._desk.folder_info(str(path))
 
     def codoh_forget_folder(self, path: str) -> dict:
-        return self._manager.forget_folder(str(path))
+        return self._desk.forget_folder(str(path))
 
     def codoh_remove_project(self, path: str) -> dict:
-        return self._manager.remove_project(str(path))
+        return self._desk.remove_project(str(path))
 
     def codoh_new_chat(
         self, folder: str, account: str = "", model: str = "", mode: str = ""
     ) -> dict:
-        return self._manager.new_chat(str(folder), str(account), str(model), str(mode))
+        return self._desk.new_chat(str(folder), str(account), str(model), str(mode))
 
     # ----- mods: changing Codoh by asking (ABDOH_EPIC_25.md, stories 325 and 326) -----
 
@@ -340,7 +348,7 @@ class CodohApi:
     def codoh_chat(self, chat_id: str, since: int = 0, wait: float = 0, seen: str = "") -> dict:
         """The open chat, from revision `since`. With `wait` the call waits until something
         about it changed since the answer with the mark `seen`."""
-        found = self._manager.chat(
+        found = self._desk.chat(
             str(chat_id), int(since or 0), wait=float(wait or 0), seen=str(seen or "")
         )
         if self._state.closed:
@@ -348,7 +356,7 @@ class CodohApi:
         return {**found, "items": [lean(i) for i in found["items"]]} if found["ok"] else found
 
     def codoh_output(self, chat_id: str, item_id: str) -> str:
-        return self._manager.output(str(chat_id), str(item_id))
+        return self._desk.output(str(chat_id), str(item_id))
 
     def codoh_send(
         self,
@@ -358,7 +366,7 @@ class CodohApi:
         target: str = "",
         route: str = "",
     ) -> dict:
-        return self._manager.send(
+        return self._desk.send(
             str(chat_id),
             str(text or ""),
             attachments=list(attachments or []),
@@ -367,61 +375,62 @@ class CodohApi:
         )
 
     def codoh_reroute(self, chat_id: str, item_id: str, route: str) -> dict:
-        return self._manager.reroute(str(chat_id or ""), str(item_id or ""), str(route or ""))
+        return self._desk.reroute(str(chat_id or ""), str(item_id or ""), str(route or ""))
 
     def codoh_side_to_agent(self, chat_id: str, card_id: str, how: str) -> dict:
-        return self._manager.side_to_agent(str(chat_id or ""), str(card_id or ""), str(how or ""))
+        return self._desk.side_to_agent(str(chat_id or ""), str(card_id or ""), str(how or ""))
 
     def codoh_queue_edit(self, chat_id: str, entry_id: str, text: str) -> dict:
-        return self._manager.queue_edit(str(chat_id or ""), str(entry_id or ""), str(text or ""))
+        return self._desk.queue_edit(str(chat_id or ""), str(entry_id or ""), str(text or ""))
 
     def codoh_queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
-        return self._manager.queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))
+        return self._desk.queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))
 
     def codoh_queue_move(self, chat_id: str, entry_id: str, index) -> dict:
         try:
             idx = int(index)
         except (TypeError, ValueError):
             return {"ok": False, "error": "Where to?"}
-        return self._manager.queue_move(str(chat_id or ""), str(entry_id or ""), idx)
+        return self._desk.queue_move(str(chat_id or ""), str(entry_id or ""), idx)
 
     def codoh_queue_send_now(self, chat_id: str, entry_id: str) -> dict:
-        return self._manager.queue_send_now(str(chat_id or ""), str(entry_id or ""))
+        return self._desk.queue_send_now(str(chat_id or ""), str(entry_id or ""))
 
     def codoh_queue_resume(self, chat_id: str) -> dict:
-        return self._manager.queue_resume(str(chat_id or ""))
+        return self._desk.queue_resume(str(chat_id or ""))
 
     def codoh_go_on(self, chat_id: str, how: str = "now") -> dict:
         """A used-up limit's card: "now", "on" (by itself, when it resets) or "off"."""
-        return self._manager.go_on(str(chat_id or ""), str(how or "now"))
+        return self._desk.go_on(str(chat_id or ""), str(how or "now"))
 
     def codoh_queue_remove(self, chat_id: str, item_id: str) -> dict:
-        return self._manager.queue_remove(str(chat_id or ""), str(item_id or ""))
+        return self._desk.queue_remove(str(chat_id or ""), str(item_id or ""))
 
     def codoh_queue_clear(self, chat_id: str) -> dict:
-        return self._manager.queue_clear(str(chat_id or ""))
+        return self._desk.queue_clear(str(chat_id or ""))
 
     def codoh_pick_files(self, chat_id: str) -> dict:
         if self._window is None or not hasattr(self._window, "pick_files"):
             return {"ok": False, "error": "File picker isn't available here."}
-        chat = self._manager.chat(str(chat_id or ""), look=False)
+        chat = self._desk.chat(str(chat_id or ""), look=False)
         folder = (chat.get("chat") or {}).get("folder", "") if chat.get("ok") else ""
+        folder = "" if unmark(folder)[0] else folder  # (its folder isn't on this computer)
         chosen = self._window.pick_files(directory=folder, allow_multiple=True)
         if not chosen:
             return {"ok": False, "cancelled": True}
-        return self._manager.attach_paths(str(chat_id or ""), chosen)
+        return self._desk.attach_paths(str(chat_id or ""), chosen)
 
     def codoh_attach_project_file(self, chat_id: str, rel_path: str) -> dict:
-        return self._manager.attach_project_file(str(chat_id or ""), str(rel_path or ""))
+        return self._desk.attach_project_file(str(chat_id or ""), str(rel_path or ""))
 
     def codoh_attachment_view(self, chat_id: str, att_id: str) -> dict:
-        return self._manager.attachment_view(str(chat_id or ""), str(att_id or ""))
+        return self._desk.attachment_view(str(chat_id or ""), str(att_id or ""))
 
     def codoh_attachment_open(self, chat_id: str, att_id: str) -> dict:
-        return self._manager.attachment_open(str(chat_id or ""), str(att_id or ""))
+        return self._desk.attachment_open(str(chat_id or ""), str(att_id or ""))
 
     def codoh_attach_data(self, chat_id: str, name: str, data_b64: str, mime: str = "") -> dict:
-        return self._manager.attach_data(
+        return self._desk.attach_data(
             str(chat_id or ""), str(name or ""), str(data_b64 or ""), str(mime or "")
         )
 
@@ -436,25 +445,25 @@ class CodohApi:
 
     def codoh_where_hint(self, chat_id: str, text: str) -> dict:
         """Would this prompt suit the cloud? ({} when not, or when it can't run there)."""
-        return self._manager.where_hint(str(chat_id), str(text or ""))
+        return self._desk.where_hint(str(chat_id), str(text or ""))
 
     def codoh_where(self, chat_id: str) -> dict:
         """Can this chat run in the cloud, and if not, why?"""
-        return self._manager.where_info(str(chat_id))
+        return self._desk.where_info(str(chat_id))
 
     def codoh_cloud(self, chat_id: str, action: str) -> dict:
         """A cloud card's button: bring_back or done."""
-        return self._manager.cloud_do(str(chat_id), str(action))
+        return self._desk.cloud_do(str(chat_id), str(action))
 
     def codoh_cloud_setup(self, agent: str, chat_id: str = "") -> dict:
         """Open what gets an agent's cloud ready: its own window, or its page."""
-        found = self._manager.cloud_setup(str(agent), str(chat_id or ""))
+        found = self._desk.cloud_setup(str(agent), str(chat_id or ""))
         if found.get("url"):
             self.open_link(found["url"])
         return found
 
     def codoh_cloud_agents(self) -> list[dict]:
-        return self._manager.cloud_agents()
+        return self._desk.cloud_agents()
 
     def call_start(self, chat_id: str = "") -> dict:
         return self._call.start(str(chat_id or ""))
@@ -469,149 +478,151 @@ class CodohApi:
         return self._call.state()
 
     def codoh_stop(self, chat_id: str) -> dict:
-        return self._manager.stop(str(chat_id))
+        return self._desk.stop(str(chat_id))
 
     def codoh_rewind_preview(self, chat_id: str, item_id: str) -> dict:
         """Edit from here: which files would go back (story 309)."""
-        return self._manager.rewind_preview(str(chat_id), str(item_id))
+        return self._desk.rewind_preview(str(chat_id), str(item_id))
 
     def codoh_rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
         """Edit from here: back to before this message, with the files or without."""
-        return self._manager.rewind(str(chat_id), str(item_id), bool(files))
+        return self._desk.rewind(str(chat_id), str(item_id), bool(files))
 
     def codoh_rewind_undo(self, chat_id: str, undo_id: str) -> dict:
-        return self._manager.rewind_undo(str(chat_id), str(undo_id))
+        return self._desk.rewind_undo(str(chat_id), str(undo_id))
 
     def codoh_fork(self, chat_id: str, item_id: str = "") -> dict:
         """/fork and Fork from here: a new chat with the conversation so far (story 310)."""
-        return self._manager.fork(str(chat_id), str(item_id or ""))
+        return self._desk.fork(str(chat_id), str(item_id or ""))
 
     # Run buttons (story 311)
     def codoh_runs(self, chat_id: str) -> dict:
-        return self._manager.runs(str(chat_id))
+        return self._desk.runs(str(chat_id))
 
     def codoh_run_save(self, chat_id: str, run: dict, old_name: str = "") -> dict:
-        return self._manager.run_save(str(chat_id), dict(run or {}), str(old_name or ""))
+        return self._desk.run_save(str(chat_id), dict(run or {}), str(old_name or ""))
 
     def codoh_run_delete(self, chat_id: str, name: str) -> dict:
-        return self._manager.run_delete(str(chat_id), str(name))
+        return self._desk.run_delete(str(chat_id), str(name))
 
     def codoh_run_start(self, chat_id: str, key: str) -> dict:
-        return self._manager.run_start(str(chat_id), str(key))
+        return self._desk.run_start(str(chat_id), str(key))
 
     def codoh_clear(self, chat_id: str) -> dict:
         """/clear: a fresh session for the chat's agent (story 306)."""
-        return self._manager.clear(str(chat_id))
+        return self._desk.clear(str(chat_id))
 
     def codoh_steps_edit(self, chat_id: str, n, changes) -> dict:
-        return self._manager.steps_edit(str(chat_id), int(n), dict(changes or {}))
+        return self._desk.steps_edit(str(chat_id), int(n), dict(changes or {}))
 
     def codoh_steps_action(self, chat_id: str, action: str) -> dict:
-        return self._manager.steps_action(str(chat_id), str(action))
+        return self._desk.steps_action(str(chat_id), str(action))
 
     def codoh_steps_at_once(self, on: bool) -> dict:
         return self.save_settings({"steps_at_once": bool(on)})
 
     def codoh_answer(self, chat_id: str, item_id: str, decision: str, answers=None) -> dict:
-        return self._manager.answer(str(chat_id), str(item_id), str(decision), dict(answers or {}))
+        return self._desk.answer(str(chat_id), str(item_id), str(decision), dict(answers or {}))
 
     def codoh_configure(self, chat_id: str, changes) -> dict:
-        return self._manager.configure(str(chat_id), dict(changes or {}))
+        return self._desk.configure(str(chat_id), dict(changes or {}))
 
     def codoh_set_model(self, chat_id: str, account: str, model: str) -> dict:
-        return self._manager.configure(
+        return self._desk.configure(
             str(chat_id), {"account": str(account or ""), "model": str(model or "")}
         )
 
     def codoh_set_mode(self, chat_id: str, mode: str) -> dict:
-        return self._manager.configure(str(chat_id), {"mode": str(mode or "")})
+        return self._desk.configure(str(chat_id), {"mode": str(mode or "")})
 
     def codoh_set_effort(self, chat_id: str, effort: str) -> dict:
-        return self._manager.configure(str(chat_id), {"effort": str(effort or "")})
+        return self._desk.configure(str(chat_id), {"effort": str(effort or "")})
 
     def codoh_rename(self, chat_id: str, title: str) -> dict:
-        return self._manager.rename(str(chat_id), str(title or ""))
+        return self._desk.rename(str(chat_id), str(title or ""))
 
     def codoh_name_with_ai(self, chat_id: str) -> dict:
-        return self._manager.name_with_ai(str(chat_id))
+        return self._desk.name_with_ai(str(chat_id))
 
     def codoh_delete(self, chat_id: str) -> dict:
-        return self._manager.delete(str(chat_id))
+        return self._desk.delete(str(chat_id))
 
     def codoh_changes(self, folder: str, repo: str = "") -> dict:
-        return self._manager.changes(str(folder), str(repo or ""))
+        return self._desk.changes(str(folder), str(repo or ""))
 
     def codoh_diff(self, folder: str, path: str, repo: str = "") -> dict:
-        return self._manager.diff(str(folder), str(path), str(repo or ""))
+        return self._desk.diff(str(folder), str(path), str(repo or ""))
 
     def codoh_tree(self, folder: str, rel: str = "") -> dict:
-        return self._manager.tree(str(folder or ""), str(rel or ""))
+        return self._desk.tree(str(folder or ""), str(rel or ""))
 
     def codoh_tree_many(self, folder: str, rels: list | None = None) -> dict:
-        return self._manager.tree_many(str(folder or ""), [str(r or "") for r in rels or [""]])
+        return self._desk.tree_many(str(folder or ""), [str(r or "") for r in rels or [""]])
 
     def codoh_tree_stamps(self, folder: str, rels: list | None = None, file: str = "") -> dict:
         names = [str(r or "") for r in rels or [""]]
-        return self._manager.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
+        return self._desk.tree_stamps(str(folder or ""), names, str(file or ""), outside=True)
 
     def codoh_git_stamp(self, folder: str, repo: str = "", files=None) -> dict:
         names = [str(f) for f in files or []]
-        return self._manager.git_stamp(str(folder or ""), str(repo or ""), names)
+        return self._desk.git_stamp(str(folder or ""), str(repo or ""), names)
 
     def codoh_read_doc(self, folder: str, path: str) -> dict:
-        return self._manager.read_document(str(folder or ""), str(path or ""), outside=True)
+        return self._desk.read_document(str(folder or ""), str(path or ""), outside=True)
 
     def codoh_read_image(self, folder: str, path: str, outside: bool = False) -> dict:
         """`outside`: Preview may show a picture elsewhere on the computer too, a Markdown file's
         pictures are the project's own."""
         how = {"outside": bool(outside), "offer": getattr(self._window, "offer", None)}
-        return self._manager.read_image(str(folder or ""), str(path or ""), **how)
+        return self._desk.read_image(str(folder or ""), str(path or ""), **how)
 
     def codoh_git(self, folder: str, repo: str = "", op: str = "status", args=None) -> dict:
         parsed = args if isinstance(args, dict) else {}
-        return self._manager.git_op(str(folder or ""), str(repo or ""), str(op or ""), parsed)
+        return self._desk.git_op(str(folder or ""), str(repo or ""), str(op or ""), parsed)
 
     def codoh_paths(self, folder: str) -> dict:
-        return self._manager.paths(str(folder or ""))
+        return self._desk.paths(str(folder or ""))
 
     def codoh_find_files(self, folder: str, query: str = "") -> dict:
-        return self._manager.find_files(str(folder or ""), str(query or ""))
+        return self._desk.find_files(str(folder or ""), str(query or ""))
 
     def codoh_read_file(self, folder: str, path: str, line: int = 1, limit: int = 0) -> dict:
         """The whole file (story 302); `limit` is no longer used, kept for older pages."""
-        return self._manager.read_file(
+        return self._desk.read_file(
             str(folder or ""), str(path or ""), int(line or 1), outside=True
         )
 
     def codoh_term_list(self, chat_id: str) -> dict:
-        return self._manager.term_list(str(chat_id or ""))
+        return self._desk.term_list(str(chat_id or ""))
 
     def codoh_term_new(self, chat_id: str, name: str = "") -> dict:
-        return self._manager.term_new(str(chat_id or ""), str(name or ""))
+        return self._desk.term_new(str(chat_id or ""), str(name or ""))
 
     def codoh_term_close(self, chat_id: str, term_id: str) -> dict:
-        return self._manager.term_close(str(chat_id or ""), str(term_id or ""))
+        return self._desk.term_close(str(chat_id or ""), str(term_id or ""))
 
     def codoh_term_run(self, chat_id: str, command: str, term_id: str = "") -> dict:
-        return self._manager.term_run(str(chat_id or ""), str(command or ""), str(term_id or ""))
+        return self._desk.term_run(str(chat_id or ""), str(command or ""), str(term_id or ""))
 
     def codoh_term_poll(self, chat_id: str, since: int = 0, term_id: str = "") -> dict:
-        return self._manager.term_poll(str(chat_id or ""), int(since or 0), str(term_id or ""))
+        return self._desk.term_poll(str(chat_id or ""), int(since or 0), str(term_id or ""))
 
     def codoh_term_stop(self, chat_id: str, term_id: str = "") -> dict:
-        return self._manager.term_stop(str(chat_id or ""), str(term_id or ""))
+        return self._desk.term_stop(str(chat_id or ""), str(term_id or ""))
 
     def codoh_term_clear(self, chat_id: str, term_id: str = "") -> dict:
-        return self._manager.term_clear(str(chat_id or ""), str(term_id or ""))
+        return self._desk.term_clear(str(chat_id or ""), str(term_id or ""))
 
     def codoh_reveal(self, path: str) -> bool:
         target = Path(str(path or ""))
-        if not target.exists():
+        if unmark(path)[0] or not target.exists():
             return False
         self._open_path(target if target.is_dir() else target.parent)
         return True
 
     def codoh_open_editor(self, folder: str, path: str = "", line: int = 0) -> dict:
+        if unmark(folder)[0]:
+            return {"ok": False, "error": "That project is on your other computer."}
         return workspace.open_in_editor(
             Path(str(folder or "")),
             str(path or ""),
@@ -1043,6 +1054,56 @@ class CodohApi:
             return {"ok": True, "phone": self.phone_state()}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    # ----- your other computers (codoh/machines.py) -----
+
+    def _other(self, work) -> dict:
+        """One of the calls below, when this Codoh can have other computers at all."""
+        if self._machines is None:
+            return {"ok": False, "error": "That isn't available right now.", "machines": []}
+        return work(self._machines)
+
+    def machines_state(self) -> dict:
+        return self._other(lambda _: self._phone.machines_state())
+
+    def machines_on(self) -> dict:
+        """What the other computers need to reach this one: the door, shared over Tailscale."""
+        if not self._cfg.phone:
+            done = self.phone_toggle(True)
+            if not done.get("ok"):
+                return done
+        return self.phone_tailscale_share()
+
+    def machines_find(self) -> dict:
+        return self._other(lambda all: {"ok": True, "found": all.find()})
+
+    def machines_code(self) -> dict:
+        return self._other(lambda all: all.code())
+
+    def machines_connect(self, address: str, code: str) -> dict:
+        return self._other(lambda all: all.connect(str(address or ""), str(code or "")))
+
+    def machines_forget(self, machine_id: str) -> dict:
+        return self._other(lambda all: all.forget(str(machine_id or "")))
+
+    def codoh_move_look(self, chat_id: str, to: str = "") -> dict:
+        """What a move would take: does it work now, and which private files are there?"""
+        return self._other(lambda all: all.move_look(str(chat_id or ""), str(to or "")))
+
+    def codoh_move(self, chat_id: str, to: str = "", how: str = "wait", private=None) -> dict:
+        """Take a chat to another computer ("": this one), with its code and unsaved changes."""
+        names = [str(p) for p in private or []]
+        return self._other(lambda all: all.move(str(chat_id), str(to or ""), str(how), names))
+
+    def codoh_moving(self) -> list[dict]:
+        return self._machines.moving() if self._machines is not None else []
+
+    def codoh_move_cancel(self, move: str) -> dict:
+        return self._other(lambda all: all.move_cancel(str(move or "")))
+
+    def codoh_move_stay(self, chat_id: str) -> dict:
+        """A chat that moved away is used here again, from where it was."""
+        return self._other(lambda all: all.moves.stay(str(chat_id or "")))
 
     # ----- Abdoh Link -----
 
