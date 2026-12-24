@@ -454,16 +454,25 @@ def test_choices_reach_a_new_cloud_task():
     assert "claude.ai" in cloud.cant_stop_words("claude")
 
 
-def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(project):
+@pytest.mark.parametrize("what", ["folder", "repository"])
+def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(project, what):
     seen = {}
 
     def terminal(command, cwd, env=None, seconds=0, enough=None, stop=None, keys=None,
                  screen=None):  # fmt: skip
         seen["command"] = command
-        asked = "Trust this folder?\n> No, exit\n  Yes, I trust this folder"
+        asked = f"Trust this {what}?\n> No, exit\n  Yes, I trust this {what}"
+        screen.feed(asked.replace("\n", "\r\n").encode())
         assert not enough(asked)  # it isn't a failure: Codoh answers it
-        seen["typed"] = keys(asked)
+        assert keys(asked) == "\x1b[B"
+        assert keys(asked) is None  # no Enter before the cursor is on Yes: that would be No
+        screen.feed(b"\x1b[2;1H \x1b[3;1H>")
+        until = time.monotonic() + 5
+        while (typed := keys(asked)) is None and time.monotonic() < until:
+            time.sleep(0.05)
+        seen["typed"] = typed
         assert keys(asked) is None  # once
+        assert not enough(asked + "\nStarting…")  # the answered question isn't one any more
         return asked + "\n" + SAID
 
     events = Events()
@@ -474,7 +483,7 @@ def test_claude_starts_with_the_chats_choices_and_trusts_its_own_checkout(projec
         time.sleep(0.01)
     assert seen["command"][3:] == ["--model", "sonnet", "--effort", "high",
                                    "--permission-mode", "acceptEdits"]  # fmt: skip
-    assert seen["typed"] == "\x1b[B\r"
+    assert seen["typed"] == "\r"
     a.close()
 
 

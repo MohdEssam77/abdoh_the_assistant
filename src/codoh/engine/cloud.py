@@ -128,7 +128,8 @@ SITES = {"claude": "claude.ai", "codex": "ChatGPT", "antigravity": "Antigravity"
 PAGES = {"claude": "https://claude.ai/code", "codex": "https://chatgpt.com/codex",
          "antigravity": "https://antigravity.google.com"}  # fmt: skip
 STOP_ESC_SECONDS = 12.0  # Antigravity: how long its turn may take to end after Esc
-TRUST = re.compile(r"trust this folder\?", re.I)
+TRUST = re.compile(r"trust this (?:folder|repository|project|workspace)\?", re.I)
+TRUST_YES = re.compile(r"^\s*[❯›>]\s*(?:\d+\.\s*)?yes\b", re.I | re.M)  # the cursor is on Yes
 TRUST_SECONDS = 15.0  # ... and if the question is still there this long after: it says why
 
 
@@ -863,21 +864,35 @@ class CloudAgent:
         _git(root, "worktree", "add", "-q", "--detach", "--no-checkout", str(place),
              self.task["base"])  # fmt: skip
         found_at: list[float] = []
-        trusted: list[float] = []
+        trusted: list[float] = []  # the keys pressed for its trust question, and Enter last
+        view = Screen(COLUMNS, 50)
+        answered = threading.Event()
 
         def keys(text: str) -> str | None:
             # The empty checkout Codoh made in your folder is new to Claude Code: it asks once
-            # whether to trust it. You chose the folder in Codoh: yes (down to it, Enter).
-            if TRUST.search(text) and not trusted:
-                trusted.append(time.monotonic())
-                return "\x1b[B\r"
-            return None
+            # whether to trust it. You chose the folder in Codoh: yes. One key at a time: an Enter
+            # that comes before the cursor is on Yes means No.
+            now, shown = time.monotonic(), view.text()
+            if answered.is_set() or not TRUST.search(shown):
+                return None
+            if trusted and now < trusted[-1] + 0.5:
+                return None
+            trusted.append(now)
+            if TRUST_YES.search(shown):
+                answered.set()
+                return "\r"
+            return "\x1b[B"
+
+        def without_trust(text: str) -> str:  # (the answered question may still be in the text)
+            lines = text.splitlines()
+            return "\n".join(x for x in lines if not (answered.is_set() and "trust" in x.lower()))
 
         def enough(text: str) -> bool:
             if claude_task(text) and not found_at:
                 found_at.append(time.monotonic())
             # it ends by itself right after; this is for one that stays open
             waited = bool(found_at) and time.monotonic() - found_at[0] > 8
+            text = without_trust(text)
             if TRUST.search(text) and not found_at:  # Codoh answers it (keys)...
                 return bool(trusted) and time.monotonic() - trusted[0] > TRUST_SECONDS
             return waited or (not found_at and bool(needs_you(text)))
@@ -891,8 +906,9 @@ class CloudAgent:
                                                                 self.mode)]  # fmt: skip
             said = self.terminal(
                 command, place, env=self.env, seconds=START_SECONDS, enough=enough,
-                stop=self._stop, keys=keys,
+                stop=self._stop, keys=keys, screen=view,
             )  # fmt: skip
+            said = without_trust(said)
         finally:
             try:
                 _git(root, "worktree", "remove", "--force", str(place))
